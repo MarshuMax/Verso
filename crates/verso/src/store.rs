@@ -291,11 +291,14 @@ struct Services {
 impl Store {
     /// A store on `paths`. `config` holds the app's saved settings already,
     /// so no worker can start without them.
-    pub fn new(paths: std::sync::Arc<CorePaths>, config: SharedConfig, host: std::sync::Arc<dyn Host>) -> Self {
+    ///
+    /// Without a `host` it only reads and writes records, and starts no
+    /// services.
+    pub fn new(paths: std::sync::Arc<CorePaths>, config: SharedConfig, host: Option<std::sync::Arc<dyn Host>>) -> Self {
         Self {
             paths,
             config,
-            services: Services { host: Some(host), ..Default::default() },
+            services: Services { host, ..Default::default() },
             dictionary_folder_revision: Default::default(),
             space: Default::default(),
             selected_home: Default::default(),
@@ -939,7 +942,7 @@ impl Store {
             catalog_folder: None,
             progress_sync: Default::default(),
         };
-        Self::new(std::sync::Arc::new(paths), SharedConfig::new(config), std::sync::Arc::new(NoApp))
+        Self::new(std::sync::Arc::new(paths), SharedConfig::new(config), Some(std::sync::Arc::new(NoApp)))
     }
     fn book_path(&self, id: &str) -> PathBuf {
         self.paths.data.join("books").join(format!("{id}.json"))

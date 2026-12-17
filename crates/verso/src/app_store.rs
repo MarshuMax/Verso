@@ -29,7 +29,7 @@ pub use settings::{
 pub(crate) use settings::{DEFAULT_PAGE_FLASH, LEGACY_DRAWER_TILES};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
-use verso_core::config::CoreConfig;
+use verso_core::config::{CoreConfig, SharedConfig};
 use verso_core::device::{AwakeGuard, KeepAwake};
 use verso_core::host::Host;
 use verso_core::lock::MutexExt;
@@ -161,7 +161,7 @@ impl Store {
             wifi: Default::default(),
         });
         Self {
-            core: crate::store::Store::new(paths, config, services.clone()),
+            core: crate::store::Store::new(paths, config, Some(services.clone())),
             services,
             sleep_pictures,
             sleep_cache,
@@ -180,6 +180,13 @@ impl Store {
             ui_font_failed: Default::default(),
             fonts: None,
         }
+    }
+    /// A core store for reading the library and the books' records beside a
+    /// running Verso. It leaves `settings.json` alone (reading an invalid one
+    /// sets it aside), so its configuration is the defaults.
+    pub fn records_only(paths: CorePaths) -> crate::store::Store {
+        let config = core_config(&paths, &normalize_settings(Settings::default()));
+        crate::store::Store::new(Arc::new(paths), SharedConfig::new(config), None)
     }
     /// The core's store, for code that keeps one: `&store` is enough where
     /// it's only borrowed.
@@ -561,6 +568,9 @@ mod tests {
         assert!(dir.path().join("settings.json").is_dir());
         std::fs::remove_dir(dir.path().join("settings.json"))?;
         std::fs::write(dir.path().join("settings.json"), "[1]")?;
+        // A store for records, opened beside a running Verso, leaves it.
+        Store::records_only(test_paths(dir.path().to_path_buf())).book("some-book");
+        assert!(!dir.path().join("settings.json.bad").exists());
         store.update_settings(|s| s.page_flash = 3)?;
         assert_eq!(std::fs::read(dir.path().join("settings.json.bad"))?, b"[1]");
         assert_eq!(store.settings().page_flash, 3);

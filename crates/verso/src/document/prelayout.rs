@@ -24,7 +24,7 @@ use super::{CreEngine, Document, Layout, Paths};
 use crate::library::home::Summary;
 use crate::library::sort::{self, Ranks, Sort};
 use crate::library::{Book, LibraryIndex, Stamp};
-use crate::platform::storage::{core_paths, open_store};
+use crate::platform::storage::core_paths;
 use verso_core::library::format::BookFormat;
 
 /// The argument that starts Verso as the pre-layout process.
@@ -276,7 +276,7 @@ pub fn run_child() -> Result<()> {
     let cache = paths.cache.clone().context("no book cache")?;
     let job_key = job.key();
     let record = Record::load(&Record::path(&cache));
-    let store = open_store();
+    let store = crate::app_store::Store::records_only(core_paths());
     let home = store.home_summary().unwrap_or_default();
     let index = store.library();
     let opened = store.book_state_ids();
@@ -409,10 +409,10 @@ pub struct Runner {
     /// A child may have changed the cache index since the engine read it.
     /// Set by the reader thread (see `read_reports`).
     cache_stale: Arc<AtomicBool>,
-    /// Read-only here: `start` chooses books from it before spawning. A fresh
-    /// `open_store()` like the child's, so it holds no started service handles
-    /// and can't form an `Arc` cycle with the app's `Store`.
-    store: crate::app_store::Store,
+    /// Read-only here: `start` chooses books from it before spawning. A store
+    /// of its own like the child's, so it can't form an `Arc` cycle with the
+    /// app's.
+    store: crate::store::Store,
     /// Starts the child; tests swap it so none is exec'd.
     spawner: fn(&Job) -> Result<Child>,
 }
@@ -432,7 +432,7 @@ impl Runner {
             runs: 0,
             noted: Default::default(),
             cache_stale: Arc::default(),
-            store: open_store(),
+            store: crate::app_store::Store::records_only(core_paths()),
             spawner: spawn,
         }
     }
@@ -1041,7 +1041,7 @@ mod tests {
         std::fs::write(&path, vec![b'a'; MIN_CACHED_SIZE as usize]).unwrap();
         let mut b = at(1, path.to_str().unwrap());
         b.stamp = stamp_of(&path).unwrap();
-        let store = crate::app_store::Store::at(dir.path().to_path_buf());
+        let store = crate::store::Store::at(dir.path().to_path_buf());
         store.save_library(&index(vec![b])).unwrap();
         let job = Job {
             layout: Layout {
