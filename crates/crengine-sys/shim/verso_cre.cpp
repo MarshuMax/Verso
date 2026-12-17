@@ -2217,7 +2217,7 @@ int verso_cre_go_to_page(VersoCreDoc *doc, int page) {
 // Images on the gray page are dithered to the panel's 16 grays
 // (setDitherImages, crengine's dither_o8x8): rounded instead, the faint noise
 // of scanned pages turns into blotches. Verso's own pictures use the same map
-// (gfx/dither.rs).
+// (crates/verso-core/src/gfx/dither.rs).
 int verso_cre_draw(VersoCreDoc *doc, uint8_t *buf, int width, int height, int stride, int dark) {
     GUARD(-1, {
         doc->view->Resize(width, height);

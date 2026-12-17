@@ -5,10 +5,8 @@
 //! reading stats, which asks, then resets every book's on a thread.
 use std::borrow::Cow;
 
-use crate::geom::Rect;
 use crate::gfx::{HAlign, Icon};
 use crate::i18n::L10n;
-use crate::platform::Waker;
 use crate::screens::books::ConfirmDelete;
 use crate::screens::folder_choice::{FolderChoice, chosen_folders};
 use crate::screens::folders::FolderPicker;
@@ -20,6 +18,8 @@ use crate::ui::gesture::Gesture;
 use crate::ui::theme::{INK2, Theme};
 use crate::ui::widget::DrawCx;
 use crate::ui::widgets::{Button, ButtonKind, TopBar};
+use verso_core::device::Waker;
+use verso_core::geom::Rect;
 
 use super::layout::CONTROL_MM;
 use super::model::{Page, Row, RowEvent, RowId, Section};

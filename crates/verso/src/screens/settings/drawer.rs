@@ -11,7 +11,6 @@
 use std::borrow::Cow;
 use std::ops::Range;
 
-use crate::geom::Rect;
 use crate::gfx::HAlign;
 use crate::i18n::L10n;
 use crate::screens::top_drawer::{Tile, TileSupport, shown_tiles};
@@ -21,6 +20,7 @@ use crate::ui::gesture::Gesture;
 use crate::ui::theme::{INK2, Theme};
 use crate::ui::widget::DrawCx;
 use crate::ui::widgets::{Button, ButtonKind, List, ListEvent, Pager, PagerEvent, Row, TopBar};
+use verso_core::geom::Rect;
 
 use super::layout::{CONTROL_MM, LABEL_MM};
 use super::{PageId, SettingsScreen, save};

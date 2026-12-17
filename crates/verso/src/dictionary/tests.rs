@@ -612,10 +612,10 @@ fn malformed_truncated_and_cancelled_sources_fail_without_publishing_cache() -> 
 fn worker_latest_reply_preferences_and_errors() -> Result<()> {
     use crate::{
         dictionary::worker::{State, Worker},
-        platform::Waker,
         store::Store,
     };
     use std::{sync::mpsc, time::Duration};
+    use verso_core::device::Waker;
     let f = Fixture::new();
     f.install(false, true)?;
     let store = Store::at(f.0.clone());

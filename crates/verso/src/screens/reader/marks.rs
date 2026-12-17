@@ -25,7 +25,7 @@ impl Reader {
             ids,
             here,
             &self.store.settings().keyboard_layouts,
-            self.store.color_mode() == crate::gfx::ColorMode::Color32,
+            self.store.color_mode() == verso_core::gfx::ColorMode::Color32,
             cx.l10n,
         )));
         cx.redraw();

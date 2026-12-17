@@ -1,11 +1,11 @@
 //! Draws the reader's top and bottom bars over the rendered page, and the
 //! same bars in miniature for the Page layout sketch.
-use crate::geom::Rect;
 use crate::gfx::{HAlign, TextStyle};
 use crate::page_layout::{Bar, LINE_MM, PageGeometry, PageLayout, ProgressLine, TICK_MM};
 use crate::reader::bars::{BarData, ItemText, Need, fit};
 use crate::ui::theme::{INK2, LINE, PAPER, Theme};
 use crate::ui::widget::DrawCx;
+use verso_core::geom::Rect;
 
 /// Space kept between items in a bar.
 const GAP_MM: f32 = 3.0;
@@ -174,7 +174,7 @@ mod tests {
             page: 4,
             pages: 20,
             progress: 2500,
-            battery: Some(crate::platform::Battery { percent: 50, charging: false }),
+            battery: Some(verso_core::device::Battery { percent: 50, charging: false }),
             ..BarData::default()
         };
         let geometry = layout.geometry(600, 800, t.dpi);
@@ -219,7 +219,7 @@ mod tests {
     }
 
     /// Draws only a battery item in the bottom bar's right slot at 300 dpi.
-    fn battery_bar(battery: Option<crate::platform::Battery>) -> (Vec<u8>, Rect) {
+    fn battery_bar(battery: Option<verso_core::device::Battery>) -> (Vec<u8>, Rect) {
         let t = Theme::for_dpi(300);
         let (w, h) = (1272, 1696);
         let mut canvas = Canvas::new(w, h);
@@ -242,7 +242,7 @@ mod tests {
 
     #[test]
     fn the_battery_shows_an_icon_filled_to_its_level_or_a_bolt() {
-        use crate::platform::Battery;
+        use verso_core::device::Battery;
         let ink = |pixels: &[u8], r: Rect| {
             (r.y..r.bottom())
                 .flat_map(|y| (r.x..r.right()).map(move |x| pixels[y as usize * 1272 + x as usize]))

@@ -3,10 +3,10 @@
 
 use std::time::{Duration, Instant};
 
-use crate::geom::Rect;
 use crate::gfx::{HAlign, Icon};
 use crate::ui::theme::{INK_FILL, PAPER, Theme};
 use crate::ui::widget::DrawCx;
+use verso_core::geom::Rect;
 
 pub const TOAST_TIME: Duration = Duration::from_millis(2500);
 

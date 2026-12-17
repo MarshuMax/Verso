@@ -38,13 +38,14 @@ pub mod update;
 
 use std::time::Instant;
 
-use crate::geom::Rect;
 use crate::gfx::Icon;
-use crate::platform::{Battery, DarkRefresh, KeyAction, Orientation, RefreshMode, TextInput, TurnDirection, Update};
+use crate::platform::{DarkRefresh, KeyAction, Orientation, RefreshMode, TextInput, TurnDirection, Update};
 use crate::ui::gesture::Gesture;
 use crate::ui::theme::Theme;
 use crate::ui::widget::DrawCx;
 use crate::ui::widgets::Toast;
+use verso_core::device::Battery;
+use verso_core::geom::Rect;
 
 /// After the last key typed in a search, the wait before results update,
 /// so each key redraws only the field.

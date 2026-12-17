@@ -32,14 +32,12 @@ use crate::document::{
     pdf::{self, PdfView},
     thread::{Command, ImageRequest, LAST_PART, LinkRequest, Page, PanelRequest, Reply, SelectionRequest, Worker},
 };
-use crate::geom::Rect;
 use crate::gfx::{HAlign, Icon};
 #[cfg(test)]
 use crate::i18n::L10n;
 use crate::page_layout::PageLayout;
 use crate::platform::{KeyAction, RefreshMode, TurnDirection};
 use crate::reader::hidden::Hidden;
-use crate::reader::speed::{ReadingSpeed, Sampler, Turn};
 use crate::reader::{self, PageCache, Refresh, TextMap, Zone};
 use crate::screens::books::ConfirmDelete;
 use crate::screens::contents::{Contents, ContentsEvent};
@@ -70,6 +68,8 @@ use selection::SelectionState;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use verso_core::geom::Rect;
+use verso_core::reader::speed::{ReadingSpeed, Sampler, Turn};
 
 pub struct Reader {
     screen: Rect,
@@ -289,7 +289,7 @@ struct BarState {
     /// A sample was added since the global average was last written.
     unsaved_seed: bool,
     clock: Option<crate::clock::LocalTime>,
-    battery: Option<crate::platform::Battery>,
+    battery: Option<verso_core::device::Battery>,
     /// Clock and battery are read again at the next draw.
     live_due: bool,
     /// The last draw showed the bare page, with no overlay.

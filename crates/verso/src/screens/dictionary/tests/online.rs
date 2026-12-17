@@ -139,7 +139,7 @@ fn wikipedia_opens_a_clear_match_and_switches_matches_and_languages() {
     capture(&mut lookup, &t, screen, "wikipedia-article");
     // The article's words can't be looked up.
     let body = lookup.body;
-    tap(&mut lookup, crate::geom::Point::new(body.x + t.mm(3.0), body.y + t.mm(2.0)), &t, screen);
+    tap(&mut lookup, verso_core::geom::Point::new(body.x + t.mm(3.0), body.y + t.mm(2.0)), &t, screen);
     draw_hints(&mut lookup, &t, screen, &mut text);
     assert_eq!((lookup.depth(), hits()), (0, 2));
     // Another match opens on its first page; one seen before isn't asked for again.

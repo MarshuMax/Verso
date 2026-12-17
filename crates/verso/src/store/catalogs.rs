@@ -25,12 +25,12 @@
 //! Settings screen and the web app call them.
 #![cfg_attr(not(test), allow(dead_code))]
 use super::{Store, atomic_bytes, set_aside};
-use crate::lock::MutexExt;
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use std::fmt;
 use std::io::Read;
 use std::path::Path;
+use verso_core::lock::MutexExt;
 
 /// The most catalogues Verso keeps.
 pub const MAX_CATALOGS: usize = 50;

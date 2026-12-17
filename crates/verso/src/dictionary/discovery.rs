@@ -76,8 +76,8 @@ impl Dictionary {
         let source = sources.get(self.source).map_or_else(String::new, Source::label);
         format!(
             "{} · {}",
-            crate::gfx::isolate_bidi(&source),
-            crate::gfx::isolate_bidi(&self.relative.display().to_string())
+            verso_core::gfx::isolate_bidi(&source),
+            verso_core::gfx::isolate_bidi(&self.relative.display().to_string())
         )
     }
 }

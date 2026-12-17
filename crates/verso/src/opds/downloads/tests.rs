@@ -9,11 +9,11 @@ use crate::library::format::BookFormat;
 use crate::library::intake::FREE_SPACE_RESERVE;
 use crate::net::tests::{Gate, Reply as Serve, Server};
 use crate::opds::feed::{Access, Acquisition, Entry, EntryKind};
-use crate::platform::Waker;
 use crate::store::Catalog;
 use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::time::Duration;
+use verso_core::device::Waker;
 
 const EPUB: &[u8] = include_bytes!("../../../tests/fixtures/library2.epub");
 const EPUB_TITLE: &str = "Quiet & Calm";

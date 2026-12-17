@@ -91,7 +91,7 @@ impl Books {
             BookAction::Delete => {
                 if let Some(book) = self.book(&id) {
                     let title: String = book.metadata.title.chars().take(160).collect();
-                    let bidi = crate::gfx::isolate_bidi(&title);
+                    let bidi = verso_core::gfx::isolate_bidi(&title);
                     let message = cx.l10n.fmt("library-delete-book-body", &[("title", bidi.as_ref().into())]);
                     self.overlay = Some(Overlay::Confirm(ConfirmDelete::new(
                         cx.theme,
@@ -240,7 +240,8 @@ impl Books {
     /// From a book's Details: asks before resetting its reading stats.
     pub(super) fn ask_reset_stats(&mut self, id: String, cx: &mut EventCx) {
         let name = self.book(&id).map(|b| b.metadata.title.clone()).unwrap_or_default();
-        let message = cx.l10n.fmt("stats-reset-book-message", &[("title", crate::gfx::isolate_bidi(&name).into())]);
+        let message =
+            cx.l10n.fmt("stats-reset-book-message", &[("title", verso_core::gfx::isolate_bidi(&name).into())]);
         self.overlay = Some(Overlay::Confirm(ConfirmDelete::with_action(
             cx.theme,
             self.screen,
@@ -854,7 +855,7 @@ impl Books {
         let changes = self.library.change_paths(deletion.changes);
         self.forget_deleted(&book.id);
         self.apply_changes(changes, cx);
-        let title = crate::gfx::isolate_bidi(&book.metadata.title);
+        let title = verso_core::gfx::isolate_bidi(&book.metadata.title);
         let key = match deletion.sidecar_error {
             None => "library-deleted-name",
             Some(_) => "library-deleted-book-keep-sidecar",

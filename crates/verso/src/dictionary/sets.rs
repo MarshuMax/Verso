@@ -3,10 +3,10 @@
 //! Each set keeps its enabled dictionaries first, in lookup order, and the
 //! disabled ones after them: turning one on adds it at the end of the enabled
 //! ones, and turning one off moves it to the top of the disabled ones.
-use super::languages::{Script, language_scripts, normalize_language, word_script};
 use super::{Dictionary, Preference};
 use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
+use verso_core::dictionary::languages::{Script, language_scripts, normalize_language, word_script};
 
 pub const DEFAULT: &str = "default";
 

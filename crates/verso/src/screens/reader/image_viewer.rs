@@ -10,7 +10,6 @@
 mod picture;
 
 use crate::document::ViewerImage;
-use crate::geom::{Point, Rect};
 use crate::gfx::{HAlign, Icon};
 use crate::platform::RefreshMode;
 use crate::screens::EventCx;
@@ -19,6 +18,7 @@ use crate::ui::theme::{FILL, INK, INK3, LINE, PAPER, Theme};
 use crate::ui::widget::DrawCx;
 use crate::ui::widgets::IconButton;
 use picture::{Picture, ZOOMS};
+use verso_core::geom::{Point, Rect};
 
 /// The bar's height and its buttons' size.
 const BAR_MM: f32 = 14.0;

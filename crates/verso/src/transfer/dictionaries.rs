@@ -4,13 +4,13 @@
 //! batches, unpack `.syn.dz`, validate with `Info::read` and `companion`, and
 //! delete native dictionaries through the dictionary worker.
 
-use crate::lock::MutexExt;
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
+use verso_core::lock::MutexExt;
 
 use serde_json::{Value, json};
 

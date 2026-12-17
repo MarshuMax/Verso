@@ -13,7 +13,7 @@ use std::time::Duration;
 use ureq::unversioned::resolver::DefaultResolver;
 use ureq::unversioned::transport::{ConnectionDetails, Connector, DefaultConnector, Transport};
 
-use crate::lock::MutexExt;
+use verso_core::lock::MutexExt;
 
 /// What requests say unless a client is told otherwise: the app and its
 /// version, and nothing else.

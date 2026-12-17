@@ -4,11 +4,10 @@
 use super::*;
 use crate::{
     dictionary::{Preference, sets::Preferences},
-    gfx::Icon,
-    gfx::{Canvas, IconRenderer},
+    gfx::{Canvas, Icon, IconRenderer},
     net::tests::{Reply as Http, Server},
     online::Service,
-    platform::{Waker, wifi::Link},
+    platform::wifi::Link,
     store::Store,
     ui::gesture::Direction,
 };
@@ -20,6 +19,7 @@ use std::{
     },
     time::{Duration, Instant},
 };
+use verso_core::device::Waker;
 
 mod basics;
 mod card;
@@ -97,7 +97,7 @@ fn wait(lookup: &mut Lookup, t: &Theme, screen: Rect) {
         std::thread::yield_now();
     }
 }
-fn tap(lookup: &mut Lookup, point: crate::geom::Point, t: &Theme, screen: Rect) -> Option<LookupEvent> {
+fn tap(lookup: &mut Lookup, point: verso_core::geom::Point, t: &Theme, screen: Rect) -> Option<LookupEvent> {
     cx(t, screen, |cx| {
         lookup.on_gesture(&Gesture::Down(point), cx);
         lookup.on_gesture(&Gesture::Tap(point), cx)

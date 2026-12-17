@@ -16,10 +16,10 @@ pub(crate) mod tests;
 
 pub use keeper::{CONNECT_WAIT, Hold, Keeper, Radio, State, Wait};
 
-use crate::lock::MutexExt;
 use anyhow::Result;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
+use verso_core::lock::MutexExt;
 
 /// The simulator's switch, for its pretend SSH address.
 #[cfg(not(feature = "kindle"))]

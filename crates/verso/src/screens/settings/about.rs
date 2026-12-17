@@ -19,7 +19,6 @@ use std::time::{Duration, Instant};
 
 use super::model::{Page, Row, RowEvent, RowId, Section};
 use super::{Env, PageId};
-use crate::geom::Rect;
 use crate::gfx::{HAlign, TextRenderer};
 use crate::i18n::L10n;
 use crate::platform::sysinfo::{self, CpuSample, Snapshot, Storage};
@@ -29,6 +28,7 @@ use crate::ui::theme::{INK2, Theme};
 use crate::ui::widget::DrawCx;
 use crate::ui::widgets::ButtonKind;
 use fluent_bundle::FluentValue;
+use verso_core::geom::Rect;
 
 /// One key-value line. Tuned with the section label so the whole page fits
 /// a 6" portrait screen (see `every_page_fits_every_screen`).

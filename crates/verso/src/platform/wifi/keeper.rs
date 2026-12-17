@@ -30,17 +30,18 @@
 //! connected yet, the link is read every `LINK_POLL`, and every `WAIT_POLL`
 //! while a thread waits for it (`Hold::wait_connected`).
 
-use crate::lock::MutexExt;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
+use verso_core::lock::MutexExt;
 
 use anyhow::Result;
 
 use super::Link;
-use crate::platform::{NetError, Waker};
+use crate::platform::NetError;
+use verso_core::device::Waker;
 
 /// How long Wi-Fi stays on after the last hold is dropped, so a second
 /// lookup doesn't wait for a reconnect.

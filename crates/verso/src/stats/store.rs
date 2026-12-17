@@ -21,12 +21,12 @@
 //! gone (statistics reset while its book is open) starts a session again
 //! with only what it read after.
 use super::{BookStats, Day, SESSION_MERGE_GAP, Sitting, Title, Totals, Zone};
-use crate::lock::MutexExt;
 use crate::store::BookState;
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
+use verso_core::lock::MutexExt;
 
 /// The schema these files are written in. A file with a higher version is
 /// from a newer Verso (before a rollback): reads ignore it and writers refuse

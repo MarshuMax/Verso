@@ -7,15 +7,15 @@
 //! A page counts once, when it is left after a kept dwell or at a barrier,
 //! however often an overlay paused it. Pace (`chars`, `timed_secs`) comes
 //! only from forward turns onto the next page off a page timed whole since
-//! it arrived by a forward turn or jump, like `reader::speed::Sampler`.
+//! it arrived by a forward turn or jump, like `verso_core::reader::speed::Sampler`.
 //!
 //! Durations are monotonic; the wall clock only dates sittings, and a
 //! sitting never spans local midnight or a pause over `SESSION_MERGE_GAP`.
 use super::{
     CHECKPOINT, CLOCK_SET, Dated, Day, MAX_DWELL, MIN_DWELL, MIN_SESSION_SECS, SESSION_MERGE_GAP, Sitting, Totals, Zone,
 };
-use crate::reader::speed::Turn;
 use std::time::{Duration, Instant};
+use verso_core::reader::speed::Turn;
 
 /// A moment on both clocks.
 #[derive(Clone, Copy, Debug)]
@@ -152,7 +152,7 @@ impl ReadingTracker {
             if let (Turn::Forward, true, true, Some(took), Some(from), Some(to)) =
                 (turn, next, page.timed, kept, page.mark.offset, mark.offset)
                 && to > from
-                && crate::reader::speed::sample_rate(to - from, took).is_some()
+                && verso_core::reader::speed::sample_rate(to - from, took).is_some()
             {
                 open.chars += to - from;
                 open.timed += took;

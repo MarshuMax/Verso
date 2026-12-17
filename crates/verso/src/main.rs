@@ -34,7 +34,6 @@ mod clock;
 mod dictionary;
 mod document;
 mod frame_watch;
-mod geom;
 mod gfx;
 mod guide;
 mod i18n;
@@ -42,7 +41,6 @@ mod i18n;
 #[cfg_attr(not(test), allow(dead_code))]
 mod koreader;
 mod library;
-mod lock;
 mod logging;
 mod markdown;
 mod net;
@@ -51,7 +49,6 @@ mod online;
 #[cfg_attr(not(test), allow(dead_code))]
 mod opds;
 mod page_layout;
-mod perf;
 mod platform;
 mod reader;
 mod report;
@@ -70,10 +67,10 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result, bail};
 
 use app::App;
-use geom::Point;
 use platform::{Event, RefreshMode, ScriptStep, TextInput};
 use screens::Screen;
 use ui::gesture::{GestureConfig, GestureDetector};
+use verso_core::geom::Point;
 
 /// Events handled at most before drawing a frame.
 const MAX_BATCH: usize = 64;
@@ -246,7 +243,7 @@ fn parse_args() -> Result<Options> {
 fn start_screens(
     name: Option<&str>,
     theme: &ui::theme::Theme,
-    rect: geom::Rect,
+    rect: verso_core::geom::Rect,
     worker: std::rc::Rc<document::thread::Worker>,
     store: store::Store,
     net: std::sync::Arc<screens::top_drawer::DrawerWorker>,
@@ -290,7 +287,7 @@ fn start_screens(
 fn relayout_screens(
     name: Option<&str>,
     theme: &ui::theme::Theme,
-    rect: geom::Rect,
+    rect: verso_core::geom::Rect,
     worker: std::rc::Rc<document::thread::Worker>,
     store: store::Store,
     net: std::sync::Arc<screens::top_drawer::DrawerWorker>,
@@ -422,7 +419,7 @@ fn run() -> Result<i32> {
     log::info!("{session}");
 
     let theme = ui::theme::Theme::for_dpi(info.dpi);
-    let bounds = geom::Rect::new(0, 0, info.width as i32, info.height as i32);
+    let bounds = verso_core::geom::Rect::new(0, 0, info.width as i32, info.height as i32);
     let worker = std::rc::Rc::new(document::thread::Worker::new(info.dpi, info.color, platform.waker()));
     let store = store.with_fonts(worker.shared_fonts());
     worker.set_dark(settings.dark_mode);
@@ -543,7 +540,7 @@ fn run() -> Result<i32> {
     app.refresh_all(RefreshMode::Full);
     let mut first_frame = true;
     let mut quit = false;
-    let mut perf = perf::SessionPerf::default();
+    let mut perf = verso_core::perf::SessionPerf::default();
     // When the last finger lifted: a page turn is timed from there.
     let mut last_release: Option<Instant> = None;
     let mut watch = frame_watch::FrameWatch::new(platform::SHARED_SCREEN);
@@ -893,7 +890,7 @@ fn run() -> Result<i32> {
         // Closed cleanly before the started delay ran out: it works.
         update::mark_started();
     }
-    log::info!("{}", perf.summary(perf::peak_rss_kib(), platform.failed_refreshes()));
+    log::info!("{}", perf.summary(verso_core::perf::peak_rss_kib(), platform.failed_refreshes()));
     let code = app.exit_code();
     // Screens let go of Wi-Fi as they close; a switch that starts still finishes.
     drop(app);

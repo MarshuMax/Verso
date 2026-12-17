@@ -10,7 +10,7 @@ use super::*;
 /// Real cover changes are batched into one index publication per interval.
 const PUBLISH_INTERVAL: Duration = Duration::from_millis(250);
 
-pub(super) fn cover_key(book: &Book, color: crate::gfx::ColorMode, stretch: bool) -> String {
+pub(super) fn cover_key(book: &Book, color: verso_core::gfx::ColorMode, stretch: bool) -> String {
     match &book.cover {
         Cover::Ready(key) | Cover::Unavailable(key) => key.clone(),
         Cover::Pending => covers::key(book, color, stretch),
@@ -21,7 +21,7 @@ pub(super) fn cover_key(book: &Book, color: crate::gfx::ColorMode, stretch: bool
 pub(super) fn stale_cover_keys(
     old: &LibraryIndex,
     new: &LibraryIndex,
-    color: crate::gfx::ColorMode,
+    color: verso_core::gfx::ColorMode,
     stretch: bool,
 ) -> Vec<String> {
     let kept: HashSet<String> =

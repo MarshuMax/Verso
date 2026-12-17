@@ -309,7 +309,7 @@ impl Reader {
                         return Action::None;
                     }
                     if let LookupEvent::PickStyle = event {
-                        let color = self.store.color_mode() == crate::gfx::ColorMode::Color32;
+                        let color = self.store.color_mode() == verso_core::gfx::ColorMode::Color32;
                         lookup.pick_style(cx.theme, self.store.settings().highlight, color);
                         return Action::None;
                     }
@@ -365,7 +365,7 @@ impl Reader {
                 match event {
                     Some(SelectionAction::Highlight) => self.save_highlight(None, cx),
                     Some(SelectionAction::PickStyle) => {
-                        let color = self.store.color_mode() == crate::gfx::ColorMode::Color32;
+                        let color = self.store.color_mode() == verso_core::gfx::ColorMode::Color32;
                         actions.pick_style(cx.theme, self.store.settings().highlight, color);
                     }
                     Some(SelectionAction::HighlightAs(mark)) => self.save_highlight(Some(mark), cx),
@@ -749,7 +749,7 @@ impl Reader {
     /// The footer's hit area: the whole band below the text, full width,
     /// when it holds the bottom bar or the progress line (the bar alone is
     /// too thin to hold). A progress line at the top is not the footer.
-    pub(super) fn on_footer(&self, p: crate::geom::Point, t: &Theme) -> bool {
+    pub(super) fn on_footer(&self, p: verso_core::geom::Point, t: &Theme) -> bool {
         if self.shown.is_none() {
             return false;
         }

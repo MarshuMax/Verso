@@ -23,7 +23,6 @@ use crate::{
         Opening, PageMap, PageNumbering,
         thread::{Command, OpeningRequest, Reply, Resolved, Worker},
     },
-    geom::Rect,
     gfx::{HAlign, Icon},
     i18n::L10n,
     page_layout::PageNumbers,
@@ -42,6 +41,7 @@ use crate::{
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::path::PathBuf;
+use verso_core::geom::Rect;
 #[derive(Default)]
 pub(super) struct State {
     pub l10n: L10n,

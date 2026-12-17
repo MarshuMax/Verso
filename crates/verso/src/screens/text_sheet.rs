@@ -21,7 +21,6 @@ mod sheet;
 use menu::{listing_folders, menu_fonts};
 
 use crate::document::{Alignment, FontFace, Paragraphs, Steps, Typography};
-use crate::geom::{Point, Rect};
 use crate::gfx::{HAlign, Icon};
 use crate::i18n::L10n;
 use crate::platform::RefreshMode;
@@ -37,6 +36,7 @@ use std::borrow::Cow;
 use std::path::Path;
 use std::time::Instant;
 use unicode_script::Script;
+use verso_core::geom::{Point, Rect};
 use verso_update::check::Module;
 
 pub enum TextEvent {

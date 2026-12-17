@@ -1,18 +1,17 @@
 //! Reader logic independent of widgets and crengine.
 pub mod bars;
 pub mod hidden;
-pub mod speed;
 use crate::document::{
     TocEntry,
     thread::{LAST_PART, Page},
 };
-use crate::geom::{Point, Rect};
 use crate::platform::RefreshMode;
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
+use verso_core::geom::{Point, Rect};
 
 /// The book's text offsets: total length, where chapters start, where the
 /// hidden ranges and saved annotations start, and where the book opened.
@@ -703,7 +702,7 @@ mod tests {
                 number,
                 part,
                 parts,
-                color: crate::gfx::ColorMode::Gray8,
+                color: verso_core::gfx::ColorMode::Gray8,
                 pixels: vec![].into(),
                 position: Position::default(),
                 progress: 0,
@@ -765,7 +764,7 @@ mod tests {
                 number,
                 part: 0,
                 parts: 1,
-                color: crate::gfx::ColorMode::Color32,
+                color: verso_core::gfx::ColorMode::Color32,
                 pixels: vec![0; len].into(),
                 position: Position::default(),
                 progress: 0,

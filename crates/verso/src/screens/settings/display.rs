@@ -3,7 +3,6 @@
 //! (on Kindles whose display can), Font's own hinting, and the Interface
 //! (font, Dark mode, Top Drawer) and Sleep screen pages.
 use crate::document::FontHinting;
-use crate::geom::{Point, Rect};
 use crate::gfx::{HAlign, TextRenderer};
 use crate::i18n::{self, L10n};
 use crate::platform::Orientation;
@@ -14,6 +13,7 @@ use crate::ui::gesture::Gesture;
 use crate::ui::theme::{INK2, Theme};
 use crate::ui::widget::DrawCx;
 use crate::ui::widgets::{RotationPicker, Row as ListRow, rotation_picker};
+use verso_core::geom::{Point, Rect};
 
 use super::layout::{LABEL_MM, NOTE_GAP_MM};
 use super::model::{Page, Row, RowEvent, RowId, Section};

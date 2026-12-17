@@ -14,7 +14,6 @@ use super::home::Summary;
 use super::previews;
 use super::sort::{self, Sort};
 use super::{Book, Cover, LibraryIndex, Metadata, PathChange, Stamp, assign_ids, covers, read_metadata, sleep};
-use crate::platform::Waker;
 use crate::store::{BookState, FolderPreview, Store, book_id_with_size};
 use anyhow::Result;
 use sha2::{Digest, Sha256};
@@ -25,6 +24,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, Weak};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant, UNIX_EPOCH};
+use verso_core::device::Waker;
 
 mod background;
 mod cover_work;

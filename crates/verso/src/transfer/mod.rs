@@ -24,16 +24,16 @@ mod server;
 mod translate;
 mod upload;
 
-use crate::lock::MutexExt;
 use std::net::Ipv4Addr;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, Weak};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
+use verso_core::lock::MutexExt;
 
 use crate::library::worker::Worker as LibraryWorker;
-use crate::platform::{Battery, Waker, wifi};
+use crate::platform::wifi;
 use crate::store::Store;
 use api::{Api, Context};
 use auth::Auth;
@@ -46,6 +46,7 @@ use screenshots::Screenshots;
 use server::{Server, Timeouts};
 use translate::Translate;
 use upload::ActivitySink;
+use verso_core::device::{Battery, Waker};
 
 pub use device::Device;
 #[cfg(test)]

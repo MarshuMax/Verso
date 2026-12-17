@@ -150,9 +150,9 @@ pub(super) fn color_draw_checks(engine: &CreEngine, layout: &Layout) {
 /// raster averaged down under `MAX_IMAGE_PIXELS`, and no reply to a press
 /// from another layout.
 pub(super) fn viewer_image_checks(engine: &CreEngine, layout: &Layout) {
-    use crate::gfx::ColorMode;
     use std::io::Write;
     use thread::{ImageRequest, Reply, image_reply};
+    use verso_core::gfx::ColorMode;
     let path = std::env::temp_dir().join(format!("verso-viewer-images-{}.epub", std::process::id()));
     let png = |image: image::DynamicImage| {
         let mut out = std::io::Cursor::new(Vec::new());

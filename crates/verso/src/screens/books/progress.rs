@@ -4,10 +4,10 @@
 //! whole strip or as long as the book (Settings → Library → Progress bars).
 //! Both views lay their bars out here. A bar stays inside the cover cell or
 //! row that is already drawn, so it needs no refresh hint of its own.
-use crate::geom::Rect;
 use crate::store::{BookState, ProgressStyle, Settings};
 use crate::ui::theme::{INK, INK3, PAPER, Theme};
 use crate::ui::widget::DrawCx;
+use verso_core::geom::Rect;
 
 /// The bar's height, and a read dot's side.
 const BAR_MM: f32 = 0.8;

@@ -11,7 +11,6 @@ use std::cell::Cell;
 use std::time::Instant;
 
 use crate::clock::LocalDateTime;
-use crate::geom::Rect;
 use crate::i18n::L10n;
 use crate::screens::format;
 use crate::screens::{Action, EventCx};
@@ -22,6 +21,7 @@ use crate::ui::gesture::Gesture;
 use crate::ui::theme::Theme;
 use crate::ui::widget::DrawCx;
 use crate::ui::widgets::{Button, ButtonKind};
+use verso_core::geom::Rect;
 
 use super::model::{Page, Row, RowEvent, RowId, Section};
 use super::{Env, PageId, relabel_due, save};

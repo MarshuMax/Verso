@@ -100,13 +100,13 @@ use super::{
     Config, Details, Key, Local, Login, Preset, ReadestLogin, Remote, Seen, Server, SyncError, WifiRule, fresh,
     may_push,
 };
-use crate::lock::MutexExt;
 use crate::platform::wifi::{self, Hold, Keeper, Link};
-use crate::platform::{Battery, Waker};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, mpsc};
 use std::time::{Duration, Instant};
+use verso_core::device::{Battery, Waker};
+use verso_core::lock::MutexExt;
 
 mod clippings;
 mod sign_in;

@@ -29,7 +29,6 @@
 //! second non-`stale` `401` as a wrong password even under a fresh nonce,
 //! while bounding `stale=true` retries.
 use super::url::resolve;
-use crate::lock::MutexExt;
 use crate::net::{Answer, Client, FetchError, SaveError};
 use base64::Engine;
 use md5::{Digest, Md5};
@@ -40,6 +39,7 @@ use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use verso_core::lock::MutexExt;
 
 /// How many redirects one request follows.
 const MAX_REDIRECTS: usize = 5;

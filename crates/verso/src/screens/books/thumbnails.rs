@@ -1,8 +1,7 @@
 //! Decoded library covers: a byte-bounded cache that keeps the pages next to
 //! the current one, a background decoder that prepares them, and the visible
 //! strips of Stack covers behind the front one.
-use crate::geom::Rect;
-use crate::gfx::{Canvas, ColorMode, dither_picture};
+use crate::gfx::Canvas;
 use crate::library::{
     Book, Cover,
     covers::{self, CoverImage},
@@ -11,6 +10,8 @@ use crate::store::Store;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
+use verso_core::geom::Rect;
+use verso_core::gfx::{ColorMode, dither_picture};
 
 /// How a decoded cover is fitted to its slot.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -118,7 +119,7 @@ impl CachedCover {
             Self::Full(CoverImage::Gray(image)) => image.get_pixel(x, y)[0],
             Self::Full(CoverImage::Rgb(image)) => {
                 let p = image.get_pixel(x, y).0;
-                crate::gfx::luma(p[0], p[1], p[2])
+                verso_core::gfx::luma(p[0], p[1], p[2])
             }
             Self::Behind { top, right, w, d, rgb, .. } => {
                 let bpp = if *rgb { 3 } else { 1 };
@@ -130,7 +131,7 @@ impl CachedCover {
                     let i = ((y - *d) * *d + rx) as usize * bpp;
                     &right[i..i + bpp]
                 };
-                if *rgb { crate::gfx::luma(slice[0], slice[1], slice[2]) } else { slice[0] }
+                if *rgb { verso_core::gfx::luma(slice[0], slice[1], slice[2]) } else { slice[0] }
             }
         }
     }

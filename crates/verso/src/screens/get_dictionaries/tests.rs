@@ -171,7 +171,7 @@ fn row_state_follows_the_catalog_and_installed_packs() {
 /// rebuilding rows; rows rebuild once when the debounced query changes.
 #[test]
 fn typing_rebuilds_rows_once_per_changed_query() {
-    use crate::geom::Point;
+    use verso_core::geom::Point;
 
     let dir = tempfile::tempdir().unwrap();
     let store = Store::at(dir.path().to_owned());

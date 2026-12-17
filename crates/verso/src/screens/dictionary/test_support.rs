@@ -5,7 +5,8 @@ use super::*;
 
 /// The card on each tab, at both edges, with the pager where it has one.
 pub(in crate::screens) fn fit_samples(t: &Theme, screen: Rect, l10n: L10n) -> Vec<crate::ui::fit::Parts> {
-    use crate::{platform::Waker, store::Store, ui::fit::Parts};
+    use crate::{store::Store, ui::fit::Parts};
+    use verso_core::device::Waker;
     let root = std::env::temp_dir().join(format!("verso-lookup-fit-{}", std::process::id()));
     let worker = Rc::new(Worker::new(Store::at(root), Waker::new(|| {})));
     let word = |y| Rect::new(screen.w / 4, y, t.mm(15.0), t.mm(4.0));

@@ -6,8 +6,11 @@ use std::time::{Duration, Instant};
 
 use anyhow::Result;
 
-use crate::geom::{Point, Rect};
-use crate::gfx::{Canvas, ColorMode};
+use verso_core::device::{Battery, Waker};
+
+use crate::gfx::Canvas;
+use verso_core::geom::{Point, Rect};
+use verso_core::gfx::ColorMode;
 
 #[cfg_attr(not(feature = "kindle"), allow(dead_code))]
 pub mod ambient;
@@ -511,19 +514,6 @@ pub enum TextInput {
     Dismiss,
 }
 
-/// A thread-safe way to interrupt a platform's blocking event wait.
-#[derive(Clone)]
-pub struct Waker(std::sync::Arc<dyn Fn() + Send + Sync>);
-
-impl Waker {
-    pub fn new(wake: impl Fn() + Send + Sync + 'static) -> Self {
-        Self(std::sync::Arc::new(wake))
-    }
-    pub fn wake(&self) {
-        (self.0)();
-    }
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Frontlight {
     pub brightness: u8,
@@ -537,12 +527,6 @@ pub struct Frontlight {
 pub struct StartupLight {
     pub light: Option<Frontlight>,
     pub sensor: bool,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Battery {
-    pub percent: u8,
-    pub charging: bool,
 }
 
 pub trait Platform {

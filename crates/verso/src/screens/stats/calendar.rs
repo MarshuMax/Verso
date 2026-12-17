@@ -15,7 +15,6 @@ use std::borrow::Cow;
 
 use super::overview::{Sizes, period_label};
 use super::{compact, days, duration, line_h, long_date, pages, session_h, short_duration, short_pages};
-use crate::geom::{Point, Rect};
 use crate::gfx::{HAlign, Icon, TextStyle, Weight};
 use crate::i18n::L10n;
 use crate::stats::Day;
@@ -24,6 +23,7 @@ use crate::ui::gesture::{Direction, Gesture};
 use crate::ui::theme::{FILL, INK, INK_FILL, INK2, INK3, LINE, PAPER, Theme};
 use crate::ui::widget::DrawCx;
 use crate::ui::widgets::{IconButton, Pager, PagerEvent, Sheet, Toggle};
+use verso_core::geom::{Point, Rect};
 
 const WEEKDAY_SHORT_KEYS: [&str; 7] = [
     "weekday-short-1",

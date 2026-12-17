@@ -62,7 +62,7 @@ fn every_page_fits_every_screen() {
             errors.extend(fit(&t, screen, &store, reading::PagesPage::new(store.clone())));
             errors.extend(fit(&t, screen, &store, reading::TapZonesPage::new(screen, store.clone())));
             errors.extend(fit(&t, screen, &store, interface::KeyboardLayoutsPage::new(store.clone())));
-            let colour = store.clone().with_color(crate::gfx::ColorMode::Color32);
+            let colour = store.clone().with_color(verso_core::gfx::ColorMode::Color32);
             errors.extend(fit(&t, screen, &colour, reading::HighlightsPage::new(colour.clone())));
             let sensor = store.clone().with_accelerometer(dpi >= 300);
             errors.extend(fit(&t, screen, &sensor, display::DisplayPage::new(super::screen::tests::env(&sensor))));
@@ -385,7 +385,7 @@ fn summaries_follow_the_settings() {
     );
     assert_eq!(PageId::Text.summary(&store), "Literata · 10 pt");
     // The highlight's colour only where colours show.
-    let colour = store.clone().with_color(crate::gfx::ColorMode::Color32);
+    let colour = store.clone().with_color(verso_core::gfx::ColorMode::Color32);
     assert_eq!(PageId::Highlights.summary(&colour), "Highlight · Yellow");
     store.update_settings(|s| s.highlight.style = crate::annotations::Style::Underline).unwrap();
     assert_eq!(PageId::Highlights.summary(&store), "Underline");

@@ -5,7 +5,6 @@
 use std::time::Instant;
 
 use crate::document::TocEntry;
-use crate::geom::Rect;
 use crate::i18n::L10n;
 use crate::page_layout::ProgressLine;
 use crate::screens::reader::layout::{LayoutEvent, LayoutView, sample_data, sample_toc};
@@ -14,6 +13,7 @@ use crate::store::{Settings, Store};
 use crate::ui::gesture::Gesture;
 use crate::ui::theme::Theme;
 use crate::ui::widget::DrawCx;
+use verso_core::geom::Rect;
 
 use super::{PageId, PendingSave, SettingsScreen};
 

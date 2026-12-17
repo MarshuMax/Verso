@@ -1,8 +1,8 @@
 //! Opening books, the reader's replies and return, reading states, library
 //! warm-up and background pre-layout.
 use super::*;
-use crate::platform::Battery;
 use crate::store::PrelayoutMode;
+use verso_core::device::Battery;
 
 pub(super) fn prelayout_allowed(mode: PrelayoutMode, battery: Option<Battery>) -> bool {
     match mode {

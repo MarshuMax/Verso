@@ -4,7 +4,6 @@
 use std::time::Instant;
 
 use crate::document::{Alignment, FontFace, PUBLISHER_FONT, Paragraphs, Typography};
-use crate::geom::Rect;
 use crate::gfx::{Family, HAlign, TextRenderer, TextStyle, Weight};
 use crate::i18n::L10n;
 use crate::platform::KeyAction;
@@ -16,12 +15,13 @@ use crate::ui::gesture::Gesture;
 use crate::ui::theme::{INK, INK2, PAPER, Theme};
 use crate::ui::widget::DrawCx;
 use crate::ui::widgets::TopBar;
+use verso_core::geom::Rect;
 
 use super::{Env, PageId, PendingSave, SettingsScreen};
 
 /// Current font and size, for Reading's link row and Settings search.
 pub(super) fn summary(s: &Settings, l10n: L10n) -> String {
-    let font = crate::gfx::isolate_bidi(&s.typography.font);
+    let font = verso_core::gfx::isolate_bidi(&s.typography.font);
     l10n.fmt("text-summary", &[("font", font.into()), ("size", (s.typography.size_pt.round() as i32).into())])
 }
 

@@ -38,10 +38,10 @@ pub struct PageInfo {
     pub panels: bool,
     /// A PDF page shown as a Grid quarter (Grid view, Panels off).
     pub grid: bool,
-    pub links: Vec<(usize, crate::geom::Rect)>,
+    pub links: Vec<(usize, verso_core::geom::Rect)>,
     /// Where each image is drawn; the index is the image's number for
     /// `CreDocument::image`.
-    pub images: Vec<crate::geom::Rect>,
+    pub images: Vec<verso_core::geom::Rect>,
 }
 
 /// The most pixels an image decodes to for the viewer: 4 MiB as gray,
@@ -151,7 +151,7 @@ pub fn effective_shaping(setting: TextShaping, language: &str, title: &str) -> T
                 | Script::Tibetan
         )
     };
-    if let Some(script) = crate::gfx::script_for_language(language) {
+    if let Some(script) = verso_core::gfx::script_for_language(language) {
         if needs_full(script) { TextShaping::Full } else { TextShaping::Light }
     } else if title.chars().any(|c| needs_full(c.script())) {
         TextShaping::Full
@@ -169,7 +169,7 @@ pub fn book_is_rtl(progression: Option<crate::library::PageProgression>, languag
     match progression {
         Some(crate::library::PageProgression::Rtl) => true,
         Some(crate::library::PageProgression::Ltr) => false,
-        None => crate::gfx::script_for_language(language).is_some_and(crate::gfx::is_rtl_script),
+        None => verso_core::gfx::script_for_language(language).is_some_and(verso_core::gfx::is_rtl_script),
     }
 }
 
@@ -362,7 +362,7 @@ pub struct Selection {
     pub range: TextRange,
     pub text: String,
     /// Screen coordinates on the explicitly requested page.
-    pub rects: Vec<crate::geom::Rect>,
+    pub rects: Vec<verso_core::geom::Rect>,
     pub start_page: usize,
     pub start_visible: bool,
     pub end_visible: bool,
@@ -412,11 +412,11 @@ pub struct TextLine {
 
 #[derive(Clone, Debug)]
 pub enum SelectionQuery {
-    Word(crate::geom::Point),
+    Word(verso_core::geom::Point),
     /// Union a word with the fixed anchor; a collapsed anchor adjusts a handle.
     Extend {
         anchor: TextRange,
-        focus: crate::geom::Point,
+        focus: verso_core::geom::Point,
     },
     #[allow(dead_code)] // Public extraction API for subsequent reading tools; exercised by engine tests.
     Range(TextRange),

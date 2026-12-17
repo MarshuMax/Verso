@@ -35,13 +35,13 @@ use super::client::{CatalogueClient, ClientError, content_disposition_filename, 
 use super::feed::{Access, Acquisition, Entry};
 use crate::library::format::BookFormat;
 use crate::library::{Book, LibraryIndex, intake};
-use crate::lock::MutexExt;
 use crate::net::{FetchError, SaveError};
-use crate::platform::Waker;
 use crate::platform::wifi::Hold;
 use crate::store::{Store, atomic_bytes, set_aside};
 use crate::update::CheckError;
 use crate::update::download::Pacer;
+use verso_core::device::Waker;
+use verso_core::lock::MutexExt;
 
 /// The most entry → book records kept (and pruned to, oldest first).
 pub(crate) const RECORDS_LIMIT: usize = 2000;

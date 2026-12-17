@@ -53,9 +53,9 @@ use super::{
 };
 mod panels;
 
-use crate::geom::{Point, Rect};
-use crate::gfx::dither_row;
 use crate::page_layout::PageLayout;
+use verso_core::geom::{Point, Rect};
+use verso_core::gfx::dither_row;
 
 /// The resource store (decoded images, fonts, glyphs) of the open PDF's context.
 const STORE_BYTES: usize = 32 << 20;

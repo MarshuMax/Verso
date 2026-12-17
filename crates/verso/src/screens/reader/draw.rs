@@ -10,8 +10,8 @@ impl Reader {
         if let Some(page) = &self.shown {
             if page.dark == self.dark {
                 match page.color {
-                    crate::gfx::ColorMode::Gray8 => cx.canvas.set_gray(&page.pixels),
-                    crate::gfx::ColorMode::Color32 => cx.canvas.set_rgba_opaque(&page.pixels),
+                    verso_core::gfx::ColorMode::Gray8 => cx.canvas.set_gray(&page.pixels),
+                    verso_core::gfx::ColorMode::Color32 => cx.canvas.set_rgba_opaque(&page.pixels),
                 }
             }
             let layout = &self.settings.page_layout;
@@ -53,7 +53,7 @@ impl Reader {
             // About 0.2 mm on gray screens, half as thick again in colour so
             // a line reads at Kaleido's half-resolution colour.
             let line = t.mm(0.2).max(1);
-            let line = if cx.canvas.mode() == crate::gfx::ColorMode::Color32 { line * 3 / 2 } else { line };
+            let line = if cx.canvas.mode() == verso_core::gfx::ColorMode::Color32 { line * 3 / 2 } else { line };
             crate::document::thread::Paint::draw(&page.painted, cx.canvas, line);
         }
         if matching_page && let Some((_, rects)) = &self.highlight {
@@ -138,7 +138,7 @@ pub(super) fn bar_data<'a>(
         // The book's own speed, else the one carried over from other books
         // (a book with a few samples of its own has started from neither),
         // else a typical one: time left shows from the first page.
-        speed: Some(measured.unwrap_or(crate::reader::speed::TYPICAL_CHARS_PER_SEC)),
+        speed: Some(measured.unwrap_or(verso_core::reader::speed::TYPICAL_CHARS_PER_SEC)),
         speed_estimated: measured.is_none(),
         page_map: Some(page_map),
         stable,

@@ -217,8 +217,8 @@ mod tests {
     use super::super::screen::SettingsPage;
     use super::super::screen::tests::{draw, tap};
     use super::*;
-    use crate::geom::Rect;
     use crate::ui::theme::Theme;
+    use verso_core::geom::Rect;
 
     /// The preset the page shows (None: Custom) and its note.
     fn preset(page: &DarkModePage) -> (Option<usize>, String) {

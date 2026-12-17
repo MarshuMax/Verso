@@ -9,7 +9,6 @@ use crate::document::{
     Position, SearchBatch, SearchHit, SearchStatus, TocEntry,
     thread::{Command, SearchRequest, Worker},
 };
-use crate::geom::{Point, Rect};
 use crate::gfx::{HAlign, Icon, Weight};
 use crate::i18n::L10n;
 use crate::platform::{RefreshMode, TextInput};
@@ -19,6 +18,7 @@ use crate::ui::theme::{INK, INK_FILL, INK2, INK3, LINE, PAPER, Theme};
 use crate::ui::widget::{DrawCx, Press, PressEvent};
 use crate::ui::widgets::{Button, ButtonKind, IconButton, Keyboard, KeyboardLayout, Pager, TextField, TopBar};
 use unicode_segmentation::UnicodeSegmentation;
+use verso_core::geom::{Point, Rect};
 
 /// Must match `SNIPPET_BEFORE` in the crengine shim: a context this long was cut.
 const SNIPPET_BEFORE: usize = 80;
@@ -418,7 +418,10 @@ fn result_context(
     l10n: L10n,
 ) -> String {
     if !stale && let Some(label) = numbering.point_label(page, offset) {
-        l10n.fmt("search-result-page", &[("chapter", crate::gfx::isolate_bidi(chapter).into()), ("page", label.into())])
+        l10n.fmt(
+            "search-result-page",
+            &[("chapter", verso_core::gfx::isolate_bidi(chapter).into()), ("page", label.into())],
+        )
     } else {
         chapter.to_owned()
     }
@@ -546,7 +549,7 @@ enum TokenDir {
 
 fn token_dir(text: &str) -> TokenDir {
     for c in text.chars() {
-        if crate::gfx::is_rtl_char(c) {
+        if verso_core::gfx::is_rtl_char(c) {
             return TokenDir::Rtl;
         }
         if c.is_alphabetic() {

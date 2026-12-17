@@ -40,7 +40,7 @@ fn sleep_pictures_show_their_background_through_see_through_pixels() {
         }
     }
     let info =
-        DeviceInfo { name: "test".into(), width: 600, height: 800, dpi: 150, color: crate::gfx::ColorMode::Gray8 };
+        DeviceInfo { name: "test".into(), width: 600, height: 800, dpi: 150, color: verso_core::gfx::ColorMode::Gray8 };
     // What the panel shows at pixels 0, 1 and 2, over an awake frame of 200,
     // before the picture is dithered to the panel's grays.
     for (background, dark, panel) in [
@@ -57,7 +57,7 @@ fn sleep_pictures_show_their_background_through_see_through_pixels() {
         let flip = if dark { 0xff } else { 0 };
         let shown: Vec<u8> = app.canvas.gray_data()[..3].iter().map(|&p| p ^ flip).collect();
         let mut panel = panel;
-        crate::gfx::dither_row(&mut panel, 0, 0);
+        verso_core::gfx::dither_row(&mut panel, 0, 0);
         assert_eq!(shown, panel, "{background:?} dark {dark}");
     }
 }
@@ -77,7 +77,7 @@ fn landscape_sleep_cover_stands_upright_on_the_panel() {
         }
     }
     let info =
-        DeviceInfo { name: "test".into(), width: 800, height: 600, dpi: 150, color: crate::gfx::ColorMode::Gray8 };
+        DeviceInfo { name: "test".into(), width: 800, height: 600, dpi: 150, color: verso_core::gfx::ColorMode::Gray8 };
     // The marked corner is the cover's top left: the panel's top left in
     // either landscape, and its bottom right only in portrait upside down.
     for orientation in Orientation::ALL {
@@ -96,7 +96,7 @@ fn landscape_sleep_cover_stands_upright_on_the_panel() {
 
     // Dark mode keeps sleep covers identical after panel inversion, with black margins intact.
     for orientation in [Orientation::Portrait, Orientation::Landscape] {
-        for mode in [crate::gfx::ColorMode::Gray8, crate::gfx::ColorMode::Color32] {
+        for mode in [verso_core::gfx::ColorMode::Gray8, verso_core::gfx::ColorMode::Color32] {
             let (w, h) = orientation.screen_size(600, 800);
             struct ColorMarked;
             impl Screen for ColorMarked {
@@ -112,9 +112,9 @@ fn landscape_sleep_cover_stands_upright_on_the_panel() {
             }
             let info = DeviceInfo { name: "test".into(), width: w, height: h, dpi: 150, color: mode };
             let screen_light: Box<dyn Screen> =
-                if mode == crate::gfx::ColorMode::Gray8 { Box::new(Marked) } else { Box::new(ColorMarked) };
+                if mode == verso_core::gfx::ColorMode::Gray8 { Box::new(Marked) } else { Box::new(ColorMarked) };
             let screen_dark: Box<dyn Screen> =
-                if mode == crate::gfx::ColorMode::Gray8 { Box::new(Marked) } else { Box::new(ColorMarked) };
+                if mode == verso_core::gfx::ColorMode::Gray8 { Box::new(Marked) } else { Box::new(ColorMarked) };
             let mut light_app = App::new(&info, Theme::for_dpi(150), screen_light);
             let mut dark_app = App::new(&info, Theme::for_dpi(150), screen_dark);
             light_app.set_orientation(orientation);
@@ -128,10 +128,10 @@ fn landscape_sleep_cover_stands_upright_on_the_panel() {
                 let mut out = vec![9u8; 600 * 800 * bpp];
                 let (bounds, scratch) = (app.canvas.bounds(), &mut crate::gfx::RotateScratch::default());
                 match mode {
-                    crate::gfx::ColorMode::Gray8 => {
+                    verso_core::gfx::ColorMode::Gray8 => {
                         app.canvas.copy_gray_oriented(bounds, orientation, &mut out, 600, scratch, invert)
                     }
-                    crate::gfx::ColorMode::Color32 => {
+                    verso_core::gfx::ColorMode::Color32 => {
                         app.canvas.copy_rgba_oriented(bounds, orientation, &mut out, 600, scratch, invert, false)
                     }
                 };
@@ -172,7 +172,8 @@ fn wake_cleanup_targets_the_panel_bottom() {
         (Orientation::LandscapeFlipped, Rect::new(719, 0, 81, 600)),
     ] {
         let (width, height) = orientation.screen_size(600, 800);
-        let info = DeviceInfo { name: "test".into(), width, height, dpi: 150, color: crate::gfx::ColorMode::Gray8 };
+        let info =
+            DeviceInfo { name: "test".into(), width, height, dpi: 150, color: verso_core::gfx::ColorMode::Gray8 };
         let mut app = App::new(
             &info,
             Theme::for_dpi(150),
@@ -197,7 +198,7 @@ fn sleep_suspends_timers_and_worker_results_until_wake() {
     let ticks = Rc::new(Cell::new(0));
     let backgrounds = Rc::new(Cell::new(0));
     let info =
-        DeviceInfo { name: "test".into(), width: 600, height: 800, dpi: 150, color: crate::gfx::ColorMode::Gray8 };
+        DeviceInfo { name: "test".into(), width: 600, height: 800, dpi: 150, color: verso_core::gfx::ColorMode::Gray8 };
     let screen = TimedScreen { ticks: ticks.clone(), backgrounds: backgrounds.clone(), due: Instant::now() };
     let mut app = App::new(&info, Theme::for_dpi(150), Box::new(screen));
     app.on_sleep();
@@ -219,7 +220,7 @@ fn sleep_suspends_timers_and_worker_results_until_wake() {
 fn initial_frontlight_notifies_screen_once_without_overwriting_user_choice() {
     let backgrounds = Rc::new(Cell::new(0));
     let info =
-        DeviceInfo { name: "test".into(), width: 600, height: 800, dpi: 150, color: crate::gfx::ColorMode::Gray8 };
+        DeviceInfo { name: "test".into(), width: 600, height: 800, dpi: 150, color: verso_core::gfx::ColorMode::Gray8 };
     let screen = BookScreen {
         touches: Rc::new(Cell::new(0)),
         backgrounds: backgrounds.clone(),
@@ -249,9 +250,9 @@ fn initial_frontlight_notifies_screen_once_without_overwriting_user_choice() {
 /// `set_services`, and `Event::Frontlight`) to `set_initial_frontlight`.
 #[test]
 fn a_sensor_reading_reaches_the_store() {
-    use crate::platform::Waker;
     use crate::store::Store;
     use std::sync::Arc;
+    use verso_core::device::Waker;
 
     let hw = Frontlight { brightness: 9, warmth: Some(4) };
     let reading = StartupLight { light: Some(hw), sensor: true };
@@ -291,7 +292,7 @@ fn a_wake_without_a_book_sends_what_is_waiting() {
     store.update_settings(|s| s.progress_sync = config).unwrap();
     let net = std::sync::Arc::new(crate::screens::top_drawer::tests::FakeNet::new(false, false));
     let mut app = book_app(false);
-    let waker = crate::platform::Waker::new(|| {});
+    let waker = verso_core::device::Waker::new(|| {});
     app.set_services(Services { store, waker, net: net.clone(), wifi: net.keeper() });
     app.on_sleep();
     assert_eq!(sync.service.sleeps(), 1, "a Sync now's highlights end, with no book open too");

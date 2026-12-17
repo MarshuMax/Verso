@@ -856,7 +856,7 @@ fn service_methods_show_steps_and_older_queued_jobs_leave_the_last_call_alone() 
     let seen = Arc::new(Mutex::new(Vec::new()));
     let recorder = seen.clone();
     let service_for_waker = t.service.clone();
-    t.service.set_waker(crate::platform::Waker::new(move || {
+    t.service.set_waker(verso_core::device::Waker::new(move || {
         lock(&recorder).push(service_for_waker.sign_in_step());
     }));
     let _ = t.service.ask(Asker::Settings, Ask::Check);

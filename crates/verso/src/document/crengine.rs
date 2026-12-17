@@ -19,8 +19,8 @@ use super::{
     PageMapEntry, Paragraphs, Paths, Position, SearchBatch, SearchHit, SearchStatus, Selection, SelectionQuery,
     TextRange, TextShaping, TocEntry, Typography, ViewerImage, ViewerPixels,
 };
-use crate::geom::Rect;
-use crate::gfx::ColorMode;
+use verso_core::geom::Rect;
+use verso_core::gfx::ColorMode;
 
 fn screen_rect(r: &sys::VersoCreRect) -> Rect {
     Rect::new(r.left, r.top, r.right - r.left, r.bottom - r.top)
@@ -202,11 +202,11 @@ fn hinting_mode(hinting: FontHinting) -> c_int {
 pub(crate) fn fallback_faces_for(available: &HashSet<String>, language: &str) -> String {
     let lang = language.trim().to_ascii_lowercase().replace('_', "-");
     // Declared tags may be ISO 639-2 ("jpn", "zho"): compare the normalized primary subtag.
-    let primary = crate::dictionary::languages::normalize_language(&lang);
+    let primary = verso_core::dictionary::languages::normalize_language(&lang);
     let han: &[&str] = if primary == "ja" {
         &["TBMincho", "TBGothic", "Noto Serif CJK JP", "Noto Sans CJK JP"]
     } else if lang.contains("hant")
-        || (primary == "zh" && !lang.contains("hans") && crate::gfx::is_traditional_chinese(&lang))
+        || (primary == "zh" && !lang.contains("hans") && verso_core::gfx::is_traditional_chinese(&lang))
     {
         &["STSongTC", "STHeitiTC", "Noto Serif CJK TC", "Noto Sans CJK TC"]
     } else {
@@ -451,7 +451,7 @@ impl CreEngine {
         if let Some((t, page)) = typography {
             doc.set_typography(t, self.dpi, page)?;
         }
-        let (t, cpu) = (Instant::now(), crate::perf::thread_cpu());
+        let (t, cpu) = (Instant::now(), verso_core::perf::thread_cpu());
         let loaded = if let Some(ref rendered) = markdown {
             let base_dir = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or_else(|| Path::new("."));
             let file_name = path.file_name().context("Markdown file has no filename")?;
@@ -479,11 +479,11 @@ impl CreEngine {
         }
         self.set_fallback_language(&mut doc, language);
         doc.stats.load_ms = t.elapsed().as_millis() as u32;
-        let (t, parsed_cpu) = (Instant::now(), crate::perf::thread_cpu());
+        let (t, parsed_cpu) = (Instant::now(), verso_core::perf::thread_cpu());
         unsafe { sys::verso_cre_render(raw) };
         doc.stats.layout_ms = t.elapsed().as_millis() as u32;
         doc.stats.layout_cached = unsafe { sys::verso_cre_laid_out(raw) } == 0;
-        let layout_cpu = crate::perf::thread_cpu().saturating_sub(parsed_cpu);
+        let layout_cpu = verso_core::perf::thread_cpu().saturating_sub(parsed_cpu);
         anyhow::ensure!(doc.page_count() > 0, "book has no readable pages");
         let pages = doc.page_count();
         log::info!(
@@ -659,7 +659,7 @@ impl CreDocument {
     /// Applies text settings in partial mode: the next draw lays out the
     /// section it shows, at the anchor.
     pub fn set_typography_partial(&mut self, t: &Typography, dpi: u32, layout: &PageLayout) -> Result<()> {
-        let (wall, cpu) = (Instant::now(), crate::perf::thread_cpu());
+        let (wall, cpu) = (Instant::now(), verso_core::perf::thread_cpu());
         let rc =
             self.apply(t, dpi, layout, |raw, settings| unsafe { sys::verso_cre_typography_partial(raw, settings) })?;
         anyhow::ensure!(rc == 0, "partial layout isn't on");
@@ -670,7 +670,7 @@ impl CreDocument {
     /// Ends partial mode with the final text settings: one full layout when
     /// anything changed, back at the anchor.
     pub fn finish_partial(&mut self, t: &Typography, dpi: u32, layout: &PageLayout) -> Result<()> {
-        let (wall, cpu) = (Instant::now(), crate::perf::thread_cpu());
+        let (wall, cpu) = (Instant::now(), verso_core::perf::thread_cpu());
         let rc = self.apply(t, dpi, layout, |raw, settings| unsafe { sys::verso_cre_partial_finish(raw, settings) })?;
         anyhow::ensure!(rc == 0, "partial layout isn't on");
         log::info!("partial layout finished in {:?}, CPU {} ms", wall.elapsed(), cpu_ms(cpu));
@@ -678,9 +678,9 @@ impl CreDocument {
     }
 }
 
-/// This thread's CPU time since `since` (`perf::thread_cpu`), in ms.
+/// This thread's CPU time since `since` (`verso_core::perf::thread_cpu`), in ms.
 fn cpu_ms(since: std::time::Duration) -> u128 {
-    crate::perf::thread_cpu().saturating_sub(since).as_millis()
+    verso_core::perf::thread_cpu().saturating_sub(since).as_millis()
 }
 
 fn read_string(f: impl Fn(*mut c_char, c_int) -> c_int) -> Result<String> {
@@ -698,7 +698,7 @@ fn read_string(f: impl Fn(*mut c_char, c_int) -> c_int) -> Result<String> {
 
 impl Document for CreDocument {
     fn select(&mut self, page: usize, query: &SelectionQuery) -> Result<Option<Selection>> {
-        use crate::geom::Point;
+        use verso_core::geom::Point;
         let (mode, point, range) = match query {
             SelectionQuery::Word(p) => (0, *p, None),
             SelectionQuery::Extend { anchor, focus } => (1, *focus, Some(anchor)),
@@ -1021,7 +1021,7 @@ impl Document for CreDocument {
     }
 
     fn set_typography(&mut self, t: &Typography, dpi: u32, layout: &PageLayout) -> Result<()> {
-        let (wall, cpu) = (Instant::now(), crate::perf::thread_cpu());
+        let (wall, cpu) = (Instant::now(), verso_core::perf::thread_cpu());
         let rc = self.apply(t, dpi, layout, |raw, settings| unsafe { sys::verso_cre_typography(raw, settings) })?;
         anyhow::ensure!(rc == 0, "couldn't apply text settings");
         log::info!("typography applied in {:?}, CPU {} ms", wall.elapsed(), cpu_ms(cpu));
@@ -1252,7 +1252,7 @@ impl CreDocument {
     /// The internal links on `page`, as (link number, screen rectangle) for
     /// each piece of link text. Empty when the engine can't list them.
     #[cfg(test)]
-    pub fn page_links(&mut self, page: usize) -> Vec<(usize, crate::geom::Rect)> {
+    pub fn page_links(&mut self, page: usize) -> Vec<(usize, verso_core::geom::Rect)> {
         let Ok(page) = c_int::try_from(page) else { return Vec::new() };
         let n = unsafe { sys::verso_cre_page_links(self.raw, page, std::ptr::null_mut(), std::ptr::null_mut(), 0) };
         if !(1..=10000).contains(&n) {
@@ -1396,7 +1396,7 @@ impl CreDocument {
         page: usize,
         kept: usize,
         lined: bool,
-    ) -> Option<(Vec<crate::geom::Rect>, Vec<Option<super::TextLine>>)> {
+    ) -> Option<(Vec<verso_core::geom::Rect>, Vec<Option<super::TextLine>>)> {
         let rc = unsafe {
             sys::verso_cre_annotation_geometry(self.raw, c_int::try_from(page).ok()?, c_int::try_from(kept).ok()?)
         };
@@ -1437,7 +1437,7 @@ impl CreDocument {
     }
 
     /// The screen rectangles of the last select or annotation geometry.
-    fn selection_rects(&self) -> Result<Vec<crate::geom::Rect>> {
+    fn selection_rects(&self) -> Result<Vec<verso_core::geom::Rect>> {
         let n = unsafe { sys::verso_cre_selection_rects(self.raw, std::ptr::null_mut(), 0) };
         anyhow::ensure!((0..=10000).contains(&n), "invalid selection rectangles");
         let mut rects = vec![sys::VersoCreRect::default(); n as usize];
@@ -1447,7 +1447,7 @@ impl CreDocument {
         );
         Ok(rects
             .into_iter()
-            .map(|r| crate::geom::Rect::new(r.left, r.top, r.right - r.left, r.bottom - r.top))
+            .map(|r| verso_core::geom::Rect::new(r.left, r.top, r.right - r.left, r.bottom - r.top))
             .collect())
     }
 }

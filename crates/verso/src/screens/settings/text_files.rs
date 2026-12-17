@@ -2,7 +2,6 @@
 //! library and the smallest that does (`TextFiles`), typed in KB in a panel
 //! above the keyboard. `Books` rescans with the new rule when Settings
 //! closes, as for the library folders.
-use crate::geom::Rect;
 use crate::i18n::L10n;
 use crate::library::format::TextFiles;
 use crate::platform::TextInput;
@@ -11,6 +10,7 @@ use crate::store::{Settings, Store};
 use crate::ui::gesture::Gesture;
 use crate::ui::theme::Theme;
 use crate::ui::widget::DrawCx;
+use verso_core::geom::Rect;
 
 use super::PageId;
 use super::input_panel::{InputPanel, PanelEvent};

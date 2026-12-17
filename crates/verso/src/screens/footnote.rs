@@ -3,7 +3,6 @@
 //! reader's back pill returns from there.
 use crate::{
     document::{FontFace, Note, Position},
-    geom::Rect,
     gfx::Family,
     i18n::L10n,
     screens::styled_sheet::{StyledSheet, StyledSheetEvent},
@@ -14,6 +13,7 @@ use crate::{
         widgets::{Button, ButtonKind, Sheet},
     },
 };
+use verso_core::geom::Rect;
 
 pub enum FootnoteEvent {
     Close,

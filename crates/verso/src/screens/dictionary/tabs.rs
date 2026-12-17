@@ -4,11 +4,10 @@
 //! shows, it holds Wi-Fi (Automatic mode).
 use super::{content::plain, translate::Translate, wikipedia::Wikipedia};
 use crate::{
-    geom::Rect,
     gfx::StyledBlock,
     i18n::L10n,
     online::{Error, QUERY_LIMIT, Service, Worker, translate::Provider, wikipedia::Edition},
-    platform::{Waker, wifi::Hold},
+    platform::wifi::Hold,
     ui::{
         gesture::Gesture,
         theme::{INK2, Theme},
@@ -17,6 +16,7 @@ use crate::{
     },
 };
 use std::sync::Arc;
+use verso_core::{device::Waker, geom::Rect};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tab {

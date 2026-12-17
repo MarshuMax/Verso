@@ -64,8 +64,13 @@ pub(super) fn preview_protocol_checks(engine: CreEngine, paths: Paths, layout: &
     write_sections_epub(&book, &(0..6).map(|n| chapter(n, 40)).collect::<Vec<_>>());
     let single = dir.path().join("single.epub");
     write_sections_epub(&single, &[chapter(0, 240)]);
-    let worker =
-        Worker::with_engine(engine, paths, 300, crate::gfx::ColorMode::Gray8, crate::platform::Waker::new(|| {}));
+    let worker = Worker::with_engine(
+        engine,
+        paths,
+        300,
+        verso_core::gfx::ColorMode::Gray8,
+        verso_core::device::Waker::new(|| {}),
+    );
     // Replies up to the first that `last` accepts (Fonts and TextMap left
     // out).
     let until = |last: &dyn Fn(&Reply) -> bool| {
@@ -262,7 +267,7 @@ pub(super) fn preview_protocol_checks(engine: CreEngine, paths: Paths, layout: &
     for y in (120..700).step_by(40) {
         worker.send(Command::Select {
             request: thread::SelectionRequest { generation: 8, id: y as u64, page: 0 },
-            query: SelectionQuery::Word(crate::geom::Point::new(120, y)),
+            query: SelectionQuery::Word(verso_core::geom::Point::new(120, y)),
         });
         let found = until(&|r| matches!(r, Reply::Selection { .. })).into_iter().find_map(|r| match r {
             Reply::Selection { result: Ok(Some(s)), .. } => Some(s),

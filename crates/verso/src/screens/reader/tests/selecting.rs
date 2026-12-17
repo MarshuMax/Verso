@@ -5,10 +5,8 @@ use super::*;
 
 #[test]
 fn extension_bar_never_takes_a_selection_handle_or_a_drag_through_its_strip() {
-    use crate::{
-        document::{Selection, TextRange},
-        geom::{Point, Rect},
-    };
+    use crate::document::{Selection, TextRange};
+    use verso_core::geom::{Point, Rect};
     let (mut r, _commands) = test_reader("extension-handle");
     let theme = Theme::for_dpi(150);
     r.pages = 10;
@@ -53,10 +51,8 @@ fn extension_bar_never_takes_a_selection_handle_or_a_drag_through_its_strip() {
 
 #[test]
 fn the_dictionary_card_acts_on_the_book_selection_and_yields_handles_beside_it() {
-    use crate::{
-        document::{Selection, TextRange},
-        geom::{Point, Rect},
-    };
+    use crate::document::{Selection, TextRange};
+    use verso_core::geom::{Point, Rect};
     let theme = Theme::for_dpi(150);
     let (mut r, commands) = test_reader("lookup-actions");
     r.pages = 10;
@@ -84,7 +80,7 @@ fn the_dictionary_card_acts_on_the_book_selection_and_yields_handles_beside_it()
         lookup.rect(&theme)
     };
     let open = |r: &mut Reader| open_at(r, word);
-    let tap = |r: &mut Reader, p: crate::geom::Point| {
+    let tap = |r: &mut Reader, p: verso_core::geom::Point| {
         test_cx(&theme, |cx| {
             r.on_gesture(Gesture::Down(p), cx);
             r.on_gesture(Gesture::Tap(p), cx);
@@ -162,11 +158,11 @@ fn the_dictionary_card_acts_on_the_book_selection_and_yields_handles_beside_it()
 fn a_long_press_stays_offline_and_sleeping_or_closing_drops_online_lookups() {
     use crate::{
         document::{Selection, TextRange},
-        geom::{Point, Rect},
         online::Service,
         platform::wifi::Link,
     };
     use std::sync::{Arc, Condvar, Mutex};
+    use verso_core::geom::{Point, Rect};
     let theme = Theme::for_dpi(150);
     let server = crate::net::tests::Server::start(vec![]);
     // Reading the link, which each request starts with, waits for the gate.
@@ -260,10 +256,8 @@ fn a_long_press_stays_offline_and_sleeping_or_closing_drops_online_lookups() {
 
 #[test]
 fn the_highlight_follows_each_dictionarys_match_and_a_drag_looks_up_the_passage_alone() {
-    use crate::{
-        document::{ContextUnit, LookupContext, Selection, TextRange},
-        geom::Rect,
-    };
+    use crate::document::{ContextUnit, LookupContext, Selection, TextRange};
+    use verso_core::geom::Rect;
     let theme = Theme::for_dpi(150);
     let (mut r, commands) = test_reader("lookup-fit");
     // Dictionary a has the phrase, b the word alone.
@@ -389,10 +383,8 @@ fn the_highlight_follows_each_dictionarys_match_and_a_drag_looks_up_the_passage_
 
 #[test]
 fn the_passage_bar_floats_beside_the_passage_and_yields_its_handles() {
-    use crate::{
-        document::{Selection, TextRange},
-        geom::{Point, Rect},
-    };
+    use crate::document::{Selection, TextRange};
+    use verso_core::geom::{Point, Rect};
     let theme = Theme::for_dpi(150);
     let (mut r, commands) = test_reader("passage-bar");
     r.pages = 10;
@@ -418,7 +410,7 @@ fn the_passage_bar_floats_beside_the_passage_and_yields_its_handles() {
         let Overlay::SelectionActions(bar) = &r.overlay else { panic!("no passage bar") };
         bar.rect()
     };
-    let tap = |r: &mut Reader, p: crate::geom::Point| {
+    let tap = |r: &mut Reader, p: verso_core::geom::Point| {
         test_cx(&theme, |cx| {
             r.on_gesture(Gesture::Down(p), cx);
             r.on_gesture(Gesture::Tap(p), cx);
@@ -552,7 +544,7 @@ fn extending_hides_search_controls_offers_passage_actions_on_done_and_restores_t
     // selected and opens the usual passage actions for it.
     let gap = theme.mm(2.0);
     let w = (r.screen.w - 2 * theme.margin - 3 * gap) / 4;
-    let done = crate::geom::Point::new(theme.margin + 2 * (w + gap) + w / 2, r.screen.h - theme.mm(10.0));
+    let done = verso_core::geom::Point::new(theme.margin + 2 * (w + gap) + w / 2, r.screen.h - theme.mm(10.0));
     test_cx(&theme, |cx| {
         r.on_gesture(Gesture::Down(done), cx);
         r.on_gesture(Gesture::Tap(done), cx);
@@ -564,7 +556,7 @@ fn extending_hides_search_controls_offers_passage_actions_on_done_and_restores_t
     r.selection.extend();
     r.extension = Some(annotations::ExtendBar::new(&theme, r.screen, L10n::default(), false));
     // Cancel is the fourth extension button, at the right end of the strip.
-    let p = crate::geom::Point::new(530, r.screen.h - theme.mm(10.0));
+    let p = verso_core::geom::Point::new(530, r.screen.h - theme.mm(10.0));
     test_cx(&theme, |cx| {
         r.on_gesture(Gesture::Down(p), cx);
         r.on_gesture(Gesture::Tap(p), cx);
@@ -637,10 +629,10 @@ fn seed_selection(r: &mut Reader, range: crate::document::TextRange, text: &str,
     r.selection.edited = true;
     r.extension = Some(annotations::ExtendBar::new(&Theme::for_dpi(150), r.screen, L10n::default(), true));
 }
-fn bar_button(theme: &Theme, screen: Rect, index: usize) -> crate::geom::Point {
+fn bar_button(theme: &Theme, screen: Rect, index: usize) -> verso_core::geom::Point {
     let gap = theme.mm(2.0);
     let w = (screen.w - 2 * theme.margin - 3 * gap) / 4;
-    crate::geom::Point::new(theme.margin + index as i32 * (w + gap) + w / 2, screen.h - theme.mm(10.0))
+    verso_core::geom::Point::new(theme.margin + index as i32 * (w + gap) + w / 2, screen.h - theme.mm(10.0))
 }
 fn tap_bar(r: &mut Reader, theme: &Theme, index: usize) {
     let p = bar_button(theme, r.screen, index);
@@ -721,7 +713,7 @@ fn adjusting_from_notes_hides_before_it_jumps() {
 }
 #[test]
 fn gestures_wait_out_a_pending_jump_and_a_page_elsewhere_ends_the_edit() {
-    use crate::geom::Point;
+    use verso_core::geom::Point;
     let theme = Theme::for_dpi(150);
     let (mut r, commands) = adjust_fixture("adjust-pending");
     r.shown = Some(test_page(1, 0));
@@ -993,7 +985,7 @@ fn a_retained_reader_rediscovers_after_dictionary_folders_change() -> anyhow::Re
     r.lookup("Hello", Tab::Dictionary, &mut cx);
     let before = r.anchor.clone();
     let before_target = r.target;
-    let button = crate::geom::Point::new(screen.w / 2, screen.h - theme.mm(20.0));
+    let button = verso_core::geom::Point::new(screen.w / 2, screen.h - theme.mm(20.0));
     r.on_gesture(Gesture::Down(button), &mut cx);
     let action = r.on_gesture(Gesture::Tap(button), &mut cx);
     assert!(matches!(action, Action::Push(_)));
@@ -1012,7 +1004,7 @@ fn a_retained_reader_rediscovers_after_dictionary_folders_change() -> anyhow::Re
         sets::{Edit, Selection},
         worker::Worker as Dictionaries,
     };
-    let settings = Dictionaries::new(store.clone(), crate::platform::Waker::new(|| {}));
+    let settings = Dictionaries::new(store.clone(), verso_core::device::Waker::new(|| {}));
     let wait = |worker: &Dictionaries, id| {
         let deadline = Instant::now() + Duration::from_secs(5);
         loop {
@@ -1070,9 +1062,9 @@ fn selection_composes_on_canvas_and_dismissal_or_sleep_restores_cached_pixels() 
     use crate::{
         app::App,
         document::{Selection, TextRange},
-        geom::Point,
         platform::DeviceInfo,
     };
+    use verso_core::geom::Point;
     for sleep in [false, true] {
         let screen = Rect::new(0, 0, 600, 800);
         let pixels: Vec<u8> = (0..600 * 800).map(|i| (i % 256) as u8).collect();
@@ -1081,7 +1073,7 @@ fn selection_composes_on_canvas_and_dismissal_or_sleep_restores_cached_pixels() 
             number: 0,
             part: 0,
             parts: 1,
-            color: crate::gfx::ColorMode::Gray8,
+            color: verso_core::gfx::ColorMode::Gray8,
             pixels: pixels.clone().into(),
             position: Position("page0".into()),
             progress: 0,
@@ -1126,8 +1118,13 @@ fn selection_composes_on_canvas_and_dismissal_or_sleep_restores_cached_pixels() 
             context: None,
             offset: None,
         });
-        let info =
-            DeviceInfo { name: "test".into(), width: 600, height: 800, dpi: 150, color: crate::gfx::ColorMode::Gray8 };
+        let info = DeviceInfo {
+            name: "test".into(),
+            width: 600,
+            height: 800,
+            dpi: 150,
+            color: verso_core::gfx::ColorMode::Gray8,
+        };
         let mut app = App::new(&info, Theme::for_dpi(150), Box::new(r));
         app.refresh_all(RefreshMode::Page);
         assert!(!app.frame().is_empty());

@@ -225,14 +225,14 @@ impl Screen for Books {
                     format!(
                         "{} · {}",
                         counted(self.books.len(), CountNoun::Result, cx.l10n),
-                        crate::gfx::isolate_bidi(&collections::name(folder))
+                        verso_core::gfx::isolate_bidi(&collections::name(folder))
                     )
                 }
                 Scope::Group(name, _) => {
                     format!(
                         "{} · {}",
                         counted(self.books.len(), CountNoun::Result, cx.l10n),
-                        crate::gfx::isolate_bidi(name)
+                        verso_core::gfx::isolate_bidi(name)
                     )
                 }
             };
@@ -847,7 +847,7 @@ impl Screen for Books {
     fn take_page_turn(&mut self) -> bool {
         self.reader.as_mut().is_some_and(|r| r.take_page_turn())
     }
-    fn update_prelayout(&mut self, battery: Option<crate::platform::Battery>) {
+    fn update_prelayout(&mut self, battery: Option<verso_core::device::Battery>) {
         self.prelayout_due = opening::prelayout_allowed(self.store.settings().prelayout, battery);
         if !self.prelayout_due {
             self.worker.send(Command::StopPrelayout);

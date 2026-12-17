@@ -52,12 +52,9 @@ use super::{
     SearchBatch, SearchStatus, Selection, SelectionQuery, TextLine, TextShaping, TocEntry, Typography, ViewerImage,
 };
 use crate::annotations::{Annotation, Color as MarkColor, Kind, Style};
-use crate::geom::{Point, Rect};
-use crate::gfx::{ColorMode, highlight_gray};
+use crate::gfx::highlight_gray;
 use crate::library::format::BookFormat;
-use crate::lock::MutexExt;
 use crate::page_layout::PageLayout;
-use crate::platform::Waker;
 use anyhow::Result;
 pub use paint::{
     ImageRequest, LinkRequest, LocateRequest, OpeningRequest, Page, Paint, PanelRequest, Resolved, SearchRequest,
@@ -76,6 +73,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
+use verso_core::device::Waker;
+use verso_core::geom::{Point, Rect};
+use verso_core::gfx::ColorMode;
+use verso_core::lock::MutexExt;
 
 /// Engine time per search step before the queue is checked again.
 const SEARCH_SLICE: Duration = Duration::from_millis(60);

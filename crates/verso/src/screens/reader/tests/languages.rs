@@ -323,10 +323,10 @@ fn rtl_direction_precedence_and_live_updates() {
 
 #[test]
 fn rtl_swipes_end_sheet_and_wipe_direction() {
-    use crate::geom::Point;
     use crate::library::PageProgression;
     use crate::platform::TurnDirection;
     use crate::ui::gesture::{Direction, Gesture};
+    use verso_core::geom::Point;
 
     let theme = Theme::for_dpi(150);
     let (mut r, _) = test_reader("rtl-swipes");

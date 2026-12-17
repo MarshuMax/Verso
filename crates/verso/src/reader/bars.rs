@@ -6,9 +6,9 @@ use crate::clock::LocalTime;
 use crate::document::{GeneratedPages, PageMap, TocEntry};
 use crate::i18n::L10n;
 use crate::page_layout::BarItem;
-use crate::platform::Battery;
 use crate::screens::format;
 use std::borrow::Cow;
+use verso_core::device::Battery;
 
 /// What the bar items are computed from: the displayed page, the book, and
 /// the clock and battery as of the last reader redraw.

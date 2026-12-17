@@ -4,12 +4,12 @@ use super::wikipedia::{Article, Block, Edition, Found};
 use super::worker::Reply;
 use super::*;
 use crate::net::tests::{Reply as Http, Request as HttpRequest, Server};
-use crate::platform::Waker;
 use crate::platform::wifi::Link;
 use serde_json::json;
 use std::sync::atomic::{AtomicU8, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
+use verso_core::device::Waker;
 
 struct Bench {
     server: Server,

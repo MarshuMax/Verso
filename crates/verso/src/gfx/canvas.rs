@@ -14,23 +14,13 @@
 
 use tiny_skia::{FillRule, Paint, Path, PathBuilder, PixmapMut, Stroke, Transform};
 
-use super::dither::{dither_row, dither_row_from};
-use crate::geom::Rect;
 use crate::platform::Orientation;
+use verso_core::geom::Rect;
+use verso_core::gfx::{ColorMode, dither_row, dither_row_from, luma};
 
 // Straight parts of rounded rectangles use short reusable RGBA bands.
 // Curved caps stay intact to preserve the rasterizer's edge coverage.
 const SHAPE_ROWS: usize = 64;
-
-/// How a canvas stores its pixels, chosen once at startup from the device.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum ColorMode {
-    /// One gray byte per pixel.
-    #[default]
-    Gray8,
-    /// Four bytes per pixel, R, G, B and an alpha that is always 255.
-    Color32,
-}
 
 /// A color to draw with. UI chrome stays gray; color is for book content,
 /// covers and highlights.
@@ -1455,11 +1445,6 @@ fn copy_inverted(dst: &mut [u8], src: &[u8]) {
     for (out, &inp) in dst_tail.iter_mut().zip(src_tail) {
         *out = inp ^ 0xff;
     }
-}
-
-/// Perceptual brightness of an (opaque) RGB pixel. Grays map to themselves.
-pub fn luma(r: u8, g: u8, b: u8) -> u8 {
-    ((r as u32 * 77 + g as u32 * 150 + b as u32 * 29) >> 8) as u8
 }
 
 fn paint(gray: u8) -> Paint<'static> {

@@ -143,8 +143,8 @@ mod tests {
     use super::super::SettingsPage;
     use super::super::screen::tests::{draw, tap};
     use super::*;
-    use crate::geom::Rect;
     use crate::ui::theme::Theme;
+    use verso_core::geom::Rect;
 
     #[test]
     fn advanced_controls_save() {

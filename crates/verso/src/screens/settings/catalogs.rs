@@ -14,13 +14,10 @@ use std::borrow::Cow;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
-use crate::geom::Rect;
 use crate::i18n::L10n;
-use crate::lock::MutexExt;
 use crate::opds::client::{Auth, CatalogueClient, ClientError, is_plain_http};
 use crate::opds::presets::{PRESETS, Preset, new_catalog_id, preset_index, preset_name};
 use crate::platform::TextInput;
-use crate::platform::Waker;
 use crate::platform::wifi::{Hold, Link, Wait};
 use crate::screens::books::ConfirmDelete;
 use crate::screens::format::sync_address_error;
@@ -32,6 +29,9 @@ use crate::ui::gesture::Gesture;
 use crate::ui::theme::Theme;
 use crate::ui::widget::DrawCx;
 use crate::ui::widgets::{Button, ButtonKind, TextField, list};
+use verso_core::device::Waker;
+use verso_core::geom::Rect;
+use verso_core::lock::MutexExt;
 
 use super::input_panel::{InputPanel, PanelEvent};
 use super::model::{Page, Row, RowEvent, RowId, Section, Window};

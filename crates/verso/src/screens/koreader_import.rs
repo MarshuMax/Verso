@@ -5,17 +5,17 @@
 //! work without the sheet, which setup's From KOReader page also shows.
 use std::borrow::Cow;
 
-use crate::geom::Rect;
 use crate::gfx::HAlign;
 use crate::i18n::L10n;
 use crate::koreader::bulk::{Event, ImportPhase, Imported, Job, Preview, Scan, UNREADABLE_SHOWN};
-use crate::platform::Waker;
 use crate::store::Store;
 use crate::sync::service::Job as SyncJob;
 use crate::ui::gesture::Gesture;
 use crate::ui::theme::{INK2, Theme};
 use crate::ui::widget::DrawCx;
 use crate::ui::widgets::{Button, ButtonKind, Sheet};
+use verso_core::device::Waker;
+use verso_core::geom::Rect;
 
 enum FlowError {
     Read,

@@ -1,0 +1,16 @@
+[package]
+name = "verso-core"
+description = "Verso's shared core: the engine, library, store, sync and reader rules every Verso app builds on."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+libc = { workspace = true }
+serde = { workspace = true }
+unicode-script = { workspace = true }
+
+[dev-dependencies]
+tear-pbt = { workspace = true }
+whatlang = { workspace = true }

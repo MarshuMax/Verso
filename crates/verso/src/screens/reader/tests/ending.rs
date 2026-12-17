@@ -6,7 +6,7 @@ use crate::screens::reader::draw::bar_data;
 
 #[test]
 fn forward_turns_measure_reading_speed_and_it_is_saved_and_carried_over() -> anyhow::Result<()> {
-    use crate::geom::Point;
+    use verso_core::geom::Point;
     let theme = Theme::for_dpi(150);
     let (mut r, _commands) = test_reader("reading-speed");
     let store = r.store.clone();
@@ -44,7 +44,7 @@ fn forward_turns_measure_reading_speed_and_it_is_saved_and_carried_over() -> any
         );
         (d.speed, d.speed_estimated)
     };
-    assert_eq!(shown(&r), (Some(crate::reader::speed::TYPICAL_CHARS_PER_SEC), true), "a typical speed meanwhile");
+    assert_eq!(shown(&r), (Some(verso_core::reader::speed::TYPICAL_CHARS_PER_SEC), true), "a typical speed meanwhile");
     tap(&mut r, 550, 30);
     assert_eq!(r.bars.speed.value(), Some(20.0));
     assert_eq!(shown(&r), (Some(20.0), false));
@@ -90,7 +90,7 @@ fn forward_turns_measure_reading_speed_and_it_is_saved_and_carried_over() -> any
     let (mut other, _) = test_reader("reading-speed");
     other.reading_speed(store.book("other").reading_speed, store.reading_speed());
     assert_eq!(other.bars.speed.value(), Some(20.0));
-    assert_eq!(other.bars.speed.samples, crate::reader::speed::ESTABLISHED);
+    assert_eq!(other.bars.speed.samples, verso_core::reader::speed::ESTABLISHED);
     other.pages = 40;
     other.layout = LayoutState::Idle { trying: false };
     at(clock, &theme, |cx| other.receive(Reply::Page(text_page(0)), cx));
@@ -108,7 +108,7 @@ fn forward_turns_measure_reading_speed_and_it_is_saved_and_carried_over() -> any
 
 #[test]
 fn only_the_bare_page_is_timed_and_closing_writes_the_sitting() -> anyhow::Result<()> {
-    use crate::geom::Point;
+    use verso_core::geom::Point;
     let theme = Theme::for_dpi(150);
     let (mut r, _commands) = test_reader("reading-stats");
     let store = r.store.clone();
@@ -152,7 +152,7 @@ fn only_the_bare_page_is_timed_and_closing_writes_the_sitting() -> anyhow::Resul
 fn a_two_page_screen_counts_as_two_pages_read() -> anyhow::Result<()> {
     let (mut r, _commands) = test_reader("two-page-stats");
     let store = r.store.clone();
-    r.screen = crate::geom::Rect::new(0, 0, 1200, 800);
+    r.screen = verso_core::geom::Rect::new(0, 0, 1200, 800);
     r.settings.page_layout.two_pages = true;
     r.columns = 2;
     r.pages = 40;
@@ -228,7 +228,7 @@ fn failed_opens_keep_state_successful_presentation_unhides_keeps_finished_and_sa
             number,
             part: 0,
             parts: 1,
-            color: crate::gfx::ColorMode::Gray8,
+            color: verso_core::gfx::ColorMode::Gray8,
             pixels: vec![255; 400].into(),
             position: Position(format!("page-{number}")),
             progress: 2500,
@@ -370,7 +370,7 @@ fn tap_side(r: &mut Reader, theme: &Theme, forward: bool, next: usize) -> Action
 /// `tap_side` without the frame reaching the screen.
 fn tap_unpresented(r: &mut Reader, theme: &Theme, forward: bool, next: usize) -> Action {
     r.cache.insert(test_page(1, next), (r.target, 0));
-    let p = crate::geom::Point::new(if forward { 550 } else { 50 }, 400);
+    let p = verso_core::geom::Point::new(if forward { 550 } else { 50 }, 400);
     let mut action = Action::None;
     test_cx(theme, |cx| {
         r.on_gesture(Gesture::Down(p), cx);
@@ -477,7 +477,7 @@ fn jumps_never_mark_the_book_and_a_forward_turn_onto_the_last_page_does() {
 
 #[test]
 fn a_tap_past_the_last_page_opens_the_sheet_with_undo_next_and_home() {
-    use crate::geom::Point;
+    use verso_core::geom::Point;
     let theme = Theme::for_dpi(150);
     let name = "end-sheet";
     let (mut r, _commands) = end_reader(name, 5, 4, BookState::default());

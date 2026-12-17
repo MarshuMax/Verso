@@ -567,7 +567,7 @@ pub(super) fn relayout_stack_from(
     state: &RelayoutState,
     t: &Theme,
     store: Store,
-    waker: crate::platform::Waker,
+    waker: verso_core::device::Waker,
     net: std::sync::Arc<crate::screens::top_drawer::DrawerWorker>,
     kept: Option<KeptReader>,
 ) -> Vec<Box<dyn Screen>> {

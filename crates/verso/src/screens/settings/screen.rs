@@ -12,7 +12,6 @@ use std::borrow::Cow;
 use std::collections::HashMap;
 use std::time::Instant;
 
-use crate::geom::Rect;
 use crate::gfx::{HAlign, TextRenderer};
 use crate::platform::TextInput;
 use crate::screens::{Action, EventCx, RelayoutState, Screen};
@@ -21,6 +20,7 @@ use crate::ui::gesture::{Direction, Gesture};
 use crate::ui::theme::{INK, INK2, Theme};
 use crate::ui::widget::DrawCx;
 use crate::ui::widgets::{Button, List, ListEvent, Pager, PagerEvent, Segment, Segmented, Toggle, TopBar, list};
+use verso_core::geom::Rect;
 
 use super::layout::{self, PageLayout, Placed};
 use super::model::{Face, Kind, Opt, Page, Row, RowEvent, RowId, Section, Window};
@@ -522,7 +522,7 @@ pub(super) mod tests {
     }
 
     pub(in crate::screens::settings) fn env(store: &Store) -> super::super::Env {
-        let waker = crate::platform::Waker::new(|| {});
+        let waker = verso_core::device::Waker::new(|| {});
         let net = std::sync::Arc::new(crate::screens::top_drawer::DrawerWorker::new(
             std::sync::Arc::new(crate::screens::top_drawer::DeviceNet),
             store.wifi(),
@@ -596,7 +596,7 @@ pub(super) mod tests {
     #[test]
     fn only_touches_that_change_something_redraw() {
         use super::super::{help::HelpPage, library::LibraryPage};
-        use crate::geom::Point;
+        use verso_core::geom::Point;
         let dir = tempfile::tempdir().unwrap();
         let store = Store::at(dir.path().join("data"));
         let (t, screen) = (Theme::for_dpi(300), Rect::new(0, 0, 1272, 1696));
@@ -635,9 +635,7 @@ pub(super) mod tests {
     /// button on Welcome, UpdateScreen's Cancel while it waits).
     #[test]
     fn move_redraws_only_when_pressed_state_changes() {
-        use crate::geom::Point;
         use crate::i18n::L10n;
-        use crate::platform::Waker;
         use crate::screens::{
             calibre::CalibreScreen,
             developer::DeveloperScreen,
@@ -654,6 +652,8 @@ pub(super) mod tests {
         };
         use std::rc::Rc;
         use std::sync::{Arc, Mutex};
+        use verso_core::device::Waker;
+        use verso_core::geom::Point;
 
         let dir = tempfile::tempdir().unwrap();
         let store = Store::at(dir.path().join("data"));

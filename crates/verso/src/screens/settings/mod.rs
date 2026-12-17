@@ -46,13 +46,13 @@ mod wifi;
 
 use std::borrow::Cow;
 
-use crate::geom::Rect;
 use crate::gfx::Icon;
 use crate::i18n::L10n;
-use crate::platform::Waker;
 use crate::screens::{EventCx, Screen};
 use crate::store::{Settings, Store};
 use crate::ui::theme::Theme;
+use verso_core::device::Waker;
+use verso_core::geom::Rect;
 
 pub(super) use layout::{draw_zones, switch_row};
 use model::{Page, RowId, Section};

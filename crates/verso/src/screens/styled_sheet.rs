@@ -3,7 +3,6 @@
 //! fits on one page gets a bottom sheet just its height.
 use crate::i18n::L10n;
 use crate::{
-    geom::Rect,
     gfx::{Family, StyledBlock, TextRenderer},
     screens::{dictionary::styled_blocks, paged_text::PagedText},
     ui::{
@@ -13,6 +12,7 @@ use crate::{
         widgets::{Button, Sheet},
     },
 };
+use verso_core::geom::Rect;
 
 pub enum StyledSheetEvent {
     Close,

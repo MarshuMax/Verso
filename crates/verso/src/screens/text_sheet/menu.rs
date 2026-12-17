@@ -108,7 +108,7 @@ pub(super) fn menu_fonts(
     language: &str,
     current: &str,
 ) -> Vec<FontFace> {
-    use crate::gfx::{is_traditional_chinese, script_for_language};
+    use verso_core::gfx::{is_traditional_chinese, script_for_language};
     let script = script_for_language(language);
     let chinese = |traditional| script == Some(Script::Han) && is_traditional_chinese(language) == traditional;
     let listed = |table: &[(&str, Listed)], name: &str| {

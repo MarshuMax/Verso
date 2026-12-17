@@ -231,7 +231,7 @@ impl Reader {
     /// Asks the book thread where the link under `p` leads: the nearest link
     /// text within `slop` pixels on the displayed page. False when there is
     /// none, so the tap turns the page as usual.
-    pub(super) fn follow_link(&mut self, p: crate::geom::Point, slop: i32) -> bool {
+    pub(super) fn follow_link(&mut self, p: verso_core::geom::Point, slop: i32) -> bool {
         if self.layout.busy() {
             return false;
         }
@@ -300,7 +300,7 @@ impl Reader {
     /// page. Only pictures at least 8 mm across or down count: smaller ones
     /// are inline icons and letters, which a hold selects like text. False
     /// when there is none.
-    pub(super) fn hold_image(&mut self, p: crate::geom::Point, t: &Theme) -> bool {
+    pub(super) fn hold_image(&mut self, p: verso_core::geom::Point, t: &Theme) -> bool {
         if self.layout.busy() {
             return false;
         }
@@ -327,7 +327,7 @@ impl Reader {
     /// UI thread, where the part geometry that maps the point back is).
     /// False when there is nothing to do: not a comic, a layout under
     /// way, or the press is off the drawn page.
-    pub(super) fn panel_long_press(&mut self, p: crate::geom::Point) -> bool {
+    pub(super) fn panel_long_press(&mut self, p: verso_core::geom::Point) -> bool {
         if self.layout.busy() || self.kind() != BookKind::Comic {
             return false;
         }
@@ -456,7 +456,7 @@ impl Reader {
         let mut label = l10n.fmt("reader-back-page", &[("page", page.into())]);
         if let Some(title) = reader::chapter_title(&self.toc, origin.page) {
             label.push_str(" · ");
-            label.push_str(&crate::gfx::isolate_bidi(&title));
+            label.push_str(&verso_core::gfx::isolate_bidi(&title));
         }
         label
     }

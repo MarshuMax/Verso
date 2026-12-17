@@ -19,7 +19,6 @@ mod settings;
 use crate::document::Position;
 use crate::library::LibraryIndex;
 use crate::library::collections::{Navigation, distinct_roots, normalize};
-use crate::lock::MutexExt;
 pub use crate::online::translate::Provider as TranslateProvider;
 pub use crate::platform::{DarkPictures, DarkRefresh, Orientation};
 pub use crate::reader::TapZones;
@@ -46,6 +45,7 @@ pub use settings::{
 pub(crate) use settings::{DEFAULT_PAGE_FLASH, LEGACY_DRAWER_TILES};
 use settings::{normalize_settings, read_settings};
 use std::path::{Path, PathBuf};
+use verso_core::lock::MutexExt;
 
 /// One catalogue's shared login, by catalogue id, with the address and
 /// credentials it was built from (an edit rebuilds it): the scheme and
@@ -88,7 +88,7 @@ pub struct BookState {
     pub wikipedia_language: Option<String>,
     /// Characters per second read in this book, for the time-left items.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub reading_speed: Option<crate::reader::speed::ReadingSpeed>,
+    pub reading_speed: Option<verso_core::reader::speed::ReadingSpeed>,
     /// The language detected from the book's text on its first open.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub language: Option<crate::library::language::DetectedLanguage>,
@@ -306,7 +306,7 @@ pub struct Store {
     /// over the edits, so they wait for Restart to apply.
     live_data_edited: std::sync::Arc<std::sync::atomic::AtomicBool>,
     /// Display color mode for cover cache keys, thumbnails and sleep covers.
-    color: crate::gfx::ColorMode,
+    color: verso_core::gfx::ColorMode,
     /// The panel's size held in portrait, which sleep pictures are prepared
     /// at; `(0, 0)` until the main loop sets it.
     panel: (u32, u32),
@@ -388,7 +388,7 @@ impl Store {
             sync: Default::default(),
             wifi: Default::default(),
             live_data_edited: Default::default(),
-            color: crate::gfx::ColorMode::Gray8,
+            color: verso_core::gfx::ColorMode::Gray8,
             panel: (0, 0),
             model_name: String::new(),
             page_buttons: false,
@@ -417,7 +417,7 @@ impl Store {
     pub fn fonts_pending(&self) -> bool {
         self.fonts.as_ref().is_some_and(|shared| shared.lock_unpoisoned().is_none())
     }
-    pub fn with_color(mut self, color: crate::gfx::ColorMode) -> Self {
+    pub fn with_color(mut self, color: verso_core::gfx::ColorMode) -> Self {
         self.color = color;
         self
     }
@@ -513,7 +513,7 @@ impl Store {
     pub fn set_ui_font_failed(&self, failed: bool) {
         self.ui_font_failed.store(failed, std::sync::atomic::Ordering::Relaxed);
     }
-    pub fn color_mode(&self) -> crate::gfx::ColorMode {
+    pub fn color_mode(&self) -> verso_core::gfx::ColorMode {
         self.color
     }
     /// Worker clone: keeps data paths, caches, counters and device facts, and
@@ -632,7 +632,7 @@ impl Store {
         self.without_services(false)
     }
     /// Returns the shared library worker, starting one if none is running.
-    pub fn library_worker(&self, waker: crate::platform::Waker) -> crate::library::worker::Worker {
+    pub fn library_worker(&self, waker: verso_core::device::Waker) -> crate::library::worker::Worker {
         let mut slot = self.library_worker.lock_unpoisoned();
         if let Some(inner) = slot.upgrade() {
             return crate::library::worker::Worker::from_inner(inner);
@@ -764,10 +764,10 @@ impl Store {
     /// The reading speed carried over from previous books. Lenient on
     /// purpose: it's an estimate, and a failed read only restarts it from
     /// this session's samples.
-    pub fn reading_speed(&self) -> Option<crate::reader::speed::ReadingSpeed> {
+    pub fn reading_speed(&self) -> Option<verso_core::reader::speed::ReadingSpeed> {
         read(&self.root.join("reading-speed.json"))
     }
-    pub fn save_reading_speed(&self, speed: &crate::reader::speed::ReadingSpeed) -> Result<()> {
+    pub fn save_reading_speed(&self, speed: &verso_core::reader::speed::ReadingSpeed) -> Result<()> {
         atomic(&self.root.join("reading-speed.json"), speed)
     }
     pub fn book(&self, id: &str) -> BookState {
@@ -1344,7 +1344,7 @@ impl Store {
             sync: Default::default(),
             wifi: Default::default(),
             live_data_edited: Default::default(),
-            color: crate::gfx::ColorMode::Gray8,
+            color: verso_core::gfx::ColorMode::Gray8,
             panel: (0, 0),
             model_name: String::new(),
             page_buttons: false,

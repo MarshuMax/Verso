@@ -1,9 +1,9 @@
 use super::*;
 use crate::library::worker::{CoverPause, Worker};
-use crate::platform::Waker;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+use verso_core::device::Waker;
 
 struct Env {
     _dir: tempfile::TempDir,

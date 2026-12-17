@@ -25,11 +25,11 @@ mod state;
 mod status;
 pub mod whats_new;
 
-use crate::lock::MutexExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use verso_core::lock::MutexExt;
 
 use verso_update::check::{self, Module, ModuleRefusal, ModuleState, Offer, Outcome, Refusal, State};
 use verso_update::launcher::{self, Rollback};
@@ -37,9 +37,10 @@ use verso_update::stage::{AWAKE_MARKER, Staged};
 use verso_update::{INSTALLED_PATH, Installed, MAX_MANIFEST_BYTES, MAX_SIGNATURE_BYTES, Manifest, Version};
 
 use crate::net::{Client, FetchError};
+use crate::platform::awake;
 use crate::platform::wifi::{self, Hold, Keeper, Link};
-use crate::platform::{Battery, Waker, awake};
 use download::{DownloadError, Pacer, Step};
+use verso_core::device::{Battery, Waker};
 use whats_new::{Due, WhatsNew};
 
 use checking::fetch_release;

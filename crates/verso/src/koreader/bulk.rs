@@ -14,7 +14,6 @@ use super::{Found, Sidecar};
 use crate::annotations::{self, Collection, Kind};
 use crate::library::LibraryIndex;
 use crate::library::collections::{Collections, normalize};
-use crate::platform::Waker;
 use crate::platform::storage::on_storage;
 use crate::stats::store::Finish;
 use crate::store::{BookState, Store};
@@ -24,6 +23,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::{Duration, Instant};
+use verso_core::device::Waker;
 
 /// How many unreadable sidecars the preview names.
 pub const UNREADABLE_SHOWN: usize = 3;

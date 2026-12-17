@@ -21,10 +21,7 @@ use super::{
 };
 use super::{Probe, dictzip::Definitions};
 use crate::i18n::L10n;
-use crate::{
-    platform::Waker,
-    store::{Store, atomic_bytes, default_dictionary_folders},
-};
+use crate::store::{Store, atomic_bytes, default_dictionary_folders};
 use std::path::{Path, PathBuf};
 use std::sync::{
     Arc, Condvar, Mutex,
@@ -32,6 +29,7 @@ use std::sync::{
     mpsc,
 };
 use std::time::Duration;
+use verso_core::device::Waker;
 use verso_update::Pack;
 
 /// Shown when a matched entry can't be read; details live in management.

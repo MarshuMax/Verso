@@ -1,12 +1,12 @@
 use super::overview::period_label;
 use super::*;
-use crate::geom::Point;
 use crate::gfx::{Canvas, IconRenderer, TextRenderer};
 use crate::platform::{RefreshMode, Update};
 use crate::stats::aggregate::{Filter, Span};
 use crate::stats::store::{self as files, ReadingSession, Year};
 use crate::ui::damage::{FrameDiff, plan};
 use crate::ui::theme::PAPER;
+use verso_core::geom::Point;
 
 const PORTRAIT: Rect = Rect::new(0, 0, 1272, 1696);
 

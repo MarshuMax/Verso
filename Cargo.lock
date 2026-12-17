@@ -3086,6 +3086,7 @@ dependencies = [
  "unicode-script",
  "unicode-segmentation",
  "ureq",
+ "verso-core",
  "verso-dict",
  "verso-mdns",
  "verso-update",
@@ -3093,6 +3094,17 @@ dependencies = [
  "whatlang",
  "winit",
  "zip",
+]
+
+[[package]]
+name = "verso-core"
+version = "0.6.2"
+dependencies = [
+ "libc",
+ "serde",
+ "tear-pbt",
+ "unicode-script",
+ "whatlang",
 ]
 
 [[package]]

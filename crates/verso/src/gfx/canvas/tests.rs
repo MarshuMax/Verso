@@ -16,7 +16,7 @@ fn dashed_outline_alternates_along_edges_and_stays_inside() {
     // Nothing outside the rect, and the inside stays clear.
     for y in 0..60 {
         for x in 0..120 {
-            if !Rect::new(10, 10, 100, 40).contains(crate::geom::Point::new(x as i32, y as i32)) {
+            if !Rect::new(10, 10, 100, 40).contains(verso_core::geom::Point::new(x as i32, y as i32)) {
                 assert_eq!(px(x, y), 255, "({x}, {y})");
             }
         }
@@ -401,7 +401,7 @@ fn oriented_gray_copy_matches_the_pixel_rule_across_bands() {
                 assert_eq!(changed, panel_rect(o, w, h, rect), "{o:?} {rect:?}");
                 for y in 0..h {
                     for x in 0..w {
-                        let inside = rect.contains(crate::geom::Point::new(x as i32, y as i32));
+                        let inside = rect.contains(verso_core::geom::Point::new(x as i32, y as i32));
                         let want = if inside { pixels[y * w + x] ^ flip } else { 9 };
                         let at = panel_index(o, w, h, stride, x, y);
                         assert_eq!(out[at], want, "{o:?} invert={invert} {rect:?}: canvas ({x}, {y})");
@@ -634,7 +634,7 @@ fn color_rotation_matches_the_gray_rule() {
                 assert_eq!(c.copy_gray_oriented(rect, o, &mut gray, stride, scratch, invert), changed, "{o:?}");
                 for y in 0..h {
                     for x in 0..w {
-                        let inside = rect.contains(crate::geom::Point::new(x as i32, y as i32));
+                        let inside = rect.contains(verso_core::geom::Point::new(x as i32, y as i32));
                         let at = panel_index(o, w, h, stride, x, y);
                         let src = &page[(y * w + x) * 4..(y * w + x) * 4 + 4];
                         let want = if inside { [src[0] ^ flip, src[1] ^ flip, src[2] ^ flip, 255] } else { [9; 4] };
@@ -741,7 +741,7 @@ fn oriented_rgba_copy_matches_pixel_rule_across_bands_for_gray_and_rgba() {
                     let mut want_gray = vec![9u8; ph * stride * 4];
                     for y in 0..h {
                         for x in 0..w {
-                            if !rect.contains(crate::geom::Point::new(x as i32, y as i32)) {
+                            if !rect.contains(verso_core::geom::Point::new(x as i32, y as i32)) {
                                 continue;
                             }
                             let at = panel_index(o, w, h, stride, x, y) * 4;
@@ -798,7 +798,7 @@ fn copy_gray_and_rgba_invert_exact_channels_and_keep_alpha_opaque() {
 
     for y in 0..h {
         for x in 0..stride {
-            let inside = x < w && rect.contains(crate::geom::Point::new(x as i32, y as i32));
+            let inside = x < w && rect.contains(verso_core::geom::Point::new(x as i32, y as i32));
             let dst = y * stride + x;
             if inside {
                 let g = gray_px[y * w + x] ^ 0xff;

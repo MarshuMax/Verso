@@ -4,12 +4,12 @@
 //! tag.
 use super::epub;
 use super::format::BookFormat;
-use crate::dictionary::languages::normalize_language;
 use anyhow::{Context, Result, ensure};
 use quick_xml::{Reader, events::Event};
 use serde::{Deserialize, Serialize};
 use std::io::{BufReader, Read, Seek};
 use std::path::Path;
+use verso_core::dictionary::languages::normalize_language;
 use zip::ZipArchive;
 
 /// Bump when detection changes enough that stored results should be redone:

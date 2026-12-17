@@ -12,7 +12,6 @@ use crate::document::{
     FontFace, Layout, Typography,
     thread::{Command, Reply, Worker},
 };
-use crate::geom::{Point, Rect};
 use crate::gfx::{Family, HAlign, Icon, TextStyle, Weight};
 use crate::i18n::L10n;
 use crate::library::{
@@ -53,6 +52,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
+use verso_core::geom::{Point, Rect};
 use verso_update::check::Offer;
 
 mod actions;

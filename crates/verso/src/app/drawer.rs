@@ -6,14 +6,15 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use super::App;
-use crate::geom::Rect;
-use crate::platform::{RefreshMode, SleepRefusal, Update, Waker, wifi};
+use crate::platform::{RefreshMode, SleepRefusal, Update, wifi};
 use crate::screens::TopDrawerBookAction;
 use crate::screens::top_drawer::{self, DrawerEvent, DrawerWorker, NetOps, TopDrawer};
 use crate::store::{AutoRotate, Store};
 use crate::sync::service::{Ask, Asker};
 use crate::ui::gesture::{Direction, Gesture};
 use crate::ui::widgets::Toast;
+use verso_core::device::Waker;
+use verso_core::geom::Rect;
 
 /// What the Top Drawer needs from the rest of Verso: settings, screens to
 /// open, Wi-Fi, and a way to wake the UI when Wi-Fi or SSH finishes switching.
@@ -543,8 +544,13 @@ pub(super) mod tests {
     }
     pub(in crate::app) fn drawer_app(allows: bool, open_on_tap: bool) -> DrawerApp {
         let (taps, cancels, swipes) = (Rc::new(Cell::new(0)), Rc::new(Cell::new(0)), Rc::new(Cell::new(0)));
-        let info =
-            DeviceInfo { name: "test".into(), width: 600, height: 800, dpi: 150, color: crate::gfx::ColorMode::Gray8 };
+        let info = DeviceInfo {
+            name: "test".into(),
+            width: 600,
+            height: 800,
+            dpi: 150,
+            color: verso_core::gfx::ColorMode::Gray8,
+        };
         let under = Under { allows, taps: taps.clone(), cancels: cancels.clone(), swipes: swipes.clone(), open_on_tap };
         let mut app = App::new(&info, Theme::for_dpi(150), Box::new(under));
         let dir = tempfile::tempdir().unwrap();
@@ -559,13 +565,13 @@ pub(super) mod tests {
         app.frame();
         DrawerApp { app, taps, cancels, swipes, ops, store, _dir: dir }
     }
-    fn swipe(app: &mut App, from: crate::geom::Point, to: crate::geom::Point) {
+    fn swipe(app: &mut App, from: verso_core::geom::Point, to: verso_core::geom::Point) {
         app.on_gesture(Gesture::Down(from));
         app.on_gesture(Gesture::Move(to));
         let dir = if to.y > from.y { Direction::Down } else { Direction::Up };
         app.on_gesture(Gesture::Swipe { dir, from, to });
     }
-    fn tile(app: &App, kind: top_drawer::Tile) -> crate::geom::Point {
+    fn tile(app: &App, kind: top_drawer::Tile) -> verso_core::geom::Point {
         let drawer = app.drawer.as_ref().expect("drawer open");
         let i = drawer.tile_kinds().iter().position(|&k| k == kind).unwrap();
         drawer.layout().tiles[i].center()
@@ -578,7 +584,7 @@ pub(super) mod tests {
         }
         app.on_background();
     }
-    use crate::geom::Point;
+    use verso_core::geom::Point;
 
     #[test]
     fn top_edge_swipe_down_opens_the_drawer_and_cancels_the_touch_below() {
@@ -1068,8 +1074,13 @@ pub(super) mod tests {
             }
         }
         let (returns, covered) = (Rc::new(Cell::new(0)), Rc::new(Cell::new(0)));
-        let info =
-            DeviceInfo { name: "test".into(), width: 600, height: 800, dpi: 150, color: crate::gfx::ColorMode::Gray8 };
+        let info = DeviceInfo {
+            name: "test".into(),
+            width: 600,
+            height: 800,
+            dpi: 150,
+            color: verso_core::gfx::ColorMode::Gray8,
+        };
         let under = Rc::new(Cell::new(None));
         let lower = Lower { returns: returns.clone(), covered: covered.clone(), under: under.clone() };
         let mut app = App::new(&info, Theme::for_dpi(150), Box::new(lower));
@@ -1169,7 +1180,7 @@ pub(super) mod tests {
             width: 1272,
             height: 1696,
             dpi: 300,
-            color: crate::gfx::ColorMode::Gray8,
+            color: verso_core::gfx::ColorMode::Gray8,
         };
         let screen = InBook { closed: closed.clone(), searched: searched.clone() };
         let mut app = App::new(&info, Theme::for_dpi(300), Box::new(screen));
@@ -1206,8 +1217,13 @@ pub(super) mod tests {
         assert!(d.store.settings().dark_mode);
         assert!(d.app.canvas.is_dark());
         assert_eq!(d.app.frame(), vec![Update { rect: Rect::new(0, 0, 600, 800), mode: RefreshMode::Full }]);
-        let landscape =
-            DeviceInfo { name: "test".into(), width: 800, height: 600, dpi: 150, color: crate::gfx::ColorMode::Gray8 };
+        let landscape = DeviceInfo {
+            name: "test".into(),
+            width: 800,
+            height: 600,
+            dpi: 150,
+            color: verso_core::gfx::ColorMode::Gray8,
+        };
         d.app.relayout(&landscape, Orientation::Landscape, |_, _| {
             vec![Box::new(Under {
                 allows: true,
@@ -1458,8 +1474,13 @@ pub(super) mod tests {
                 self.waiting.get()
             }
         }
-        let info =
-            DeviceInfo { name: "test".into(), width: 600, height: 800, dpi: 150, color: crate::gfx::ColorMode::Gray8 };
+        let info = DeviceInfo {
+            name: "test".into(),
+            width: 600,
+            height: 800,
+            dpi: 150,
+            color: verso_core::gfx::ColorMode::Gray8,
+        };
         let waiting = Rc::new(Cell::new(true));
         let calls = Rc::new(std::cell::RefCell::new(Vec::new()));
         let mut app = App::new(
@@ -1547,8 +1568,13 @@ pub(super) mod tests {
                 self.waiting
             }
         }
-        let info =
-            DeviceInfo { name: "test".into(), width: 600, height: 800, dpi: 150, color: crate::gfx::ColorMode::Gray8 };
+        let info = DeviceInfo {
+            name: "test".into(),
+            width: 600,
+            height: 800,
+            dpi: 150,
+            color: verso_core::gfx::ColorMode::Gray8,
+        };
         let buried = Rc::new(std::cell::RefCell::new(Vec::new()));
         let top = Rc::new(std::cell::RefCell::new(Vec::new()));
         let mut app = App::new(
@@ -1586,7 +1612,7 @@ pub(super) mod tests {
                 false
             }
         }
-        let battery = |percent| Some(crate::platform::Battery { percent, charging: false });
+        let battery = |percent| Some(verso_core::device::Battery { percent, charging: false });
         // The Library header and the other screens show it by default.
         let mut d = drawer_app(true, true);
         d.app.set_battery(battery(80));

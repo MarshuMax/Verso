@@ -4,12 +4,12 @@
 //! deliberate tap.
 use super::{Store, atomic};
 use crate::library::collections::normalize;
-use crate::lock::MutexExt;
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
+use verso_core::lock::MutexExt;
 
 pub const MAX_DICTIONARY_FOLDERS: usize = 64;
 const VERSION: u32 = 1;

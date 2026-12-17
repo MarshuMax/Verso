@@ -30,11 +30,9 @@ pub use tabs::{Languages, Tab, Tabs};
 use crate::{
     dictionary::{
         Block, BlockKind, ContextWindow, Dictionary, Notice, Source, Style,
-        languages::{Script, word_script},
         sets::Set,
         worker::{Match, State, Worker},
     },
-    geom::{Point, Rect},
     gfx::{
         HAlign, Icon, SpanStyle, StyledBlock, StyledPagination, StyledParagraph, StyledSpan, StyledWordHit,
         TextRenderer, TextStyle, Weight,
@@ -58,6 +56,10 @@ use pickers::{Chooser, Chosen, DropDown};
 use std::rc::Rc;
 use style_picker::{Picked, StylePicker};
 use tabs::{Replies, too_long};
+use verso_core::{
+    dictionary::languages::{Script, word_script},
+    geom::{Point, Rect},
+};
 use verso_update::check::Module;
 use wikipedia::Wikipedia;
 
@@ -421,12 +423,12 @@ impl Lookup {
     }
     /// The middle of ⤢ (⤡ while expanded).
     #[cfg(test)]
-    pub(crate) fn expand_point(&self) -> crate::geom::Point {
+    pub(crate) fn expand_point(&self) -> verso_core::geom::Point {
         self.expand.rect().center()
     }
     /// The middle of an action strip button (Highlight, Note, Search, Extend).
     #[cfg(test)]
-    pub(crate) fn action_point(&self, index: usize) -> crate::geom::Point {
+    pub(crate) fn action_point(&self, index: usize) -> verso_core::geom::Point {
         self.actions[index].rect().center()
     }
     /// Shows the style picker in the action strip's place, `mark`

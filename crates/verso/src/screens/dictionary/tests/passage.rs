@@ -142,7 +142,8 @@ fn the_passage_bar_floats_beside_the_selection_on_every_screen() {
                 bar.on_gesture(&Gesture::Down(p));
                 assert_eq!(bar.on_gesture(&Gesture::Tap(p)), Some(action));
             }
-            let outside = crate::geom::Point::new(r.x + r.w / 2, if r.y > h / 2 { t.mm(2.0) } else { h - t.mm(2.0) });
+            let outside =
+                verso_core::geom::Point::new(r.x + r.w / 2, if r.y > h / 2 { t.mm(2.0) } else { h - t.mm(2.0) });
             assert_eq!(bar.on_gesture(&Gesture::Down(outside)), None);
             assert_eq!(bar.on_gesture(&Gesture::Tap(outside)), Some(SelectionAction::Dismiss));
             // A long-press is a slow tap, except on Highlight: there it asks
@@ -228,13 +229,13 @@ fn the_passage_bar_floats_beside_the_selection_on_every_screen() {
         canvas.fill(crate::ui::theme::PAPER);
         let (mut text, mut icons, mut hints) = (TextRenderer::new(), IconRenderer::default(), vec![]);
         bar.draw(&mut DrawCx::english(&mut canvas, &mut text, &mut icons, &t, &mut hints));
-        let gray = |canvas: &Canvas, p: crate::geom::Point| canvas.gray_data()[(p.y * w + p.x) as usize];
+        let gray = |canvas: &Canvas, p: verso_core::geom::Point| canvas.gray_data()[(p.y * w + p.x) as usize];
         let highlight = bar.cell(SelectionAction::Highlight);
         assert_eq!(
-            gray(&canvas, crate::geom::Point::new(highlight.x + 3, highlight.center().y)),
+            gray(&canvas, verso_core::geom::Point::new(highlight.x + 3, highlight.center().y)),
             crate::ui::theme::INK_FILL
         );
-        let shadow = crate::geom::Point::new(bar.rect().center().x, bar.rect().bottom() + t.mm(0.5));
+        let shadow = verso_core::geom::Point::new(bar.rect().center().x, bar.rect().bottom() + t.mm(0.5));
         assert_eq!(gray(&canvas, shadow), crate::ui::theme::SHADOW);
         save_capture(&canvas, w, h, "passage-bar");
         let note = bar.cell(SelectionAction::Note).center();

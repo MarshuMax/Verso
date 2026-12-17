@@ -101,11 +101,11 @@ impl Style {
     /// the font's line below the line box.
     pub fn line(
         self,
-        rect: crate::geom::Rect,
+        rect: verso_core::geom::Rect,
         thickness: i32,
         text: Option<crate::document::TextLine>,
         whole: bool,
-    ) -> Option<crate::geom::Rect> {
+    ) -> Option<verso_core::geom::Rect> {
         let thickness = thickness.clamp(1, rect.h.max(1));
         let y = match (self, text) {
             (Self::Highlight, _) => return None,
@@ -117,7 +117,7 @@ impl Style {
         if !whole && !(rect.y..rect.bottom()).contains(&y) {
             return None;
         }
-        Some(crate::geom::Rect::new(rect.x, y.clamp(rect.y, rect.bottom() - thickness), rect.w, thickness))
+        Some(verso_core::geom::Rect::new(rect.x, y.clamp(rect.y, rect.bottom() - thickness), rect.w, thickness))
     }
 }
 /// A saved highlight's colour, shown on colour screens.
@@ -451,7 +451,7 @@ impl Collection {
 
 /// Disjoint horizontal bands for the union of all visible annotation areas.
 /// Per-entry rectangles remain available for tapping overlapping entries.
-pub fn paint_union(rectangles: impl Iterator<Item = crate::geom::Rect>) -> Vec<crate::geom::Rect> {
+pub fn paint_union(rectangles: impl Iterator<Item = verso_core::geom::Rect>) -> Vec<verso_core::geom::Rect> {
     use std::collections::BTreeMap;
     let mut events = BTreeMap::<i32, Vec<(i32, i32, i32)>>::new();
     for r in rectangles.filter(|r| r.w > 0 && r.h > 0) {
@@ -469,7 +469,7 @@ pub fn paint_union(rectangles: impl Iterator<Item = crate::geom::Rect>) -> Vec<c
                     if left <= end {
                         span = Some((x, end.max(right)));
                     } else {
-                        result.push(crate::geom::Rect::new(x, last, end - x, y - last));
+                        result.push(verso_core::geom::Rect::new(x, last, end - x, y - last));
                         span = Some((left, right));
                     }
                 } else {
@@ -477,7 +477,7 @@ pub fn paint_union(rectangles: impl Iterator<Item = crate::geom::Rect>) -> Vec<c
                 }
             }
             if let Some((x, end)) = span {
-                result.push(crate::geom::Rect::new(x, last, end - x, y - last));
+                result.push(verso_core::geom::Rect::new(x, last, end - x, y - last));
             }
         }
         for (left, right, delta) in changes {
@@ -551,12 +551,12 @@ mod tests {
     }
     #[test]
     fn painted_union_covers_each_pixel_once_even_for_dense_nested_ranges() {
-        use crate::geom::Rect;
+        use verso_core::geom::Rect;
         let source: Vec<_> = (0..1000).map(|i| Rect::new((i % 17) - 2, (i % 13) - 2, 3 + i % 9, 2 + i % 11)).collect();
         let union = paint_union(source.iter().copied());
         for y in 0..30 {
             for x in 0..30 {
-                let point = crate::geom::Point::new(x, y);
+                let point = verso_core::geom::Point::new(x, y);
                 let count = union.iter().filter(|r| r.contains(point)).count();
                 assert_eq!(count, usize::from(source.iter().any(|r| r.contains(point))));
             }

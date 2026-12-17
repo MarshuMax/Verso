@@ -11,10 +11,9 @@ use std::sync::Arc;
 
 use verso_update::check::{Module, ModuleState, Offer};
 
-use crate::geom::Rect;
 use crate::gfx::{HAlign, Icon};
 use crate::i18n::L10n;
-use crate::platform::{RefreshMode, Waker};
+use crate::platform::RefreshMode;
 use crate::screens::format::{self, check_error_plain, file_size};
 use crate::screens::get_dictionaries::GetDictionaries;
 use crate::screens::update::{UpdateScreen, sheet};
@@ -25,6 +24,8 @@ use crate::ui::theme::{INK, INK_FILL, INK2, LINE, PAPER, Theme};
 use crate::ui::widget::{DrawCx, Press, PressEvent};
 use crate::ui::widgets::{Button, ButtonKind, Pager, PagerEvent, Sheet, TopBar};
 use crate::update::{self, CheckFailure, Job, ModuleFile, Status, Updates};
+use verso_core::device::Waker;
+use verso_core::geom::Rect;
 
 /// The line under a module's name. Its description is in the sheet: it
 /// would fit in some rows and not others.
@@ -593,7 +594,7 @@ mod tests {
     use std::time::Instant;
 
     use super::*;
-    use crate::platform::Waker;
+    use verso_core::device::Waker;
 
     #[test]
     fn get_dictionaries_row_opens_get_dictionaries() {

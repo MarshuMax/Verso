@@ -138,7 +138,7 @@ fn koreader_card_go_there_jumps_with_the_way_back() {
 
 #[test]
 fn koreader_page_turns_before_and_after_the_reply() {
-    use crate::geom::Point;
+    use verso_core::geom::Point;
     let theme = Theme::for_dpi(150);
     // Before: nothing shown and nothing recorded, so the next open asks again.
     let (mut r, commands) = koreader_reader("koreader-turn-before", &theme);
@@ -353,7 +353,7 @@ fn the_koreader_check_runs_on_the_io_thread_only_when_the_setting_is_on() {
 
 #[test]
 fn a_server_offer_shows_the_card_while_on_the_opened_page() {
-    use crate::geom::Point;
+    use verso_core::geom::Point;
     let theme = Theme::for_dpi(150);
     let phone = remote(Some("/s"), 0.45);
     let (mut r, commands) = opened_reader("server-card", &theme, false);
@@ -397,7 +397,7 @@ fn reader_with_pill(name: &str, theme: &Theme) -> (Reader, std::sync::mpsc::Rece
     let phone = remote(Some("/s"), 0.45);
     let (mut r, commands) = opened_reader(name, theme, false);
     r.cache.insert(test_page(1, 1), (0, 0));
-    tap_at(&mut r, theme, crate::geom::Point::new(590, 400));
+    tap_at(&mut r, theme, verso_core::geom::Point::new(590, 400));
     test_cx(theme, |cx| r.offer_server(phone.clone(), 0, cx));
     let (request, _) = locate_sent(&commands).unwrap();
     test_cx(theme, |cx| r.receive(Reply::Located { request, found: Some((9, 4500)) }, cx));
@@ -408,7 +408,7 @@ fn reader_with_pill(name: &str, theme: &Theme) -> (Reader, std::sync::mpsc::Rece
 
 #[test]
 fn the_pills_jump_and_its_dismissal_record_sync_seen() {
-    use crate::geom::Point;
+    use verso_core::geom::Point;
     let theme = Theme::for_dpi(150);
     // A tap jumps there, with the way back.
     let (mut r, commands, phone) = reader_with_pill("pill-go", &theme);

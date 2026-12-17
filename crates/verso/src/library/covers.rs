@@ -4,8 +4,7 @@
 //! decodes that small PNG.
 use super::format::BookFormat;
 use super::{Book, Cover, LibraryIndex, Stamp, epub, fb2};
-use crate::geom::Rect;
-use crate::gfx::{Canvas, ColorMode, luma};
+use crate::gfx::Canvas;
 use crate::store::{SleepBackground, Store, atomic_batch, atomic_bytes};
 use anyhow::{Context, Result, ensure};
 use image::metadata::Orientation;
@@ -13,6 +12,8 @@ use image::{DynamicImage, GrayImage, ImageDecoder, ImageReader, RgbImage, RgbaIm
 use sha2::{Digest, Sha256};
 use std::io::{Cursor, Read};
 use std::path::{Path, PathBuf};
+use verso_core::geom::Rect;
+use verso_core::gfx::{ColorMode, luma};
 
 pub const WIDTH: u32 = 288;
 pub const HEIGHT: u32 = 432;

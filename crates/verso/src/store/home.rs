@@ -520,7 +520,7 @@ mod tests {
         assert_eq!(store.home_summary().unwrap().resume().unwrap().book.id, "0");
         store.select_home_book(&index.books[11]);
         let writer =
-            crate::store::position::Writer::new(store.clone(), "11".into(), crate::platform::Waker::new(|| {}));
+            crate::store::position::Writer::new(store.clone(), "11".into(), verso_core::device::Waker::new(|| {}));
         writer.save(crate::store::position::Presented {
             position: Position("latest exact anchor".into()),
             page: 7,

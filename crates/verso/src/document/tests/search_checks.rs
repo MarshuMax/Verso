@@ -151,7 +151,7 @@ pub(super) fn footnote_checks(engine: &CreEngine, layout: &Layout) {
 /// (Thai marks stay with their base, furigana are left out, ruby boxes are
 /// crossed), words of the same clause otherwise, and a drag from a cluster.
 pub(super) fn lookup_context_checks(engine: &CreEngine, layout: &Layout) {
-    use crate::geom::Point;
+    use verso_core::geom::Point;
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/lookup.epub");
     let mut doc = engine.open(&path, layout, None).unwrap();
     let mut taps = std::collections::BTreeMap::new();
@@ -204,7 +204,7 @@ pub(super) fn lookup_context_checks(engine: &CreEngine, layout: &Layout) {
 }
 
 pub(super) fn selection_checks(engine: &CreEngine, layout: &Layout) {
-    use crate::geom::Point;
+    use verso_core::geom::Point;
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/selection.epub");
     let mut doc = engine.open(&path, layout, None).unwrap();
     let mut words = std::collections::BTreeMap::new();

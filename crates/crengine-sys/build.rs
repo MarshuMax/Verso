@@ -997,7 +997,7 @@ const CRENGINE_FIXES: &[(&str, &str, &str)] = &[
         "        callback->OnEndDecode(this, false);\n        free(storage);\n    }\n    png_destroy_read_struct(&png_ptr, &info_ptr, NULL);",
         "        free(verso_buf);\n        verso_buf = NULL;\n        callback->OnEndDecode(this, false);\n        }\n    }\n    png_infop ip = info_ptr;\n    png_destroy_read_struct(&png_ptr, ip ? &ip : NULL, NULL);",
     ),
-    // Verso dithers pictures with v * 64 / 17 (gfx/dither.rs), which leaves
+    // Verso dithers pictures with v * 64 / 17 (crates/verso-core/src/gfx/dither.rs), which leaves
     // the panel's 16 grays exact. crengine's v * 961 / 255 lifts one pixel in
     // 64 of a flat panel gray a step, dotting e.g. the 0xEE background of an
     // EPUB image with white.

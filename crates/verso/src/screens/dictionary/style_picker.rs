@@ -5,7 +5,6 @@
 //! style with the remembered colour, or a colour with the remembered style.
 use crate::{
     annotations::{Color, Mark, Style},
-    geom::Rect,
     gfx::Icon,
     ui::{
         gesture::Gesture,
@@ -14,6 +13,7 @@ use crate::{
         widgets::{Segment, Segmented},
     },
 };
+use verso_core::geom::Rect;
 
 /// A style's icon, as the Notes list and a highlight's details show it.
 pub fn style_icon(style: Style) -> Icon {

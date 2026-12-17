@@ -9,9 +9,9 @@ use super::{
 };
 use crate::i18n::L10n;
 #[cfg(test)]
-use crate::platform::Waker;
-#[cfg(test)]
 use std::sync::{Arc, Condvar, Mutex, atomic::AtomicU64};
+#[cfg(test)]
+use verso_core::device::Waker;
 
 impl Inner {
     /// Search every enabled index in set order, keeping only compact index
@@ -44,7 +44,7 @@ impl Inner {
         // start before the tapped syllable, like those of unspaced scripts.
         // The book's language counts too: a set may list English first.
         let vietnamese = languages.first().is_some_and(|l| l == "vi")
-            || super::super::languages::normalize_language(book_language) == "vi";
+            || verso_core::dictionary::languages::normalize_language(book_language) == "vi";
         let spans = context.map(|c| c.spans(vietnamese)).unwrap_or_default();
         let selected_unit = context.map(|c| c.anchor..c.anchor + 1);
         // Matches live only in the session; publications copy them.
@@ -273,7 +273,7 @@ impl Inner {
         // language. Hunspell loading can't be cancelled, so check first.
         let set = self.preferences.choose(selection, "");
         let languages = if set.languages.is_empty() {
-            vec![super::super::languages::normalize_language(&selection.language)]
+            vec![verso_core::dictionary::languages::normalize_language(&selection.language)]
         } else {
             set.languages.clone()
         };

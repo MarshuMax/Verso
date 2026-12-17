@@ -19,7 +19,6 @@ use std::time::Instant;
 
 use super::{compact, days, duration, grouped, line_h, runs, short_mins, short_pages};
 use crate::clock::civil_from_days;
-use crate::geom::Rect;
 use crate::gfx::{Family, HAlign, Icon, TextStyle, Weight};
 use crate::i18n::L10n;
 use crate::platform::RefreshMode;
@@ -31,6 +30,7 @@ use crate::ui::gesture::Gesture;
 use crate::ui::theme::{FILL, INK, INK_FILL, INK2, LINE, PAPER, Theme};
 use crate::ui::widget::{DrawCx, Press, PressEvent};
 use crate::ui::widgets::{IconButton, Segmented, SideLabel, Step, Stepper};
+use verso_core::geom::Rect;
 
 const SPANS: [Span; 4] = [Span::Week, Span::Month, Span::Year, Span::AllTime];
 const WEEKDAY_INITIAL_KEYS: [&str; 7] = [

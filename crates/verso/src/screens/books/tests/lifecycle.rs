@@ -6,8 +6,8 @@ use crate::screens::books::navigation::relayout_stack_from;
 
 #[test]
 fn prelayout_respects_power_and_mode_changes() -> anyhow::Result<()> {
-    use crate::platform::Battery;
     use crate::store::PrelayoutMode::{Automatic, ChargingOnly, Off};
+    use verso_core::device::Battery;
 
     let dir = tempfile::tempdir()?;
     let store = Store::at(dir.path().join("data"));

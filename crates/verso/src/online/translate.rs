@@ -5,8 +5,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::{Error, MAX_REPLY_BYTES};
-use crate::dictionary::languages::{all_languages, normalize_language};
 use crate::net::{Client, FetchError};
+use verso_core::dictionary::languages::{all_languages, normalize_language};
 
 /// Characters translated at once.
 pub const TEXT_LIMIT: usize = 4000;

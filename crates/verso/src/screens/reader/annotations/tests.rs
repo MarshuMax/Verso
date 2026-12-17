@@ -646,7 +646,7 @@ fn the_notes_list_mixes_kinds_in_reading_order_filters_them_and_opens_near_the_p
     // The filter, from its segments' taps.
     let tap = |view: &mut View, segment: usize| {
         let r = view.filter.rect();
-        let p = crate::geom::Point::new(r.x + r.w * (2 * segment as i32 + 1) / 6, r.center().y);
+        let p = verso_core::geom::Point::new(r.x + r.w * (2 * segment as i32 + 1) / 6, r.center().y);
         view.gesture(&Gesture::Down(p), &state, empty, &t, false);
         view.gesture(&Gesture::Tap(p), &state, empty, &t, false)
     };
@@ -735,7 +735,7 @@ fn tap_segment(view: &mut View, row: Rect, k: usize, n: usize, state: &State) ->
         mode: PageNumbers::Screen,
         hidden: crate::reader::hidden::Hidden::none(),
     };
-    let p = crate::geom::Point::new(row.x + row.w * (2 * k as i32 + 1) / (2 * n as i32), row.center().y);
+    let p = verso_core::geom::Point::new(row.x + row.w * (2 * k as i32 + 1) / (2 * n as i32), row.center().y);
     view.gesture(&Gesture::Down(p), state, empty, &t, false);
     view.gesture(&Gesture::Tap(p), state, empty, &t, false)
 }
@@ -770,7 +770,7 @@ fn editing_a_highlight_range_keeps_metadata_and_skips_unchanged() {
     let mut book = crate::library::selection_tests::book(1);
     book.fingerprint = "book-fp".into();
     let mut state = ready(&["first", "second"]);
-    state.service = Some(worker::Worker::new(store, book, crate::platform::Waker::new(|| {}), None));
+    state.service = Some(worker::Worker::new(store, book, verso_core::device::Waker::new(|| {}), None));
     let before = Annotation {
         style: Style::Underline,
         color: Color::Blue,
@@ -829,7 +829,8 @@ fn editing_a_highlight_range_keeps_metadata_and_skips_unchanged() {
 }
 #[test]
 fn the_details_sheet_picks_a_style_and_on_colour_screens_a_colour_but_not_for_bookmarks() {
-    use crate::gfx::{Canvas, ColorMode, IconRenderer, TextRenderer};
+    use crate::gfx::{Canvas, IconRenderer, TextRenderer};
+    use verso_core::gfx::ColorMode;
     let state = with_bookmarks();
     let (mut text, mut icons) = (TextRenderer::new(), IconRenderer::default());
     let empty_map = PageMap::default();
@@ -911,7 +912,7 @@ fn closing_highlight_details_skips_the_list_while_back_returns_to_it() {
     let state = ready(&["a"]);
     let mut view = View::new(&t, screen, &state, numbering, None, None, &[], false, L10n::default());
     let tap = |view: &mut View, x| {
-        let p = crate::geom::Point::new(x, t.top_bar / 2);
+        let p = verso_core::geom::Point::new(x, t.top_bar / 2);
         view.gesture(&Gesture::Down(p), &state, numbering, &t, false);
         view.gesture(&Gesture::Tap(p), &state, numbering, &t, false)
     };

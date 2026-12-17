@@ -5,9 +5,9 @@
 use serde::Deserialize;
 
 use super::{Error, MAX_REPLY_BYTES, QUERY_LIMIT};
-use crate::dictionary::languages::{language_name, normalize_language};
 use crate::library::search::fold;
 use crate::net::Client;
+use verso_core::dictionary::languages::{language_name, normalize_language};
 
 const HITS: &str = "10";
 
@@ -402,7 +402,7 @@ fn heading(line: &str) -> Option<(u8, &str)> {
 #[cfg(test)]
 pub(super) mod tests {
     use super::*;
-    use crate::dictionary::languages::all_languages;
+    use verso_core::dictionary::languages::all_languages;
 
     #[test]
     fn only_known_editions_are_reached() {

@@ -7,7 +7,6 @@ use crate::annotations::{Annotation, Collection};
 use crate::document::{Position, TextRange};
 use crate::library::epub::tests::fixture;
 use crate::library::intake::FREE_SPACE_RESERVE;
-use crate::platform::Waker;
 use crate::transfer::api::{Api, Context};
 use crate::transfer::auth::Auth;
 use crate::transfer::server::{Server, Timeouts};
@@ -15,6 +14,7 @@ use std::net::TcpStream;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
+use verso_core::device::Waker;
 
 mod destinations;
 mod highlight_exports;

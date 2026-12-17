@@ -6,7 +6,7 @@ use super::*;
 #[test]
 fn bars_take_the_clock_and_battery_only_on_reader_redraws() {
     use crate::gfx::{Canvas, IconRenderer, TextRenderer};
-    use crate::platform::Battery;
+    use verso_core::device::Battery;
     let theme = Theme::for_dpi(150);
     let (mut r, _commands) = test_reader("live-bars");
     r.pages = 20;
@@ -80,7 +80,7 @@ fn full_screen_lists_skip_the_page_but_keep_save_errors_and_reset_pill_targets()
         assert_eq!(hints, error_hints);
         assert!(r.bars.ticks.is_none(), "the hidden page bars should not be drawn");
         r.save_error = None;
-        let back = crate::geom::Point::new(theme.margin + theme.target / 2, theme.top_bar / 2);
+        let back = verso_core::geom::Point::new(theme.margin + theme.target / 2, theme.top_bar / 2);
         tap_at(r, &theme, back);
         // Contents returns to the menu. Search and Notes close to the book.
         draw(r);
@@ -104,11 +104,11 @@ fn full_screen_lists_skip_the_page_but_keep_save_errors_and_reset_pill_targets()
 fn grayscale_pages_restore_after_menus_usb_and_wake_with_or_without_bars() {
     use crate::{
         app::App,
-        geom::Point,
         platform::{DeviceInfo, Update},
     };
+    use verso_core::geom::Point;
     let info =
-        DeviceInfo { name: "test".into(), width: 600, height: 800, dpi: 150, color: crate::gfx::ColorMode::Gray8 };
+        DeviceInfo { name: "test".into(), width: 600, height: 800, dpi: 150, color: verso_core::gfx::ColorMode::Gray8 };
     let screen = Rect::new(0, 0, 600, 800);
     let root = std::env::temp_dir().join(format!("verso-gray-reader-{}", std::process::id()));
     for (top, bottom) in [(false, false), (false, true), (true, true)] {
@@ -118,7 +118,7 @@ fn grayscale_pages_restore_after_menus_usb_and_wake_with_or_without_bars() {
                 number,
                 part: 0,
                 parts: 1,
-                color: crate::gfx::ColorMode::Gray8,
+                color: verso_core::gfx::ColorMode::Gray8,
                 pixels: (0..600 * 800).map(|i| ((i + number * 31) % 256) as u8).collect::<Vec<_>>().into(),
                 position: Position(format!("page-{number}")),
                 progress: 2500,
@@ -193,7 +193,7 @@ fn grayscale_pages_restore_after_menus_usb_and_wake_with_or_without_bars() {
 
 #[test]
 fn cache_replies_and_bare_touches_do_not_invalidate_but_pages_and_controls_do() {
-    use crate::geom::Point;
+    use verso_core::geom::Point;
     let theme = Theme::for_dpi(300);
     let screen = Rect::new(0, 0, 1272, 1696);
     let (worker, _commands) = Worker::recording_stub();
@@ -226,7 +226,7 @@ fn cache_replies_and_bare_touches_do_not_invalidate_but_pages_and_controls_do() 
             number,
             part: 0,
             parts: 1,
-            color: crate::gfx::ColorMode::Gray8,
+            color: verso_core::gfx::ColorMode::Gray8,
             pixels: Vec::new().into(),
             position: Position(format!("page-{number}")),
             progress: 2500,
@@ -752,7 +752,7 @@ fn dark_mode_switch_renders_paper_on_timeout_keeps_position_and_handles_stale_re
     assert!(
         r.bars
             .sampler
-            .shown(start + Duration::from_secs(20), Some(1500), crate::reader::speed::Turn::Forward)
+            .shown(start + Duration::from_secs(20), Some(1500), verso_core::reader::speed::Turn::Forward)
             .is_some(),
         "polarity switch must keep active page timing in sampler"
     );
@@ -900,7 +900,7 @@ fn slow_book_open_animates_dots_after_five_seconds_and_stops_on_page_or_error() 
 /// redraws only when it lifts a press on one of their controls.
 #[test]
 fn overlay_moves_redraw_only_when_pressed_state_changes() {
-    use crate::geom::Point;
+    use verso_core::geom::Point;
 
     let theme = Theme::for_dpi(150);
     // A sheet's close button: at its top-right corner, mm(62) from the bottom.

@@ -52,7 +52,7 @@ pub(super) struct State {
     pub lookup: Option<(crate::document::thread::LocateRequest, Remote)>,
     /// Where the pill was drawn last, and whether the current touch
     /// started on it.
-    pub rect: crate::geom::Rect,
+    pub rect: verso_core::geom::Rect,
     pub touch: bool,
 }
 

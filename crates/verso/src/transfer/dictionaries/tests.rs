@@ -3,13 +3,13 @@
 
 use super::*;
 use crate::library::intake::FREE_SPACE_RESERVE;
-use crate::platform::Waker;
 use crate::transfer::api::{Api, Context};
 use crate::transfer::auth::Auth;
 use crate::transfer::device::FreeSpace;
 use crate::transfer::server::{Server, Timeouts};
 use std::net::TcpStream;
 use std::time::{Duration, Instant};
+use verso_core::device::Waker;
 
 #[derive(Default)]
 struct Recorded {

@@ -5,18 +5,18 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use super::{COVER_H, COVER_W};
-use crate::gfx::ColorMode;
 use crate::i18n::L10n;
 use crate::library::covers::{self, CoverImage};
-use crate::lock::MutexExt;
 use crate::net::FetchError;
 use crate::opds::atom::FEED_LIMIT;
 use crate::opds::client::{Auth, CatalogueClient, ClientError, log_host};
 use crate::opds::feed::Feed;
 use crate::opds::opensearch::{DESCRIPTION_LIMIT, Template};
-use crate::platform::Waker;
 use crate::platform::wifi::{Hold, Keeper, Link, Wait};
 use crate::store::{Catalog as SavedCatalog, Store};
+use verso_core::device::Waker;
+use verso_core::gfx::ColorMode;
+use verso_core::lock::MutexExt;
 
 /// The most bytes one cover fetch may hold (the thumbnail link preferred).
 pub(super) const COVER_LIMIT: u64 = 2 * 1024 * 1024;

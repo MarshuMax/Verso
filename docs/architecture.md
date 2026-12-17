@@ -88,7 +88,7 @@ key, a worker's news, a tick), not on every draw.
      run `gestures.on_tick` and `app.on_tick`.
 
 Background threads wake the blocking event wait through a cloneable
-`platform::Waker` (`eventfd` polled alongside evdev on Kindle; `EventLoopProxy`
+`verso_core::device::Waker` (`eventfd` polled alongside evdev on Kindle; `EventLoopProxy`
 on desktop; condvar in headless mode).
 
 ### Overlay stack (`crates/verso/src/app.rs`, Top Drawer in `app/drawer.rs`)
@@ -149,7 +149,7 @@ z-order (bottom to top): active `Screen` → `TopDrawer` → queued startup
   per draw call rather than per pixel. Monochrome Kindles keep 1 byte/px
   buffers, 8-bit crengine rendering and grayscale cover caches.
 - **Pictures are dithered** on `Gray8` to the panel's 16 grays (ordered 8×8,
-  `gfx/dither.rs`; panel grays stay exact): crengine's `setDitherImages`,
+  `crates/verso-core/src/gfx/dither.rs`; panel grays stay exact): crengine's `setDitherImages`,
   gray PDF parts of pages with images, and the canvas `*_picture` blits.
   Draw new picture paths through those; something drawn every frame (library
   covers) is dithered once into its cache and copied with

@@ -118,7 +118,7 @@ impl Reader {
         let Some(pill) = &self.sync.pill else { return String::new() };
         let l10n = self.store.l10n();
         let dev_name = offer::device_name(&pill.remote, l10n);
-        let device = crate::gfx::isolate_bidi(&dev_name);
+        let device = verso_core::gfx::isolate_bidi(&dev_name);
         l10n.fmt("sync-pill-go-there", &[("device", device.into()), ("page", (pill.page + 1).into())])
     }
     /// Draws the pill above `bottom`, and remembers the page under it.

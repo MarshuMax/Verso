@@ -10,12 +10,11 @@
 
 use std::time::{Duration, Instant};
 
-use crate::geom::Rect;
 use crate::gfx::{Canvas, HAlign, IconRenderer, TextRenderer};
 use crate::platform::ambient::{Sample, Window};
 use crate::platform::{
-    Battery, DarkRefresh, DeviceInfo, Frontlight, KeyAction, KeyFrom, LightRange, Orientation, RefreshMode,
-    SleepRefusal, StartupLight, TextInput, TurnDirection, Update,
+    DarkRefresh, DeviceInfo, Frontlight, KeyAction, KeyFrom, LightRange, Orientation, RefreshMode, SleepRefusal,
+    StartupLight, TextInput, TurnDirection, Update,
 };
 use crate::screens::prompts::{ExitChoice, ExitPrompt};
 use crate::screens::top_drawer::{DrawerWorker, TopDrawer};
@@ -28,6 +27,8 @@ use crate::ui::gesture::Gesture;
 use crate::ui::theme::{INK2, PAPER, Theme};
 use crate::ui::widget::DrawCx;
 use crate::ui::widgets::Toast;
+use verso_core::device::Battery;
+use verso_core::geom::Rect;
 
 mod drawer;
 mod screenshot;
@@ -515,7 +516,7 @@ impl App {
         if let Some((dark, _)) = self.dark_pending.take() {
             self.commit_dark_switch(dark);
         }
-        self.on_gesture(Gesture::Cancel(crate::geom::Point::default()));
+        self.on_gesture(Gesture::Cancel(verso_core::geom::Point::default()));
         self.drop_drawer();
         for s in &mut self.stack {
             if let Err(e) = s.on_quit() {
@@ -663,7 +664,7 @@ impl App {
     }
 
     fn show_exit_prompt(&mut self, ssh: bool) {
-        self.on_gesture(Gesture::Cancel(crate::geom::Point::default()));
+        self.on_gesture(Gesture::Cancel(verso_core::geom::Point::default()));
         self.toast = None;
         self.toast_touch = false;
         self.exit_prompt = Some(ExitPrompt::new(&self.theme, self.canvas.bounds(), ssh, self.l10n));
@@ -1373,7 +1374,7 @@ impl App {
 
     pub fn on_sleep(&mut self) {
         // Cancel captures before dropping raw touch state, including overlays.
-        self.on_gesture(Gesture::Cancel(crate::geom::Point::default()));
+        self.on_gesture(Gesture::Cancel(verso_core::geom::Point::default()));
         self.drop_drawer();
         self.sleep_drawer = None;
         // The requested frame never drew; the wake frame is a different screen.
@@ -1538,7 +1539,7 @@ impl App {
         }
         self.usb_connected = connected;
         if !self.asleep {
-            self.on_gesture(Gesture::Cancel(crate::geom::Point::default()));
+            self.on_gesture(Gesture::Cancel(verso_core::geom::Point::default()));
         }
         self.usb_prompt = connected.then(|| {
             Box::new(crate::screens::prompts::UsbPrompt::new(&self.theme, self.canvas.bounds(), self.l10n))

@@ -77,7 +77,7 @@ fn open(_server: &Server, catalog: &SavedCatalog, connects: bool, offline: bool)
         store.catalog_auth(catalog),
     );
     let t = Theme::for_dpi(300);
-    let waker = crate::platform::Waker::new(|| {});
+    let waker = verso_core::device::Waker::new(|| {});
     let page = Catalog::with_service(&t, SCREEN, store, waker, service, catalog.clone());
     std::mem::forget(dir);
     (page, radio)
@@ -824,7 +824,7 @@ fn rows_and_the_sheet_follow_the_download_status() {
     let device = Device { reach: Box::new(move |cancelled| held.reach(cancelled)) };
     let downloads = Arc::new(DlService::with(store.clone(), device));
     store.install_catalog_downloads(downloads.clone());
-    let _worker = store.library_worker(crate::platform::Waker::new(|| {}));
+    let _worker = store.library_worker(verso_core::device::Waker::new(|| {}));
 
     let mut page = open_page(store, &catalog, downloads.clone());
     let t = Theme::for_dpi(300);
@@ -932,7 +932,7 @@ fn open_store(catalog: &SavedCatalog) -> (Store, Arc<DlService>, std::path::Path
     store.install_catalog_downloads(downloads.clone());
     // The running worker intake adds through (`library_worker` registers
     // it on the store, as the app's own worker does).
-    let worker = store.library_worker(crate::platform::Waker::new(|| {}));
+    let worker = store.library_worker(verso_core::device::Waker::new(|| {}));
     std::mem::forget(worker);
     std::mem::forget(dir);
     (store, downloads, library)
@@ -953,7 +953,7 @@ fn open_page(store: Store, catalog: &SavedCatalog, downloads: Arc<DlService>) ->
         store.catalog_auth(catalog),
     );
     let t = Theme::for_dpi(300);
-    let waker = crate::platform::Waker::new(|| {});
+    let waker = verso_core::device::Waker::new(|| {});
     Catalog::with_downloads(&t, SCREEN, store, waker, service, catalog.clone(), Some(downloads))
 }
 
@@ -972,7 +972,7 @@ fn finish_download(downloads: &Arc<DlService>, catalog: &SavedCatalog) {
             title: None,
         },
     };
-    downloads.download(job, &crate::platform::Waker::new(|| {}));
+    downloads.download(job, &verso_core::device::Waker::new(|| {}));
     let started = Instant::now();
     loop {
         let status = downloads.status();
@@ -1083,7 +1083,7 @@ fn a_deleted_book_says_so_and_offers_download_again() {
     // still says In library, but the book is gone. A fresh service
     // (a new session) has the id without a session Book to fall back on.
     std::fs::remove_file(&added.path).unwrap();
-    let worker = store.library_worker(crate::platform::Waker::new(|| {}));
+    let worker = store.library_worker(verso_core::device::Waker::new(|| {}));
     worker.rescan();
     // Wait until the worker's published index marks the book gone (the
     // scan settles, leaving it an unavailable tombstone), so the sheet's
@@ -1141,7 +1141,7 @@ fn a_book_deleted_this_session_says_gone_forgets_and_retries() {
     // caught up (the scan leaves it an unavailable tombstone): the
     // cached session Book is now stale, and must not win.
     std::fs::remove_file(&added.path).unwrap();
-    let worker = store.library_worker(crate::platform::Waker::new(|| {}));
+    let worker = store.library_worker(verso_core::device::Waker::new(|| {}));
     worker.rescan();
     let started = Instant::now();
     loop {
@@ -1461,7 +1461,7 @@ fn a_missing_summary_never_shows_loading() {
 /// keyboard up, and with the book sheet open.
 #[test]
 fn moves_redraw_only_when_pressed_state_changes() {
-    use crate::geom::Point;
+    use verso_core::geom::Point;
     let server = Server::answering(|req| {
         let base = base_of(req);
         Http::Ok(feed_xml(&base, "Root", None, None, true))
@@ -1546,7 +1546,7 @@ fn a_keyboard_down_does_not_submit_and_the_press_survives() {
     let kb = page.search_state.search_box().unwrap().keyboard.rect();
     assert!(kb.w > 0 && kb.h > 0, "keyboard placed");
     // Down on a key: still searching, nothing typed yet, no feed fetched.
-    let q = crate::geom::Point::new(kb.x + kb.w / 10, kb.y + kb.h / 8);
+    let q = verso_core::geom::Point::new(kb.x + kb.w / 10, kb.y + kb.h / 8);
     let mut toast = None;
     let mut forced = Vec::new();
     let mut redraw = false;

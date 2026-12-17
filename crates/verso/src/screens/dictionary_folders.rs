@@ -7,11 +7,9 @@ use std::path::{Path, PathBuf};
 
 use crate::dictionary::worker::Worker;
 use crate::dictionary::{Dictionary, Source, SourceStatus};
-use crate::geom::Rect;
 use crate::gfx::{HAlign, Icon};
 use crate::i18n::L10n;
 use crate::library::collections::normalize;
-use crate::platform::Waker;
 use crate::screens::books::Details;
 use crate::screens::folders::{FolderPicker, FolderTarget, display_folder};
 use crate::screens::{Action, EventCx, Screen};
@@ -23,6 +21,8 @@ use crate::ui::gesture::Gesture;
 use crate::ui::theme::{INK, INK_FILL, INK2, LINE, PAPER, Theme};
 use crate::ui::widget::{DrawCx, Press, PressEvent};
 use crate::ui::widgets::{Button, ButtonKind, IconButton, Pager, PagerEvent, TopBar};
+use verso_core::device::Waker;
+use verso_core::geom::Rect;
 
 /// The rows always shown, before the configured folders.
 const VERSO: usize = 0;
@@ -363,8 +363,8 @@ impl DictionaryFolders {
             for d in found {
                 text += &format!(
                     "\n• {} ({})",
-                    crate::gfx::isolate_bidi(&d.name),
-                    crate::gfx::isolate_bidi(&d.relative.display().to_string())
+                    verso_core::gfx::isolate_bidi(&d.name),
+                    verso_core::gfx::isolate_bidi(&d.relative.display().to_string())
                 );
             }
         }
@@ -740,7 +740,7 @@ mod tests {
         // Cancel: the picker closes without saving.
         let mut picker = FolderPicker::at(&f.theme, f.screen, s.target(), f.root.clone(), f.root.clone(), l10n);
         let t = &f.theme;
-        let back = crate::geom::Point::new(t.margin + t.target / 2 - t.mm(2.0), t.top_bar / 2);
+        let back = verso_core::geom::Point::new(t.margin + t.target / 2 - t.mm(2.0), t.top_bar / 2);
         let (action, _) = with_cx(&f.theme, |cx| {
             picker.on_gesture(Gesture::Down(back), cx);
             picker.on_gesture(Gesture::Tap(back), cx)

@@ -12,7 +12,6 @@
 //! browser reached the Kindle at all is the first question a report about
 //! Wi-Fi transfer asks.
 
-use crate::lock::MutexExt;
 use std::collections::HashMap;
 use std::io;
 use std::net::{IpAddr, Shutdown, SocketAddr, TcpListener, TcpStream};
@@ -21,6 +20,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
+use verso_core::lock::MutexExt;
 
 use super::http::{Body, Conn, HeadError, MIN_RATE, Request, Response, SOCKET_TIMEOUT, STALL};
 

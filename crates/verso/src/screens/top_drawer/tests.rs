@@ -3,11 +3,11 @@
 
 use super::layout::{MIN_ROW_TILE_MM, row_parts};
 use super::*;
-use crate::geom::Point;
 use crate::gfx::Canvas;
 use crate::gfx::{IconRenderer, TextRenderer};
 use crate::store::{LEGACY_DRAWER_TILES, Store};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use verso_core::geom::Point;
 
 mod networking;
 mod placing;

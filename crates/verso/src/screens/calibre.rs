@@ -8,17 +8,17 @@
 use crate::calibre::connection::{Connection, Failure, Phase, Platform, Status};
 use crate::calibre::library::LibraryDevice;
 use crate::calibre::session::End;
-use crate::geom::Rect;
 use crate::gfx::{HAlign, Icon};
 use crate::i18n::L10n;
 use crate::library::worker::{CoverPause, Worker as LibraryWorker};
-use crate::platform::Waker;
 use crate::screens::{Action, EventCx, Screen};
 use crate::store::Store;
 use crate::ui::gesture::Gesture;
 use crate::ui::theme::{INK, INK2, LINE};
 use crate::ui::widget::DrawCx;
 use crate::ui::widgets::{Button, ButtonKind, TopBar};
+use verso_core::device::Waker;
+use verso_core::geom::Rect;
 
 /// Builds the connection's platform for each start.
 type MakePlatform = Box<dyn Fn(&Store) -> Platform>;

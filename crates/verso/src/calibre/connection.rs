@@ -20,7 +20,6 @@
 
 use super::session::{self, Device, End, Event};
 use super::wire::{Conn, Stream};
-use crate::platform::Waker;
 use crate::platform::wifi;
 use crate::store::Store;
 use std::io::{self, Read, Write};
@@ -28,6 +27,7 @@ use std::net::{IpAddr, Ipv4Addr, Shutdown, SocketAddr, TcpStream, ToSocketAddrs,
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
+use verso_core::device::Waker;
 
 /// The local port calibre's discovery reply comes to (KOReader's).
 pub const DISCOVERY_PORT: u16 = 8134;

@@ -9,13 +9,13 @@ mod english;
 mod hunspell;
 mod table;
 
-use super::languages::language_name;
 use english::English;
 #[cfg(test)]
 pub(super) use english::candidates;
 use hunspell::Problem;
 use std::path::PathBuf;
 use table::Table;
+use verso_core::dictionary::languages::language_name;
 
 /// Packs Verso ships, shown in Settings even when the file is missing.
 const BUNDLED: &[&str] = &["ru"];

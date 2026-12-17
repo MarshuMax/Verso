@@ -6,12 +6,13 @@
 use super::{BookState, BookWrite, HiddenSection, ReadingMark, Store};
 use crate::stats::{Sitting, Title, store::Finish, store::Recorder};
 use crate::{
-    document::Position, document::pdf::PdfView, library::language::DetectedLanguage, platform::Waker,
-    reader::speed::ReadingSpeed,
+    document::{Position, pdf::PdfView},
+    library::language::DetectedLanguage,
 };
 use anyhow::{Context, Result};
 use std::sync::mpsc;
 use std::thread::JoinHandle;
+use verso_core::{device::Waker, reader::speed::ReadingSpeed};
 
 #[derive(Clone)]
 pub struct Presented {

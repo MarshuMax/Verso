@@ -8,7 +8,6 @@ use super::cover_draw::{format_tag, library_grid_dims, library_grid_gaps};
 use super::progress::{self, Fill};
 use super::text::{CountNoun, counted, folder_subtitle, path_tail};
 use super::{Books, Target};
-use crate::geom::Rect;
 use crate::gfx::{HAlign, Icon, Weight};
 use crate::i18n::L10n;
 use crate::library::{self, Book, collections};
@@ -17,6 +16,7 @@ use crate::store::LibraryView;
 use crate::ui::theme::{INK, INK_FILL, INK2, LINE, PAPER, Theme};
 use crate::ui::widget::DrawCx;
 use crate::ui::widgets::Grid;
+use verso_core::geom::Rect;
 
 /// A row with a second line: a title over author and series, or a folder's
 /// name over its count.
@@ -81,14 +81,18 @@ fn author_series(book: &Book, l10n: L10n) -> String {
     }
     let number = library::series_number(&m.series_index);
     let series_part = if !number.is_empty() {
-        let iso_series = crate::gfx::isolate_bidi(series);
+        let iso_series = verso_core::gfx::isolate_bidi(series);
         l10n.fmt("book-series-number", &[("series", iso_series.into()), ("number", number.into())])
     } else if !authors.is_empty() {
-        crate::gfx::isolate_bidi(series).into_owned()
+        verso_core::gfx::isolate_bidi(series).into_owned()
     } else {
         series.to_owned()
     };
-    if authors.is_empty() { series_part } else { format!("{} · {series_part}", crate::gfx::isolate_bidi(authors)) }
+    if authors.is_empty() {
+        series_part
+    } else {
+        format!("{} · {series_part}", verso_core::gfx::isolate_bidi(authors))
+    }
 }
 
 /// The strip a book row keeps clear at its right for the widest status, so

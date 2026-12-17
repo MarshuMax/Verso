@@ -9,7 +9,6 @@
 //! progress, or to count it in again; left-out entries are dimmed.
 
 use crate::document::{PageNumbering, Position, TocEntry};
-use crate::geom::Rect;
 use crate::gfx::HAlign;
 use crate::i18n::L10n;
 use crate::reader::TextMap;
@@ -19,6 +18,7 @@ use crate::ui::theme::{INK2, LINE, Theme};
 use crate::ui::widget::DrawCx;
 use crate::ui::widgets::{List, ListEvent, MenuEvent, Pager, PopupMenu, Row, ToggleCell, TopBar};
 use std::sync::Arc;
+use verso_core::geom::Rect;
 
 /// Nesting deeper than this draws at this depth: deep tables would push
 /// titles off the screen.
@@ -481,8 +481,8 @@ fn tree(toc: &[TocEntry]) -> (Vec<Option<usize>>, Vec<bool>, Vec<usize>) {
 mod tests {
     use super::*;
     use crate::document::{GeneratedPages, PageMap, PageMapEntry};
-    use crate::geom::Point;
     use crate::page_layout::PageNumbers;
+    use verso_core::geom::Point;
 
     fn entry(title: &str, level: usize, page: usize) -> TocEntry {
         TocEntry { title: title.into(), level, page, position: Position(title.into()), y: None }

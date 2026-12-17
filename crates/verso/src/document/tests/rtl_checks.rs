@@ -1,7 +1,7 @@
 //! RTL layout, bidi, cursive shaping, word selection, diacritic search, and `.cr3` cache checks.
 
 use super::*;
-use crate::geom::Rect;
+use verso_core::geom::Rect;
 
 pub(super) fn rtl_checks(engine: &CreEngine, layout: &Layout, cache_dir: &std::path::Path) {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/rtl.epub");

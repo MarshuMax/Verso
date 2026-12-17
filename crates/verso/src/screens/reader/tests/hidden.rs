@@ -414,7 +414,7 @@ fn tap_forward(r: &mut Reader, theme: &Theme, next: Option<usize>) {
     if let Some(next) = next {
         r.cache.insert(test_page(1, next), (r.target, 0));
     }
-    tap_at(r, theme, crate::geom::Point::new(550, 400));
+    tap_at(r, theme, verso_core::geom::Point::new(550, 400));
     r.after_present();
 }
 
@@ -520,7 +520,7 @@ fn the_slider_runs_over_main_pages_and_lands_on_that_main_page() {
     // says; main index 2 is page 4; the end of the slider is the last main
     // page, 5.
     for (x, page) in [(slider.x + slider.w / 3, 2), (slider.x + slider.w * 2 / 3, 4), (slider.right() - 4, 5)] {
-        tap_at(&mut r, &t, crate::geom::Point::new(x, slider.center().y));
+        tap_at(&mut r, &t, verso_core::geom::Point::new(x, slider.center().y));
         assert_eq!(r.target, page);
     }
     drop(r);

@@ -6,7 +6,7 @@ use crate::screens::reader::search::{BarEvent, SearchEvent};
 #[test]
 fn search_hits_highlight_navigate_and_return_to_where_search_began() {
     use crate::document::{SearchBatch, SearchHit, SearchStatus, Selection, TextRange, thread::SearchRequest};
-    use crate::geom::Point;
+    use verso_core::geom::Point;
     let (worker, commands) = Worker::recording_stub();
     let screen = Rect::new(0, 0, 600, 800);
     let theme = Theme::for_dpi(150);
@@ -27,7 +27,7 @@ fn search_hits_highlight_navigate_and_return_to_where_search_began() {
             number,
             part: 0,
             parts: 1,
-            color: crate::gfx::ColorMode::Gray8,
+            color: verso_core::gfx::ColorMode::Gray8,
             pixels: vec![255; 600 * 800].into(),
             position: Position(format!("page-{number}")),
             progress: 0,

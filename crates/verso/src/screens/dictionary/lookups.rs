@@ -500,7 +500,7 @@ impl Lookup {
                         .iter()
                         .find(|d| d.id == m.dictionary)
                         .map_or_else(|| m.dictionary.clone(), |d| self.title(d));
-                    let headwords = crate::gfx::isolate_bidi(&m.headwords().join(", ")).into_owned();
+                    let headwords = verso_core::gfx::isolate_bidi(&m.headwords().join(", ")).into_owned();
                     let label = match m.hits.forms {
                         Some(_) if m.hits.parts => {
                             l10n.fmt("lookup-match-parts", &[("headwords", headwords.as_str().into())])

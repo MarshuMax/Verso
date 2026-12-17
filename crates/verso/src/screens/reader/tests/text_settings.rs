@@ -74,7 +74,7 @@ fn edit_layout(r: &mut Reader, f: impl FnOnce(&mut PageLayout)) {
 
 /// Taps the back arrow, then lets any debounced layout start.
 fn leave_layout_screen(r: &mut Reader, theme: &Theme) {
-    let back = crate::geom::Point::new(theme.margin + theme.target / 2 - theme.mm(2.0), theme.top_bar / 2);
+    let back = verso_core::geom::Point::new(theme.margin + theme.target / 2 - theme.mm(2.0), theme.top_bar / 2);
     test_cx(theme, |cx| {
         r.on_gesture(Gesture::Down(back), cx);
         r.on_gesture(Gesture::Tap(back), cx);
@@ -223,7 +223,7 @@ fn font_picker_back_returns_to_text_sheet_and_close_returns_to_book() {
         crate::document::FontFace { name: "Bookerly".into(), file: None },
         crate::document::FontFace { name: "Literata".into(), file: None },
     ];
-    let tap = |r: &mut Reader, p: crate::geom::Point| {
+    let tap = |r: &mut Reader, p: verso_core::geom::Point| {
         test_cx(&theme, |cx| {
             r.on_gesture(Gesture::Down(p), cx);
             r.on_gesture(Gesture::Tap(p), cx);
@@ -488,7 +488,7 @@ fn closing_the_text_sheet_lays_out_in_full_at_once_and_quietly() {
             "the full layout runs quietly"
         );
         // A page turn waits for it, with "Laying out…".
-        tap_at(&mut r, &theme, crate::geom::Point::new(550, 400));
+        tap_at(&mut r, &theme, verso_core::geom::Point::new(550, 400));
         assert_eq!(r.layout.pending_step(), Some(1));
         assert!(r.layout_notice());
         assert!(commands.try_recv().is_err());

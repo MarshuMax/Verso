@@ -147,7 +147,7 @@ fn delete_asks_first_then_removes_file_state_index_and_cover() -> anyhow::Result
     let mut index = store.library();
     index.books[0].path = file.clone();
     index.books[0].stamp = library::worker::stamp(&std::fs::metadata(&file)?)?;
-    let cover = library::covers::key(&index.books[0], crate::gfx::ColorMode::Gray8, false);
+    let cover = library::covers::key(&index.books[0], verso_core::gfx::ColorMode::Gray8, false);
     index.books[0].cover = Cover::Ready(cover.clone());
     store.save_library(&index)?;
     std::fs::create_dir_all(store.cover_path("x").parent().unwrap())?;
@@ -627,7 +627,7 @@ fn status_waits_for_states_then_follows_marking_finished() -> anyhow::Result<()>
 
 #[test]
 fn book_details_show_reading_stats_once_recorded() {
-    use crate::reader::speed::ReadingSpeed;
+    use verso_core::reader::speed::ReadingSpeed;
     let l10n = L10n::default();
     let established = ReadingSpeed { chars_per_sec: 20.0, samples: 40 };
     assert_eq!(reading_stats(&BookState::default(), l10n), None, "nothing read");

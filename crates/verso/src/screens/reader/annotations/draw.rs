@@ -80,7 +80,7 @@ impl View {
                             .into_iter()
                             .flatten()
                             .filter(|s| !s.is_empty())
-                            .map(|s| crate::gfx::isolate_bidi(s).into_owned())
+                            .map(|s| verso_core::gfx::isolate_bidi(s).into_owned())
                             .collect();
                         let mut header = place.join(" · ");
                         if !header.is_empty() {
@@ -100,7 +100,7 @@ impl View {
                                     let bm_lbl = cx.l10n.t("notes-bookmark-label");
                                     format!(
                                         "{bm_lbl} · {}",
-                                        crate::gfx::isolate_bidi(&bookmark_label(&a.quotation, cx.l10n))
+                                        verso_core::gfx::isolate_bidi(&bookmark_label(&a.quotation, cx.l10n))
                                     )
                                 }
                             },

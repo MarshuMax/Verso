@@ -53,7 +53,7 @@ impl LocaleData {
                     .unwrap_or_else(|(_, errs)| panic!("failed to parse {code}.ftl: {errs:?}")),
             );
             let mut bundle = FluentBundle::new_concurrent(vec![langid]);
-            // Verso runs its own explicit `gfx::isolate_bidi` wrapping around
+            // Verso runs its own explicit `verso_core::gfx::isolate_bidi` wrapping around
             // untrusted metadata so plain ASCII/LTR strings do not gain FSI/PDI bytes.
             bundle.set_use_isolating(false);
             bundle

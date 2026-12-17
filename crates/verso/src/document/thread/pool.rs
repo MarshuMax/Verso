@@ -2,7 +2,7 @@
 //! `take`, `close`), the `PixelBuf` it lends each `Page`, and
 //! `pixel_bytes`, the size of one page's buffer.
 use super::*;
-use crate::lock::MutexExt;
+use verso_core::lock::MutexExt;
 
 /// Maximum buffers kept in a page pixel pool (capped further by byte budget).
 pub(super) const POOL_MAX_BUFFERS: usize = 4;

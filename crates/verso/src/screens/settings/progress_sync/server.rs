@@ -10,7 +10,6 @@
 //! and *Sign in again* without signing out first.
 //! The test runs on `verso-sync` like *Sync now*; its answer shows on this
 //! page only.
-use crate::geom::Rect;
 use crate::gfx::HAlign;
 use crate::i18n::L10n;
 use crate::platform::TextInput;
@@ -24,6 +23,7 @@ use crate::ui::gesture::Gesture;
 use crate::ui::theme::Theme;
 use crate::ui::widget::DrawCx;
 use crate::ui::widgets::{Button, ButtonKind, TextField};
+use verso_core::geom::Rect;
 
 use super::super::input_panel::{InputPanel, PanelEvent};
 use super::super::model::{Page, Row, RowEvent, RowId, Section};

@@ -4,10 +4,10 @@ use crate::document::{
     Selection, SelectionQuery, TextRange,
     thread::{Command, SelectionRequest, Worker},
 };
-use crate::geom::{Point, Rect};
 use crate::platform::RefreshMode;
 use crate::screens::EventCx;
 use crate::ui::{gesture::Gesture, widget::DrawCx};
+use verso_core::geom::{Point, Rect};
 
 /// A selection's range, text and anchor from before `fit` changed them.
 struct Fitted {

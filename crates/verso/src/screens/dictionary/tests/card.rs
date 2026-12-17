@@ -207,7 +207,7 @@ fn picker_and_typing_expand_temporarily_and_actions_are_direct() {
         let p = lookup.heading.center();
         tap(&mut lookup, p, &t, screen)
     };
-    tap(&mut lookup, crate::geom::Point::new(600, 300), &t, screen);
+    tap(&mut lookup, verso_core::geom::Point::new(600, 300), &t, screen);
     assert!(!lookup.keyboard.visible);
     assert!(lookup.allows_handles());
     // The action strip reports its actions directly; Search takes the query.
@@ -298,7 +298,7 @@ fn picker_and_typing_expand_temporarily_and_actions_are_direct() {
     draw(&mut lookup);
     assert!(lookup.layout_error.is_none() && !lookup.expanded && !lookup.paged);
     assert_eq!(lookup.rect(&t), compact);
-    let field = crate::geom::Point::new(lookup.search.rect().x - t.mm(10.0), lookup.search.rect().center().y);
+    let field = verso_core::geom::Point::new(lookup.search.rect().x - t.mm(10.0), lookup.search.rect().center().y);
     assert!(compact.contains(field) && field.y < lookup.manage.rect().y);
     tap(&mut lookup, field, &t, screen);
     assert!(lookup.keyboard.visible, "tapping the field opens the keyboard");

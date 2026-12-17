@@ -6,7 +6,6 @@ use super::{
 };
 use crate::{
     annotations::Mark,
-    geom::Rect,
     gfx::{HAlign, Icon, TextStyle, Weight},
     i18n::L10n,
     platform::RefreshMode,
@@ -16,6 +15,7 @@ use crate::{
         widget::{DrawCx, Press, PressEvent},
     },
 };
+use verso_core::geom::Rect;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SelectionAction {

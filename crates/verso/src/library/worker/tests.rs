@@ -387,11 +387,11 @@ fn unchanged_covers_skip_decoding_and_visible_failures_repair_once() -> Result<(
     assert!(!status.scanning && status.errors.iter().any(|e| e.contains("missing")));
     assert_eq!(std::fs::metadata(&library_file)?.modified()?, written, "an unchanged pass saves nothing");
     assert_eq!(store.library().books[0].cover, Cover::Ready(key.clone()));
-    assert!(covers::load(&store.cover_path(&key), crate::gfx::ColorMode::Gray8).is_err());
+    assert!(covers::load(&store.cover_path(&key), verso_core::gfx::ColorMode::Gray8).is_err());
     // A visible-load failure regenerates it once, outside a pass.
     worker.repair(["unknown".to_owned(), book.id.clone()]);
     wait(|| !worker.take_repaired().is_empty());
-    assert!(covers::load(&store.cover_path(&key), crate::gfx::ColorMode::Gray8).is_ok());
+    assert!(covers::load(&store.cover_path(&key), verso_core::gfx::ColorMode::Gray8).is_ok());
     assert!(covers::load_small(&store, &key).is_ok(), "the same repair redoes the small thumbnail");
     std::fs::write(crate::library::covers::in_shard(store.cover_path(&key)), b"corrupt")?;
     worker.repair([book.id.clone()]);
@@ -408,7 +408,7 @@ fn unchanged_covers_skip_decoding_and_visible_failures_repair_once() -> Result<(
     let changed = finished(&worker).0.expect("a changed book publishes the index").index;
     let Cover::Ready(new_key) = changed.books[0].cover.clone() else { panic!("changed cover missing") };
     assert_ne!(new_key, key);
-    assert!(covers::load(&store.cover_path(&new_key), crate::gfx::ColorMode::Gray8).is_ok());
+    assert!(covers::load(&store.cover_path(&new_key), verso_core::gfx::ColorMode::Gray8).is_ok());
     assert!(store.small_cover_path(&new_key).exists());
     assert_eq!(store.book(&book.id).position, reading.position, "changed files keep reading state");
     drop(worker);

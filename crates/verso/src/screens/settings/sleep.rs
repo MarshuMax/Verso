@@ -6,7 +6,6 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
 
-use crate::geom::Rect;
 use crate::gfx::{HAlign, Icon, Weight};
 use crate::i18n::L10n;
 use crate::library::sleep;
@@ -17,6 +16,7 @@ use crate::ui::gesture::Gesture;
 use crate::ui::theme::{INK, INK_FILL, INK2, PAPER, Theme};
 use crate::ui::widget::DrawCx;
 use crate::ui::widgets::{Grid, GridEvent, Pager, PagerEvent, TopBar};
+use verso_core::geom::Rect;
 
 use super::model::{Page, Row, RowEvent, RowId, Section};
 use super::picker::{top_bar, top_bar_gesture};
@@ -83,7 +83,7 @@ fn sleep_folder_note(l10n: L10n) -> Cow<'static, str> {
 /// None. A stale name is kept as it is, as a hint of what to fix.
 pub(super) fn sleep_picture_value(s: &Settings, l10n: L10n) -> Cow<'static, str> {
     match &s.sleep_picture {
-        Some(name) => crate::gfx::isolate_bidi(name).into_owned().into(),
+        Some(name) => verso_core::gfx::isolate_bidi(name).into_owned().into(),
         None => l10n.t("sleep-none"),
     }
 }
@@ -480,7 +480,7 @@ impl SleepPictureScreen {
         } else {
             cx.hint(area, RefreshMode::Ui);
         }
-        cx.line(&crate::gfx::isolate_bidi(&name), t.small.weight(Weight::SemiBold), name_rect, HAlign::Center);
+        cx.line(&verso_core::gfx::isolate_bidi(&name), t.small.weight(Weight::SemiBold), name_rect, HAlign::Center);
     }
 }
 
@@ -679,10 +679,10 @@ mod tests {
     use super::super::screen::SettingsPage;
     use super::super::screen::tests::{back, draw, env, tap, with_cx};
     use super::*;
-    use crate::geom::Rect;
-    use crate::platform::Waker;
     use crate::ui::fit::SCREENS;
     use crate::ui::theme::Theme;
+    use verso_core::device::Waker;
+    use verso_core::geom::Rect;
 
     /// Show's choice and its note, on the Sleep screen page.
     fn state(page: &SleepPage) -> (Option<usize>, String) {
@@ -1044,7 +1044,7 @@ mod tests {
     /// and clear the thumbnails, so the new page's are loaded afresh.
     #[test]
     fn the_pager_turns_the_grid_page() {
-        use crate::geom::Point;
+        use verso_core::geom::Point;
         let dir = tempfile::tempdir().unwrap();
         let store = Store::at(dir.path().join("data"));
         let (t, screen) = (Theme::for_dpi(300), Rect::new(0, 0, 1272, 1696));

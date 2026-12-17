@@ -5,7 +5,6 @@
 use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 
-use crate::geom::Rect;
 use crate::gfx::HAlign;
 use crate::i18n::L10n;
 use crate::screens::{Action, EventCx, Screen};
@@ -14,6 +13,7 @@ use crate::ui::gesture::Gesture;
 use crate::ui::theme::{INK2, Theme};
 use crate::ui::widget::DrawCx;
 use crate::ui::widgets::{Button, ButtonKind, List, ListEvent, Pager, PagerEvent, Row, TopBar};
+use verso_core::geom::Rect;
 
 /// A folder as people know it: relative to the device's storage
 /// ("documents/Tolkien"), or with `~` for the desktop home folder.

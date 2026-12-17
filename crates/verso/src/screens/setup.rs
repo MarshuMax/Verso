@@ -27,11 +27,10 @@ use std::borrow::Cow;
 use std::path::PathBuf;
 
 use crate::document::TocEntry;
-use crate::geom::{Point, Rect};
 use crate::gfx::{HAlign, Icon, TextRenderer};
 use crate::i18n::{self, L10n};
 use crate::library::worker::Worker as LibraryWorker;
-use crate::platform::{DeviceModel, Waker};
+use crate::platform::DeviceModel;
 use crate::reader::{BOOKMARK_CORNER_MM, Zone, tap_zone};
 use crate::screens::folder_choice::FolderChoice;
 use crate::screens::folders::FolderPicker;
@@ -45,6 +44,8 @@ use crate::ui::gesture::Gesture;
 use crate::ui::theme::{INK2, Theme};
 use crate::ui::widget::{DrawCx, Press, PressEvent};
 use crate::ui::widgets::{Button, ButtonKind, MenuEvent, PopupMenu, Segment, Segmented, Toggle, TopBar};
+use verso_core::device::Waker;
+use verso_core::geom::{Point, Rect};
 use verso_update::check::CHECK_EVERY;
 
 /// True until setup was finished or skipped once.
@@ -924,9 +925,9 @@ pub(super) fn fit_samples(t: &Theme, screen: Rect, text: &mut TextRenderer, l10n
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::geom::Point;
     use std::path::Path;
     use std::time::Instant;
+    use verso_core::geom::Point;
 
     const SCREEN: Rect = Rect { x: 0, y: 0, w: 1272, h: 1696 };
 

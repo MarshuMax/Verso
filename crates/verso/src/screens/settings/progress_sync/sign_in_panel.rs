@@ -4,7 +4,6 @@
 //! draws the state the page last saw, and the page redraws it only when
 //! `SignInStep` changes.
 
-use crate::geom::Rect;
 use crate::gfx::{Family, HAlign, TextRenderer, TextStyle, Weight};
 use crate::i18n::L10n;
 use crate::screens::format;
@@ -13,6 +12,7 @@ use crate::ui::gesture::Gesture;
 use crate::ui::theme::{INK2, Theme};
 use crate::ui::widget::DrawCx;
 use crate::ui::widgets::{Button, ButtonKind, Sheet, draw_qr};
+use verso_core::geom::Rect;
 
 /// What a touch on the panel asks the page to do.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

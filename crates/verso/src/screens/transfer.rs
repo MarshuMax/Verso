@@ -7,11 +7,9 @@ use std::borrow::Cow;
 use std::sync::Arc;
 use std::time::Instant;
 
-use crate::geom::Rect;
 use crate::gfx::{Family, HAlign, Icon, TextStyle, Weight};
 use crate::i18n::L10n;
 use crate::library::worker::{CoverPause, Worker as LibraryWorker};
-use crate::platform::Waker;
 use crate::screens::{Action, EventCx, Screen};
 use crate::store::Store;
 use crate::transfer::{Activity, Device, Failure, Phase, Session, SettingChange, Snapshot, Stop};
@@ -19,6 +17,8 @@ use crate::ui::gesture::Gesture;
 use crate::ui::theme::{INK, INK2, LINE, Theme};
 use crate::ui::widget::DrawCx;
 use crate::ui::widgets::{Button, ButtonKind, Sheet, TopBar};
+use verso_core::device::Waker;
+use verso_core::geom::Rect;
 use verso_update::launcher::{self, EXIT_RESTART};
 
 /// The ready block's height in portrait: the address lines (3 + 8 + 12 + 10 mm)
@@ -776,12 +776,12 @@ pub(super) fn fit_samples(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::geom::Point;
     use crate::transfer::fake::{Net, device as fake_device, free_port};
     use std::io::{Read, Write};
     use std::net::{Ipv4Addr, SocketAddr, TcpStream};
     use std::sync::Mutex;
     use std::time::Duration;
+    use verso_core::geom::Point;
 
     fn tap(screen: &mut TransferScreen, point: Point, cx: &mut EventCx) -> Action {
         screen.on_gesture(Gesture::Down(point), cx);

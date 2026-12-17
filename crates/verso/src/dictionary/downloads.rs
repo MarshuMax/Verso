@@ -19,13 +19,13 @@
 //! - `.old/<id>/`: the version an update replaces, until the new one is in;
 //!   after a crash in between, [`recover`] puts it back
 //! - `.removing/<id>/`: a pack being deleted
-use crate::lock::MutexExt;
 use std::fs;
 use std::io::{self, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, Weak, mpsc};
 use std::time::{Duration, Instant};
+use verso_core::lock::MutexExt;
 
 use serde::{Deserialize, Serialize};
 use verso_update::{Catalog, MAX_CATALOG_BYTES, MAX_SIGNATURE_BYTES, Pack, Version};
@@ -33,10 +33,10 @@ use verso_update::{Catalog, MAX_CATALOG_BYTES, MAX_SIGNATURE_BYTES, Pack, Versio
 use super::worker::Service;
 use crate::net::{Client, FetchError, SaveError};
 use crate::platform::wifi::Hold;
-use crate::platform::{Battery, Waker};
 use crate::store::{Store, atomic_bytes};
 use crate::update::download::{FreeSpace, MIN_BATTERY, Pacer, SPACE_MARGIN, archive_url, forget_other_downloads};
 use crate::update::{AwakeGuard, CheckError, Timeouts};
+use verso_core::device::{Battery, Waker};
 
 /// The catalog, on the same bucket as releases. `VERSO_DICTIONARY_URL`
 /// replaces it.

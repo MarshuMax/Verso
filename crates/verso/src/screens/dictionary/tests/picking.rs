@@ -5,9 +5,9 @@ use super::*;
 use crate::screens::dictionary::content::content;
 
 /// The middle of the picker's visible row `i`.
-fn picker_row(lookup: &Lookup, i: i32, t: &Theme) -> crate::geom::Point {
+fn picker_row(lookup: &Lookup, i: i32, t: &Theme) -> verso_core::geom::Point {
     let set = lookup.picker.as_ref().unwrap().set.rect();
-    crate::geom::Point::new(set.center().x, set.bottom() + t.mm(2.0) + t.row2 * i + t.row2 / 2)
+    verso_core::geom::Point::new(set.center().x, set.bottom() + t.mm(2.0) + t.row2 * i + t.row2 / 2)
 }
 
 #[test]

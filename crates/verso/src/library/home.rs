@@ -703,7 +703,7 @@ mod tests {
         std::fs::write(dir.path().join("c.png"), "png").unwrap();
         b.path = dir.path().join("a.md");
         b.metadata.cover = Some("c.png".into());
-        let key = |b: &Book| crate::library::covers::key(b, crate::gfx::ColorMode::Gray8, false);
+        let key = |b: &Book| crate::library::covers::key(b, verso_core::gfx::ColorMode::Gray8, false);
         assert_eq!(key(&Entry::new(&b, &BookState::default()).book), key(&b));
         assert_ne!(key(&b), key(&Book { metadata: Metadata { cover: None, ..b.metadata.clone() }, ..b.clone() }));
         b.metadata.cover = Some("c".repeat(513));

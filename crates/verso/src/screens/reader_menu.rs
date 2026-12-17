@@ -2,7 +2,6 @@
 //! groups navigation (`[ Contents | Notes ]`) and appearance (`[ Aa ⌃ | Layout ]`)
 //! into two Outlined (Round) joined pills.
 use crate::document::PageNumbering;
-use crate::geom::Rect;
 use crate::gfx::{Family, HAlign, Icon, TextRenderer, TextStyle, Weight};
 #[cfg(test)]
 use crate::i18n::L10n;
@@ -12,6 +11,7 @@ use crate::ui::theme::{INK, INK_FILL, INK2, LINE, PAPER, Theme};
 use crate::ui::widget::{DrawCx, Press, PressEvent};
 use crate::ui::widgets::{IconButton, Slider, SliderEvent, TopBar};
 use std::time::{Duration, Instant};
+use verso_core::geom::Rect;
 
 /// How long after a swipe opens the menu new touches on it don't count.
 const SWIPE_SETTLE: Duration = Duration::from_millis(250);
@@ -542,7 +542,7 @@ fn progress_label(
         return String::new();
     }
     match (numbering.position_label(page, offset, pages), percent) {
-        (Some(pos), Some(percent)) => format!("{} · {percent}%", crate::gfx::isolate_bidi(&pos)),
+        (Some(pos), Some(percent)) => format!("{} · {percent}%", verso_core::gfx::isolate_bidi(&pos)),
         (Some(pos), None) => pos,
         (None, Some(percent)) => format!("{percent}%"),
         (None, None) => String::new(),
@@ -660,7 +660,7 @@ pub(super) fn fit_samples(t: &Theme, screen: Rect, text: &mut TextRenderer, l10n
 mod tests {
     use super::*;
     use crate::document::GeneratedPages;
-    use crate::geom::Point;
+    use verso_core::geom::Point;
 
     fn tap(menu: &mut ReaderMenu, p: Point) -> Option<MenuEvent> {
         menu.on_gesture(&Gesture::Down(p), true);

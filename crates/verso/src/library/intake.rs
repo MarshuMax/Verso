@@ -22,8 +22,8 @@ use super::collections::{self, Collections};
 use super::format::{BookFormat, TextFiles};
 use super::worker;
 use super::{Book, Cover, LibraryIndex, Metadata};
-use crate::lock::MutexExt;
 use crate::store::{Store, book_id_with_size};
+use verso_core::lock::MutexExt;
 
 /// Test-only free-space probe, shaped like updates' real one.
 #[cfg(test)]

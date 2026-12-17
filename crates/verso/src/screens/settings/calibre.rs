@@ -3,7 +3,6 @@
 //! asks for, and the folder books go to. The address and the password are
 //! typed in a panel above the keyboard, as on the sync Server page.
 use crate::calibre::connection::parse_address;
-use crate::geom::Rect;
 use crate::i18n::L10n;
 use crate::platform::TextInput;
 use crate::screens::calibre::CalibreScreen;
@@ -13,6 +12,7 @@ use crate::ui::gesture::Gesture;
 use crate::ui::theme::Theme;
 use crate::ui::widget::DrawCx;
 use crate::ui::widgets::ButtonKind;
+use verso_core::geom::Rect;
 
 use super::input_panel::{InputPanel, PanelEvent};
 use super::model::{Page, Row, RowEvent, RowId, Section};

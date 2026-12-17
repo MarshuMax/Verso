@@ -22,12 +22,10 @@ use std::time::Instant;
 use verso_update::Pack;
 
 use crate::dictionary::downloads::{Downloads, InstallError, Status, Step};
-use crate::dictionary::languages::{language_name, native_name, normalize_language};
-use crate::geom::Rect;
 use crate::gfx::{HAlign, Weight};
 use crate::i18n::L10n;
 use crate::library::search::fold;
-use crate::platform::{TextInput, Waker};
+use crate::platform::TextInput;
 use crate::screens::format::{file_size, install_error_plain};
 use crate::screens::format::{language_label, language_name as localized_name};
 use crate::screens::update::{release_date, sheet};
@@ -39,6 +37,9 @@ use crate::ui::widget::DrawCx;
 use crate::ui::widgets::{
     Button, ButtonKind, Keyboard, List, ListEvent, Pager, PagerEvent, Row, Sheet, TextField, TopBar,
 };
+use verso_core::device::Waker;
+use verso_core::dictionary::languages::{language_name, native_name, normalize_language};
+use verso_core::geom::Rect;
 
 /// Downloads of this many bytes or more warn first.
 pub const LARGE: u64 = 100_000_000;

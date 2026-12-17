@@ -313,7 +313,7 @@ fn book_details_show_the_detected_and_tagged_language() {
 #[test]
 fn language_names_read_inside_a_sentence_and_labels_start_with_a_capital() {
     // en.ftl names every language as the table does, so English is unchanged.
-    for (code, name) in crate::dictionary::languages::all_languages() {
+    for (code, name) in verso_core::dictionary::languages::all_languages() {
         assert_eq!(language_name(code, en()), name, "{code}");
     }
     assert_eq!((language_name("de", ru()), language_label("de", ru())), ("немецкий".into(), "Немецкий".into()));

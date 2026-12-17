@@ -68,7 +68,7 @@ fn pdf_turns_step_through_parts_then_pages_in_each_view_forward_and_back() {
                 r.receive(opened, &mut cx);
                 r.receive(Reply::Page(Arc::new(Page { parts: parts[0], ..(*test_page(1, 0)).clone() })), &mut cx);
             } else {
-                let p = crate::geom::Point::new(x, 400);
+                let p = verso_core::geom::Point::new(x, 400);
                 r.on_gesture(Gesture::Down(p), &mut cx);
                 r.on_gesture(Gesture::Tap(p), &mut cx);
             }
@@ -305,7 +305,7 @@ fn a_long_press_zooms_into_the_pressed_panel_and_back_out() {
         Arc::new(page)
     };
     // The whole page drawn filling the screen, as Page view would.
-    let drawn = Some((crate::geom::Point::new(0, 0), Rect::new(0, 0, 600, 800), 1.0));
+    let drawn = Some((verso_core::geom::Point::new(0, 0), Rect::new(0, 0, 600, 800), 1.0));
     test_cx(&theme, |cx| {
         r.receive(
             Reply::Opened {
@@ -330,7 +330,7 @@ fn a_long_press_zooms_into_the_pressed_panel_and_back_out() {
     assert_eq!(r.shown.as_ref().map(|p| (p.number, p.part)), Some((2, 0)));
     let _ = commands.try_iter().count();
     // A long-press asks the book thread for the panel under it.
-    let press = crate::geom::Point::new(300, 400);
+    let press = verso_core::geom::Point::new(300, 400);
     test_cx(&theme, |cx| {
         r.on_gesture(Gesture::Down(press), cx);
         r.on_gesture(Gesture::LongPress(press), cx);
@@ -370,7 +370,7 @@ fn a_long_press_zooms_into_the_pressed_panel_and_back_out() {
     // A reply whose page turned meanwhile is dropped.
     r.layout = LayoutState::Idle { trying: false };
     r.panel_pending = Some(PanelRequest { generation: 1, page: 2, part: 0, at: press, id: 99 });
-    r.shown = Some(page(true, Some((crate::geom::Point::new(0, 0), Rect::new(0, 0, 600, 800), 1.0))));
+    r.shown = Some(page(true, Some((verso_core::geom::Point::new(0, 0), Rect::new(0, 0, 600, 800), 1.0))));
     if let Some(shown) = &mut r.shown {
         Arc::get_mut(shown).unwrap().part = 1;
     }
@@ -476,7 +476,7 @@ fn a_long_press_zooms_into_the_pressed_panel_and_back_out() {
     r.shown = Some(page(false, drawn));
     r.cache.generation = r.shown.as_ref().unwrap().generation;
     let _ = commands.try_iter().count();
-    let margin = crate::geom::Point::new(20, 400);
+    let margin = verso_core::geom::Point::new(20, 400);
     test_cx(&theme, |cx| {
         r.on_gesture(Gesture::Down(margin), cx);
         r.on_gesture(Gesture::LongPress(margin), cx);

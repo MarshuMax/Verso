@@ -12,8 +12,8 @@ fn queued_turns_in_one_batch_skip_intermediate_pages() {
     r.shown = Some(test_page(1, 5));
     r.cache.insert(test_page(1, 5), (5, 0));
     r.cache.insert(test_page(1, 6), (5, 0)); // already prefetched
-    let forward = crate::geom::Point::new(500, 400);
-    let back = crate::geom::Point::new(50, 400);
+    let forward = verso_core::geom::Point::new(500, 400);
+    let back = verso_core::geom::Point::new(50, 400);
 
     // Three rapid forward taps queued together skip cached page 6 and uncached page 7.
     test_cx(&theme, |cx| {
@@ -86,7 +86,7 @@ fn queued_turns_in_one_batch_skip_intermediate_pages() {
     test_cx(&theme, |cx| {
         r.begin_batch();
         r.on_gesture(Gesture::Tap(forward), cx);
-        r.on_gesture(Gesture::Tap(crate::geom::Point::new(300, 400)), cx);
+        r.on_gesture(Gesture::Tap(verso_core::geom::Point::new(300, 400)), cx);
         r.finish_batch(cx);
         assert_eq!(r.shown.as_ref().unwrap().number, 10);
         assert!(matches!(r.overlay, Overlay::Menu(_)));
@@ -173,7 +173,7 @@ fn page_buttons_turn_pages_in_plain_reading_and_page_open_lists() {
 #[test]
 fn the_corner_and_the_menu_ribbon_toggle_the_bookmark_without_rendering_the_page() {
     use crate::document::{Opening, TextRange};
-    use crate::geom::Point;
+    use verso_core::geom::Point;
     let theme = Theme::for_dpi(150);
     let (mut r, commands) = test_reader("bookmarks");
     r.pages = 10;
@@ -642,9 +642,9 @@ fn menu_ignores_noop_outside_down_but_redraws_on_press_drag_and_close() {
     };
     test_cx(&theme, |cx| r.menu(cx));
     let Overlay::Menu(menu) = &r.overlay else { unreachable!() };
-    let outside = crate::geom::Point::new(300, 400);
+    let outside = verso_core::geom::Point::new(300, 400);
     let text_btn = menu.button_rects()[2].center();
-    let slider_right = crate::geom::Point::new(menu.progress.rect().right() - 4, menu.progress.rect().center().y);
+    let slider_right = verso_core::geom::Point::new(menu.progress.rect().right() - 4, menu.progress.rect().center().y);
     // Down outside the menu changes nothing visually.
     assert!(!run(&mut r, Gesture::Down(outside)));
     assert!(!run(&mut r, Gesture::Move(outside)));
@@ -675,8 +675,8 @@ fn auto_rotate_waits_for_plain_reading() {
 
 #[test]
 fn holding_the_footer_band_opens_the_layout_panel() {
-    use crate::geom::Point;
     use crate::page_layout::ProgressLine;
+    use verso_core::geom::Point;
     let (mut r, _commands) = test_reader("footer-hold");
     let theme = Theme::for_dpi(150);
     r.pages = 20;

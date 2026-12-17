@@ -648,7 +648,7 @@ mod tests {
         let mut hidden = state("/v", 50);
         hidden.hidden_from_continue = true;
         hidden.raw_progress = Some(1234);
-        hidden.reading_speed = Some(crate::reader::speed::ReadingSpeed::default());
+        hidden.reading_speed = Some(verso_core::reader::speed::ReadingSpeed::default());
         let i = imp(&hidden, &p, None);
         assert_eq!(i.found, Found::NewerInKoreader);
         let s = i.state.unwrap();

@@ -5,13 +5,14 @@ use super::*;
 use crate::screens::dictionary::content::content;
 use crate::{
     dictionary::sets::{DEFAULT, Edit},
-    platform::{TextInput, Waker},
+    platform::TextInput,
     store::Store,
 };
 use std::{
     sync::mpsc,
     time::{Duration, Instant},
 };
+use verso_core::device::Waker;
 
 #[test]
 fn styled_lookup_orders_content_and_pages_identically_in_both_orientations() -> anyhow::Result<()> {

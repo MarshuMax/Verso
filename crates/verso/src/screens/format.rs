@@ -14,7 +14,6 @@ use verso_update::launcher::Reason;
 use crate::annotations::{Color, Style};
 use crate::clock::LocalDateTime;
 use crate::dictionary::downloads::InstallError;
-use crate::dictionary::languages::normalize_language;
 use crate::i18n::L10n;
 use crate::library::Metadata;
 use crate::library::groups::{Browse, Group, ReadingStatus};
@@ -30,6 +29,7 @@ use crate::sync::service::SignInError;
 use crate::sync::{AddressError, Preset, SyncError};
 use crate::update::download::{DownloadError, MIN_BATTERY};
 use crate::update::{CheckError, CheckFailure, OfferSource, Status};
+use verso_core::dictionary::languages::normalize_language;
 
 const SHORT_MONTH_KEYS: [&str; 12] = [
     "month-short-1",
@@ -315,7 +315,7 @@ pub fn since_unix(timestamp: u64, now: Option<LocalDateTime>, l10n: L10n) -> Opt
 /// and saved data use the table's English name, never this.
 pub fn language_name(code: &str, l10n: L10n) -> Cow<'_, str> {
     l10n.get(&format!("language-name-{code}"))
-        .unwrap_or_else(|| Cow::Borrowed(crate::dictionary::languages::language_name(code)))
+        .unwrap_or_else(|| Cow::Borrowed(verso_core::dictionary::languages::language_name(code)))
 }
 
 /// A language's name standing alone, as a row or button label: with a
@@ -334,7 +334,7 @@ pub fn language_label(code: &str, l10n: L10n) -> Cow<'_, str> {
 pub fn language_describe(tag: &str, detected: Option<&DetectedLanguage>, l10n: L10n) -> String {
     let tag = tag.trim();
     let tagged = normalize_language(tag);
-    let tag_name = if crate::dictionary::languages::language_name(&tagged) == tagged {
+    let tag_name = if verso_core::dictionary::languages::language_name(&tagged) == tagged {
         tag.to_owned()
     } else {
         language_name(&tagged, l10n).into_owned()
@@ -363,7 +363,7 @@ pub fn series_label(meta: &Metadata, l10n: L10n) -> Option<String> {
     Some(if number.is_empty() {
         meta.series.clone()
     } else {
-        let series = crate::gfx::isolate_bidi(&meta.series);
+        let series = verso_core::gfx::isolate_bidi(&meta.series);
         l10n.fmt("book-series-number", &[("series", series.into()), ("number", number.into())])
     })
 }

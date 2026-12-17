@@ -30,10 +30,8 @@ use std::borrow::Cow;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::time::Instant;
 
-use crate::geom::Rect;
 use crate::gfx::{HAlign, Icon, TextStyle, Weight};
 use crate::i18n::L10n;
-use crate::platform::Waker;
 use crate::screens::books::ConfirmDelete;
 use crate::screens::{Action, EventCx, RelayoutState, Screen, format};
 use crate::stats::Day;
@@ -47,6 +45,8 @@ use crate::ui::widgets::{Segmented, TopBar};
 use books::BooksTab;
 use calendar::Calendar;
 use overview::{GoalPick, Overview};
+use verso_core::device::Waker;
+use verso_core::geom::Rect;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Tab {
@@ -377,7 +377,8 @@ impl StatsScreen {
     fn ask_reset(&mut self, id: String, cx: &mut EventCx) {
         let Some(book) = self.history.book(&id) else { return };
         let name = books::title(book, cx.l10n).into_owned();
-        let message = cx.l10n.fmt("stats-reset-book-message", &[("title", crate::gfx::isolate_bidi(&name).into())]);
+        let message =
+            cx.l10n.fmt("stats-reset-book-message", &[("title", verso_core::gfx::isolate_bidi(&name).into())]);
         self.confirm = Some(ConfirmDelete::with_action(
             cx.theme,
             cx.screen,

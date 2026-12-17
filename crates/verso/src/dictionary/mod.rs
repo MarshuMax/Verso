@@ -5,7 +5,6 @@ mod discovery;
 pub mod downloads;
 mod entities;
 mod forms;
-pub mod languages;
 mod markup;
 mod model;
 pub mod sets;

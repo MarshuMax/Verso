@@ -116,8 +116,8 @@ mod tests {
     use super::super::screen::SettingsPage;
     use super::super::screen::tests::{draw, tap};
     use super::*;
-    use crate::geom::Rect;
     use crate::ui::theme::Theme;
+    use verso_core::geom::Rect;
 
     #[test]
     fn rows_save_both_counts_and_the_value_names_them() {

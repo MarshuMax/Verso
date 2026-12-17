@@ -1,8 +1,8 @@
 //! Page layout: margins and the reader's top and bottom bars. Shared by the
 //! engine (which lays text out inside the margins), the reader (which draws
 //! the bars) and the layout screen.
-use crate::geom::Rect;
 use serde::{Deserialize, Serialize};
+use verso_core::geom::Rect;
 
 /// Height of a bar, in millimetres: one caption line with little air, so
 /// the bar takes as few text lines as it can.

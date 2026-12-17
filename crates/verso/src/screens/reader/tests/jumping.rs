@@ -6,8 +6,8 @@ use super::*;
 #[test]
 fn jumps_offer_one_tap_back_until_the_next_page_turn() {
     use crate::document::TocEntry;
-    use crate::geom::Point;
     use crate::gfx::{Canvas, IconRenderer, TextRenderer};
+    use verso_core::geom::Point;
     let theme = Theme::for_dpi(150);
     let (mut r, commands) = test_reader("jump-back");
     r.pages = 20;
@@ -40,7 +40,7 @@ fn jumps_offer_one_tap_back_until_the_next_page_turn() {
             .expect("a jump was sent");
         test_cx(&theme, |cx| r.receive(Reply::Jumped { jump, page: test_page(1, page) }, cx));
     };
-    let tap = |r: &mut Reader, p: crate::geom::Point| {
+    let tap = |r: &mut Reader, p: verso_core::geom::Point| {
         test_cx(&theme, |cx| {
             r.on_gesture(Gesture::Down(p), cx);
             r.on_gesture(Gesture::Tap(p), cx);
@@ -101,8 +101,8 @@ fn jumps_offer_one_tap_back_until_the_next_page_turn() {
 #[test]
 fn a_footnote_marker_opens_its_note_and_other_links_jump() {
     use crate::document::{Link, Note};
-    use crate::geom::Point;
     use crate::gfx::{Canvas, IconRenderer, TextRenderer};
+    use verso_core::geom::Point;
     let theme = Theme::for_dpi(150);
     let (mut r, commands) = test_reader("footnotes");
     r.fonts = ["Literata", "Charis"].map(|name| FontFace { name: name.into(), file: None }).into();
@@ -114,7 +114,7 @@ fn a_footnote_marker_opens_its_note_and_other_links_jump() {
     let linked = Arc::new(page);
     r.shown = Some(linked.clone());
     r.target = 3;
-    let tap = |r: &mut Reader, p: crate::geom::Point| {
+    let tap = |r: &mut Reader, p: verso_core::geom::Point| {
         test_cx(&theme, |cx| {
             r.on_gesture(Gesture::Down(p), cx);
             r.on_gesture(Gesture::Tap(p), cx);
@@ -189,8 +189,8 @@ fn a_footnote_marker_opens_its_note_and_other_links_jump() {
 #[test]
 fn holding_a_picture_opens_the_viewer_before_text_selection() {
     use crate::document::{ViewerImage, ViewerPixels};
-    use crate::geom::Point;
     use crate::platform::Update;
+    use verso_core::geom::Point;
     let theme = Theme::for_dpi(150); // 8 mm is 47 px
     let (mut r, commands) = test_reader("image-viewer");
     r.pages = 20;
@@ -521,7 +521,7 @@ fn contents_opened_before_repagination_uses_positions_after_it_finishes() {
         L10n::default(),
     )));
     r.layout = LayoutState::Idle { trying: false }; // The new layout has finished since opening Contents.
-    let p = crate::geom::Point::new(300, theme.top_bar + theme.mm(2.0) + theme.row / 2);
+    let p = verso_core::geom::Point::new(300, theme.top_bar + theme.mm(2.0) + theme.row / 2);
     test_cx(&theme, |cx| {
         r.on_gesture(Gesture::Down(p), cx);
         r.on_gesture(Gesture::Tap(p), cx);
@@ -556,7 +556,7 @@ fn contents_opened_while_book_is_opening_populates_when_contents_arrive() {
         TocEntry { title: "Chapter 1".into(), level: 1, page: 2, position: Position("ch1".into()), y: None },
         TocEntry { title: "Appendix".into(), level: 1, page: 8, position: Position("appendix".into()), y: None },
     ];
-    let p = crate::geom::Point::new(300, theme.top_bar + theme.mm(2.0) + theme.row / 2);
+    let p = verso_core::geom::Point::new(300, theme.top_bar + theme.mm(2.0) + theme.row / 2);
     test_cx(&theme, |cx| {
         r.receive(
             Reply::Opened {
@@ -665,7 +665,7 @@ fn showing_or_failing_the_target_page_ends_a_pending_repaint() {
 #[test]
 fn a_link_reply_leaves_a_hold_that_started_meanwhile_its_touch() {
     use crate::document::{Link, Note};
-    use crate::geom::Point;
+    use verso_core::geom::Point;
     let theme = Theme::for_dpi(150);
     let (mut r, commands) = test_reader("late-link");
     r.pages = 20;

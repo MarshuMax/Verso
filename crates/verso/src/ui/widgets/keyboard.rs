@@ -7,7 +7,6 @@ use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
-use crate::geom::Rect;
 use crate::gfx::{Family, HAlign, Icon, TextRenderer, TextStyle, Weight};
 use crate::i18n::L10n;
 use crate::platform::{RefreshMode, TextInput};
@@ -15,6 +14,7 @@ use crate::ui::gesture::Gesture;
 use crate::ui::theme::{FILL, INK, INK_FILL, INK3, LINE, PAPER, Theme};
 use crate::ui::widget::{DrawCx, Press, PressEvent};
 use crate::ui::widgets::button::shrink_to_fit;
+use verso_core::geom::Rect;
 
 /// A layout the keyboard can type in, saved by its language code.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -615,7 +615,7 @@ mod tests {
     use std::collections::BTreeSet;
 
     use super::*;
-    use crate::geom::Point;
+    use verso_core::geom::Point;
 
     fn key_center(k: &Keyboard, pred: impl Fn(&Key) -> bool) -> Point {
         k.keys.iter().find(|key| pred(key)).expect("key present").rect.center()

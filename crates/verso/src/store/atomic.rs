@@ -1,11 +1,11 @@
 //! Durable, atomic record writes (`<path>.tmp`, sync, rename, sync the
 //! folder) and the reads that go with them. `Store::freeze` stops every
 //! write under a data folder here.
-use crate::lock::MutexExt;
 use anyhow::{Context, Result};
 use serde::Serialize;
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use verso_core::lock::MutexExt;
 
 pub(crate) fn read<T: serde::de::DeserializeOwned>(path: &Path) -> Option<T> {
     match std::fs::read(path) {

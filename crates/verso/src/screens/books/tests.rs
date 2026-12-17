@@ -144,7 +144,7 @@ fn paperwhite() -> crate::platform::DeviceInfo {
         width: 1272,
         height: 1696,
         dpi: 300,
-        color: crate::gfx::ColorMode::Gray8,
+        color: verso_core::gfx::ColorMode::Gray8,
     }
 }
 
@@ -271,7 +271,7 @@ fn warm_fixture(label: &str, extra: usize) -> anyhow::Result<(Store, PathBuf)> {
         .collect();
     for (i, b) in books.iter_mut().enumerate() {
         if !(32..36).contains(&i) {
-            let key = covers::key(b, crate::gfx::ColorMode::Gray8, false);
+            let key = covers::key(b, verso_core::gfx::ColorMode::Gray8, false);
             image::GrayImage::from_pixel(288, 432, image::Luma([128]))
                 .save(crate::library::covers::in_shard(store.cover_path(&key)))?;
             image::GrayImage::from_pixel(144, 216, image::Luma([50]))

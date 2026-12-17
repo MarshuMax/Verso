@@ -2,18 +2,18 @@
 //! thread would make a retry wait behind a hung connection; each request gets
 //! its own short-lived thread instead, at most [`MAX_THREADS`] at a time. A
 //! request beyond that waits for one to end, unless it's obsolete by then.
-use crate::lock::MutexExt;
 use std::collections::VecDeque;
 use std::fmt;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
+use verso_core::lock::MutexExt;
 
 use super::Error;
 use super::translate::{self, DeepL, GoogleGtx, Provider, Translation, Translator};
 use super::wikipedia::{Article, Edition, Found, Wikipedia};
 use crate::net::{self, Client, FetchError};
-use crate::platform::Waker;
 use crate::platform::wifi::{self, Hold, Keeper, Link};
+use verso_core::device::Waker;
 
 /// Bounds sockets and memory.
 const MAX_THREADS: usize = 3;

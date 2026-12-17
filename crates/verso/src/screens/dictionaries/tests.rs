@@ -2,13 +2,13 @@
 //! disappear, and the word-forms and Hunspell rows.
 
 use super::*;
-use crate::geom::Point;
 use crate::ui::gesture::Direction;
 use std::{
     fs,
     sync::atomic::{AtomicU64, Ordering},
     time::{Duration, Instant},
 };
+use verso_core::geom::Point;
 static NEXT: AtomicU64 = AtomicU64::new(0);
 fn with_cx<R>(t: &Theme, screen: Rect, f: impl FnOnce(&mut EventCx) -> R) -> R {
     f(&mut EventCx {

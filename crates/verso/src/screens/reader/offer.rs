@@ -14,7 +14,6 @@ use super::*;
 use crate::clock::LocalDateTime;
 use crate::document::Position;
 use crate::document::thread::LocateRequest;
-use crate::geom::Rect;
 use crate::gfx::{HAlign, Weight};
 use crate::i18n::L10n;
 use crate::koreader::{OnOpen, Progress, Seen};
@@ -26,6 +25,7 @@ use crate::ui::theme::{INK, INK2, PAPER, Theme};
 use crate::ui::widget::DrawCx;
 use crate::ui::widgets::{Button, ButtonKind};
 use std::borrow::Cow;
+use verso_core::geom::Rect;
 
 pub(super) fn lost(l10n: L10n) -> Cow<'static, str> {
     l10n.t("offer-lost")
@@ -319,7 +319,7 @@ impl Card {
         l10n: L10n,
     ) -> Self {
         let dev_name = source.device(l10n);
-        let device = crate::gfx::isolate_bidi(&dev_name);
+        let device = verso_core::gfx::isolate_bidi(&dev_name);
         let title = l10n
             .fmt("offer-card-title", &[("device", device.into()), ("page", label.into()), ("percent", percent.into())]);
         let age = now.zip(LocalDateTime::at(source.at())).map(|(now, at)| ago(at, now, l10n));

@@ -12,14 +12,12 @@ use layout::{wants_russian_forms, word_forms_details};
 use crate::{
     dictionary::{
         Dictionary, Source, WordFormsSource, WordFormsStatus,
-        languages::all_languages,
         sets::{DEFAULT, Edit, Preferences, Set},
         worker::{FLUSH_WAIT, Flushed, Worker},
     },
-    geom::Rect,
     gfx::{HAlign, Weight},
     i18n::L10n,
-    platform::{TextInput, Waker},
+    platform::TextInput,
     screens::{
         Action, EventCx, Screen,
         books::{ConfirmDelete, Details},
@@ -37,6 +35,7 @@ use crate::{
         widgets::{Button, ButtonKind, Keyboard, KeyboardLayout, List, ListEvent, Pager, Row, TextField, TopBar},
     },
 };
+use verso_core::{device::Waker, dictionary::languages::all_languages, geom::Rect};
 use verso_update::check::Module;
 
 /// The module with Russian word forms.

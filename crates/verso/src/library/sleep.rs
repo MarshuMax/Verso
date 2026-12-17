@@ -31,8 +31,6 @@
 use super::Stamp;
 use super::covers::{self, CoverImage};
 use super::sort::Natural;
-use crate::geom::Rect;
-use crate::gfx::{ColorMode, luma};
 use crate::store::{SleepFit, SleepOrder, SleepShow, Store};
 use anyhow::{Context, Result, ensure};
 use image::metadata::Orientation;
@@ -44,6 +42,8 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 use std::time::{Duration, Instant};
+use verso_core::geom::Rect;
+use verso_core::gfx::{ColorMode, luma};
 
 /// 2: see-through pixels are kept instead of put on black.
 const VERSION: u8 = 2;
@@ -170,7 +170,7 @@ impl Picture {
     }
 
     /// Draws the picture over what the canvas holds at `rect`.
-    pub fn draw(&self, canvas: &mut crate::gfx::Canvas, rect: crate::geom::Rect) {
+    pub fn draw(&self, canvas: &mut crate::gfx::Canvas, rect: verso_core::geom::Rect) {
         let Some(alpha) = &self.alpha else { return self.image.blit(canvas, rect) };
         let (src, channels) = match &self.image {
             CoverImage::Gray(i) => (i.as_raw(), 1),

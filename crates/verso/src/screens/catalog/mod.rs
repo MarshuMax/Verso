@@ -29,20 +29,21 @@ mod worker;
 use std::sync::Arc;
 use std::time::Instant;
 
-use crate::geom::Rect;
 use crate::gfx::{HAlign, Icon};
 use crate::i18n::L10n;
 use crate::opds::downloads::{Download, Downloads, Key, Status};
 use crate::opds::feed::{Access, Acquisition, ENTRY_LIMIT, Entry, EntryKind, Feed, Search};
 use crate::opds::opensearch::Template;
 use crate::platform::wifi::Hold;
-use crate::platform::{KeyAction, TextInput, Waker};
+use crate::platform::{KeyAction, TextInput};
 use crate::screens::{Action, EventCx, Screen};
 use crate::store::{Catalog as SavedCatalog, Store};
 use crate::ui::gesture::{Direction, Gesture};
 use crate::ui::theme::{INK2, Theme};
 use crate::ui::widget::DrawCx;
 use crate::ui::widgets::{Button, ButtonKind, IconButton, Keyboard, List, ListEvent, Pager, TextField, TopBar};
+use verso_core::device::Waker;
+use verso_core::geom::Rect;
 
 use sheet::{BookSheet, BookState, SheetChoice, format_list, state_line};
 pub use worker::FetchFail;

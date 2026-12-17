@@ -2,7 +2,7 @@
 //! success is reported only after the durable manifest commit.
 use super::import::Preview;
 use super::*;
-use crate::{koreader, library::Book, platform::Waker};
+use crate::{koreader, library::Book};
 use std::{
     sync::{
         Arc,
@@ -11,6 +11,7 @@ use std::{
     },
     thread::JoinHandle,
 };
+use verso_core::device::Waker;
 pub enum Command {
     Save(Collection),
     Preview(PathBuf, BTreeSet<String>, u64),

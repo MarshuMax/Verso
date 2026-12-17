@@ -19,10 +19,10 @@ use serde::{Deserialize, Serialize};
 use std::time::Duration;
 
 /// A page shown for less than this was skimmed or turned by accident.
-pub const MIN_DWELL: Duration = crate::reader::speed::MIN_SAMPLE;
+pub const MIN_DWELL: Duration = verso_core::reader::speed::MIN_SAMPLE;
 /// A page shown for longer means the reader stepped away: dropped, not
 /// clamped, so a Kindle set down before auto-sleep invents no minutes.
-pub const MAX_DWELL: Duration = crate::reader::speed::MAX_SAMPLE;
+pub const MAX_DWELL: Duration = verso_core::reader::speed::MAX_SAMPLE;
 /// Pauses up to this long (a lookup, a menu, a short sleep, a quick trip
 /// Home) continue the sitting, in memory and in the stored sessions.
 pub const SESSION_MERGE_GAP: Duration = Duration::from_secs(5 * 60);
