@@ -137,7 +137,9 @@ class AndroidVersoCore(
             is LibraryEvent.Status -> status.value = event.status
             else -> {}
         }
-        events.tryEmit(event)
+        if (!events.tryEmit(event)) {
+            VersoLog.w("VersoCore", "library event dropped: a collector is behind")
+        }
     }
 }
 

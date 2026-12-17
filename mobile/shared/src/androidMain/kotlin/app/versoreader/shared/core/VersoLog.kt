@@ -13,6 +13,7 @@ import java.time.format.DateTimeFormatter
  */
 internal object VersoLog {
     private const val TAG = "Verso"
+    private const val MAX_LOG_BYTES = 1L shl 20
     private val timestamp = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'").withZone(ZoneOffset.UTC)
     private var stream: FileOutputStream? = null
 
@@ -31,6 +32,12 @@ internal object VersoLog {
             if (!dir.exists() && !dir.mkdirs()) {
                 Log.e(TAG, "cannot create log folder $dir")
                 return
+            }
+            // Starts a new log past 1 MiB, as the Kindle's launcher does. This
+            // runs before the Rust App opens, and Rust opens the file by name
+            // for every line, so both sides write the new file.
+            if (file.length() > MAX_LOG_BYTES && !file.renameTo(File(dir, "verso.log.old"))) {
+                Log.e(TAG, "cannot rotate log file $file")
             }
             stream = FileOutputStream(file, true)
         } catch (e: Exception) {

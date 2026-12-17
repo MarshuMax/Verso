@@ -4,12 +4,13 @@
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::RwLock;
+use std::sync::{Once, RwLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use log::{LevelFilter, Log, Metadata, Record};
 
 static LOG_PATH: RwLock<Option<PathBuf>> = RwLock::new(None);
+static INSTALL: Once = Once::new();
 
 struct PhoneLogger;
 
@@ -42,7 +43,17 @@ pub(crate) fn init(data_dir: &Path) {
         *path = Some(data_dir.join("verso.log"));
     }
     log::set_max_level(if cfg!(debug_assertions) { LevelFilter::Debug } else { LevelFilter::Info });
-    let _ = log::set_boxed_logger(Box::new(PhoneLogger));
+    INSTALL.call_once(|| {
+        let _ = log::set_boxed_logger(Box::new(PhoneLogger));
+        // A worker thread's panic would otherwise reach only stderr, which
+        // Android discards (the Kindle's launcher keeps stderr in verso.log).
+        let previous = std::panic::take_hook();
+        std::panic::set_hook(Box::new(move |info| {
+            let thread = std::thread::current();
+            log::error!("thread {} {info}", thread.name().unwrap_or("unnamed"));
+            previous(info);
+        }));
+    });
 }
 
 fn timestamp_millis() -> String {
