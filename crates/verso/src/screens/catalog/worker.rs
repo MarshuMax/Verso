@@ -12,11 +12,12 @@ use crate::opds::atom::FEED_LIMIT;
 use crate::opds::client::{Auth, CatalogueClient, ClientError, log_host};
 use crate::opds::feed::Feed;
 use crate::opds::opensearch::{DESCRIPTION_LIMIT, Template};
-use crate::platform::wifi::{Hold, Keeper, Link, Wait};
+use crate::platform::wifi::{Hold, Keeper};
 use crate::store::{Catalog as SavedCatalog, Store};
 use verso_core::device::Waker;
 use verso_core::gfx::ColorMode;
 use verso_core::lock::MutexExt;
+use verso_core::network::{CONNECT_WAIT, Link, Wait};
 
 /// The most bytes one cover fetch may hold (the thumbnail link preferred).
 pub(super) const COVER_LIMIT: u64 = 2 * 1024 * 1024;
@@ -25,7 +26,7 @@ const COVER_PIXELS: u64 = 4 * 1024 * 1024;
 /// Bounds fetch threads, as in `online::worker`.
 const MAX_THREADS: usize = 3;
 /// How long a fetch waits for Automatic Wi-Fi to join a network.
-const WIFI_WAIT: Duration = crate::platform::wifi::CONNECT_WAIT;
+const WIFI_WAIT: Duration = CONNECT_WAIT;
 
 /// Why a fetch couldn't reach the catalogue. The client errors, an HTML
 /// body and an unreadable feed map onto lookup's words; `NotCatalog` is the

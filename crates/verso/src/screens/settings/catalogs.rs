@@ -18,7 +18,7 @@ use crate::i18n::L10n;
 use crate::opds::client::{Auth, CatalogueClient, ClientError, is_plain_http};
 use crate::opds::presets::{PRESETS, Preset, new_catalog_id, preset_index, preset_name};
 use crate::platform::TextInput;
-use crate::platform::wifi::{Hold, Link, Wait};
+use crate::platform::wifi::Hold;
 use crate::screens::books::ConfirmDelete;
 use crate::screens::format::sync_address_error;
 use crate::screens::{Action, EventCx, RelayoutState, Screen};
@@ -32,6 +32,7 @@ use crate::ui::widgets::{Button, ButtonKind, TextField, list};
 use verso_core::device::Waker;
 use verso_core::geom::Rect;
 use verso_core::lock::MutexExt;
+use verso_core::network::{CONNECT_WAIT, Link, Wait};
 
 use super::input_panel::{InputPanel, PanelEvent};
 use super::model::{Page, Row, RowEvent, RowId, Section, Window};
@@ -274,7 +275,7 @@ struct TestService {
 
 impl TestService {
     fn new(keeper: Arc<crate::platform::wifi::Keeper>) -> Self {
-        Self { keeper, link: Box::new(crate::platform::wifi::link), wait: crate::platform::wifi::CONNECT_WAIT }
+        Self { keeper, link: Box::new(crate::platform::wifi::link), wait: CONNECT_WAIT }
     }
 
     #[cfg(test)]

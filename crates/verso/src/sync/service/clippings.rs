@@ -33,11 +33,11 @@
 //!   log gets counts and statuses, never text, titles, ids or keys.
 use super::{Config, Key, Preset, SyncError, Worker, lock, loggable};
 use crate::annotations::{self, Annotation};
-use crate::platform::wifi::Hold;
 use crate::sync::clippings::{ClippingsState, Item, batches, build_items, diff};
 use crate::sync::syncable;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
+use verso_core::network::Hold;
 
 /// How many books' highlights one job sends outside *Sync now*: a close or
 /// a wake holds Wi-Fi meanwhile.

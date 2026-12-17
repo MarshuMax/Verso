@@ -400,12 +400,10 @@ fn each_direction_works_by_itself_and_manual_waits_for_sync_now() {
 /// battery rule, and holds no Wi-Fi when nothing is.
 #[test]
 fn a_wake_sends_what_is_pending_under_the_battery_rule() {
-    use crate::platform::wifi::{Radio, tests::FakeRadio};
+    use crate::platform::wifi::tests::FakeRadio;
     let (radio, keeper) = FakeRadio::auto_keeper();
-    let (wifi, link) = (keeper.clone(), radio.clone());
-    let reach = Box::new(move |trigger, battery, rule| {
-        reach(&wifi, &|| link.link(), Duration::from_secs(5), trigger, battery, rule)
-    });
+    let wifi = keeper.clone();
+    let reach = Box::new(move |trigger, battery, rule| reach(&*wifi, Duration::from_secs(5), trigger, battery, rule));
     let t = setup_with(Some(Direction::Automatic), reach);
     lock(&t.config).check = Direction::Manual;
     let wake = |battery| {
@@ -788,12 +786,10 @@ fn network_errors_back_off_in_steps_and_retry_after_only_lengthens_them() {
 
 #[test]
 fn an_offline_read_is_pushed_on_the_next_join() {
-    use crate::platform::wifi::{Radio, tests::FakeRadio};
+    use crate::platform::wifi::tests::FakeRadio;
     let (radio, keeper) = FakeRadio::auto_keeper();
-    let (wifi, link) = (keeper.clone(), radio.clone());
-    let reach = Box::new(move |trigger, battery, rule| {
-        reach(&wifi, &|| link.link(), Duration::from_secs(5), trigger, battery, rule)
-    });
+    let wifi = keeper.clone();
+    let reach = Box::new(move |trigger, battery, rule| reach(&*wifi, Duration::from_secs(5), trigger, battery, rule));
     let t = setup_with(Some(Direction::Automatic), reach);
     t.push_for("/body/p[1]", Trigger::Reading);
     assert!(t.fake.requests().is_empty() && radio.calls().is_empty(), "reading never turns Wi-Fi on");
@@ -808,9 +804,39 @@ fn an_offline_read_is_pushed_on_the_next_join() {
     assert!(t.state().pending.is_empty());
 }
 
+/// A network whose app gives no holds (the phone's): the link alone decides,
+/// without a wait, and what is pending goes when the app says it joined.
+#[test]
+fn without_auto_holds_a_job_is_offline_at_once_and_sent_on_joined() {
+    struct NoHolds(Mutex<Link>);
+    impl Network for NoHolds {
+        fn link(&self) -> anyhow::Result<Link> {
+            Ok(*lock(&self.0))
+        }
+        fn auto_hold(&self, _: &'static str) -> Option<Hold> {
+            None
+        }
+    }
+    let network = Arc::new(NoHolds(Mutex::new(Link::Off)));
+    let hook = network.clone();
+    let reach = Box::new(move |trigger, battery, rule| reach(&*hook, CONNECT_WAIT, trigger, battery, rule));
+    let t = setup_with(Some(Direction::Automatic), reach);
+    let started = Instant::now();
+    t.push_for("/body/p[1]", Trigger::Close);
+    *lock(&network.0) = Link::Connecting;
+    assert_eq!(t.sync_now(), Err(SyncError::Network("no Wi-Fi connection".into())));
+    assert!(started.elapsed() < Duration::from_secs(5), "no wait for a network");
+    assert!(t.fake.requests().is_empty() && t.state().pending.contains_key("a"));
+    *lock(&network.0) = Link::Connected;
+    t.service.send(Job::Flush { trigger: Trigger::Joined, battery: None });
+    t.service.wait_idle();
+    assert_eq!(t.fake.requests(), ["GET a.epub", "PUT a.epub /body/p[1]", "GET a.epub"]);
+    assert!(t.state().pending.is_empty());
+}
+
 #[test]
 fn the_battery_rule_stops_a_hold() {
-    use crate::platform::wifi::{Keeper, Radio, tests::FakeRadio};
+    use crate::platform::wifi::{Keeper, tests::FakeRadio};
     use Trigger::*;
     use WifiRule::*;
     let at = |percent, charging| Some(Battery { percent, charging });
@@ -839,7 +865,7 @@ fn the_battery_rule_stops_a_hold() {
     ];
     for (trigger, battery, rule, holds) in cases {
         let (radio, keeper) = FakeRadio::auto_keeper();
-        let got = reach(&keeper, &|| radio.link(), wait, trigger, battery, rule).map(|h| h.is_some());
+        let got = reach(&*keeper, wait, trigger, battery, rule).map(|h| h.is_some());
         if holds {
             assert_eq!(got, Ok(true), "{trigger:?} {battery:?} {rule:?}");
             assert_eq!(radio.calls(), ["wifi true"], "{trigger:?} {battery:?} {rule:?}");
@@ -851,13 +877,13 @@ fn the_battery_rule_stops_a_hold() {
     // Never (or below the battery rule) still uses Wi-Fi that is already connected.
     let (radio, keeper) = FakeRadio::auto_keeper();
     *radio.wifi.lock().unwrap() = true;
-    assert_eq!(reach(&keeper, &|| radio.link(), wait, Open, at(5, false), Never).map(|h| h.is_some()), Ok(false));
-    assert_eq!(reach(&keeper, &|| radio.link(), wait, Close, at(5, false), Battery20).map(|h| h.is_some()), Ok(false));
+    assert_eq!(reach(&*keeper, wait, Open, at(5, false), Never).map(|h| h.is_some()), Ok(false));
+    assert_eq!(reach(&*keeper, wait, Close, at(5, false), Battery20).map(|h| h.is_some()), Ok(false));
     assert!(radio.calls().is_empty() && !keeper.held());
     // With Automatic Wi-Fi off, Wi-Fi is the reader's.
     let radio = FakeRadio::new(true);
     let manual = Keeper::new(radio.clone(), false);
-    assert_eq!(reach(&manual, &|| radio.link(), wait, Close, None, Always).map(|h| h.is_some()), Err(Offline));
+    assert_eq!(reach(&manual, wait, Close, None, Always).map(|h| h.is_some()), Err(Offline));
     assert!(radio.calls().is_empty());
 }
 

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Checks that the modules that move into verso-core have no edges back into
-# the Kindle app, and keep no Kindle message lookups:
+# the Kindle app, call none of its Store's own services (updates, Wi-Fi),
+# and keep no Kindle message lookups:
 #
 #   scripts/check-core-edges.sh [SOURCE_ROOT]
 #
@@ -47,6 +48,10 @@ awk '
 # Whether line has an app module as a crate:: path.
 function app_edges(line) {
     return line ~ /crate[[:space:]]*::[[:space:]]*(platform|screens|ui|app|update|transfer|calibre)([^A-Za-z0-9_]|$)/
+}
+# Services only the Kindle Store has: its updater and Wi-Fi keeper.
+function service_call(line) {
+    return line ~ /\.(updates|wifi)[[:space:]]*\(\)/
 }
 # Whether line, inside a grouped use crate::{...}, names an app module.
 function grouped_edges(line,    pos, start, prev, prev2, after, rest) {
@@ -106,6 +111,9 @@ FNR == 1 {
 {
     hit = 0
     if (app_edges($0)) {
+        hit = 1
+    }
+    if (service_call($0)) {
         hit = 1
     }
     if (l10n_call($0)) {

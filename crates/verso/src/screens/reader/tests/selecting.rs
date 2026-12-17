@@ -159,10 +159,10 @@ fn a_long_press_stays_offline_and_sleeping_or_closing_drops_online_lookups() {
     use crate::{
         document::{Selection, TextRange},
         online::Service,
-        platform::wifi::Link,
     };
     use std::sync::{Arc, Condvar, Mutex};
     use verso_core::geom::{Point, Rect};
+    use verso_core::network::Link;
     let theme = Theme::for_dpi(150);
     let server = crate::net::tests::Server::start(vec![]);
     // Reading the link, which each request starts with, waits for the gate.

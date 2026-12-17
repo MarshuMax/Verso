@@ -249,11 +249,11 @@ fn quitting_queues_the_page_for_the_next_launch() {
 /// is pending and holds Wi-Fi under the Wi-Fi rule.
 #[test]
 fn close_on_same_page_flushes_after_an_offline_reading_push() {
-    use crate::platform::wifi::{Radio, tests::FakeRadio};
+    use crate::platform::wifi::tests::FakeRadio;
     let (radio, keeper) = FakeRadio::auto_keeper();
-    let (wifi, link) = (keeper.clone(), radio.clone());
+    let wifi = keeper.clone();
     let reach: Box<Reach> = Box::new(move |trigger, battery, rule| {
-        crate::sync::service::reach(&wifi, &|| link.link(), Duration::from_secs(5), trigger, battery, rule)
+        crate::sync::service::reach(&*wifi, Duration::from_secs(5), trigger, battery, rule)
     });
     let t = setup_with(Some(Direction::Automatic), reach);
     {

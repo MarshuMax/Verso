@@ -1162,13 +1162,13 @@ impl Store {
             .get_or_init(|| {
                 let updates = self.updates();
                 let keep_awake = Box::new(move || Some(AwakeGuard::new(updates.hold_awake())));
-                crate::dictionary::downloads::Downloads::new(self, keep_awake)
+                crate::dictionary::downloads::Downloads::new(self, self.wifi(), keep_awake)
             })
             .clone()
     }
     /// Catalogue book downloads and the `verso-opds-download` thread.
     pub fn catalog_downloads(&self) -> std::sync::Arc<crate::opds::downloads::Downloads> {
-        self.catalog_downloads.get_or_init(|| crate::opds::downloads::Downloads::new(self)).clone()
+        self.catalog_downloads.get_or_init(|| crate::opds::downloads::Downloads::new(self, self.wifi())).clone()
     }
     /// Test-only: register `service` as this store's catalogue download
     /// service, as `catalog_downloads` would have made it, so a removal

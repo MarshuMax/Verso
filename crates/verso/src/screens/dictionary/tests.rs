@@ -7,7 +7,6 @@ use crate::{
     gfx::{Canvas, Icon, IconRenderer},
     net::tests::{Reply as Http, Server},
     online::Service,
-    platform::wifi::Link,
     store::Store,
     ui::gesture::Direction,
 };
@@ -20,6 +19,7 @@ use std::{
     time::{Duration, Instant},
 };
 use verso_core::device::Waker;
+use verso_core::network::Link;
 
 mod basics;
 mod card;

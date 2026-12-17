@@ -38,9 +38,10 @@ use verso_update::{INSTALLED_PATH, Installed, MAX_MANIFEST_BYTES, MAX_SIGNATURE_
 
 use crate::net::{Client, FetchError};
 use crate::platform::awake;
-use crate::platform::wifi::{self, Hold, Keeper, Link};
+use crate::platform::wifi::{self, Hold, Keeper};
 use download::{DownloadError, Pacer, Step};
 use verso_core::device::{Battery, Waker};
+use verso_core::network::{CONNECT_WAIT, Link, Unreached, Wait};
 use whats_new::{Due, WhatsNew};
 
 use checking::fetch_release;
@@ -207,7 +208,7 @@ impl Default for Timeouts {
             idle: IDLE_TIMEOUT,
             wake_poll: WAKE_POLL,
             wake_window: WAKE_WINDOW,
-            wifi: wifi::CONNECT_WAIT,
+            wifi: CONNECT_WAIT,
         }
     }
 }
@@ -338,6 +339,17 @@ impl CheckFailure {
             return CheckFailure::Status(status);
         }
         Self::CODES.iter().find(|(_, c)| *c == code).map_or(CheckFailure::Unknown, |(f, _)| *f)
+    }
+}
+
+impl From<Unreached> for CheckError {
+    fn from(e: Unreached) -> Self {
+        match e {
+            Unreached::Off => CheckError::WifiOff,
+            Unreached::Connecting => CheckError::NotConnected,
+            // The caller replaces a cancelled wait's error.
+            Unreached::NoConnection | Unreached::Cancelled => CheckError::NoConnection,
+        }
     }
 }
 

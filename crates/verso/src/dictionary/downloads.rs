@@ -32,11 +32,11 @@ use verso_update::{Catalog, MAX_CATALOG_BYTES, MAX_SIGNATURE_BYTES, Pack, Versio
 
 use super::worker::Service;
 use crate::net::{Client, FetchError, SaveError};
-use crate::platform::wifi::Hold;
 use crate::store::{Store, atomic_bytes};
 use crate::update::download::{MIN_BATTERY, Pacer, SPACE_MARGIN, archive_url, forget_other_downloads};
 use crate::update::{CheckError, Timeouts};
 use verso_core::device::{Battery, KeepAwake, Waker};
+use verso_core::network::{self, CONNECT_WAIT, Hold, Network};
 
 /// The catalog, on the same bucket as releases. `VERSO_DICTIONARY_URL`
 /// replaces it.
@@ -526,10 +526,11 @@ pub struct Downloads {
 }
 
 impl Downloads {
-    pub fn new(store: &Store, keep_awake: KeepAwake) -> Arc<Self> {
-        let updates = store.updates();
+    pub fn new(store: &Store, network: Arc<dyn Network>, keep_awake: KeepAwake) -> Arc<Self> {
         let device = Device {
-            reach: Box::new(move |cancelled| updates.reach_network("a dictionary download", cancelled)),
+            reach: Box::new(move |cancelled| {
+                network::reach(&*network, "a dictionary download", CONNECT_WAIT, cancelled).map_err(Into::into)
+            }),
             keep_awake,
             free_space: Box::new(store.paths().free_space),
         };

@@ -47,6 +47,7 @@ use server::{Server, Timeouts};
 use translate::Translate;
 use upload::ActivitySink;
 use verso_core::device::{Battery, Waker};
+use verso_core::network::Wait;
 
 pub use device::Device;
 #[cfg(test)]
@@ -654,10 +655,10 @@ fn run(device: &Device, shared: &Shared, waker: &Waker, label: &str) {
     let enabled = loop {
         match hold.wait_enabled(WIFI_POLL) {
             Ok(()) => break true,
-            Err(wifi::Wait::Failed) => break false,
-            Err(wifi::Wait::TimedOut) if stopping() => return,
-            Err(wifi::Wait::TimedOut) if started.elapsed() >= WIFI_WAIT => break false,
-            Err(wifi::Wait::TimedOut) => {}
+            Err(Wait::Failed) => break false,
+            Err(Wait::TimedOut) if stopping() => return,
+            Err(Wait::TimedOut) if started.elapsed() >= WIFI_WAIT => break false,
+            Err(Wait::TimedOut) => {}
         }
     };
     if !enabled {

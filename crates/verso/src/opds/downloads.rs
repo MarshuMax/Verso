@@ -36,12 +36,12 @@ use super::feed::{Access, Acquisition, Entry};
 use crate::library::format::BookFormat;
 use crate::library::{Book, LibraryIndex, intake};
 use crate::net::{FetchError, SaveError};
-use crate::platform::wifi::Hold;
 use crate::store::{Store, atomic_bytes, set_aside};
 use crate::update::CheckError;
 use crate::update::download::Pacer;
 use verso_core::device::Waker;
 use verso_core::lock::MutexExt;
+use verso_core::network::{self, CONNECT_WAIT, Hold, Network};
 
 /// The most entry → book records kept (and pruned to, oldest first).
 pub(crate) const RECORDS_LIMIT: usize = 2000;
@@ -459,10 +459,12 @@ enum Work {
 }
 
 impl Downloads {
-    pub fn new(store: &Store) -> Arc<Self> {
-        let updates = store.updates();
-        let device =
-            Device { reach: Box::new(move |cancelled| updates.reach_network("a catalogue download", cancelled)) };
+    pub fn new(store: &Store, network: Arc<dyn Network>) -> Arc<Self> {
+        let device = Device {
+            reach: Box::new(move |cancelled| {
+                network::reach(&*network, "a catalogue download", CONNECT_WAIT, cancelled).map_err(Into::into)
+            }),
+        };
         Arc::new(Self::with(store.catalog_context(), device))
     }
 

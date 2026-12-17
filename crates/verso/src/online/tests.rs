@@ -4,12 +4,12 @@ use super::wikipedia::{Article, Block, Edition, Found};
 use super::worker::Reply;
 use super::*;
 use crate::net::tests::{Reply as Http, Request as HttpRequest, Server};
-use crate::platform::wifi::Link;
 use serde_json::json;
 use std::sync::atomic::{AtomicU8, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 use verso_core::device::Waker;
+use verso_core::network::Link;
 
 struct Bench {
     server: Server,
@@ -168,7 +168,7 @@ fn in_automatic_mode_a_lookup_waits_for_wifi_and_an_open_tab_holds_it() {
     worker.request(lookup("fox"));
     // Wi-Fi off isn't an answer: it's turned on, and the lookup waits.
     wait_until("Wi-Fi on", || radio.calls() == ["wifi true"]);
-    wait_until("connecting shown", || service.wifi_connecting());
+    wait_until("connecting shown", || keeper.connecting());
     std::thread::sleep(Duration::from_millis(50));
     assert_eq!((worker.receive(), server.paths().len()), (None, 0));
     radio.connects.store(true, Ordering::SeqCst);

@@ -82,7 +82,7 @@ fn online_lookups_use_the_saved_languages() {
     r.store = Store::at(std::env::temp_dir().join(format!("verso-online-languages-{}", std::process::id())));
     assert_eq!(languages(&r), ("fr", Some("de")));
     // The card's language list saves it: the book's own comes first.
-    let offline = || Ok(crate::platform::wifi::Link::Off);
+    let offline = || Ok(verso_core::network::Link::Off);
     let service = crate::online::Service::for_test("http://127.0.0.1:9", Duration::ZERO, Box::new(offline));
     r.store = r.store.clone().with_online(service);
     let theme = Theme::for_dpi(150);

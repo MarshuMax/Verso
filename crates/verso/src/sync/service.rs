@@ -100,13 +100,13 @@ use super::{
     Config, Details, Key, Local, Login, Preset, ReadestLogin, Remote, Seen, Server, SyncError, WifiRule, fresh,
     may_push,
 };
-use crate::platform::wifi::{self, Hold, Keeper, Link};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, mpsc};
 use std::time::{Duration, Instant};
 use verso_core::device::{Battery, Waker};
 use verso_core::lock::MutexExt;
+use verso_core::network::{CONNECT_WAIT, Hold, Link, Network};
 
 mod clippings;
 mod sign_in;
@@ -390,7 +390,7 @@ fn save_readest_login(store: &crate::store::Store, login: ReadestLogin) -> bool 
 impl Service {
     /// The service for the device. `store` is a clone without the service
     /// handles, so the thread holds no cycle back to it.
-    pub fn new(store: crate::store::Store, wifi: Arc<Keeper>) -> Arc<Self> {
+    pub fn new(store: crate::store::Store, network: Arc<dyn Network>) -> Arc<Self> {
         let path = State::path(&store.root());
         let books = store.clone();
         let library = store.clone();
@@ -405,9 +405,7 @@ impl Service {
                     None => super::kosync::Kosync::new(config, device_id),
                 })
             }),
-            reach: Box::new(move |trigger, battery, rule| {
-                reach(&wifi, &wifi::link, wifi::CONNECT_WAIT, trigger, battery, rule)
-            }),
+            reach: Box::new(move |trigger, battery, rule| reach(&*network, CONNECT_WAIT, trigger, battery, rule)),
             seen: Box::new(move |id| books.book(id).sync_seen),
             opened_books: Box::new(move || opened_books(&library)),
             book_paths: Box::new(move || book_paths(&paths)),
@@ -665,14 +663,14 @@ impl Service {
 }
 
 /// Whether a job may reach the server now, and the Wi-Fi hold to keep while
-/// it runs. In Automatic Wi-Fi mode, opening, waking and closing hold Wi-Fi
-/// and wait up to `wait` for a network when `rule` allows it (`BatteryN`
-/// holds when charging, at N% or more, or when the level is unknown); *Sync
-/// now* holds it whatever the battery, as a lookup does. Otherwise Wi-Fi
-/// must be connected already. Waits, so `verso-sync` only.
+/// it runs. Where the app gives holds (Automatic Wi-Fi mode), opening, waking
+/// and closing hold Wi-Fi and wait up to `wait` for a network when `rule`
+/// allows it (`BatteryN` holds when charging, at N% or more, or when the
+/// level is unknown); *Sync now* holds it whatever the battery, as a lookup
+/// does. Otherwise Wi-Fi must be connected already. Waits, so `verso-sync`
+/// only.
 pub(crate) fn reach(
-    keeper: &Keeper,
-    link: &dyn Fn() -> anyhow::Result<Link>,
+    network: &dyn Network,
     wait: Duration,
     trigger: Trigger,
     battery: Option<Battery>,
@@ -690,8 +688,7 @@ pub(crate) fn reach(
         Trigger::SyncNow => true,
         Trigger::Sleep | Trigger::Reading | Trigger::Joined | Trigger::Retry => false,
     };
-    if holds && keeper.auto() {
-        let hold = keeper.hold("progress sync");
+    if holds && let Some(hold) = network.auto_hold("progress sync") {
         return match hold.wait_connected(wait) {
             Ok(()) => Ok(Some(hold)),
             Err(e) => {
@@ -700,7 +697,7 @@ pub(crate) fn reach(
             }
         };
     }
-    match link() {
+    match network.link() {
         Ok(Link::Connected) => Ok(None),
         Ok(_) => Err(Offline),
         Err(e) => {

@@ -573,15 +573,15 @@ fn a_job_sends_a_limited_number_of_batches_and_the_next_goes_on() {
 /// way, then the rest goes on, over the same Wi-Fi hold.
 #[test]
 fn sync_now_makes_way_for_other_jobs_and_goes_on() {
-    use crate::platform::wifi::{Radio, tests::FakeRadio};
-    let (radio, keeper) = FakeRadio::auto_keeper();
+    use crate::platform::wifi::tests::FakeRadio;
+    let (_, keeper) = FakeRadio::auto_keeper();
     let (wifi, held) = (keeper.clone(), Arc::new(Mutex::new(Vec::new())));
     let during = held.clone();
     let t = sending_over(Box::new(move |trigger, battery, rule| {
         if trigger == Trigger::Joined {
             lock(&during).push(wifi.held());
         }
-        reach(&wifi, &|| radio.link(), Duration::from_secs(5), trigger, battery, rule)
+        reach(&*wifi, Duration::from_secs(5), trigger, battery, rule)
     }));
     t.two_due();
     t.add("late", "late.epub");
@@ -642,7 +642,7 @@ fn sync_now_makes_way_for_a_readest_sign_in_poll() {
 /// let go.
 #[test]
 fn sleep_a_settings_change_or_a_failure_ends_sync_nows_highlights() {
-    use crate::platform::wifi::{Radio, tests::FakeRadio};
+    use crate::platform::wifi::tests::FakeRadio;
     type Event = fn(&Service, &Mutex<Config>, &Fake, &Book);
     fn failing(service: &Service, fake: &Fake, book: &Book, error: SyncError) {
         *lock(&fake.error) = Some(error);
@@ -670,10 +670,10 @@ fn sleep_a_settings_change_or_a_failure_ends_sync_nows_highlights() {
         ),
     ];
     for (what, event, after) in rows {
-        let (radio, keeper) = FakeRadio::auto_keeper();
+        let (_, keeper) = FakeRadio::auto_keeper();
         let wifi = keeper.clone();
         let t = sending_over(Box::new(move |trigger, battery, rule| {
-            reach(&wifi, &|| radio.link(), Duration::from_secs(5), trigger, battery, rule)
+            reach(&*wifi, Duration::from_secs(5), trigger, battery, rule)
         }));
         t.two_due();
         lock(&t.config).check = Direction::Automatic;

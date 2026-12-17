@@ -12,8 +12,8 @@ use super::Error;
 use super::translate::{self, DeepL, GoogleGtx, Provider, Translation, Translator};
 use super::wikipedia::{Article, Edition, Found, Wikipedia};
 use crate::net::{self, Client, FetchError};
-use crate::platform::wifi::{self, Hold, Keeper, Link};
 use verso_core::device::Waker;
+use verso_core::network::{self, CONNECT_WAIT, Hold, Network, Unreached};
 
 /// Bounds sockets and memory.
 const MAX_THREADS: usize = 3;
@@ -103,18 +103,14 @@ fn wikipedia_user_agent() -> String {
     format!("{} ({})", net::user_agent(), env!("CARGO_PKG_REPOSITORY"))
 }
 
-type ReadLink = dyn Fn() -> anyhow::Result<Link> + Send + Sync;
-
 /// Runs lookups for every [`Worker`].
 pub struct Service {
     endpoints: Endpoints,
     connect: Duration,
     total: Duration,
-    link: Box<ReadLink>,
-    /// In Automatic mode a request holds Wi-Fi and waits up to `wifi_wait`
-    /// for it to join a network; otherwise it reads `link` and gives up.
-    wifi: Option<Arc<Keeper>>,
-    wifi_wait: Duration,
+    network: Arc<dyn Network>,
+    /// How long a request waits for a network it holds to connect.
+    network_wait: Duration,
     queue: Mutex<Queue>,
 }
 
@@ -164,63 +160,35 @@ impl Job {
 }
 
 impl Service {
-    pub fn new(wifi: Arc<Keeper>) -> Arc<Self> {
-        let service = Self::with(Endpoints::configured(), CONNECT_TIMEOUT, TOTAL_TIMEOUT, Box::new(wifi::link));
-        Arc::new(Self { wifi: Some(wifi), ..service })
+    pub fn new(network: Arc<dyn Network>) -> Arc<Self> {
+        Arc::new(Self::with(Endpoints::configured(), CONNECT_TIMEOUT, TOTAL_TIMEOUT, network, CONNECT_WAIT))
     }
 
-    fn with(endpoints: Endpoints, connect: Duration, total: Duration, link: Box<ReadLink>) -> Self {
-        let wifi_wait = wifi::CONNECT_WAIT;
-        Self { endpoints, connect, total, link, wifi: None, wifi_wait, queue: Mutex::default() }
+    fn with(
+        endpoints: Endpoints,
+        connect: Duration,
+        total: Duration,
+        network: Arc<dyn Network>,
+        network_wait: Duration,
+    ) -> Self {
+        Self { endpoints, connect, total, network, network_wait, queue: Mutex::default() }
     }
 
-    /// The keeper, in Automatic mode.
-    fn auto_wifi(&self) -> Option<&Keeper> {
-        self.wifi.as_deref().filter(|k| k.auto())
+    /// Holds the network where the app gives holds: an open Wikipedia or
+    /// Translate tab.
+    pub fn hold_network(&self, reason: &'static str) -> Option<Hold> {
+        self.network.auto_hold(reason)
     }
 
-    /// Holds Wi-Fi in Automatic mode: an open Wikipedia or Translate tab.
-    pub fn hold_wifi(&self, reason: &'static str) -> Option<Hold> {
-        self.auto_wifi().map(|k| k.hold(reason))
-    }
-
-    /// Automatic mode is turning Wi-Fi on or waiting for a network.
-    pub fn wifi_connecting(&self) -> bool {
-        self.auto_wifi().is_some_and(|k| k.status().state == Some(wifi::State::Connecting))
-    }
-
-    /// Automatic mode: Wi-Fi is on and joining a network, with no switch to come.
-    pub fn wifi_joining(&self) -> bool {
-        self.auto_wifi().is_some_and(|k| {
-            let status = k.status();
-            status.state == Some(wifi::State::Connecting) && status.pending.is_none() && !status.reading
-        })
-    }
-
-    /// Gets on the network: in Automatic mode a hold that waits for it,
-    /// in slices so an obsolete request lets its thread go.
+    /// Gets on the network. A request that became obsolete lets its thread go.
     fn reach(&self, job: &Job) -> Result<Option<Hold>, Error> {
-        let Some(keeper) = self.auto_wifi() else {
-            match (self.link)() {
-                Ok(Link::Off) => return Err(Error::WifiOff),
-                Ok(Link::Connecting) => return Err(Error::Connecting),
-                Ok(Link::Connected) => {}
-                Err(e) => log::warn!("online: reading Wi-Fi state: {e:#}"),
-            }
-            return Ok(None);
-        };
-        let hold = keeper.hold("an online lookup");
-        let deadline = Instant::now() + self.wifi_wait;
-        loop {
-            let slice = deadline.saturating_duration_since(Instant::now()).min(Duration::from_millis(500));
-            match hold.wait_connected(slice) {
-                Ok(()) => return Ok(Some(hold)),
-                Err(wifi::Wait::Failed) => return Err(Error::NoConnection),
-                Err(wifi::Wait::TimedOut) if Instant::now() >= deadline => return Err(Error::NoConnection),
-                Err(wifi::Wait::TimedOut) if !job.is_current() => return Err(Error::Obsolete),
-                Err(wifi::Wait::TimedOut) => {}
-            }
-        }
+        let obsolete = || !job.is_current();
+        network::reach(&*self.network, "an online lookup", self.network_wait, &obsolete).map_err(|e| match e {
+            Unreached::Off => Error::WifiOff,
+            Unreached::Connecting => Error::Connecting,
+            Unreached::NoConnection => Error::NoConnection,
+            Unreached::Cancelled => Error::Obsolete,
+        })
     }
 
     fn submit(self: &Arc<Self>, job: Job) {
@@ -373,22 +341,38 @@ impl Drop for Worker {
 }
 
 #[cfg(test)]
+type ReadLink = dyn Fn() -> anyhow::Result<network::Link> + Send + Sync;
+
+/// A network that gives no holds and reads its link from a function.
+#[cfg(test)]
+struct LinkOnly(Box<ReadLink>);
+
+#[cfg(test)]
+impl Network for LinkOnly {
+    fn link(&self) -> anyhow::Result<network::Link> {
+        (self.0)()
+    }
+    fn auto_hold(&self, _: &'static str) -> Option<Hold> {
+        None
+    }
+}
+
+#[cfg(test)]
 impl Service {
     /// A service that talks to `base` (`/{lang}/api`, `/translate` and
     /// `/deepl/{free|pro}`).
     pub(crate) fn for_test(base: &str, total: Duration, link: Box<ReadLink>) -> Arc<Self> {
+        Self::for_test_auto(base, total, Arc::new(LinkOnly(link)), CONNECT_WAIT)
+    }
+
+    /// Like `for_test`, on `network`, waiting up to `wait` for its holds.
+    pub(crate) fn for_test_auto(base: &str, total: Duration, network: Arc<dyn Network>, wait: Duration) -> Arc<Self> {
         let endpoints = Endpoints {
             wikipedia: format!("{base}/{{lang}}/api"),
             translate: format!("{base}/translate"),
             deepl: Some(format!("{base}/deepl/{{tier}}")),
         };
-        Arc::new(Self::with(endpoints, Duration::from_millis(500), total, link))
-    }
-
-    /// Like `for_test`, in Automatic mode on `wifi`, waiting up to `wait`.
-    pub(crate) fn for_test_auto(base: &str, total: Duration, wifi: Arc<Keeper>, wait: Duration) -> Arc<Self> {
-        let service = Arc::into_inner(Self::for_test(base, total, Box::new(|| Ok(Link::Off)))).unwrap();
-        Arc::new(Self { wifi: Some(wifi), wifi_wait: wait, ..service })
+        Arc::new(Self::with(endpoints, Duration::from_millis(500), total, network, wait))
     }
 
     pub(crate) fn threads(&self) -> usize {

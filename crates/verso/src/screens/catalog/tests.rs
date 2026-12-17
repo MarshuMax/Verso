@@ -776,7 +776,7 @@ fn rows_and_the_sheet_follow_the_download_status() {
         fn reach(
             &self,
             cancelled: &dyn Fn() -> bool,
-        ) -> Result<Option<crate::platform::wifi::Hold>, crate::update::CheckError> {
+        ) -> Result<Option<verso_core::network::Hold>, crate::update::CheckError> {
             {
                 let mut entered = self.entered.lock().unwrap();
                 *entered = true;

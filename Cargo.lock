@@ -3100,7 +3100,9 @@ dependencies = [
 name = "verso-core"
 version = "0.6.2"
 dependencies = [
+ "anyhow",
  "libc",
+ "log",
  "serde",
  "tear-pbt",
  "unicode-script",
