@@ -76,6 +76,7 @@ kotlin {
             implementation(libs.compose.foundation)
             implementation(libs.compose.material3)
             implementation(libs.compose.ui)
+            api(libs.kotlinx.coroutines.core)
         }
         androidMain.dependencies {
             implementation("net.java.dev.jna:jna:" + libs.versions.jna.get() + "@aar")
