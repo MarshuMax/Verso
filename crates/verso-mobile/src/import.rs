@@ -13,7 +13,7 @@ use verso_core::library::intake::{self, Error as IntakeError, Hasher, InvalidFor
 use verso_core::library::worker::Worker;
 use verso_core::store::Store;
 
-use crate::error::ImportError;
+use crate::error::{ImportError, SizeLimit};
 
 const CHUNK: usize = 64 * 1024;
 
@@ -60,7 +60,12 @@ fn map_intake(error: IntakeError) -> ImportError {
         IntakeError::Metadata { format, detail } => {
             ImportError::InvalidBook { detail: format!("{}: {detail}", format.name()) }
         }
-        IntakeError::TooLarge(_) => ImportError::TooLarge,
+        IntakeError::TooLarge(limit) => ImportError::TooLarge {
+            limit: match limit {
+                intake::SizeLimit::Markdown => SizeLimit::Markdown,
+                intake::SizeLimit::Fb2OrText => SizeLimit::Fb2OrText,
+            },
+        },
         IntakeError::HiddenText(_) => ImportError::HiddenText,
         IntakeError::SpaceFull => ImportError::NoSpace,
         IntakeError::SpaceUnreadable(error) => ImportError::Io { detail: format!("free space: {error}") },
@@ -83,6 +88,15 @@ fn invalid_detail(format: InvalidFormat) -> &'static str {
 
 fn io_error(error: std::io::Error) -> ImportError {
     ImportError::Io { detail: error.to_string() }
+}
+
+/// The format's own cap, and the phone import's hard cap for any book.
+fn check_size(format: BookFormat, name: &str, size: u64) -> Result<(), ImportError> {
+    intake::size_limit(format, name, size).map_err(map_intake)?;
+    if size > intake::MAX_BOOK_BYTES {
+        return Err(ImportError::TooLarge { limit: SizeLimit::Book });
+    }
+    Ok(())
 }
 
 fn file_fingerprint(path: &Path) -> Option<String> {
@@ -130,9 +144,12 @@ pub(crate) fn import_book(
 
     let expected = source.metadata().ok().map(|meta| meta.len());
     if let Some(length) = expected {
-        intake::size_limit(format, &name, length).map_err(map_intake)?;
+        check_size(format, &name, length)?;
     }
-    let mut reserved = store.space().reserve(books_dir, expected.unwrap_or(0)).map_err(map_intake)?;
+    // A known length holds the whole file against other receives; a pipe's
+    // zero or a wrong stated length renews room in strides as chunks arrive.
+    let mut reservation =
+        intake::StrideReservation::new(store.space(), books_dir, expected.unwrap_or(0)).map_err(map_intake)?;
     let mut part = intake::create_part(books_dir, intake::UPLOAD_PART).map_err(io_error)?;
     let mut hasher = Hasher::new();
     let head_len = intake::header_bytes(format, &name);
@@ -144,16 +161,18 @@ pub(crate) fn import_book(
         if n == 0 {
             break;
         }
-        total = total.checked_add(n as u64).ok_or(ImportError::TooLarge)?;
-        intake::size_limit(format, &name, total).map_err(map_intake)?;
+        total = total.checked_add(n as u64).ok_or(ImportError::TooLarge { limit: SizeLimit::Book })?;
+        check_size(format, &name, total)?;
+        reservation.cover(n as u64).map_err(map_intake)?;
         if first.len() < head_len {
             let take = (head_len - first.len()).min(n);
             first.extend_from_slice(&buf[..take]);
         }
         hasher.update(&buf[..n]);
         part.write_all(&buf[..n]).map_err(io_error)?;
-        reserved.wrote(n as u64);
+        reservation.wrote(n as u64);
     }
+    reservation.release();
     if format == BookFormat::Text {
         intake::text_shown(&store.config().text_files, &name, total).map_err(map_intake)?;
     }

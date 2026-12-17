@@ -241,10 +241,7 @@ pub fn core_paths() -> CorePaths {
     let cache = std::env::var_os("VERSO_CACHE").map(PathBuf::from).unwrap_or_else(|| paths.cache.clone());
     let font_face = std::env::var("VERSO_FONT_FACE").unwrap_or_else(|_| "Literata".into());
     let koreader = std::env::var_os("VERSO_KOREADER").map(PathBuf::from).or_else(|| paths.koreader.clone());
-    let space_margin = std::env::var("VERSO_UPDATE_MARGIN")
-        .ok()
-        .and_then(|margin| margin.trim().parse().ok())
-        .unwrap_or(verso_core::download::SPACE_MARGIN);
+    let space_margin = crate::update::download::space_margin();
     CorePaths {
         storage: paths.storage.clone(),
         storage_alias: paths.storage_alias.clone(),

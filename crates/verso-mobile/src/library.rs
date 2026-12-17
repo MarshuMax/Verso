@@ -186,6 +186,7 @@ pub struct Library {
     jobs: JobWorker<LibraryJob>,
     state: Mutex<LibraryState>,
     next_request: AtomicU64,
+    core_worker_gone: AtomicBool,
     closed: AtomicBool,
 }
 
@@ -232,8 +233,13 @@ impl Library {
             jobs: job_worker,
             state: Mutex::new(LibraryState { snapshot: None, status: None, index: None }),
             next_request: AtomicU64::new(0),
+            core_worker_gone: AtomicBool::new(false),
             closed: AtomicBool::new(false),
         }))
+    }
+
+    pub(crate) fn is_closed(&self) -> bool {
+        self.closed.load(Ordering::SeqCst)
     }
 
     fn guarded<T>(&self, what: &str, f: impl FnOnce() -> Result<T, MobileError>) -> Result<T, MobileError> {
@@ -302,6 +308,9 @@ impl Library {
                 });
             }
             events.extend(self.bridge.drain());
+            if self.worker.is_stopped() && !self.core_worker_gone.swap(true, Ordering::SeqCst) {
+                events.push(LibraryEvent::WorkerGone);
+            }
             Ok(events)
         })
     }
@@ -453,6 +462,7 @@ fn apply_delete(worker: &Worker, result: DeleteResult) -> Option<LibraryEvent> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::error::SizeLimit;
     use std::sync::atomic::AtomicUsize;
     use std::time::{Duration, Instant};
 
@@ -580,7 +590,8 @@ mod tests {
         assert!(
             events.iter().any(|event| matches!(
                 event,
-                LibraryEvent::ImportFailed { request_id, error: ImportError::TooLarge } if *request_id == request
+                LibraryEvent::ImportFailed { request_id, error: ImportError::TooLarge { limit: SizeLimit::Markdown } }
+                    if *request_id == request
             )),
             "{events:?}"
         );
@@ -599,7 +610,32 @@ mod tests {
         assert!(
             events.iter().any(|event| matches!(
                 event,
-                LibraryEvent::ImportFailed { request_id, error: ImportError::TooLarge } if *request_id == request
+                LibraryEvent::ImportFailed { request_id, error: ImportError::TooLarge { limit: SizeLimit::Book } }
+                    if *request_id == request
+            )),
+            "{events:?}"
+        );
+    }
+
+    #[test]
+    fn an_unknown_length_stream_reserves_free_space_as_it_grows() {
+        use std::io::Write;
+        let waker = TestWaker::new();
+        let (_dir, app) = test_app(waker);
+        app.store.with_space_free(Arc::new(|_| Ok(verso_core::library::intake::FREE_SPACE_RESERVE + 1)));
+        let (reader, mut writer) = std::os::unix::net::UnixStream::pair().unwrap();
+        let fixture =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../verso/tests/fixtures/reader.epub").to_owned();
+        let bytes = std::fs::read(fixture).unwrap();
+        writer.write_all(&bytes).unwrap();
+        drop(writer);
+        let stream = File::from(std::os::fd::OwnedFd::from(reader));
+        let library = app.library().unwrap();
+        let (request, events) = import_file(&library, stream, "pipe.epub", None);
+        assert!(
+            events.iter().any(|event| matches!(
+                event,
+                LibraryEvent::ImportFailed { request_id, error: ImportError::NoSpace } if *request_id == request
             )),
             "{events:?}"
         );
@@ -648,6 +684,18 @@ mod tests {
     }
 
     #[test]
+    fn app_keeps_one_library_and_reopens_after_it_closes() {
+        let waker = TestWaker::new();
+        let (_dir, app) = test_app(waker);
+        let first = app.library().unwrap();
+        let second = app.library().unwrap();
+        assert!(Arc::ptr_eq(&first, &second), "App::library returns the kept Library");
+        first.closed.store(true, Ordering::SeqCst);
+        let fresh = app.library().unwrap();
+        assert!(!Arc::ptr_eq(&first, &fresh), "a closed Library is replaced");
+    }
+
+    #[test]
     fn dead_worker_sends_worker_gone() {
         let waker = TestWaker::new();
         let bridge = Arc::new(Bridge::new(waker));
@@ -665,5 +713,42 @@ mod tests {
             std::thread::sleep(Duration::from_millis(2));
         }
         assert_eq!(worker.send(TestJob::Panic).unwrap_err().to_string(), "worker gone");
+
+        // A panicking core library worker is reported once by drain too.
+        struct PanickingWork;
+        impl verso_core::library::app_work::AppWork for PanickingWork {
+            fn job(&self, _book: &verso_core::library::Book) {
+                panic!("core worker died");
+            }
+            fn pass(
+                &mut self,
+                _interrupted: &dyn Fn() -> bool,
+                _publish: &mut dyn FnMut(verso_core::library::app_work::Pictures),
+            ) -> verso_core::library::app_work::Outcome {
+                panic!("core worker died");
+            }
+            fn prepared(&self) -> usize {
+                0
+            }
+        }
+        let waker = TestWaker::new();
+        let (_dir, app) = test_app(waker.clone());
+        let worker = Worker::with_app(
+            app.store.worker_clone(),
+            app.paths.library_folders.clone(),
+            Some(Box::new(PanickingWork)),
+            bridge::core_waker(waker),
+        );
+        app.store.install_library_worker(&worker);
+        let library = app.library().unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            if library.drain().unwrap().contains(&LibraryEvent::WorkerGone) {
+                break;
+            }
+            assert!(Instant::now() < deadline, "the dead core worker never reported WorkerGone");
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        assert!(!library.drain().unwrap().contains(&LibraryEvent::WorkerGone), "WorkerGone is reported once");
     }
 }

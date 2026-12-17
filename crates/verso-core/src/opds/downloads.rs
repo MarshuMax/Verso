@@ -51,12 +51,6 @@ pub(crate) const RECORDS_LIMIT: usize = 2000;
 /// `feed::stored_record_key`, applied in `Entry::record_id` and at
 /// load), so writes stay far under this cap however long ids are.
 const RECORDS_MAX_BYTES: u64 = 4 * 1024 * 1024;
-/// For a download of unknown length, the room held ahead of the bytes
-/// arriving: one stride is reserved, `wrote()` as its chunks land, and
-/// renewed when it no longer covers the next chunk (falling back to
-/// reserving that chunk exactly when a whole stride will not fit), so
-/// the free-space probe is not paid per chunk.
-const SPACE_STRIDE: u64 = 1024 * 1024;
 /// The file name: `<Title> - <Author>.<ext>`, shortened to this many
 /// bytes (intake's own limit, mirrored here so the fit happens before
 /// `sanitize_book_name`, which refuses rather than fixes).
@@ -819,11 +813,11 @@ impl Downloads {
         // book against uploads. Past it each chunk then reserves the rest
         // of its room before it is written (below) — a server that
         // underreports the length spends only what the shared reserve
-        // allows, never past it; an unknown length holds a stride instead
-        // (see `SPACE_STRIDE`).
-        let reserved = std::rc::Rc::new(std::cell::RefCell::new(
-            self.store.space().reserve(&dir, job.acquisition.length.unwrap_or(0)).map_err(from_intake)?,
-        ));
+        // allows, never past it; an unknown length holds a stride instead.
+        let space = self.store.space();
+        let reservation = std::cell::RefCell::new(
+            intake::StrideReservation::new(space, &dir, job.acquisition.length.unwrap_or(0)).map_err(from_intake)?,
+        );
         intake::sweep_stale_parts(&dir);
         let mut part = intake::create_part(&dir, intake::UPLOAD_PART).map_err(|e| DownloadError::Io(e.to_string()))?;
         // The catalogue's shared login, learned by fetches and downloads
@@ -837,7 +831,6 @@ impl Downloads {
         // wakes at `done >= total`) cannot storm when a server sends more
         // than it declared; past it the shown total is the cap.
         let total = job.acquisition.length.unwrap_or(cap).min(cap);
-        let space = self.store.space();
         // One tracker behind a pointer: the chunk check reads it (how
         // much is written, how much is held) and the progress callback
         // advances it, in that order, for every chunk.
@@ -850,13 +843,12 @@ impl Downloads {
         // when the transfer stops.
         let excess: std::cell::RefCell<Option<intake::Reservation>> = std::cell::RefCell::new(None);
         // An unknown-length download instead holds its room in strides
-        // (segments of `SPACE_STRIDE`, oldest first): taken in the chunk
-        // check when the segments held no longer cover the chunk, held
-        // across the write and the chunks after it, and settled by
-        // `wrote()` in the progress callback as each chunk lands in
-        // storage. Segment remainders are dropped when the transfer ends.
+        // (through `StrideReservation`): taken in the chunk check when the
+        // room held no longer covers the chunk, held across the write and
+        // the chunks after it, and settled by `wrote()` in the progress
+        // callback as each chunk lands in storage. Remainders are released
+        // when the transfer ends.
         let unknown_length = job.acquisition.length.is_none();
-        let stride: std::cell::RefCell<Vec<intake::Reservation>> = std::cell::RefCell::new(Vec::new());
         let mut hasher = intake::Hasher::new();
         let mut stalled = false;
         let mut refused_cancel = false;
@@ -875,29 +867,17 @@ impl Downloads {
                 // shared reserve alone decides.
                 let chunk_len = done - seen.get();
                 if unknown_length {
-                    let held = reserved.borrow().pending()
-                        + stride.borrow().iter().map(intake::Reservation::pending).sum::<u64>();
-                    let ahead = chunk_len.saturating_sub(held);
-                    if ahead > 0 {
-                        // The stride held is used up (or too small for
-                        // this chunk): renew it, falling back to exactly
-                        // this chunk's room when a whole stride will not
-                        // fit beside the reserve.
-                        let renewed = match space.reserve(&dir, SPACE_STRIDE) {
-                            Ok(hold) => Ok(hold),
-                            Err(_) => space.reserve(&dir, ahead),
-                        };
-                        match renewed {
-                            Ok(hold) => stride.borrow_mut().push(hold),
-                            Err(_) => {
-                                stalled = true;
-                                return false;
-                            }
-                        }
+                    // The stride held is used up (or too small for this
+                    // chunk): renew it, falling back to exactly this
+                    // chunk's room when a whole stride will not fit beside
+                    // the reserve.
+                    if reservation.borrow_mut().cover(chunk_len).is_err() {
+                        stalled = true;
+                        return false;
                     }
                 } else {
                     // Held in `excess` until the progress callback below.
-                    let ahead = chunk_len.saturating_sub(reserved.borrow().pending());
+                    let ahead = chunk_len.saturating_sub(reservation.borrow().pending());
                     if ahead > 0 {
                         match space.reserve(&dir, ahead) {
                             Ok(hold) => *excess.borrow_mut() = Some(hold),
@@ -921,24 +901,7 @@ impl Downloads {
                 let _ = excess.borrow_mut().take();
                 if done > seen.get() {
                     let landed = done - seen.get();
-                    if unknown_length {
-                        let mut left = landed;
-                        let mut holds = stride.borrow_mut();
-                        while left > 0 && !holds.is_empty() {
-                            let held = holds[0].pending();
-                            if held == 0 {
-                                holds.remove(0);
-                                continue;
-                            }
-                            let took = held.min(left);
-                            holds[0].wrote(took);
-                            left -= took;
-                            if holds[0].pending() == 0 {
-                                holds.remove(0);
-                            }
-                        }
-                    }
-                    reserved.borrow_mut().wrote(landed);
+                    reservation.borrow_mut().wrote(landed);
                     seen.set(done);
                 }
                 self.step(&key, Step::Downloading { done: done.min(total), total }).is_ok()
@@ -947,7 +910,7 @@ impl Downloads {
         let _ = excess.borrow_mut().take();
         // The transfer is over: any stride room not written into is
         // released rather than held through the checks that follow.
-        stride.borrow_mut().clear();
+        reservation.borrow_mut().release();
         if stalled && !refused_cancel && !self.cancel.load(Ordering::Relaxed) {
             return Err(DownloadError::SpaceFull);
         }

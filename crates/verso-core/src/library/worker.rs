@@ -239,6 +239,10 @@ impl Worker {
     fn state(&self) -> MutexGuard<'_, Shared> {
         self.inner.shared.state.lock().unwrap()
     }
+    /// Whether the worker thread has stopped (for example after a panic).
+    pub fn is_stopped(&self) -> bool {
+        self.state().stop
+    }
     /// The worker's current index, readable without emptying the UI's `take()`
     /// mailbox. Waits briefly if the worker has not yet read `library.json`.
     pub fn current(&self) -> Arc<LibraryIndex> {

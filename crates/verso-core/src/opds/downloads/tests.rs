@@ -7,7 +7,7 @@
 use super::*;
 use crate::device::Waker;
 use crate::library::format::BookFormat;
-use crate::library::intake::FREE_SPACE_RESERVE;
+use crate::library::intake::{FREE_SPACE_RESERVE, SPACE_STRIDE};
 use crate::net::test_server::{Gate, Reply as Serve, Server};
 use crate::opds::feed::{Access, Acquisition, Entry, EntryKind};
 use crate::store::Catalog;

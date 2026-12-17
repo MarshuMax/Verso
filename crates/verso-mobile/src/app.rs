@@ -3,13 +3,14 @@
 
 use std::io;
 use std::path::Path;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use std::sync::{Arc, Mutex};
 
 use verso_core::device::KeepAwake;
 use verso_core::download::SPACE_MARGIN;
 use verso_core::host::Host;
 use verso_core::library::collections::normalize;
+use verso_core::lock::MutexExt;
 use verso_core::network::{Hold, Link, Network};
 use verso_core::paths::CorePaths;
 use verso_core::store::Store;
@@ -165,6 +166,7 @@ pub struct App {
     network: Arc<PhoneNetwork>,
     settings: Arc<SavedSettings>,
     pub(crate) waker: Arc<dyn Waker>,
+    library: Mutex<Option<Arc<Library>>>,
     closed: AtomicBool,
 }
 
@@ -211,9 +213,18 @@ impl App {
         self.guarded("App::strings", || Ok(Strings::new(self.settings.get().language)))
     }
 
-    /// The library object for this app.
+    /// The library object for this app: one per `App`, reopened only after
+    /// a panic closed it.
     pub fn library(&self) -> Result<Arc<Library>, MobileError> {
-        self.guarded("App::library", || Library::open(self.store.clone(), self.paths.clone(), self.waker.clone()))
+        self.guarded("App::library", || {
+            let mut slot = self.library.lock_unpoisoned();
+            if let Some(library) = slot.as_ref().filter(|library| !library.is_closed()) {
+                return Ok(library.clone());
+            }
+            let library = Library::open(self.store.clone(), self.paths.clone(), self.waker.clone())?;
+            *slot = Some(library.clone());
+            Ok(library)
+        })
     }
 }
 
@@ -232,7 +243,15 @@ impl App {
         // The dictionary catalog service takes its app version and source once,
         // when it starts. Phone catalogs use the public source only.
         let _ = store.dictionary_downloads(version, verso_core::dictionary::downloads::Source::public());
-        Ok(Arc::new(Self { store, paths, network, settings, waker, closed: AtomicBool::new(false) }))
+        Ok(Arc::new(Self {
+            store,
+            paths,
+            network,
+            settings,
+            waker,
+            library: Mutex::new(None),
+            closed: AtomicBool::new(false),
+        }))
     }
 
     fn guarded<T>(&self, what: &str, f: impl FnOnce() -> Result<T, MobileError>) -> Result<T, MobileError> {

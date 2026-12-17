@@ -22,6 +22,17 @@ pub enum MobileError {
     Panicked { message: String },
 }
 
+/// Which size cap an import hit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum SizeLimit {
+    /// Markdown files over 16 MB.
+    Markdown,
+    /// Plain FB2 and text files over 256 MB.
+    Fb2OrText,
+    /// Any book over 2 GB.
+    Book,
+}
+
 /// Why a book import didn't land in the library.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error, uniffi::Error)]
 pub enum ImportError {
@@ -34,7 +45,7 @@ pub enum ImportError {
     #[error("invalid book: {detail}")]
     InvalidBook { detail: String },
     #[error("book is too large")]
-    TooLarge,
+    TooLarge { limit: SizeLimit },
     #[error("hidden text file")]
     HiddenText,
     #[error("already in library")]

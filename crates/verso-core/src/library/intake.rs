@@ -78,8 +78,8 @@ pub enum InvalidFormat {
     NotMarkdown,
 }
 
-/// The most bytes any book may hold, whatever its format: matches the
-/// catalogue downloads' hard cap.
+/// The most bytes any book may hold, whatever its format: the catalogue
+/// downloads' and phone imports' hard cap.
 pub const MAX_BOOK_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 
 /// Why a book exceeds its format's size cap.
@@ -89,8 +89,6 @@ pub enum SizeLimit {
     Markdown,
     /// A plain FB2 or text file over 256 MB.
     Fb2OrText,
-    /// Any book over [`MAX_BOOK_BYTES`].
-    Book,
 }
 
 /// Why the Text files rule hides a file.
@@ -262,6 +260,72 @@ impl Drop for Reservation {
     fn drop(&mut self) {
         let left = self.left;
         self.wrote(left);
+    }
+}
+
+/// A stride of room held ahead of bytes arriving for an unknown length.
+pub(crate) const SPACE_STRIDE: u64 = 1024 * 1024;
+
+/// For a receive whose length isn't known, or that grows past a stated
+/// length: the room held ahead of the bytes arriving. An initial hold covers
+/// a known length (zero when unknown); a chunk short of room renews a
+/// stride, `wrote()` settles the oldest holds as chunks land, and
+/// `cover()` falls back to exactly the chunk's shortage when a whole stride
+/// will not fit, so the free-space probe is not paid per chunk.
+pub struct StrideReservation {
+    space: Space,
+    dir: PathBuf,
+    holds: Vec<Reservation>,
+}
+
+impl StrideReservation {
+    /// Reserves `initial` bytes now (0 when the length is unknown).
+    pub fn new(space: &Space, dir: &Path, initial: u64) -> Result<Self, Error> {
+        let hold = space.reserve(dir, initial)?;
+        Ok(Self { space: space.clone(), dir: dir.to_path_buf(), holds: vec![hold] })
+    }
+
+    /// Bytes still held ahead for this receive.
+    pub fn pending(&self) -> u64 {
+        self.holds.iter().map(Reservation::pending).sum()
+    }
+
+    /// Before writing a chunk of `chunk_len` bytes, renews a stride when the
+    /// room held no longer covers it (falling back to exactly its shortage).
+    pub fn cover(&mut self, chunk_len: u64) -> Result<(), Error> {
+        let ahead = chunk_len.saturating_sub(self.pending());
+        if ahead == 0 {
+            return Ok(());
+        }
+        let renewed = match self.space.reserve(&self.dir, SPACE_STRIDE) {
+            Ok(hold) => Ok(hold),
+            Err(_) => self.space.reserve(&self.dir, ahead),
+        };
+        self.holds.push(renewed?);
+        Ok(())
+    }
+
+    /// `n` more bytes reached storage: settles the oldest holds by `n`.
+    pub fn wrote(&mut self, n: u64) {
+        let mut left = n;
+        while left > 0 && !self.holds.is_empty() {
+            let held = self.holds[0].pending();
+            if held == 0 {
+                self.holds.remove(0);
+                continue;
+            }
+            let took = held.min(left);
+            self.holds[0].wrote(took);
+            left -= took;
+            if self.holds[0].pending() == 0 {
+                self.holds.remove(0);
+            }
+        }
+    }
+
+    /// Releases any room not written (for example when the transfer ends).
+    pub fn release(&mut self) {
+        self.holds.clear();
     }
 }
 
@@ -656,8 +720,7 @@ pub fn sniff(format: BookFormat, name: &str, first: &[u8]) -> Result<(), Error> 
 }
 
 /// Refuses a book of `size` bytes too big for its format's reader: Markdown
-/// over 16 MB, plain FB2 and text over [`super::fb2::XML_LIMIT`], and any
-/// format over [`MAX_BOOK_BYTES`].
+/// over 16 MB, and plain FB2 and text over [`super::fb2::XML_LIMIT`].
 pub fn size_limit(format: BookFormat, name: &str, size: u64) -> Result<(), Error> {
     if format == BookFormat::Markdown && size > crate::markdown::MAX_BYTES as u64 {
         return Err(Error::TooLarge(SizeLimit::Markdown));
@@ -665,9 +728,6 @@ pub fn size_limit(format: BookFormat, name: &str, size: u64) -> Result<(), Error
     let plain_xml = format == BookFormat::Fb2 && !is_zipped_fb2(name);
     if (plain_xml || format == BookFormat::Text) && size > super::fb2::XML_LIMIT {
         return Err(Error::TooLarge(SizeLimit::Fb2OrText));
-    }
-    if size > MAX_BOOK_BYTES {
-        return Err(Error::TooLarge(SizeLimit::Book));
     }
     Ok(())
 }

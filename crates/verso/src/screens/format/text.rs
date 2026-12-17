@@ -154,7 +154,6 @@ pub fn intake_error_plain(error: &intake::Error) -> String {
         intake::Error::TooLarge(limit) => match limit {
             intake::SizeLimit::Markdown => "Markdown files can be at most 16 MB.",
             intake::SizeLimit::Fb2OrText => "FB2 and text files can be at most 256 MB.",
-            intake::SizeLimit::Book => "Books can be at most 2 GB.",
         }
         .into(),
         intake::Error::HiddenText(hidden) => match hidden {
