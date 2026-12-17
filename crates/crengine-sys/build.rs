@@ -1,6 +1,7 @@
 //! Builds crengine (KOReader's fork) and the C libraries it needs, straight
 //! from the submodules in third_party/, with the `cc` crate. No CMake, Meson or
-//! system libraries: the same sources build for the desktop and the Kindle.
+//! system libraries: the same sources build for the desktop, the Kindle and
+//! Android.
 //!
 //! Which optional crengine features are on is decided in config/crsetup.h;
 //! every library enabled there must be compiled here. LunaSVG is the one
@@ -114,9 +115,21 @@ fn emit_link_directives(out: &Path, arm: bool) {
     for lib in LINK_ORDER {
         println!("cargo:rustc-link-lib=static={lib}");
     }
-    // C++ runtime: Zig's libc++ (linked statically) on the Kindle, the system
-    // libstdc++ on the desktop.
-    println!("cargo:rustc-link-lib={}", if arm { "c++" } else { "stdc++" });
+    link_cxx_runtime(arm);
+}
+
+/// Links the C++ runtime: Zig's libc++ (linked statically) on the Kindle, the
+/// NDK's static libc++ on Android, the system libstdc++ on the desktop.
+fn link_cxx_runtime(arm: bool) {
+    let android = env::var("CARGO_CFG_TARGET_OS").unwrap() == "android";
+    let libs: &[&str] = match (android, arm) {
+        (true, _) => &["c++_static", "c++abi"],
+        (false, true) => &["c++"],
+        (false, false) => &["stdc++"],
+    };
+    for lib in libs {
+        println!("cargo:rustc-link-lib={lib}");
+    }
 }
 
 /// Content-addressed cache directory under `VERSO_NATIVE_CACHE` so CI can reuse
