@@ -36,11 +36,15 @@ pub struct CorePaths {
     pub cache: PathBuf,
     /// Folders scanned for fonts.
     pub font_dirs: Vec<PathBuf>,
+    /// The default reading font family.
+    pub font_face: String,
     /// The folder in `font_dirs` whose subfolders are font packs.
     pub font_packs: Option<PathBuf>,
     /// KOReader's folder, where it would be installed; None where there is no
     /// KOReader.
     pub koreader: Option<PathBuf>,
+    /// Free space kept on top of downloads and updates, in bytes.
+    pub space_margin: u64,
     pub sync_storage: SyncStorage,
     pub free_space: FreeSpace,
 }

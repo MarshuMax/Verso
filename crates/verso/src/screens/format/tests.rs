@@ -668,6 +668,7 @@ fn every_changed_error_type_words_every_variant_as_before() {
         ),
         (intake::Error::TooLarge(intake::SizeLimit::Markdown), "Markdown files can be at most 16 MB."),
         (intake::Error::TooLarge(intake::SizeLimit::Fb2OrText), "FB2 and text files can be at most 256 MB."),
+        (intake::Error::TooLarge(intake::SizeLimit::Book), "Books can be at most 2 GB."),
         (
             intake::Error::HiddenText(intake::HiddenText::Off),
             "Text files are hidden. Change this in Settings → Library → Text files.",

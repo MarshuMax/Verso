@@ -1,0 +1,270 @@
+//! The phone app object: folders, the core store and its services, phone
+//! network and settings.
+
+use std::io;
+use std::path::Path;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+
+use verso_core::device::KeepAwake;
+use verso_core::download::SPACE_MARGIN;
+use verso_core::host::Host;
+use verso_core::library::collections::normalize;
+use verso_core::network::{Hold, Link, Network};
+use verso_core::paths::CorePaths;
+use verso_core::store::Store;
+use verso_core::sync::config::ReadestLogin;
+
+use crate::bridge::{self, Waker};
+use crate::error::MobileError;
+use crate::library::Library;
+use crate::settings::{PhoneSettings, SavedSettings, settings_error};
+use crate::strings::Strings;
+
+/// The folders the Android app hands over on first open.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct AppConfig {
+    /// The app's `filesDir`.
+    pub files_dir: String,
+    /// The app's `cacheDir`.
+    pub cache_dir: String,
+}
+
+/// Android connectivity as the core's network sees it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum NetworkLink {
+    Off,
+    Connecting,
+    Connected,
+}
+
+impl From<NetworkLink> for Link {
+    fn from(link: NetworkLink) -> Self {
+        match link {
+            NetworkLink::Off => Link::Off,
+            NetworkLink::Connecting => Link::Connecting,
+            NetworkLink::Connected => Link::Connected,
+        }
+    }
+}
+
+impl From<Link> for NetworkLink {
+    fn from(link: Link) -> Self {
+        match link {
+            Link::Off => NetworkLink::Off,
+            Link::Connecting => NetworkLink::Connecting,
+            Link::Connected => NetworkLink::Connected,
+        }
+    }
+}
+
+/// The phone's network: `link` comes from Android connectivity, and there is
+/// no automatic hold (the phone leaves Wi-Fi to the system).
+pub(crate) struct PhoneNetwork {
+    link: AtomicU8,
+}
+
+impl PhoneNetwork {
+    fn new() -> Self {
+        Self { link: AtomicU8::new(NetworkLink::Off as u8) }
+    }
+
+    fn set(&self, link: NetworkLink) {
+        self.link.store(link as u8, Ordering::Release);
+    }
+
+    fn get(&self) -> NetworkLink {
+        match self.link.load(Ordering::Acquire) {
+            1 => NetworkLink::Connecting,
+            2 => NetworkLink::Connected,
+            _ => NetworkLink::Off,
+        }
+    }
+}
+
+impl Network for PhoneNetwork {
+    fn link(&self) -> anyhow::Result<Link> {
+        Ok(self.get().into())
+    }
+
+    fn auto_hold(&self, _reason: &'static str) -> Option<Hold> {
+        None
+    }
+}
+
+/// The app's folder layout per §5: data in `files/verso`, books in
+/// `files/books` as the only library root, dictionaries in
+/// `files/dictionaries`, and the engine cache in `cache_dir`.
+pub(crate) fn phone_paths(config: &AppConfig) -> Result<Arc<CorePaths>, MobileError> {
+    let files = config.files_dir.trim();
+    let cache = config.cache_dir.trim();
+    if files.is_empty() || cache.is_empty() {
+        return Err(MobileError::InvalidInput { message: "files_dir and cache_dir are required".into() });
+    }
+    let files = normalize(Path::new(files));
+    let cache = normalize(Path::new(cache));
+    let data = normalize(&files.join("verso"));
+    let books = normalize(&files.join("books"));
+    let dictionaries = normalize(&files.join("dictionaries"));
+    let fonts = normalize(&data.join("fonts"));
+    let user_fonts = normalize(&files.join("fonts"));
+    Ok(Arc::new(CorePaths {
+        storage: None,
+        storage_alias: None,
+        app_folders: &[],
+        library_folders: vec![books],
+        data: data.clone(),
+        wordforms: data.join("wordforms"),
+        dictionary_downloads: dictionaries,
+        engine_data: data.join("cre"),
+        cache,
+        font_dirs: vec![fonts.clone(), user_fonts],
+        font_face: "Literata".into(),
+        font_packs: Some(fonts),
+        koreader: None,
+        space_margin: SPACE_MARGIN,
+        sync_storage,
+        free_space: verso_core::download::free_space,
+    }))
+}
+
+fn sync_storage(dir: &Path) -> io::Result<()> {
+    std::fs::File::open(dir)?.sync_all()
+}
+
+struct AppHost {
+    network: Arc<PhoneNetwork>,
+    settings: Arc<SavedSettings>,
+}
+
+impl Host for AppHost {
+    fn network(&self) -> Arc<dyn Network> {
+        self.network.clone()
+    }
+
+    fn keep_awake(&self) -> KeepAwake {
+        Box::new(|| None)
+    }
+
+    fn login_saver(&self) -> Box<dyn Fn(ReadestLogin) -> bool + Send> {
+        let settings = self.settings.clone();
+        Box::new(move |login| settings.save_readest_login(login))
+    }
+
+    fn refresh_config(&self) {
+        self.settings.retry_unread();
+    }
+}
+
+/// The phone app, opened once for the process and holding the core store and
+/// its services.
+#[derive(uniffi::Object)]
+pub struct App {
+    pub(crate) store: Store,
+    pub(crate) paths: Arc<CorePaths>,
+    network: Arc<PhoneNetwork>,
+    settings: Arc<SavedSettings>,
+    pub(crate) waker: Arc<dyn Waker>,
+    closed: AtomicBool,
+}
+
+#[uniffi::export]
+impl App {
+    #[uniffi::constructor]
+    pub fn new(config: AppConfig, waker: Arc<dyn Waker>) -> Result<Arc<Self>, MobileError> {
+        bridge::call("App::new", || Self::open(config, waker))
+    }
+
+    /// The phone settings, resolved and normalized.
+    pub fn settings(&self) -> Result<PhoneSettings, MobileError> {
+        self.guarded("App::settings", || Ok(PhoneSettings::from(&self.settings.get())))
+    }
+
+    /// Changes the settings the bridge exposes, keeping unknown keys and
+    /// progress sync's login, and returns the normalized result.
+    pub fn update_settings(&self, settings: PhoneSettings) -> Result<PhoneSettings, MobileError> {
+        self.guarded("App::update_settings", || {
+            self.settings.update(|file| file.apply(&settings)).map_err(settings_error)?;
+            Ok(PhoneSettings::from(&self.settings.get()))
+        })
+    }
+
+    /// Counts settings saves, so Kotlin's UI can notice changes.
+    pub fn settings_saves(&self) -> Result<u64, MobileError> {
+        self.guarded("App::settings_saves", || Ok(self.settings.saves()))
+    }
+
+    /// Android's connectivity changed: the core sees it from the next `link()`.
+    pub fn set_network_link(&self, link: NetworkLink) -> Result<(), MobileError> {
+        self.guarded("App::set_network_link", || {
+            self.network.set(link);
+            Ok(())
+        })
+    }
+
+    pub fn network_link(&self) -> Result<NetworkLink, MobileError> {
+        self.guarded("App::network_link", || Ok(self.network.get()))
+    }
+
+    /// Interface strings in the saved language.
+    pub fn strings(&self) -> Result<Arc<Strings>, MobileError> {
+        self.guarded("App::strings", || Ok(Strings::new(self.settings.get().language)))
+    }
+
+    /// The library object for this app.
+    pub fn library(&self) -> Result<Arc<Library>, MobileError> {
+        self.guarded("App::library", || Library::open(self.store.clone(), self.paths.clone(), self.waker.clone()))
+    }
+}
+
+impl App {
+    fn open(config: AppConfig, waker: Arc<dyn Waker>) -> Result<Arc<Self>, MobileError> {
+        let paths = phone_paths(&config)?;
+        create_dirs(&paths)?;
+        let settings = Arc::new(SavedSettings::load(paths.clone()));
+        let network = Arc::new(PhoneNetwork::new());
+        let host = Arc::new(AppHost { network: network.clone(), settings: settings.clone() });
+        let store =
+            Store::new(paths.clone(), settings.config(), Some(host)).with_color(verso_core::gfx::ColorMode::Color32);
+        let version = env!("CARGO_PKG_VERSION")
+            .parse()
+            .map_err(|e| MobileError::InvalidInput { message: format!("app version: {e}") })?;
+        // The dictionary catalog service takes its app version and source once,
+        // when it starts. Phone catalogs use the public source only.
+        let _ = store.dictionary_downloads(version, verso_core::dictionary::downloads::Source::public());
+        Ok(Arc::new(Self { store, paths, network, settings, waker, closed: AtomicBool::new(false) }))
+    }
+
+    fn guarded<T>(&self, what: &str, f: impl FnOnce() -> Result<T, MobileError>) -> Result<T, MobileError> {
+        if self.closed.load(Ordering::SeqCst) {
+            return Err(MobileError::Closed);
+        }
+        let result = bridge::call(what, f);
+        if matches!(result, Err(MobileError::Panicked { .. })) {
+            self.closed.store(true, Ordering::SeqCst);
+        }
+        result
+    }
+
+    #[cfg(test)]
+    pub(crate) fn panic_for_test(&self) -> Result<(), MobileError> {
+        self.guarded("App::panic_for_test", || panic!("test panic"))
+    }
+}
+
+fn create_dirs(paths: &CorePaths) -> Result<(), MobileError> {
+    let mut dirs = vec![
+        paths.data.clone(),
+        paths.cache.clone(),
+        paths.engine_data.clone(),
+        paths.wordforms.clone(),
+        paths.dictionary_downloads.clone(),
+    ];
+    dirs.extend(paths.library_folders.iter().cloned());
+    dirs.extend(paths.font_dirs.iter().cloned());
+    for dir in dirs {
+        std::fs::create_dir_all(&dir)
+            .map_err(|e| MobileError::Io { message: format!("creating {}: {e}", dir.display()) })?;
+    }
+    Ok(())
+}

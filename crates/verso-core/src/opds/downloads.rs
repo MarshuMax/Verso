@@ -36,6 +36,7 @@ use super::feed::{Access, Acquisition, Entry};
 use crate::device::Waker;
 use crate::download::Pacer;
 use crate::library::format::BookFormat;
+use crate::library::intake::MAX_BOOK_BYTES as HARD_CAP;
 use crate::library::{Book, LibraryIndex, intake};
 use crate::lock::MutexExt;
 use crate::net::{FetchError, SaveError};
@@ -50,8 +51,6 @@ pub(crate) const RECORDS_LIMIT: usize = 2000;
 /// `feed::stored_record_key`, applied in `Entry::record_id` and at
 /// load), so writes stay far under this cap however long ids are.
 const RECORDS_MAX_BYTES: u64 = 4 * 1024 * 1024;
-/// No download is saved past this, whatever its format allows.
-const HARD_CAP: u64 = 2 * 1024 * 1024 * 1024;
 /// For a download of unknown length, the room held ahead of the bytes
 /// arriving: one stride is reserved, `wrote()` as its chunks land, and
 /// renewed when it no longer covers the next chunk (falling back to

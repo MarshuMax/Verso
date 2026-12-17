@@ -224,8 +224,9 @@ fn device() -> DevicePaths {
     }
 }
 
-/// What the core gets of [`paths`], with the `VERSO_DATA` and
-/// `VERSO_WORDFORMS` overrides applied.
+/// What the core gets of [`paths`], with the development overrides
+/// (`VERSO_DATA`, `VERSO_WORDFORMS`, `VERSO_FONT_DIRS`, `VERSO_FONT_FACE`,
+/// `VERSO_CACHE`, `VERSO_KOREADER`, `VERSO_UPDATE_MARGIN`) applied.
 pub fn core_paths() -> CorePaths {
     let paths = paths();
     let overridden = std::env::var_os("VERSO_DATA").map(PathBuf::from);
@@ -233,6 +234,17 @@ pub fn core_paths() -> CorePaths {
         Some(data) => data.parent().unwrap_or(data).join("dictionaries"),
         None => paths.dictionary_downloads.clone(),
     };
+    let (font_dirs, font_packs) = match std::env::var("VERSO_FONT_DIRS") {
+        Ok(dirs) => (dirs.split(':').filter(|dir| !dir.is_empty()).map(PathBuf::from).collect(), None),
+        Err(_) => (paths.font_dirs.clone(), paths.font_packs.clone()),
+    };
+    let cache = std::env::var_os("VERSO_CACHE").map(PathBuf::from).unwrap_or_else(|| paths.cache.clone());
+    let font_face = std::env::var("VERSO_FONT_FACE").unwrap_or_else(|_| "Literata".into());
+    let koreader = std::env::var_os("VERSO_KOREADER").map(PathBuf::from).or_else(|| paths.koreader.clone());
+    let space_margin = std::env::var("VERSO_UPDATE_MARGIN")
+        .ok()
+        .and_then(|margin| margin.trim().parse().ok())
+        .unwrap_or(verso_core::download::SPACE_MARGIN);
     CorePaths {
         storage: paths.storage.clone(),
         storage_alias: paths.storage_alias.clone(),
@@ -242,10 +254,12 @@ pub fn core_paths() -> CorePaths {
         wordforms: std::env::var_os("VERSO_WORDFORMS").map_or_else(|| paths.wordforms.clone(), PathBuf::from),
         dictionary_downloads,
         engine_data: paths.engine_data.clone(),
-        cache: paths.cache.clone(),
-        font_dirs: paths.font_dirs.clone(),
-        font_packs: paths.font_packs.clone(),
-        koreader: paths.koreader.clone(),
+        cache,
+        font_dirs,
+        font_face,
+        font_packs,
+        koreader,
+        space_margin,
         sync_storage,
         free_space: crate::update::download::free_space,
     }

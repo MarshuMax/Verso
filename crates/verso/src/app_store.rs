@@ -463,6 +463,21 @@ fn core_config(paths: &CorePaths, settings: &Settings) -> CoreConfig {
         stretch_covers: settings.stretch_covers,
         catalog_folder: settings.catalog_folder.clone(),
         progress_sync: settings.progress_sync.clone(),
+        online: online_config(),
+    }
+}
+
+/// Online lookup endpoints, with the development overrides (`VERSO_WIKIPEDIA_URL`,
+/// `VERSO_TRANSLATE_URL`, `VERSO_DEEPL_URL`).
+fn online_config() -> verso_core::config::OnlineConfig {
+    let default = verso_core::config::OnlineConfig::default();
+    let or = |name: &str, default: String| {
+        std::env::var(name).ok().filter(|value| !value.trim().is_empty()).unwrap_or(default)
+    };
+    verso_core::config::OnlineConfig {
+        wikipedia: or("VERSO_WIKIPEDIA_URL", default.wikipedia),
+        translate: or("VERSO_TRANSLATE_URL", default.translate),
+        deepl: std::env::var("VERSO_DEEPL_URL").ok().filter(|value| !value.trim().is_empty()).or(default.deepl),
     }
 }
 

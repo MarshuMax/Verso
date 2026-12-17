@@ -1,0 +1,667 @@
+//! The phone library object: snapshots, covers, book import, delete and
+//! finished-state writes, all off the bridge thread through the core library
+//! worker and a small mobile job thread.
+
+use std::collections::HashMap;
+use std::fs::File;
+use std::os::fd::FromRawFd;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::mpsc::{self, Sender};
+use std::sync::{Arc, Mutex};
+use std::thread::JoinHandle;
+
+use verso_core::library::files::DeleteItem;
+use verso_core::library::format::BookFormat;
+use verso_core::library::worker::{
+    DeleteOperation, DeleteRequest, DeleteResult, MarkFinishedRequest, Snapshot, Status, Worker,
+};
+use verso_core::library::{Book, Cover, LibraryIndex, PathChange};
+use verso_core::lock::MutexExt;
+use verso_core::paths::CorePaths;
+use verso_core::stats::Title;
+use verso_core::store::Store;
+
+use crate::bridge::{self, Bridge, Waker};
+use crate::error::{ImportError, MobileError};
+use crate::import;
+
+/// A book in a library snapshot.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct BookItem {
+    pub id: String,
+    pub title: String,
+    pub authors: String,
+    pub series: String,
+    pub series_index: String,
+    pub format: String,
+    pub cover_key: Option<String>,
+    pub available: bool,
+}
+
+impl From<&Book> for BookItem {
+    fn from(book: &Book) -> Self {
+        Self {
+            id: book.id.clone(),
+            title: book.title(),
+            authors: book.metadata.authors.clone(),
+            series: book.metadata.series.clone(),
+            series_index: book.metadata.series_index.clone(),
+            format: BookFormat::label(&book.path).unwrap_or_default().to_owned(),
+            cover_key: match &book.cover {
+                Cover::Ready(key) => Some(key.clone()),
+                Cover::Pending | Cover::Unavailable(_) => None,
+            },
+            available: book.available,
+        }
+    }
+}
+
+/// The library's current index content.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct LibrarySnapshot {
+    pub revision: u64,
+    pub partial: bool,
+    pub cached: bool,
+    pub books: Vec<BookItem>,
+}
+
+impl LibrarySnapshot {
+    fn from_snapshot(snapshot: &Snapshot) -> Self {
+        Self {
+            revision: snapshot.revision,
+            partial: snapshot.partial,
+            cached: snapshot.cached,
+            books: snapshot.index.books.iter().map(BookItem::from).collect(),
+        }
+    }
+}
+
+/// Scan/cover progress and errors.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct LibraryStatus {
+    pub scanning: bool,
+    pub working: bool,
+    pub errors: Vec<String>,
+    pub missing: Vec<String>,
+    pub rescan: u64,
+}
+
+impl From<&Status> for LibraryStatus {
+    fn from(status: &Status) -> Self {
+        Self {
+            scanning: status.scanning,
+            working: status.working,
+            errors: status.errors.clone(),
+            missing: status.missing.iter().map(|path| path.display().to_string()).collect(),
+            rescan: status.rescan,
+        }
+    }
+}
+
+/// Events returned by [`Library::drain`].
+#[derive(Clone, Debug, PartialEq, uniffi::Enum)]
+pub enum LibraryEvent {
+    Snapshot { snapshot: LibrarySnapshot },
+    Status { status: LibraryStatus },
+    Imported { request_id: u64, book: BookItem },
+    ImportFailed { request_id: u64, error: ImportError },
+    Cover { request_id: u64, key: String, png: Option<Vec<u8>> },
+    Deleted { request_id: u64, deleted: u64, removed_books: Vec<String>, errors: Vec<String> },
+    Finished { request_id: u64, finished: bool, changed: Vec<String>, error: Option<String> },
+    Contents { request_id: u64, books: u64, folders: u64, other_files: u64, error: Option<String> },
+    WorkerGone,
+}
+
+enum LibraryJob {
+    Import { request_id: u64, file: File, display_name: String, mime_type: Option<String> },
+    Cover { request_id: u64, key: String, small: bool },
+}
+
+/// A single background thread taking jobs through a channel. If the thread
+/// dies (for example on a panic), its guard sends `WorkerGone` so nothing
+/// waits forever on a closed channel.
+struct JobWorker<J> {
+    tx: Mutex<Option<Sender<J>>>,
+    join: Mutex<Option<JoinHandle<()>>>,
+}
+
+impl<J: Send + 'static> JobWorker<J> {
+    fn spawn(
+        name: &str,
+        bridge: Arc<Bridge<LibraryEvent>>,
+        mut handle: impl FnMut(J) + Send + 'static,
+    ) -> std::io::Result<Self> {
+        struct GoneGuard {
+            bridge: Arc<Bridge<LibraryEvent>>,
+            armed: bool,
+        }
+        impl Drop for GoneGuard {
+            fn drop(&mut self) {
+                if self.armed {
+                    self.bridge.post_always(LibraryEvent::WorkerGone);
+                }
+            }
+        }
+        let (tx, rx) = mpsc::channel();
+        let join = std::thread::Builder::new().name(name.to_owned()).spawn(move || {
+            let mut guard = GoneGuard { bridge, armed: true };
+            while let Ok(job) = rx.recv() {
+                handle(job);
+            }
+            guard.armed = false;
+        })?;
+        Ok(Self { tx: Mutex::new(Some(tx)), join: Mutex::new(Some(join)) })
+    }
+
+    fn send(&self, job: J) -> Result<(), MobileError> {
+        let tx = self.tx.lock_unpoisoned();
+        let Some(tx) = tx.as_ref() else {
+            return Err(MobileError::WorkerGone);
+        };
+        tx.send(job).map_err(|_| MobileError::WorkerGone)
+    }
+}
+
+impl<J> Drop for JobWorker<J> {
+    fn drop(&mut self) {
+        drop(self.tx.lock_unpoisoned().take());
+        if let Some(join) = self.join.lock_unpoisoned().take() {
+            let _ = join.join();
+        }
+    }
+}
+
+struct LibraryState {
+    snapshot: Option<LibrarySnapshot>,
+    status: Option<LibraryStatus>,
+    index: Option<Arc<LibraryIndex>>,
+}
+
+/// The library over the core worker, with a [`Bridge`] for wake-and-drain.
+#[derive(uniffi::Object)]
+pub struct Library {
+    worker: Worker,
+    bridge: Arc<Bridge<LibraryEvent>>,
+    jobs: JobWorker<LibraryJob>,
+    state: Mutex<LibraryState>,
+    next_request: AtomicU64,
+    closed: AtomicBool,
+}
+
+impl Library {
+    pub(crate) fn open(store: Store, paths: Arc<CorePaths>, waker: Arc<dyn Waker>) -> Result<Arc<Self>, MobileError> {
+        let bridge = Arc::new(Bridge::new(waker.clone()));
+        let core_waker = bridge::core_waker(waker);
+        let worker = store.library_worker_with(core_waker, || None);
+        let books_dir = paths
+            .library_folders
+            .first()
+            .cloned()
+            .ok_or_else(|| MobileError::InvalidInput { message: "the app has no books folder".into() })?;
+        std::fs::create_dir_all(&books_dir)
+            .map_err(|e| MobileError::Io { message: format!("creating {}: {e}", books_dir.display()) })?;
+        let job_worker = {
+            let (store, worker, bridge, books_dir) = (store.clone(), worker.clone(), bridge.clone(), books_dir.clone());
+            JobWorker::spawn("verso-mobile-library", bridge.clone(), move |job| match job {
+                LibraryJob::Import { request_id, file, display_name, mime_type } => {
+                    let event = match import::import_book(
+                        file,
+                        &display_name,
+                        mime_type.as_deref(),
+                        &books_dir,
+                        &store,
+                        &worker,
+                    ) {
+                        Ok(book) => LibraryEvent::Imported { request_id, book: BookItem::from(&book) },
+                        Err(error) => LibraryEvent::ImportFailed { request_id, error },
+                    };
+                    bridge.post_always(event);
+                }
+                LibraryJob::Cover { request_id, key, small } => {
+                    let path = if small { store.small_cover_path(&key) } else { store.cover_path(&key) };
+                    let png = std::fs::read(path).ok();
+                    bridge.post_always(LibraryEvent::Cover { request_id, key, png });
+                }
+            })
+            .map_err(|e| MobileError::Io { message: format!("starting the import worker: {e}") })?
+        };
+        Ok(Arc::new(Self {
+            worker,
+            bridge,
+            jobs: job_worker,
+            state: Mutex::new(LibraryState { snapshot: None, status: None, index: None }),
+            next_request: AtomicU64::new(0),
+            closed: AtomicBool::new(false),
+        }))
+    }
+
+    fn guarded<T>(&self, what: &str, f: impl FnOnce() -> Result<T, MobileError>) -> Result<T, MobileError> {
+        if self.closed.load(Ordering::SeqCst) {
+            return Err(MobileError::Closed);
+        }
+        let result = bridge::call(what, f);
+        if matches!(result, Err(MobileError::Panicked { .. })) {
+            self.closed.store(true, Ordering::SeqCst);
+        }
+        result
+    }
+
+    fn next_request(&self) -> u64 {
+        self.next_request.fetch_add(1, Ordering::Relaxed) + 1
+    }
+
+    fn current_index(&self) -> Option<Arc<LibraryIndex>> {
+        self.state.lock_unpoisoned().index.clone().or_else(|| self.worker.current_nowait())
+    }
+}
+
+#[uniffi::export]
+impl Library {
+    /// The latest snapshot, without blocking. Drained replies update it.
+    pub fn snapshot(&self) -> Result<Option<LibrarySnapshot>, MobileError> {
+        self.guarded("Library::snapshot", || Ok(self.state.lock_unpoisoned().snapshot.clone()))
+    }
+
+    /// The latest scan/cover status, without blocking.
+    pub fn status(&self) -> Result<Option<LibraryStatus>, MobileError> {
+        self.guarded("Library::status", || Ok(self.state.lock_unpoisoned().status.clone()))
+    }
+
+    /// Takes every ready reply and event, applying delete/finished side effects.
+    pub fn drain(&self) -> Result<Vec<LibraryEvent>, MobileError> {
+        self.guarded("Library::drain", || {
+            let mut events = Vec::new();
+            {
+                let mut state = self.state.lock_unpoisoned();
+                if let Some(snapshot) = self.worker.take() {
+                    let record = LibrarySnapshot::from_snapshot(&snapshot);
+                    state.index = Some(snapshot.index);
+                    state.snapshot = Some(record.clone());
+                    events.push(LibraryEvent::Snapshot { snapshot: record });
+                }
+                if let Some(status) = self.worker.take_status() {
+                    let record = LibraryStatus::from(&status);
+                    state.status = Some(record.clone());
+                    events.push(LibraryEvent::Status { status: record });
+                }
+            }
+            while let Some(result) = self.worker.take_delete() {
+                if let Some(event) = apply_delete(&self.worker, result) {
+                    events.push(event);
+                }
+            }
+            while let Some(result) = self.worker.take_mark_finished() {
+                let error = result.error.map(|e| format!("{e:#}"));
+                let changed = result.changed.into_iter().map(|(id, _)| id).collect();
+                events.push(LibraryEvent::Finished {
+                    request_id: result.seq,
+                    finished: result.finished,
+                    changed,
+                    error,
+                });
+            }
+            events.extend(self.bridge.drain());
+            Ok(events)
+        })
+    }
+
+    /// Asks the library worker to scan the library roots again.
+    pub fn rescan(&self) -> Result<(), MobileError> {
+        self.guarded("Library::rescan", || {
+            self.worker.rescan();
+            Ok(())
+        })
+    }
+
+    /// Copies a book from an owned Android file descriptor into the books
+    /// folder. The descriptor is closed when the worker finishes (or errors).
+    pub fn import(&self, fd: i32, display_name: String, mime_type: Option<String>) -> Result<u64, MobileError> {
+        self.guarded("Library::import", || {
+            if fd < 0 {
+                return Err(MobileError::InvalidFile { message: "negative descriptor".into() });
+            }
+            // SAFETY: Kotlin passes an owned, open file descriptor.
+            let file = unsafe { File::from_raw_fd(fd) };
+            let request_id = self.next_request();
+            self.jobs.send(LibraryJob::Import { request_id, file, display_name, mime_type })?;
+            Ok(request_id)
+        })
+    }
+
+    /// Reads a cached cover PNG (or its small thumbnail) on the job thread.
+    pub fn request_cover(&self, key: String, small: bool) -> Result<u64, MobileError> {
+        self.guarded("Library::request_cover", || {
+            let request_id = self.next_request();
+            self.jobs.send(LibraryJob::Cover { request_id, key, small })?;
+            Ok(request_id)
+        })
+    }
+
+    /// Deletes books by id through the library worker.
+    pub fn delete(&self, ids: Vec<String>) -> Result<u64, MobileError> {
+        self.guarded("Library::delete", || {
+            let index = self.current_index().ok_or(MobileError::NotReady)?;
+            let mut items = Vec::with_capacity(ids.len());
+            for id in &ids {
+                let book = index
+                    .books
+                    .iter()
+                    .find(|book| &book.id == id)
+                    .ok_or_else(|| MobileError::UnknownBook { id: id.clone() })?;
+                items.push(DeleteItem::book(book));
+            }
+            let seq = self.next_request();
+            self.worker.delete_files(DeleteRequest { seq, operation: DeleteOperation::Selection(items) });
+            Ok(seq)
+        })
+    }
+
+    /// Deletes a folder through the library worker.
+    pub fn delete_folder(&self, path: String) -> Result<u64, MobileError> {
+        self.guarded("Library::delete_folder", || {
+            let seq = self.next_request();
+            self.worker.delete_files(DeleteRequest { seq, operation: DeleteOperation::Folder(PathBuf::from(path)) });
+            Ok(seq)
+        })
+    }
+
+    /// Marks books finished (or unfinished) through the library worker.
+    pub fn mark_finished(&self, ids: Vec<String>, finished: bool) -> Result<u64, MobileError> {
+        self.guarded("Library::mark_finished", || {
+            let index = self.current_index().ok_or(MobileError::NotReady)?;
+            let mut titles: HashMap<String, Title> = HashMap::new();
+            for id in &ids {
+                let book = index
+                    .books
+                    .iter()
+                    .find(|book| &book.id == id)
+                    .ok_or_else(|| MobileError::UnknownBook { id: id.clone() })?;
+                titles.insert(id.clone(), Title::of(book));
+            }
+            let seq = self.next_request();
+            self.worker.mark_finished(MarkFinishedRequest { seq, name: String::new(), ids, finished, titles });
+            Ok(seq)
+        })
+    }
+}
+
+fn apply_delete(worker: &Worker, result: DeleteResult) -> Option<LibraryEvent> {
+    match result {
+        DeleteResult::Selection { seq, item_count: _, result } => {
+            if !result.changes.is_empty() {
+                worker.change_paths(result.changes.clone());
+            }
+            let mut errors = result.errors;
+            errors.extend(result.sidecar_errors);
+            Some(LibraryEvent::Deleted {
+                request_id: seq,
+                deleted: result.deleted as u64,
+                removed_books: result.removed_books,
+                errors,
+            })
+        }
+        DeleteResult::Folder { seq, path, parent_empty, deletion } => {
+            let mut changes = Vec::new();
+            let mut errors = Vec::new();
+            let deleted = match deletion.error {
+                None => {
+                    changes.push(PathChange::Remove(path.clone()));
+                    if parent_empty && let Some(parent) = path.parent() {
+                        changes.push(PathChange::AddEmpty(parent.to_owned()));
+                    }
+                    1
+                }
+                Some(error) => {
+                    errors.push(format!("{error:#}"));
+                    for (_, book_path) in &deletion.books {
+                        changes.push(PathChange::Remove(book_path.clone()));
+                    }
+                    0
+                }
+            };
+            if !changes.is_empty() {
+                worker.change_paths(changes);
+            }
+            Some(LibraryEvent::Deleted {
+                request_id: seq,
+                deleted,
+                removed_books: deletion.books.into_iter().map(|(id, _)| id).collect(),
+                errors,
+            })
+        }
+        DeleteResult::Contents { seq, result } => Some(match result {
+            Ok(contents) => LibraryEvent::Contents {
+                request_id: seq,
+                books: contents.books as u64,
+                folders: contents.folders as u64,
+                other_files: contents.other_files as u64,
+                error: None,
+            },
+            Err(error) => LibraryEvent::Contents {
+                request_id: seq,
+                books: 0,
+                folders: 0,
+                other_files: 0,
+                error: Some(format!("{error:#}")),
+            },
+        }),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::AtomicUsize;
+    use std::time::{Duration, Instant};
+
+    pub(crate) struct TestWaker {
+        pub(crate) woken: AtomicUsize,
+    }
+
+    impl TestWaker {
+        pub(crate) fn new() -> Arc<Self> {
+            Arc::new(Self { woken: AtomicUsize::new(0) })
+        }
+    }
+
+    impl Waker for TestWaker {
+        fn wake(&self) {
+            self.woken.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+
+    fn wait_event(library: &Library, mut found: impl FnMut(&LibraryEvent) -> bool) -> Vec<LibraryEvent> {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let mut all = Vec::new();
+        loop {
+            all.extend(library.drain().expect("drain"));
+            if all.iter().any(&mut found) {
+                return all;
+            }
+            assert!(Instant::now() < deadline, "timed out waiting for an event; got {all:?}");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    fn test_app(waker: Arc<TestWaker>) -> (tempfile::TempDir, Arc<crate::app::App>) {
+        let dir = tempfile::tempdir().unwrap();
+        let config = crate::app::AppConfig {
+            files_dir: dir.path().join("files").display().to_string(),
+            cache_dir: dir.path().join("cache").display().to_string(),
+        };
+        let app = crate::app::App::new(config, waker).unwrap();
+        (dir, app)
+    }
+
+    fn fixture_book() -> File {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../verso/tests/fixtures/reader.epub");
+        File::open(path).unwrap()
+    }
+
+    fn import_file(library: &Library, file: File, name: &str, mime: Option<&str>) -> (u64, Vec<LibraryEvent>) {
+        use std::os::fd::IntoRawFd;
+        let request = library.import(file.into_raw_fd(), name.to_owned(), mime.map(str::to_owned)).unwrap();
+        let events = wait_event(library, |event| match event {
+            LibraryEvent::Imported { request_id, .. } | LibraryEvent::ImportFailed { request_id, .. } => {
+                *request_id == request
+            }
+            _ => false,
+        });
+        (request, events)
+    }
+
+    #[test]
+    fn import_lands_in_the_books_folder_with_a_sanitized_name() {
+        let waker = TestWaker::new();
+        let (dir, app) = test_app(waker);
+        let library = app.library().unwrap();
+        let (request, events) = import_file(&library, fixture_book(), "Dune: Messiah?.epub", None);
+        assert!(
+            events.iter().any(|event| matches!(
+                event,
+                LibraryEvent::Imported { request_id, book } if *request_id == request && book.title == "Verso reader test"
+            )),
+            "{events:?}"
+        );
+        let books = dir.path().join("files/books");
+        let names: Vec<_> = std::fs::read_dir(&books)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        assert!(names.contains(&"Dune_ Messiah_.epub".to_owned()), "{names:?}");
+        assert!(!names.iter().any(|name| name.ends_with(".part")), "{names:?}");
+    }
+
+    #[test]
+    fn import_without_extension_takes_the_mime_types() {
+        let waker = TestWaker::new();
+        let (dir, app) = test_app(waker);
+        let library = app.library().unwrap();
+        let (request, events) = import_file(&library, fixture_book(), "Dune", Some("application/epub+zip"));
+        assert!(
+            events
+                .iter()
+                .any(|event| matches!(event, LibraryEvent::Imported { request_id, .. } if *request_id == request)),
+            "{events:?}"
+        );
+        assert!(dir.path().join("files/books/Dune.epub").is_file());
+    }
+
+    #[test]
+    fn an_identical_file_is_refused() {
+        let waker = TestWaker::new();
+        let (_dir, app) = test_app(waker);
+        let library = app.library().unwrap();
+        let (_first, events) = import_file(&library, fixture_book(), "one.epub", None);
+        assert!(events.iter().any(|event| matches!(event, LibraryEvent::Imported { .. })), "{events:?}");
+        let (second, events) = import_file(&library, fixture_book(), "two.epub", None);
+        assert!(
+            events.iter().any(|event| matches!(
+                event,
+                LibraryEvent::ImportFailed { request_id, error: ImportError::Duplicate } if *request_id == second
+            )),
+            "{events:?}"
+        );
+    }
+
+    #[test]
+    fn over_the_cap_is_refused() {
+        let waker = TestWaker::new();
+        let (dir, app) = test_app(waker);
+        let library = app.library().unwrap();
+        let path = dir.path().join("huge.md");
+        let file = File::options().create_new(true).write(true).read(true).open(&path).unwrap();
+        file.set_len(verso_core::markdown::MAX_BYTES as u64 + 1).unwrap();
+        let file = File::open(&path).unwrap();
+        let (request, events) = import_file(&library, file, "huge.md", None);
+        assert!(
+            events.iter().any(|event| matches!(
+                event,
+                LibraryEvent::ImportFailed { request_id, error: ImportError::TooLarge } if *request_id == request
+            )),
+            "{events:?}"
+        );
+    }
+
+    #[test]
+    fn over_the_book_cap_is_refused_for_any_format() {
+        let waker = TestWaker::new();
+        let (dir, app) = test_app(waker);
+        let library = app.library().unwrap();
+        let path = dir.path().join("huge.epub");
+        let file = File::options().create_new(true).write(true).read(true).open(&path).unwrap();
+        file.set_len(verso_core::library::intake::MAX_BOOK_BYTES + 1).unwrap();
+        let file = File::open(&path).unwrap();
+        let (request, events) = import_file(&library, file, "huge.epub", None);
+        assert!(
+            events.iter().any(|event| matches!(
+                event,
+                LibraryEvent::ImportFailed { request_id, error: ImportError::TooLarge } if *request_id == request
+            )),
+            "{events:?}"
+        );
+    }
+
+    #[test]
+    fn stale_replies_never_reach_drain() {
+        let waker = TestWaker::new();
+        let (_dir, app) = test_app(waker);
+        let library = app.library().unwrap();
+        let lane = bridge::Lane::Snapshot;
+        let cover = |id: u64, key: &str| LibraryEvent::Cover { request_id: id, key: key.to_owned(), png: None };
+        let first = library.bridge.issue(lane);
+        let second = library.bridge.issue(lane);
+        assert!(!library.bridge.post(lane, first, cover(1, "old")));
+        assert!(library.bridge.post(lane, second, cover(2, "new")));
+        let events = library.drain().unwrap();
+        assert!(events.contains(&cover(2, "new")), "{events:?}");
+        assert!(!events.contains(&cover(1, "old")), "{events:?}");
+
+        // A queued reply is dropped when a newer request takes the lane.
+        let second = library.bridge.issue(lane);
+        assert!(library.bridge.post(lane, second, cover(3, "stale")));
+        assert!(!library.bridge.is_empty());
+        let third = library.bridge.issue(lane);
+        assert!(library.bridge.is_empty());
+        assert!(!library.bridge.post(lane, second, cover(4, "older")));
+        assert!(library.bridge.post(lane, third, cover(5, "latest")));
+        let events = library.drain().unwrap();
+        assert!(events.contains(&cover(5, "latest")), "{events:?}");
+        assert!(
+            !events.iter().any(|event| matches!(event, LibraryEvent::Cover { request_id, .. } if *request_id != 5)),
+            "{events:?}"
+        );
+    }
+
+    #[test]
+    fn panic_inside_a_call_becomes_an_error_and_closes_the_object() {
+        let waker = TestWaker::new();
+        let (_dir, app) = test_app(waker);
+        let error = app.panic_for_test().unwrap_err();
+        assert!(matches!(error, MobileError::Panicked { .. }), "{error:?}");
+        assert_eq!(app.settings().unwrap_err(), MobileError::Closed);
+        let direct = bridge::call::<()>("test", || panic!("boom")).unwrap_err();
+        assert!(matches!(&direct, MobileError::Panicked { message } if message == "boom"), "{direct:?}");
+    }
+
+    #[test]
+    fn dead_worker_sends_worker_gone() {
+        let waker = TestWaker::new();
+        let bridge = Arc::new(Bridge::new(waker));
+        enum TestJob {
+            Panic,
+        }
+        let worker = JobWorker::spawn("verso-mobile-test-panic", bridge.clone(), |_job| panic!("worker died")).unwrap();
+        worker.send(TestJob::Panic).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            if bridge.drain().contains(&LibraryEvent::WorkerGone) {
+                break;
+            }
+            assert!(Instant::now() < deadline, "worker gone never arrived");
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        assert_eq!(worker.send(TestJob::Panic).unwrap_err().to_string(), "worker gone");
+    }
+}

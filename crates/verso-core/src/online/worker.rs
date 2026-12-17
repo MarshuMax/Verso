@@ -75,21 +75,13 @@ struct Endpoints {
     deepl: Option<String>,
 }
 
-impl Endpoints {
-    /// The public services, or `VERSO_WIKIPEDIA_URL`, `VERSO_TRANSLATE_URL` and
-    /// `VERSO_DEEPL_URL` (`{tier}` → `free`/`pro`) for a local test server.
-    fn configured() -> Self {
-        let or = |name: &str, default: &str| {
-            std::env::var(name).ok().filter(|u| !u.trim().is_empty()).unwrap_or_else(|| default.to_owned())
-        };
-        let deepl = std::env::var("VERSO_DEEPL_URL").ok().filter(|u| !u.trim().is_empty());
-        Self {
-            wikipedia: or("VERSO_WIKIPEDIA_URL", "https://{lang}.wikipedia.org/w/api.php"),
-            translate: or("VERSO_TRANSLATE_URL", "https://translate.googleapis.com/translate_a/single"),
-            deepl,
-        }
+impl From<crate::config::OnlineConfig> for Endpoints {
+    fn from(config: crate::config::OnlineConfig) -> Self {
+        Self { wikipedia: config.wikipedia, translate: config.translate, deepl: config.deepl }
     }
+}
 
+impl Endpoints {
     fn deepl_url(&self, api_key: &str) -> String {
         match &self.deepl {
             Some(template) => template.replace("{tier}", translate::deepl_tier(api_key).as_str()),
@@ -160,8 +152,8 @@ impl Job {
 }
 
 impl Service {
-    pub fn new(network: Arc<dyn Network>) -> Arc<Self> {
-        Arc::new(Self::with(Endpoints::configured(), CONNECT_TIMEOUT, TOTAL_TIMEOUT, network, CONNECT_WAIT))
+    pub fn new(network: Arc<dyn Network>, endpoints: crate::config::OnlineConfig) -> Arc<Self> {
+        Arc::new(Self::with(Endpoints::from(endpoints), CONNECT_TIMEOUT, TOTAL_TIMEOUT, network, CONNECT_WAIT))
     }
 
     fn with(

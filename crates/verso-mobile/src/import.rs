@@ -1,0 +1,179 @@
+//! Importing a book from Android's file descriptor through `library::intake`:
+//! name sanitizing, MIME-type extension fallback, a hidden part file, a size
+//! cap for every format, metadata reading, a SHA-256 duplicate check and the
+//! library worker's add.
+
+use std::fs::File;
+use std::io::{Read, Write};
+use std::path::Path;
+
+use verso_core::library::Book;
+use verso_core::library::format::BookFormat;
+use verso_core::library::intake::{self, Error as IntakeError, Hasher, InvalidFormat, NameProblem};
+use verso_core::library::worker::Worker;
+use verso_core::store::Store;
+
+use crate::error::ImportError;
+
+const CHUNK: usize = 64 * 1024;
+
+/// The extension a MIME type supplies when a display name has none.
+pub(crate) fn mime_extension(mime: &str) -> Option<&'static str> {
+    let mime = mime.split(';').next()?.trim().to_ascii_lowercase();
+    Some(match mime.as_str() {
+        "application/epub+zip" => "epub",
+        "application/pdf" => "pdf",
+        "application/x-fictionbook+xml" | "application/fb2+xml" | "text/fb2+xml" | "application/x-fictionbook" => "fb2",
+        "application/x-cbz" | "application/vnd.comicbook+zip" => "cbz",
+        "application/x-cbt" | "application/vnd.comicbook+tar" => "cbt",
+        "text/markdown" | "text/x-markdown" => "md",
+        "text/plain" => "txt",
+        _ => return None,
+    })
+}
+
+fn has_extension(name: &str) -> bool {
+    name.rsplit_once('.').is_some_and(|(stem, extension)| !stem.is_empty() && !extension.is_empty())
+}
+
+/// Resolves the display name with the MIME type's extension when it has none,
+/// then sanitizes it the way the library names received books.
+pub(crate) fn resolved_name(display_name: &str, mime_type: Option<&str>) -> Result<String, ImportError> {
+    let trimmed = display_name.trim();
+    if trimmed.is_empty() {
+        return Err(ImportError::InvalidName);
+    }
+    let named = if has_extension(trimmed) {
+        trimmed.to_owned()
+    } else {
+        match mime_type.and_then(mime_extension) {
+            Some(extension) => format!("{trimmed}.{extension}"),
+            None => trimmed.to_owned(),
+        }
+    };
+    intake::sanitize_book_name(&named).map_err(map_intake)
+}
+
+fn map_intake(error: IntakeError) -> ImportError {
+    match error {
+        IntakeError::Name(NameProblem::Invalid) => ImportError::InvalidName,
+        IntakeError::Name(NameProblem::UnsupportedFormat) => ImportError::UnsupportedFormat,
+        IntakeError::Name(NameProblem::TooLong) => ImportError::NameTooLong,
+        IntakeError::Invalid(format) => ImportError::InvalidBook { detail: invalid_detail(format).to_owned() },
+        IntakeError::Metadata { format, detail } => {
+            ImportError::InvalidBook { detail: format!("{}: {detail}", format.name()) }
+        }
+        IntakeError::TooLarge(_) => ImportError::TooLarge,
+        IntakeError::HiddenText(_) => ImportError::HiddenText,
+        IntakeError::SpaceFull => ImportError::NoSpace,
+        IntakeError::SpaceUnreadable(error) => ImportError::Io { detail: format!("free space: {error}") },
+        IntakeError::Io { error, .. } => ImportError::Io { detail: error.to_string() },
+        IntakeError::WorkerStopped => ImportError::WorkerGone,
+        other => ImportError::InvalidBook { detail: other.to_string() },
+    }
+}
+
+fn invalid_detail(format: InvalidFormat) -> &'static str {
+    match format {
+        InvalidFormat::Epub => "not a valid EPUB",
+        InvalidFormat::Pdf => "not a valid PDF",
+        InvalidFormat::Comic => "not a valid comic",
+        InvalidFormat::Fb2 => "not a valid FB2 book",
+        InvalidFormat::NotText => "not a text file",
+        InvalidFormat::NotMarkdown => "not valid UTF-8 Markdown",
+    }
+}
+
+fn io_error(error: std::io::Error) -> ImportError {
+    ImportError::Io { detail: error.to_string() }
+}
+
+fn file_fingerprint(path: &Path) -> Option<String> {
+    let mut file = File::open(path).ok()?;
+    let mut hasher = Hasher::new();
+    let mut buf = [0u8; CHUNK];
+    loop {
+        match file.read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) => hasher.update(&buf[..n]),
+            Err(_) => return None,
+        }
+    }
+    Some(hasher.finish())
+}
+
+/// Whether an existing available book in the library has the same SHA-256.
+/// A book the scan hasn't fingerprinted yet is hashed on demand.
+fn duplicate(worker: &Worker, fingerprint: &str) -> bool {
+    let index = worker.current();
+    index.books.iter().filter(|book| book.available).any(|book| {
+        if book.fingerprint.is_empty() {
+            file_fingerprint(&book.path).is_some_and(|existing| existing == fingerprint)
+        } else {
+            book.fingerprint == fingerprint
+        }
+    })
+}
+
+/// Copies `source` (owned, so its descriptor closes with it) into the books
+/// folder under a free sanitized name through a hidden part file.
+pub(crate) fn import_book(
+    mut source: File,
+    display_name: &str,
+    mime_type: Option<&str>,
+    books_dir: &Path,
+    store: &Store,
+    worker: &Worker,
+) -> Result<Book, ImportError> {
+    let name = resolved_name(display_name, mime_type)?;
+    let format = BookFormat::from_path(Path::new(&name)).ok_or(ImportError::UnsupportedFormat)?;
+    std::fs::create_dir_all(books_dir).map_err(io_error)?;
+    intake::sweep_stale_parts(books_dir);
+
+    let expected = source.metadata().ok().map(|meta| meta.len());
+    if let Some(length) = expected {
+        intake::size_limit(format, &name, length).map_err(map_intake)?;
+    }
+    let mut reserved = store.space().reserve(books_dir, expected.unwrap_or(0)).map_err(map_intake)?;
+    let mut part = intake::create_part(books_dir, intake::UPLOAD_PART).map_err(io_error)?;
+    let mut hasher = Hasher::new();
+    let head_len = intake::header_bytes(format, &name);
+    let mut first = Vec::with_capacity(head_len);
+    let mut buf = vec![0u8; CHUNK];
+    let mut total = 0u64;
+    loop {
+        let n = source.read(&mut buf).map_err(io_error)?;
+        if n == 0 {
+            break;
+        }
+        total = total.checked_add(n as u64).ok_or(ImportError::TooLarge)?;
+        intake::size_limit(format, &name, total).map_err(map_intake)?;
+        if first.len() < head_len {
+            let take = (head_len - first.len()).min(n);
+            first.extend_from_slice(&buf[..take]);
+        }
+        hasher.update(&buf[..n]);
+        part.write_all(&buf[..n]).map_err(io_error)?;
+        reserved.wrote(n as u64);
+    }
+    if format == BookFormat::Text {
+        intake::text_shown(&store.config().text_files, &name, total).map_err(map_intake)?;
+    }
+    intake::sniff(format, &name, &first).map_err(map_intake)?;
+
+    let fingerprint = hasher.finish();
+    if duplicate(worker, &fingerprint) {
+        return Err(ImportError::Duplicate);
+    }
+    let metadata = intake::read_book_metadata(part.path(), format).map_err(map_intake)?;
+    let target = intake::finish_book_part(&mut part, books_dir, &name).map_err(io_error)?;
+    let book = intake::library_book(&target, metadata, fingerprint).map_err(map_intake)?;
+    match intake::add_book(store, book) {
+        Ok(book) => Ok(book),
+        Err(intake::Error::WorkerStopped) => {
+            log::warn!("library worker stopped; {} stays for the next scan", target.display());
+            Err(ImportError::WorkerGone)
+        }
+        Err(error) => Err(map_intake(error)),
+    }
+}

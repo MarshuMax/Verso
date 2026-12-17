@@ -1,0 +1,29 @@
+[package]
+name = "verso-mobile"
+description = "Verso's phone apps: the UniFFI bridge, phone settings and library orchestration over verso-core."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lib]
+crate-type = ["cdylib", "lib"]
+
+[dependencies]
+anyhow = { workspace = true }
+fluent-bundle = "0.16.0"
+log = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = "2"
+uniffi = "0.33.0"
+verso-core = { path = "../verso-core" }
+verso-update = { path = "../verso-update", default-features = false }
+
+[dev-dependencies]
+tempfile = { workspace = true }
+verso-core = { path = "../verso-core", features = ["test-support"] }
+
+[build-dependencies]
+fluent-syntax = "0.12.0"
+unic-langid = "0.9.6"

@@ -37,10 +37,10 @@ pub enum ImportPhase {
     Highlights,
 }
 
-/// KOReader's folder: `$VERSO_KOREADER` (for development), else where the
-/// device keeps it. The simulator has none by default.
+/// KOReader's folder, where the app says it keeps it; none where there is no
+/// KOReader to import from.
 pub fn koreader_dir(paths: &CorePaths) -> Option<PathBuf> {
-    std::env::var_os("VERSO_KOREADER").map(PathBuf::from).or_else(|| paths.koreader.clone())
+    paths.koreader.clone()
 }
 
 /// KOReader's `history.lua`.

@@ -1,0 +1,529 @@
+//! Phone settings: `<data>/settings.json` holds the core's typography and
+//! page-layout types plus phone-only fields (theme, tap behaviour, language,
+//! progress sync login). Unknown top-level keys are kept when the file is
+//! rewritten. Every load and save pushes the core's [`CoreConfig`].
+
+use std::sync::atomic::AtomicU64;
+use std::sync::{Arc, Mutex};
+
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+use verso_core::config::{CoreConfig, SharedConfig};
+use verso_core::document::typography::Typography;
+use verso_core::library::format::TextFiles;
+use verso_core::lock::MutexExt;
+use verso_core::page_layout::{Bar, BarItem as CoreBarItem, PageLayout, ProgressLine};
+use verso_core::paths::CorePaths;
+use verso_core::store::{atomic, read_to_edit};
+use verso_core::sync::config::{Config as SyncConfig, ReadestLogin};
+
+use crate::error::MobileError;
+
+/// A phone reader's colour theme.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]
+#[serde(rename_all = "snake_case")]
+pub enum Theme {
+    #[default]
+    Light,
+    Sepia,
+    Dark,
+    Black,
+}
+
+/// Which reading direction a tap in the page does.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, uniffi::Enum)]
+pub enum TapZone {
+    #[default]
+    Standard,
+    Mirrored,
+    Halves,
+}
+
+impl From<TapZone> for verso_core::reader::TapZones {
+    fn from(zone: TapZone) -> Self {
+        match zone {
+            TapZone::Standard => Self::Standard,
+            TapZone::Mirrored => Self::Mirrored,
+            TapZone::Halves => Self::Halves,
+        }
+    }
+}
+
+impl From<verso_core::reader::TapZones> for TapZone {
+    fn from(zone: verso_core::reader::TapZones) -> Self {
+        match zone {
+            verso_core::reader::TapZones::Standard => Self::Standard,
+            verso_core::reader::TapZones::Mirrored => Self::Mirrored,
+            verso_core::reader::TapZones::Halves => Self::Halves,
+        }
+    }
+}
+
+/// How paragraphs are set apart.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, uniffi::Enum)]
+pub enum ParagraphsMode {
+    #[default]
+    Book,
+    Indented,
+    Spaced,
+}
+
+impl From<ParagraphsMode> for verso_core::document::typography::Paragraphs {
+    fn from(value: ParagraphsMode) -> Self {
+        match value {
+            ParagraphsMode::Book => Self::Book,
+            ParagraphsMode::Indented => Self::Indented,
+            ParagraphsMode::Spaced => Self::Spaced,
+        }
+    }
+}
+
+impl From<verso_core::document::typography::Paragraphs> for ParagraphsMode {
+    fn from(value: verso_core::document::typography::Paragraphs) -> Self {
+        match value {
+            verso_core::document::typography::Paragraphs::Book => Self::Book,
+            verso_core::document::typography::Paragraphs::Indented => Self::Indented,
+            verso_core::document::typography::Paragraphs::Spaced => Self::Spaced,
+        }
+    }
+}
+
+/// Text alignment.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, uniffi::Enum)]
+pub enum TextAlignment {
+    #[default]
+    Book,
+    Left,
+    Justify,
+}
+
+impl From<TextAlignment> for verso_core::document::typography::Alignment {
+    fn from(value: TextAlignment) -> Self {
+        match value {
+            TextAlignment::Book => Self::Book,
+            TextAlignment::Left => Self::Left,
+            TextAlignment::Justify => Self::Justify,
+        }
+    }
+}
+
+impl From<verso_core::document::typography::Alignment> for TextAlignment {
+    fn from(value: verso_core::document::typography::Alignment) -> Self {
+        match value {
+            verso_core::document::typography::Alignment::Book => Self::Book,
+            verso_core::document::typography::Alignment::Left => Self::Left,
+            verso_core::document::typography::Alignment::Justify => Self::Justify,
+        }
+    }
+}
+
+/// Which bar edge shows the reading progress line.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, uniffi::Enum)]
+pub enum ProgressLineMode {
+    #[default]
+    Off,
+    Top,
+    Bottom,
+}
+
+impl From<ProgressLineMode> for ProgressLine {
+    fn from(value: ProgressLineMode) -> Self {
+        match value {
+            ProgressLineMode::Off => Self::Off,
+            ProgressLineMode::Top => Self::Top,
+            ProgressLineMode::Bottom => Self::Bottom,
+        }
+    }
+}
+
+impl From<ProgressLine> for ProgressLineMode {
+    fn from(value: ProgressLine) -> Self {
+        match value {
+            ProgressLine::Off => Self::Off,
+            ProgressLine::Top => Self::Top,
+            ProgressLine::Bottom => Self::Bottom,
+        }
+    }
+}
+
+/// What one of a bar's three slots can show.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum BarItem {
+    ChapterTitle,
+    ChapterPagesLeft,
+    BookTitle,
+    Author,
+    PagesLeft,
+    PageInChapter,
+    TimeLeftChapter,
+    Percent,
+    PageTotal,
+    BookPage,
+    TimeLeftBook,
+    Clock24h,
+    Clock12h,
+    Battery,
+}
+
+impl From<BarItem> for CoreBarItem {
+    fn from(item: BarItem) -> Self {
+        match item {
+            BarItem::ChapterTitle => Self::ChapterTitle,
+            BarItem::ChapterPagesLeft => Self::ChapterPagesLeft,
+            BarItem::BookTitle => Self::BookTitle,
+            BarItem::Author => Self::Author,
+            BarItem::PagesLeft => Self::PagesLeft,
+            BarItem::PageInChapter => Self::PageInChapter,
+            BarItem::TimeLeftChapter => Self::TimeLeftChapter,
+            BarItem::Percent => Self::Percent,
+            BarItem::PageTotal => Self::PageTotal,
+            BarItem::BookPage => Self::BookPage,
+            BarItem::TimeLeftBook => Self::TimeLeftBook,
+            BarItem::Clock24h => Self::Clock24,
+            BarItem::Clock12h => Self::Clock12,
+            BarItem::Battery => Self::Battery,
+        }
+    }
+}
+
+impl From<CoreBarItem> for BarItem {
+    fn from(item: CoreBarItem) -> Self {
+        match item {
+            CoreBarItem::ChapterTitle => Self::ChapterTitle,
+            CoreBarItem::ChapterPagesLeft => Self::ChapterPagesLeft,
+            CoreBarItem::BookTitle => Self::BookTitle,
+            CoreBarItem::Author => Self::Author,
+            CoreBarItem::PagesLeft => Self::PagesLeft,
+            CoreBarItem::PageInChapter => Self::PageInChapter,
+            CoreBarItem::TimeLeftChapter => Self::TimeLeftChapter,
+            CoreBarItem::Percent => Self::Percent,
+            CoreBarItem::PageTotal => Self::PageTotal,
+            CoreBarItem::BookPage => Self::BookPage,
+            CoreBarItem::TimeLeftBook => Self::TimeLeftBook,
+            CoreBarItem::Clock24 => Self::Clock24h,
+            CoreBarItem::Clock12 => Self::Clock12h,
+            CoreBarItem::Battery => Self::Battery,
+        }
+    }
+}
+
+/// One bar's settings.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct BarSettings {
+    pub on: bool,
+    pub left: Option<BarItem>,
+    pub center: Option<BarItem>,
+    pub right: Option<BarItem>,
+}
+
+/// Typography settings as the UI edits them.
+#[derive(Clone, Debug, PartialEq, uniffi::Record)]
+pub struct TypographySettings {
+    pub font: String,
+    pub size_pt: f32,
+    pub weight: i32,
+    pub contrast: i32,
+    pub line_spacing: i32,
+    pub word_spacing: i32,
+    pub paragraphs: ParagraphsMode,
+    pub spaced_indent: bool,
+    pub paragraph_spacing: i32,
+    pub alignment: TextAlignment,
+    pub hyphenate: bool,
+    pub book_styles: bool,
+    pub book_margins: bool,
+}
+
+/// Page layout settings as the UI edits them.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct PageLayoutSettings {
+    pub top: BarSettings,
+    pub bottom: BarSettings,
+    pub progress: ProgressLineMode,
+    pub chapter_marks: bool,
+    pub two_pages: bool,
+    pub margins_sides: u32,
+    pub margins_top: u32,
+    pub margins_bottom: u32,
+}
+
+/// The phone settings crossing the bridge.
+#[derive(Clone, Debug, PartialEq, uniffi::Record)]
+pub struct PhoneSettings {
+    pub typography: TypographySettings,
+    pub page_layout: PageLayoutSettings,
+    pub tap_zones: TapZone,
+    pub theme: Theme,
+    pub language: String,
+}
+
+/// The file's shape: core settings plus phone-only fields. Unknown top-level
+/// keys stay in `extra` and are written back unchanged.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub(crate) struct SettingsFile {
+    pub typography: Typography,
+    pub page_layout: PageLayout,
+    pub tap_zones: verso_core::reader::TapZones,
+    pub theme: Theme,
+    pub language: String,
+    pub progress_sync: SyncConfig,
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+impl Default for SettingsFile {
+    fn default() -> Self {
+        Self {
+            typography: Typography::default(),
+            page_layout: PageLayout::default(),
+            tap_zones: verso_core::reader::TapZones::default(),
+            theme: Theme::default(),
+            language: crate::strings::DEFAULT_CODE.to_owned(),
+            progress_sync: SyncConfig::default(),
+            extra: Map::new(),
+        }
+    }
+}
+
+impl SettingsFile {
+    pub(crate) fn normalize(mut self) -> Self {
+        self.typography.normalize();
+        self.page_layout.normalize();
+        self.language = crate::strings::normalize_code(&self.language).to_owned();
+        self
+    }
+}
+
+impl From<&SettingsFile> for PhoneSettings {
+    fn from(settings: &SettingsFile) -> Self {
+        let t = &settings.typography;
+        let p = &settings.page_layout;
+        let bar = |bar: &Bar| BarSettings {
+            on: bar.on,
+            left: bar.slots[0].map(BarItem::from),
+            center: bar.slots[1].map(BarItem::from),
+            right: bar.slots[2].map(BarItem::from),
+        };
+        Self {
+            typography: TypographySettings {
+                font: t.font.clone(),
+                size_pt: t.size_pt,
+                weight: t.weight,
+                contrast: t.contrast,
+                line_spacing: t.line_spacing,
+                word_spacing: t.word_spacing,
+                paragraphs: t.paragraphs.into(),
+                spaced_indent: t.spaced_indent,
+                paragraph_spacing: t.paragraph_spacing,
+                alignment: t.alignment.into(),
+                hyphenate: t.hyphenate,
+                book_styles: t.book_styles,
+                book_margins: t.book_margins,
+            },
+            page_layout: PageLayoutSettings {
+                top: bar(&p.top),
+                bottom: bar(&p.bottom),
+                progress: p.progress.into(),
+                chapter_marks: p.chapter_marks,
+                two_pages: p.two_pages,
+                margins_sides: p.margins.sides,
+                margins_top: p.margins.top,
+                margins_bottom: p.margins.bottom,
+            },
+            tap_zones: settings.tap_zones.into(),
+            theme: settings.theme,
+            language: settings.language.clone(),
+        }
+    }
+}
+
+impl SettingsFile {
+    pub(crate) fn apply(&mut self, settings: &PhoneSettings) {
+        let t = &settings.typography;
+        self.typography.font = t.font.clone();
+        self.typography.size_pt = t.size_pt;
+        self.typography.weight = t.weight;
+        self.typography.contrast = t.contrast;
+        self.typography.line_spacing = t.line_spacing;
+        self.typography.word_spacing = t.word_spacing;
+        self.typography.paragraphs = t.paragraphs.into();
+        self.typography.spaced_indent = t.spaced_indent;
+        self.typography.paragraph_spacing = t.paragraph_spacing;
+        self.typography.alignment = t.alignment.into();
+        self.typography.hyphenate = t.hyphenate;
+        self.typography.book_styles = t.book_styles;
+        self.typography.book_margins = t.book_margins;
+        let bar = |bar: &BarSettings| Bar {
+            on: bar.on,
+            slots: [
+                bar.left.map(CoreBarItem::from),
+                bar.center.map(CoreBarItem::from),
+                bar.right.map(CoreBarItem::from),
+            ],
+        };
+        self.page_layout.top = bar(&settings.page_layout.top);
+        self.page_layout.bottom = bar(&settings.page_layout.bottom);
+        self.page_layout.progress = settings.page_layout.progress.into();
+        self.page_layout.chapter_marks = settings.page_layout.chapter_marks;
+        self.page_layout.two_pages = settings.page_layout.two_pages;
+        self.page_layout.margins.sides = settings.page_layout.margins_sides;
+        self.page_layout.margins.top = settings.page_layout.margins_top;
+        self.page_layout.margins.bottom = settings.page_layout.margins_bottom;
+        self.tap_zones = settings.tap_zones.into();
+        self.theme = settings.theme;
+        self.language = settings.language.clone();
+    }
+}
+
+const KNOWN_KEYS: [&str; 6] = ["typography", "page_layout", "tap_zones", "theme", "language", "progress_sync"];
+
+/// Reads settings field by field when the whole file doesn't parse, keeping
+/// unknown top-level keys so a newer phone's settings survive a rollback.
+pub(crate) fn read_settings(path: &std::path::Path) -> anyhow::Result<SettingsFile> {
+    let Some(fields) = read_to_edit::<Map<String, Value>>(path)? else {
+        return Ok(SettingsFile::default());
+    };
+    match serde_json::from_value::<SettingsFile>(Value::Object(fields.clone())) {
+        Ok(settings) => Ok(settings),
+        Err(e) => {
+            log::warn!("ignoring invalid {}: {e}", path.display());
+            let mut settings = SettingsFile::default();
+            let mut extra = Map::new();
+            for (key, value) in fields {
+                let known = KNOWN_KEYS.contains(&key.as_str());
+                let parsed = match key.as_str() {
+                    "typography" => serde_json::from_value(value.clone()).map(|v| settings.typography = v).is_ok(),
+                    "page_layout" => serde_json::from_value(value.clone()).map(|v| settings.page_layout = v).is_ok(),
+                    "tap_zones" => serde_json::from_value(value.clone()).map(|v| settings.tap_zones = v).is_ok(),
+                    "theme" => serde_json::from_value(value.clone()).map(|v| settings.theme = v).is_ok(),
+                    "language" => serde_json::from_value(value.clone()).map(|v| settings.language = v).is_ok(),
+                    "progress_sync" => {
+                        serde_json::from_value(value.clone()).map(|v| settings.progress_sync = v).is_ok()
+                    }
+                    _ => false,
+                };
+                if known {
+                    if !parsed {
+                        log::warn!("ignoring invalid setting {key} in {}", path.display());
+                    }
+                } else {
+                    extra.insert(key, value);
+                }
+            }
+            settings.extra = extra;
+            Ok(settings)
+        }
+    }
+}
+
+/// Phone settings cached and written under one lock, pushing [`CoreConfig`].
+pub(crate) struct SavedSettings {
+    paths: Arc<CorePaths>,
+    config: SharedConfig,
+    cache: Mutex<Option<SettingsFile>>,
+    write: Mutex<()>,
+    saves: AtomicU64,
+}
+
+impl SavedSettings {
+    pub(crate) fn load(paths: Arc<CorePaths>) -> Self {
+        let read = read_settings(&paths.data.join("settings.json")).map(SettingsFile::normalize);
+        let (settings, cached) = match read {
+            Ok(settings) => (settings.clone(), Some(settings)),
+            Err(e) => {
+                log::error!("reading phone settings, using the defaults: {e:#}");
+                (SettingsFile::default(), None)
+            }
+        };
+        Self {
+            config: SharedConfig::new(core_config(&paths, &settings)),
+            paths,
+            cache: Mutex::new(cached),
+            write: Mutex::new(()),
+            saves: AtomicU64::new(0),
+        }
+    }
+
+    pub(crate) fn config(&self) -> SharedConfig {
+        self.config.clone()
+    }
+
+    pub(crate) fn get(&self) -> SettingsFile {
+        self.to_edit().unwrap_or_else(|e| {
+            log::error!("reading phone settings, using the defaults: {e:#}");
+            SettingsFile::default()
+        })
+    }
+
+    pub(crate) fn retry_unread(&self) {
+        if self.cache.lock_unpoisoned().is_none() {
+            let _ = self.to_edit();
+        }
+    }
+
+    fn to_edit(&self) -> anyhow::Result<SettingsFile> {
+        let mut slot = self.cache.lock_unpoisoned();
+        if let Some(cached) = slot.as_ref() {
+            return Ok(cached.clone());
+        }
+        let settings = read_settings(&self.paths.data.join("settings.json"))?.normalize();
+        self.cache_settings(&mut slot, settings.clone());
+        Ok(settings)
+    }
+
+    fn cache_settings(&self, cache: &mut Option<SettingsFile>, settings: SettingsFile) {
+        self.config.set(core_config(&self.paths, &settings));
+        *cache = Some(settings);
+    }
+
+    pub(crate) fn update(&self, edit: impl FnOnce(&mut SettingsFile)) -> anyhow::Result<(u64, u64)> {
+        let _guard = self.write.lock_unpoisoned();
+        let mut settings = self.to_edit()?;
+        edit(&mut settings);
+        self.write_locked(settings)
+    }
+
+    fn write_locked(&self, settings: SettingsFile) -> anyhow::Result<(u64, u64)> {
+        let settings = settings.normalize();
+        atomic(&self.paths.data.join("settings.json"), &settings)?;
+        self.cache_settings(&mut self.cache.lock_unpoisoned(), settings);
+        let before = self.saves.fetch_add(1, std::sync::atomic::Ordering::Release);
+        Ok((before, before + 1))
+    }
+
+    pub(crate) fn saves(&self) -> u64 {
+        self.saves.load(std::sync::atomic::Ordering::Acquire)
+    }
+
+    /// Saves Readest's login with the phone settings, for progress sync's
+    /// thread. False when it couldn't be saved.
+    pub(crate) fn save_readest_login(&self, login: ReadestLogin) -> bool {
+        match self.update(|settings| settings.progress_sync.readest = login) {
+            Ok(_) => true,
+            Err(e) => {
+                log::error!("saving the Readest login: {e:#}");
+                false
+            }
+        }
+    }
+}
+
+/// What the core reads of phone settings.
+pub(crate) fn core_config(paths: &CorePaths, settings: &SettingsFile) -> CoreConfig {
+    CoreConfig {
+        library_folders: paths.library_folders.clone(),
+        // The phone imports books explicitly; every imported text file should
+        // be listed, while the ignored names (README, LICENSE…) stay hidden.
+        text_files: TextFiles { show: true, min_kb: 0 },
+        stretch_covers: false,
+        catalog_folder: None,
+        progress_sync: settings.progress_sync.clone(),
+        online: Default::default(),
+    }
+}
+
+/// The settings API error wrapper.
+pub(crate) fn settings_error(e: anyhow::Error) -> MobileError {
+    MobileError::Io { message: format!("{e:#}") }
+}

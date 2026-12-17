@@ -1,0 +1,28 @@
+//! Verso's phone apps: the UniFFI API, phone settings, interface strings and
+//! library orchestration over `verso-core`.
+//!
+//! Kotlin and Swift see flat records and enums; core types never cross the
+//! bridge. Every object that does work takes a [`Waker`] callback and exposes
+//! `drain()` events; panics in calls become typed errors and close the object.
+
+mod app;
+mod bridge;
+mod error;
+mod import;
+mod library;
+mod settings;
+#[cfg(test)]
+mod settings_tests;
+mod strings;
+
+pub use app::{App, AppConfig, NetworkLink};
+pub use bridge::Waker;
+pub use error::{ImportError, MobileError};
+pub use library::{BookItem, Library, LibraryEvent, LibrarySnapshot, LibraryStatus};
+pub use settings::{
+    BarItem, BarSettings, PageLayoutSettings, ParagraphsMode, PhoneSettings, ProgressLineMode, TapZone, TextAlignment,
+    Theme, TypographySettings,
+};
+pub use strings::{LocaleInfo, Strings};
+
+uniffi::setup_scaffolding!();

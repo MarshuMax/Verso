@@ -14,6 +14,8 @@ chardetng = "1.0.0"
 crengine-sys = { path = "../crengine-sys" }
 encoding_rs = "0.8"
 flate2 = { workspace = true }
+fluent-bundle = "0.16.0"
+fluent-syntax = "0.12.0"
 hunspell-sys = { path = "../hunspell-sys" }
 # Covers decode and resize photos and rasterise SVG.
 image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "webp", "gif"] }
@@ -35,6 +37,7 @@ tar = { workspace = true }
 tempfile = { workspace = true, optional = true }
 tiny-skia = { workspace = true }
 unicode-normalization = { workspace = true }
+unic-langid = "0.9.6"
 unicode-script = { workspace = true }
 ureq = { workspace = true }
 verso-dict = { path = "../verso-dict", default-features = false }

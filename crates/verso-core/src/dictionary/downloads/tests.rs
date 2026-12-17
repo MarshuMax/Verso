@@ -103,6 +103,7 @@ impl Bench {
             reach: Box::new(|_| Ok(None)),
             keep_awake: Box::new(|| None),
             free_space: Box::new(move |_| Ok(space.load(Ordering::Relaxed))),
+            space_margin: SPACE_MARGIN,
         };
         let source = Source { url: server.url("/catalog.json"), keys: vec![CATALOG_KEY.into()] };
         let folder = Folder::new(store.dictionary_downloads_dir());

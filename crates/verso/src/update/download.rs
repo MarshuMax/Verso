@@ -16,11 +16,15 @@ use verso_update::{Component, Manifest, Version};
 use super::CheckError;
 use verso_core::net::{Client, FetchError, SaveError};
 
-#[cfg(test)]
-use verso_core::download::SPACE_MARGIN;
 pub use verso_core::download::{
-    MIN_BATTERY, Pacer, archive_url, forget_other_downloads, free_space, space_margin, storage_space,
+    MIN_BATTERY, Pacer, SPACE_MARGIN, archive_url, forget_other_downloads, free_space, storage_space,
 };
+
+/// [`SPACE_MARGIN`], or `VERSO_UPDATE_MARGIN` bytes: raised to test "not
+/// enough space" without filling the storage. Screenshots keep it free too.
+pub fn space_margin() -> u64 {
+    std::env::var("VERSO_UPDATE_MARGIN").ok().and_then(|margin| margin.trim().parse().ok()).unwrap_or(SPACE_MARGIN)
+}
 
 /// Where a download is, for the progress screen.
 #[derive(Clone, Debug, PartialEq, Eq)]

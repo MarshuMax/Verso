@@ -11,12 +11,6 @@ pub const MIN_BATTERY: u8 = 20;
 /// Free space kept on top of the archives and their unpacked files.
 pub const SPACE_MARGIN: u64 = 20_000_000;
 
-/// [`SPACE_MARGIN`], or `VERSO_UPDATE_MARGIN` bytes: raised to test "not
-/// enough space" without filling the storage. Screenshots keep it free too.
-pub fn space_margin() -> u64 {
-    std::env::var("VERSO_UPDATE_MARGIN").ok().and_then(|m| m.trim().parse().ok()).unwrap_or(SPACE_MARGIN)
-}
-
 /// Paces download progress for e-ink. A progress line redrawn per percent
 /// changes faster than a partial refresh finishes on a fast connection: the
 /// digits blur, and on i.MX overlapping refreshes leave old digits showing

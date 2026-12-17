@@ -43,6 +43,21 @@ use verso_core::library::search::fold;
 
 /// Downloads of this many bytes or more warn first.
 pub const LARGE: u64 = 100_000_000;
+
+/// The catalog source the app configures: the public one, or development
+/// overrides (`VERSO_DICTIONARY_URL`, `VERSO_DICTIONARY_KEY` on the desktop).
+fn catalog_source() -> verso_core::dictionary::downloads::Source {
+    let mut source = verso_core::dictionary::downloads::Source::public();
+    if let Some(url) = std::env::var("VERSO_DICTIONARY_URL").ok().filter(|url| !url.trim().is_empty()) {
+        source.url = url;
+    }
+    let test_key = cfg!(feature = "desktop")
+        .then(|| std::env::var_os("VERSO_DICTIONARY_KEY"))
+        .flatten()
+        .and_then(|path| std::fs::read_to_string(path).ok());
+    source.keys.extend(test_key);
+    source
+}
 const BOOKS_HEADING: &str = "get-dicts-heading-books";
 const OTHERS_HEADING: &str = "get-dicts-heading-others";
 
@@ -257,10 +272,7 @@ pub struct GetDictionaries {
 impl GetDictionaries {
     pub fn new(t: &Theme, screen: Rect, store: Store, waker: Waker) -> Self {
         let l10n = store.l10n();
-        let downloads = store.dictionary_downloads(
-            crate::update::app_version(),
-            verso_core::dictionary::downloads::Source::configured(cfg!(feature = "desktop")),
-        );
+        let downloads = store.dictionary_downloads(crate::update::app_version(), catalog_source());
         downloads.fetch_catalog(&waker);
         let mut top = TopBar::new(l10n.t("lookup-get-dictionaries"), true);
         top.place(screen, t);

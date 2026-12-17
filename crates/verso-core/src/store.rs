@@ -862,7 +862,9 @@ impl Store {
         }
     }
     pub fn online(&self) -> &std::sync::Arc<crate::online::Service> {
-        self.services.online.get_or_init(|| crate::online::Service::new(self.host().network()))
+        self.services
+            .online
+            .get_or_init(|| crate::online::Service::new(self.host().network(), self.config().online.clone()))
     }
     /// Progress sync.
     pub fn sync(&self) -> &std::sync::Arc<crate::sync::service::Service> {
@@ -940,6 +942,7 @@ impl Store {
             stretch_covers: false,
             catalog_folder: None,
             progress_sync: Default::default(),
+            online: Default::default(),
         };
         Self::new(std::sync::Arc::new(paths), SharedConfig::new(config), Some(std::sync::Arc::new(NoApp)))
     }
@@ -994,8 +997,10 @@ pub fn test_paths(root: PathBuf) -> CorePaths {
             "/usr/share/fonts/liberation-serif-fonts".into(),
             "/usr/share/fonts/liberation-mono-fonts".into(),
         ],
+        font_face: "Literata".into(),
         font_packs: None,
         koreader: None,
+        space_margin: crate::download::SPACE_MARGIN,
         data: root,
         sync_storage: |_| Ok(()),
         free_space: |_| Ok(1 << 40),

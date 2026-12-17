@@ -8,6 +8,28 @@ use crate::sync::config::Config as SyncConfig;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
+/// Where the online lookup services are. Each app fills this in; the public
+/// services are the defaults.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OnlineConfig {
+    /// `{lang}` becomes the edition's language code.
+    pub wikipedia: String,
+    pub translate: String,
+    /// DeepL's endpoint, with `{tier}` for `free`/`pro` or the built-in
+    /// endpoint when `None`.
+    pub deepl: Option<String>,
+}
+
+impl Default for OnlineConfig {
+    fn default() -> Self {
+        Self {
+            wikipedia: "https://{lang}.wikipedia.org/w/api.php".into(),
+            translate: "https://translate.googleapis.com/translate_a/single".into(),
+            deepl: None,
+        }
+    }
+}
+
 /// The settings the library, catalogue downloads, progress sync and the
 /// KOReader import work by. It has no default on purpose: a worker must never
 /// start from values the user didn't save.
@@ -24,6 +46,7 @@ pub struct CoreConfig {
     /// books.
     pub catalog_folder: Option<PathBuf>,
     pub progress_sync: SyncConfig,
+    pub online: OnlineConfig,
 }
 
 /// The configuration shared by a store, its clones and their workers. The app

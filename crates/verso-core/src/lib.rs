@@ -15,6 +15,7 @@ pub mod geom;
 pub mod gfx;
 pub mod guide;
 pub mod host;
+pub mod i18n;
 pub mod koreader;
 pub mod library;
 pub mod lock;

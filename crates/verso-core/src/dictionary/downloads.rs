@@ -34,14 +34,13 @@ use super::worker::Service;
 use crate::device::{Battery, KeepAwake, Waker};
 #[cfg(test)]
 use crate::download::SPACE_MARGIN;
-use crate::download::{MIN_BATTERY, Pacer, archive_url, forget_other_downloads, space_margin};
+use crate::download::{MIN_BATTERY, Pacer, archive_url, forget_other_downloads};
 use crate::net::Timeouts;
 use crate::net::{Client, FetchError, SaveError};
 use crate::network::{self, CONNECT_WAIT, Hold, Network, Unreached};
 use crate::store::{Store, atomic_bytes};
 
-/// The catalog, on the same bucket as releases. `VERSO_DICTIONARY_URL`
-/// replaces it.
+/// The public catalog, on the same bucket as releases.
 pub const DEFAULT_URL: &str = "https://updates.verso-reader.app/dictionaries/catalog.json";
 /// A catalog fetched this recently serves an install as it is.
 const CATALOG_FRESH: Duration = Duration::from_secs(10 * 60);
@@ -60,17 +59,11 @@ pub struct Source {
 }
 
 impl Source {
-    /// The public catalog, or `VERSO_DICTIONARY_URL`. With `test_key` (the
-    /// simulator) it also trusts the key file named by `VERSO_DICTIONARY_KEY`,
-    /// for a local server with a throwaway key; a device trusts only the
-    /// built-in catalog key.
-    pub fn configured(test_key: bool) -> Self {
-        let url = std::env::var("VERSO_DICTIONARY_URL").ok().filter(|u| !u.trim().is_empty());
-        let test_key = std::env::var_os("VERSO_DICTIONARY_KEY")
-            .filter(|_| test_key)
-            .and_then(|path| std::fs::read_to_string(path).ok());
-        let keys = verso_update::catalog_keys().into_iter().map(str::to_owned).chain(test_key).collect();
-        Self { url: url.unwrap_or_else(|| DEFAULT_URL.to_owned()), keys }
+    /// The public catalog and the built-in signing keys. An app may replace
+    /// the address, or add a throwaway test key for a local server.
+    pub fn public() -> Self {
+        let keys = verso_update::catalog_keys().into_iter().map(str::to_owned).collect();
+        Self { url: DEFAULT_URL.to_owned(), keys }
     }
 
     fn signature_url(&self) -> String {
@@ -524,6 +517,8 @@ pub(crate) struct Device {
     /// Keeps the device awake while the guard lives.
     pub keep_awake: KeepAwake,
     pub free_space: Box<FreeSpace>,
+    /// Free space kept on top of the archive and unpacked files.
+    pub space_margin: u64,
 }
 
 struct State {
@@ -566,6 +561,7 @@ impl Downloads {
             }),
             keep_awake,
             free_space: Box::new(store.paths().free_space),
+            space_margin: store.paths().space_margin,
         };
         let folder = Folder::new(store.dictionary_downloads_dir());
         Arc::new(Self::with(folder, source, app, device, Service::shared(store)))
@@ -872,7 +868,7 @@ impl Downloads {
         let archive = downloads.join(format!("{}.tar.gz", pack.sha256));
         forget_other_downloads(&downloads, std::slice::from_ref(&archive));
         let have = fs::metadata(&archive).map_or(0, |m| m.len()).min(pack.download);
-        let needed = pack.download - have + pack.unpacked + space_margin();
+        let needed = pack.download - have + pack.unpacked + self.device.space_margin;
         let free = (self.device.free_space)(&self.folder.root).map_err(storage)?;
         if free < needed {
             return Err(InstallError::NotEnoughSpace { needed, free });

@@ -78,6 +78,10 @@ pub enum InvalidFormat {
     NotMarkdown,
 }
 
+/// The most bytes any book may hold, whatever its format: matches the
+/// catalogue downloads' hard cap.
+pub const MAX_BOOK_BYTES: u64 = 2 * 1024 * 1024 * 1024;
+
 /// Why a book exceeds its format's size cap.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SizeLimit {
@@ -85,6 +89,8 @@ pub enum SizeLimit {
     Markdown,
     /// A plain FB2 or text file over 256 MB.
     Fb2OrText,
+    /// Any book over [`MAX_BOOK_BYTES`].
+    Book,
 }
 
 /// Why the Text files rule hides a file.
@@ -650,7 +656,8 @@ pub fn sniff(format: BookFormat, name: &str, first: &[u8]) -> Result<(), Error> 
 }
 
 /// Refuses a book of `size` bytes too big for its format's reader: Markdown
-/// over 16 MB, plain FB2 and text over [`super::fb2::XML_LIMIT`].
+/// over 16 MB, plain FB2 and text over [`super::fb2::XML_LIMIT`], and any
+/// format over [`MAX_BOOK_BYTES`].
 pub fn size_limit(format: BookFormat, name: &str, size: u64) -> Result<(), Error> {
     if format == BookFormat::Markdown && size > crate::markdown::MAX_BYTES as u64 {
         return Err(Error::TooLarge(SizeLimit::Markdown));
@@ -658,6 +665,9 @@ pub fn size_limit(format: BookFormat, name: &str, size: u64) -> Result<(), Error
     let plain_xml = format == BookFormat::Fb2 && !is_zipped_fb2(name);
     if (plain_xml || format == BookFormat::Text) && size > super::fb2::XML_LIMIT {
         return Err(Error::TooLarge(SizeLimit::Fb2OrText));
+    }
+    if size > MAX_BOOK_BYTES {
+        return Err(Error::TooLarge(SizeLimit::Book));
     }
     Ok(())
 }
