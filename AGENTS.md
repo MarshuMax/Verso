@@ -50,6 +50,7 @@ don't link paths inside it from public files.
 | `cargo clippy --all-targets -- -D warnings`, `cargo fmt --check` | Lint and format checks |
 | `cargo kindle-build` | Release build for the Kindle (armv7, cargo-zigbuild) |
 | `cargo kobo-build` | Release build for the Kobo (in progress; output in `target/…/kobo/`) |
+| `scripts/android-dev.sh build\|install\|run\|capture` | Android app on a device or emulator: Gradle debug build (Rust via cargo-ndk + UniFFI bindings), install, run and screenshot |
 | `scripts/check-core-android.sh` | Builds the native libraries and `verso-core` for Android, and links the native archives whole into one shared library (needs the NDK) |
 | `scripts/check-core-edges.sh` | Fails when `verso-core` uses an app module or a Kindle message ID, or a normal build enables `test-support` |
 | `scripts/deploy.sh [--no-run]` | Build, install on the Kindle, run through the launcher, stream the log |

@@ -24,6 +24,14 @@ verso-update = { path = "../verso-update", default-features = false }
 tempfile = { workspace = true }
 verso-core = { path = "../verso-core", features = ["test-support"] }
 
+[features]
+uniffi-bindgen = ["uniffi/cli"]
+
+[[bin]]
+name = "uniffi-bindgen"
+path = "src/bin/uniffi-bindgen.rs"
+required-features = ["uniffi-bindgen"]
+
 [build-dependencies]
 fluent-syntax = "0.12.0"
 unic-langid = "0.9.6"
