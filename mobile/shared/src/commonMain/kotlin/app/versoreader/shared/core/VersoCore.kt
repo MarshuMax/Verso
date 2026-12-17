@@ -20,6 +20,9 @@ interface VersoCore {
     /** Interface strings in the saved language; null until the app has opened. */
     val strings: StateFlow<Strings?>
 
+    /** A short diagnostic when opening the core failed; null while loading or after it opened. */
+    val openError: StateFlow<String?>
+
     /** The latest library snapshot, updated by drained events. */
     val librarySnapshot: StateFlow<LibrarySnapshot?>
 

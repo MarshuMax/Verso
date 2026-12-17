@@ -523,8 +523,8 @@ fn font_list_checks() {
     let listed: Vec<_> = new.files.iter().map(|f| (f.path.as_path(), f.faces.is_empty())).collect();
     assert_eq!(listed, [(font.as_path(), false)], "the broken file isn't listed");
 
-    // Explicit files register even outside the scanned folders, including
-    // collection extensions the folder scan skips.
+    // Explicit files register by exact path even outside the scanned folders,
+    // including a file the folder scan would skip by its extension.
     let outside = tempfile::tempdir().unwrap();
     let explicit = outside.path().join("collection.ttc");
     let serif =

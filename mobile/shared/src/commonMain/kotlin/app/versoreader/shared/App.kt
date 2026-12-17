@@ -20,12 +20,17 @@ import app.versoreader.shared.i18n.tr
 fun App(core: VersoCore) {
     val snapshot by core.librarySnapshot.collectAsState()
     val strings = core.strings.collectAsState().value
+    val openError = core.openError.collectAsState().value
     MaterialTheme {
         Surface(modifier = Modifier.fillMaxSize()) {
             if (strings != null) {
                 CompositionLocalProvider(LocalStrings provides strings) {
                     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Text(text = tr("library-count", (snapshot?.books?.size ?: 0).toLong()))
+                        if (openError != null) {
+                            Text(text = tr("open-failed"))
+                        } else {
+                            Text(text = tr("library-count", (snapshot?.books?.size ?: 0).toLong()))
+                        }
                     }
                 }
             }

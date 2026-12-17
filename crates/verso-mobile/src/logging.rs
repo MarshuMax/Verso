@@ -1,15 +1,17 @@
 //! Phone logging: Rust's `log` records go to `<data>/verso.log` and, on
 //! Android, to logcat under the `Verso` tag. The Kotlin side appends its own
-//! lines to the same file.
+//! lines to the same file. One append handle is opened in `init` and kept
+//! for the process; Kotlin rotates the file before the Rust App opens.
 
+use std::fs::File;
 use std::io::Write;
-use std::path::{Path, PathBuf};
-use std::sync::{Once, RwLock};
+use std::path::Path;
+use std::sync::{Mutex, Once};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use log::{LevelFilter, Log, Metadata, Record};
 
-static LOG_PATH: RwLock<Option<PathBuf>> = RwLock::new(None);
+static LOG_FILE: Mutex<Option<File>> = Mutex::new(None);
 static INSTALL: Once = Once::new();
 
 struct PhoneLogger;
@@ -24,11 +26,11 @@ impl Log for PhoneLogger {
             return;
         }
         let line = format!("{} {:<5} {}: {}", timestamp_millis(), record.level(), record.target(), record.args());
-        if let Ok(path) = LOG_PATH.read()
-            && let Some(path) = path.as_deref()
-            && let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(path)
         {
-            let _ = writeln!(file, "{line}");
+            let mut log_file = LOG_FILE.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(file) = log_file.as_mut() {
+                let _ = writeln!(file, "{line}");
+            }
         }
         #[cfg(target_os = "android")]
         android::logcat(record.level(), &line);
@@ -37,11 +39,11 @@ impl Log for PhoneLogger {
     fn flush(&self) {}
 }
 
-/// Installs the process logger and points it at `data_dir/verso.log`.
+/// Opens `data_dir/verso.log` for appending and installs the process logger.
 pub(crate) fn init(data_dir: &Path) {
-    if let Ok(mut path) = LOG_PATH.write() {
-        *path = Some(data_dir.join("verso.log"));
-    }
+    let path = data_dir.join("verso.log");
+    let file = std::fs::OpenOptions::new().create(true).append(true).open(path).ok();
+    *LOG_FILE.lock().unwrap_or_else(|e| e.into_inner()) = file;
     log::set_max_level(if cfg!(debug_assertions) { LevelFilter::Debug } else { LevelFilter::Info });
     INSTALL.call_once(|| {
         let _ = log::set_boxed_logger(Box::new(PhoneLogger));

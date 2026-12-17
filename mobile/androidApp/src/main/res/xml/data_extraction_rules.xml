@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Auto Backup and device transfer on API 31+: keep settings and data, skip
+     books, packs, user and engine fonts, caches and logs. Cache directories
+     are not backed up by Auto Backup; cache/ is listed explicitly for clarity. -->
+<data-extraction-rules>
+    <cloud-backup>
+        <include domain="file" path="verso/" />
+        <exclude domain="file" path="books/" />
+        <exclude domain="file" path="dictionaries/" />
+        <exclude domain="file" path="fonts/" />
+        <exclude domain="file" path="verso/cre/" />
+        <exclude domain="file" path="verso/fonts/" />
+        <exclude domain="file" path="verso/engine.version" />
+        <exclude domain="file" path="verso/verso.log" />
+        <exclude domain="file" path="verso/verso.log.old" />
+        <exclude domain="file" path="verso/covers/" />
+        <exclude domain="file" path="verso/home-covers/" />
+        <exclude domain="root" path="cache/" />
+    </cloud-backup>
+    <device-transfer>
+        <include domain="file" path="verso/" />
+        <exclude domain="file" path="books/" />
+        <exclude domain="file" path="dictionaries/" />
+        <exclude domain="file" path="fonts/" />
+        <exclude domain="file" path="verso/cre/" />
+        <exclude domain="file" path="verso/fonts/" />
+        <exclude domain="file" path="verso/engine.version" />
+        <exclude domain="file" path="verso/verso.log" />
+        <exclude domain="file" path="verso/verso.log.old" />
+        <exclude domain="file" path="verso/covers/" />
+        <exclude domain="file" path="verso/home-covers/" />
+        <exclude domain="root" path="cache/" />
+    </device-transfer>
+</data-extraction-rules>

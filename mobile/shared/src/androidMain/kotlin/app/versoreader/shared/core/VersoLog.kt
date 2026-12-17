@@ -34,8 +34,8 @@ internal object VersoLog {
                 return
             }
             // Starts a new log past 1 MiB, as the Kindle's launcher does. This
-            // runs before the Rust App opens, and Rust opens the file by name
-            // for every line, so both sides write the new file.
+            // runs before the Rust App opens and takes its append handle, so
+            // both sides write the new file.
             if (file.length() > MAX_LOG_BYTES && !file.renameTo(File(dir, "verso.log.old"))) {
                 Log.e(TAG, "cannot rotate log file $file")
             }

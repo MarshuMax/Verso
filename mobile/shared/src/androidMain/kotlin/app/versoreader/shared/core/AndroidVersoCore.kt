@@ -33,15 +33,17 @@ class AndroidVersoCore(
     private val filesDir: String,
     private val cacheDir: String,
     assets: AssetManager,
-    appVersion: String,
+    engineMarker: String,
 ) : VersoCore {
     private val snapshot = MutableStateFlow<LibrarySnapshot?>(null)
     private val status = MutableStateFlow<LibraryStatus?>(null)
     private val events = MutableSharedFlow<LibraryEvent>(extraBufferCapacity = 64)
     private val stringsFlow = MutableStateFlow<Strings?>(null)
-    private val engineFiles = EngineFiles(assets, File(filesDir, "verso"), appVersion)
+    private val openErrorFlow = MutableStateFlow<String?>(null)
+    private val engineFiles = EngineFiles(assets, File(filesDir, "verso"), engineMarker)
 
     override val strings: StateFlow<Strings?> = stringsFlow.asStateFlow()
+    override val openError: StateFlow<String?> = openErrorFlow.asStateFlow()
     override val librarySnapshot: StateFlow<LibrarySnapshot?> = snapshot.asStateFlow()
     override val libraryStatus: StateFlow<LibraryStatus?> = status.asStateFlow()
     override val libraryEvents: SharedFlow<LibraryEvent> = events.asSharedFlow()
@@ -103,8 +105,13 @@ class AndroidVersoCore(
     private fun open() {
         VersoLog.init(filesDir)
         try {
+            val started = System.nanoTime()
             val extracted = engineFiles.extractIfNeeded()
-            VersoLog.i("EngineFiles", if (extracted) "extracted engine files" else "engine files up to date")
+            val elapsedMs = (System.nanoTime() - started) / 1_000_000
+            VersoLog.i(
+                "EngineFiles",
+                if (extracted) "extracted engine files in ${elapsedMs}ms" else "engine files up to date in ${elapsedMs}ms",
+            )
             val app = App(AppConfig(filesDir = filesDir, cacheDir = cacheDir), waker)
             this.app = app
             val strings = app.strings()
@@ -112,9 +119,42 @@ class AndroidVersoCore(
             rustStrings = strings
             stringsFlow.value = RustStringsAdapter(strings)
             library = app.library()
+            openErrorFlow.value = null
             drain()
         } catch (e: Exception) {
             VersoLog.e("VersoCore", "open failed: $e")
+            closeOpenObjects()
+            fallBackToEnglishStrings()
+            openErrorFlow.value = e.message?.takeIf { it.isNotBlank() } ?: e.toString()
+        }
+    }
+
+    private fun closeOpenObjects() {
+        try {
+            library?.close()
+        } catch (_: Exception) {
+        }
+        try {
+            app?.close()
+        } catch (_: Exception) {
+        }
+        try {
+            rustStrings?.close()
+        } catch (_: Exception) {
+        }
+        library = null
+        app = null
+        rustStrings = null
+        stringsFlow.value = null
+    }
+
+    private fun fallBackToEnglishStrings() {
+        try {
+            val english = RustStrings("en")
+            rustStrings = english
+            stringsFlow.value = RustStringsAdapter(english)
+        } catch (e: Exception) {
+            VersoLog.e("VersoCore", "fallback strings failed: $e")
         }
     }
 

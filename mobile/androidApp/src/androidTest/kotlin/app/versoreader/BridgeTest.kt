@@ -24,7 +24,7 @@ class BridgeTest {
             filesDir = File(root, "files").absolutePath,
             cacheDir = File(root, "cache").absolutePath,
             assets = context.assets,
-            appVersion = "bridge-test",
+            engineMarker = "bridge-test",
         )
         try {
             val snapshot = runBlocking {

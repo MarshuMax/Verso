@@ -15,10 +15,14 @@ class VersoApplication : Application() {
             filesDir = filesDir.absolutePath,
             cacheDir = cacheDir.absolutePath,
             assets = assets,
-            appVersion = versionName(),
+            engineMarker = engineMarker(),
         )
     }
 
-    @Suppress("DEPRECATION")
-    private fun versionName(): String = packageManager.getPackageInfo(packageName, 0).versionName ?: "0"
+    /** Version name plus install time, so a reinstalled dev build re-extracts. */
+    private fun engineMarker(): String {
+        @Suppress("DEPRECATION")
+        val info = packageManager.getPackageInfo(packageName, 0)
+        return "${info.versionName ?: "0"}:${info.lastUpdateTime}"
+    }
 }

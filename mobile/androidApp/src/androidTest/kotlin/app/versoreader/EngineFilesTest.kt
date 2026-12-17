@@ -44,6 +44,18 @@ class EngineFilesTest {
             assertNotEquals("kept", probe.readText())
             assertTrue(File(data, "fonts/serif/Charis-Regular.ttf").isFile)
             assertEquals("pack", pack.readText())
+
+            // A restored marker alone is not enough: missing required files
+            // trigger extraction again.
+            val epub = File(data, "cre/epub.css")
+            assertTrue("delete test file", epub.delete())
+            val sameVersion = EngineFiles(context.assets, data, "2.0")
+            assertTrue("missing engine CSS extracts again", sameVersion.extractIfNeeded())
+            assertTrue(epub.isFile)
+            val font = File(data, "fonts/Literata-Regular.ttf")
+            assertTrue("delete test file", font.delete())
+            assertTrue("missing engine font extracts again", sameVersion.extractIfNeeded())
+            assertTrue(font.isFile)
         } finally {
             root.deleteRecursively()
         }

@@ -7,7 +7,8 @@ import java.io.IOException
 /**
  * Extracts the engine files shipped as APK assets (crengine's CSS and
  * hyphenation patterns and Verso's book fonts) into `<data>/cre` and
- * `<data>/fonts` on first run and whenever the app version changes.
+ * `<data>/fonts` on first run, whenever the app version changes, and when a
+ * required file is missing.
  */
 class EngineFiles(
     private val assets: AssetManager,
@@ -15,13 +16,15 @@ class EngineFiles(
     private val version: String,
 ) {
     /**
-     * Extracts the assets unless this version's marker is already present.
-     * Returns whether files were extracted.
+     * Extracts the assets unless this version's marker is already present and
+     * the required files exist. Returns whether files were extracted.
      */
     fun extractIfNeeded(): Boolean {
         val marker = File(dataDir, VERSION_FILE)
         val wanted = version.trim()
-        if (marker.isFile && runCatching { marker.readText().trim() }.getOrNull() == wanted) {
+        val marked = marker.isFile && runCatching { marker.readText().trim() }.getOrNull() == wanted
+        // A restored backup can bring the marker without the extracted files.
+        if (marked && File(dataDir, "cre/epub.css").isFile && File(dataDir, "fonts/Literata-Regular.ttf").isFile) {
             return false
         }
         val creDir = File(dataDir, "cre")
