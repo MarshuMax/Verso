@@ -99,6 +99,12 @@ impl<E> Bridge<E> {
         self.waker.wake();
     }
 
+    /// Wakes Kotlin's dispatcher without queueing an event (for shared
+    /// snapshots the drain reads directly).
+    pub(crate) fn wake(&self) {
+        self.waker.wake();
+    }
+
     /// Takes the current replies, dropping any stale ones and clearing the
     /// queue.
     pub(crate) fn drain(&self) -> Vec<E> {

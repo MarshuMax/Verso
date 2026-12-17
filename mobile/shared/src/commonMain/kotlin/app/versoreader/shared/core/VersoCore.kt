@@ -29,11 +29,17 @@ interface VersoCore {
     /** The latest scan/cover status, updated by drained events. */
     val libraryStatus: StateFlow<LibraryStatus?>
 
+    /** The latest Home summary (Continue reading), updated by drained events. */
+    val homeSnapshot: StateFlow<HomeSnapshot?>
+
     /** Every library event as it is drained, for request replies and worker loss. */
     val libraryEvents: SharedFlow<LibraryEvent>
 
     /** Asks the library worker to scan the library roots again. */
     fun rescan()
+
+    /** Reads a cached cover PNG off the bridge thread; the reply arrives as [LibraryEvent.Cover]. */
+    suspend fun requestCover(key: String, small: Boolean): Long?
 }
 
 /** A book in a library snapshot. */
@@ -54,6 +60,19 @@ data class LibrarySnapshot(
     val partial: Boolean,
     val cached: Boolean,
     val books: List<BookItem>,
+)
+
+/** A book on Home with its reading progress. */
+data class HomeBook(
+    val book: BookItem,
+    /** Progress in basis points (0..10000). */
+    val progress: Int,
+    val lastOpened: Long,
+)
+
+/** The parts of Home the phone shows. */
+data class HomeSnapshot(
+    val continueReading: HomeBook?,
 )
 
 /** Scan/cover progress and errors. */
@@ -90,6 +109,7 @@ sealed interface ImportError {
 sealed interface LibraryEvent {
     data class Snapshot(val snapshot: LibrarySnapshot) : LibraryEvent
     data class Status(val status: LibraryStatus) : LibraryEvent
+    data class Home(val home: HomeSnapshot) : LibraryEvent
     data class Imported(val requestId: Long, val book: BookItem) : LibraryEvent
     data class ImportFailed(val requestId: Long, val error: ImportError) : LibraryEvent
     data class Cover(val requestId: Long, val key: String, val png: ByteArray?) : LibraryEvent

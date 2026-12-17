@@ -11,9 +11,13 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlin.coroutines.resume
 import uniffi.verso_mobile.App
 import uniffi.verso_mobile.AppConfig
 import uniffi.verso_mobile.BookItem as RustBookItem
+import uniffi.verso_mobile.HomeBook as RustHomeBook
+import uniffi.verso_mobile.HomeSnapshot as RustHomeSnapshot
 import uniffi.verso_mobile.ImportException
 import uniffi.verso_mobile.LibraryEvent as RustLibraryEvent
 import uniffi.verso_mobile.LibraryHandle
@@ -37,6 +41,7 @@ class AndroidVersoCore(
 ) : VersoCore {
     private val snapshot = MutableStateFlow<LibrarySnapshot?>(null)
     private val status = MutableStateFlow<LibraryStatus?>(null)
+    private val home = MutableStateFlow<HomeSnapshot?>(null)
     private val events = MutableSharedFlow<LibraryEvent>(extraBufferCapacity = 64)
     private val stringsFlow = MutableStateFlow<Strings?>(null)
     private val openErrorFlow = MutableStateFlow<String?>(null)
@@ -46,6 +51,7 @@ class AndroidVersoCore(
     override val openError: StateFlow<String?> = openErrorFlow.asStateFlow()
     override val librarySnapshot: StateFlow<LibrarySnapshot?> = snapshot.asStateFlow()
     override val libraryStatus: StateFlow<LibraryStatus?> = status.asStateFlow()
+    override val homeSnapshot: StateFlow<HomeSnapshot?> = home.asStateFlow()
     override val libraryEvents: SharedFlow<LibraryEvent> = events.asSharedFlow()
 
     private var app: App? = null
@@ -75,6 +81,21 @@ class AndroidVersoCore(
         }
     }
 
+    override suspend fun requestCover(key: String, small: Boolean): Long? =
+        suspendCancellableCoroutine { continuation ->
+            val posted = dispatcher.post {
+                if (!continuation.isActive) return@post
+                val request = try {
+                    library?.requestCover(key, small)?.toLong()
+                } catch (e: MobileException) {
+                    VersoLog.e("VersoCore", "request_cover failed: $e")
+                    null
+                }
+                if (continuation.isActive) continuation.resume(request)
+            }
+            if (!posted && continuation.isActive) continuation.resume(null)
+        }
+
     /** Closes the Rust objects on the dispatcher and stops the dispatcher. */
     fun close() {
         if (!closed.compareAndSet(false, true)) return
@@ -88,6 +109,7 @@ class AndroidVersoCore(
                 app = null
                 rustStrings = null
                 stringsFlow.value = null
+                home.value = null
             } finally {
                 done.countDown()
             }
@@ -175,6 +197,7 @@ class AndroidVersoCore(
         when (event) {
             is LibraryEvent.Snapshot -> snapshot.value = event.snapshot
             is LibraryEvent.Status -> status.value = event.status
+            is LibraryEvent.Home -> home.value = event.home
             else -> {}
         }
         if (!events.tryEmit(event)) {
@@ -209,6 +232,16 @@ private fun RustLibrarySnapshot.toModel() = LibrarySnapshot(
     books = books.map { it.toModel() },
 )
 
+private fun RustHomeBook.toModel() = HomeBook(
+    book = book.toModel(),
+    progress = progress.toInt(),
+    lastOpened = lastOpened.toLong(),
+)
+
+private fun RustHomeSnapshot.toModel() = HomeSnapshot(
+    continueReading = continueReading?.toModel(),
+)
+
 private fun RustLibraryStatus.toModel() = LibraryStatus(
     scanning = scanning,
     working = working,
@@ -239,6 +272,7 @@ private fun ImportException.toModel(): ImportError = when (this) {
 private fun RustLibraryEvent.toModel(): LibraryEvent = when (this) {
     is RustLibraryEvent.Snapshot -> LibraryEvent.Snapshot(snapshot.toModel())
     is RustLibraryEvent.Status -> LibraryEvent.Status(status.toModel())
+    is RustLibraryEvent.Home -> LibraryEvent.Home(home.toModel())
     is RustLibraryEvent.Imported -> LibraryEvent.Imported(requestId.toLong(), book.toModel())
     is RustLibraryEvent.ImportFailed -> LibraryEvent.ImportFailed(requestId.toLong(), error.toModel())
     is RustLibraryEvent.Cover -> LibraryEvent.Cover(requestId.toLong(), key, png)

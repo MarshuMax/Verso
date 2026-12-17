@@ -1,38 +1,145 @@
 package app.versoreader.shared
 
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
+import androidx.navigation.NavGraph.Companion.findStartDestination
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
+import androidx.navigation.compose.rememberNavController
 import app.versoreader.shared.core.VersoCore
+import app.versoreader.shared.covers.CoverLoader
+import app.versoreader.shared.covers.rememberVersoImageLoader
+import app.versoreader.shared.home.HomeScreen
+import app.versoreader.shared.home.HomeUiState
+import app.versoreader.shared.home.HomeViewModel
 import app.versoreader.shared.i18n.LocalStrings
 import app.versoreader.shared.i18n.tr
+import app.versoreader.shared.library.LibraryScreen
+import app.versoreader.shared.library.LibraryUiState
+import app.versoreader.shared.library.LibraryViewModel
+import app.versoreader.shared.ui.VersoIcons
+import coil3.ImageLoader
 
-/** The app's root screen; Phase 14 shows the library count. */
+/** The app's root screen: strings, error state and the navigation shell. */
 @Composable
 fun App(core: VersoCore) {
-    val snapshot by core.librarySnapshot.collectAsState()
     val strings = core.strings.collectAsState().value
     val openError = core.openError.collectAsState().value
     MaterialTheme {
         Surface(modifier = Modifier.fillMaxSize()) {
             if (strings != null) {
                 CompositionLocalProvider(LocalStrings provides strings) {
-                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        if (openError != null) {
+                    if (openError != null) {
+                        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                             Text(text = tr("open-failed"))
-                        } else {
-                            Text(text = tr("library-count", (snapshot?.books?.size ?: 0).toLong()))
                         }
+                    } else {
+                        val coverLoader = remember(core) { CoverLoader(core) }
+                        DisposableEffect(coverLoader) {
+                            onDispose { coverLoader.close() }
+                        }
+                        val imageLoader = rememberVersoImageLoader(coverLoader)
+                        DisposableEffect(imageLoader) {
+                            onDispose { imageLoader.shutdown() }
+                        }
+                        val homeViewModel: HomeViewModel = viewModel(
+                            key = "home",
+                            factory = viewModelFactory { initializer { HomeViewModel(core) } },
+                        )
+                        val libraryViewModel: LibraryViewModel = viewModel(
+                            key = "library",
+                            factory = viewModelFactory { initializer { LibraryViewModel(core) } },
+                        )
+                        val homeState by homeViewModel.state.collectAsState()
+                        val libraryState by libraryViewModel.state.collectAsState()
+                        VersoNavHost(
+                            homeState = homeState,
+                            libraryState = libraryState,
+                            imageLoader = imageLoader,
+                            onToggleViewMode = libraryViewModel::toggleViewMode,
+                        )
                     }
                 }
+            }
+        }
+    }
+}
+
+private enum class VersoTab(val route: String, val labelId: String, val icon: ImageVector) {
+    Home("home", "nav-home", VersoIcons.Home),
+    Library("library", "nav-library", VersoIcons.Library),
+}
+
+@Composable
+private fun VersoNavHost(
+    homeState: HomeUiState,
+    libraryState: LibraryUiState,
+    imageLoader: ImageLoader,
+    onToggleViewMode: () -> Unit,
+) {
+    val navController = rememberNavController()
+    val backStackEntry by navController.currentBackStackEntryAsState()
+    val currentRoute = backStackEntry?.destination?.route ?: VersoTab.Home.route
+    Scaffold(
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
+        bottomBar = {
+            NavigationBar {
+                VersoTab.entries.forEach { tab ->
+                    NavigationBarItem(
+                        selected = currentRoute == tab.route,
+                        onClick = {
+                            if (currentRoute != tab.route) {
+                                navController.navigate(tab.route) {
+                                    popUpTo(navController.graph.findStartDestination().id) { saveState = true }
+                                    launchSingleTop = true
+                                    restoreState = true
+                                }
+                            }
+                        },
+                        icon = { Icon(tab.icon, contentDescription = null) },
+                        label = { Text(tr(tab.labelId)) },
+                    )
+                }
+            }
+        },
+    ) { padding ->
+        NavHost(
+            navController = navController,
+            startDestination = VersoTab.Home.route,
+            modifier = Modifier.fillMaxSize().padding(padding),
+        ) {
+            composable(VersoTab.Home.route) {
+                HomeScreen(state = homeState, imageLoader = imageLoader, onOpenBook = {})
+            }
+            composable(VersoTab.Library.route) {
+                LibraryScreen(
+                    state = libraryState,
+                    imageLoader = imageLoader,
+                    onToggleViewMode = onToggleViewMode,
+                    onOpenBook = {},
+                )
             }
         }
     }

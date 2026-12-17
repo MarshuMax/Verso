@@ -13,6 +13,7 @@ use std::thread::JoinHandle;
 
 use verso_core::library::files::DeleteItem;
 use verso_core::library::format::BookFormat;
+use verso_core::library::home::Summary as HomeSummary;
 use verso_core::library::worker::{
     DeleteOperation, DeleteRequest, DeleteResult, MarkFinishedRequest, Snapshot, Status, Worker,
 };
@@ -77,6 +78,33 @@ impl LibrarySnapshot {
     }
 }
 
+/// The Continue reading book and its progress, chosen by the core's Home rules.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct HomeBook {
+    pub book: BookItem,
+    /// Progress in basis points (`0..=10_000`).
+    pub progress: u32,
+    pub last_opened: u64,
+}
+
+/// The parts of Home the phone shows, derived from the core's Home summary.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct HomeSnapshot {
+    pub continue_reading: Option<HomeBook>,
+}
+
+impl HomeSnapshot {
+    fn from_summary(summary: &HomeSummary) -> Self {
+        Self {
+            continue_reading: summary.resume().map(|entry| HomeBook {
+                book: BookItem::from(&entry.book),
+                progress: entry.status.progress,
+                last_opened: entry.status.last_opened,
+            }),
+        }
+    }
+}
+
 /// Scan/cover progress and errors.
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
 pub struct LibraryStatus {
@@ -104,6 +132,7 @@ impl From<&Status> for LibraryStatus {
 pub enum LibraryEvent {
     Snapshot { snapshot: LibrarySnapshot },
     Status { status: LibraryStatus },
+    Home { home: HomeSnapshot },
     Imported { request_id: u64, book: BookItem },
     ImportFailed { request_id: u64, error: ImportError },
     Cover { request_id: u64, key: String, png: Option<Vec<u8>> },
@@ -116,6 +145,7 @@ pub enum LibraryEvent {
 enum LibraryJob {
     Import { request_id: u64, file: File, display_name: String, mime_type: Option<String> },
     Cover { request_id: u64, key: String, small: bool },
+    LoadHome { epoch: u64 },
 }
 
 /// A single background thread taking jobs through a channel. If the thread
@@ -185,6 +215,8 @@ pub struct Library {
     bridge: Arc<Bridge<LibraryEvent>>,
     jobs: JobWorker<LibraryJob>,
     state: Mutex<LibraryState>,
+    initial_home: Arc<Mutex<Option<(u64, HomeSnapshot)>>>,
+    home_epoch: Arc<AtomicU64>,
     next_request: AtomicU64,
     core_worker_gone: AtomicBool,
     closed: AtomicBool,
@@ -202,8 +234,11 @@ impl Library {
             .ok_or_else(|| MobileError::InvalidInput { message: "the app has no books folder".into() })?;
         std::fs::create_dir_all(&books_dir)
             .map_err(|e| MobileError::Io { message: format!("creating {}: {e}", books_dir.display()) })?;
+        let initial_home = Arc::new(Mutex::new(None));
+        let home_epoch = Arc::new(AtomicU64::new(0));
         let job_worker = {
             let (store, worker, bridge, books_dir) = (store.clone(), worker.clone(), bridge.clone(), books_dir.clone());
+            let (initial_home, home_epoch) = (initial_home.clone(), home_epoch.clone());
             JobWorker::spawn("verso-mobile-library", bridge.clone(), move |job| match job {
                 LibraryJob::Import { request_id, file, display_name, mime_type } => {
                     let event = match import::import_book(
@@ -224,14 +259,28 @@ impl Library {
                     let png = std::fs::read(path).ok();
                     bridge.post_always(LibraryEvent::Cover { request_id, key, png });
                 }
+                LibraryJob::LoadHome { epoch } => {
+                    let home = store.home_summary().map(|summary| HomeSnapshot::from_summary(&summary));
+                    if let Some(home) = home
+                        && home_epoch.load(Ordering::SeqCst) == epoch
+                    {
+                        *initial_home.lock_unpoisoned() = Some((epoch, home));
+                        bridge.wake();
+                    }
+                }
             })
             .map_err(|e| MobileError::Io { message: format!("starting the import worker: {e}") })?
         };
+        job_worker
+            .send(LibraryJob::LoadHome { epoch: 0 })
+            .map_err(|e| MobileError::Io { message: format!("loading Home: {e}") })?;
         Ok(Arc::new(Self {
             worker,
             bridge,
             jobs: job_worker,
             state: Mutex::new(LibraryState { snapshot: None, status: None, index: None }),
+            initial_home,
+            home_epoch,
             next_request: AtomicU64::new(0),
             core_worker_gone: AtomicBool::new(false),
             closed: AtomicBool::new(false),
@@ -306,6 +355,16 @@ impl Library {
                     changed,
                     error,
                 });
+            }
+            if let Some((summary, _revision)) = self.worker.take_home() {
+                // A worker rebuild is fresher than the startup read.
+                self.home_epoch.fetch_add(1, Ordering::SeqCst);
+                *self.initial_home.lock_unpoisoned() = None;
+                events.push(LibraryEvent::Home { home: HomeSnapshot::from_summary(&summary) });
+            } else if let Some((epoch, home)) = self.initial_home.lock_unpoisoned().take()
+                && self.home_epoch.load(Ordering::SeqCst) == epoch
+            {
+                events.push(LibraryEvent::Home { home });
             }
             events.extend(self.bridge.drain());
             if self.worker.is_stopped() && !self.core_worker_gone.swap(true, Ordering::SeqCst) {
@@ -506,7 +565,11 @@ mod tests {
     }
 
     fn fixture_book() -> File {
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../verso/tests/fixtures/reader.epub");
+        fixture("reader.epub")
+    }
+
+    fn fixture(name: &str) -> File {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../verso/tests/fixtures").join(name);
         File::open(path).unwrap()
     }
 
@@ -520,6 +583,68 @@ mod tests {
             _ => false,
         });
         (request, events)
+    }
+
+    #[test]
+    fn continue_reading_follows_the_last_opened_book() {
+        use verso_core::document::Position;
+        use verso_core::store::BookState;
+
+        let waker = TestWaker::new();
+        let (_dir, app) = test_app(waker);
+        let library = app.library().unwrap();
+        let id_of = |events: &[LibraryEvent]| {
+            events
+                .iter()
+                .find_map(|event| match event {
+                    LibraryEvent::Imported { book, .. } => Some(book.id.clone()),
+                    _ => None,
+                })
+                .expect("imported book")
+        };
+        let (_a, events) = import_file(&library, fixture("reader.epub"), "a.epub", None);
+        let id_a = id_of(&events);
+        let (_b, events) = import_file(&library, fixture("library2.epub"), "b.epub", None);
+        let id_b = id_of(&events);
+        wait_event(
+            &library,
+            |event| matches!(event, LibraryEvent::Snapshot { snapshot } if snapshot.books.iter().any(|book| book.id == id_b)),
+        );
+
+        let state = |last_opened, progress| BookState {
+            position: Position("page".into()),
+            last_opened,
+            progress,
+            ..Default::default()
+        };
+        app.store.save_book(&id_a, &state(10, 2500)).unwrap();
+        app.store.save_book(&id_b, &state(20, 5000)).unwrap();
+        library.worker.refresh_home();
+        let home = |events: &[LibraryEvent]| {
+            events.iter().rev().find_map(|event| match event {
+                LibraryEvent::Home { home } => Some(home.clone()),
+                _ => None,
+            })
+        };
+        let events = wait_event(&library, |event| {
+            matches!(
+                event,
+                LibraryEvent::Home { home }
+                    if home.continue_reading.as_ref().is_some_and(|book| book.book.id == id_b)
+            )
+        });
+        assert_eq!(home(&events).unwrap().continue_reading.unwrap().progress, 5000);
+
+        app.store.save_book(&id_a, &state(30, 7500)).unwrap();
+        library.worker.refresh_home();
+        let events = wait_event(&library, |event| {
+            matches!(
+                event,
+                LibraryEvent::Home { home }
+                    if home.continue_reading.as_ref().is_some_and(|book| book.book.id == id_a)
+            )
+        });
+        assert_eq!(home(&events).unwrap().continue_reading.unwrap().progress, 7500);
     }
 
     #[test]

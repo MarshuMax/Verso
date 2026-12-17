@@ -77,6 +77,13 @@ kotlin {
             implementation(libs.compose.material3)
             implementation(libs.compose.ui)
             api(libs.kotlinx.coroutines.core)
+            implementation(libs.navigation.compose)
+            implementation(libs.lifecycle.viewmodel.compose)
+            implementation(libs.coil.compose)
+        }
+        commonTest.dependencies {
+            implementation(kotlin("test"))
+            implementation(libs.kotlinx.coroutines.test)
         }
         androidMain.dependencies {
             implementation("net.java.dev.jna:jna:" + libs.versions.jna.get() + "@aar")
