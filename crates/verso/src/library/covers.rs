@@ -486,8 +486,8 @@ fn push_png(batch: &mut Vec<(String, Vec<u8>)>, path: &Path, image: &CoverImage)
     Ok(())
 }
 /// Writes a book's thumbnails into its shard folder with one data sync.
-fn write_png_batch(dir: &Path, files: &[(String, Vec<u8>)]) -> Result<()> {
-    if let (_, Some((_, err))) = atomic_batch(dir, files) {
+fn write_png_batch(store: &Store, dir: &Path, files: &[(String, Vec<u8>)]) -> Result<()> {
+    if let (_, Some((_, err))) = atomic_batch(store.paths().sync_storage, dir, files) {
         return Err(err);
     }
     Ok(())
@@ -993,7 +993,7 @@ pub fn generate(book: &Book, store: &Store, sizes: &[(u32, u32)], listed: &Listi
                 for (w, h) in tiles {
                     push_png(&mut batch, &store.tile_cover_path(&key, w, h), &tile(&full, w, h))?;
                 }
-                write_png_batch(&store.cover_shard(&key), &batch)?;
+                write_png_batch(store, &store.cover_shard(&key), &batch)?;
                 return Ok(book.cover.clone());
             }
         }
@@ -1047,7 +1047,7 @@ fn repair_with_key(
                 push_png(&mut batch, &store.tile_cover_path(&key, w, h), &tile(&full, w, h))?;
             }
         }
-        write_png_batch(&shard, &batch)?;
+        write_png_batch(store, &shard, &batch)?;
         return Ok(Cover::Ready(key));
     }
     let image = match render_cover(book, WIDTH, HEIGHT, 255, color, Frame::stretch(stretch)) {
@@ -1066,7 +1066,7 @@ fn repair_with_key(
     for &(w, h) in sizes {
         push_png(&mut batch, &store.tile_cover_path(&key, w, h), &tile(&image, w, h))?;
     }
-    write_png_batch(&shard, &batch)?;
+    write_png_batch(store, &shard, &batch)?;
     Ok(Cover::Ready(key))
 }
 

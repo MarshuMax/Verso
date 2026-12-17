@@ -47,6 +47,8 @@ pub struct Source {
     /// always scanned, never configured. Its IDs are absolute like an
     /// external folder's, and its dot folders (scratch space) are skipped.
     pub downloads: bool,
+    /// KOReader's standard folder (`Catalog::with_koreader`).
+    pub koreader: bool,
     pub status: SourceStatus,
 }
 #[derive(Clone, Debug, Default)]
@@ -63,7 +65,7 @@ impl Source {
             "Verso".into()
         } else if self.downloads {
             "Downloads".into()
-        } else if crate::store::koreader_dictionary_folder().is_some_and(|k| k == self.root) {
+        } else if self.koreader {
             "KOReader".into()
         } else {
             self.root.display().to_string()
@@ -82,6 +84,13 @@ impl Dictionary {
     }
 }
 impl Catalog {
+    /// Marks the source at `folder`, KOReader's standard one, if listed.
+    pub fn with_koreader(mut self, folder: Option<&Path>) -> Self {
+        for source in &mut self.sources {
+            source.koreader = !source.native && !source.downloads && folder == Some(source.root.as_path());
+        }
+        self
+    }
     /// Whether every source was scanned fully (absent sources count as empty).
     #[allow(dead_code)] // read by Settings in Phase 4 of the folders follow-up
     pub fn complete(&self) -> bool {
@@ -159,7 +168,14 @@ fn discover_limited(
                 }
             }
         };
-        sources.push(Source { root: root.to_owned(), real_root, native, downloads: kind == Kind::Downloads, status });
+        sources.push(Source {
+            root: root.to_owned(),
+            real_root,
+            native,
+            downloads: kind == Kind::Downloads,
+            koreader: false,
+            status,
+        });
     }
     let mut dictionaries = scan.found;
     // First preference wins for a repeated id, as `position` did.

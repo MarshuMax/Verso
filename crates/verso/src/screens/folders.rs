@@ -20,7 +20,8 @@ use verso_core::geom::Rect;
 pub fn display_folder(path: &Path, l10n: L10n) -> String {
     // On the desktop, `VERSO_STORAGE` plays the device's storage.
     let storage = l10n.fmt("folder-storage", &[("device", crate::platform::device_name().into())]);
-    let base: Option<(PathBuf, &str)> = crate::store::storage_root().map(|root| (root, storage.as_str()));
+    let root = crate::platform::storage::paths().storage.clone();
+    let base: Option<(PathBuf, &str)> = root.map(|root| (root, storage.as_str()));
     #[cfg(feature = "desktop")]
     let base = base.or_else(|| std::env::var_os("HOME").map(|home| (PathBuf::from(home), "~")));
     display_relative(path, base.as_ref().map(|(p, name)| (p.as_path(), *name)))

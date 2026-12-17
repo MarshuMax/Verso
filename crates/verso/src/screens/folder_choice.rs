@@ -103,8 +103,8 @@ impl FolderChoice {
         let mut this = Self {
             folders: chosen_folders(&store),
             auto_tick: tick_found && !saved(&store.settings()),
-            root: if overridden { None } else { crate::store::storage_root() },
-            koreader_settings: crate::koreader::bulk::koreader_dir()
+            root: if overridden { None } else { store.paths().storage.clone() },
+            koreader_settings: crate::koreader::bulk::koreader_dir(store.paths())
                 .filter(|_| !overridden)
                 .map(|k| k.join("settings.reader.lua")),
             store,

@@ -218,7 +218,7 @@ pub struct SetupScreen {
 
 impl SetupScreen {
     pub fn new(t: &Theme, screen: Rect, store: Store, waker: Waker, untested: bool) -> Self {
-        let koreader = crate::koreader::bulk::koreader_dir().is_some_and(|k| k.is_dir());
+        let koreader = crate::koreader::bulk::koreader_dir(store.paths()).is_some_and(|k| k.is_dir());
         let l10n = store.l10n();
         Self::build(t, screen, store, waker, untested, koreader, l10n)
     }

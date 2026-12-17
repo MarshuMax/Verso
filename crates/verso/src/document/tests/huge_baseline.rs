@@ -53,7 +53,7 @@ fn huge_baseline() {
     if std::env::var_os("VERSO_HUGE_KEEP").is_none() {
         let _ = std::fs::remove_dir_all(&cache);
     }
-    let paths = Paths { cache: Some(cache.clone()), ..Paths::for_device() };
+    let paths = Paths { cache: Some(cache.clone()), ..Paths::for_device(&crate::store::test_paths(cache.clone())) };
     let engine = CreEngine::new(paths, 300).expect("engine");
     let layout = Layout {
         width: 1072,

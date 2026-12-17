@@ -321,10 +321,8 @@ fn font_packs_are_scanned_only_in_their_folder() {
 /// Uses the redistributable fixture; private books are exercised on device.
 #[test]
 fn opens_draws_and_relays_out_a_book() {
-    let paths = Paths {
-        cache: Some(std::env::temp_dir().join(format!("verso-engine-test-{}", std::process::id()))),
-        ..Paths::for_device()
-    };
+    let cache = std::env::temp_dir().join(format!("verso-engine-test-{}", std::process::id()));
+    let paths = Paths { cache: Some(cache.clone()), ..Paths::for_device(&crate::store::test_paths(cache)) };
     let cache_dir = paths.cache.clone().unwrap();
     let worker_paths = paths.clone();
     let book = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/reader.epub");

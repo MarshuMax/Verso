@@ -63,15 +63,15 @@ pub(super) fn fingerprint_status(path: &Path, result: Result<String>, errors: &m
 }
 /// Book files below `root`. Text files are checked by name here; their size
 /// is checked once `scan_roots` has read it, so listing stats nothing. When
-/// the library folder is the storage root itself (`storage_root`), the
-/// device's and the apps' own folders in it are skipped as setup's discovery
-/// skips them, so Verso's reports and KOReader's files never become books.
-/// Anywhere else they are the user's folders: `documents/KOReader` holds
-/// books.
+/// the library folder is the storage root itself, `skip` names the
+/// device's and the apps' own folders in it, skipped in any case as setup's
+/// discovery skips them, so Verso's reports and KOReader's files never
+/// become books. Anywhere else they are the user's folders:
+/// `documents/KOReader` holds books.
 #[allow(clippy::too_many_arguments)]
 fn enumerate(
     root: &Path,
-    storage_root: bool,
+    skip: &[&str],
     text_files: &TextFiles,
     cancelled: &impl Fn() -> bool,
     files: &mut Vec<PathBuf>,
@@ -111,8 +111,8 @@ fn enumerate(
         empty = false;
         match item.file_type() {
             Ok(kind) if kind.is_dir() && !name.to_string_lossy().ends_with(".sdr") => {
-                if !(storage_root && discovery::is_app_folder(&name.to_string_lossy())) {
-                    enumerate(&item.path(), false, text_files, cancelled, files, uncertain, empty_folders, errors)
+                if !skip.iter().any(|skipped| name.eq_ignore_ascii_case(skipped)) {
+                    enumerate(&item.path(), &[], text_files, cancelled, files, uncertain, empty_folders, errors)
                 }
             }
             Ok(kind) if kind.is_file() && BookFormat::listed(&item.path(), text_files, || None) => {
@@ -131,9 +131,11 @@ fn enumerate(
     }
 }
 
+/// `storage` is the storage root with the device's and apps' folders in it
+/// (`CorePaths::app_folders`).
 pub fn scan_roots(
     roots: &[PathBuf],
-    storage_root: Option<&Path>,
+    storage: Option<(&Path, &[&str])>,
     text_files: &TextFiles,
     previous: &LibraryIndex,
     retry: bool,
@@ -165,18 +167,9 @@ pub fn scan_roots(
             missing.push(root.to_owned());
             continue;
         }
-        let at_storage_root = storage_root == Some(root.as_path());
+        let skip = storage.filter(|(at, _)| *at == root.as_path()).map_or(&[][..], |(_, folders)| folders);
         let before = (paths.len(), empty_folders.len());
-        enumerate(
-            root,
-            at_storage_root,
-            text_files,
-            cancelled,
-            &mut paths,
-            &mut uncertain,
-            &mut empty_folders,
-            &mut errors,
-        );
+        enumerate(root, skip, text_files, cancelled, &mut paths, &mut uncertain, &mut empty_folders, &mut errors);
         // A library folder with no books beneath it still shows, even when it
         // holds other files (Kindle books, notes), so two library folders
         // never look like one. Below it, such folders stay hidden.

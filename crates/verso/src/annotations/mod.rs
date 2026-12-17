@@ -440,7 +440,7 @@ impl Collection {
                 Err(e) => return Err(e.into()),
             }
         }
-        if let (_, Some((_, err))) = atomic_batch(&dir, &to_write) {
+        if let (_, Some((_, err))) = atomic_batch(store.paths().sync_storage, &dir, &to_write) {
             return Err(err);
         }
         atomic(&manifest, &self.manifest)?;

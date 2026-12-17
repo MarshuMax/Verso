@@ -21,7 +21,7 @@ use super::{
 };
 use super::{Probe, dictzip::Definitions};
 use crate::i18n::L10n;
-use crate::store::{Store, atomic_bytes, default_dictionary_folders};
+use crate::store::{Store, atomic_bytes};
 use std::path::{Path, PathBuf};
 use std::sync::{
     Arc, Condvar, Mutex,
@@ -276,11 +276,10 @@ impl Warning {
 /// default folder is an ordinary empty installation; an absent folder the
 /// user added is reported.
 pub fn warnings(sources: &[Source], config_error: Option<&str>) -> Vec<Warning> {
-    let defaults = default_dictionary_folders();
     let config = config_error.map(|e| Warning::FolderSettings(e.to_owned()));
     let sources = sources.iter().filter_map(|s| match &s.status {
         SourceStatus::Available => None,
-        SourceStatus::Absent if s.native || s.downloads || defaults.contains(&s.root) => None,
+        SourceStatus::Absent if s.native || s.downloads || s.koreader => None,
         SourceStatus::Absent => Some(Warning::FolderAbsent(s.root.clone())),
         SourceStatus::Unreadable(e) => Some(Warning::Plain(e.clone())),
         SourceStatus::LimitReached => Some(Warning::FolderLimit(s.root.clone())),
@@ -430,7 +429,8 @@ impl Inner {
             &self.preferences.set(DEFAULT).dictionaries,
             current,
         ) {
-            Ok(mut catalog) => {
+            Ok(catalog) => {
+                let mut catalog = catalog.with_koreader(self.store.paths().koreader_dictionaries().as_deref());
                 let cache = self.store.dictionary_cache();
                 for dictionary in &mut catalog.dictionaries {
                     if dictionary.error.is_none()

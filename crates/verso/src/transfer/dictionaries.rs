@@ -198,7 +198,7 @@ impl Dictionaries {
     pub fn list(&self) -> Response {
         let folders = self.store.dictionary_folders();
         let catalog = match discover_catalog(&self.store.dictionary_dir(), &folders.folders, &[], &|| true) {
-            Ok(catalog) => catalog,
+            Ok(catalog) => catalog.with_koreader(self.store.paths().koreader_dictionaries().as_deref()),
             Err(e) => {
                 log::warn!("web app: discovering dictionaries: {e:#}");
                 return err(500, "Couldn't read installed dictionaries.");

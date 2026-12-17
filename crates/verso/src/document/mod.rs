@@ -5,7 +5,7 @@
 //! discovered font must register so crengine's `font_list_hash` stays stable
 //! across runs); `thread` serializes all engine work on `verso-book`;
 //! `prelayout` runs an interruptible child process at idle to warm `.cr3`
-//! layouts in crengine's disk cache.
+//! layouts in crengine's disk cache, behind the trait in `background`.
 //!
 //! Page labels resolve through `PageNumbering`, built in one place
 //! (`Reader::page_numbering` / `notes_numbering`): publisher page list
@@ -13,6 +13,7 @@
 //! a division on text offsets, so no labels move with the layout), then
 //! screen pages. A point with no known offset shows no generated label.
 
+pub mod background;
 mod crengine;
 pub mod pdf;
 pub mod prelayout;
@@ -26,6 +27,7 @@ use crate::page_layout::{PageLayout, PageNumbers};
 use crate::reader::hidden::Hidden;
 
 pub use crengine::{CreDocument, CreEngine};
+use verso_core::paths::CorePaths;
 
 /// Current page's metadata collected in a single engine snapshot.
 pub struct PageInfo {
@@ -882,13 +884,14 @@ pub struct Paths {
     pub font_dirs: Vec<PathBuf>,
     /// Default reading font family.
     pub font_face: String,
+    /// Sizes the cache.
+    pub free_space: verso_core::paths::FreeSpace,
 }
 
 impl Paths {
-    /// Device defaults, overridable with VERSO_FONT_DIRS
+    /// The app's folders, overridable with VERSO_FONT_DIRS
     /// (colon-separated), VERSO_FONT_FACE and VERSO_CACHE.
-    pub fn for_device() -> Self {
-        let device = crate::platform::storage::paths();
+    pub fn for_device(device: &CorePaths) -> Self {
         let font_dirs = match std::env::var("VERSO_FONT_DIRS") {
             Ok(v) => v.split(':').filter(|s| !s.is_empty()).map(PathBuf::from).collect(),
             Err(_) => with_font_packs(&device.font_dirs, device.font_packs.as_deref()),
@@ -898,6 +901,7 @@ impl Paths {
             cache: Some(device.cache.clone()),
             font_dirs,
             font_face: "Literata".into(),
+            free_space: device.free_space,
         };
         if let Ok(v) = std::env::var("VERSO_FONT_FACE") {
             p.font_face = v;

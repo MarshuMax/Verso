@@ -167,7 +167,7 @@ impl AboutPage {
             None => {
                 // The storage the books are on (/mnt/us on a Kindle), not the
                 // data folder, which on a desktop can be another filesystem.
-                let path = crate::store::storage_root().unwrap_or_else(|| self.env.store.root().to_path_buf());
+                let path = self.env.store.paths().storage.clone().unwrap_or_else(|| self.env.store.root());
                 Some(sysinfo::read_storage(path, self.env.waker.clone()))
             }
         };

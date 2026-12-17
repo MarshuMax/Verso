@@ -1289,7 +1289,7 @@ impl CatalogFolderScreen {
         // (`library_folders()` would read settings again per folder list,
         // and once per row before).
         let settings = self.store.settings();
-        let roots = crate::store::folder_paths(&settings);
+        let roots = self.store.folder_paths(&settings);
         let calibre = self.page == PageId::CalibreFolder;
         let chosen = if calibre { settings.calibre.folder } else { settings.catalog_folder };
         self.folders = self.offered(&roots);

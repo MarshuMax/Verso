@@ -2,6 +2,7 @@
 //! layout and the book thread's preview protocol, alignment, and page maps
 //! (the publisher's only).
 
+use super::background::{BackgroundLayout, Event, Job};
 use super::*;
 
 /// The page shown holds text offset `offset`, and `page_info` reports that
@@ -53,7 +54,28 @@ pub(super) fn position_checks(engine: &CreEngine, layout: &Layout, book: &std::p
     assert!(px100 > px75, "48 pt at 150 dpi lays out larger than 36 pt: {px100} vs {px75} pages");
 }
 
-/// The book thread previews text settings in partial layout and ends it
+/// The book thread's background layout in the test below: the book only gets
+/// its name in `before_open`, so an open that doesn't call it first fails.
+struct NamesTheBook {
+    from: std::path::PathBuf,
+    to: std::path::PathBuf,
+}
+
+impl BackgroundLayout for NamesTheBook {
+    fn before_open(&mut self, _: &CreEngine) {
+        if self.from.exists() {
+            std::fs::rename(&self.from, &self.to).unwrap();
+        }
+    }
+    fn laid_out(&mut self, _: &str, _: &std::path::Path, _: u32) {}
+    fn start(&mut self, _: &Job, _: Box<dyn Fn(Event) + Send>) {}
+    fn stop(&mut self, _: &str) {}
+    fn on_event(&mut self, _: Event) {}
+    fn shutdown(&mut self) {}
+}
+
+/// The book thread stops background layout before it opens a book. It
+/// previews text settings in partial layout and ends it
 /// with one full layout; books that can't lay out in part get full ones. Only
 /// opens and full layouts reply with `Opened`. A PDF keeps its contents
 /// across a relayout.
@@ -61,12 +83,14 @@ pub(super) fn preview_protocol_checks(engine: CreEngine, paths: Paths, layout: &
     use thread::{Command, Reply, Worker};
     let dir = tempfile::tempdir().unwrap();
     let book = dir.path().join("sections.epub");
-    write_sections_epub(&book, &(0..6).map(|n| chapter(n, 40)).collect::<Vec<_>>());
+    let unnamed = dir.path().join("sections.part");
+    write_sections_epub(&unnamed, &(0..6).map(|n| chapter(n, 40)).collect::<Vec<_>>());
     let single = dir.path().join("single.epub");
     write_sections_epub(&single, &[chapter(0, 240)]);
+    let background = NamesTheBook { from: unnamed, to: book.clone() };
     let worker = Worker::with_engine(
         engine,
-        paths,
+        move || (paths, Box::new(background)),
         300,
         verso_core::gfx::ColorMode::Gray8,
         verso_core::device::Waker::new(|| {}),

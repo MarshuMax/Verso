@@ -319,7 +319,7 @@ fn unsupported(e: anyhow::Error) -> Result<i32> {
 /// Runs Verso; the exit code for the launcher (0, or one a screen asked for).
 fn run() -> Result<i32> {
     if std::env::var("VERSO_SEARCH_BENCH").as_deref() == Ok("1") {
-        let store = store::Store::new();
+        let store = platform::storage::open_store();
         let ranks = store.opened().unwrap_or_default().ranks();
         println!("{}", library::search::benchmark(&store.library(), &ranks));
         return Ok(0);
@@ -329,7 +329,7 @@ fn run() -> Result<i32> {
         return Ok(0);
     }
     if std::env::var("VERSO_PREVIEW_BENCH").as_deref() == Ok("1") {
-        let store = store::Store::new();
+        let store = platform::storage::open_store();
         println!("{}", library::previews::benchmark(&store, &store.library(), &store.library_folders()));
         return Ok(0);
     }
@@ -337,7 +337,7 @@ fn run() -> Result<i32> {
         // Starts the book engine the way the book thread does: with the font
         // list from the last start, or writing it when there is none.
         let started = Instant::now();
-        let engine = document::CreEngine::new(document::Paths::for_device(), 300)?;
+        let engine = document::CreEngine::new(document::Paths::for_device(&platform::storage::core_paths()), 300)?;
         println!(
             "fonts: {} faces, engine ready in {:?}, font hash {:08x}",
             engine.fonts().len(),
@@ -347,11 +347,11 @@ fn run() -> Result<i32> {
         return Ok(0);
     }
     if std::env::var("VERSO_LANGUAGE_BENCH").as_deref() == Ok("1") {
-        println!("{}", library::language::benchmark(&store::Store::new().library()));
+        println!("{}", library::language::benchmark(&platform::storage::open_store().library()));
         return Ok(0);
     }
     if std::env::var("VERSO_COVER_BENCH").as_deref() == Ok("1") {
-        let store = store::Store::new();
+        let store = platform::storage::open_store();
         println!("{}", library::covers::benchmark(&store, &store.library()));
         return Ok(0);
     }
@@ -367,7 +367,7 @@ fn run() -> Result<i32> {
     };
     let platform_us = started.elapsed().as_micros();
     // One Store for every screen, so they share preferences and the dictionary service.
-    let store = store::Store::new();
+    let store = platform::storage::open_store();
     let settings = store.settings();
     platform.set_dark_refresh(settings.dark_refresh());
     let model = platform.model();
@@ -420,7 +420,8 @@ fn run() -> Result<i32> {
 
     let theme = ui::theme::Theme::for_dpi(info.dpi);
     let bounds = verso_core::geom::Rect::new(0, 0, info.width as i32, info.height as i32);
-    let worker = std::rc::Rc::new(document::thread::Worker::new(info.dpi, info.color, platform.waker()));
+    let setup = document::prelayout::book_thread_setup;
+    let worker = std::rc::Rc::new(document::thread::Worker::new(setup, info.dpi, info.color, platform.waker()));
     let store = store.with_fonts(worker.shared_fonts());
     worker.set_dark(settings.dark_mode);
     let t_screen = Instant::now();

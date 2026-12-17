@@ -91,7 +91,7 @@ enum Recorded {
 
 impl Store {
     fn catalogs_path(&self) -> std::path::PathBuf {
-        self.root.join(FILE)
+        self.paths.data.join(FILE)
     }
     /// The catalogue list to show. A broken file loads empty (and is set
     /// aside); a newer or unreadable one loads empty without being touched

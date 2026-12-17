@@ -31,8 +31,7 @@ pub use catalogs::Catalog;
 #[allow(unused_imports)]
 pub use catalogs::{MAX_CATALOG_FIELD_BYTES, MAX_CATALOG_URL_BYTES, MAX_CATALOGS};
 pub use dictionary_folders::{
-    MAX_DICTIONARY_FOLDERS, default_dictionary_folders, find_dictionary_folder, koreader_dictionary_folder,
-    with_dictionary_folder, without_dictionary_folder,
+    MAX_DICTIONARY_FOLDERS, find_dictionary_folder, with_dictionary_folder, without_dictionary_folder,
 };
 use serde::{Deserialize, Serialize};
 #[allow(unused_imports)]
@@ -45,7 +44,9 @@ pub use settings::{
 pub(crate) use settings::{DEFAULT_PAGE_FLASH, LEGACY_DRAWER_TILES};
 use settings::{normalize_settings, read_settings};
 use std::path::{Path, PathBuf};
+use verso_core::device::AwakeGuard;
 use verso_core::lock::MutexExt;
+use verso_core::paths::CorePaths;
 
 /// One catalogue's shared login, by catalogue id, with the address and
 /// credentials it was built from (an edit rebuilds it): the scheme and
@@ -230,16 +231,12 @@ pub(crate) fn remove_books_calls() -> usize {
 
 #[derive(Clone)]
 pub struct Store {
-    root: PathBuf,
-    /// The user's sleep pictures and their prepared copies: the device's
-    /// folders, or beside `root` when it is overridden (isolated state, tests).
+    /// Where everything is, as the app gave it: the data folder (`root`),
+    /// word-form packs, downloaded dictionaries, and the storage calls.
+    paths: std::sync::Arc<CorePaths>,
+    /// The user's sleep pictures and their prepared copies.
     sleep_pictures: PathBuf,
     sleep_cache: PathBuf,
-    /// Bundled word-form packs (`<lang>.vwf`), outside the user's data.
-    wordforms: PathBuf,
-    /// Downloaded dictionary packs (`/mnt/us/verso/dictionaries`), beside
-    /// `root` when it is overridden.
-    dictionary_downloads_dir: PathBuf,
     /// Dictionary downloads, made on first use.
     dictionary_downloads: std::sync::Arc<std::sync::OnceLock<std::sync::Arc<crate::dictionary::downloads::Downloads>>>,
     /// Catalogue downloads, made on first use. Stripped from worker clones
@@ -346,24 +343,13 @@ pub struct Store {
     fonts: Option<crate::document::thread::SharedFonts>,
 }
 impl Store {
-    pub fn new() -> Self {
-        let paths = crate::platform::storage::paths();
-        let root = std::env::var_os("VERSO_DATA").map_or_else(|| paths.data.clone(), PathBuf::from);
-        let (sleep_pictures, sleep_cache) = match std::env::var_os("VERSO_DATA") {
-            Some(_) => beside(&root),
-            None => (paths.sleep.clone(), paths.sleep_cache.clone()),
-        };
-        let wordforms = std::env::var_os("VERSO_WORDFORMS").map_or_else(|| paths.wordforms.clone(), PathBuf::from);
-        let dictionary_downloads_dir = match std::env::var_os("VERSO_DATA") {
-            Some(_) => root.parent().unwrap_or(&root).join("dictionaries"),
-            None => paths.dictionary_downloads.clone(),
-        };
+    /// A store on `paths`, with the folders of the user's sleep pictures and
+    /// of their prepared copies.
+    pub fn new(paths: CorePaths, sleep_pictures: PathBuf, sleep_cache: PathBuf) -> Self {
         Self {
-            root,
+            paths: std::sync::Arc::new(paths),
             sleep_pictures,
             sleep_cache,
-            wordforms,
-            dictionary_downloads_dir,
             dictionary_downloads: Default::default(),
             catalog_downloads: Default::default(),
             selected_home: Default::default(),
@@ -526,11 +512,9 @@ impl Store {
     /// itself must strip it.
     fn without_services(&self, keep_library_worker: bool) -> Self {
         let Self {
-            root,
+            paths,
             sleep_pictures,
             sleep_cache,
-            wordforms,
-            dictionary_downloads_dir,
             dictionary_downloads: _,
             catalog_downloads: _,
             dictionary_service: _,
@@ -571,11 +555,9 @@ impl Store {
             fonts,
         } = self;
         Self {
-            root: root.clone(),
+            paths: paths.clone(),
             sleep_pictures: sleep_pictures.clone(),
             sleep_cache: sleep_cache.clone(),
-            wordforms: wordforms.clone(),
-            dictionary_downloads_dir: dictionary_downloads_dir.clone(),
             dictionary_downloads: Default::default(),
             catalog_downloads: Default::default(),
             dictionary_service: Default::default(),
@@ -663,7 +645,7 @@ impl Store {
     /// catalogue downloads), made on first use. Worker clones keep it: it
     /// holds no `Store`, so it can't cycle.
     pub fn space(&self) -> &crate::library::intake::Space {
-        self.space.get_or_init(crate::library::intake::Space::new)
+        self.space.get_or_init(|| crate::library::intake::Space::new(self.paths.free_space))
     }
     /// Test-only: report free space through `free` instead of the device,
     /// for this store's shared reservation.
@@ -688,7 +670,7 @@ impl Store {
         if let Some(cached) = slot.as_ref() {
             return Ok(cached.clone());
         }
-        let s = normalize_settings(read_settings(&self.root.join("settings.json"))?);
+        let s = normalize_settings(read_settings(&self.paths.data.join("settings.json"))?);
         *slot = Some(s.clone());
         Ok(s)
     }
@@ -721,7 +703,7 @@ impl Store {
     /// Writes the normalized settings, the same ones it caches.
     fn write_settings_locked(&self, s: &Settings) -> Result<(u64, u64)> {
         let s = normalize_settings(s.clone());
-        atomic(&self.root.join("settings.json"), &s)?;
+        atomic(&self.paths.data.join("settings.json"), &s)?;
         *self.settings_cache.lock_unpoisoned() = Some(s);
         let before = self.settings_saves.fetch_add(1, std::sync::atomic::Ordering::Release);
         Ok((before, before + 1))
@@ -753,11 +735,11 @@ impl Store {
     /// Lenient on purpose: a failed read opens Library at the top, and the
     /// next browse saves over it, as any move would.
     pub fn navigation(&self) -> Navigation {
-        read(&self.root.join("library-navigation.json")).unwrap_or_default()
+        read(&self.paths.data.join("library-navigation.json")).unwrap_or_default()
     }
     pub fn save_navigation(&self, navigation: &Navigation) -> Result<()> {
         let started = std::time::Instant::now();
-        let result = atomic(&self.root.join("library-navigation.json"), navigation);
+        let result = atomic(&self.paths.data.join("library-navigation.json"), navigation);
         log::debug!("navigation write: {:?}, ok={}", started.elapsed(), result.is_ok());
         result
     }
@@ -765,10 +747,10 @@ impl Store {
     /// purpose: it's an estimate, and a failed read only restarts it from
     /// this session's samples.
     pub fn reading_speed(&self) -> Option<verso_core::reader::speed::ReadingSpeed> {
-        read(&self.root.join("reading-speed.json"))
+        read(&self.paths.data.join("reading-speed.json"))
     }
     pub fn save_reading_speed(&self, speed: &verso_core::reader::speed::ReadingSpeed) -> Result<()> {
-        atomic(&self.root.join("reading-speed.json"), speed)
+        atomic(&self.paths.data.join("reading-speed.json"), speed)
     }
     pub fn book(&self, id: &str) -> BookState {
         read(&self.book_path(id)).unwrap_or_default()
@@ -872,7 +854,7 @@ impl Store {
             changed.push((id.clone(), state));
         }
         // One data sync for them all; a failure keeps those renamed before it.
-        let (written, failed) = atomic_batch(&self.root.join("books"), &files);
+        let (written, failed) = atomic_batch(self.paths.sync_storage, &self.paths.data.join("books"), &files);
         if let Some((_, e)) = failed {
             error = Some(e);
         }
@@ -923,7 +905,8 @@ impl Store {
                 }
             }
         }
-        let (written, error) = atomic_batch_with_progress(&self.root.join("books"), &files, progress);
+        let (written, error) =
+            atomic_batch_with_progress(self.paths.sync_storage, &self.paths.data.join("books"), &files, progress);
         let error = error.map(|(index, e)| match index.and_then(|i| states.get(i)) {
             Some((id, _)) => e.context(format!("saving the reading state of {id}")),
             None => e.context("saving reading states"),
@@ -941,7 +924,7 @@ impl Store {
     /// stay. A state that can't be read is left as it is and its error
     /// returned once the rest are written.
     pub fn reset_stats(&self, book: Option<&str>) -> Result<()> {
-        crate::stats::store::reset_sessions(&self.root, book, crate::stats::Day::today())?;
+        crate::stats::store::reset_sessions(&self.paths.data, book, crate::stats::Day::today())?;
         let lock = self.lock_books();
         let ids: Vec<String> = match book {
             Some(id) => vec![id.to_owned()],
@@ -966,7 +949,7 @@ impl Store {
         if changes.is_empty() {
             return;
         }
-        if let Err(e) = crate::stats::store::record_finished(&self.root, changes) {
+        if let Err(e) = crate::stats::store::record_finished(&self.paths.data, changes) {
             log::warn!("saving finished dates in the statistics: {e:#}");
         }
     }
@@ -977,7 +960,7 @@ impl Store {
     /// Ids that have a reading-state record, from one directory listing, so
     /// books never opened cost no failed file open. None when listing fails.
     pub fn book_state_ids(&self) -> Option<std::collections::HashSet<String>> {
-        let entries = match std::fs::read_dir(self.root.join("books")) {
+        let entries = match std::fs::read_dir(self.paths.data.join("books")) {
             Ok(entries) => entries,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Some(Default::default()),
             Err(e) => {
@@ -1009,7 +992,7 @@ impl Store {
     pub fn remove_books<'a>(&self, ids: impl IntoIterator<Item = &'a str>) -> Result<()> {
         #[cfg(test)]
         REMOVE_BOOKS_CALLS.with(|n| n.set(n.get() + 1));
-        let books = self.root.join("books");
+        let books = self.paths.data.join("books");
         if frozen(&books) {
             return Ok(());
         }
@@ -1040,7 +1023,7 @@ impl Store {
     /// empty. The library worker, which saves over it, uses `library_to_edit`.
     pub fn library(&self) -> LibraryIndex {
         let started = std::time::Instant::now();
-        let index = read::<LibraryIndex>(&self.root.join("library.json"))
+        let index = read::<LibraryIndex>(&self.paths.data.join("library.json"))
             .filter(|index| index.version == LibraryIndex::VERSION)
             .map(normalized)
             .unwrap_or_default();
@@ -1059,7 +1042,7 @@ impl Store {
             version: u32,
         }
         let started = std::time::Instant::now();
-        let path = self.root.join("library.json");
+        let path = self.paths.data.join("library.json");
         let newer =
             |version: u32| anyhow::anyhow!("{} is from a newer Verso (index version {version})", path.display());
         let bytes = match std::fs::read(&path) {
@@ -1087,7 +1070,7 @@ impl Store {
     }
     pub fn save_library(&self, index: &LibraryIndex) -> Result<()> {
         let started = std::time::Instant::now();
-        let result = atomic(&self.root.join("library.json"), index);
+        let result = atomic(&self.paths.data.join("library.json"), index);
         // Every batch of covers saves the index: only a slow or failed save
         // is worth a line in a problem report.
         let elapsed = started.elapsed();
@@ -1103,7 +1086,7 @@ impl Store {
     }
     /// `covers/`: `sizes.json` and the shard folders the thumbnails are in.
     pub fn covers_dir(&self) -> PathBuf {
-        self.root.join("covers")
+        self.paths.data.join("covers")
     }
     /// The shard folder of a cover key's thumbnails: `covers/<first two
     /// hex digits>`. One flat folder of a large library's thumbnails would
@@ -1129,25 +1112,25 @@ impl Store {
     /// Full-resolution covers kept for Home's Continue reading card (at most
     /// one book at a time, separate from `covers/` shards).
     pub fn hero_cover_dir(&self) -> PathBuf {
-        self.root.join("home-covers")
+        self.paths.data.join("home-covers")
     }
     /// A high-resolution cover for Home's Continue reading slot at `width × height`.
     pub fn hero_cover_path(&self, key: &str, width: u32, height: u32) -> PathBuf {
         self.hero_cover_dir().join(format!("{key}-{width}x{height}.png"))
     }
     pub fn annotation_dir(&self) -> PathBuf {
-        self.root.join("annotations")
+        self.paths.data.join("annotations")
     }
     /// Markdown exports of highlights and notes, reachable over USB.
     pub fn export_dir(&self) -> PathBuf {
-        self.root.join("exports")
+        self.paths.data.join("exports")
     }
     /// Screenshots taken in the app, reachable over USB.
     pub fn screenshot_dir(&self) -> PathBuf {
-        self.root.join("screenshots")
+        self.paths.data.join("screenshots")
     }
     pub fn dictionary_dir(&self) -> PathBuf {
-        self.root.join("dictionaries")
+        self.paths.data.join("dictionaries")
     }
     /// The user's sleep pictures (`/mnt/us/verso/sleep`).
     pub fn sleep_dir(&self) -> PathBuf {
@@ -1161,21 +1144,27 @@ impl Store {
     /// User-installed Hunspell dictionaries (`.aff`/`.dic` pairs) for base
     /// forms, next to the native dictionaries folder.
     pub fn hunspell_dir(&self) -> PathBuf {
-        self.root.join("hunspell")
+        self.paths.data.join("hunspell")
     }
     pub fn dictionary_cache(&self) -> PathBuf {
-        self.root.join("dictionary-cache")
+        self.paths.data.join("dictionary-cache")
     }
     pub fn dictionary_preferences(&self) -> PathBuf {
-        self.root.join("dictionaries.json")
+        self.paths.data.join("dictionaries.json")
     }
     /// Where downloaded dictionary packs are installed, one folder each.
     pub fn dictionary_downloads_dir(&self) -> PathBuf {
-        self.dictionary_downloads_dir.clone()
+        self.paths.dictionary_downloads.clone()
     }
     /// The dictionary catalog and the `verso-dict-download` thread.
     pub fn dictionary_downloads(&self) -> std::sync::Arc<crate::dictionary::downloads::Downloads> {
-        self.dictionary_downloads.get_or_init(|| crate::dictionary::downloads::Downloads::new(self)).clone()
+        self.dictionary_downloads
+            .get_or_init(|| {
+                let updates = self.updates();
+                let keep_awake = Box::new(move || Some(AwakeGuard::new(updates.hold_awake())));
+                crate::dictionary::downloads::Downloads::new(self, keep_awake)
+            })
+            .clone()
     }
     /// Catalogue book downloads and the `verso-opds-download` thread.
     pub fn catalog_downloads(&self) -> std::sync::Arc<crate::opds::downloads::Downloads> {
@@ -1212,7 +1201,7 @@ impl Store {
     pub fn updates(&self) -> std::sync::Arc<crate::update::Updates> {
         self.updates
             .get_or_init(|| {
-                let paths = crate::update::Paths::for_device(&self.root);
+                let paths = crate::update::Paths::for_device(&self.paths.data);
                 let source = crate::update::Source::configured();
                 std::sync::Arc::new(crate::update::Updates::new(paths, source, self.wifi()))
             })
@@ -1277,24 +1266,33 @@ impl Store {
     /// the navigation and position writers, the dictionary service) would
     /// overwrite the edits. Never undone: the process exits.
     pub fn freeze(&self) {
-        log::info!("not saving anything more in {}: restarting to apply edits", self.root.display());
-        atomic::freeze(self.root.clone());
+        log::info!("not saving anything more in {}: restarting to apply edits", self.paths.data.display());
+        atomic::freeze(self.paths.data.clone());
     }
     /// Whether `freeze` stopped saving: writes under the data folder are
     /// skipped (`atomic_bytes` returns `Ok`), so a writer that tells the
     /// reader "saved" checks this first.
     pub fn frozen(&self) -> bool {
-        atomic::frozen(&self.root)
+        atomic::frozen(&self.paths.data)
+    }
+    /// The folders and storage calls the app gave.
+    pub fn paths(&self) -> &CorePaths {
+        &self.paths
     }
     /// Verso's data folder (`/mnt/us/verso/data` on the Kindle).
     pub fn root(&self) -> PathBuf {
-        self.root.clone()
+        self.paths.data.clone()
     }
     pub fn wordforms_dir(&self) -> PathBuf {
-        self.wordforms.clone()
+        self.paths.wordforms.clone()
     }
     pub fn library_folders(&self) -> Vec<PathBuf> {
-        folder_paths_with(self.settings(), std::env::var_os("VERSO_BOOKS"))
+        self.folder_paths(&self.settings())
+    }
+    /// The library roots a settings snapshot names, `VERSO_BOOKS` included,
+    /// for a caller already holding the settings (so it is read once).
+    pub fn folder_paths(&self, settings: &Settings) -> Vec<PathBuf> {
+        folder_paths_with(&self.paths, settings.clone(), std::env::var_os("VERSO_BOOKS"))
     }
     /// `VERSO_BOOKS` replaces the saved folder list (for development).
     pub fn library_folders_overridden() -> bool {
@@ -1310,69 +1308,47 @@ impl Store {
     }
     #[cfg(test)]
     pub fn at(root: PathBuf) -> Self {
-        Self {
-            // Inside the test's own folder, not beside it: most tests root
-            // the store directly in the temp folder, where `beside` would
-            // share one `/tmp/cache/sleep` between tests running side by side.
-            sleep_pictures: root.join("sleep"),
-            sleep_cache: root.join("cache").join("sleep"),
-            wordforms: root.join("wordforms"),
-            // Inside the test's own folder: tests run side by side.
-            dictionary_downloads_dir: root.join("dictionary-downloads"),
-            dictionary_downloads: Default::default(),
-            catalog_downloads: Default::default(),
-            root,
-            selected_home: Default::default(),
-            opened_leader: Default::default(),
-            settings_saves: Default::default(),
-            settings_cache: Default::default(),
-            l10n_override: None,
-            settings_write: Default::default(),
-            catalogs_cache: Default::default(),
-            catalogs_write: Default::default(),
-            catalog_auths: Default::default(),
-            catalog_saves: Default::default(),
-            book_saves: Default::default(),
-            removed_books: Default::default(),
-            bulk_saves: Default::default(),
-            dictionary_service: Default::default(),
-            dictionary_folder_revision: Default::default(),
-            library_worker: Default::default(),
-            space: Default::default(),
-            updates: Default::default(),
-            online: Default::default(),
-            sync: Default::default(),
-            wifi: Default::default(),
-            live_data_edited: Default::default(),
-            color: verso_core::gfx::ColorMode::Gray8,
-            panel: (0, 0),
-            model_name: String::new(),
-            page_buttons: false,
-            frame_tap: false,
-            eclipse_waveforms: false,
-            accelerometer: false,
-            page_animation: false,
-            keeps_light: false,
-            bluetooth: Default::default(),
-            light_sensor: Default::default(),
-            shown: std::sync::Arc::new(u8::MAX.into()),
-            ui_font_failed: Default::default(),
-            fonts: None,
-        }
+        // Inside the test's own folder, not beside it: most tests root the
+        // store directly in the temp folder, where folders beside it would
+        // be shared between tests running side by side.
+        let (pictures, cache) = (root.join("sleep"), root.join("cache").join("sleep"));
+        Self::new(test_paths(root), pictures, cache)
     }
     fn book_path(&self, id: &str) -> PathBuf {
-        self.root.join("books").join(format!("{id}.json"))
+        self.paths.data.join("books").join(format!("{id}.json"))
+    }
+}
+/// A test's own folders under `root`, with the repository's fonts and engine
+/// data, and storage calls that always succeed.
+#[cfg(test)]
+pub(crate) fn test_paths(root: PathBuf) -> CorePaths {
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    CorePaths {
+        storage: None,
+        storage_alias: None,
+        app_folders: &[],
+        library_folders: vec![root.join("documents")],
+        wordforms: root.join("wordforms"),
+        dictionary_downloads: root.join("dictionary-downloads"),
+        engine_data: repo.join("third_party/crengine/cr3gui/data"),
+        cache: root.join("cache"),
+        font_dirs: vec![
+            repo.join("assets/fonts"),
+            repo.join("assets/fonts/sim-scripts"),
+            repo.join("assets/font-packs/scripts"),
+            "/usr/share/fonts/liberation-serif-fonts".into(),
+            "/usr/share/fonts/liberation-mono-fonts".into(),
+        ],
+        font_packs: None,
+        koreader: None,
+        data: root,
+        sync_storage: |_| Ok(()),
+        free_space: |_| Ok(1 << 40),
     }
 }
 /// Proof that `Store::lock_books` is held.
 pub(crate) struct BookWrite {
     _guard: std::sync::MutexGuard<'static, ()>,
-}
-/// Sleep picture folders beside a data folder, as on the Kindle
-/// (`verso/data` → `verso/sleep`, `verso/cache/sleep`).
-fn beside(root: &Path) -> (PathBuf, PathBuf) {
-    let up = root.parent().unwrap_or(root);
-    (up.join("sleep"), up.join("cache").join("sleep"))
 }
 /// A read index with its paths normalized. Older desktop defaults included
 /// `crates/verso/../..`; normalizing cached paths too means a spelling change
@@ -1403,15 +1379,6 @@ pub fn book_id_with_size(path: &Path, size: u64) -> Result<String> {
         hash = (hash ^ b as u64).wrapping_mul(0x100000001b3);
     }
     Ok(format!("{hash:016x}"))
-}
-/// The user's storage (`platform::storage::DevicePaths::storage`).
-pub fn storage_root() -> Option<PathBuf> {
-    crate::platform::storage::paths().storage.clone()
-}
-/// The library before a folder list is saved (`documents` on a Kindle).
-/// Setup doesn't offer it as a choice: it finds the folders with books.
-pub fn default_library_folders() -> Vec<PathBuf> {
-    crate::platform::storage::paths().library_folders.clone()
 }
 
 impl BookState {
@@ -1511,25 +1478,23 @@ pub fn narrowed_to(folders: &[PathBuf], folder: &Path) -> Option<Vec<PathBuf>> {
     Some(result)
 }
 
-/// The library roots a settings snapshot names, `VERSO_BOOKS` included,
-/// for a caller already holding the settings (so it is read once).
-pub fn folder_paths(settings: &Settings) -> Vec<PathBuf> {
-    folder_paths_with(settings.clone(), std::env::var_os("VERSO_BOOKS"))
-}
-
-fn folder_paths_with(settings: Settings, override_folders: Option<std::ffi::OsString>) -> Vec<PathBuf> {
+fn folder_paths_with(
+    paths: &CorePaths,
+    settings: Settings,
+    override_folders: Option<std::ffi::OsString>,
+) -> Vec<PathBuf> {
     let folders = override_folders
         .map(|value| std::env::split_paths(&value).collect())
         .or(settings.library_folders)
         .or_else(|| settings.library_folder.map(|p| vec![p]))
-        .unwrap_or_else(default_library_folders);
+        .unwrap_or_else(|| paths.library_folders.clone());
     let mut resolved = Vec::new();
     for folder in folders {
         let folder =
             if folder.is_relative() { std::env::current_dir().unwrap_or_default().join(folder) } else { folder };
         // Saved through KOReader's home folder as `/mnt/base-us/…` before
         // that was respelled: the same folder as `/mnt/us/…`.
-        let folder = crate::platform::storage::on_storage(&folder);
+        let folder = paths.on_storage(&folder);
         if !resolved.contains(&folder) {
             resolved.push(folder);
         }
@@ -1880,16 +1845,17 @@ mod tests {
     }
     #[test]
     fn folder_lists_preserve_spaces_and_override_legacy_settings() {
+        let paths = test_paths("/data".into());
         let mut settings = Settings { library_folder: Some("/old".into()), ..Default::default() };
-        assert_eq!(folder_paths_with(settings.clone(), None), vec![PathBuf::from("/old")]);
+        assert_eq!(folder_paths_with(&paths, settings.clone(), None), vec![PathBuf::from("/old")]);
         settings.library_folders =
             Some(vec!["/mnt/us/documents".into(), "/mnt/us/My Library".into(), "/mnt/us/My Library".into()]);
         assert_eq!(
-            folder_paths_with(settings.clone(), None),
+            folder_paths_with(&paths, settings.clone(), None),
             vec![PathBuf::from("/mnt/us/documents"), PathBuf::from("/mnt/us/My Library")]
         );
         assert_eq!(
-            folder_paths_with(settings, Some("/override one:/override two".into())),
+            folder_paths_with(&paths, settings, Some("/override one:/override two".into())),
             vec![PathBuf::from("/override one"), PathBuf::from("/override two")]
         );
     }

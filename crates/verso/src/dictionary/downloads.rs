@@ -34,9 +34,9 @@ use super::worker::Service;
 use crate::net::{Client, FetchError, SaveError};
 use crate::platform::wifi::Hold;
 use crate::store::{Store, atomic_bytes};
-use crate::update::download::{FreeSpace, MIN_BATTERY, Pacer, SPACE_MARGIN, archive_url, forget_other_downloads};
-use crate::update::{AwakeGuard, CheckError, Timeouts};
-use verso_core::device::{Battery, Waker};
+use crate::update::download::{MIN_BATTERY, Pacer, SPACE_MARGIN, archive_url, forget_other_downloads};
+use crate::update::{CheckError, Timeouts};
+use verso_core::device::{Battery, KeepAwake, Waker};
 
 /// The catalog, on the same bucket as releases. `VERSO_DICTIONARY_URL`
 /// replaces it.
@@ -487,12 +487,15 @@ pub(crate) type Reach = dyn Fn(&dyn Fn() -> bool) -> Result<Option<Hold>, CheckE
 /// A job and the battery reading taken when it was asked for.
 type Queued = (Job, Option<Battery>);
 
+/// Reads the bytes free on the storage holding a path.
+type FreeSpace = dyn Fn(&Path) -> io::Result<u64> + Send + Sync;
+
 /// What downloads ask of the device; tests replace it.
 pub(crate) struct Device {
     /// Gets on the network; in Automatic Wi-Fi mode, holds Wi-Fi on.
     pub reach: Box<Reach>,
     /// Keeps the device awake while the guard lives.
-    pub keep_awake: Box<dyn Fn() -> Option<AwakeGuard> + Send + Sync>,
+    pub keep_awake: KeepAwake,
     pub free_space: Box<FreeSpace>,
 }
 
@@ -523,13 +526,12 @@ pub struct Downloads {
 }
 
 impl Downloads {
-    pub fn new(store: &Store) -> Arc<Self> {
+    pub fn new(store: &Store, keep_awake: KeepAwake) -> Arc<Self> {
         let updates = store.updates();
-        let awake = updates.clone();
         let device = Device {
             reach: Box::new(move |cancelled| updates.reach_network("a dictionary download", cancelled)),
-            keep_awake: Box::new(move || Some(awake.hold_awake())),
-            free_space: Box::new(crate::update::download::free_space),
+            keep_awake,
+            free_space: Box::new(store.paths().free_space),
         };
         let folder = Folder::new(store.dictionary_downloads_dir());
         Arc::new(Self::with(folder, Source::configured(), crate::update::app_version(), device, Service::shared(store)))

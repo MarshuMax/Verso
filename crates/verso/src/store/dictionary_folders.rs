@@ -35,26 +35,21 @@ pub struct DictionaryFolders {
     pub error: Option<String>,
 }
 
-/// KOReader's standard StarDict folder, the default and the Settings preset;
-/// None where the device has no KOReader.
-pub fn koreader_dictionary_folder() -> Option<PathBuf> {
-    crate::platform::storage::paths().koreader.as_ref().map(|k| k.join("data/dict"))
-}
-
-pub fn default_dictionary_folders() -> Vec<PathBuf> {
-    koreader_dictionary_folder().into_iter().collect()
-}
-
 impl Store {
+    /// KOReader's StarDict folder when there is one, until the user edits the
+    /// list.
+    fn default_dictionary_folders(&self) -> Vec<PathBuf> {
+        self.paths.koreader_dictionaries().into_iter().collect()
+    }
     pub fn dictionary_folders(&self) -> DictionaryFolders {
-        load(&self.root.join(FILE), default_dictionary_folders)
+        load(&self.paths.data.join(FILE), || self.default_dictionary_folders())
     }
     /// Replaces the external folder list atomically. An empty list means
     /// native-only and is kept as such (defaults are never reseeded).
     pub fn save_dictionary_folders(&self, folders: &[PathBuf]) -> Result<()> {
         let folders = clean(folders.iter().cloned())?;
         let _guard = WRITE.lock_unpoisoned();
-        let result = atomic(&self.root.join(FILE), &Record { version: VERSION, folders });
+        let result = atomic(&self.paths.data.join(FILE), &Record { version: VERSION, folders });
         SAVES.fetch_add(1, Ordering::Relaxed);
         self.dictionary_folder_revision.fetch_add(1, Ordering::Relaxed);
         result
@@ -160,8 +155,8 @@ mod tests {
         let root = temp();
         let path = root.join(FILE);
         assert_eq!(load(&path, kindle), DictionaryFolders { folders: kindle(), error: None });
-        assert_eq!(Store::at(root.clone()).dictionary_folders().folders, default_dictionary_folders());
         let store = Store::at(root.clone());
+        assert_eq!(store.dictionary_folders().folders, store.default_dictionary_folders());
         store.save_dictionary_folders(&[])?;
         assert_eq!(load(&path, kindle), DictionaryFolders::default(), "removed KOReader is not reseeded");
         store.save_dictionary_folders(&["/a/./b/../c".into(), "/a/c".into(), "/a".into()])?;

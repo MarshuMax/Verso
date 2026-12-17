@@ -301,10 +301,10 @@ impl Background {
             let (channel, store, roots, text_files) = (&self.channel, &self.store, &self.roots, &self.text_files);
             let (built, grouped) = (&mut self.collections, &mut self.groups);
             // Checkpoints happen only when the scan found new files to read.
-            let storage_root = crate::store::storage_root();
+            let paths = store.paths();
             scan_roots(
                 roots,
-                storage_root.as_deref(),
+                paths.storage.as_deref().map(|root| (root, paths.app_folders)),
                 text_files,
                 &self.index,
                 retry,

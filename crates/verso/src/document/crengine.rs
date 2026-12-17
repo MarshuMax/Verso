@@ -270,7 +270,7 @@ impl CreEngine {
     pub fn new(paths: Paths, dpi: u32) -> Result<Self> {
         let free = paths.cache.as_deref().and_then(|dir| {
             let _ = std::fs::create_dir_all(dir);
-            crate::update::download::free_space(dir).ok()
+            (paths.free_space)(dir).ok()
         });
         Self::with_cache_limit(paths, dpi, cache_limit_for(free))
     }

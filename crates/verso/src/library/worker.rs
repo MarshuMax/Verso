@@ -7,7 +7,6 @@
 //! the worker thread's state; its methods live in `background`, `cover_work`
 //! and `warm`. `types` holds the shared types and `scan` the folder scan.
 use super::collections::{self, Collections, Navigation};
-use super::discovery;
 use super::format::{BookFormat, TextFiles};
 use super::groups::{self, Browse, Groups};
 use super::home::Summary;

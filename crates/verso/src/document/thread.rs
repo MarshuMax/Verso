@@ -6,8 +6,9 @@
 //! Rendered pages reuse buffers from a bounded `PixelPool`
 //! (at most 4 buffers / 32 MiB) and closing a book drops pooled buffers and
 //! calls `malloc_trim(0)` so glibc returns freed arenas to the OS. Before any
-//! book open, `prelayout.before_open` kills any idle pre-layout child and
-//! reloads crengine's cache index if a run started laying out a book. An open
+//! book open, `prelayout.before_open` (the app's `BackgroundLayout`) kills any
+//! idle pre-layout child and reloads crengine's cache index if a run started
+//! laying out a book. An open
 //! or relayout sends `Reply::Opened` and the first page. `Opened` carries the
 //! publisher's page map, empty when the book has none: Verso never builds a
 //! synthetic one (on a huge book it takes minutes on the Kindle). Contents
@@ -45,8 +46,8 @@ mod placement;
 mod pool;
 mod render;
 
+use super::background::{self, BackgroundLayout, Job};
 use super::pdf::{self, PdfDocument, PdfView};
-use super::prelayout::{self, Job, Runner};
 use super::{
     CreDocument, CreEngine, Document, FontFace, FontHinting, Layout, Link, Metadata, Opening, PageMap, Paths, Position,
     SearchBatch, SearchStatus, Selection, SelectionQuery, TextLine, TextShaping, TocEntry, Typography, ViewerImage,
@@ -228,7 +229,7 @@ pub enum Command {
     /// Stops a background layout at once (sleep).
     StopPrelayout,
     /// From the thread reading a background layout's reports.
-    PrelayoutEvent(prelayout::Event),
+    PrelayoutEvent(background::Event),
     /// Loads fonts and hyphenation, once the first frame is on screen. A
     /// command sent before it, such as opening a book at once, loads them first.
     Start,
@@ -360,16 +361,29 @@ pub struct Worker {
     dark: Arc<AtomicBool>,
 }
 impl Worker {
-    pub fn new(dpi: u32, color: ColorMode, waker: Waker) -> Self {
-        Self::spawn(Paths::for_device, dpi, color, waker, None)
+    /// `setup` gives the engine's folders and the app's background layout;
+    /// it runs on the book thread, once that thread is asked for something.
+    pub fn new(
+        setup: impl FnOnce() -> (Paths, Box<dyn BackgroundLayout>) + Send + 'static,
+        dpi: u32,
+        color: ColorMode,
+        waker: Waker,
+    ) -> Self {
+        Self::spawn(setup, dpi, color, waker, None)
     }
     /// A book thread on an engine already started (crengine is one per process).
     #[cfg(test)]
-    pub fn with_engine(engine: CreEngine, paths: Paths, dpi: u32, color: ColorMode, waker: Waker) -> Self {
-        Self::spawn(move || paths, dpi, color, waker, Some(engine))
+    pub fn with_engine(
+        engine: CreEngine,
+        setup: impl FnOnce() -> (Paths, Box<dyn BackgroundLayout>) + Send + 'static,
+        dpi: u32,
+        color: ColorMode,
+        waker: Waker,
+    ) -> Self {
+        Self::spawn(setup, dpi, color, waker, Some(engine))
     }
     fn spawn(
-        resolve_paths: impl FnOnce() -> Paths + Send + 'static,
+        setup: impl FnOnce() -> (Paths, Box<dyn BackgroundLayout>) + Send + 'static,
         dpi: u32,
         color: ColorMode,
         waker: Waker,
@@ -394,8 +408,7 @@ impl Worker {
                     Ok(Command::Shutdown) | Err(_) => return,
                     Ok(command) => Some(command),
                 };
-                let paths = resolve_paths();
-                let prelayout = Runner::new(paths.cache.as_deref());
+                let (paths, prelayout) = setup();
                 let engine = engine.map_or_else(|| CreEngine::new(paths, dpi), Ok);
                 let engine = match engine {
                     Ok(e) => e,
@@ -533,7 +546,7 @@ struct SearchTask {
 struct EngineLoop {
     engine: CreEngine,
     font_hash: u32,
-    prelayout: Runner,
+    prelayout: Box<dyn BackgroundLayout>,
     commands: mpsc::Receiver<Command>,
     /// For the background layout's report reader.
     own: mpsc::Sender<Command>,
@@ -977,9 +990,10 @@ impl EngineLoop {
                 self.close_book();
                 let own = self.own.clone();
                 let job = Job { layout, typography, page, dpi: self.dpi, font_hash: self.font_hash };
-                self.prelayout.start(&job, move |event| {
+                let events = move |event| {
                     let _ = own.send(Command::PrelayoutEvent(event));
-                });
+                };
+                self.prelayout.start(&job, Box::new(events));
             }
             Command::StopPrelayout => self.prelayout.stop("asked to"),
             Command::PrelayoutEvent(event) => self.prelayout.on_event(event),
@@ -1070,7 +1084,7 @@ impl EngineLoop {
                 crate::library::epub::refuse_drm(&path)?;
             }
             let mut d = self.engine.open_with_language(&path, language, &layout, Some((typography, page)))?;
-            let key = prelayout::key(&layout, typography, page, self.dpi, self.font_hash, language);
+            let key = background::key(&layout, typography, page, self.dpi, self.font_hash, language);
             self.prelayout.laid_out(&key, &path, d.stats.layout_ms);
             self.open_book = Some((path, layout, language.to_owned()));
             self.fallback_language = language.to_owned();
@@ -1203,7 +1217,7 @@ impl EngineLoop {
             if let Some(rtl) = rtl {
                 layout.rtl = rtl;
             }
-            let key = prelayout::key(layout, &typography, &page, self.dpi, self.font_hash, opened_in);
+            let key = background::key(layout, &typography, &page, self.dpi, self.font_hash, opened_in);
             self.prelayout.laid_out(&key, path, layout_ms);
         }
         Ok(true)

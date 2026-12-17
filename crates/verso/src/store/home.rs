@@ -30,7 +30,7 @@ impl Store {
     /// Only reads the small summary file. Does not load the index, per-book
     /// records, source EPUBs, covers or collection hierarchy.
     pub fn home_summary(&self) -> Option<Summary> {
-        let path = self.root.join("home.json");
+        let path = self.paths.data.join("home.json");
         if std::fs::metadata(&path).ok()?.len() > MAX_BYTES {
             return None;
         }
@@ -50,7 +50,7 @@ impl Store {
 
     /// Only reads the small opened-order file; None when missing or invalid.
     pub fn opened(&self) -> Option<Opened> {
-        let path = self.root.join("opened.json");
+        let path = self.paths.data.join("opened.json");
         if std::fs::metadata(&path).ok()?.len() > MAX_OPENED_BYTES {
             return None;
         }
@@ -200,8 +200,8 @@ impl Store {
     }
 
     fn invalidate_home_locked(&self) {
-        let _ = std::fs::remove_file(self.root.join("home.json"));
-        let _ = std::fs::remove_file(self.root.join("opened.json"));
+        let _ = std::fs::remove_file(self.paths.data.join("home.json"));
+        let _ = std::fs::remove_file(self.paths.data.join("opened.json"));
         *self.opened_leader.lock().unwrap() = None;
     }
     #[cfg(test)]
@@ -239,7 +239,7 @@ impl Store {
         }
         let bytes = serde_json::to_vec(summary)?;
         ensure!(bytes.len() as u64 <= MAX_BYTES, "Home summary exceeds display-cache limit");
-        atomic_bytes(&self.root.join("home.json"), &bytes)
+        atomic_bytes(&self.paths.data.join("home.json"), &bytes)
     }
 
     /// Returns whether the file changed.
@@ -256,7 +256,7 @@ impl Store {
     fn write_opened(&self, opened: &Opened) {
         #[cfg(test)]
         OPENED_WRITES.with(|n| n.set(n.get() + 1));
-        let path = self.root.join("opened.json");
+        let path = self.paths.data.join("opened.json");
         let result = serde_json::to_vec(opened).map_err(anyhow::Error::from).and_then(|bytes| {
             ensure!(bytes.len() as u64 <= MAX_OPENED_BYTES, "opened order exceeds display-cache limit");
             super::atomic_bytes(&path, &bytes)
@@ -359,7 +359,7 @@ impl Store {
         summary.library_scope = scope;
         let result = self.persist_home(&summary, existing.as_ref());
         if result.is_err() {
-            let _ = std::fs::remove_file(self.root.join("home.json"));
+            let _ = std::fs::remove_file(self.paths.data.join("home.json"));
         }
         result
     }

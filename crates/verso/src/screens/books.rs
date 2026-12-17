@@ -452,7 +452,7 @@ pub struct Books {
 }
 impl Books {
     pub fn new(t: &Theme, screen: Rect, worker: Rc<Worker>) -> Self {
-        Self::with_store(t, screen, worker, Store::new())
+        Self::with_store(t, screen, worker, crate::platform::storage::open_store())
     }
     /// Screens sharing one Store also share its dictionary service.
     pub fn with_store(t: &Theme, screen: Rect, worker: Rc<Worker>, store: Store) -> Self {

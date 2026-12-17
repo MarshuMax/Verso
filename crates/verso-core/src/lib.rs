@@ -9,5 +9,6 @@ pub mod dictionary;
 pub mod geom;
 pub mod gfx;
 pub mod lock;
+pub mod paths;
 pub mod perf;
 pub mod reader;

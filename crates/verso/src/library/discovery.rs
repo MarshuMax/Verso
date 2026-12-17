@@ -49,7 +49,7 @@ pub struct Sources {
     /// Listed even without books: the saved list.
     pub fixed: Vec<PathBuf>,
     /// The storage root whose top-level folders are walked
-    /// (`store::storage_root`); None discovers nothing (`VERSO_BOOKS`).
+    /// (`DevicePaths::storage`); None discovers nothing (`VERSO_BOOKS`).
     pub root: Option<PathBuf>,
     /// KOReader's `settings.reader.lua`.
     pub koreader_settings: Option<PathBuf>,

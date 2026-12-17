@@ -6,6 +6,7 @@ use serde::Serialize;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use verso_core::lock::MutexExt;
+use verso_core::paths::SyncStorage;
 
 pub(crate) fn read<T: serde::de::DeserializeOwned>(path: &Path) -> Option<T> {
     match std::fs::read(path) {
@@ -140,10 +141,10 @@ pub(crate) fn batch_sync_count() -> usize {
 }
 
 /// Flushes dirty data written to `dir` before a multi-file batch rename.
-fn sync_batch_data(dir: &Path) -> Result<()> {
+fn sync_batch_data(sync_storage: SyncStorage, dir: &Path) -> Result<()> {
     #[cfg(test)]
     BATCH_SYNCS.with(|n| n.set(n.get() + 1));
-    crate::platform::storage::sync_storage(dir)
+    Ok(sync_storage(dir)?)
 }
 
 /// Every record under the data folder is written here (or by `atomic` /
@@ -198,11 +199,16 @@ pub(crate) fn atomic_bytes(path: &Path, bytes: &[u8]) -> Result<()> {
 /// Returns `(written, error)` where `written` is how many files were renamed
 /// into place and `error` carries the failing file index (`None` for a batch or
 /// directory sync failure).
-pub(crate) fn atomic_batch(dir: &Path, files: &[(String, Vec<u8>)]) -> (usize, Option<(Option<usize>, anyhow::Error)>) {
-    atomic_batch_with_progress(dir, files, &mut |_, _| {})
+pub(crate) fn atomic_batch(
+    sync_storage: SyncStorage,
+    dir: &Path,
+    files: &[(String, Vec<u8>)],
+) -> (usize, Option<(Option<usize>, anyhow::Error)>) {
+    atomic_batch_with_progress(sync_storage, dir, files, &mut |_, _| {})
 }
 
 pub(super) fn atomic_batch_with_progress(
+    sync_storage: SyncStorage,
     dir: &Path,
     files: &[(String, Vec<u8>)],
     progress: &mut dyn FnMut(usize, usize),
@@ -271,7 +277,7 @@ pub(super) fn atomic_batch_with_progress(
         staged.push((tmp, path));
     }
 
-    if let Err(e) = sync_batch_data(dir) {
+    if let Err(e) = sync_batch_data(sync_storage, dir) {
         for (t, _) in &staged {
             let _ = std::fs::remove_file(t);
         }
@@ -295,11 +301,11 @@ pub(super) fn atomic_batch_with_progress(
     if written > 0 {
         // Flush the renamed inodes too: on Linux VFAT, `sync_dir` does not
         // write their size and start cluster into the target directory entries.
-        let post_sync = crate::platform::storage::sync_storage(dir);
+        let post_sync = sync_storage(dir);
         let dir_sync = sync_dir(dir, known);
         if rename_error.is_none() {
             if let Err(e) = post_sync {
-                return (written, Some((None, e)));
+                return (written, Some((None, e.into())));
             }
             if let Err(e) = dir_sync {
                 return (written, Some((None, e)));

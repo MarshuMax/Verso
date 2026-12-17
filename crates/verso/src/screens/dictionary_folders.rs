@@ -14,8 +14,7 @@ use crate::screens::books::Details;
 use crate::screens::folders::{FolderPicker, FolderTarget, display_folder};
 use crate::screens::{Action, EventCx, Screen};
 use crate::store::{
-    MAX_DICTIONARY_FOLDERS, Store, find_dictionary_folder, koreader_dictionary_folder, with_dictionary_folder,
-    without_dictionary_folder,
+    MAX_DICTIONARY_FOLDERS, Store, find_dictionary_folder, with_dictionary_folder, without_dictionary_folder,
 };
 use crate::ui::gesture::Gesture;
 use crate::ui::theme::{INK, INK_FILL, INK2, LINE, PAPER, Theme};
@@ -136,6 +135,7 @@ impl DictionaryFolders {
         top.place(screen, t);
         let content = screen.split_top(t.top_bar).1.inset(t.margin);
         let worker = Worker::new(store.clone(), waker);
+        let preset = store.paths().koreader_dictionaries();
         let mut this = Self {
             top,
             store,
@@ -148,7 +148,7 @@ impl DictionaryFolders {
             folders: Vec::new(),
             config_error: None,
             saves_seen: 0,
-            preset: koreader_dictionary_folder(),
+            preset,
             sources: Vec::new(),
             dictionaries: Vec::new(),
             removes: Vec::new(),

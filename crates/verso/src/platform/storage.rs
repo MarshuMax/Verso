@@ -1,11 +1,14 @@
 //! Where things live on the device, and how its storage behaves. Every
 //! device path outside `platform/` comes from [`paths`]; the `VERSO_*`
-//! development overrides stay with the code that reads each path.
+//! development overrides stay with the code that reads each path. Modules
+//! that move to `verso-core` get [`core_paths`] passed in instead.
 
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
-use anyhow::Result;
+use verso_core::paths::{CorePaths, respelled};
+
+use crate::store::Store;
 
 /// The device's folders. Built once per process.
 #[derive(Clone, Debug)]
@@ -221,20 +224,54 @@ fn device() -> DevicePaths {
     }
 }
 
-/// `path` spelled under the storage (`DevicePaths::storage`) when it names
-/// a place through `storage_alias`, so one folder has one path: two
-/// spellings would list it twice and scan its books twice.
+/// What the core gets of [`paths`], with the `VERSO_DATA` and
+/// `VERSO_WORDFORMS` overrides applied.
+pub fn core_paths() -> CorePaths {
+    let paths = paths();
+    let overridden = std::env::var_os("VERSO_DATA").map(PathBuf::from);
+    let dictionary_downloads = match &overridden {
+        Some(data) => data.parent().unwrap_or(data).join("dictionaries"),
+        None => paths.dictionary_downloads.clone(),
+    };
+    CorePaths {
+        storage: paths.storage.clone(),
+        storage_alias: paths.storage_alias.clone(),
+        app_folders: paths.app_folders,
+        library_folders: paths.library_folders.clone(),
+        data: overridden.unwrap_or_else(|| paths.data.clone()),
+        wordforms: std::env::var_os("VERSO_WORDFORMS").map_or_else(|| paths.wordforms.clone(), PathBuf::from),
+        dictionary_downloads,
+        engine_data: paths.engine_data.clone(),
+        cache: paths.cache.clone(),
+        font_dirs: paths.font_dirs.clone(),
+        font_packs: paths.font_packs.clone(),
+        koreader: paths.koreader.clone(),
+        sync_storage,
+        free_space: crate::update::download::free_space,
+    }
+}
+
+/// A `Store` on this device's folders.
+pub fn open_store() -> Store {
+    let core = core_paths();
+    let (pictures, cache) = match std::env::var_os("VERSO_DATA") {
+        Some(_) => beside(&core.data),
+        None => (paths().sleep.clone(), paths().sleep_cache.clone()),
+    };
+    Store::new(core, pictures, cache)
+}
+
+/// Sleep picture folders beside a data folder, as on the Kindle
+/// (`verso/data` → `verso/sleep`, `verso/cache/sleep`).
+fn beside(root: &Path) -> (PathBuf, PathBuf) {
+    let up = root.parent().unwrap_or(root);
+    (up.join("sleep"), up.join("cache").join("sleep"))
+}
+
+/// [`CorePaths::on_storage`] for this device.
 pub fn on_storage(path: &Path) -> PathBuf {
     let p = paths();
     respelled(path, p.storage.as_deref(), p.storage_alias.as_deref())
-}
-
-fn respelled(path: &Path, storage: Option<&Path>, alias: Option<&Path>) -> PathBuf {
-    match (storage, alias.and_then(|alias| path.strip_prefix(alias).ok())) {
-        (Some(storage), Some(rest)) if rest.as_os_str().is_empty() => storage.to_path_buf(),
-        (Some(storage), Some(rest)) => storage.join(rest),
-        _ => path.to_path_buf(),
-    }
 }
 
 /// Flushes data written under `dir` to its storage. On the Kindle,
@@ -242,14 +279,14 @@ fn respelled(path: &Path, storage: Option<&Path>, alias: Option<&Path>) -> PathB
 /// PW5 4.9) and whenever Amazon's FUSE daemon omits `FUSE_SYNCFS`, so
 /// `sync(2)` flushes the backing filesystem. On Linux desktop, `syncfs(dir)`
 /// avoids syncing unrelated host disks.
-pub fn sync_storage(dir: &Path) -> Result<()> {
+pub fn sync_storage(dir: &Path) -> std::io::Result<()> {
     #[cfg(all(feature = "desktop", target_os = "linux"))]
     {
         use std::os::fd::AsRawFd;
         let folder = std::fs::File::open(dir)?;
         // SAFETY: folder is a valid open file descriptor for the duration of the call.
         if unsafe { libc::syncfs(folder.as_raw_fd()) } != 0 {
-            return Err(std::io::Error::last_os_error().into());
+            return Err(std::io::Error::last_os_error());
         }
         Ok(())
     }
@@ -265,21 +302,6 @@ pub fn sync_storage(dir: &Path) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn the_storage_alias_is_spelled_under_the_storage() {
-        let (us, base) = (Some(Path::new("/mnt/us")), Some(Path::new("/mnt/base-us")));
-        for (path, expected) in [
-            ("/mnt/base-us/FB2", "/mnt/us/FB2"),
-            ("/mnt/base-us", "/mnt/us"),
-            ("/mnt/us/FB2", "/mnt/us/FB2"),
-            // Whole components only.
-            ("/mnt/base-usb/FB2", "/mnt/base-usb/FB2"),
-        ] {
-            assert_eq!(respelled(Path::new(path), us, base), Path::new(expected), "{path}");
-        }
-        assert_eq!(respelled(Path::new("/mnt/base-us/FB2"), us, None), Path::new("/mnt/base-us/FB2"));
-    }
 
     #[test]
     fn kobo_keeps_verso_in_its_app_folder_and_reads_books_from_all_storage() {

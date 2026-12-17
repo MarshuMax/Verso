@@ -25,8 +25,7 @@ use super::{Book, Cover, LibraryIndex, Metadata};
 use crate::store::{Store, book_id_with_size};
 use verso_core::lock::MutexExt;
 
-/// Test-only free-space probe, shaped like updates' real one.
-#[cfg(test)]
+/// Reads the bytes free on the storage holding a path.
 pub(crate) type FreeSpace = Arc<dyn Fn(&Path) -> io::Result<u64> + Send + Sync>;
 
 /// Free space kept in reserve before writing an upload or download (50 MiB).
@@ -127,34 +126,18 @@ impl std::error::Error for Error {}
 #[derive(Clone)]
 pub struct Space {
     pending: Arc<Mutex<u64>>,
-    /// Test-only free-space probe; production reads the real filesystem.
-    #[cfg(test)]
-    free: Arc<Mutex<Option<FreeSpace>>>,
+    free: FreeSpace,
 }
 
 impl Space {
-    pub(crate) fn new() -> Self {
-        Self {
-            pending: Arc::new(Mutex::new(0)),
-            #[cfg(test)]
-            free: Arc::new(Mutex::new(None)),
-        }
+    pub(crate) fn new(free: verso_core::paths::FreeSpace) -> Self {
+        Self { pending: Arc::new(Mutex::new(0)), free: Arc::new(free) }
     }
 
     /// Test-only: report free space through `free` instead of the device.
     #[cfg(test)]
     pub(crate) fn with_free(free: FreeSpace) -> Self {
-        let space = Self::new();
-        *space.free.lock_unpoisoned() = Some(free);
-        space
-    }
-
-    fn free_space(&self, dir: &Path) -> io::Result<u64> {
-        #[cfg(test)]
-        if let Some(free) = self.free.lock_unpoisoned().as_ref() {
-            return free(dir);
-        }
-        crate::update::download::free_space(dir)
+        Self { pending: Arc::new(Mutex::new(0)), free }
     }
 
     /// `Ok` if `dir`'s storage has room for `size` more bytes and the
@@ -175,7 +158,7 @@ impl Space {
     }
 
     fn fits(&self, dir: &Path, size: u64, pending: u64) -> Result<(), Error> {
-        match self.free_space(dir) {
+        match (self.free)(dir) {
             Ok(free) if free.saturating_sub(pending) < size.saturating_add(FREE_SPACE_RESERVE) => Err(Error::SpaceFull),
             Ok(_) => Ok(()),
             Err(e) => {

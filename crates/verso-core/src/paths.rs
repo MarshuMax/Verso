@@ -1,0 +1,89 @@
+//! Where an app keeps its files and the books, and the storage calls that
+//! differ per device. The app fills in one [`CorePaths`] and passes it in at
+//! construction; nothing here knows which device it describes.
+
+use std::io;
+use std::path::{Path, PathBuf};
+
+/// Flushes everything written under a folder to its storage.
+pub type SyncStorage = fn(&Path) -> io::Result<()>;
+/// Bytes an unprivileged writer can use on the filesystem holding a path.
+pub type FreeSpace = fn(&Path) -> io::Result<u64>;
+
+/// An app's folders and storage calls.
+#[derive(Clone, Debug)]
+pub struct CorePaths {
+    /// The user's storage; None where there is no single one (the desktop).
+    pub storage: Option<PathBuf>,
+    /// The same storage under another mount; [`CorePaths::on_storage`] spells
+    /// paths through it under `storage`.
+    pub storage_alias: Option<PathBuf>,
+    /// Folders of `storage` that belong to the device or to apps, lowercase:
+    /// the library scan skips them when a library folder is the storage root
+    /// itself.
+    pub app_folders: &'static [&'static str],
+    /// The library folders before the user changes them.
+    pub library_folders: Vec<PathBuf>,
+    /// The data folder (`Store::root`).
+    pub data: PathBuf,
+    /// Word-form packs.
+    pub wordforms: PathBuf,
+    /// Downloaded dictionary packs, one folder each.
+    pub dictionary_downloads: PathBuf,
+    /// crengine's CSS files and `hyph/` patterns.
+    pub engine_data: PathBuf,
+    /// crengine's document cache.
+    pub cache: PathBuf,
+    /// Folders scanned for fonts.
+    pub font_dirs: Vec<PathBuf>,
+    /// The folder in `font_dirs` whose subfolders are font packs.
+    pub font_packs: Option<PathBuf>,
+    /// KOReader's folder, where it would be installed; None where there is no
+    /// KOReader.
+    pub koreader: Option<PathBuf>,
+    pub sync_storage: SyncStorage,
+    pub free_space: FreeSpace,
+}
+
+impl CorePaths {
+    /// `path` spelled under `storage` when it names a place through
+    /// `storage_alias`, so one folder has one path: two spellings would list
+    /// it twice and scan its books twice.
+    pub fn on_storage(&self, path: &Path) -> PathBuf {
+        respelled(path, self.storage.as_deref(), self.storage_alias.as_deref())
+    }
+
+    /// KOReader's standard StarDict folder.
+    pub fn koreader_dictionaries(&self) -> Option<PathBuf> {
+        self.koreader.as_ref().map(|k| k.join("data/dict"))
+    }
+}
+
+/// [`CorePaths::on_storage`] for a caller holding only the two folders.
+pub fn respelled(path: &Path, storage: Option<&Path>, alias: Option<&Path>) -> PathBuf {
+    match (storage, alias.and_then(|alias| path.strip_prefix(alias).ok())) {
+        (Some(storage), Some(rest)) if rest.as_os_str().is_empty() => storage.to_path_buf(),
+        (Some(storage), Some(rest)) => storage.join(rest),
+        _ => path.to_path_buf(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_storage_alias_is_spelled_under_the_storage() {
+        let (us, base) = (Some(Path::new("/mnt/us")), Some(Path::new("/mnt/base-us")));
+        for (path, expected) in [
+            ("/mnt/base-us/FB2", "/mnt/us/FB2"),
+            ("/mnt/base-us", "/mnt/us"),
+            ("/mnt/us/FB2", "/mnt/us/FB2"),
+            // Whole components only.
+            ("/mnt/base-usb/FB2", "/mnt/base-usb/FB2"),
+        ] {
+            assert_eq!(respelled(Path::new(path), us, base), Path::new(expected), "{path}");
+        }
+        assert_eq!(respelled(Path::new("/mnt/base-us/FB2"), us, None), Path::new("/mnt/base-us/FB2"));
+    }
+}

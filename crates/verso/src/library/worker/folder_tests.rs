@@ -25,7 +25,8 @@ fn empty_rule_nested_hidden_sidecars_and_other_formats() -> Result<()> {
     }
     let library = |folder: &Path| {
         let folders = [folder.to_owned()];
-        scan_roots(&folders, Some(&root), &Default::default(), &Default::default(), false, &|| false, |_| {}).unwrap()
+        let storage = Some((root.as_path(), &["extensions", "koreader", "verso"][..]));
+        scan_roots(&folders, storage, &Default::default(), &Default::default(), false, &|| false, |_| {}).unwrap()
     };
     let in_documents = library(&documents).index.books.len();
     std::fs::remove_dir_all(&documents)?;

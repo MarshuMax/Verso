@@ -51,7 +51,9 @@ while keeping `verso`, `crengine-sys`, `tiny-skia`, `image`, codec crates and
 
 Only `platform/` knows which device it runs on. Everything above uses physical
 units (`mm`/`pt` converted via `Theme::for_dpi`) and `Platform`. Device folders
-come from `platform::storage::paths()` and the device's name in text from
+come from `platform::storage::paths()`; modules moving to `verso-core` get a
+`CorePaths` (folders, storage sync, free space) at construction instead, through
+`Store::paths()`. The device's name in text comes from
 `platform::device_name()` ("Kindle", "Kobo" or "Tolino", set when the platform
 opens; the Wi-Fi page writes `{{DEVICE}}`); don't hardcode `/mnt/us`, "Kindle"
 or add `cfg(feature = "kindle")` above `platform/`.
