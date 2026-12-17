@@ -316,8 +316,8 @@ private fun BookGridItem(book: BookItem, imageLoader: ImageLoader, onClick: () -
             coverKey = book.coverKey,
             title = book.title,
             imageLoader = imageLoader,
+            // Full covers: a grid tile is wider than a small cover's 144 px.
             modifier = Modifier.fillMaxWidth().aspectRatio(2f / 3f),
-            small = true,
         )
         Text(
             text = book.title,
