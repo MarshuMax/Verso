@@ -45,7 +45,7 @@ zip = { workspace = true }
 
 [features]
 # Test helpers an app's tests use from the core (never in a normal app build).
-test-support = ["dep:tempfile"]
+test-support = ["dep:tempfile", "verso-wordforms/build"]
 
 [dev-dependencies]
 cosmic-text = { version = "0.19.0", default-features = false, features = ["std", "swash"] }

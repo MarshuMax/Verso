@@ -10,8 +10,8 @@
 # to SOURCE_ROOT.
 #
 # Also fails when cargo tree -e features,no-dev shows verso-core's
-# test-support feature in a normal build: only an app's [dev-dependencies]
-# may turn it on.
+# test-support feature in a normal build (default, Kindle or Kobo, on any
+# target): only an app's [dev-dependencies] may turn it on.
 #
 # Reports every edge as file:line: text and the count at the end; exits 1
 # when there is one, 0 when none. Test code is included: it moves with the
@@ -148,12 +148,15 @@ END {
 }
 ' "${files[@]}"
 
-# only an app's dev-dependencies may turn test-support on
-if ! tree="$(cargo tree -e features,no-dev 2>&1)"; then
-    printf '%s\n' "$tree" >&2
-    exit 1
-fi
-if grep -q 'verso-core feature "test-support"' <<<"$tree"; then
-    echo "verso-core feature \"test-support\" is enabled in a normal build" >&2
-    exit 1
-fi
+# only an app's dev-dependencies may turn test-support on: every target,
+# and the Kindle and Kobo builds as well as the default one
+for features in "" verso/kindle verso/kobo; do
+    if ! tree="$(cargo tree -e features,no-dev -i verso-core --target all ${features:+--features "$features"} 2>&1)"; then
+        printf '%s\n' "$tree" >&2
+        exit 1
+    fi
+    if grep -q 'verso-core feature "test-support"' <<<"$tree"; then
+        echo "verso-core feature \"test-support\" is enabled in a normal build${features:+ ($features)}" >&2
+        exit 1
+    fi
+done
