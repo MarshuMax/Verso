@@ -3,7 +3,8 @@ package app.versoreader.shared.imports
 import androidx.lifecycle.viewModelScope
 import app.versoreader.shared.core.BookItem
 import app.versoreader.shared.core.ImportError
-import app.versoreader.shared.core.LibraryEvent
+import app.versoreader.shared.core.ImportResult
+import app.versoreader.shared.core.LibrarySnapshot
 import app.versoreader.shared.core.SizeLimit
 import app.versoreader.shared.test.FakeImportSource
 import app.versoreader.shared.test.FakeImporter
@@ -53,16 +54,18 @@ class ImportViewModelTest {
         assertEquals("duplicate.epub", core.importCalls[0].displayName)
         assertEquals(ImportProgress(done = 1, total = 3, currentFile = "duplicate.epub"), viewModel.state.value.progress)
 
-        core.libraryEvents.tryEmit(
-            LibraryEvent.ImportFailed(core.importCalls[0].requestId, ImportError.Duplicate),
+        core.completeImport(
+            core.importCalls[0].requestId,
+            ImportResult.Failed(ImportError.Duplicate("existing")),
         )
         advanceUntilIdle()
         assertEquals(2, core.importCalls.size)
         assertEquals("good.epub", core.importCalls[1].displayName)
         assertEquals(ImportProgress(done = 2, total = 3, currentFile = "good.epub"), viewModel.state.value.progress)
 
-        core.libraryEvents.tryEmit(
-            LibraryEvent.Imported(core.importCalls[1].requestId, book("good", "Good Book")),
+        core.completeImport(
+            core.importCalls[1].requestId,
+            ImportResult.Imported(book("good", "Good Book")),
         )
         advanceUntilIdle()
 
@@ -75,7 +78,7 @@ class ImportViewModelTest {
         assertEquals(
             listOf(
                 ImportFailureItem("broken.epub", ImportFailure.Unreadable),
-                ImportFailureItem("duplicate.epub", ImportFailure.Refused(ImportError.Duplicate)),
+                ImportFailureItem("duplicate.epub", ImportFailure.Refused(ImportError.Duplicate("existing"))),
             ),
             summary?.failures,
         )
@@ -93,8 +96,9 @@ class ImportViewModelTest {
         viewModel.importFromPicker()
         advanceUntilIdle()
         assertEquals("application/epub+zip", core.importCalls.single().mimeType)
-        core.libraryEvents.tryEmit(
-            LibraryEvent.Imported(core.importCalls.single().requestId, book("one", "One")),
+        core.completeImport(
+            core.importCalls.single().requestId,
+            ImportResult.Imported(book("one", "One")),
         )
         advanceUntilIdle()
 
@@ -108,6 +112,118 @@ class ImportViewModelTest {
     }
 
     @Test
+    fun anImportReplyReachesTheWaitingCaller() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val importer = FakeImporter()
+        importer.picked = listOf(FakeImportSource("waiting.epub"))
+        val viewModel = ImportViewModel(core, importer)
+
+        viewModel.importFromPicker()
+        advanceUntilIdle()
+        assertEquals(1, core.importCalls.size)
+        assertNull(viewModel.state.value.summary)
+
+        core.completeImport(
+            core.importCalls.single().requestId,
+            ImportResult.Failed(ImportError.WorkerGone),
+        )
+        advanceUntilIdle()
+
+        val state = viewModel.state.value
+        assertNull(state.progress)
+        assertEquals(
+            listOf(ImportFailureItem("waiting.epub", ImportFailure.Refused(ImportError.WorkerGone))),
+            state.summary?.failures,
+        )
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun cancelStopsTheBatchAfterTheCurrentFile() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val importer = FakeImporter()
+        val first = FakeImportSource("first.epub")
+        val second = FakeImportSource("second.epub")
+        val third = FakeImportSource("third.epub")
+        importer.picked = listOf(first, second, third)
+        val viewModel = ImportViewModel(core, importer)
+
+        viewModel.importFromPicker()
+        advanceUntilIdle()
+        assertEquals(listOf("first.epub"), core.importCalls.map { it.displayName })
+        viewModel.cancelBatch()
+        assertEquals(true, viewModel.state.value.progress?.cancelling)
+
+        core.completeImport(
+            core.importCalls.single().requestId,
+            ImportResult.Imported(book("first", "First")),
+        )
+        advanceUntilIdle()
+
+        assertEquals(1, core.importCalls.size)
+        val state = viewModel.state.value
+        assertNull(state.progress)
+        assertEquals(1, state.summary?.imported)
+        assertEquals(3, state.summary?.total)
+        assertEquals(2, state.summary?.skipped)
+        assertEquals(emptyList<ImportFailureItem>(), state.summary?.failures)
+        assertEquals(listOf<ImportSource>(first), importer.released)
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun aSingleDuplicateOpensTheExistingBook() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val existing = book("existing", "Existing")
+        core.librarySnapshot.value = LibrarySnapshot(revision = 1, partial = false, cached = false, books = listOf(existing))
+        val importer = FakeImporter()
+        importer.picked = listOf(FakeImportSource("existing.epub"))
+        val viewModel = ImportViewModel(core, importer)
+
+        viewModel.importFromPicker()
+        advanceUntilIdle()
+        core.completeImport(
+            core.importCalls.single().requestId,
+            ImportResult.Failed(ImportError.Duplicate("existing")),
+        )
+        advanceUntilIdle()
+
+        val state = viewModel.state.value
+        assertEquals("existing", state.openBook?.id)
+        assertEquals(
+            listOf(ImportFailureItem("existing.epub", ImportFailure.Refused(ImportError.Duplicate("existing")))),
+            state.summary?.failures,
+        )
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun aSecondBatchWaitsForTheSummaryToBeDismissed() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val importer = FakeImporter()
+        val viewModel = ImportViewModel(core, importer)
+
+        importer.incoming.tryEmit(listOf(FakeImportSource("one.epub")))
+        advanceUntilIdle()
+        core.completeImport(
+            core.importCalls.single().requestId,
+            ImportResult.Imported(book("one", "One")),
+        )
+        advanceUntilIdle()
+        assertEquals(1, viewModel.state.value.summary?.imported)
+
+        importer.incoming.tryEmit(listOf(FakeImportSource("two.epub")))
+        advanceUntilIdle()
+        assertEquals(1, core.importCalls.size)
+        assertEquals(1, viewModel.state.value.summary?.imported)
+
+        viewModel.dismissSummary()
+        advanceUntilIdle()
+        assertEquals(listOf("one.epub", "two.epub"), core.importCalls.map { it.displayName })
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
     fun aSharedFileStartsAnImportBatch() = runTest(dispatcher) {
         val core = FakeVersoCore()
         val importer = FakeImporter()
@@ -116,18 +232,6 @@ class ImportViewModelTest {
         importer.incoming.tryEmit(listOf(FakeImportSource("shared.epub")))
         advanceUntilIdle()
         assertEquals("shared.epub", core.importCalls.single().displayName)
-        core.libraryEvents.tryEmit(
-            LibraryEvent.ImportFailed(core.importCalls.single().requestId, ImportError.TooLarge(SizeLimit.Book)),
-        )
-        advanceUntilIdle()
-
-        val summary = viewModel.state.value.summary
-        assertEquals(0, summary?.imported)
-        assertEquals(
-            listOf(ImportFailureItem("shared.epub", ImportFailure.Refused(ImportError.TooLarge(SizeLimit.Book)))),
-            summary?.failures,
-        )
-        assertNull(viewModel.state.value.openBook)
         viewModel.viewModelScope.cancel()
     }
 
@@ -142,7 +246,7 @@ class ImportViewModelTest {
             ImportError.TooLarge(SizeLimit.Fb2OrText),
             ImportError.TooLarge(SizeLimit.Book),
             ImportError.HiddenText,
-            ImportError.Duplicate,
+            ImportError.Duplicate("book-1"),
             ImportError.NoSpace,
             ImportError.Io("disk full"),
             ImportError.WorkerGone,

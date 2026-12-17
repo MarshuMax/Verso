@@ -73,7 +73,13 @@ import-summary-failed =
         [one] { $count } file couldn't be imported:
        *[other] { $count } files couldn't be imported:
     }
+import-summary-skipped =
+    { $count ->
+        [one] { $count } file was skipped.
+       *[other] { $count } files were skipped.
+    }
 import-failure-line = { $name }: { $reason }
+import-nothing-shared = There's no book to import in what was shared.
 
 import-error-invalid-name = This file's name isn't valid. Try renaming it and importing it again.
 import-error-unsupported-format = Verso doesn't support this file type.

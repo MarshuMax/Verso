@@ -1,5 +1,6 @@
 package app.versoreader.shared.test
 
+import app.versoreader.shared.imports.ImportNotice
 import app.versoreader.shared.imports.ImportSource
 import app.versoreader.shared.imports.Importer
 import app.versoreader.shared.imports.OpenedImport
@@ -13,6 +14,7 @@ class FakeImportSource(
 /** In-memory [Importer] for common view-model tests. */
 class FakeImporter : Importer {
     override val incoming = MutableSharedFlow<List<ImportSource>>(extraBufferCapacity = 16)
+    override val notices = MutableSharedFlow<ImportNotice>(extraBufferCapacity = 16)
     var picked: List<ImportSource> = emptyList()
     val unreadable = mutableSetOf<String>()
     val released = mutableListOf<ImportSource>()

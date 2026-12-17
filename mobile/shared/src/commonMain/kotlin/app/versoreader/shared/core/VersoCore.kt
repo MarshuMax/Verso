@@ -32,7 +32,7 @@ interface VersoCore {
     /** The latest Home summary (Continue reading), updated by drained events. */
     val homeSnapshot: StateFlow<HomeSnapshot?>
 
-    /** Library events as they are drained (imports, deletes, finished writes and worker loss). */
+    /** Library events as they are drained (deletes, finished writes and worker loss). */
     val libraryEvents: SharedFlow<LibraryEvent>
 
     /** Asks the library worker to scan the library roots again. */
@@ -54,11 +54,11 @@ interface VersoCore {
     suspend fun markFinished(ids: List<String>, finished: Boolean): Long?
 
     /**
-     * Starts importing a file descriptor opened by the platform importer and
-     * returns the request id, or null if the core couldn't start it. The
-     * descriptor belongs to the core once this is called, even on failure.
+     * Imports a file descriptor opened by the platform importer, suspending
+     * until the core answers. The descriptor belongs to the core once this is
+     * called, even on failure.
      */
-    suspend fun importBook(fd: Int, displayName: String, mimeType: String?): Long?
+    suspend fun importBook(fd: Int, displayName: String, mimeType: String?): ImportResult
 }
 
 /** A book in a library snapshot. */
@@ -160,10 +160,16 @@ sealed interface ImportError {
     data class InvalidBook(val detail: String) : ImportError
     data class TooLarge(val limit: SizeLimit) : ImportError
     data object HiddenText : ImportError
-    data object Duplicate : ImportError
+    data class Duplicate(val bookId: String) : ImportError
     data object NoSpace : ImportError
     data class Io(val detail: String) : ImportError
     data object WorkerGone : ImportError
+}
+
+/** The result of importing one file through the core. */
+sealed interface ImportResult {
+    data class Imported(val book: BookItem) : ImportResult
+    data class Failed(val error: ImportError) : ImportResult
 }
 
 /** Events returned by the library's drain on the bridge dispatcher. */
@@ -173,8 +179,6 @@ sealed interface LibraryEvent {
     data class Home(val home: HomeSnapshot) : LibraryEvent
     data class Listing(val requestId: Long, val listing: LibraryListing) : LibraryEvent
     data class Details(val requestId: Long, val details: BookDetails) : LibraryEvent
-    data class Imported(val requestId: Long, val book: BookItem) : LibraryEvent
-    data class ImportFailed(val requestId: Long, val error: ImportError) : LibraryEvent
     data class Deleted(
         val requestId: Long,
         val deleted: Long,

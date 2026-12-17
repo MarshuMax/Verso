@@ -15,8 +15,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.DialogProperties
 import app.versoreader.shared.core.ImportError
 import app.versoreader.shared.core.SizeLimit
+import app.versoreader.shared.i18n.isolateBidi
 import app.versoreader.shared.i18n.tr
 
 /** A Fluent message id and its arguments. */
@@ -47,19 +49,26 @@ internal fun importErrorSpec(error: ImportError): MessageSpec = when (error) {
         ),
     )
     ImportError.HiddenText -> MessageSpec("import-error-hidden-text")
-    ImportError.Duplicate -> MessageSpec("import-error-duplicate")
+    is ImportError.Duplicate -> MessageSpec("import-error-duplicate")
     ImportError.NoSpace -> MessageSpec("import-error-no-space")
     is ImportError.Io -> MessageSpec("import-error-io")
     ImportError.WorkerGone -> MessageSpec("import-error-worker-gone")
 }
 
 @Composable
-fun ImportDialogs(state: ImportUiState, onDismissSummary: () -> Unit) {
+fun ImportDialogs(
+    state: ImportUiState,
+    onDismissSummary: () -> Unit,
+    onCancelProgress: () -> Unit,
+    onNoticeShown: () -> Unit,
+) {
     val progress = state.progress
     val summary = state.summary
+    val notice = state.notice
     if (progress != null) {
         AlertDialog(
-            onDismissRequest = {},
+            onDismissRequest = onCancelProgress,
+            properties = DialogProperties(dismissOnClickOutside = false),
             title = { Text(tr("import-progress-title")) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -79,14 +88,21 @@ fun ImportDialogs(state: ImportUiState, onDismissSummary: () -> Unit) {
                         modifier = Modifier.fillMaxWidth(),
                     )
                     Text(
-                        text = tr("import-progress-current", mapOf("name" to progress.currentFile)),
+                        text = tr("import-progress-current", mapOf("name" to isolateBidi(progress.currentFile))),
                         style = MaterialTheme.typography.bodyMedium,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
             },
-            confirmButton = {},
+            confirmButton = {
+                TextButton(
+                    onClick = onCancelProgress,
+                    enabled = !progress.cancelling,
+                ) {
+                    Text(tr("common-cancel"))
+                }
+            },
         )
     } else if (summary != null) {
         AlertDialog(
@@ -96,6 +112,9 @@ fun ImportDialogs(state: ImportUiState, onDismissSummary: () -> Unit) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (summary.imported > 0) {
                         Text(tr("import-summary-imported", summary.imported.toLong()))
+                    }
+                    if (summary.skipped > 0) {
+                        Text(tr("import-summary-skipped", summary.skipped.toLong()))
                     }
                     if (summary.failures.isNotEmpty()) {
                         Text(tr("import-summary-failed", summary.failures.size.toLong()))
@@ -110,7 +129,7 @@ fun ImportDialogs(state: ImportUiState, onDismissSummary: () -> Unit) {
                                 Text(
                                     text = tr(
                                         "import-failure-line",
-                                        mapOf("name" to failure.fileName, "reason" to reason),
+                                        mapOf("name" to isolateBidi(failure.fileName), "reason" to reason),
                                     ),
                                     style = MaterialTheme.typography.bodyMedium,
                                 )
@@ -121,6 +140,17 @@ fun ImportDialogs(state: ImportUiState, onDismissSummary: () -> Unit) {
             },
             confirmButton = {
                 TextButton(onClick = onDismissSummary) { Text(tr("common-done")) }
+            },
+        )
+    } else if (notice != null) {
+        val message = when (notice) {
+            ImportNotice.NothingShared -> tr("import-nothing-shared")
+        }
+        AlertDialog(
+            onDismissRequest = onNoticeShown,
+            text = { Text(message) },
+            confirmButton = {
+                TextButton(onClick = onNoticeShown) { Text(tr("common-done")) }
             },
         )
     }

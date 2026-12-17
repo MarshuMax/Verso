@@ -52,6 +52,7 @@ import app.versoreader.shared.core.LibraryBrowse
 import app.versoreader.shared.core.LibraryGroup
 import app.versoreader.shared.core.LibrarySort
 import app.versoreader.shared.covers.BookCover
+import app.versoreader.shared.i18n.isolateBidi
 import app.versoreader.shared.i18n.tr
 import app.versoreader.shared.ui.VersoIcons
 import coil3.ImageLoader
@@ -79,7 +80,7 @@ fun LibraryScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     val failedTitle = state.deleteFailedTitle
     val failureMessage = if (failedTitle != null) {
-        tr("library-delete-failed", mapOf("title" to failedTitle))
+        tr("library-delete-failed", mapOf("title" to isolateBidi(failedTitle)))
     } else {
         null
     }

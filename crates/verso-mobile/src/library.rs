@@ -998,12 +998,19 @@ mod tests {
         let (_dir, app) = test_app(waker);
         let library = app.library().unwrap();
         let (_first, events) = import_file(&library, fixture_book(), "one.epub", None);
-        assert!(events.iter().any(|event| matches!(event, LibraryEvent::Imported { .. })), "{events:?}");
+        let existing_id = events
+            .iter()
+            .find_map(|event| match event {
+                LibraryEvent::Imported { book, .. } => Some(book.id.clone()),
+                _ => None,
+            })
+            .expect("imported book");
         let (second, events) = import_file(&library, fixture_book(), "two.epub", None);
         assert!(
             events.iter().any(|event| matches!(
                 event,
-                LibraryEvent::ImportFailed { request_id, error: ImportError::Duplicate } if *request_id == second
+                LibraryEvent::ImportFailed { request_id, error: ImportError::Duplicate { book_id } }
+                    if *request_id == second && *book_id == existing_id
             )),
             "{events:?}"
         );

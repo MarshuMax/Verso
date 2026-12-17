@@ -103,6 +103,8 @@ fun App(core: VersoCore, importer: Importer, imageLoader: ImageLoader) {
                             ImportDialogs(
                                 state = importState,
                                 onDismissSummary = importViewModel::dismissSummary,
+                                onCancelProgress = importViewModel::cancelBatch,
+                                onNoticeShown = importViewModel::noticeShown,
                             )
                             val detailsBook = libraryState.detailsBook
                             if (detailsBook != null) {

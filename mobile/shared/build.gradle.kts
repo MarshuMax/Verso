@@ -21,6 +21,7 @@ val buildRustAndroid = tasks.register<Exec>("buildRustAndroid") {
     inputs.file(repoRoot.resolve("Cargo.lock"))
     inputs.file(repoRoot.resolve(".cargo/config.toml"))
     outputs.dir(jniLibsDir)
+    outputs.upToDateWhen { false }
     commandLine(
         "cargo", "ndk",
         "-t", "arm64-v8a",

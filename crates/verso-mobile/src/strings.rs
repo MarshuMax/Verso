@@ -98,22 +98,8 @@ mod tests {
     }
 
     #[test]
-    fn import_messages_word_every_error_and_name_the_size_limits() {
+    fn import_messages_name_the_size_limits_and_plurals() {
         let en = Strings::new("en".into());
-        for id in [
-            "import-error-invalid-name",
-            "import-error-unsupported-format",
-            "import-error-name-too-long",
-            "import-error-invalid-book",
-            "import-error-hidden-text",
-            "import-error-duplicate",
-            "import-error-no-space",
-            "import-error-io",
-            "import-error-worker-gone",
-            "import-error-unreadable",
-        ] {
-            assert_ne!(en.t(id.into()), id, "missing {id}");
-        }
         let limit =
             |value: &str| en.fmt("import-error-too-large".into(), HashMap::from([("limit".into(), value.into())]));
         assert!(limit("markdown").contains("16 MB"));
@@ -122,6 +108,8 @@ mod tests {
         assert_eq!(en.count("import-summary-imported".into(), 1), "1 book was imported.");
         assert_eq!(en.count("import-summary-imported".into(), 2), "2 books were imported.");
         assert_eq!(en.count("import-summary-failed".into(), 2), "2 files couldn't be imported:");
+        assert_eq!(en.count("import-summary-skipped".into(), 1), "1 file was skipped.");
+        assert_eq!(en.count("import-summary-skipped".into(), 3), "3 files were skipped.");
         assert_eq!(
             en.fmt(
                 "import-progress-count".into(),
@@ -129,5 +117,131 @@ mod tests {
             ),
             "1 of 3 files done"
         );
+    }
+
+    fn collect_kotlin_files(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+        let Ok(entries) = std::fs::read_dir(dir) else { return };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                collect_kotlin_files(&path, out);
+            } else if path.extension().is_some_and(|e| e == "kt") {
+                out.push(path);
+            }
+        }
+    }
+
+    /// Literal message ids in `tr(...)` and `MessageSpec(...)`, including
+    /// the `if`/`when` forms that pick between literals.
+    fn scan_message_ids(src: &str, out: &mut std::collections::BTreeSet<String>) {
+        let bytes = src.as_bytes();
+        let mut i = 0;
+        while i < bytes.len() {
+            if bytes[i] == b'/' && bytes.get(i + 1) == Some(&b'/') {
+                while i < bytes.len() && bytes[i] != b'\n' {
+                    i += 1;
+                }
+                continue;
+            }
+            if bytes[i] == b'/' && bytes.get(i + 1) == Some(&b'*') {
+                i += 2;
+                while i + 1 < bytes.len() && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
+                    i += 1;
+                }
+                i = (i + 2).min(bytes.len());
+                continue;
+            }
+            if bytes[i] == b'"' {
+                i += 1;
+                while i < bytes.len() && bytes[i] != b'"' && bytes[i] != b'\n' {
+                    if bytes[i] == b'\\' {
+                        i += 1;
+                    }
+                    i += 1;
+                }
+                i = (i + 1).min(bytes.len());
+                continue;
+            }
+            let matched = ["tr", "MessageSpec"].into_iter().find(|name| {
+                src[i..].starts_with(*name)
+                    && !(i > 0
+                        && (bytes[i - 1].is_ascii_alphanumeric() || bytes[i - 1] == b'_' || bytes[i - 1] == b'.'))
+            });
+            if let Some(name) = matched {
+                let mut j = i + name.len();
+                while j < bytes.len() && bytes[j].is_ascii_whitespace() {
+                    j += 1;
+                }
+                if bytes.get(j) == Some(&b'(') {
+                    let mut depth = 1i32;
+                    j += 1;
+                    while j < bytes.len() && depth > 0 {
+                        match bytes[j] {
+                            b'"' => {
+                                let start = j + 1;
+                                let mut k = start;
+                                while k < bytes.len() && bytes[k] != b'"' && bytes[k] != b'\n' {
+                                    if bytes[k] == b'\\' {
+                                        k += 1;
+                                    }
+                                    k += 1;
+                                }
+                                if bytes.get(k) == Some(&b'"') && k > start {
+                                    let literal = &src[start..k];
+                                    if !literal.contains('\\') {
+                                        out.insert(literal.to_owned());
+                                    }
+                                }
+                                j = (k + 1).min(bytes.len());
+                            }
+                            b'(' => {
+                                depth += 1;
+                                j += 1;
+                            }
+                            b')' => {
+                                depth -= 1;
+                                j += 1;
+                            }
+                            b',' if depth == 1 => break,
+                            _ => j += 1,
+                        }
+                    }
+                    i = j;
+                    continue;
+                }
+            }
+            i += 1;
+        }
+    }
+
+    fn english_message_ids() -> std::collections::BTreeSet<&'static str> {
+        include_str!("../locales/en.ftl")
+            .lines()
+            .filter(|line| !line.starts_with('#') && !line.as_bytes().first().is_some_and(u8::is_ascii_whitespace))
+            .filter_map(|line| line.split_once('=').map(|(id, _)| id.trim()))
+            .filter(|id| {
+                !id.is_empty()
+                    && !id.starts_with('-')
+                    && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+            })
+            .collect()
+    }
+
+    #[test]
+    fn kotlin_message_ids_exist_in_english() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../mobile/shared/src");
+        assert!(root.is_dir(), "expected the Android shared sources at {}", root.display());
+        let mut files = Vec::new();
+        collect_kotlin_files(&root, &mut files);
+        assert!(!files.is_empty(), "no Kotlin sources found under {}", root.display());
+        let mut referenced = std::collections::BTreeSet::new();
+        for path in &files {
+            let content = std::fs::read_to_string(path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
+            scan_message_ids(&content, &mut referenced);
+        }
+        assert!(!referenced.is_empty(), "expected literal message ids in mobile/shared/src");
+        let en = english_message_ids();
+        let missing: Vec<&str> = referenced.iter().map(String::as_str).filter(|id| !en.contains(id)).collect();
+        assert!(missing.is_empty(), "locales/en.ftl is missing Kotlin message ids: {missing:?}");
     }
 }

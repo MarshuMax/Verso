@@ -70,6 +70,7 @@ class AndroidVersoCore(
     private val pendingListings = mutableMapOf<Long, CancellableContinuation<LibraryListing?>>()
     private val pendingDetails = mutableMapOf<Long, CancellableContinuation<BookDetails?>>()
     private val pendingCovers = mutableMapOf<Long, CancellableContinuation<ByteArray?>>()
+    private val pendingImports = mutableMapOf<Long, CancellableContinuation<ImportResult>>()
 
     private val waker = object : Waker {
         override fun wake() {
@@ -172,7 +173,7 @@ class AndroidVersoCore(
         }
     }
 
-    override suspend fun importBook(fd: Int, displayName: String, mimeType: String?): Long? =
+    override suspend fun importBook(fd: Int, displayName: String, mimeType: String?): ImportResult =
         suspendCancellableCoroutine { continuation ->
             val posted = dispatcher.post {
                 if (!continuation.isActive) {
@@ -182,7 +183,7 @@ class AndroidVersoCore(
                 val handle = library
                 if (handle == null) {
                     closeFd(fd)
-                    if (continuation.isActive) continuation.resume(null)
+                    if (continuation.isActive) continuation.resume(ImportResult.Failed(ImportError.WorkerGone))
                     return@post
                 }
                 val request = try {
@@ -192,11 +193,18 @@ class AndroidVersoCore(
                     VersoLog.e("VersoCore", "import failed: $e")
                     null
                 }
-                if (continuation.isActive) continuation.resume(request)
+                if (request == null) {
+                    if (continuation.isActive) continuation.resume(ImportResult.Failed(ImportError.WorkerGone))
+                } else {
+                    pendingImports[request] = continuation
+                    continuation.invokeOnCancellation {
+                        dispatcher.post { if (pendingImports[request] === continuation) pendingImports.remove(request) }
+                    }
+                }
             }
             if (!posted) {
                 closeFd(fd)
-                if (continuation.isActive) continuation.resume(null)
+                if (continuation.isActive) continuation.resume(ImportResult.Failed(ImportError.WorkerGone))
             }
         }
 
@@ -227,6 +235,10 @@ class AndroidVersoCore(
             pendingDetails.clear()
             pendingCovers.values.forEach { if (it.isActive) it.resume(null) }
             pendingCovers.clear()
+            pendingImports.values.forEach {
+                if (it.isActive) it.resume(ImportResult.Failed(ImportError.WorkerGone))
+            }
+            pendingImports.clear()
             try {
                 library?.close()
                 app?.close()
@@ -315,10 +327,21 @@ class AndroidVersoCore(
             return
         }
         for (event in ready) {
-            if (event is RustLibraryEvent.Cover) {
-                pendingCovers.remove(event.requestId.toLong())?.let { if (it.isActive) it.resume(event.png) }
-            } else {
-                publish(event.toModel())
+            when (event) {
+                is RustLibraryEvent.Cover -> {
+                    pendingCovers.remove(event.requestId.toLong())?.let { if (it.isActive) it.resume(event.png) }
+                }
+                is RustLibraryEvent.Imported -> {
+                    pendingImports.remove(event.requestId.toLong())?.let {
+                        if (it.isActive) it.resume(ImportResult.Imported(event.book.toModel()))
+                    }
+                }
+                is RustLibraryEvent.ImportFailed -> {
+                    pendingImports.remove(event.requestId.toLong())?.let {
+                        if (it.isActive) it.resume(ImportResult.Failed(event.error.toModel()))
+                    }
+                }
+                else -> publish(event.toModel())
             }
         }
     }
@@ -341,6 +364,10 @@ class AndroidVersoCore(
                 pendingDetails.clear()
                 pendingCovers.values.forEach { if (it.isActive) it.resume(null) }
                 pendingCovers.clear()
+                pendingImports.values.forEach {
+                    if (it.isActive) it.resume(ImportResult.Failed(ImportError.WorkerGone))
+                }
+                pendingImports.clear()
             }
             else -> {}
         }
@@ -455,7 +482,7 @@ private fun ImportException.toModel(): ImportError = when (this) {
     is ImportException.InvalidBook -> ImportError.InvalidBook(detail)
     is ImportException.TooLarge -> ImportError.TooLarge(limit.toModel())
     is ImportException.HiddenText -> ImportError.HiddenText
-    is ImportException.Duplicate -> ImportError.Duplicate
+    is ImportException.Duplicate -> ImportError.Duplicate(bookId)
     is ImportException.NoSpace -> ImportError.NoSpace
     is ImportException.Io -> ImportError.Io(detail)
     is ImportException.WorkerGone -> ImportError.WorkerGone
@@ -467,8 +494,8 @@ private fun RustLibraryEvent.toModel(): LibraryEvent = when (this) {
     is RustLibraryEvent.Home -> LibraryEvent.Home(home.toModel())
     is RustLibraryEvent.Listing -> LibraryEvent.Listing(requestId.toLong(), listing.toModel())
     is RustLibraryEvent.Details -> LibraryEvent.Details(requestId.toLong(), details.toModel())
-    is RustLibraryEvent.Imported -> LibraryEvent.Imported(requestId.toLong(), book.toModel())
-    is RustLibraryEvent.ImportFailed -> LibraryEvent.ImportFailed(requestId.toLong(), error.toModel())
+    is RustLibraryEvent.Imported, is RustLibraryEvent.ImportFailed ->
+        error("import replies are handled directly")
     is RustLibraryEvent.Cover -> error("cover replies are handled directly")
     is RustLibraryEvent.Deleted -> LibraryEvent.Deleted(
         requestId = requestId.toLong(),

@@ -41,6 +41,7 @@ import app.versoreader.shared.core.BookDetails
 import app.versoreader.shared.core.BookItem
 import app.versoreader.shared.core.BookStatus
 import app.versoreader.shared.covers.BookCover
+import app.versoreader.shared.i18n.isolateBidi
 import app.versoreader.shared.i18n.tr
 import app.versoreader.shared.ui.VersoIcons
 import coil3.ImageLoader
@@ -167,7 +168,7 @@ fun BookDetailsScreen(
         AlertDialog(
             onDismissRequest = { confirmDelete = false },
             title = { Text(tr("library-delete-book-title")) },
-            text = { Text(tr("library-delete-book-body", mapOf("title" to book.title))) },
+            text = { Text(tr("library-delete-book-body", mapOf("title" to isolateBidi(book.title)))) },
             confirmButton = {
                 TextButton(
                     onClick = {

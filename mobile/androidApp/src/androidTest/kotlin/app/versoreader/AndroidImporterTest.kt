@@ -5,6 +5,7 @@ import android.net.Uri
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import app.versoreader.shared.imports.AndroidImporter
+import app.versoreader.shared.imports.ImportNotice
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -29,5 +30,18 @@ class AndroidImporterTest {
 
         val batch = withTimeout(5_000) { importer.incoming.first() }
         assertEquals(listOf("book.epub"), batch.map { it.displayName })
+    }
+
+    @Test
+    fun aShareWithNoContentUriReportsNothingToImport() = runBlocking {
+        val importer = AndroidImporter(InstrumentationRegistry.getInstrumentation().targetContext)
+        importer.onIntent(
+            Intent(Intent.ACTION_SEND)
+                .setType("text/plain")
+                .putExtra(Intent.EXTRA_TEXT, "https://example.com"),
+        )
+
+        val notice = withTimeout(5_000) { importer.notices.first() }
+        assertEquals(ImportNotice.NothingShared, notice)
     }
 }

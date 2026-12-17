@@ -5,13 +5,16 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import android.os.ParcelFileDescriptor
 import android.provider.OpenableColumns
 import app.versoreader.shared.core.VersoLog
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.resume
 import kotlinx.coroutines.CancellableContinuation
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -25,8 +28,10 @@ import kotlinx.coroutines.withContext
 class AndroidImporter(context: Context) : Importer {
     private val context = context.applicationContext
     private val incomingChannel = Channel<List<ImportSource>>(Channel.UNLIMITED)
+    private val noticesChannel = Channel<ImportNotice>(Channel.UNLIMITED)
 
     override val incoming: Flow<List<ImportSource>> = incomingChannel.receiveAsFlow()
+    override val notices: Flow<ImportNotice> = noticesChannel.receiveAsFlow()
 
     private var pickerOwner: Any? = null
     private var pickerLauncher: (() -> Unit)? = null
@@ -85,8 +90,10 @@ class AndroidImporter(context: Context) : Importer {
         val sources = uris
             .filter { it.scheme == ContentResolver.SCHEME_CONTENT }
             .map { sourceFor(intent, it) }
-        if (sources.isNotEmpty()) {
-            incomingChannel.trySend(sources)
+        when {
+            sources.isNotEmpty() -> incomingChannel.trySend(sources)
+            intent.action == Intent.ACTION_SEND || intent.action == Intent.ACTION_SEND_MULTIPLE ->
+                noticesChannel.trySend(ImportNotice.NothingShared)
         }
     }
 
@@ -116,51 +123,67 @@ class AndroidImporter(context: Context) : Importer {
 
     override suspend fun open(source: ImportSource): OpenedImport? {
         val android = source as? AndroidImportSource ?: return null
-        return withContext(Dispatchers.IO) {
-            val resolver = context.contentResolver
-            val uri = android.uri
-            if (android.persistable) {
-                try {
-                    resolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                    android.tookPersistable.set(true)
-                } catch (e: SecurityException) {
-                    VersoLog.w("Import", "no persistable read grant for $uri: $e")
+        var detachedFd = -1
+        try {
+            return withContext(Dispatchers.IO) {
+                val resolver = context.contentResolver
+                val uri = android.uri
+                if (android.persistable) {
+                    try {
+                        resolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        android.tookPersistable.set(true)
+                    } catch (e: SecurityException) {
+                        VersoLog.w("Import", "no persistable read grant for $uri: $e")
+                    } catch (e: Exception) {
+                        VersoLog.w("Import", "taking persistable grant for $uri failed: $e")
+                    }
+                }
+                val displayName = queryDisplayName(resolver, uri) ?: android.displayName
+                val mimeType = try {
+                    resolver.getType(uri)
                 } catch (e: Exception) {
-                    VersoLog.w("Import", "taking persistable grant for $uri failed: $e")
+                    VersoLog.w("Import", "reading MIME type for $uri failed: $e")
+                    null
+                } ?: android.mimeType
+                val descriptor = try {
+                    resolver.openFileDescriptor(uri, "r")
+                } catch (e: Exception) {
+                    VersoLog.e("Import", "opening $uri failed: $e")
+                    null
                 }
-            }
-            val displayName = queryDisplayName(resolver, uri) ?: android.displayName
-            val mimeType = try {
-                resolver.getType(uri)
-            } catch (e: Exception) {
-                VersoLog.w("Import", "reading MIME type for $uri failed: $e")
-                null
-            } ?: android.mimeType
-            val descriptor = try {
-                resolver.openFileDescriptor(uri, "r")
-            } catch (e: Exception) {
-                VersoLog.e("Import", "opening $uri failed: $e")
-                null
-            }
-            if (descriptor == null) {
-                VersoLog.e("Import", "no descriptor for $uri")
-                return@withContext null
-            }
-            val fd = try {
-                descriptor.detachFd()
-            } catch (e: Exception) {
-                try {
-                    descriptor.close()
-                } catch (_: Exception) {
+                if (descriptor == null) {
+                    VersoLog.e("Import", "no descriptor for $uri")
+                    return@withContext null
                 }
-                VersoLog.e("Import", "detaching descriptor for $uri failed: $e")
-                return@withContext null
+                val fd = try {
+                    descriptor.detachFd()
+                } catch (e: Exception) {
+                    try {
+                        descriptor.close()
+                    } catch (_: Exception) {
+                    }
+                    VersoLog.e("Import", "detaching descriptor for $uri failed: $e")
+                    return@withContext null
+                }
+                if (fd < 0) {
+                    VersoLog.e("Import", "invalid descriptor for $uri")
+                    return@withContext null
+                }
+                detachedFd = fd
+                ensureActive()
+                OpenedImport(fd = fd, displayName = displayName, mimeType = mimeType)
             }
-            if (fd < 0) {
-                VersoLog.e("Import", "invalid descriptor for $uri")
-                return@withContext null
-            }
-            OpenedImport(fd = fd, displayName = displayName, mimeType = mimeType)
+        } catch (e: CancellationException) {
+            if (detachedFd >= 0) closeFd(detachedFd)
+            throw e
+        }
+    }
+
+    private fun closeFd(fd: Int) {
+        try {
+            ParcelFileDescriptor.adoptFd(fd).close()
+        } catch (e: Exception) {
+            VersoLog.w("Import", "closing descriptor $fd failed: $e")
         }
     }
 

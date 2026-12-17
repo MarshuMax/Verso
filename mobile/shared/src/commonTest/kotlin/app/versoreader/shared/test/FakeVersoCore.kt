@@ -3,6 +3,8 @@ package app.versoreader.shared.test
 import app.versoreader.shared.core.BookDetails
 import app.versoreader.shared.core.BookStatus
 import app.versoreader.shared.core.HomeSnapshot
+import app.versoreader.shared.core.ImportError
+import app.versoreader.shared.core.ImportResult
 import app.versoreader.shared.core.LibraryEvent
 import app.versoreader.shared.core.LibraryGroup
 import app.versoreader.shared.core.LibraryListing
@@ -11,8 +13,11 @@ import app.versoreader.shared.core.LibrarySnapshot
 import app.versoreader.shared.core.LibraryStatus
 import app.versoreader.shared.core.Strings
 import app.versoreader.shared.core.VersoCore
+import kotlin.coroutines.resume
+import kotlinx.coroutines.CancellableContinuation
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.suspendCancellableCoroutine
 
 /** In-memory [VersoCore] for common view-model tests. */
 class FakeVersoCore : VersoCore {
@@ -36,6 +41,7 @@ class FakeVersoCore : VersoCore {
     val detailsById = mutableMapOf<String, BookDetails>()
     private var nextRequest = 100L
     private var nextImport = 0L
+    private val pendingImports = mutableMapOf<Long, CancellableContinuation<ImportResult>>()
 
     override fun rescan() {
         rescans.value += 1
@@ -79,10 +85,20 @@ class FakeVersoCore : VersoCore {
         return request
     }
 
-    override suspend fun importBook(fd: Int, displayName: String, mimeType: String?): Long? {
+    override suspend fun importBook(fd: Int, displayName: String, mimeType: String?): ImportResult {
         val requestId = ++nextImport
         importCalls += ImportCall(fd, displayName, mimeType, requestId)
-        return if (importStarts) requestId else null
+        if (!importStarts) return ImportResult.Failed(ImportError.WorkerGone)
+        return suspendCancellableCoroutine { continuation ->
+            pendingImports[requestId] = continuation
+            continuation.invokeOnCancellation {
+                if (pendingImports[requestId] === continuation) pendingImports.remove(requestId)
+            }
+        }
+    }
+
+    fun completeImport(requestId: Long, result: ImportResult) {
+        pendingImports.remove(requestId)?.let { if (it.isActive) it.resume(result) }
     }
 }
 

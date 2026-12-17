@@ -113,18 +113,23 @@ fn file_fingerprint(path: &Path) -> Option<String> {
     Some(hasher.finish())
 }
 
-/// Whether an existing available book in the library has the same SHA-256.
+/// The id of an existing available book in the library with the same SHA-256.
 /// A book the scan hasn't fingerprinted yet is hashed on demand, but only
 /// when its size matches, so an import doesn't read the whole library.
-fn duplicate(worker: &Worker, fingerprint: &str, size: u64) -> bool {
+fn duplicate(worker: &Worker, fingerprint: &str, size: u64) -> Option<String> {
     let index = worker.current();
-    index.books.iter().filter(|book| book.available).any(|book| {
-        if book.fingerprint.is_empty() {
-            book.stamp.size == size && file_fingerprint(&book.path).is_some_and(|existing| existing == fingerprint)
-        } else {
-            book.fingerprint == fingerprint
-        }
-    })
+    index
+        .books
+        .iter()
+        .filter(|book| book.available)
+        .find(|book| {
+            if book.fingerprint.is_empty() {
+                book.stamp.size == size && file_fingerprint(&book.path).is_some_and(|existing| existing == fingerprint)
+            } else {
+                book.fingerprint == fingerprint
+            }
+        })
+        .map(|book| book.id.clone())
 }
 
 /// Copies `source` (owned, so its descriptor closes with it) into the books
@@ -179,8 +184,8 @@ pub(crate) fn import_book(
     intake::sniff(format, &name, &first).map_err(map_intake)?;
 
     let fingerprint = hasher.finish();
-    if duplicate(worker, &fingerprint, total) {
-        return Err(ImportError::Duplicate);
+    if let Some(book_id) = duplicate(worker, &fingerprint, total) {
+        return Err(ImportError::Duplicate { book_id });
     }
     let metadata = intake::read_book_metadata(part.path(), format).map_err(map_intake)?;
     let target = intake::finish_book_part(&mut part, books_dir, &name).map_err(io_error)?;

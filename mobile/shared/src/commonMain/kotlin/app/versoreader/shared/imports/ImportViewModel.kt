@@ -4,23 +4,21 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import app.versoreader.shared.core.BookItem
 import app.versoreader.shared.core.ImportError
-import app.versoreader.shared.core.LibraryEvent
+import app.versoreader.shared.core.ImportResult
 import app.versoreader.shared.core.VersoCore
-import kotlin.coroutines.resume
-import kotlinx.coroutines.CancellableContinuation
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.suspendCancellableCoroutine
 
 /** How far a batch of imports is; done counts files that have finished. */
 data class ImportProgress(
     val done: Int,
     val total: Int,
     val currentFile: String,
+    val cancelling: Boolean = false,
 )
 
 /** Why one file in an import batch failed. */
@@ -42,19 +40,17 @@ data class ImportSummary(
     val imported: Int,
     val total: Int,
     val failures: List<ImportFailureItem>,
+    /** Files left unprocessed because the batch was cancelled. */
+    val skipped: Int = 0,
 )
 
 data class ImportUiState(
     val progress: ImportProgress? = null,
     val summary: ImportSummary? = null,
-    /** Set after a single successful import so the UI opens the book's details. */
+    val notice: ImportNotice? = null,
+    /** Set after a single successful import (or duplicate) so the UI opens the book's details. */
     val openBook: BookItem? = null,
 )
-
-private sealed interface ImportOutcome {
-    data class Imported(val book: BookItem) : ImportOutcome
-    data class Failed(val error: ImportError) : ImportOutcome
-}
 
 /**
  * Imports picked, shared and opened files one at a time through the core,
@@ -68,22 +64,26 @@ class ImportViewModel(
     val state: StateFlow<ImportUiState> = _state.asStateFlow()
 
     private val batches = Channel<List<ImportSource>>(Channel.UNLIMITED)
-    private val completed = mutableMapOf<Long, ImportOutcome>()
-    private val waiters = mutableMapOf<Long, CancellableContinuation<ImportOutcome>>()
-    private var workerGone = false
+    private val summaryDismissed = Channel<Unit>(Channel.CONFLATED)
+    private var cancelRequested = false
 
     init {
-        viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
-            core.libraryEvents.collect { onLibraryEvent(it) }
-        }
         viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
             importer.incoming.collect { sources ->
                 if (sources.isNotEmpty()) batches.trySend(sources)
             }
         }
+        viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
+            importer.notices.collect { notice ->
+                _state.value = _state.value.copy(notice = notice)
+            }
+        }
         viewModelScope.launch {
             for (batch in batches) {
-                if (batch.isNotEmpty()) runBatch(batch)
+                if (batch.isNotEmpty()) {
+                    runBatch(batch)
+                    summaryDismissed.receive()
+                }
             }
         }
     }
@@ -95,8 +95,23 @@ class ImportViewModel(
         }
     }
 
+    /** Stops the current batch after the file already being imported. */
+    fun cancelBatch() {
+        if (cancelRequested || _state.value.progress == null) return
+        cancelRequested = true
+        _state.value = _state.value.copy(
+            progress = _state.value.progress?.copy(cancelling = true),
+        )
+    }
+
     fun dismissSummary() {
+        if (_state.value.summary == null) return
         _state.value = _state.value.copy(summary = null)
+        summaryDismissed.trySend(Unit)
+    }
+
+    fun noticeShown() {
+        _state.value = _state.value.copy(notice = null)
     }
 
     fun openBookHandled() {
@@ -104,15 +119,22 @@ class ImportViewModel(
     }
 
     private suspend fun runBatch(sources: List<ImportSource>) {
+        cancelRequested = false
         val total = sources.size
         var done = 0
+        var skipped = 0
         val importedBooks = mutableListOf<BookItem>()
         val failures = mutableListOf<ImportFailureItem>()
-        completed.clear()
-        _state.value = ImportUiState(
+        _state.value = _state.value.copy(
             progress = ImportProgress(done = 0, total = total, currentFile = sources.first().displayName),
+            summary = null,
+            openBook = null,
         )
-        for (source in sources) {
+        for ((index, source) in sources.withIndex()) {
+            if (cancelRequested) {
+                skipped = total - index
+                break
+            }
             _state.value = _state.value.copy(
                 progress = ImportProgress(done = done, total = total, currentFile = source.displayName),
             )
@@ -128,15 +150,9 @@ class ImportViewModel(
                     _state.value = _state.value.copy(
                         progress = _state.value.progress?.copy(currentFile = opened.displayName),
                     )
-                    workerGone = false
-                    val requestId = core.importBook(opened.fd, opened.displayName, opened.mimeType)
-                    if (requestId == null) {
-                        failure = ImportFailure.Refused(ImportError.WorkerGone)
-                    } else {
-                        when (val outcome = awaitImport(requestId)) {
-                            is ImportOutcome.Imported -> imported = outcome.book
-                            is ImportOutcome.Failed -> failure = ImportFailure.Refused(outcome.error)
-                        }
+                    when (val result = core.importBook(opened.fd, opened.displayName, opened.mimeType)) {
+                        is ImportResult.Imported -> imported = result.book
+                        is ImportResult.Failed -> failure = ImportFailure.Refused(result.error)
                     }
                 }
             } finally {
@@ -156,49 +172,28 @@ class ImportViewModel(
                 progress = _state.value.progress?.copy(done = done),
             )
         }
-        val openBook = if (total == 1 && importedBooks.size == 1) importedBooks.single() else null
-        _state.value = ImportUiState(
+        val duplicateBookId = if (total == 1 && importedBooks.isEmpty()) {
+            (failures.singleOrNull()?.reason as? ImportFailure.Refused)
+                ?.error
+                ?.let { it as? ImportError.Duplicate }
+                ?.bookId
+        } else {
+            null
+        }
+        val openBook = when {
+            total == 1 && importedBooks.size == 1 -> importedBooks.single()
+            duplicateBookId != null -> core.bookDetails(duplicateBookId)?.book
+            else -> null
+        }
+        _state.value = _state.value.copy(
+            progress = null,
             summary = ImportSummary(
                 imported = importedBooks.size,
                 total = total,
                 failures = failures.toList(),
+                skipped = skipped,
             ),
             openBook = openBook,
         )
-    }
-
-    private fun onLibraryEvent(event: LibraryEvent) {
-        when (event) {
-            is LibraryEvent.Imported -> deliver(event.requestId, ImportOutcome.Imported(event.book))
-            is LibraryEvent.ImportFailed -> deliver(event.requestId, ImportOutcome.Failed(event.error))
-            LibraryEvent.WorkerGone -> {
-                workerGone = true
-                waiters.keys.toList().forEach { deliver(it, ImportOutcome.Failed(ImportError.WorkerGone)) }
-            }
-            else -> {}
-        }
-    }
-
-    private fun deliver(requestId: Long, outcome: ImportOutcome) {
-        val waiter = waiters.remove(requestId)
-        if (waiter != null) {
-            if (waiter.isActive) waiter.resume(outcome)
-        } else {
-            completed[requestId] = outcome
-        }
-    }
-
-    private suspend fun awaitImport(requestId: Long): ImportOutcome {
-        completed.remove(requestId)?.let { return it }
-        return suspendCancellableCoroutine { continuation ->
-            waiters[requestId] = continuation
-            continuation.invokeOnCancellation {
-                if (waiters[requestId] === continuation) waiters.remove(requestId)
-            }
-            if (workerGone) {
-                waiters.remove(requestId)
-                continuation.resume(ImportOutcome.Failed(ImportError.WorkerGone))
-            }
-        }
     }
 }
