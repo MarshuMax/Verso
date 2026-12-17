@@ -808,7 +808,12 @@ impl Downloads {
         }
         let dir = self.destination()?;
         let cancelled = || self.cancel.load(Ordering::Relaxed);
-        let _hold = (self.device.reach)(&cancelled).map_err(DownloadError::Network)?;
+        let hold = (self.device.reach)(&cancelled);
+        // A cancel ends the wait for Wi-Fi with its error: not a failure.
+        if cancelled() {
+            return Err(DownloadError::Cancelled);
+        }
+        let _hold = hold.map_err(DownloadError::Network)?;
         log::info!("catalogue download at {}", log_host(&catalog.url));
 
         // The shared reservation: with a stated length it holds the whole

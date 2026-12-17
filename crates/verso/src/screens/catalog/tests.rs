@@ -764,7 +764,7 @@ fn a_cover_over_the_byte_cap_shows_the_placeholder() {
 /// ever saw it in flight — the flake this replaces.
 #[test]
 fn rows_and_the_sheet_follow_the_download_status() {
-    use crate::opds::downloads::{Device, DownloadError};
+    use crate::opds::downloads::Device;
     use std::sync::{Arc, Condvar, Mutex};
 
     #[derive(Default)]
@@ -787,7 +787,7 @@ fn rows_and_the_sheet_follow_the_download_status() {
             while !cancelled() {
                 std::thread::sleep(Duration::from_millis(1));
             }
-            Err(crate::opds::downloads::NetworkError::Unreached(verso_core::network::Unreached::NoConnection))
+            Err(crate::opds::downloads::NetworkError::Unreached(verso_core::network::Unreached::Cancelled))
         }
         fn wait_entered(&self) {
             let started = Instant::now();
@@ -855,8 +855,8 @@ fn rows_and_the_sheet_follow_the_download_status() {
         "the row carries the preparing state"
     );
 
-    // Cancel: the gate's reach sees the flag and fails at once, so the
-    // job settles as that network failure with nothing queued.
+    // Cancel while it waits for Wi-Fi: the job settles with nothing queued
+    // and no failure, and the sheet offers the book again.
     downloads.cancel(&key);
     let started = Instant::now();
     loop {
@@ -870,25 +870,8 @@ fn rows_and_the_sheet_follow_the_download_status() {
     background(&mut page, &t);
     let status = downloads.status();
     assert_eq!(status.queued, Vec::<Key>::new(), "the queued job was removed");
-    assert_eq!(
-        status.failed,
-        vec![(
-            key.clone(),
-            DownloadError::Network(crate::opds::downloads::NetworkError::Unreached(
-                verso_core::network::Unreached::NoConnection
-            ))
-        )],
-        "the cancelled job settled as the reach failure"
-    );
-    assert_eq!(
-        page.sheet.as_ref().unwrap().state,
-        BookState::Failed(
-            DownloadError::Network(crate::opds::downloads::NetworkError::Unreached(
-                verso_core::network::Unreached::NoConnection
-            )),
-            false
-        )
-    );
+    assert_eq!(status.failed, vec![], "a cancel is not a failure");
+    assert_eq!(page.sheet.as_ref().unwrap().state, BookState::Available);
 
     // A recorded book reads In library on row and sheet: drive it
     // through the service's own record path by finishing a real
