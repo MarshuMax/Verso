@@ -526,9 +526,7 @@ impl Screen for Reader {
         // The end sheet is dropped below, so its mark goes too: it waits for
         // the sheet to reach the screen. A forward turn's stays, like the
         // position, and is sent when its page shows after wake.
-        if self.page_status == Some(paging::PageStatus::End) {
-            self.page_status = None;
-        }
+        self.status.sleep();
         // Tried settings are laid out in full, not waited for.
         if self.trying_text() {
             self.close_text();

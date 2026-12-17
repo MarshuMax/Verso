@@ -382,8 +382,7 @@ fn notes_reader(name: &str, saved: BookState) -> Reader {
     remove_store(name);
     let mut r = open_reader(name, with_bars(false, false));
     r.store.save_book("book", &saved).unwrap();
-    r.finished = saved.finished;
-    r.rereading = saved.finished && saved.rereading;
+    r.status = ReadStatus::opened(&saved);
     r.hide_notes(Some(true));
     test_cx(&Theme::for_dpi(150), |cx| {
         r.receive(
@@ -442,7 +441,7 @@ fn the_last_main_page_reads_100_and_finishes_and_later_notes_neither_reread_nor_
         crate::i18n::L10n::english(),
     );
     assert_eq!((d.page, d.percent(), d.fraction()), (5, 100, 1.0));
-    assert!(r.finished && saved_label(&mut r).finished, "the last main page marks the book finished");
+    assert!(r.status.finished() && saved_label(&mut r).finished, "the last main page marks the book finished");
     // On into the notes after it: no end sheet.
     tap_forward(&mut r, &t, Some(6));
     assert_eq!(r.shown.as_ref().unwrap().number, 6);
@@ -458,7 +457,7 @@ fn the_last_main_page_reads_100_and_finishes_and_later_notes_neither_reread_nor_
     assert_eq!(r.shown.as_ref().unwrap().number, 7);
     assert!(matches!(r.overlay, Overlay::None));
     let state = saved_label(&mut r);
-    assert!(!r.rereading && state.finished && !state.rereading && state.status_at == 100);
+    assert!(!r.status.rereading() && state.finished && !state.rereading && state.status_at == 100);
     tap_forward(&mut r, &t, None);
     assert!(matches!(r.overlay, Overlay::End(_)));
     drop(r);
@@ -500,7 +499,7 @@ fn skipping_turns_jump_over_hidden_runs_and_render_the_landing_page_ahead() {
     // After the last main page, the end sheet opens.
     place(&mut r, 5);
     tap_forward(&mut r, &t, None);
-    assert!(matches!(r.overlay, Overlay::End(_)) && r.finished);
+    assert!(matches!(r.overlay, Overlay::End(_)) && r.status.finished());
     drop(r);
     remove_store(name);
 }

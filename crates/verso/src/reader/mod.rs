@@ -2,15 +2,12 @@
 pub mod bars;
 use crate::platform::RefreshMode;
 use std::borrow::Cow;
-use std::collections::{BTreeMap, HashMap, HashSet};
-use std::sync::Arc;
 use std::time::{Duration, Instant};
-use verso_core::document::{
-    TocEntry,
-    thread::{LAST_PART, Page},
-};
+use verso_core::document::TocEntry;
 pub use verso_core::reader::hidden;
-pub use verso_core::reader::{BOOKMARK_CORNER_MM, TapZones, TextMap, Zone, bookmark_corner, bookmark_mark, tap_zone};
+pub use verso_core::reader::{
+    BOOKMARK_CORNER_MM, PageCache, TapZones, TextMap, Turning, Zone, bookmark_corner, bookmark_mark, shows, tap_zone,
+};
 
 /// The chapter around `page`: the last contents entry that starts on or before
 /// it. Contents run in page order, so a binary search finds where the page
@@ -165,122 +162,6 @@ fn to_roman(mut n: u32) -> String {
         }
     }
     out
-}
-/// Pages kept around the one on screen, keyed by (page, part): a PDF page
-/// shows in parts, a book page is its own part 0. A part asked for as
-/// `LAST_PART` matches the page's last part.
-pub struct PageCache {
-    pub generation: u64,
-    pages: BTreeMap<(usize, usize), Arc<Page>>,
-    requested: HashSet<(usize, usize)>,
-    /// Part counts of the pages received in this generation.
-    parts: HashMap<usize, usize>,
-    /// Maximum pixel bytes kept across cached pages; `current` is always kept.
-    max_bytes: usize,
-    /// Where the next turn forward and back lands, kept like the neighbours
-    /// when a skipping turn lands further away.
-    pub ahead: [Option<(usize, usize)>; 2],
-}
-impl Default for PageCache {
-    fn default() -> Self {
-        Self::with_max_bytes(Self::DEFAULT_MAX_BYTES)
-    }
-}
-/// Whether `p` is part `part` of page `number` (`LAST_PART`: its last).
-pub fn shows(p: &Page, number: usize, part: usize) -> bool {
-    p.number == number && (p.part == part || part == LAST_PART && p.part + 1 == p.parts)
-}
-impl PageCache {
-    /// Holds 3 full 32-bit Colorsoft pages (~24 MiB) or many 8-bit pages while
-    /// capping memory on larger screens.
-    pub const DEFAULT_MAX_BYTES: usize = 32 * 1024 * 1024;
-
-    pub fn with_max_bytes(max_bytes: usize) -> Self {
-        Self {
-            generation: 0,
-            pages: BTreeMap::new(),
-            requested: HashSet::new(),
-            parts: HashMap::new(),
-            max_bytes,
-            ahead: [None; 2],
-        }
-    }
-    pub fn reset(&mut self, generation: u64) {
-        self.generation = generation;
-        self.pages.clear();
-        self.requested.clear();
-        self.parts.clear();
-        self.ahead = [None; 2];
-    }
-    /// Drops the cached pages `stale` picks; their requests can go out again.
-    pub fn evict(&mut self, stale: impl Fn(&Page) -> bool) {
-        self.pages.retain(|_, p| !stale(p));
-    }
-    pub fn get(&self, number: usize, part: usize) -> Option<Arc<Page>> {
-        let part = self.resolve(number, part);
-        self.pages.get(&(number, part)).cloned()
-    }
-    /// How many parts page `number` has, once one of them arrived.
-    pub fn parts(&self, number: usize) -> Option<usize> {
-        self.parts.get(&number).copied()
-    }
-    /// `part` with `LAST_PART` made the page's last part, when known.
-    pub fn resolve(&self, number: usize, part: usize) -> usize {
-        match self.parts(number) {
-            Some(parts) if part >= parts => parts - 1,
-            _ => part,
-        }
-    }
-    pub fn insert(&mut self, p: Arc<Page>, current: (usize, usize)) {
-        if p.generation != self.generation {
-            return;
-        }
-        // A part past the end (`LAST_PART`) came back as the last one.
-        let last = p.part + 1 >= p.parts;
-        self.requested.retain(|&(n, part)| n != p.number || part != p.part && !(last && part > p.part));
-        self.parts.insert(p.number, p.parts.max(1));
-        let key = (p.number, p.part);
-        self.pages.insert(key, p);
-        self.retain_neighbours(current);
-    }
-    pub fn request(&mut self, page: usize, part: usize) -> bool {
-        self.get(page, part).is_none() && self.requested.insert((page, self.resolve(page, part)))
-    }
-    /// Releases the request for a part the book thread dropped or failed to
-    /// render, leaving the page's other parts and in-flight renders alone.
-    pub fn dropped(&mut self, page: usize, part: usize) {
-        self.requested.remove(&(page, part));
-        let resolved = self.resolve(page, part);
-        self.requested.remove(&(page, resolved));
-    }
-    /// Keeps `current`, the parts one step before and after it, and `ahead`.
-    pub fn retain_neighbours(&mut self, current: (usize, usize)) {
-        let (page, part) = (current.0, self.resolve(current.0, current.1));
-        let ahead: Vec<(usize, usize)> = self.ahead.iter().flatten().map(|&(n, k)| (n, self.resolve(n, k))).collect();
-        // Unknown counts count as one part: the page next to it is kept.
-        let last_of = |n: usize, parts: &HashMap<usize, usize>| parts.get(&n).map_or(0, |c| c - 1);
-        let parts = &self.parts;
-        self.pages.retain(|&(n, k), _| {
-            ahead.contains(&(n, k))
-                || n == page && k.abs_diff(part) <= 1
-                || n + 1 == page && part == 0 && k == last_of(n, parts)
-                || n == page + 1 && k == 0 && part >= last_of(page, parts)
-        });
-        while self.bytes() > self.max_bytes && self.pages.len() > 1 {
-            // Drop a neighbour before `current`, and before where the next
-            // turns land (preferring the part behind over the part ahead when
-            // both are one step away).
-            let Some(&drop) = self.pages.keys().filter(|&&key| key != (page, part)).max_by_key(|&&(n, k)| {
-                (!ahead.contains(&(n, k)), n.abs_diff(page), k.abs_diff(part), usize::from((n, k) < (page, part)))
-            }) else {
-                break;
-            };
-            self.pages.remove(&drop);
-        }
-    }
-    fn bytes(&self) -> usize {
-        self.pages.values().map(|p| p.pixels.len()).sum()
-    }
 }
 /// Turns closer together than this are rapid flipping: a periodic flash
 /// due then waits (see [`Refresh::turn`]).
@@ -513,108 +394,6 @@ mod tests {
         // With the flag, a dark chapter start flashes and restarts the count.
         r.set_dark(None, true);
         assert_eq!([r.turn(false, true, true, at(10_000)), r.turn(false, false, true, at(11_000))], [full, page]);
-    }
-    #[test]
-    fn stale_pages_never_enter_cache_and_only_three_are_kept() {
-        let mut c = PageCache::default();
-        c.reset(2);
-        let page = |generation, number, part, parts| {
-            Arc::new(Page {
-                generation,
-                number,
-                part,
-                parts,
-                color: verso_core::gfx::ColorMode::Gray8,
-                pixels: vec![].into(),
-                position: Position::default(),
-                progress: 0,
-                offset: None,
-                images: false,
-                panels: false,
-                grid: false,
-                part_at: None,
-                annotation_revision: 0,
-                contrast: 0,
-                hinting: Default::default(),
-                dark: false,
-                annotations: vec![],
-                painted: vec![],
-                links: vec![],
-                image_rects: vec![],
-            })
-        };
-        c.insert(page(1, 10, 0, 1), (10, 0));
-        assert!(c.get(10, 0).is_none());
-        for n in 0..20 {
-            c.insert(page(2, n, 0, 1), (10, 0));
-        }
-        let keys = |c: &PageCache| c.pages.keys().copied().collect::<Vec<_>>();
-        assert_eq!(keys(&c), vec![(9, 0), (10, 0), (11, 0)]);
-        assert!(!c.request(11, 0));
-        assert!(c.request(12, 0));
-        assert!(!c.request(12, 0));
-        // PDF parts: the parts next to the current one, the previous page's
-        // last part before a first part, and the next page's first after a last.
-        c.reset(3);
-        for (n, parts) in [(4, 3), (5, 3), (6, 2)] {
-            for k in 0..parts {
-                c.insert(page(3, n, k, parts), (5, 1));
-            }
-        }
-        assert_eq!(keys(&c), vec![(5, 0), (5, 1), (5, 2)]);
-        for (n, parts) in [(4, 3), (6, 2)] {
-            for k in 0..parts {
-                c.insert(page(3, n, k, parts), (5, 0));
-            }
-        }
-        assert_eq!(keys(&c), vec![(4, 2), (5, 0), (5, 1)]);
-        c.retain_neighbours((5, LAST_PART));
-        assert_eq!(keys(&c), vec![(5, 1)]);
-        // A last part asked for before the page's count is known.
-        assert!(c.request(7, LAST_PART) && !c.request(7, LAST_PART));
-        c.insert(page(3, 7, 3, 4), (7, LAST_PART));
-        assert!(c.get(7, LAST_PART).is_some_and(|p| p.part == 3));
-        assert!(!c.request(7, LAST_PART) && c.request(7, 2));
-    }
-    #[test]
-    fn page_cache_byte_budget_keeps_current_and_prefers_next_page() {
-        let mut c = PageCache::with_max_bytes(200);
-        c.reset(1);
-        let sized = |number, len| {
-            Arc::new(Page {
-                generation: 1,
-                number,
-                part: 0,
-                parts: 1,
-                color: verso_core::gfx::ColorMode::Color32,
-                pixels: vec![0; len].into(),
-                position: Position::default(),
-                progress: 0,
-                offset: None,
-                images: false,
-                panels: false,
-                grid: false,
-                part_at: None,
-                annotation_revision: 0,
-                contrast: 0,
-                hinting: Default::default(),
-                dark: false,
-                annotations: vec![],
-                painted: vec![],
-                links: vec![],
-                image_rects: vec![],
-            })
-        };
-        c.insert(sized(5, 100), (5, 0));
-        c.insert(sized(4, 100), (5, 0));
-        assert_eq!(c.pages.keys().map(|k| k.0).collect::<Vec<_>>(), vec![4, 5]);
-        // Adding page 6 pushes total to 300 > 200; page 4 (behind) is evicted,
-        // keeping current (5) and next (6).
-        c.insert(sized(6, 100), (5, 0));
-        assert_eq!(c.pages.keys().map(|k| k.0).collect::<Vec<_>>(), vec![5, 6]);
-        // Even a single page larger than the budget stays as current.
-        c.insert(sized(5, 250), (5, 0));
-        assert_eq!(c.pages.keys().map(|k| k.0).collect::<Vec<_>>(), vec![5]);
     }
     #[test]
     fn flash_counter_resets() {

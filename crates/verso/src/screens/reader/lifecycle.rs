@@ -6,7 +6,6 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use verso_core::dictionary::worker::{FLUSH_WAIT, Flushed};
 use verso_core::document::thread::Command;
 use verso_core::stats::tracker::{Moment, PageMark};
-use verso_core::store::position::Presented;
 
 impl Reader {
     pub(super) fn save(&mut self) {
@@ -17,16 +16,14 @@ impl Reader {
         let Some(page) = &self.shown else {
             return;
         };
-        let progress = self.bars.progress(page);
-        let position = Presented {
-            position: page.position.clone(),
-            page: page.number,
-            progress,
-            raw_progress: (page.progress != progress).then_some(page.progress),
-            hidden_sections: self.sections_pruned.then(|| self.hidden_sections.clone()),
-            speed: (self.bars.speed.samples > 0).then_some(self.bars.speed),
-            at: SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs()),
-        };
+        let position = verso_core::reader::presented(
+            page,
+            &self.bars.hidden,
+            self.bars.text.as_deref(),
+            self.sections_pruned.then(|| self.hidden_sections.clone()),
+            self.bars.speed,
+            SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs()),
+        );
         match self.persistence.save(position) {
             Ok(()) => {
                 self.save_pending = false;
@@ -169,7 +166,7 @@ impl Reader {
         // The page buffers go before the book thread trims the heap on Close.
         self.shown = None;
         // Never presented, so never sent; a reopen derives it again.
-        self.page_status = None;
+        self.status.close();
         self.cache.reset(self.cache.generation);
         self.worker.send(Command::Close);
         Ok(())

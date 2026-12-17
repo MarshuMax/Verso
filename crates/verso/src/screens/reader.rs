@@ -62,16 +62,14 @@ use verso_core::document::typography::Typography;
 use verso_core::document::{
     FontFace, Link, Metadata, PageMap, PageNumbering, Position, SelectionQuery, TocEntry,
     pdf::{self, PdfView},
-    thread::{Command, ImageRequest, LAST_PART, LinkRequest, Page, PanelRequest, Reply, SelectionRequest, Worker},
+    thread::{Command, ImageRequest, LinkRequest, Page, PanelRequest, Reply, SelectionRequest, Worker},
 };
 use verso_core::geom::Rect;
 use verso_core::page_layout::PageLayout;
 use verso_core::reader::speed::{ReadingSpeed, Sampler, Turn};
+use verso_core::reader::status::ReadStatus;
 use verso_core::stats::tracker::{Moment, ReadingTracker};
-use verso_core::store::{
-    HiddenSection,
-    position::{Status, Writer},
-};
+use verso_core::store::{HiddenSection, position::Writer};
 
 pub struct Reader {
     screen: Rect,
@@ -220,16 +218,10 @@ pub struct Reader {
     offer: offer::Check,
     /// Progress sync with a server: what to pull and push for this open.
     sync: server_sync::State,
-    /// The reading status as this reader loaded or last wrote it.
-    finished: bool,
-    rereading: bool,
-    did_not_finish: bool,
-    /// A forward page turn was made this session: only the first one can
-    /// start a re-read or resume a did-not-finish book.
-    turned_forward: bool,
-    /// What the page or sheet on its way to the screen does to the book's
-    /// status, sent from `after_present` once it is there.
-    page_status: Option<paging::PageStatus>,
+    /// The reading status as this reader loaded or last wrote it, and the
+    /// change the page or sheet on its way to the screen makes, sent from
+    /// `after_present` once it is there.
+    status: ReadStatus,
     /// The next book in the folder, for the end-of-book sheet; filled by
     /// `Books` from an in-memory library index when opened or when a complete
     /// snapshot arrives.
@@ -315,15 +307,7 @@ impl BarState {
     /// Main progress at a raw `progress` (basis points), or at the raw
     /// character `offset` when known.
     pub(super) fn main_progress(&self, progress: u32, offset: Option<u64>) -> u32 {
-        if self.hidden.is_empty() {
-            return progress;
-        }
-        let Some(text) = self.text.as_deref().filter(|t| t.length > 0) else {
-            return progress;
-        };
-        let raw_offset =
-            offset.unwrap_or_else(|| (u128::from(text.length) * u128::from(progress.min(10_000)) / 10_000) as u64);
-        self.hidden.main_progress(raw_offset, text.length)
+        verso_core::reader::main_progress(&self.hidden, self.text.as_deref(), progress, offset)
     }
 }
 /// Where the book's layout stands. The open starts one; new text or page
@@ -556,11 +540,7 @@ impl Reader {
             reading_mark: reading_mark::ReadingMarkState::default(),
             offer: offer::Check::default(),
             sync: server_sync::State::default(),
-            finished: false,
-            rereading: false,
-            did_not_finish: false,
-            turned_forward: false,
-            page_status: None,
+            status: ReadStatus::default(),
             next_book: None,
             leave: Leave::Back,
             stats: ReadingTracker::default(),
@@ -724,9 +704,7 @@ impl Reader {
             .map(|path| verso_core::annotations::worker::KoreaderCheck { path, state: saved.clone() });
         self.offer = offer::Check::new(saved, check.is_some());
         self.start_sync(&book.path, saved);
-        self.finished = saved.finished;
-        self.rereading = saved.finished && saved.rereading;
-        self.did_not_finish = saved.did_not_finish && !saved.finished;
+        self.status = ReadStatus::opened(saved);
         self.stats_saved = saved.stats.clone().unwrap_or_default();
         self.persistence.stats_title(verso_core::stats::Title::of(&book));
         self.annotations.service = Some(verso_core::annotations::worker::Worker::new(

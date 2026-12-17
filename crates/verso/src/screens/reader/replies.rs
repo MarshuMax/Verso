@@ -476,7 +476,7 @@ impl Reader {
         self.stats_turn = turn;
         // Sent once the page is on screen; a page displayed before then
         // replaces it.
-        self.page_status = (turn == Turn::Forward).then_some(paging::PageStatus::TurnedForward);
+        self.status.turned(turn == Turn::Forward);
         if let Some(sample) = self.bars.sampler.shown(cx.now, page.offset, turn) {
             self.bars.speed.add(sample);
             self.bars.global_speed.add(sample);
@@ -691,44 +691,40 @@ impl Reader {
         self.send_layout(false);
     }
     pub(super) fn prefetch(&mut self) {
-        // Skipping turns land beyond the next page: keep what they render.
-        self.cache.ahead = [self.neighbour(true), self.neighbour(false)];
-        self.cache.retain_neighbours((self.target, self.target_part));
-        // Forward first: it is the common direction.
-        for (number, part) in [self.neighbour(true), self.neighbour(false)].into_iter().flatten() {
-            if self.cache.request(number, part) {
-                self.worker.send(Command::Page {
-                    generation: self.cache.generation,
-                    number,
-                    part,
-                    dark: self.dark,
-                    prefetch: true,
-                });
-            }
+        let turning = reader::Turning {
+            hidden: &self.bars.hidden,
+            pages: self.pages,
+            skip_hidden: self.settings.skip_hidden,
+            parts: self.pdf.is_some(),
+        };
+        let requests = self.cache.prefetch((self.target, self.target_part), &turning);
+        for (number, part) in requests {
+            self.worker.send(Command::Page {
+                generation: self.cache.generation,
+                number,
+                part,
+                dark: self.dark,
+                prefetch: true,
+            });
         }
     }
-    /// The page and part one turn forward or back from the target: the
-    /// next part of a PDF page, else the next page (onto its last part going
-    /// back), over hidden sections with `skip_hidden`. A page whose parts
-    /// aren't known yet turns as a whole.
-    pub(super) fn neighbour(&self, forward: bool) -> Option<(usize, usize)> {
-        let (page, part) = (self.target, self.cache.resolve(self.target, self.target_part));
-        let parts = self.cache.parts(page);
-        if forward {
-            match parts {
-                Some(parts) if part + 1 < parts => Some((page, part + 1)),
-                _ => self.turn_page(true).map(|p| (p, 0)),
-            }
-        } else if part > 0 && part != LAST_PART {
-            Some((page, part - 1))
-        } else {
-            let last = if self.pdf.is_some() { LAST_PART } else { 0 };
-            self.turn_page(false).map(|p| (p, last))
+    /// How pages turn: over hidden sections with `skip_hidden`, and by
+    /// parts in a PDF.
+    fn turning(&self) -> reader::Turning<'_> {
+        reader::Turning {
+            hidden: &self.bars.hidden,
+            pages: self.pages,
+            skip_hidden: self.settings.skip_hidden,
+            parts: self.pdf.is_some(),
         }
+    }
+    /// The page and part one turn forward or back from the target.
+    pub(super) fn neighbour(&self, forward: bool) -> Option<(usize, usize)> {
+        self.cache.neighbour((self.target, self.target_part), forward, &self.turning())
     }
     /// The page a turn from the target's page lands on, if any.
     pub(super) fn turn_page(&self, forward: bool) -> Option<usize> {
-        self.bars.hidden.turn(self.target, forward, self.pages, self.settings.skip_hidden)
+        self.turning().page(self.target, forward)
     }
     /// Whether `p` is the page and part the reader wants on screen.
     pub(super) fn is_target(&self, p: &Page) -> bool {

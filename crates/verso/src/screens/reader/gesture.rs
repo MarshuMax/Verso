@@ -636,11 +636,7 @@ impl Reader {
                     Some(EndEvent::Close) => self.overlay = Overlay::None,
                     Some(EndEvent::Undo) => {
                         self.overlay = Overlay::None;
-                        self.page_status = None;
-                        self.finished = false;
-                        self.rereading = false;
-                        self.did_not_finish = false;
-                        self.persistence.status(Status::Unfinished(crate::update::unix_now()));
+                        self.persistence.status(self.status.undo(crate::update::unix_now()));
                     }
                     Some(EndEvent::Home) => return self.leave_book(Leave::Home, cx),
                     Some(EndEvent::Next) => {
