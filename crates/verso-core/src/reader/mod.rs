@@ -1,10 +1,14 @@
 //! Reader logic shared by every Verso app.
+pub mod annotations;
 pub mod hidden;
 pub mod offer;
 mod pages;
 mod presented;
+pub mod search;
+pub mod selection;
 pub mod speed;
 pub mod status;
+pub mod sync;
 mod tap;
 mod text;
 

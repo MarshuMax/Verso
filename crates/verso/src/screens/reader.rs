@@ -457,7 +457,6 @@ impl Reader {
         let mut refresh = Refresh::new(settings.page_flash);
         refresh.set_dark(settings.dark_page_flash, settings.dark_chapter_flash);
         let now = Instant::now();
-        let l10n = store.l10n();
         Self {
             settings_seen: store.settings_saves(),
             screen,
@@ -520,7 +519,7 @@ impl Reader {
             next_jump: 0,
             jump_destination: None,
             pending_position: None,
-            annotations: annotations::State::new(l10n),
+            annotations: annotations::State::default(),
             adjusting: None,
             adjust_pending: false,
             extension: None,
@@ -770,14 +769,13 @@ impl Reader {
     /// The interface font or language changed and this reader was kept
     /// through the rebuild: its sheets and menus were placed in the old font,
     /// so they close. The page and its layout stay. The bars still up are
-    /// built again, and the notes' messages take the new language.
+    /// built again.
     pub fn interface_changed(&mut self, t: &Theme) {
         if self.trying_text() {
             self.close_text();
         }
         self.overlay = Overlay::None;
         let l10n = self.store.l10n();
-        self.annotations.l10n = l10n;
         if let Some(bar) = &mut self.search_bar {
             let folded = bar.folded();
             *bar = SearchBar::new(t, self.screen, l10n);
@@ -793,11 +791,10 @@ impl Reader {
     pub(crate) fn show_search_bar(&mut self, t: &Theme) {
         self.search_bar = Some(SearchBar::new(t, self.screen, self.store.l10n()));
     }
-    /// The language of the notes' messages, and the search bar's Results
-    /// label when the bar is up.
+    /// The search bar's Results label when the bar is up.
     #[cfg(test)]
-    pub(crate) fn kept_text(&self) -> (L10n, Option<String>) {
-        (self.annotations.l10n, self.search_bar.as_ref().map(|b| b.results_label().to_owned()))
+    pub(crate) fn kept_text(&self) -> Option<String> {
+        self.search_bar.as_ref().map(|b| b.results_label().to_owned())
     }
     /// What to show after this reader closed: Home, the Library or the next
     /// book. Asked once, by the screen that opened the book.

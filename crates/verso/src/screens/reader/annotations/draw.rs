@@ -156,7 +156,7 @@ impl View {
                 let status = if state.importing {
                     cx.l10n.t("notes-import-validating").into_owned()
                 } else if let Some(e) = &state.import_error {
-                    cx.l10n.fmt("notes-import-error", &[("error", e.as_str().into())])
+                    import_error(e, cx.l10n)
                 } else if state.preview.is_some() && stale {
                     cx.l10n.t("notes-import-path-changed").into_owned()
                 } else if state.preview.is_some() {

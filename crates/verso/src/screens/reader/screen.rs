@@ -435,7 +435,10 @@ impl Screen for Reader {
             lookup.receive(cx);
         }
         let bookmarked = self.page_bookmarked();
-        if self.annotations.drain(self.cache.generation, &self.worker, cx) {
+        if let Some(notices) = self.annotations.drain(self.cache.generation, &self.worker) {
+            for n in &notices {
+                cx.toast(annotations::notice(n, cx.l10n), None);
+            }
             self.sync_annotated();
             if let Overlay::Highlights(view) = &mut self.overlay {
                 let numbering = notes_numbering_for(&self.page_map, &self.bars, &self.settings, self.pdf.is_some());

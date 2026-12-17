@@ -3,7 +3,7 @@
 
 use super::*;
 
-impl State {
+impl Annotations {
     pub fn resolve(&mut self, generation: u64, worker: &Worker) {
         self.resolve_with(generation, &mut |c| worker.send(c));
     }
@@ -11,8 +11,7 @@ impl State {
         if !self.ready {
             return;
         }
-        let msg = self.l10n.t("notes-import-highlights-changed");
-        self.invalidate_import(&msg);
+        self.invalidate_import(ImportError::HighlightsChanged);
         // The book thread drops a request from an older layout unanswered,
         // and a reply under an older resolution would be dropped here anyway.
         self.bookmark_request = None;
@@ -84,7 +83,7 @@ impl State {
     }
     /// The page of the entry `index` for `can_jump`'s question: its resolved
     /// page in this layout, when one is known.
-    pub(in crate::screens::reader) fn pages_of(&self, index: usize) -> Option<usize> {
+    pub fn pages_of(&self, index: usize) -> Option<usize> {
         self.resolved.iter().find(|e| e.index == index).and_then(|e| e.page)
     }
     /// When the saved highlight `index` can be adjusted in the reader: it
@@ -98,7 +97,7 @@ impl State {
             && self.pages_of(index).is_some()
     }
     /// The saved index of the record `id`, when it is still here.
-    pub(in crate::screens::reader) fn adjust_index(&self, id: &str) -> Option<usize> {
+    pub fn adjust_index(&self, id: &str) -> Option<usize> {
         self.collection.records.iter().position(|a| a.id == id)
     }
     /// Entry indices in reading order; unresolved entries (and all entries,

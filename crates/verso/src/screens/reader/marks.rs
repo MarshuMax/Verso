@@ -161,8 +161,8 @@ impl Reader {
                 self.end_adjustment(true);
                 true
             }
-            Err(message) => {
-                cx.toast(message, None);
+            Err(e) => {
+                cx.toast(annotations::edit_error(e, cx.l10n), None);
                 false
             }
         }
@@ -185,27 +185,9 @@ impl Reader {
         &self,
         mark: verso_core::annotations::mark::Mark,
     ) -> Option<verso_core::annotations::Annotation> {
-        let s = self.selection.selected.clone()?;
-        let service = self.annotations.service.as_ref()?;
-        let created = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_nanos().to_string();
-        let id = verso_core::annotations::digest(
-            format!("{}:{}:{}", service.book.annotation_id, created, s.range.start.0).as_bytes(),
-        );
-        Some(verso_core::annotations::Annotation {
-            version: 1,
-            kind: verso_core::annotations::Kind::Highlight,
-            style: mark.style,
-            color: mark.color,
-            id,
-            book: service.book.annotation_id.clone(),
-            fingerprint: service.book.fingerprint.clone(),
-            range: s.range,
-            quotation: s.text,
-            created: verso_core::annotations::created_now(),
-            chapter: reader::chapter_title(&self.toc, s.start_page).unwrap_or_default().into_owned(),
-            note: None,
-            provenance: None,
-        })
+        let s = self.selection.selected.as_ref()?;
+        let chapter = reader::chapter_title(&self.toc, s.start_page).unwrap_or_default().into_owned();
+        self.annotations.draft(s, mark, chapter)
     }
     /// Saves the selection as a highlight with the remembered style and
     /// colour, or with `picked` in the style picker, which is remembered.
@@ -217,8 +199,8 @@ impl Reader {
         let Some(a) = self.draft(picked.unwrap_or(self.store.settings().highlight)) else { return };
         let new_offset = self.selection.selected.as_ref().and_then(|s| s.offset);
         let new_start = a.range.start.0.clone();
-        if let Err(message) = self.annotations.add(a) {
-            cx.toast(message, None);
+        if let Err(e) = self.annotations.add(a) {
+            cx.toast(annotations::edit_error(e, cx.l10n), None);
             return;
         }
         // Keep the selection's offset as a fallback while the text map is pending.
@@ -322,8 +304,8 @@ impl Reader {
                         }
                     }),
                 };
-                if let Err(message) = result {
-                    cx.toast(message, None);
+                if let Err(e) = result {
+                    cx.toast(annotations::edit_error(e, cx.l10n), None);
                 }
             }
             Event::DeleteNote(i) => match self.annotations.set_note(i, None) {
@@ -335,7 +317,7 @@ impl Reader {
                         view.detail(i);
                     }
                 }
-                Err(message) => cx.toast(message, None),
+                Err(e) => cx.toast(annotations::edit_error(e, cx.l10n), None),
             },
             Event::Style(i, style, color) => {
                 let before = self.annotations.collection.records.get(i).map(|a| (a.style, a.color));
@@ -363,7 +345,7 @@ impl Reader {
                             view.refresh_keep(&self.annotations, numbering);
                         }
                     }
-                    Err(message) => cx.toast(message, None),
+                    Err(e) => cx.toast(annotations::edit_error(e, cx.l10n), None),
                 }
             }
             Event::Export => {
@@ -400,7 +382,7 @@ impl Reader {
             return;
         };
         match self.annotations.toggle_bookmark(self.cache.generation, page, confirmed, &self.worker) {
-            Err(message) => cx.toast(message, None),
+            Err(e) => cx.toast(annotations::edit_error(e, cx.l10n), None),
             // Added when the page's opening words arrive (`Reply::Opening`).
             Ok(annotations::Toggle::Requested | annotations::Toggle::Removed) => {}
             Ok(annotations::Toggle::Confirm) => {

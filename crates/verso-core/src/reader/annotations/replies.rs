@@ -2,7 +2,7 @@
 
 use super::*;
 
-impl State {
+impl Annotations {
     pub fn save(&mut self) {
         self.pending = true;
         self.changed = true;
@@ -24,25 +24,19 @@ impl State {
         }
         Ok(())
     }
-    pub fn drain(&mut self, generation: u64, worker: &Worker, cx: &mut EventCx) -> bool {
+    /// Applies the annotations worker's replies in order: None when there
+    /// were none, else what to tell the reader.
+    pub fn drain(&mut self, generation: u64, worker: &Worker) -> Option<Vec<Notice>> {
         let replies: Vec<_> = self.service.as_ref().map(|w| w.drain().collect()).unwrap_or_default();
-        let changed = !replies.is_empty();
-        for reply in replies {
-            if let Some(message) = self.apply(reply, generation, &mut |c| worker.send(c)) {
-                cx.toast(message, None);
-            }
+        if replies.is_empty() {
+            return None;
         }
-        changed
+        Some(replies.into_iter().filter_map(|reply| self.apply(reply, generation, &mut |c| worker.send(c))).collect())
     }
-    /// Applies one ordered service reply; returns a message to show briefly.
+    /// Applies one ordered service reply; returns what to tell the reader.
     /// Each error lives in its own field, so a later successful save (including
     /// a retry completed by a flush) clears only the save error.
-    pub(super) fn apply(
-        &mut self,
-        reply: worker::Reply,
-        generation: u64,
-        send: &mut dyn FnMut(Command),
-    ) -> Option<String> {
+    pub fn apply(&mut self, reply: worker::Reply, generation: u64, send: &mut dyn FnMut(Command)) -> Option<Notice> {
         match reply {
             worker::Reply::Loaded(Ok((c, fingerprint))) => {
                 if let Some(w) = &mut self.service {
@@ -56,7 +50,7 @@ impl State {
             }
             worker::Reply::Loaded(Err(e)) => {
                 self.load_error = Some(e.clone());
-                Some(self.l10n.fmt("notes-load-error", &[("error", e.as_str().into())]))
+                Some(Notice::LoadFailed(e))
             }
             worker::Reply::Saved(result) => {
                 self.pending = false;
@@ -68,12 +62,11 @@ impl State {
                         // The last save holds every edit before it.
                         self.changed = self.unread_saves > 0;
                         let retried = self.save_error.take().is_some();
-                        let key = if retried { "notes-saved-after-retry" } else { "notes-saved" };
-                        (retried || !quiet).then(|| self.l10n.t(key).into_owned())
+                        (retried || !quiet).then_some(if retried { Notice::SavedAfterRetry } else { Notice::Saved })
                     }
                     Err(e) => {
                         self.save_error = Some(e.clone());
-                        Some(self.l10n.fmt("notes-save-error", &[("error", e.as_str().into())]))
+                        Some(Notice::SaveFailed(e))
                     }
                 }
             }
@@ -92,7 +85,7 @@ impl State {
                     }
                     Err(e) => {
                         self.importing = false;
-                        self.import_error = Some(e);
+                        self.import_error = Some(ImportError::Failed(e));
                     }
                 }
                 None
@@ -103,8 +96,9 @@ impl State {
                 None
             }
             worker::Reply::Exported(result) => {
-                // Shown in the list's status line only: a toast would cover the
-                // details buttons, and export takes well under a second.
+                // No notice: the app shows `export_result` where the list is
+                // (on the Kindle a toast would cover the details buttons), and
+                // export takes well under a second.
                 self.exporting = false;
                 self.export_result = Some(result);
                 None

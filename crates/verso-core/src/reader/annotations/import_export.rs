@@ -2,7 +2,7 @@
 
 use super::*;
 
-impl State {
+impl Annotations {
     /// True when there is something to export and no export is running.
     /// Never while a resolution runs: the entries' pages and reading order
     /// are known only after it.
@@ -97,10 +97,10 @@ impl State {
     }
     /// Discards both I/O still running and a finished preview, whose resolved
     /// positions cannot be reused after layout or committed highlights change.
-    pub fn invalidate_import(&mut self, reason: &str) {
+    pub fn invalidate_import(&mut self, why: ImportError) {
         if self.importing || self.preview.is_some() {
             self.cancel_import();
-            self.import_error = Some(reason.into());
+            self.import_error = Some(why);
         }
     }
     /// The finished import preview's counts by kind. An unresolved highlight
@@ -149,42 +149,9 @@ impl State {
                 }
                 self.collection.add(a);
             }
-            verso_core::annotations::import::restyle(&mut self.collection, &p.restyles);
+            crate::annotations::import::restyle(&mut self.collection, &p.restyles);
             self.save();
             self.resolve_with(generation, send);
         }
     }
-}
-
-/// The import preview's status: what is new by kind, what was found
-/// before, and what won't show on a page or isn't imported.
-pub(super) fn import_summary(c: &ImportCounts, l10n: L10n) -> String {
-    let mut text = l10n.fmt(
-        "notes-import-summary",
-        &[
-            ("highlights", c.highlights.into()),
-            ("bookmarks", c.bookmarks.into()),
-            ("duplicates", c.duplicates.into()),
-            ("unresolved", (c.unresolved_highlights + c.unresolved_bookmarks).into()),
-            ("unsupported", c.unsupported.into()),
-        ],
-    );
-    // One paragraph after the counts, so the text stays clear of the
-    // Confirm button on 6" screens in landscape.
-    text.push_str("\n\n");
-    let mut notes = Vec::new();
-    if c.unresolved_highlights > 0 {
-        notes.push(l10n.t("notes-import-unresolved-highlights"));
-    }
-    if c.unresolved_bookmarks > 0 {
-        notes.push(l10n.t("notes-import-unresolved-bookmarks"));
-    }
-    notes.push(l10n.t("notes-import-one-way"));
-    for (i, part) in notes.iter().enumerate() {
-        if i > 0 {
-            text.push(' ');
-        }
-        text.push_str(part);
-    }
-    text
 }

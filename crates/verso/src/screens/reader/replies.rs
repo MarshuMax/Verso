@@ -101,9 +101,8 @@ impl Reader {
             Reply::Located { request, found } => self.offer_located(request, found, cx),
             Reply::Opening { request, result } => {
                 let chapter = reader::chapter_title(&self.toc, request.page).unwrap_or_default().into_owned();
-                if let Some(message) = self.annotations.receive_opening(request, result, self.cache.generation, chapter)
-                {
-                    cx.toast(message, None);
+                if let Some(n) = self.annotations.receive_opening(request, result, self.cache.generation, chapter) {
+                    cx.toast(annotations::notice(&n, cx.l10n), None);
                 }
                 cx.redraw();
             }

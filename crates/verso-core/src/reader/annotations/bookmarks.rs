@@ -2,7 +2,7 @@
 
 use super::*;
 
-impl State {
+impl Annotations {
     /// The saved indices of the page bookmarks on `page` in the current
     /// layout. Empty while a resolution runs: pages are known only after it.
     pub fn bookmarks_on(&self, page: usize) -> Vec<usize> {
@@ -35,7 +35,7 @@ impl State {
         page: usize,
         confirmed: bool,
         worker: &Worker,
-    ) -> Result<Toggle, Cow<'static, str>> {
+    ) -> Result<Toggle, EditError> {
         self.toggle_with(generation, page, confirmed, &mut |c| worker.send(c))
     }
     pub(super) fn toggle_with(
@@ -44,9 +44,9 @@ impl State {
         page: usize,
         confirmed: bool,
         send: &mut dyn FnMut(Command),
-    ) -> Result<Toggle, Cow<'static, str>> {
+    ) -> Result<Toggle, EditError> {
         if !self.can_toggle() {
-            return Err(not_ready(self.l10n));
+            return Err(EditError::NotReady);
         }
         let marks = self.bookmarks_on(page);
         if marks.is_empty() {
@@ -85,14 +85,14 @@ impl State {
     /// Adds the bookmark a toggle asked for, once its page's opening words
     /// arrive. Replies for another request, an older layout or an older
     /// resolution are dropped, and so is a page that gained a bookmark
-    /// meanwhile. Returns a message to show briefly.
+    /// meanwhile. Returns what to tell the reader.
     pub fn receive_opening(
         &mut self,
         request: OpeningRequest,
         result: Result<Opening, String>,
         generation: u64,
         chapter: String,
-    ) -> Option<String> {
+    ) -> Option<Notice> {
         let (pending, revision) = self.bookmark_request?;
         if pending != request {
             return None;
@@ -103,32 +103,15 @@ impl State {
         }
         let opening = match result {
             Ok(o) => o,
-            Err(e) => return Some(self.l10n.fmt("notes-bookmark-error", &[("error", e.as_str().into())])),
+            Err(e) => return Some(Notice::BookmarkFailed(e)),
         };
         if !self.bookmarks_on(request.page).is_empty() {
             return None;
         }
-        let book = self.service.as_ref().map(|w| w.book.annotation_id.clone()).unwrap_or_default();
-        let created = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos();
-        let id =
-            verso_core::annotations::digest(format!("{book}:{created}:bookmark:{}", opening.range.start.0).as_bytes());
-        let bookmark = Annotation {
-            version: 1,
-            kind: Kind::Bookmark,
-            style: Default::default(),
-            color: Default::default(),
-            id,
-            book,
-            fingerprint: self.fingerprint(),
-            range: opening.range,
-            quotation: opening.text,
-            created: verso_core::annotations::created_now(),
-            chapter,
-            note: None,
-            provenance: None,
-        };
-        if let Err(message) = self.add(bookmark) {
-            return Some(message.into());
+        let none = Mark { style: Style::default(), color: Color::default() };
+        let bookmark = self.record(Kind::Bookmark, none, opening.range, opening.text, chapter, "bookmark:");
+        if let Err(e) = self.add(bookmark) {
+            return Some(Notice::Edit(e));
         }
         self.quiet = true;
         // In reading order: the page start comes before anything starting on

@@ -2,16 +2,16 @@
 
 use super::*;
 
-impl State {
+impl Annotations {
     /// True when a new highlight or note can be saved now.
     pub fn can_save(&self) -> bool {
         self.ready && !self.pending
     }
     /// Adds a highlight (with any note) and starts saving it; the caller
     /// starts a fresh resolution. Nothing changes when saving can't start.
-    pub fn add(&mut self, annotation: Annotation) -> Result<(), Cow<'static, str>> {
+    pub fn add(&mut self, annotation: Annotation) -> Result<(), EditError> {
         if !self.can_save() {
-            return Err(not_ready(self.l10n));
+            return Err(EditError::NotReady);
         }
         self.collection.add(annotation);
         self.save();
@@ -20,12 +20,12 @@ impl State {
     /// Gives entry `index` a new note (`None` deletes it, keeping the
     /// highlight) and starts saving. The edit is a new record in the same
     /// place, so the current resolution stays valid. Ok(false): unchanged.
-    pub fn set_note(&mut self, index: usize, note: Option<String>) -> Result<bool, Cow<'static, str>> {
+    pub fn set_note(&mut self, index: usize, note: Option<String>) -> Result<bool, EditError> {
         if !self.can_save() {
-            return Err(not_ready(self.l10n));
+            return Err(EditError::NotReady);
         }
         let Some(old) = self.collection.records.get(index) else {
-            return Err(self.l10n.t("notes-highlight-missing"));
+            return Err(EditError::Missing);
         };
         if old.note == note {
             return Ok(false);
@@ -46,7 +46,7 @@ impl State {
         color: Color,
         generation: u64,
         worker: &Worker,
-    ) -> Result<bool, Cow<'static, str>> {
+    ) -> Result<bool, EditError> {
         self.set_style_with(index, style, color, generation, &mut |c| worker.send(c))
     }
     pub(super) fn set_style_with(
@@ -56,12 +56,12 @@ impl State {
         color: Color,
         generation: u64,
         send: &mut dyn FnMut(Command),
-    ) -> Result<bool, Cow<'static, str>> {
+    ) -> Result<bool, EditError> {
         if !self.can_save() {
-            return Err(not_ready(self.l10n));
+            return Err(EditError::NotReady);
         }
         let Some(old) = self.collection.records.get(index).filter(|a| a.kind == Kind::Highlight) else {
-            return Err(self.l10n.t("notes-highlight-missing"));
+            return Err(EditError::Missing);
         };
         if (old.style, old.color) == (style, color) {
             return Ok(false);
@@ -81,33 +81,33 @@ impl State {
     pub fn set_range(
         &mut self,
         index: usize,
-        range: verso_core::document::TextRange,
+        range: crate::document::TextRange,
         quotation: String,
         chapter: String,
         generation: u64,
         worker: &Worker,
-    ) -> Result<bool, Cow<'static, str>> {
+    ) -> Result<bool, EditError> {
         self.set_range_with(index, range, quotation, chapter, generation, &mut |c| worker.send(c))
     }
     pub(super) fn set_range_with(
         &mut self,
         index: usize,
-        range: verso_core::document::TextRange,
+        range: crate::document::TextRange,
         quotation: String,
         chapter: String,
         generation: u64,
         send: &mut dyn FnMut(Command),
-    ) -> Result<bool, Cow<'static, str>> {
+    ) -> Result<bool, EditError> {
         let highlight = |a: &&Annotation| a.kind == Kind::Highlight;
         // An unchanged Save ends quietly, even while a save is in flight.
         if self.collection.records.get(index).filter(highlight).is_some_and(|a| a.range == range) {
             return Ok(false);
         }
         if !self.can_save() {
-            return Err(not_ready(self.l10n));
+            return Err(EditError::NotReady);
         }
         let Some(old) = self.collection.records.get(index).filter(highlight) else {
-            return Err(self.l10n.t("notes-highlight-missing"));
+            return Err(EditError::Missing);
         };
         let fingerprint = self.fingerprint();
         let (id, new) = (old.id.clone(), old.with_range(range, quotation, chapter, &fingerprint));

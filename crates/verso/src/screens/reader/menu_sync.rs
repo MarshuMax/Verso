@@ -282,7 +282,7 @@ impl Reader {
         self.panel_pending = None;
         self.image_pending = None;
         // A short debounce makes several quick taps one layout.
-        self.annotations.invalidate_import(&self.store.l10n().t("notes-import-text-changed"));
+        self.annotations.invalidate_import(verso_core::reader::annotations::ImportError::TextChanged);
         self.cache.reset(self.cache.generation + 1);
         self.layout.debounce(Instant::now() + Duration::from_millis(180));
     }
