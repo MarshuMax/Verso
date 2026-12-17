@@ -164,20 +164,28 @@ fn in_automatic_mode_a_lookup_waits_for_wifi_and_an_open_tab_holds_it() {
     let radio = FakeRadio::new(false);
     let keeper = Arc::new(Keeper::new(radio.clone(), true));
     let service = Service::for_test_auto(&server.base, Duration::from_secs(5), keeper.clone(), Duration::from_secs(5));
+    let tabs = |tab| {
+        Tabs::new(tab, &service, Waker::new(|| {}), Languages::for_test(None, None), crate::i18n::L10n::default())
+    };
     let worker = Worker::new(service.clone(), Waker::new(|| {}));
     worker.request(lookup("fox"));
     // Wi-Fi off isn't an answer: it's turned on, and the lookup waits.
     wait_until("Wi-Fi on", || radio.calls() == ["wifi true"]);
-    wait_until("connecting shown", || keeper.connecting());
+    // A card that asks says so, and its request ends with it.
+    let mut card = tabs(Tab::Wikipedia).with_wifi(keeper.clone());
+    card.ask("hare");
+    wait_until("connecting shown", || {
+        card.receive();
+        card.joining()
+    });
+    drop(card);
+    wait_until("the card's request over", || service.threads() == 1);
     std::thread::sleep(Duration::from_millis(50));
     assert_eq!((worker.receive(), server.paths().len()), (None, 0));
     radio.connects.store(true, Ordering::SeqCst);
     assert_eq!(receive(&worker).result, Ok(Answer::Found(Found::Hits(Vec::new()))));
     assert!(!keeper.held(), "the request lets go once answered");
     // An online tab holds Wi-Fi while it shows.
-    let tabs = |tab| {
-        Tabs::new(tab, &service, Waker::new(|| {}), Languages::for_test(None, None), crate::i18n::L10n::default())
-    };
     let mut card = tabs(Tab::Dictionary);
     assert!(!keeper.held());
     card.show(Tab::Translate);

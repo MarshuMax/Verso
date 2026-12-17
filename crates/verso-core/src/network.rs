@@ -35,7 +35,8 @@ pub trait Network: Send + Sync {
     fn link(&self) -> anyhow::Result<Link>;
     /// Asks for the network for `reason` (for the log) until the hold is
     /// dropped. None where the app leaves the network to the user: it's then
-    /// usable only when [`Network::link`] says so.
+    /// usable only when [`Network::link`] says so. Returns at once: the
+    /// lookup card asks on the UI thread, and drops its hold there.
     fn auto_hold(&self, reason: &'static str) -> Option<Hold>;
 }
 
