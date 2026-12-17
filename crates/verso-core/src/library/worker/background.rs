@@ -22,7 +22,7 @@ impl Background {
             self.channel.notify_applied();
         }
         // First: a book opened early pauses the passes that prepare pictures,
-        // and sleeping in it should still show the cached ones.
+        // and the app may need what is already cached while it is open.
         self.run_app_pass(false);
         // Before the Home rebuild: Home already loads thumbnails from their
         // shards, so legacy flat ones should move there as soon as possible.
@@ -62,7 +62,7 @@ impl Background {
                 self.run_app_job(job);
                 continue;
             }
-            let (retry, rescans, scan, home, hero, run_covers, run_pending_covers, repairs, run_sleep) = {
+            let (retry, rescans, scan, home, hero, run_covers, run_pending_covers, repairs, run_app_pass) = {
                 let mut state = self.channel.lock();
                 while !state.stop
                     && state.mark_finished_requests.is_empty()
@@ -130,7 +130,7 @@ impl Background {
                 let run_covers = !scan && covers_ok && std::mem::take(&mut self.covers_needed);
                 let run_pending_covers = !scan && !run_covers && covers_ok && !self.pending_covers.is_empty();
                 let repairs = !scan && !run_covers && !run_pending_covers && covers_ok && !state.repairs.is_empty();
-                let run_sleep = !scan
+                let run_app_pass = !scan
                     && !run_covers
                     && !run_pending_covers
                     && !repairs
@@ -145,7 +145,7 @@ impl Background {
                     run_covers,
                     run_pending_covers,
                     repairs,
-                    run_sleep,
+                    run_app_pass,
                 )
             };
             if home {
@@ -223,7 +223,7 @@ impl Background {
                 }
                 self.set_status(false, false, &errors);
                 self.last_errors = errors;
-            } else if run_sleep {
+            } else if run_app_pass {
                 self.run_app_pass(true);
             } else if let Some(request) = self.channel.take_warm_request() {
                 self.warm(request);

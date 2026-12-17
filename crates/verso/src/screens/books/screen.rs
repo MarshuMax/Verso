@@ -32,7 +32,7 @@ impl Books {
     /// also when it doesn't load, so the next sleep moves past it.
     fn sleep_picture(&mut self, width: u32, height: u32, settings: &crate::app_store::Settings) -> Option<SleepArt> {
         let order = settings.sleep_order;
-        let pictures = self.library.sleep_pictures();
+        let pictures = self.library.app_results();
         let last = match order {
             SleepOrder::InOrder => std::fs::read_to_string(self.store.sleep_cache_dir().join(sleep::LAST)).ok(),
             SleepOrder::Shuffle | SleepOrder::Selected => None,

@@ -21,8 +21,8 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 SOURCE_ROOT="${1:-crates/verso-core/src}"
-# Modules in verso-core that came from the app.
-MODULES=(document library annotations store stats koreader sync dictionary opds online markdown)
+# Every module of verso-core.
+mapfile -t MODULES < <(find "$SOURCE_ROOT" -maxdepth 1 \( -name '*.rs' -o -type d \) ! -path "$SOURCE_ROOT" -printf '%f\n' | sed 's/\.rs$//' | sort -u)
 
 files=()
 for module in "${MODULES[@]}"; do

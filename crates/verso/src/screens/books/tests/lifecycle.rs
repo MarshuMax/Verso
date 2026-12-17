@@ -700,7 +700,7 @@ fn sleep_shows_pictures_by_setting_and_falls_back_to_the_cover() -> anyhow::Resu
     };
     let show = |books: &mut Books, show, list: &[Ready]| {
         store.update_settings(|s| (s.sleep_show, s.sleep_order) = (show, SleepOrder::InOrder)).unwrap();
-        books.library.set_sleep_pictures(Pictures { ready: list.to_vec(), skipped: 0, subfolders: 0 });
+        books.library.set_app_results(Pictures { ready: list.to_vec(), skipped: 0, subfolders: 0 });
         let _ = std::fs::remove_file(cache.join(sleep::LAST));
     };
     let show_selected = |books: &mut Books, show, list: &[Ready]| {
@@ -709,7 +709,7 @@ fn sleep_shows_pictures_by_setting_and_falls_back_to_the_cover() -> anyhow::Resu
                 (s.sleep_show, s.sleep_order, s.sleep_picture) = (show, SleepOrder::Selected, Some("b.png".into()));
             })
             .unwrap();
-        books.library.set_sleep_pictures(Pictures { ready: list.to_vec(), skipped: 0, subfolders: 0 });
+        books.library.set_app_results(Pictures { ready: list.to_vec(), skipped: 0, subfolders: 0 });
         let _ = std::fs::remove_file(cache.join(sleep::LAST));
     };
     // (Show, reading, without reader, with reader).
@@ -1197,7 +1197,7 @@ fn the_guide_reopens_by_path_and_stays_off_home_and_the_sleep_cover() -> anyhow:
     let mut books = Books::with_library(&t, screen, worker.clone(), store.clone(), Some(LibraryWorker::stub()));
     books.open_guide(&t).unwrap();
     assert_eq!(books.open_book_id(), Some(crate::guide::ID));
-    assert_eq!(books.library.sleep_cover_book(), None, "the guide never becomes the sleep cover");
+    assert_eq!(books.library.app_job_book(), None, "the guide never becomes the sleep cover");
     assert!(still_staged(), "the guide isn't staged for Home");
     // A passcode wake saves the screens in the marker; the next start and a
     // relayout both reopen the guide, which isn't in the library, by its path.
@@ -1212,7 +1212,7 @@ fn the_guide_reopens_by_path_and_stays_off_home_and_the_sleep_cover() -> anyhow:
     let mut books = Books::with_library(&t, screen, worker, store.clone(), Some(LibraryWorker::stub()));
     books.reopen_after_relayout(&state, &t, None);
     assert_eq!(books.open_book_id(), Some(crate::guide::ID));
-    assert_eq!(books.library.sleep_cover_book(), None);
+    assert_eq!(books.library.app_job_book(), None);
     // Closing it leaves the opened order alone.
     with_cx(&t, screen, |cx| books.returned(cx));
     assert!(books.reader.is_none() && !books.opened_touched);

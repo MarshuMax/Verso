@@ -433,50 +433,48 @@ impl Worker {
         state.warm_result = None;
         self.inner.shared.wake.notify_all();
     }
-    /// Prepares sleep pictures without a scan, after the sleep settings
-    /// changed.
-    pub fn prepare_sleep_pictures(&self) {
+    /// Runs the app's pass without a scan (after its settings changed).
+    pub fn request_app_pass(&self) {
         self.state().app_pass_requested = true;
         self.inner.shared.wake.notify_all();
     }
-    /// Prepares an opening book's sleep cover off the UI thread. This one-shot
+    /// Runs the app's job for an opening book off the UI thread. This one-shot
     /// request runs while scans and ordinary cover work are paused for reading.
-    pub fn prepare_sleep_cover(&self, book: Book) {
+    pub fn request_book_job(&self, book: Book) {
         self.request_app_job(app_work::AppJob::Book(Box::new(book)));
     }
-    /// Prepares the last-read book's cover at launch or after its fit changes.
-    pub fn prepare_last_sleep_cover(&self) {
+    /// Runs the app's job for the last-read book.
+    pub fn request_last_read_job(&self) {
         self.request_app_job(app_work::AppJob::LastRead);
     }
     fn request_app_job(&self, job: app_work::AppJob) {
         self.state().app_job_request = Some(job);
         self.inner.shared.wake.notify_all();
     }
-    /// The ready sleep pictures and the skipped count, from the latest pass:
-    /// none before the first.
-    pub fn sleep_pictures(&self) -> Arc<app_work::Pictures> {
+    /// What the app's latest pass published: none before the first.
+    pub fn app_results(&self) -> Arc<app_work::Pictures> {
         self.state().app_pictures.clone()
     }
     #[cfg(any(test, feature = "test-support"))]
-    pub fn set_sleep_pictures(&self, pictures: app_work::Pictures) {
+    pub fn set_app_results(&self, pictures: app_work::Pictures) {
         self.state().app_pictures = Arc::new(pictures);
     }
-    /// Whether a sleep-cover prepare is pending, as [`Self::prepare_last_sleep_cover`] leaves it.
+    /// Whether an app job is pending, as [`Self::request_last_read_job`] leaves it.
     #[cfg(any(test, feature = "test-support"))]
-    pub fn sleep_cover_pending(&self) -> bool {
+    pub fn app_job_pending(&self) -> bool {
         self.state().app_job_request.is_some()
     }
-    /// The book whose sleep cover a pending prepare is for, if it names one.
+    /// The book a pending app job is for, if it names one.
     #[cfg(any(test, feature = "test-support"))]
-    pub fn sleep_cover_book(&self) -> Option<String> {
+    pub fn app_job_book(&self) -> Option<String> {
         match &self.state().app_job_request {
             Some(app_work::AppJob::Book(book)) => Some(book.id.clone()),
             _ => None,
         }
     }
-    /// Whether a sleep-picture pass is pending, as [`Self::prepare_sleep_pictures`] leaves it.
+    /// Whether an app pass is pending, as [`Self::request_app_pass`] leaves it.
     #[cfg(any(test, feature = "test-support"))]
-    pub fn sleep_pictures_pending(&self) -> bool {
+    pub fn app_pass_pending(&self) -> bool {
         self.state().app_pass_requested
     }
     /// The finished Home warm-up, if any.

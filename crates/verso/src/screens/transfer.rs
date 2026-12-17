@@ -318,7 +318,7 @@ impl TransferScreen {
             log::info!("Wi-Fi transfer: library files changed, rescanning");
             self.library.rescan();
         } else {
-            self.library.prepare_sleep_pictures();
+            self.library.request_app_pass();
         }
         if self.session.dictionaries_changed()
             && let Some(service) = self.store.dictionary_service_started()
@@ -924,7 +924,7 @@ mod tests {
         let mut screen = TransferScreen::with_device(&theme, bounds, store.clone(), device, Waker::new(|| {}));
         let ready = |screen: &TransferScreen, count| {
             let started = Instant::now();
-            while screen.library.sleep_pictures().ready.len() != count {
+            while screen.library.app_results().ready.len() != count {
                 assert!(started.elapsed() < Duration::from_secs(10), "{count} pictures never ready");
                 std::thread::sleep(Duration::from_millis(10));
             }

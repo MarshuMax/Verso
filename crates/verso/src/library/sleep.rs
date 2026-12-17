@@ -1453,7 +1453,7 @@ mod tests {
             Worker::with_app(store.core().clone(), vec![books], Some(Box::new(Sleep::new(&store))), Waker::new(|| {}));
         let wait = |ready: usize| {
             let started = Instant::now();
-            while worker.sleep_pictures().ready.len() != ready {
+            while worker.app_results().ready.len() != ready {
                 assert!(started.elapsed().as_secs() < 20, "worker timed out");
                 std::thread::sleep(Duration::from_millis(10));
             }
@@ -1462,9 +1462,9 @@ mod tests {
         while worker.take_status().is_none_or(|s| s.working) {
             std::thread::sleep(Duration::from_millis(10));
         }
-        assert_eq!(worker.sleep_pictures().ready.len(), 0);
+        assert_eq!(worker.app_results().ready.len(), 0);
         store.update_settings(|s| s.sleep_show = SleepShow::Pictures)?;
-        worker.prepare_sleep_pictures();
+        worker.request_app_pass();
         wait(1);
         Ok(())
     }
@@ -1487,7 +1487,7 @@ mod tests {
         let worker =
             Worker::with_app(store.core().clone(), vec![books], Some(Box::new(Sleep::new(&store))), Waker::new(|| {}));
         worker.pause(true);
-        worker.prepare_sleep_cover(book.clone());
+        worker.request_book_job(book.clone());
         let fit = cover_path(
             &store.sleep_cache_dir(),
             &covers::key(&book, store.color_mode(), false),
@@ -1510,7 +1510,7 @@ mod tests {
 
         // Launch and the cover-fit setting use the last-read Home entry.
         store.update_settings(|settings| settings.sleep_cover_fit = SleepFit::Fill)?;
-        worker.prepare_last_sleep_cover();
+        worker.request_last_read_job();
         let fill = cover_path(
             &store.sleep_cache_dir(),
             &covers::key(&book, store.color_mode(), false),
@@ -1531,7 +1531,7 @@ mod tests {
             settings.sleep_cover_fit = SleepFit::Fit;
             settings.sleep_cover_background = SleepBackground::White;
         })?;
-        worker.prepare_last_sleep_cover();
+        worker.request_last_read_job();
         let white = cover_path(
             &store.sleep_cache_dir(),
             &covers::key(&book, store.color_mode(), false),

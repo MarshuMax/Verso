@@ -264,7 +264,7 @@ impl Channel {
         self.lock().stop
     }
     /// Scan reads block while a book is open; true on shutdown, queued edits or
-    /// deletes, a sleep cover to prepare, or changed library folders or rules.
+    /// deletes, an app job, or changed library folders or rules.
     pub(super) fn yield_point(&self) -> bool {
         let mut state = self.lock();
         while state.paused

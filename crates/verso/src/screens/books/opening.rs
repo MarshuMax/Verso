@@ -233,7 +233,7 @@ impl Books {
         self.warm_seq = self.warm_seq.wrapping_add(1);
         self.warm_touched.insert(id.clone());
         if !guide {
-            self.library.prepare_sleep_cover(book.clone());
+            self.library.request_book_job(book.clone());
         }
         self.library.pause(true);
         self.clear_thumbnails();
