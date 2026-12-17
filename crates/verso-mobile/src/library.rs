@@ -317,12 +317,13 @@ impl Library {
     /// Copies a book from an owned Android file descriptor into the books
     /// folder. The descriptor is closed when the worker finishes (or errors).
     pub fn import(&self, fd: i32, display_name: String, mime_type: Option<String>) -> Result<u64, MobileError> {
+        // Owned before anything can fail, so a closed library still closes it.
+        // SAFETY: Kotlin passes an owned, open file descriptor.
+        let file = (fd >= 0).then(|| unsafe { File::from_raw_fd(fd) });
         self.guarded("Library::import", || {
-            if fd < 0 {
+            let Some(file) = file else {
                 return Err(MobileError::InvalidFile { message: "negative descriptor".into() });
-            }
-            // SAFETY: Kotlin passes an owned, open file descriptor.
-            let file = unsafe { File::from_raw_fd(fd) };
+            };
             let request_id = self.next_request();
             self.jobs.send(LibraryJob::Import { request_id, file, display_name, mime_type })?;
             Ok(request_id)
@@ -546,6 +547,7 @@ mod tests {
             "{events:?}"
         );
         assert!(dir.path().join("files/books/Dune.epub").is_file());
+        assert_eq!(import::resolved_name("Vol. 2", Some("application/epub+zip")).unwrap(), "Vol. 2.epub");
     }
 
     #[test]

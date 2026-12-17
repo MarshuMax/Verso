@@ -32,18 +32,15 @@ pub(crate) fn mime_extension(mime: &str) -> Option<&'static str> {
     })
 }
 
-fn has_extension(name: &str) -> bool {
-    name.rsplit_once('.').is_some_and(|(stem, extension)| !stem.is_empty() && !extension.is_empty())
-}
-
-/// Resolves the display name with the MIME type's extension when it has none,
+/// Resolves the display name with the MIME type's extension when it has no
+/// book extension (`Vol. 2` has a dot but no extension),
 /// then sanitizes it the way the library names received books.
 pub(crate) fn resolved_name(display_name: &str, mime_type: Option<&str>) -> Result<String, ImportError> {
     let trimmed = display_name.trim();
     if trimmed.is_empty() {
         return Err(ImportError::InvalidName);
     }
-    let named = if has_extension(trimmed) {
+    let named = if BookFormat::is_book(Path::new(trimmed)) {
         trimmed.to_owned()
     } else {
         match mime_type.and_then(mime_extension) {
@@ -103,12 +100,13 @@ fn file_fingerprint(path: &Path) -> Option<String> {
 }
 
 /// Whether an existing available book in the library has the same SHA-256.
-/// A book the scan hasn't fingerprinted yet is hashed on demand.
-fn duplicate(worker: &Worker, fingerprint: &str) -> bool {
+/// A book the scan hasn't fingerprinted yet is hashed on demand, but only
+/// when its size matches, so an import doesn't read the whole library.
+fn duplicate(worker: &Worker, fingerprint: &str, size: u64) -> bool {
     let index = worker.current();
     index.books.iter().filter(|book| book.available).any(|book| {
         if book.fingerprint.is_empty() {
-            file_fingerprint(&book.path).is_some_and(|existing| existing == fingerprint)
+            book.stamp.size == size && file_fingerprint(&book.path).is_some_and(|existing| existing == fingerprint)
         } else {
             book.fingerprint == fingerprint
         }
@@ -162,7 +160,7 @@ pub(crate) fn import_book(
     intake::sniff(format, &name, &first).map_err(map_intake)?;
 
     let fingerprint = hasher.finish();
-    if duplicate(worker, &fingerprint) {
+    if duplicate(worker, &fingerprint, total) {
         return Err(ImportError::Duplicate);
     }
     let metadata = intake::read_book_metadata(part.path(), format).map_err(map_intake)?;
