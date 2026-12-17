@@ -11,9 +11,13 @@ use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 
+use verso_core::library::collections::Collections;
 use verso_core::library::files::DeleteItem;
 use verso_core::library::format::BookFormat;
+use verso_core::library::groups::{self, Browse, Groups, ReadingStatus};
 use verso_core::library::home::Summary as HomeSummary;
+use verso_core::library::search::{self, Scope, SearchCache};
+use verso_core::library::sort::{self, Ranks, Sort};
 use verso_core::library::worker::{
     DeleteOperation, DeleteRequest, DeleteResult, MarkFinishedRequest, Snapshot, Status, Worker,
 };
@@ -35,6 +39,8 @@ pub struct BookItem {
     pub authors: String,
     pub series: String,
     pub series_index: String,
+    /// The series number formatted by the core's rules, empty without one.
+    pub series_number: String,
     pub format: String,
     pub cover_key: Option<String>,
     pub available: bool,
@@ -48,6 +54,7 @@ impl From<&Book> for BookItem {
             authors: book.metadata.authors.clone(),
             series: book.metadata.series.clone(),
             series_index: book.metadata.series_index.clone(),
+            series_number: verso_core::library::series_number(&book.metadata.series_index),
             format: BookFormat::label(&book.path).unwrap_or_default().to_owned(),
             cover_key: match &book.cover {
                 Cover::Ready(key) => Some(key.clone()),
@@ -56,6 +63,99 @@ impl From<&Book> for BookItem {
             available: book.available,
         }
     }
+}
+
+/// How the phone orders library books.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum LibrarySort {
+    Title,
+    Author,
+    Series,
+    RecentlyRead,
+    RecentlyAdded,
+}
+impl From<LibrarySort> for Sort {
+    fn from(sort: LibrarySort) -> Self {
+        match sort {
+            LibrarySort::Title => Sort::Title,
+            LibrarySort::Author => Sort::Author,
+            LibrarySort::Series => Sort::Series,
+            LibrarySort::RecentlyRead => Sort::RecentlyRead,
+            LibrarySort::RecentlyAdded => Sort::RecentlyAdded,
+        }
+    }
+}
+
+/// Which virtual shelf the phone shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum LibraryBrowse {
+    AllBooks,
+    Authors,
+    Series,
+}
+impl From<LibraryBrowse> for Browse {
+    fn from(browse: LibraryBrowse) -> Self {
+        match browse {
+            LibraryBrowse::AllBooks => Browse::Books,
+            LibraryBrowse::Authors => Browse::Authors,
+            LibraryBrowse::Series => Browse::Series,
+        }
+    }
+}
+
+/// A library listing request: search text, sort order and the view or group.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct LibraryQuery {
+    pub query: String,
+    pub sort: LibrarySort,
+    pub browse: LibraryBrowse,
+    pub group: Option<String>,
+}
+
+/// One author or series group in the library.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct LibraryGroup {
+    pub key: String,
+    /// Empty for Unknown author and Standalones, which the UI words.
+    pub name: String,
+    pub book_count: u32,
+}
+
+/// The ordered books and groups for one library query.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct LibraryListing {
+    pub books: Vec<BookItem>,
+    pub groups: Vec<LibraryGroup>,
+}
+
+/// A book's reading status, from the core's rules.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum BookStatus {
+    Reading,
+    Unread,
+    Finished,
+    DidNotFinish,
+}
+impl From<ReadingStatus> for BookStatus {
+    fn from(status: ReadingStatus) -> Self {
+        match status {
+            ReadingStatus::Reading => BookStatus::Reading,
+            ReadingStatus::Unread => BookStatus::Unread,
+            ReadingStatus::Finished => BookStatus::Finished,
+            ReadingStatus::DidNotFinish => BookStatus::DidNotFinish,
+        }
+    }
+}
+
+/// A book's details and reading state for the details screen.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct BookDetails {
+    pub book: BookItem,
+    pub status: BookStatus,
+    /// Progress in basis points (`0..=10_000`).
+    pub progress: u32,
+    pub last_opened: u64,
+    pub finished: bool,
 }
 
 /// The library's current index content.
@@ -135,7 +235,9 @@ pub enum LibraryEvent {
     Home { home: HomeSnapshot },
     Imported { request_id: u64, book: BookItem },
     ImportFailed { request_id: u64, error: ImportError },
-    Cover { request_id: u64, key: String, png: Option<Vec<u8>> },
+    Listing { request_id: u64, listing: LibraryListing },
+    Details { request_id: u64, details: BookDetails },
+    Cover { request_id: u64, key: String, png: Option<Vec<u8>>, small: bool },
     Deleted { request_id: u64, deleted: u64, removed_books: Vec<String>, errors: Vec<String> },
     Finished { request_id: u64, finished: bool, changed: Vec<String>, error: Option<String> },
     Contents { request_id: u64, books: u64, folders: u64, other_files: u64, error: Option<String> },
@@ -143,9 +245,34 @@ pub enum LibraryEvent {
 }
 
 enum LibraryJob {
-    Import { request_id: u64, file: File, display_name: String, mime_type: Option<String> },
-    Cover { request_id: u64, key: String, small: bool },
-    LoadHome { epoch: u64 },
+    Import {
+        request_id: u64,
+        file: File,
+        display_name: String,
+        mime_type: Option<String>,
+    },
+    Cover {
+        request_id: u64,
+        key: String,
+        small: bool,
+    },
+    LoadHome {
+        epoch: u64,
+    },
+    LoadOpened,
+    Listing {
+        request_id: u64,
+        generation: u64,
+        query: LibraryQuery,
+        index: Arc<LibraryIndex>,
+        collections: Arc<Collections>,
+        groups: Arc<Groups>,
+    },
+    Details {
+        request_id: u64,
+        generation: u64,
+        book: BookItem,
+    },
 }
 
 /// A single background thread taking jobs through a channel. If the thread
@@ -206,6 +333,8 @@ struct LibraryState {
     snapshot: Option<LibrarySnapshot>,
     status: Option<LibraryStatus>,
     index: Option<Arc<LibraryIndex>>,
+    collections: Option<Arc<Collections>>,
+    groups: Option<Arc<Groups>>,
 }
 
 /// The library over the core worker, with a [`Bridge`] for wake-and-drain.
@@ -239,6 +368,9 @@ impl Library {
         let job_worker = {
             let (store, worker, bridge, books_dir) = (store.clone(), worker.clone(), bridge.clone(), books_dir.clone());
             let (initial_home, home_epoch) = (initial_home.clone(), home_epoch.clone());
+            let mut ranks: Ranks = HashMap::new();
+            let mut search = SearchCache::default();
+            let mut search_index: Option<Arc<LibraryIndex>> = None;
             JobWorker::spawn("verso-mobile-library", bridge.clone(), move |job| match job {
                 LibraryJob::Import { request_id, file, display_name, mime_type } => {
                     let event = match import::import_book(
@@ -257,9 +389,10 @@ impl Library {
                 LibraryJob::Cover { request_id, key, small } => {
                     let path = if small { store.small_cover_path(&key) } else { store.cover_path(&key) };
                     let png = std::fs::read(path).ok();
-                    bridge.post_always(LibraryEvent::Cover { request_id, key, png });
+                    bridge.post_always(LibraryEvent::Cover { request_id, key, png, small });
                 }
                 LibraryJob::LoadHome { epoch } => {
+                    ranks = store.opened().map(|opened| opened.ranks()).unwrap_or_default();
                     let home = store.home_summary().map(|summary| HomeSnapshot::from_summary(&summary));
                     if let Some(home) = home
                         && home_epoch.load(Ordering::SeqCst) == epoch
@@ -267,6 +400,32 @@ impl Library {
                         *initial_home.lock_unpoisoned() = Some((epoch, home));
                         bridge.wake();
                     }
+                }
+                LibraryJob::LoadOpened => {
+                    ranks = store.opened().map(|opened| opened.ranks()).unwrap_or_default();
+                }
+                LibraryJob::Listing { request_id, generation, query, index, collections, groups } => {
+                    if search_index.as_ref().is_none_or(|cached| !Arc::ptr_eq(cached, &index)) {
+                        search.sync(&index);
+                        search_index = Some(index.clone());
+                    }
+                    let listing = build_listing(&index, &collections, &groups, &mut search, &ranks, &query);
+                    bridge.post(crate::bridge::Lane::Query, generation, LibraryEvent::Listing { request_id, listing });
+                }
+                LibraryJob::Details { request_id, generation, book } => {
+                    let state = store.book(&book.id);
+                    let details = BookDetails {
+                        book,
+                        status: ReadingStatus::of(&state).into(),
+                        progress: state.progress.min(10_000),
+                        last_opened: state.last_opened,
+                        finished: state.finished,
+                    };
+                    bridge.post(
+                        crate::bridge::Lane::Details,
+                        generation,
+                        LibraryEvent::Details { request_id, details },
+                    );
                 }
             })
             .map_err(|e| MobileError::Io { message: format!("starting the import worker: {e}") })?
@@ -278,7 +437,13 @@ impl Library {
             worker,
             bridge,
             jobs: job_worker,
-            state: Mutex::new(LibraryState { snapshot: None, status: None, index: None }),
+            state: Mutex::new(LibraryState {
+                snapshot: None,
+                status: None,
+                index: None,
+                collections: None,
+                groups: None,
+            }),
             initial_home,
             home_epoch,
             next_request: AtomicU64::new(0),
@@ -332,6 +497,8 @@ impl Library {
                 if let Some(snapshot) = self.worker.take() {
                     let record = LibrarySnapshot::from_snapshot(&snapshot);
                     state.index = Some(snapshot.index);
+                    state.collections = snapshot.collections.map(|(_, collections)| collections);
+                    state.groups = snapshot.groups;
                     state.snapshot = Some(record.clone());
                     events.push(LibraryEvent::Snapshot { snapshot: record });
                 }
@@ -356,7 +523,12 @@ impl Library {
                     error,
                 });
             }
-            if let Some((summary, _revision)) = self.worker.take_home() {
+            let home_update = self.worker.take_home();
+            let opened_changed = self.worker.take_opened_changed();
+            if home_update.is_some() || opened_changed {
+                let _ = self.jobs.send(LibraryJob::LoadOpened);
+            }
+            if let Some((summary, _revision)) = home_update {
                 // A worker rebuild is fresher than the startup read.
                 self.home_epoch.fetch_add(1, Ordering::SeqCst);
                 *self.initial_home.lock_unpoisoned() = None;
@@ -407,6 +579,40 @@ impl Library {
         })
     }
 
+    /// Filters, groups and orders the library in memory for a query.
+    pub fn request_listing(&self, query: LibraryQuery) -> Result<u64, MobileError> {
+        self.guarded("Library::request_listing", || {
+            let (index, collections, groups) = {
+                let state = self.state.lock_unpoisoned();
+                match (state.index.clone(), state.collections.clone(), state.groups.clone()) {
+                    (Some(index), Some(collections), Some(groups)) => (index, collections, groups),
+                    _ => return Err(MobileError::NotReady),
+                }
+            };
+            let request_id = self.next_request();
+            let generation = self.bridge.issue(crate::bridge::Lane::Query);
+            self.jobs.send(LibraryJob::Listing { request_id, generation, query, index, collections, groups })?;
+            Ok(request_id)
+        })
+    }
+
+    /// Reads a book's reading state on the job thread for the details screen.
+    pub fn request_details(&self, id: String) -> Result<u64, MobileError> {
+        self.guarded("Library::request_details", || {
+            let index = self.current_index().ok_or(MobileError::NotReady)?;
+            let book = index
+                .books
+                .iter()
+                .find(|book| book.id == id)
+                .ok_or_else(|| MobileError::UnknownBook { id: id.clone() })?;
+            let book = BookItem::from(book);
+            let request_id = self.next_request();
+            let generation = self.bridge.issue(crate::bridge::Lane::Details);
+            self.jobs.send(LibraryJob::Details { request_id, generation, book })?;
+            Ok(request_id)
+        })
+    }
+
     /// Deletes books by id through the library worker.
     pub fn delete(&self, ids: Vec<String>) -> Result<u64, MobileError> {
         self.guarded("Library::delete", || {
@@ -452,6 +658,59 @@ impl Library {
             self.worker.mark_finished(MarkFinishedRequest { seq, name: String::new(), ids, finished, titles });
             Ok(seq)
         })
+    }
+}
+
+fn build_listing(
+    index: &LibraryIndex,
+    collections: &Collections,
+    groups: &Groups,
+    search: &mut SearchCache,
+    ranks: &Ranks,
+    query: &LibraryQuery,
+) -> LibraryListing {
+    let books = &index.books;
+    let core_browse: Browse = query.browse.into();
+    let view_groups = if matches!(query.browse, LibraryBrowse::Authors | LibraryBrowse::Series) {
+        groups
+            .view(core_browse)
+            .iter()
+            .map(|group| LibraryGroup {
+                key: group.key.clone(),
+                name: group.name.clone(),
+                book_count: group.all_books().count() as u32,
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let folded = search::fold(query.query.trim());
+    let mut indices: Vec<usize> = if query.browse == LibraryBrowse::AllBooks {
+        if folded.is_empty() {
+            groups::members(collections)
+        } else {
+            (0..books.len())
+                .filter(|&i| books[i].available && search.matches(&books[i], &folded, &Scope::All))
+                .collect()
+        }
+    } else {
+        let Some(key) = query.group.as_deref() else {
+            return LibraryListing { books: Vec::new(), groups: view_groups };
+        };
+        let Some(group) = groups.find(core_browse, key, None) else {
+            return LibraryListing { books: Vec::new(), groups: view_groups };
+        };
+        let mut indices: Vec<usize> =
+            group.all_books().filter(|&i| books.get(i).is_some_and(|book| book.available)).collect();
+        if !folded.is_empty() {
+            indices.retain(|&i| search.matches(&books[i], &folded, &Scope::All));
+        }
+        indices
+    };
+    sort::order(books, &mut indices, query.sort.into(), ranks);
+    LibraryListing {
+        books: indices.into_iter().filter_map(|i| books.get(i).map(BookItem::from)).collect(),
+        groups: view_groups,
     }
 }
 
@@ -772,7 +1031,8 @@ mod tests {
         let (_dir, app) = test_app(waker);
         let library = app.library().unwrap();
         let lane = bridge::Lane::Snapshot;
-        let cover = |id: u64, key: &str| LibraryEvent::Cover { request_id: id, key: key.to_owned(), png: None };
+        let cover =
+            |id: u64, key: &str| LibraryEvent::Cover { request_id: id, key: key.to_owned(), png: None, small: false };
         let first = library.bridge.issue(lane);
         let second = library.bridge.issue(lane);
         assert!(!library.bridge.post(lane, first, cover(1, "old")));
@@ -818,6 +1078,164 @@ mod tests {
         first.closed.store(true, Ordering::SeqCst);
         let fresh = app.library().unwrap();
         assert!(!Arc::ptr_eq(&first, &fresh), "a closed Library is replaced");
+    }
+
+    #[test]
+    fn listing_uses_core_search_sort_and_groups() {
+        use verso_core::library::{Metadata, Stamp};
+        let make = |id: usize, title: &str, authors: &str, series: &str, index: &str, modified: u64| {
+            let mut book = verso_core::library::selection_tests::book(id);
+            book.metadata = Metadata {
+                title: title.to_owned(),
+                authors: authors.to_owned(),
+                series: series.to_owned(),
+                series_index: index.to_owned(),
+                ..Default::default()
+            };
+            book.stamp = Stamp { modified_secs: modified, ..Default::default() };
+            book
+        };
+        let index = LibraryIndex {
+            version: LibraryIndex::VERSION,
+            books: vec![
+                make(0, "Café", "Le Guin, Ursula K.", "Earthsea", "2", 10),
+                make(1, "The Hobbit", "Ursula K. Le Guin", "Earthsea", "1", 20),
+                make(2, "Alpha", "", "", "", 30),
+            ],
+            empty_folders: Vec::new(),
+        };
+        let roots = [PathBuf::from("/books")];
+        let collections = Collections::from_index(&index, &roots);
+        let groups = Groups::build(&index, &collections);
+        let mut search = SearchCache::default();
+        search.sync(&index);
+        let ranks: Ranks = [("0".to_owned(), 2), ("1".to_owned(), 0), ("2".to_owned(), 1)].into_iter().collect();
+        let mut listing =
+            |query: &str, sort: LibrarySort, browse: LibraryBrowse, group: Option<&str>, ranks: &Ranks| {
+                build_listing(
+                    &index,
+                    &collections,
+                    &groups,
+                    &mut search,
+                    ranks,
+                    &LibraryQuery { query: query.to_owned(), sort, browse, group: group.map(str::to_owned) },
+                )
+            };
+        fn ids(listing: &LibraryListing) -> Vec<&str> {
+            listing.books.iter().map(|book| book.id.as_str()).collect()
+        }
+
+        let all = listing("", LibrarySort::Title, LibraryBrowse::AllBooks, None, &ranks);
+        assert_eq!(ids(&all), ["2", "0", "1"]);
+        assert_eq!(all.books[1].series_number, "2");
+        assert!(all.groups.is_empty());
+
+        let found = listing("CAFE", LibrarySort::Title, LibraryBrowse::AllBooks, None, &ranks);
+        assert_eq!(ids(&found), ["0"]);
+        let found = listing("ursula", LibrarySort::Title, LibraryBrowse::AllBooks, None, &ranks);
+        assert_eq!(ids(&found), ["0", "1"]);
+
+        let authors = listing("", LibrarySort::Title, LibraryBrowse::Authors, None, &ranks);
+        assert_eq!(authors.groups.len(), 2);
+        assert_eq!(authors.groups[0].book_count, 2);
+        assert_eq!(authors.groups[1].key, "");
+        assert_eq!(authors.groups[1].book_count, 1);
+        let in_author = listing("", LibrarySort::Series, LibraryBrowse::Authors, Some(&groups.authors[0].key), &ranks);
+        assert_eq!(ids(&in_author), ["1", "0"]);
+
+        let series = listing("", LibrarySort::Title, LibraryBrowse::Series, None, &ranks);
+        assert_eq!(series.groups.len(), 2);
+        assert_eq!(series.groups[0].book_count, 2);
+        assert_eq!(series.groups[1].key, "");
+
+        let added = listing("", LibrarySort::RecentlyAdded, LibraryBrowse::AllBooks, None, &ranks);
+        assert_eq!(ids(&added), ["2", "1", "0"]);
+        let recent = listing("", LibrarySort::RecentlyRead, LibraryBrowse::AllBooks, None, &ranks);
+        assert_eq!(ids(&recent), ["1", "2", "0"]);
+    }
+
+    #[test]
+    fn listing_and_details_events_use_the_core_state() {
+        let waker = TestWaker::new();
+        let (_dir, app) = test_app(waker);
+        let library = app.library().unwrap();
+        let (_, events) = import_file(&library, fixture("reader.epub"), "reader.epub", None);
+        let id = events
+            .iter()
+            .find_map(|event| match event {
+                LibraryEvent::Imported { book, .. } => Some(book.id.clone()),
+                _ => None,
+            })
+            .expect("imported book");
+        let has_book = |events: &[LibraryEvent]| {
+            events.iter().any(|event| {
+                matches!(event, LibraryEvent::Snapshot { snapshot } if snapshot.books.iter().any(|book| book.id == id))
+            })
+        };
+        if !has_book(&events) {
+            wait_event(
+                &library,
+                |event| matches!(event, LibraryEvent::Snapshot { snapshot } if snapshot.books.iter().any(|book| book.id == id)),
+            );
+        } else {
+            // The snapshot event arrived with the import; drain once more so the state is current.
+            let _ = library.drain().unwrap();
+        }
+        let request = library
+            .request_listing(LibraryQuery {
+                query: "VERSO".into(),
+                sort: LibrarySort::Title,
+                browse: LibraryBrowse::AllBooks,
+                group: None,
+            })
+            .unwrap();
+        let events = wait_event(
+            &library,
+            |event| matches!(event, LibraryEvent::Listing { request_id, .. } if *request_id == request),
+        );
+        let listing = events
+            .iter()
+            .rev()
+            .find_map(|event| match event {
+                LibraryEvent::Listing { listing, .. } => Some(listing),
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(listing.books.iter().map(|book| &book.id).collect::<Vec<_>>(), [&id]);
+
+        let request = library.request_details(id.clone()).unwrap();
+        let events = wait_event(
+            &library,
+            |event| matches!(event, LibraryEvent::Details { request_id, .. } if *request_id == request),
+        );
+        let details = events
+            .iter()
+            .rev()
+            .find_map(|event| match event {
+                LibraryEvent::Details { details, .. } => Some(details),
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(details.status, BookStatus::Unread);
+        assert!(!details.finished);
+
+        let seq = library.mark_finished(vec![id.clone()], true).unwrap();
+        wait_event(&library, |event| matches!(event, LibraryEvent::Finished { request_id, .. } if *request_id == seq));
+        let request = library.request_details(id).unwrap();
+        let events = wait_event(
+            &library,
+            |event| matches!(event, LibraryEvent::Details { request_id, .. } if *request_id == request),
+        );
+        let details = events
+            .iter()
+            .rev()
+            .find_map(|event| match event {
+                LibraryEvent::Details { details, .. } => Some(details),
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(details.status, BookStatus::Finished);
+        assert!(details.finished);
     }
 
     #[test]

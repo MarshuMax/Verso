@@ -35,6 +35,8 @@ pub(crate) enum Lane {
     Import,
     Delete,
     Finished,
+    Query,
+    Details,
     Test,
 }
 

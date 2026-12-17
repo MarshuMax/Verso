@@ -1,7 +1,12 @@
 package app.versoreader.shared.test
 
+import app.versoreader.shared.core.BookDetails
+import app.versoreader.shared.core.BookStatus
 import app.versoreader.shared.core.HomeSnapshot
 import app.versoreader.shared.core.LibraryEvent
+import app.versoreader.shared.core.LibraryGroup
+import app.versoreader.shared.core.LibraryListing
+import app.versoreader.shared.core.LibraryQuery
 import app.versoreader.shared.core.LibrarySnapshot
 import app.versoreader.shared.core.LibraryStatus
 import app.versoreader.shared.core.Strings
@@ -20,6 +25,12 @@ class FakeVersoCore : VersoCore {
 
     val rescans = MutableStateFlow(0)
     var nextCoverRequest = 0L
+    var groups: List<LibraryGroup> = emptyList()
+    val listingQueries = mutableListOf<LibraryQuery>()
+    val deletedBatches = mutableListOf<List<String>>()
+    val finishedMarks = mutableListOf<Pair<List<String>, Boolean>>()
+    val detailsById = mutableMapOf<String, BookDetails>()
+    private var nextRequest = 100L
 
     override fun rescan() {
         rescans.value += 1
@@ -28,5 +39,34 @@ class FakeVersoCore : VersoCore {
     override suspend fun requestCover(key: String, small: Boolean): Long? {
         nextCoverRequest += 1
         return nextCoverRequest
+    }
+
+    override suspend fun libraryListing(query: LibraryQuery): LibraryListing {
+        listingQueries += query
+        return LibraryListing(
+            books = librarySnapshot.value?.books.orEmpty(),
+            groups = groups,
+        )
+    }
+
+    override suspend fun bookDetails(id: String): BookDetails? =
+        detailsById[id] ?: librarySnapshot.value?.books?.firstOrNull { it.id == id }?.let { book ->
+            BookDetails(
+                book = book,
+                status = BookStatus.Unread,
+                progress = 0,
+                lastOpened = 0,
+                finished = false,
+            )
+        }
+
+    override suspend fun deleteBooks(ids: List<String>): Long? {
+        deletedBatches += ids
+        return ++nextRequest
+    }
+
+    override suspend fun markFinished(ids: List<String>, finished: Boolean): Long? {
+        finishedMarks += ids to finished
+        return ++nextRequest
     }
 }

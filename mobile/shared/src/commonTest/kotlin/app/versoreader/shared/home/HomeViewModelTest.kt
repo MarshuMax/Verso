@@ -57,6 +57,7 @@ class HomeViewModelTest {
         authors = "An Author",
         series = "",
         seriesIndex = "",
+        seriesNumber = "",
         format = "EPUB",
         coverKey = null,
         available = true,

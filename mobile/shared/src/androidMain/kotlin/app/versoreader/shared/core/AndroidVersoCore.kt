@@ -11,17 +11,25 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.CancellableContinuation
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlin.coroutines.resume
 import uniffi.verso_mobile.App
 import uniffi.verso_mobile.AppConfig
+import uniffi.verso_mobile.BookDetails as RustBookDetails
 import uniffi.verso_mobile.BookItem as RustBookItem
+import uniffi.verso_mobile.BookStatus as RustBookStatus
 import uniffi.verso_mobile.HomeBook as RustHomeBook
 import uniffi.verso_mobile.HomeSnapshot as RustHomeSnapshot
 import uniffi.verso_mobile.ImportException
+import uniffi.verso_mobile.LibraryBrowse as RustLibraryBrowse
 import uniffi.verso_mobile.LibraryEvent as RustLibraryEvent
+import uniffi.verso_mobile.LibraryGroup as RustLibraryGroup
 import uniffi.verso_mobile.LibraryHandle
+import uniffi.verso_mobile.LibraryListing as RustLibraryListing
+import uniffi.verso_mobile.LibraryQuery as RustLibraryQuery
 import uniffi.verso_mobile.LibrarySnapshot as RustLibrarySnapshot
+import uniffi.verso_mobile.LibrarySort as RustLibrarySort
 import uniffi.verso_mobile.LibraryStatus as RustLibraryStatus
 import uniffi.verso_mobile.MobileException
 import uniffi.verso_mobile.SizeLimit as RustSizeLimit
@@ -58,6 +66,8 @@ class AndroidVersoCore(
     private var library: LibraryHandle? = null
     private var rustStrings: RustStrings? = null
     private val closed = AtomicBoolean(false)
+    private val pendingListings = mutableMapOf<Long, CancellableContinuation<LibraryListing?>>()
+    private val pendingDetails = mutableMapOf<Long, CancellableContinuation<BookDetails?>>()
 
     private val waker = object : Waker {
         override fun wake() {
@@ -96,11 +106,82 @@ class AndroidVersoCore(
             if (!posted && continuation.isActive) continuation.resume(null)
         }
 
+    override suspend fun libraryListing(query: LibraryQuery): LibraryListing? =
+        suspendCancellableCoroutine { continuation ->
+            val posted = dispatcher.post {
+                pendingListings.values.forEach { if (it.isActive) it.resume(null) }
+                pendingListings.clear()
+                if (!continuation.isActive) return@post
+                val request = try {
+                    library?.requestListing(query.toRust())?.toLong()
+                } catch (e: MobileException) {
+                    VersoLog.e("VersoCore", "request_listing failed: $e")
+                    null
+                }
+                if (request == null) {
+                    if (continuation.isActive) continuation.resume(null)
+                } else {
+                    pendingListings[request] = continuation
+                }
+            }
+            if (!posted && continuation.isActive) continuation.resume(null)
+        }
+
+    override suspend fun bookDetails(id: String): BookDetails? =
+        suspendCancellableCoroutine { continuation ->
+            val posted = dispatcher.post {
+                pendingDetails.values.forEach { if (it.isActive) it.resume(null) }
+                pendingDetails.clear()
+                if (!continuation.isActive) return@post
+                val request = try {
+                    library?.requestDetails(id)?.toLong()
+                } catch (e: MobileException) {
+                    VersoLog.e("VersoCore", "request_details failed: $e")
+                    null
+                }
+                if (request == null) {
+                    if (continuation.isActive) continuation.resume(null)
+                } else {
+                    pendingDetails[request] = continuation
+                }
+            }
+            if (!posted && continuation.isActive) continuation.resume(null)
+        }
+
+    override suspend fun deleteBooks(ids: List<String>): Long? = onDispatcher {
+        try {
+            library?.delete(ids)?.toLong()
+        } catch (e: MobileException) {
+            VersoLog.e("VersoCore", "delete failed: $e")
+            null
+        }
+    }
+
+    override suspend fun markFinished(ids: List<String>, finished: Boolean): Long? = onDispatcher {
+        try {
+            library?.markFinished(ids, finished)?.toLong()
+        } catch (e: MobileException) {
+            VersoLog.e("VersoCore", "mark_finished failed: $e")
+            null
+        }
+    }
+
+    private suspend fun <T> onDispatcher(block: () -> T): T? = suspendCancellableCoroutine { continuation ->
+        val posted = dispatcher.post {
+            if (continuation.isActive) continuation.resume(block())
+        }
+        if (!posted && continuation.isActive) continuation.resume(null)
+    }
+
     /** Closes the Rust objects on the dispatcher and stops the dispatcher. */
     fun close() {
         if (!closed.compareAndSet(false, true)) return
         val done = CountDownLatch(1)
         val posted = dispatcher.post {
+            pendingListings.values.forEach { if (it.isActive) it.resume(null) }
+            pendingListings.clear()
+            pendingDetails.values.forEach { if (it.isActive) it.resume(null) }
+            pendingDetails.clear()
             try {
                 library?.close()
                 app?.close()
@@ -198,6 +279,18 @@ class AndroidVersoCore(
             is LibraryEvent.Snapshot -> snapshot.value = event.snapshot
             is LibraryEvent.Status -> status.value = event.status
             is LibraryEvent.Home -> home.value = event.home
+            is LibraryEvent.Listing -> {
+                pendingListings.remove(event.requestId)?.let { if (it.isActive) it.resume(event.listing) }
+            }
+            is LibraryEvent.Details -> {
+                pendingDetails.remove(event.requestId)?.let { if (it.isActive) it.resume(event.details) }
+            }
+            is LibraryEvent.WorkerGone -> {
+                pendingListings.values.forEach { if (it.isActive) it.resume(null) }
+                pendingListings.clear()
+                pendingDetails.values.forEach { if (it.isActive) it.resume(null) }
+                pendingDetails.clear()
+            }
             else -> {}
         }
         if (!events.tryEmit(event)) {
@@ -220,9 +313,57 @@ private fun RustBookItem.toModel() = BookItem(
     authors = authors,
     series = series,
     seriesIndex = seriesIndex,
+    seriesNumber = seriesNumber,
     format = format,
     coverKey = coverKey,
     available = available,
+)
+
+private fun LibrarySort.toRust(): RustLibrarySort = when (this) {
+    LibrarySort.Title -> RustLibrarySort.TITLE
+    LibrarySort.Author -> RustLibrarySort.AUTHOR
+    LibrarySort.Series -> RustLibrarySort.SERIES
+    LibrarySort.RecentlyRead -> RustLibrarySort.RECENTLY_READ
+    LibrarySort.RecentlyAdded -> RustLibrarySort.RECENTLY_ADDED
+}
+
+private fun LibraryBrowse.toRust(): RustLibraryBrowse = when (this) {
+    LibraryBrowse.AllBooks -> RustLibraryBrowse.ALL_BOOKS
+    LibraryBrowse.Authors -> RustLibraryBrowse.AUTHORS
+    LibraryBrowse.Series -> RustLibraryBrowse.SERIES
+}
+
+private fun LibraryQuery.toRust() = RustLibraryQuery(
+    query = query,
+    sort = sort.toRust(),
+    browse = browse.toRust(),
+    group = group,
+)
+
+private fun RustLibraryGroup.toModel() = LibraryGroup(
+    key = key,
+    name = name,
+    bookCount = bookCount.toInt(),
+)
+
+private fun RustLibraryListing.toModel() = LibraryListing(
+    books = books.map { it.toModel() },
+    groups = groups.map { it.toModel() },
+)
+
+private fun RustBookStatus.toModel() = when (this) {
+    RustBookStatus.READING -> BookStatus.Reading
+    RustBookStatus.UNREAD -> BookStatus.Unread
+    RustBookStatus.FINISHED -> BookStatus.Finished
+    RustBookStatus.DID_NOT_FINISH -> BookStatus.DidNotFinish
+}
+
+private fun RustBookDetails.toModel() = BookDetails(
+    book = book.toModel(),
+    status = status.toModel(),
+    progress = progress.toInt(),
+    lastOpened = lastOpened.toLong(),
+    finished = finished,
 )
 
 private fun RustLibrarySnapshot.toModel() = LibrarySnapshot(
@@ -273,9 +414,11 @@ private fun RustLibraryEvent.toModel(): LibraryEvent = when (this) {
     is RustLibraryEvent.Snapshot -> LibraryEvent.Snapshot(snapshot.toModel())
     is RustLibraryEvent.Status -> LibraryEvent.Status(status.toModel())
     is RustLibraryEvent.Home -> LibraryEvent.Home(home.toModel())
+    is RustLibraryEvent.Listing -> LibraryEvent.Listing(requestId.toLong(), listing.toModel())
+    is RustLibraryEvent.Details -> LibraryEvent.Details(requestId.toLong(), details.toModel())
     is RustLibraryEvent.Imported -> LibraryEvent.Imported(requestId.toLong(), book.toModel())
     is RustLibraryEvent.ImportFailed -> LibraryEvent.ImportFailed(requestId.toLong(), error.toModel())
-    is RustLibraryEvent.Cover -> LibraryEvent.Cover(requestId.toLong(), key, png)
+    is RustLibraryEvent.Cover -> LibraryEvent.Cover(requestId.toLong(), key, png, small)
     is RustLibraryEvent.Deleted -> LibraryEvent.Deleted(
         requestId = requestId.toLong(),
         deleted = deleted.toLong(),

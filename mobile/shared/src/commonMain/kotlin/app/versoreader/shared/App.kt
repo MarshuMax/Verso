@@ -1,5 +1,6 @@
 package app.versoreader.shared
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
@@ -20,6 +21,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
@@ -28,6 +30,10 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import app.versoreader.shared.core.BookItem
+import app.versoreader.shared.core.LibraryBrowse
+import app.versoreader.shared.core.LibraryGroup
+import app.versoreader.shared.core.LibrarySort
 import app.versoreader.shared.core.VersoCore
 import app.versoreader.shared.covers.CoverLoader
 import app.versoreader.shared.covers.rememberVersoImageLoader
@@ -36,6 +42,7 @@ import app.versoreader.shared.home.HomeUiState
 import app.versoreader.shared.home.HomeViewModel
 import app.versoreader.shared.i18n.LocalStrings
 import app.versoreader.shared.i18n.tr
+import app.versoreader.shared.library.BookDetailsScreen
 import app.versoreader.shared.library.LibraryScreen
 import app.versoreader.shared.library.LibraryUiState
 import app.versoreader.shared.library.LibraryViewModel
@@ -74,12 +81,47 @@ fun App(core: VersoCore) {
                         )
                         val homeState by homeViewModel.state.collectAsState()
                         val libraryState by libraryViewModel.state.collectAsState()
-                        VersoNavHost(
-                            homeState = homeState,
-                            libraryState = libraryState,
-                            imageLoader = imageLoader,
-                            onToggleViewMode = libraryViewModel::toggleViewMode,
-                        )
+                        Box(modifier = Modifier.fillMaxSize()) {
+                            VersoNavHost(
+                                homeState = homeState,
+                                libraryState = libraryState,
+                                imageLoader = imageLoader,
+                                onToggleViewMode = libraryViewModel::toggleViewMode,
+                                onSortChange = libraryViewModel::setSort,
+                                onBrowseChange = libraryViewModel::setBrowse,
+                                onOpenGroup = libraryViewModel::openGroup,
+                                onCloseGroup = libraryViewModel::closeGroup,
+                                onOpenSearch = libraryViewModel::openSearch,
+                                onCloseSearch = libraryViewModel::closeSearch,
+                                onQueryChange = libraryViewModel::setQuery,
+                                onOpenBook = libraryViewModel::openBook,
+                            )
+                            val detailsBook = libraryState.detailsBook
+                            if (detailsBook != null) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .background(MaterialTheme.colorScheme.background)
+                                        .pointerInput(detailsBook.id) {
+                                            awaitPointerEventScope {
+                                                while (true) {
+                                                    awaitPointerEvent().changes.forEach { it.consume() }
+                                                }
+                                            }
+                                        },
+                                ) {
+                                    BookDetailsScreen(
+                                        book = detailsBook,
+                                        details = libraryState.details,
+                                        loading = libraryState.detailsLoading,
+                                        imageLoader = imageLoader,
+                                        onBack = libraryViewModel::closeDetails,
+                                        onDelete = { libraryViewModel.deleteBook(detailsBook.id) },
+                                        onMarkFinished = libraryViewModel::markFinished,
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -98,6 +140,14 @@ private fun VersoNavHost(
     libraryState: LibraryUiState,
     imageLoader: ImageLoader,
     onToggleViewMode: () -> Unit,
+    onSortChange: (LibrarySort) -> Unit,
+    onBrowseChange: (LibraryBrowse) -> Unit,
+    onOpenGroup: (LibraryGroup) -> Unit,
+    onCloseGroup: () -> Unit,
+    onOpenSearch: () -> Unit,
+    onCloseSearch: () -> Unit,
+    onQueryChange: (String) -> Unit,
+    onOpenBook: (BookItem) -> Unit,
 ) {
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
@@ -131,14 +181,21 @@ private fun VersoNavHost(
             modifier = Modifier.fillMaxSize().padding(padding),
         ) {
             composable(VersoTab.Home.route) {
-                HomeScreen(state = homeState, imageLoader = imageLoader, onOpenBook = {})
+                HomeScreen(state = homeState, imageLoader = imageLoader, onOpenBook = onOpenBook)
             }
             composable(VersoTab.Library.route) {
                 LibraryScreen(
                     state = libraryState,
                     imageLoader = imageLoader,
                     onToggleViewMode = onToggleViewMode,
-                    onOpenBook = {},
+                    onSortChange = onSortChange,
+                    onBrowseChange = onBrowseChange,
+                    onOpenGroup = onOpenGroup,
+                    onCloseGroup = onCloseGroup,
+                    onOpenSearch = onOpenSearch,
+                    onCloseSearch = onCloseSearch,
+                    onQueryChange = onQueryChange,
+                    onOpenBook = onOpenBook,
                 )
             }
         }

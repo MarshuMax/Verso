@@ -26,25 +26,26 @@ import coil3.request.Options
 import app.versoreader.shared.i18n.tr
 import okio.Buffer
 
-/** A cover identified by its core cover key. */
-private data class CoverKey(val key: String)
+/** A cover identified by its core cover key and size. */
+private data class CoverKey(val key: String, val small: Boolean)
 
 private class CoverKeyer : Keyer<CoverKey> {
-    override fun key(data: CoverKey, options: Options): String = "verso-cover:${data.key}"
+    override fun key(data: CoverKey, options: Options): String = "verso-cover:${data.small}:${data.key}"
 }
 
 private class CoverFetcherFactory(private val loader: CoverLoader) : Fetcher.Factory<CoverKey> {
     override fun create(data: CoverKey, options: Options, imageLoader: ImageLoader): Fetcher =
-        CoverFetcher(data.key, loader, options)
+        CoverFetcher(data.key, data.small, loader, options)
 }
 
 private class CoverFetcher(
     private val key: String,
+    private val small: Boolean,
     private val loader: CoverLoader,
     private val options: Options,
 ) : Fetcher {
     override suspend fun fetch(): FetchResult? {
-        val png = loader.load(key) ?: return null
+        val png = loader.load(key, small) ?: return null
         return SourceFetchResult(
             source = ImageSource(Buffer().apply { write(png) }, options.fileSystem),
             mimeType = "image/png",
@@ -74,6 +75,7 @@ fun BookCover(
     title: String,
     imageLoader: ImageLoader,
     modifier: Modifier = Modifier,
+    small: Boolean = false,
 ) {
     Box(
         modifier = modifier
@@ -83,7 +85,7 @@ fun BookCover(
     ) {
         if (coverKey != null) {
             AsyncImage(
-                model = CoverKey(coverKey),
+                model = CoverKey(coverKey, small),
                 contentDescription = tr("book-cover", mapOf("title" to title)),
                 imageLoader = imageLoader,
                 contentScale = ContentScale.Crop,

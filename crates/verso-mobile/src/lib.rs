@@ -19,7 +19,10 @@ mod strings;
 pub use app::{App, AppConfig, NetworkLink};
 pub use bridge::Waker;
 pub use error::{ImportError, MobileError, SizeLimit};
-pub use library::{BookItem, HomeBook, HomeSnapshot, Library, LibraryEvent, LibrarySnapshot, LibraryStatus};
+pub use library::{
+    BookDetails, BookItem, BookStatus, HomeBook, HomeSnapshot, Library, LibraryBrowse, LibraryEvent, LibraryGroup,
+    LibraryListing, LibraryQuery, LibrarySnapshot, LibrarySort, LibraryStatus,
+};
 pub use settings::{
     BarItem, BarSettings, PageLayoutSettings, ParagraphsMode, PhoneSettings, ProgressLineMode, TapZone, TextAlignment,
     Theme, TypographySettings,

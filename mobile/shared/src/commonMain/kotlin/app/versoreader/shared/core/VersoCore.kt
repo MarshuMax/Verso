@@ -40,6 +40,18 @@ interface VersoCore {
 
     /** Reads a cached cover PNG off the bridge thread; the reply arrives as [LibraryEvent.Cover]. */
     suspend fun requestCover(key: String, small: Boolean): Long?
+
+    /** Filters, sorts and groups the library on the bridge; null if not ready. */
+    suspend fun libraryListing(query: LibraryQuery): LibraryListing?
+
+    /** Reads a book's reading state for the details screen; null if it failed. */
+    suspend fun bookDetails(id: String): BookDetails?
+
+    /** Deletes books by id through the library worker; returns the request id. */
+    suspend fun deleteBooks(ids: List<String>): Long?
+
+    /** Marks books finished (or unfinished) through the library worker; returns the request id. */
+    suspend fun markFinished(ids: List<String>, finished: Boolean): Long?
 }
 
 /** A book in a library snapshot. */
@@ -49,9 +61,51 @@ data class BookItem(
     val authors: String,
     val series: String,
     val seriesIndex: String,
+    val seriesNumber: String,
     val format: String,
     val coverKey: String?,
     val available: Boolean,
+)
+
+/** How the library orders books, matching the core's sort orders. */
+enum class LibrarySort { Title, Author, Series, RecentlyRead, RecentlyAdded }
+
+/** Which library shelf or group view is shown. */
+enum class LibraryBrowse { AllBooks, Authors, Series }
+
+/** One author or series group. */
+data class LibraryGroup(
+    val key: String,
+    /** Empty for Unknown author and Standalones, which the UI words. */
+    val name: String,
+    val bookCount: Int,
+)
+
+/** A library query: search text, sort order and view or group. */
+data class LibraryQuery(
+    val query: String = "",
+    val sort: LibrarySort = LibrarySort.Title,
+    val browse: LibraryBrowse = LibraryBrowse.AllBooks,
+    val group: String? = null,
+)
+
+/** The ordered books and groups returned for one [LibraryQuery]. */
+data class LibraryListing(
+    val books: List<BookItem>,
+    val groups: List<LibraryGroup>,
+)
+
+/** A book's reading status, from the core's rules. */
+enum class BookStatus { Reading, Unread, Finished, DidNotFinish }
+
+/** A book's details and reading state for the details screen. */
+data class BookDetails(
+    val book: BookItem,
+    val status: BookStatus,
+    /** Progress in basis points (0..10000). */
+    val progress: Int,
+    val lastOpened: Long,
+    val finished: Boolean,
 )
 
 /** The library's current index content. */
@@ -110,9 +164,16 @@ sealed interface LibraryEvent {
     data class Snapshot(val snapshot: LibrarySnapshot) : LibraryEvent
     data class Status(val status: LibraryStatus) : LibraryEvent
     data class Home(val home: HomeSnapshot) : LibraryEvent
+    data class Listing(val requestId: Long, val listing: LibraryListing) : LibraryEvent
+    data class Details(val requestId: Long, val details: BookDetails) : LibraryEvent
     data class Imported(val requestId: Long, val book: BookItem) : LibraryEvent
     data class ImportFailed(val requestId: Long, val error: ImportError) : LibraryEvent
-    data class Cover(val requestId: Long, val key: String, val png: ByteArray?) : LibraryEvent
+    data class Cover(
+        val requestId: Long,
+        val key: String,
+        val png: ByteArray?,
+        val small: Boolean,
+    ) : LibraryEvent
     data class Deleted(
         val requestId: Long,
         val deleted: Long,

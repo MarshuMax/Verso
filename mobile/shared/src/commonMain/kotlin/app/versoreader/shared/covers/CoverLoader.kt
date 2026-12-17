@@ -20,17 +20,20 @@ import kotlinx.coroutines.withTimeoutOrNull
  */
 class CoverLoader(private val core: VersoCore) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-    private val pending = mutableMapOf<String, MutableList<CompletableDeferred<ByteArray?>>>()
+    private val pending = mutableMapOf<CoverRequest, MutableList<CompletableDeferred<ByteArray?>>>()
     private val mutex = Mutex()
+
+    private data class CoverRequest(val key: String, val small: Boolean)
 
     init {
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
             core.libraryEvents.collect { event ->
                 if (event is LibraryEvent.Cover) {
+                    val request = CoverRequest(event.key, event.small)
                     val waiter = mutex.withLock {
-                        val waiters = pending[event.key] ?: return@withLock null
+                        val waiters = pending[request] ?: return@withLock null
                         val first = waiters.removeAt(0)
-                        if (waiters.isEmpty()) pending.remove(event.key)
+                        if (waiters.isEmpty()) pending.remove(request)
                         first
                     }
                     waiter?.complete(event.png)
@@ -39,33 +42,34 @@ class CoverLoader(private val core: VersoCore) {
         }
     }
 
-    /** Loads the cached full cover PNG for [key], or null when unavailable. */
-    suspend fun load(key: String): ByteArray? {
+    /** Loads the cached cover PNG (full or small) for [key], or null when unavailable. */
+    suspend fun load(key: String, small: Boolean = false): ByteArray? {
+        val requestKey = CoverRequest(key, small)
         val waiter = CompletableDeferred<ByteArray?>()
         mutex.withLock {
-            pending.getOrPut(key) { mutableListOf() }.add(waiter)
+            pending.getOrPut(requestKey) { mutableListOf() }.add(waiter)
         }
         val request = try {
-            core.requestCover(key, small = false)
+            core.requestCover(key, small)
         } catch (e: Exception) {
             null
         }
         if (request == null) {
-            removeWaiter(key, waiter)
+            removeWaiter(requestKey, waiter)
             return null
         }
         return try {
             withTimeoutOrNull(COVER_TIMEOUT_MS) { waiter.await() }
         } finally {
-            removeWaiter(key, waiter)
+            removeWaiter(requestKey, waiter)
         }
     }
 
-    private suspend fun removeWaiter(key: String, waiter: CompletableDeferred<ByteArray?>) {
+    private suspend fun removeWaiter(requestKey: CoverRequest, waiter: CompletableDeferred<ByteArray?>) {
         mutex.withLock {
-            val waiters = pending[key] ?: return@withLock
+            val waiters = pending[requestKey] ?: return@withLock
             waiters.remove(waiter)
-            if (waiters.isEmpty()) pending.remove(key)
+            if (waiters.isEmpty()) pending.remove(requestKey)
         }
     }
 
