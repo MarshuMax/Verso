@@ -11,6 +11,14 @@ class VersoApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
-        core = AndroidVersoCore(filesDir = filesDir.absolutePath, cacheDir = cacheDir.absolutePath)
+        core = AndroidVersoCore(
+            filesDir = filesDir.absolutePath,
+            cacheDir = cacheDir.absolutePath,
+            assets = assets,
+            appVersion = versionName(),
+        )
     }
+
+    @Suppress("DEPRECATION")
+    private fun versionName(): String = packageManager.getPackageInfo(packageName, 0).versionName ?: "0"
 }

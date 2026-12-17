@@ -36,6 +36,9 @@ pub struct CorePaths {
     pub cache: PathBuf,
     /// Folders scanned for fonts.
     pub font_dirs: Vec<PathBuf>,
+    /// Individual font files registered by exact path, even outside `font_dirs`
+    /// (for example Android's CJK fonts, never a whole system folder).
+    pub font_files: Vec<PathBuf>,
     /// The default reading font family.
     pub font_face: String,
     /// The folder in `font_dirs` whose subfolders are font packs.

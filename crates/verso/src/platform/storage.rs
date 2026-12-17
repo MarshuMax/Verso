@@ -253,6 +253,7 @@ pub fn core_paths() -> CorePaths {
         engine_data: paths.engine_data.clone(),
         cache,
         font_dirs,
+        font_files: Vec::new(),
         font_face,
         font_packs,
         koreader,

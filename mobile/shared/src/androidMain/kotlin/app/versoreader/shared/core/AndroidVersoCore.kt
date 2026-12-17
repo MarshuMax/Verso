@@ -1,5 +1,7 @@
 package app.versoreader.shared.core
 
+import android.content.res.AssetManager
+import java.io.File
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -19,6 +21,7 @@ import uniffi.verso_mobile.LibrarySnapshot as RustLibrarySnapshot
 import uniffi.verso_mobile.LibraryStatus as RustLibraryStatus
 import uniffi.verso_mobile.MobileException
 import uniffi.verso_mobile.SizeLimit as RustSizeLimit
+import uniffi.verso_mobile.Strings as RustStrings
 import uniffi.verso_mobile.Waker
 
 /**
@@ -29,17 +32,23 @@ import uniffi.verso_mobile.Waker
 class AndroidVersoCore(
     private val filesDir: String,
     private val cacheDir: String,
+    assets: AssetManager,
+    appVersion: String,
 ) : VersoCore {
     private val snapshot = MutableStateFlow<LibrarySnapshot?>(null)
     private val status = MutableStateFlow<LibraryStatus?>(null)
     private val events = MutableSharedFlow<LibraryEvent>(extraBufferCapacity = 64)
+    private val stringsFlow = MutableStateFlow<Strings?>(null)
+    private val engineFiles = EngineFiles(assets, File(filesDir, "verso"), appVersion)
 
+    override val strings: StateFlow<Strings?> = stringsFlow.asStateFlow()
     override val librarySnapshot: StateFlow<LibrarySnapshot?> = snapshot.asStateFlow()
     override val libraryStatus: StateFlow<LibraryStatus?> = status.asStateFlow()
     override val libraryEvents: SharedFlow<LibraryEvent> = events.asSharedFlow()
 
     private var app: App? = null
     private var library: LibraryHandle? = null
+    private var rustStrings: RustStrings? = null
     private val closed = AtomicBoolean(false)
 
     private val waker = object : Waker {
@@ -58,7 +67,8 @@ class AndroidVersoCore(
         dispatcher.post {
             try {
                 library?.rescan()
-            } catch (_: MobileException) {
+            } catch (e: MobileException) {
+                VersoLog.e("VersoCore", "rescan failed: $e")
             }
         }
     }
@@ -71,8 +81,11 @@ class AndroidVersoCore(
             try {
                 library?.close()
                 app?.close()
+                rustStrings?.close()
                 library = null
                 app = null
+                rustStrings = null
+                stringsFlow.value = null
             } finally {
                 done.countDown()
             }
@@ -88,13 +101,20 @@ class AndroidVersoCore(
     }
 
     private fun open() {
+        VersoLog.init(filesDir)
         try {
+            val extracted = engineFiles.extractIfNeeded()
+            VersoLog.i("EngineFiles", if (extracted) "extracted engine files" else "engine files up to date")
             val app = App(AppConfig(filesDir = filesDir, cacheDir = cacheDir), waker)
             this.app = app
+            val strings = app.strings()
+            rustStrings?.close()
+            rustStrings = strings
+            stringsFlow.value = RustStringsAdapter(strings)
             library = app.library()
             drain()
-        } catch (_: MobileException) {
-            // A failed open leaves the library empty; logging lands in a later phase.
+        } catch (e: Exception) {
+            VersoLog.e("VersoCore", "open failed: $e")
         }
     }
 
@@ -102,7 +122,8 @@ class AndroidVersoCore(
         val library = library ?: return
         val ready = try {
             library.drain()
-        } catch (_: MobileException) {
+        } catch (e: MobileException) {
+            VersoLog.e("VersoCore", "drain failed: $e")
             return
         }
         for (event in ready) {
@@ -118,6 +139,14 @@ class AndroidVersoCore(
         }
         events.tryEmit(event)
     }
+}
+
+private class RustStringsAdapter(private val strings: RustStrings) : Strings {
+    override val code: String get() = strings.code()
+    override val name: String get() = strings.name()
+    override fun t(id: String): String = strings.t(id)
+    override fun fmt(id: String, args: Map<String, String>): String = strings.fmt(id, args)
+    override fun count(id: String, count: Long): String = strings.count(id, count.coerceAtLeast(0L).toULong())
 }
 
 private fun RustBookItem.toModel() = BookItem(

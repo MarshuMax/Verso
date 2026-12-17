@@ -10,6 +10,7 @@ mod bridge;
 mod error;
 mod import;
 mod library;
+mod logging;
 mod settings;
 #[cfg(test)]
 mod settings_tests;

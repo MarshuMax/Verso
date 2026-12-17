@@ -514,10 +514,27 @@ fn font_list_checks() {
     let failed = FontFile { path: font.clone(), len: meta.len(), modified_ns, faces: String::new() };
     let old = FontList { version: FONT_LIST_VERSION, files: vec![failed] };
     std::fs::write(&list, serde_json::to_vec(&old).unwrap()).unwrap();
-    assert_eq!(register_fonts(&[dir.path().to_owned()], Some(&list)).unwrap(), (1, 0), "opened, not from the list");
+    assert_eq!(
+        register_fonts(&[dir.path().to_owned()], &[], Some(&list)).unwrap(),
+        (1, 0),
+        "opened, not from the list"
+    );
     let new: FontList = serde_json::from_slice(&std::fs::read(&list).unwrap()).unwrap();
     let listed: Vec<_> = new.files.iter().map(|f| (f.path.as_path(), f.faces.is_empty())).collect();
     assert_eq!(listed, [(font.as_path(), false)], "the broken file isn't listed");
+
+    // Explicit files register even outside the scanned folders, including
+    // collection extensions the folder scan skips.
+    let outside = tempfile::tempdir().unwrap();
+    let explicit = outside.path().join("collection.ttc");
+    let serif =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/font-packs/serif/Charis-Regular.ttf");
+    std::fs::copy(serif, &explicit).unwrap();
+    let explicit_list = outside.path().join("fonts.list");
+    assert_eq!(register_fonts(&[], std::slice::from_ref(&explicit), Some(&explicit_list)).unwrap(), (1, 0));
+    let saved: FontList = serde_json::from_slice(&std::fs::read(&explicit_list).unwrap()).unwrap();
+    let paths: Vec<_> = saved.files.iter().map(|f| f.path.as_path()).collect();
+    assert_eq!(paths, [explicit.as_path()]);
 }
 
 /// With a tiny cache limit, background prelayout (`keep_cache_top`) leaves the

@@ -997,6 +997,7 @@ pub fn test_paths(root: PathBuf) -> CorePaths {
             "/usr/share/fonts/liberation-serif-fonts".into(),
             "/usr/share/fonts/liberation-mono-fonts".into(),
         ],
+        font_files: Vec::new(),
         font_face: "Literata".into(),
         font_packs: None,
         koreader: None,

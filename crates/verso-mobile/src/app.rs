@@ -2,7 +2,7 @@
 //! network and settings.
 
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -93,6 +93,12 @@ impl Network for PhoneNetwork {
     }
 }
 
+/// Android's CJK fonts, added only by these exact file names when present:
+/// scanning /system/fonts would let an OS update add or remove fonts and
+/// change crengine's font hash, invalidating every cached book layout.
+const ANDROID_CJK_FONTS: [&str; 2] =
+    ["/system/fonts/NotoSansCJK-Regular.ttc", "/system/fonts/NotoSerifCJK-Regular.ttc"];
+
 /// The app's folder layout per §5: data in `files/verso`, books in
 /// `files/books` as the only library root, dictionaries in
 /// `files/dictionaries`, and the engine cache in `cache_dir`.
@@ -109,6 +115,7 @@ pub(crate) fn phone_paths(config: &AppConfig) -> Result<Arc<CorePaths>, MobileEr
     let dictionaries = normalize(&files.join("dictionaries"));
     let fonts = normalize(&data.join("fonts"));
     let user_fonts = normalize(&files.join("fonts"));
+    let font_files = ANDROID_CJK_FONTS.iter().map(PathBuf::from).filter(|path| path.is_file()).collect();
     Ok(Arc::new(CorePaths {
         storage: None,
         storage_alias: None,
@@ -120,6 +127,7 @@ pub(crate) fn phone_paths(config: &AppConfig) -> Result<Arc<CorePaths>, MobileEr
         engine_data: data.join("cre"),
         cache,
         font_dirs: vec![fonts.clone(), user_fonts],
+        font_files,
         font_face: "Literata".into(),
         font_packs: Some(fonts),
         koreader: None,
@@ -232,6 +240,7 @@ impl App {
     fn open(config: AppConfig, waker: Arc<dyn Waker>) -> Result<Arc<Self>, MobileError> {
         let paths = phone_paths(&config)?;
         create_dirs(&paths)?;
+        crate::logging::init(&paths.data);
         let settings = Arc::new(SavedSettings::load(paths.clone()));
         let network = Arc::new(PhoneNetwork::new());
         let host = Arc::new(AppHost { network: network.clone(), settings: settings.clone() });

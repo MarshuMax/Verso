@@ -23,6 +23,8 @@ class BridgeTest {
         val core = AndroidVersoCore(
             filesDir = File(root, "files").absolutePath,
             cacheDir = File(root, "cache").absolutePath,
+            assets = context.assets,
+            appVersion = "bridge-test",
         )
         try {
             val snapshot = runBlocking {

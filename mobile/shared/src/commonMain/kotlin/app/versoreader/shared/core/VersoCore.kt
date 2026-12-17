@@ -3,11 +3,23 @@ package app.versoreader.shared.core
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 
+/** Interface text in one language, backed by Rust's Fluent Strings object. */
+interface Strings {
+    val code: String
+    val name: String
+    fun t(id: String): String
+    fun fmt(id: String, args: Map<String, String>): String
+    fun count(id: String, count: Long): String
+}
+
 /**
  * The app's view of the shared Rust core. commonMain sees these Kotlin types
  * only; androidMain maps the UniFFI objects onto them.
  */
 interface VersoCore {
+    /** Interface strings in the saved language; null until the app has opened. */
+    val strings: StateFlow<Strings?>
+
     /** The latest library snapshot, updated by drained events. */
     val librarySnapshot: StateFlow<LibrarySnapshot?>
 

@@ -619,6 +619,8 @@ pub struct Paths {
     pub cache: Option<PathBuf>,
     /// Folders scanned for .ttf/.otf files.
     pub font_dirs: Vec<PathBuf>,
+    /// Individual font files registered by exact path (including .ttc collections).
+    pub font_files: Vec<PathBuf>,
     /// Default reading font family.
     pub font_face: String,
     /// Sizes the cache.
@@ -632,6 +634,7 @@ impl Paths {
             engine_data: device.engine_data.clone(),
             cache: Some(device.cache.clone()),
             font_dirs: with_font_packs(&device.font_dirs, device.font_packs.as_deref()),
+            font_files: device.font_files.clone(),
             font_face: device.font_face.clone(),
             free_space: device.free_space,
         }

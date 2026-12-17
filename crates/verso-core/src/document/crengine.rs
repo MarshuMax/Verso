@@ -82,13 +82,17 @@ fn list_fonts() -> Vec<FontFace> {
     faces
 }
 
-/// Registers every .ttf/.otf file in `dirs`, from `list` where it still
-/// describes the file (same size and time) and by opening the file where it
-/// doesn't. Every font is always registered: registering fewer would change
-/// crengine's font hash, which is part of each cached book's key, and those
-/// books would lay out again. Returns the fonts registered and how many of
-/// them came from the list.
-pub(super) fn register_fonts(dirs: &[std::path::PathBuf], list: Option<&Path>) -> Result<(usize, usize)> {
+/// Registers every .ttf/.otf file in `dirs` and every file in `files`
+/// (including .ttc collections), from `list` where it still describes the
+/// file (same size and time) and by opening the file where it doesn't. Every
+/// font is always registered: registering fewer would change crengine's font
+/// hash, which is part of each cached book's key, and those books would lay out
+/// again. Returns the fonts registered and how many of them came from the list.
+pub(super) fn register_fonts(
+    dirs: &[std::path::PathBuf],
+    files: &[std::path::PathBuf],
+    list: Option<&Path>,
+) -> Result<(usize, usize)> {
     let old = list
         .and_then(|p| std::fs::read(p).ok())
         .and_then(|bytes| serde_json::from_slice::<FontList>(&bytes).ok())
@@ -97,54 +101,63 @@ pub(super) fn register_fonts(dirs: &[std::path::PathBuf], list: Option<&Path>) -
     let known: std::collections::HashMap<_, _> = old.files.iter().map(|f| (f.path.as_path(), f)).collect();
     let mut new = FontList { version: FONT_LIST_VERSION, files: Vec::new() };
     let (mut fonts, mut listed) = (0, 0);
+    let mut candidates = Vec::new();
+    let mut seen = HashSet::new();
     for dir in dirs {
         let Ok(entries) = std::fs::read_dir(dir) else { continue };
         for path in entries.filter_map(|e| e.ok().map(|e| e.path())) {
             let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
-            if ext != "ttf" && ext != "otf" {
+            if (ext == "ttf" || ext == "otf") && seen.insert(path.clone()) {
+                candidates.push(path);
+            }
+        }
+    }
+    for path in files {
+        if path.is_file() && seen.insert(path.clone()) {
+            candidates.push(path.clone());
+        }
+    }
+    for path in candidates {
+        let Ok(meta) = std::fs::metadata(&path) else { continue };
+        let modified_ns = meta
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map_or(0, |d| d.as_nanos() as u64);
+        let Ok(file) = cstr(&path) else { continue };
+        // An entry without faces is from a list written before failures
+        // were left out of it: open the file again.
+        if let Some(entry) = known
+            .get(path.as_path())
+            .filter(|f| f.len == meta.len() && f.modified_ns == modified_ns && !f.faces.is_empty())
+            && let Ok(faces) = CString::new(entry.faces.as_str())
+        {
+            let count = unsafe { sys::verso_cre_register_font_faces(file.as_ptr(), faces.as_ptr()) };
+            if count >= 0 {
+                #[cfg(debug_assertions)]
+                {
+                    let again =
+                        read_string(|buf, len| unsafe { sys::verso_cre_describe_font(file.as_ptr(), buf, len) });
+                    if again.as_deref().ok() != Some(entry.faces.as_str()) {
+                        log::warn!("font list entry for {} reads back differently: {again:?}", path.display());
+                    }
+                }
+                fonts += usize::from(count > 0);
+                listed += usize::from(count > 0);
+                new.files.push((*entry).clone());
                 continue;
             }
-            let Ok(meta) = std::fs::metadata(&path) else { continue };
-            let modified_ns = meta
-                .modified()
-                .ok()
-                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-                .map_or(0, |d| d.as_nanos() as u64);
-            let Ok(file) = cstr(&path) else { continue };
-            // An entry without faces is from a list written before failures
-            // were left out of it: open the file again.
-            if let Some(entry) = known
-                .get(path.as_path())
-                .filter(|f| f.len == meta.len() && f.modified_ns == modified_ns && !f.faces.is_empty())
-                && let Ok(faces) = CString::new(entry.faces.as_str())
-            {
-                let count = unsafe { sys::verso_cre_register_font_faces(file.as_ptr(), faces.as_ptr()) };
-                if count >= 0 {
-                    #[cfg(debug_assertions)]
-                    {
-                        let again =
-                            read_string(|buf, len| unsafe { sys::verso_cre_describe_font(file.as_ptr(), buf, len) });
-                        if again.as_deref().ok() != Some(entry.faces.as_str()) {
-                            log::warn!("font list entry for {} reads back differently: {again:?}", path.display());
-                        }
-                    }
-                    fonts += usize::from(count > 0);
-                    listed += usize::from(count > 0);
-                    new.files.push((*entry).clone());
-                    continue;
-                }
-                log::warn!("font list entry for {} is unreadable; opening the file", path.display());
-            }
-            let registered = unsafe { sys::verso_cre_register_font(file.as_ptr()) } == 0;
-            fonts += usize::from(registered);
-            let faces = read_string(|buf, len| unsafe { sys::verso_cre_describe_font(file.as_ptr(), buf, len) })
-                .unwrap_or_default();
-            // A font that didn't register, or that crengine can't describe, is
-            // opened every time: the failure may not happen again, and a font
-            // that always fails costs only that open.
-            if registered && !faces.is_empty() {
-                new.files.push(FontFile { path, len: meta.len(), modified_ns, faces });
-            }
+            log::warn!("font list entry for {} is unreadable; opening the file", path.display());
+        }
+        let registered = unsafe { sys::verso_cre_register_font(file.as_ptr()) } == 0;
+        fonts += usize::from(registered);
+        let faces = read_string(|buf, len| unsafe { sys::verso_cre_describe_font(file.as_ptr(), buf, len) })
+            .unwrap_or_default();
+        // A font that didn't register, or that crengine can't describe, is
+        // opened every time: the failure may not happen again, and a font
+        // that always fails costs only that open.
+        if registered && !faces.is_empty() {
+            new.files.push(FontFile { path, len: meta.len(), modified_ns, faces });
         }
     }
     if let Some(list) = list
@@ -293,7 +306,7 @@ impl CreEngine {
         }
         let fonts_started = Instant::now();
         let list = paths.cache.as_ref().map(|dir| dir.join(FONT_LIST));
-        let (fonts, listed) = register_fonts(&paths.font_dirs, list.as_deref())?;
+        let (fonts, listed) = register_fonts(&paths.font_dirs, &paths.font_files, list.as_deref())?;
         if fonts == 0 {
             bail!("no fonts found in {:?}", paths.font_dirs);
         }

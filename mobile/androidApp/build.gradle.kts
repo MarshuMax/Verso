@@ -7,6 +7,24 @@ plugins {
 }
 
 val sharedJniLibs = project(":shared").layout.buildDirectory.dir("generated/jniLibs")
+val repoRoot: File = rootProject.projectDir.parentFile
+val engineAssetsDir = layout.buildDirectory.dir("generated/engineAssets")
+val appVersion = Regex("(?m)^version\\s*=\\s*\"([^\"]+)\"")
+    .find(repoRoot.resolve("Cargo.toml").readText())?.groupValues?.get(1) ?: "0"
+
+val stageEngineAssets = tasks.register<Sync>("stageEngineAssets") {
+    group = "build"
+    description = "Stages crengine's CSS and hyphenation patterns and Verso's book fonts as APK assets"
+    from(repoRoot.resolve("third_party/crengine/cr3gui/data")) {
+        include("epub.css", "html5.css", "fb2.css", "hyph/**")
+        into("engine/cre")
+    }
+    from(repoRoot.resolve("assets/fonts")) {
+        include("Literata-*.ttf")
+        into("engine/fonts")
+    }
+    into(engineAssetsDir)
+}
 
 android {
     namespace = "app.versoreader"
@@ -18,6 +36,7 @@ android {
 
     defaultConfig {
         applicationId = "app.versoreader"
+        versionName = appVersion
         minSdk = 26
         targetSdk = 37
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
@@ -45,7 +64,12 @@ android {
 androidComponents {
     onVariants { variant ->
         variant.sources.jniLibs?.addStaticSourceDirectory(sharedJniLibs.get().asFile.absolutePath)
+        variant.sources.assets?.addStaticSourceDirectory(engineAssetsDir.get().asFile.absolutePath)
     }
+}
+
+tasks.matching { it.name.startsWith("merge") && it.name.endsWith("Assets") }.configureEach {
+    dependsOn(stageEngineAssets)
 }
 
 kotlin {
@@ -55,7 +79,7 @@ kotlin {
 }
 
 tasks.named("preBuild") {
-    dependsOn(":shared:buildRustAndroid")
+    dependsOn(":shared:buildRustAndroid", stageEngineAssets)
 }
 
 dependencies {

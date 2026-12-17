@@ -77,8 +77,9 @@ internal class BridgeDispatcher(
     private fun runTask(block: () -> Unit) {
         try {
             block()
-        } catch (_: Throwable) {
-            // Keep the dispatcher alive; logging is added in a later phase.
+        } catch (t: Throwable) {
+            // Keep the dispatcher alive; the failure goes to the log.
+            VersoLog.e("BridgeDispatcher", "task failed: $t")
         }
     }
 }
