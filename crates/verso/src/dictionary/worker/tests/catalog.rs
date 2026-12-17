@@ -53,7 +53,7 @@ fn deleting_a_native_dictionary_removes_its_files_cache_and_set_entries() {
     // An external dictionary refuses, and nothing changes.
     let external = f.join("ext/e.ifo").to_string_lossy().into_owned();
     let refused = wait_client(&f.worker, f.worker.delete(DEFAULT, &external));
-    assert_eq!(refused.change_error, Some(DeleteError::NotNative.text(f.store.l10n())));
+    assert_eq!(refused.change_error, Some(ChangeError::Delete(DeleteError::NotNative)));
     assert!(f.join("ext/e.ifo").is_file());
 
     // Deleting from another set's page replies with that set applied.
@@ -110,14 +110,10 @@ fn source_problems_are_warnings_next_to_working_lookups() {
         matches!(&reply.state, Some(State::Definition { entries: t, .. }) if t.iter().any(|e| e.blocks.iter().any(|b| b.text.contains("Native text"))))
     );
     assert!(reply.dictionaries.iter().any(|d| d.name == "broken" && d.error.is_some()), "broken stays listed");
-    let english = |w: &Warning| w.text(L10n::english());
-    assert!(english(&reply.warnings[0]).contains("gone") && english(&reply.warnings[0]).contains("not available"));
-    // The screen words it in its own language, so a switch shows the new one.
-    let russian = reply.warnings[0].text(crate::i18n::locale("ru"));
-    assert!(russian.contains("gone") && russian != english(&reply.warnings[0]), "{russian}");
+    assert_eq!(reply.warnings[0], Warning::FolderAbsent(f.join("gone")), "{:?}", reply.warnings);
     if !readable {
         assert_eq!(reply.warnings.len(), 2);
-        assert!(english(&reply.warnings[1]).contains("locked"), "{:?}", reply.warnings);
+        assert!(matches!(&reply.warnings[1], Warning::Plain(e) if e.contains("locked")), "{:?}", reply.warnings);
     }
 
     // An invalid configuration is a warning; the native folder still works.
@@ -125,7 +121,7 @@ fn source_problems_are_warnings_next_to_working_lookups() {
     let reply = f.reply(f.worker.lookup("word".into(), true)).0;
     assert!(matches!(reply.state, Some(State::Definition { .. })));
     assert_eq!(reply.sources.len(), 2, "Verso's folder and Downloads");
-    assert!(english(&reply.warnings[0]).contains("only Verso's folder"), "{:?}", reply.warnings);
+    assert!(matches!(reply.warnings.first(), Some(Warning::FolderSettings(_))), "{:?}", reply.warnings);
 
     // Only broken sources: Missing, with the reasons alongside.
     fs::remove_dir_all(f.store.dictionary_dir()).unwrap();
@@ -384,7 +380,7 @@ fn unreadable_definition_keeps_its_index_hit_and_management_diagnostic() {
     let reply = f.lookup("thunders");
     // Not "no definition" next to "1 found": the match opens on its error page.
     assert_eq!(reply.selected.as_deref(), Some("a.ifo"));
-    assert!(matches!(reply.state, Some(State::Error(_))));
+    assert!(matches!(reply.state, Some(State::Error)));
     assert_eq!(reply.matches.len(), 1, "counts do not require readable definitions");
     assert!(reply.dictionaries[0].error.is_some());
     install(&f.join("dictionaries/b.ifo"), "B", "thunder");

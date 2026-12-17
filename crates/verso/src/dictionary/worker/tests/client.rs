@@ -167,11 +167,7 @@ fn unreadable_preferences_use_empty_default_and_failed_saves_retry_at_barrier() 
     let reply = f.lookup("word");
     assert_eq!(reply.active_set, DEFAULT);
     assert!(!reply.dictionaries[0].disabled);
-    assert!(
-        reply.warnings.iter().any(|w| w.text(L10n::english()).contains("preferences couldn't be read")),
-        "{:?}",
-        reply.warnings
-    );
+    assert!(reply.warnings.iter().any(|w| matches!(w, Warning::PrefsUnreadable(_))), "{:?}", reply.warnings);
     // Discovery never replaces a damaged file; a repaired one is picked up.
     assert_eq!(fs::read(&path).unwrap(), b"{broken");
     let repaired = vec![crate::dictionary::Preference { id: "b.ifo".into(), disabled: false }];
@@ -249,7 +245,7 @@ fn oversized_set_edits_preserve_saved_sets_and_survive_restart() {
     let saved = fs::read(&path).unwrap();
     assert_eq!(f.catalog().sets, preferences.sets);
     let reply = wait_client(&f.worker, f.worker.edit(Edit::Create { id: "overflow".into(), name: "Extra".into() }));
-    assert!(reply.change_error.as_ref().is_some_and(|e| e.contains("1 MiB")));
+    assert!(matches!(reply.change_error, Some(ChangeError::Save(PrefsError::TooBig))));
     assert!(reply.save_error.is_none());
     assert_eq!(reply.sets, preferences.sets, "rejected candidate never becomes active");
     f.worker.flush().unwrap();
@@ -289,7 +285,6 @@ fn discovery_respects_the_preference_read_limit_without_partial_updates() {
     install(&f.join("dictionaries/a.ifo"), "A", "word");
     install(&f.join("dictionaries/b.ifo"), "B", "word");
     let reply = f.reply(f.worker.catalog(true)).0;
-    assert!(reply.warnings.iter().any(|w| w.text(L10n::english()).contains("1 MiB")));
     // Kept as what went wrong, so the screen words it in its own language.
     assert!(reply.warnings.contains(&Warning::SetsNotAdded(PrefsError::TooBig)), "{:?}", reply.warnings);
     assert_eq!(reply.sets, preferences.sets);
@@ -379,7 +374,7 @@ fn sessions_count_index_hits_without_reading_other_definitions() {
     f.worker.open("b.ifo");
     let opened = f.reply(session).0;
     assert_eq!(opened.matches, reply.matches);
-    assert!(matches!(opened.state, Some(State::Error(_))));
+    assert!(matches!(opened.state, Some(State::Error)));
     assert!(opened.dictionaries[1].error.is_some());
     f.worker.open("a.ifo");
     let opened = f.reply(session).0;

@@ -129,7 +129,7 @@ pub(super) fn content(
             let key = if long { "lookup-msg-no-result-long" } else { "lookup-msg-no-result" };
             blocks.push(plain(l10n.t(key).into_owned(), t.body, true));
         }
-        State::Error(_) => blocks.push(plain(l10n.t("lookup-msg-read-error").into_owned(), t.body, true)),
+        State::Error => blocks.push(plain(l10n.t("lookup-msg-read-error").into_owned(), t.body, true)),
     }
     if !warnings.is_empty() && !matches!(state, State::Definition { .. }) {
         blocks.push(StyledBlock::Gap(gap));

@@ -33,10 +33,10 @@ use verso_update::{Catalog, MAX_CATALOG_BYTES, MAX_SIGNATURE_BYTES, Pack, Versio
 use super::worker::Service;
 use crate::net::{Client, FetchError, SaveError};
 use crate::store::{Store, atomic_bytes};
+use crate::update::Timeouts;
 use crate::update::download::{MIN_BATTERY, Pacer, SPACE_MARGIN, archive_url, forget_other_downloads};
-use crate::update::{CheckError, Timeouts};
 use verso_core::device::{Battery, KeepAwake, Waker};
-use verso_core::network::{self, CONNECT_WAIT, Hold, Network};
+use verso_core::network::{self, CONNECT_WAIT, Hold, Network, Unreached};
 
 /// The catalog, on the same bucket as releases. `VERSO_DICTIONARY_URL`
 /// replaces it.
@@ -381,14 +381,38 @@ fn remove_all(path: &Path) {
     }
 }
 
+/// Why fetching the dictionary catalog failed, before the app words it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum NetworkError {
+    /// Getting on the network failed.
+    Unreached(Unreached),
+    /// Fetching the catalog or its signature failed.
+    Fetch(FetchError),
+    /// The catalog or its signature was refused.
+    Release(verso_update::Error),
+}
+impl From<Unreached> for NetworkError {
+    fn from(e: Unreached) -> Self {
+        Self::Unreached(e)
+    }
+}
+impl From<FetchError> for NetworkError {
+    fn from(e: FetchError) -> Self {
+        Self::Fetch(e)
+    }
+}
+impl From<verso_update::Error> for NetworkError {
+    fn from(e: verso_update::Error) -> Self {
+        Self::Release(e)
+    }
+}
+
 /// Why a catalog fetch, an install or a removal didn't happen. What was
 /// installed before stays in every case.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum InstallError {
-    /// Wi-Fi, or fetching the catalog.
-    Network(CheckError),
-    /// The catalog's signature or contents were refused.
-    Catalog(verso_update::Error),
+    /// Wi-Fi, fetching the catalog or verifying its signature.
+    Network(NetworkError),
     /// A validly signed catalog older than the one already verified (a
     /// replay); `generated` dates, the offered one first.
     Stale(String, String),
@@ -483,7 +507,7 @@ pub struct Status {
 }
 
 /// Gets on the network, unless cancelled: `Device::reach`.
-pub(crate) type Reach = dyn Fn(&dyn Fn() -> bool) -> Result<Option<Hold>, CheckError> + Send + Sync;
+pub(crate) type Reach = dyn Fn(&dyn Fn() -> bool) -> Result<Option<Hold>, NetworkError> + Send + Sync;
 /// A job and the battery reading taken when it was asked for.
 type Queued = (Job, Option<Battery>);
 
@@ -746,13 +770,13 @@ impl Downloads {
         let cancelled = || self.cancel.load(Ordering::Relaxed);
         let _hold = (self.device.reach)(&cancelled).map_err(InstallError::Network)?;
         let client = Client::new(self.timeouts.connect, self.timeouts.total, self.source.https_only());
-        let fetch = |e: FetchError| InstallError::Network(CheckError::Fetch(e));
+        let fetch = |e: FetchError| InstallError::Network(e.into());
         let bytes = client.get(&self.source.url, MAX_CATALOG_BYTES as u64).map_err(fetch)?;
         let signature = client.get(&self.source.signature_url(), MAX_SIGNATURE_BYTES as u64).map_err(fetch)?;
-        let signature =
-            String::from_utf8(signature).map_err(|_| InstallError::Catalog(verso_update::Error::BadSignatureFile))?;
-        let catalog =
-            verso_update::verify_catalog(&bytes, &signature, &self.source.keys()).map_err(InstallError::Catalog)?;
+        let signature = String::from_utf8(signature)
+            .map_err(|_| InstallError::Network(NetworkError::Release(verso_update::Error::BadSignatureFile)))?;
+        let catalog = verso_update::verify_catalog(&bytes, &signature, &self.source.keys())
+            .map_err(|e| InstallError::Network(e.into()))?;
         log::info!("dictionary catalog {}: {} packs", catalog.generated, catalog.packs.len());
         let shown = self.lock().status.catalog.as_ref().map(|c| c.generated.clone());
         // `YYYY-MM-DD` (checked by the parser), so strings order as dates.

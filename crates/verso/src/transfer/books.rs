@@ -132,9 +132,11 @@ impl Books {
             Err(e) => return Err(intake_error(e)),
         };
         let format = BookFormat::from_path(Path::new(&name)).expect("validated by sanitize_book_name");
-        intake::size_limit(format, &name, size).map_err(|msg| err(413, msg))?;
+        intake::size_limit(format, &name, size)
+            .map_err(|e| err(413, &crate::screens::format::intake_error_plain(&e)))?;
         if format == BookFormat::Text {
-            intake::text_shown(&self.store.settings().text_files(), &name, size).map_err(|msg| err(400, &msg))?;
+            intake::text_shown(&self.store.settings().text_files(), &name, size)
+                .map_err(|e| err(400, &crate::screens::format::intake_error_plain(&e)))?;
         }
         let reserved = self.store.space().reserve(&dest_dir, size).map_err(intake_error)?;
         Ok((roots, dest_dir, name, format, reserved))

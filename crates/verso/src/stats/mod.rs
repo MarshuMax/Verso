@@ -209,7 +209,7 @@ pub struct Title {
 }
 impl Title {
     pub fn of(book: &crate::library::Book) -> Self {
-        Self { title: crate::screens::reader::book_title(book), authors: book.metadata.authors.clone() }
+        Self { title: book.title(), authors: book.metadata.authors.clone() }
     }
 }
 

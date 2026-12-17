@@ -4,10 +4,7 @@
 use super::super::{ContextWindow, Hits, Probe, forms, sets::Selection};
 #[cfg(test)]
 use super::Mailbox;
-use super::{
-    BaseForms, FailedQuery, Inner, Match, PROGRESS_DELAY, Reply, Request, Session, State, UNREADABLE, publish,
-};
-use crate::i18n::L10n;
+use super::{BaseForms, FailedQuery, Inner, Match, PROGRESS_DELAY, Reply, Request, Session, State, publish};
 #[cfg(test)]
 use std::sync::{Arc, Condvar, Mutex, atomic::AtomicU64};
 #[cfg(test)]
@@ -235,7 +232,7 @@ impl Inner {
             && let Some(first) = reply.matches.first()
         {
             reply.selected = Some(first.dictionary.clone());
-            reply.state = Some(State::Error(UNREADABLE.into()));
+            reply.state = Some(State::Error);
         }
         self.log_lookup(query, &reply, started.elapsed());
         publish(request, reply, current);
@@ -377,7 +374,7 @@ impl Inner {
         let problems: Vec<String> = reply
             .warnings
             .iter()
-            .map(|w| w.text(L10n::english()))
+            .map(|w| format!("{w:?}"))
             .chain(
                 reply
                     .dictionaries
@@ -393,7 +390,7 @@ impl Inner {
             Some(State::Missing) => "no dictionaries",
             Some(State::Disabled) => "all dictionaries off",
             Some(State::NoResult) => "no result",
-            Some(State::Error(_)) => "unreadable",
+            Some(State::Error) => "unreadable",
             None => "none",
         };
         let searched = reply.dictionaries.iter().filter(|d| !d.disabled).count();

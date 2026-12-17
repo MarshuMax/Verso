@@ -20,7 +20,6 @@ use super::{
     sets::{DEFAULT, Edit, Preferences, Selection, Set},
 };
 use super::{Probe, dictzip::Definitions};
-use crate::i18n::L10n;
 use crate::store::{Store, atomic_bytes};
 use std::path::{Path, PathBuf};
 use std::sync::{
@@ -32,8 +31,6 @@ use std::time::Duration;
 use verso_core::device::Waker;
 use verso_update::Pack;
 
-/// Shown when a matched entry can't be read; details live in management.
-const UNREADABLE: &str = "Couldn’t read this entry. Open Manage dictionaries for details.";
 /// How long a search may run before it publishes status-only progress
 /// ("Searching…", index preparation). A first definition never waits for
 /// this: it is published as soon as it is rendered. Why: most searches finish
@@ -69,7 +66,7 @@ pub enum State {
     Disabled,
     NoResult,
     /// The dictionary itself could not be read.
-    Error(String),
+    Error,
 }
 /// Index hits only: definitions are loaded for the selected dictionary.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -123,7 +120,7 @@ pub struct Reply {
     pub selected: Option<String>,
     pub sets: Vec<Set>,
     pub active_set: String,
-    pub change_error: Option<String>,
+    pub change_error: Option<ChangeError>,
     /// Catalog replies only: every word-form language and its source or error.
     pub word_forms: Vec<WordFormsStatus>,
     /// `None` answers a catalog request.
@@ -186,7 +183,7 @@ enum Command {
         done: Option<mpsc::Sender<Result<String, DeleteError>>>,
     },
     Rescan,
-    Flush(mpsc::Sender<Result<(), String>>),
+    Flush(mpsc::Sender<Result<(), FlushError>>),
     Stop,
 }
 struct Mailbox {
@@ -258,19 +255,6 @@ pub enum Warning {
     /// read error).
     Plain(String),
 }
-impl Warning {
-    pub fn text(&self, l10n: L10n) -> String {
-        let folder = |path: &Path| path.display().to_string();
-        match self {
-            Self::FolderSettings(e) => l10n.fmt("dicts-warn-folder-settings", &[("error", e.as_str().into())]),
-            Self::FolderAbsent(path) => l10n.fmt("dicts-warn-folder-absent", &[("folder", folder(path).into())]),
-            Self::FolderLimit(path) => l10n.fmt("dicts-warn-folder-limit", &[("folder", folder(path).into())]),
-            Self::SetsNotAdded(e) => l10n.fmt("dicts-warn-sets-not-added", &[("error", e.text(l10n).into())]),
-            Self::PrefsUnreadable(e) => l10n.fmt("dicts-warn-prefs-unreadable", &[("error", e.as_str().into())]),
-            Self::Plain(text) => text.clone(),
-        }
-    }
-}
 
 /// Source and configuration problems worth showing. An absent native or
 /// default folder is an ordinary empty installation; an absent folder the
@@ -334,14 +318,37 @@ pub enum PrefsError {
     /// Error detail shown as it is.
     Other(String),
 }
-impl PrefsError {
-    pub fn text(&self, l10n: L10n) -> String {
-        match self {
-            Self::TooBig => l10n.t("dicts-err-prefs-too-big").into_owned(),
-            Self::Other(e) => e.clone(),
-        }
+
+/// Why an edit from a screen didn't change the saved preferences.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ChangeError {
+    /// Only a missing dictionary can be forgotten.
+    ForgetPresent,
+    /// The preference file was read again, so nothing was changed.
+    Reread,
+    /// The edited preferences couldn't be saved.
+    Save(PrefsError),
+    /// The edit itself was refused.
+    Edit(crate::dictionary::sets::EditError),
+    /// Deleting a native dictionary failed.
+    Delete(DeleteError),
+}
+/// Why waiting for dictionary preference saves failed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum FlushError {
+    /// The preference file was read again, so the pending change was dropped.
+    Reread,
+    /// Saving the preferences failed.
+    Save(PrefsError),
+    /// The dictionary worker stopped before answering.
+    Stopped,
+}
+impl std::fmt::Display for FlushError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{self:?}")
     }
 }
+impl std::error::Error for FlushError {}
 fn preference_bytes(preferences: &Preferences) -> Result<Vec<u8>, PrefsError> {
     let bytes = serde_json::to_vec(preferences).map_err(|e| PrefsError::Other(e.to_string()))?;
     if bytes.len() > PREFERENCES_LIMIT {
@@ -500,25 +507,27 @@ impl Inner {
         false
     }
     /// Retries a failed save, unless the file it would replace reads again.
-    fn retry_save(&mut self) -> Result<(), String> {
+    fn retry_save(&mut self) -> Result<(), FlushError> {
         if self.save_error.is_none() {
             return Ok(());
         }
         if self.reread() {
-            return Err(self.store.l10n().t("dicts-err-prefs-reread").into_owned());
+            return Err(FlushError::Reread);
         }
         self.save();
-        self.save_error.as_ref().map_or(Ok(()), |e| Err(e.text(self.store.l10n())))
+        self.save_error.as_ref().map_or(Ok(()), |e| Err(FlushError::Save(e.clone())))
     }
     /// A size rejection leaves both the accepted settings and saved file alone.
     /// I/O failures still retain the accepted edit for a later flush retry.
-    fn edit_preferences(&mut self, edit: Edit) -> anyhow::Result<()> {
+    fn edit_preferences(&mut self, edit: Edit) -> Result<(), ChangeError> {
         // A damaged file may have been a passing read failure, even after an
         // earlier edit's save failed too.
-        anyhow::ensure!(!self.reread(), self.store.l10n().t("dicts-err-prefs-reread"));
+        if self.reread() {
+            return Err(ChangeError::Reread);
+        }
         let mut candidate = self.preferences.clone();
-        candidate.edit(edit)?;
-        preference_bytes(&candidate).map_err(|e| anyhow::anyhow!(e.text(self.store.l10n())))?;
+        candidate.edit(edit).map_err(ChangeError::Edit)?;
+        preference_bytes(&candidate).map_err(ChangeError::Save)?;
         self.preferences = candidate;
         self.save();
         Ok(())
@@ -540,7 +549,7 @@ impl Inner {
                         self.preferences = candidate;
                         self.save();
                     }
-                    Err(e) => log::warn!("dictionary {}: not added to a set: {}", pack.id, e.text(L10n::english())),
+                    Err(e) => log::warn!("dictionary {}: not added to a set: {e:?}", pack.id),
                 }
             }
         });
@@ -678,7 +687,7 @@ impl Inner {
             }
             Err(error) if current() => {
                 self.read_error(&dictionary, &matched.query, &session.form_languages, matched.hits.parts, error);
-                State::Error(UNREADABLE.into())
+                State::Error
             }
             Err(_) => return,
         };
@@ -696,9 +705,9 @@ impl Inner {
         let error = if let Edit::Forget { dictionary, .. } = &edit
             && self.catalog.dictionaries.iter().any(|d| d.id == *dictionary)
         {
-            Some(self.store.l10n().t("dicts-err-forget-present").into_owned())
+            Some(ChangeError::ForgetPresent)
         } else {
-            self.edit_preferences(edit).err().map(|e| e.to_string())
+            self.edit_preferences(edit).err()
         };
         // Only a fresh catalog is published. The edit itself is already
         // applied and saved, even if this is cancelled.
@@ -835,7 +844,7 @@ impl Service {
                                 if current() {
                                     inner.apply_set(&set);
                                     let mut reply = inner.catalog_reply(request.id);
-                                    reply.change_error = result.as_ref().err().map(|e| e.text(inner.store.l10n()));
+                                    reply.change_error = result.as_ref().err().map(|e| ChangeError::Delete(e.clone()));
                                     publish(request, reply, &current);
                                 }
                             }
@@ -1017,19 +1026,6 @@ pub enum DeleteError {
     /// Deleting its files failed; the detail is technical text.
     Failed(String),
 }
-impl DeleteError {
-    pub fn text(&self, l10n: L10n) -> String {
-        match self {
-            Self::NotFound => l10n.t("dicts-err-delete-missing").into_owned(),
-            Self::NotNative => l10n.t("dicts-err-delete-not-native").into_owned(),
-            Self::Unreadable => {
-                l10n.fmt("dicts-err-delete-failed", &[("error", l10n.t("dicts-err-delete-read-detail").into())])
-            }
-            Self::Stopped => l10n.t("dicts-err-delete-stopped").into_owned(),
-            Self::Failed(error) => l10n.fmt("dicts-err-delete-failed", &[("error", error.as_str().into())]),
-        }
-    }
-}
 impl std::fmt::Display for DeleteError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
@@ -1199,7 +1195,7 @@ impl Worker {
     /// removal, or a scan, none of which can be cancelled, so the wait is
     /// bounded: on `StillSaving` the edits stay queued and are saved once the
     /// thread gets to them, as long as the app keeps running.
-    pub fn flush_within(&self, timeout: Duration) -> anyhow::Result<Flushed> {
+    pub fn flush_within(&self, timeout: Duration) -> Result<Flushed, FlushError> {
         self.cancel();
         if self.service.unsaved.load(Ordering::SeqCst) == 0 && !self.service.save_failed.load(Ordering::SeqCst) {
             return Ok(Flushed::Saved);
@@ -1208,11 +1204,11 @@ impl Worker {
         self.service.send(Command::Flush(tx));
         match rx.recv_timeout(timeout) {
             Ok(result) => {
-                result.map_err(|e| anyhow::anyhow!("Couldn't save dictionary preferences: {e}"))?;
+                result?;
                 Ok(Flushed::Saved)
             }
             Err(mpsc::RecvTimeoutError::Timeout) => Ok(Flushed::StillSaving),
-            Err(mpsc::RecvTimeoutError::Disconnected) => anyhow::bail!("dictionary worker stopped before saving"),
+            Err(mpsc::RecvTimeoutError::Disconnected) => Err(FlushError::Stopped),
         }
     }
     /// Waits however long the save takes.

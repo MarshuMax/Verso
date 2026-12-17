@@ -776,7 +776,7 @@ fn rows_and_the_sheet_follow_the_download_status() {
         fn reach(
             &self,
             cancelled: &dyn Fn() -> bool,
-        ) -> Result<Option<verso_core::network::Hold>, crate::update::CheckError> {
+        ) -> Result<Option<verso_core::network::Hold>, crate::opds::downloads::NetworkError> {
             {
                 let mut entered = self.entered.lock().unwrap();
                 *entered = true;
@@ -787,7 +787,7 @@ fn rows_and_the_sheet_follow_the_download_status() {
             while !cancelled() {
                 std::thread::sleep(Duration::from_millis(1));
             }
-            Err(crate::update::CheckError::NoConnection)
+            Err(crate::opds::downloads::NetworkError::Unreached(verso_core::network::Unreached::NoConnection))
         }
         fn wait_entered(&self) {
             let started = Instant::now();
@@ -872,12 +872,22 @@ fn rows_and_the_sheet_follow_the_download_status() {
     assert_eq!(status.queued, Vec::<Key>::new(), "the queued job was removed");
     assert_eq!(
         status.failed,
-        vec![(key.clone(), DownloadError::Network(crate::update::CheckError::NoConnection))],
+        vec![(
+            key.clone(),
+            DownloadError::Network(crate::opds::downloads::NetworkError::Unreached(
+                verso_core::network::Unreached::NoConnection
+            ))
+        )],
         "the cancelled job settled as the reach failure"
     );
     assert_eq!(
         page.sheet.as_ref().unwrap().state,
-        BookState::Failed(DownloadError::Network(crate::update::CheckError::NoConnection), false)
+        BookState::Failed(
+            DownloadError::Network(crate::opds::downloads::NetworkError::Unreached(
+                verso_core::network::Unreached::NoConnection
+            )),
+            false
+        )
     );
 
     // A recorded book reads In library on row and sheet: drive it

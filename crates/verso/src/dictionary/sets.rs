@@ -89,6 +89,33 @@ impl Edit {
     }
 }
 
+/// Why an edit of dictionary sets and languages was refused. The app words
+/// it, except for its raw Display kept for logs and parse details.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EditError {
+    InvalidLanguageTag,
+    SetIdTakenOrEmpty,
+    EmptySetName,
+    DeleteDefault,
+    UnknownSet,
+    DefaultHasLanguages,
+    UnknownDictionary,
+}
+impl std::fmt::Display for EditError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::InvalidLanguageTag => "Invalid language tag",
+            Self::SetIdTakenOrEmpty => "Set ID already exists or is empty",
+            Self::EmptySetName => "Set name is empty",
+            Self::DeleteDefault => "Default cannot be deleted",
+            Self::UnknownSet => "Unknown dictionary set",
+            Self::DefaultHasLanguages => "Default has no languages",
+            Self::UnknownDictionary => "Unknown dictionary",
+        })
+    }
+}
+impl std::error::Error for EditError {}
+
 impl Preferences {
     /// Legacy arrays migrate in order, with enabled dictionaries first (lookups
     /// skip disabled ones, so lookup order is kept). For an invalid record the caller uses
@@ -182,11 +209,15 @@ impl Preferences {
             .find(|s| s.languages.iter().any(|l| language_scripts(l).contains(&script)))
             .unwrap_or_else(|| self.set(DEFAULT))
     }
-    pub fn edit(&mut self, edit: Edit) -> Result<()> {
+    pub fn edit(&mut self, edit: Edit) -> Result<(), EditError> {
         match edit {
             Edit::Create { id, name } => {
-                ensure!(!id.is_empty() && !self.sets.iter().any(|s| s.id == id), "Set ID already exists or is empty");
-                ensure!(!name.trim().is_empty(), "Set name is empty");
+                if id.is_empty() || self.sets.iter().any(|s| s.id == id) {
+                    return Err(EditError::SetIdTakenOrEmpty);
+                }
+                if name.trim().is_empty() {
+                    return Err(EditError::EmptySetName);
+                }
                 let mut dictionaries = self.set(DEFAULT).dictionaries.clone();
                 for d in &mut dictionaries {
                     d.disabled = true;
@@ -194,12 +225,16 @@ impl Preferences {
                 self.sets.push(Set { id, name: name.trim().into(), languages: vec![], dictionaries });
             }
             Edit::Delete { set } => {
-                ensure!(set != DEFAULT, "Default cannot be deleted");
+                if set == DEFAULT {
+                    return Err(EditError::DeleteDefault);
+                }
                 self.find_mut(&set)?;
                 self.sets.retain(|s| s.id != set);
             }
             Edit::Rename { set, name } => {
-                ensure!(!name.trim().is_empty(), "Set name is empty");
+                if name.trim().is_empty() {
+                    return Err(EditError::EmptySetName);
+                }
                 self.find_mut(&set)?.name = name.trim().into();
             }
             Edit::MoveSet { set, position } => {
@@ -210,7 +245,9 @@ impl Preferences {
             }
             Edit::Languages { set, languages } => {
                 let languages = clean_languages(&languages)?;
-                ensure!(set != DEFAULT || languages.is_empty(), "Default has no languages");
+                if set == DEFAULT && !languages.is_empty() {
+                    return Err(EditError::DefaultHasLanguages);
+                }
                 self.find_mut(&set)?;
                 // Assignment transfers ownership from any previous set.
                 for other in &mut self.sets {
@@ -221,7 +258,7 @@ impl Preferences {
             Edit::Disabled { set, dictionary, disabled } => {
                 let set = self.find_mut(&set)?;
                 let Some(index) = set.dictionaries.iter().position(|d| d.id == dictionary) else {
-                    anyhow::bail!("Unknown dictionary")
+                    return Err(EditError::UnknownDictionary);
                 };
                 if set.dictionaries[index].disabled != disabled {
                     let mut entry = set.dictionaries.remove(index);
@@ -238,7 +275,7 @@ impl Preferences {
             Edit::MoveDictionary { set, dictionary, position } => {
                 let set = self.find_mut(&set)?;
                 let Some(index) = set.dictionaries.iter().position(|d| d.id == dictionary) else {
-                    anyhow::bail!("Unknown dictionary")
+                    return Err(EditError::UnknownDictionary);
                 };
                 let entry = set.dictionaries.remove(index);
                 set.dictionaries.insert(position.min(set.dictionaries.len()), entry);
@@ -248,8 +285,8 @@ impl Preferences {
         }
         Ok(())
     }
-    fn find_mut(&mut self, id: &str) -> Result<&mut Set> {
-        self.sets.iter_mut().find(|s| s.id == id).ok_or_else(|| anyhow::anyhow!("Unknown dictionary set"))
+    fn find_mut(&mut self, id: &str) -> Result<&mut Set, EditError> {
+        self.sets.iter_mut().find(|s| s.id == id).ok_or(EditError::UnknownSet)
     }
 }
 impl Set {
@@ -295,24 +332,13 @@ impl Set {
         }
     }
 }
-/// A set's language isn't a language tag (2 to 8 letters, as in `en` or
-/// `ru`); the set editor says so in the interface language.
-#[derive(Debug)]
-pub struct InvalidLanguageTag;
-impl std::fmt::Display for InvalidLanguageTag {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("Invalid language tag")
-    }
-}
-impl std::error::Error for InvalidLanguageTag {}
-fn clean_languages(languages: &[String]) -> Result<Vec<String>> {
+fn clean_languages(languages: &[String]) -> Result<Vec<String>, EditError> {
     let mut result = Vec::new();
     for language in languages {
         let language = normalize_language(language);
-        ensure!(
-            (2..=8).contains(&language.len()) && language.bytes().all(|c| c.is_ascii_lowercase()),
-            InvalidLanguageTag
-        );
+        if !(2..=8).contains(&language.len()) || !language.bytes().all(|c| c.is_ascii_lowercase()) {
+            return Err(EditError::InvalidLanguageTag);
+        }
         if !result.contains(&language) {
             result.push(language);
         }
@@ -349,7 +375,7 @@ mod tests {
         let before = p.clone();
         assert!(p.edit(Edit::Languages { set: DEFAULT.into(), languages: vec!["en".into()] }).is_err());
         let invalid = p.edit(Edit::Languages { set: "one".into(), languages: vec!["???".into()] }).unwrap_err();
-        assert!(invalid.is::<InvalidLanguageTag>(), "the editor words this one itself: {invalid}");
+        assert_eq!(invalid, EditError::InvalidLanguageTag, "the editor words this one itself: {invalid}");
         assert_eq!(p, before);
     }
     #[test]

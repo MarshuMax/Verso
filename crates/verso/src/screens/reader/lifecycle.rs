@@ -150,7 +150,9 @@ impl Reader {
                 log::warn!("close: dictionary edits still saving behind the busy dictionary thread");
                 Ok(())
             }
-            Some(Err(e)) => Err(e),
+            Some(Err(e)) => {
+                Err(anyhow::anyhow!("{}", crate::screens::format::dictionary_flush_error(&e, self.store.l10n())))
+            }
             Some(Ok(Flushed::Saved)) | None => Ok(()),
         };
         saved.and(dictionary)

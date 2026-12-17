@@ -122,7 +122,7 @@ impl Dictionaries {
     pub(super) fn apply(&mut self, edit: Edit, cx: &mut EventCx) {
         let mut preferences = Preferences { sets: self.sets.clone() };
         if let Err(error) = preferences.edit(edit.clone()) {
-            cx.toast(error.to_string(), None);
+            cx.toast(crate::screens::format::dictionary_edit_error_text(error), None);
             return;
         }
         self.sets = preferences.sets;

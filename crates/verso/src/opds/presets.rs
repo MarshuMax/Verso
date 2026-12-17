@@ -8,8 +8,6 @@
 
 use std::io::Read;
 
-use crate::i18n::L10n;
-
 /// One preset a catalogue can be added from.
 #[derive(Clone, Copy)]
 pub struct Preset {
@@ -46,14 +44,10 @@ pub fn preset_index(key: &str) -> usize {
     PRESETS.iter().position(|p| p.key == key).unwrap_or(PRESETS.len() - 1)
 }
 
-/// A preset key's shown name: *Other* is translated, the rest are the
-/// servers' own names.
-pub fn preset_name(key: &str, l10n: L10n) -> String {
-    if key.is_empty() {
-        l10n.t("catalog-preset-other").into_owned()
-    } else {
-        PRESETS[preset_index(key)].name.to_owned()
-    }
+/// Whether a stored preset key is the *Other* catalogue rather than a
+/// named preset; the app words it.
+pub fn is_other(key: &str) -> bool {
+    key.is_empty()
 }
 
 /// A fresh catalogue id: random hex, so two catalogues added together

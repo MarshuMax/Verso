@@ -203,11 +203,13 @@ fn refusals_name_the_reason_and_leave_nothing_behind() {
     let mut device = env.device();
     assert_eq!(
         send(&mut device, "A/Book.exe", "u1", true, b"MZ").unwrap_err(),
-        intake::sanitize_book_name("Book.exe").unwrap_err().to_string()
+        crate::screens::format::intake_error_plain(&intake::sanitize_book_name("Book.exe").unwrap_err())
     );
     assert_eq!(
         send(&mut device, "A/Book.epub", "u1", true, b"not a zip").unwrap_err(),
-        intake::sniff(BookFormat::Epub, "Book.epub", b"not a zip").unwrap_err().to_string()
+        crate::screens::format::intake_error_plain(
+            &intake::sniff(BookFormat::Epub, "Book.epub", b"not a zip").unwrap_err()
+        )
     );
     env.free.store(10 * 1024 * 1024, Ordering::SeqCst);
     assert_eq!(send(&mut device, "A/Book.epub", "u1", true, &epub()).unwrap_err(), "not enough free space");

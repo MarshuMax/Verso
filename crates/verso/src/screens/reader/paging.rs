@@ -94,7 +94,7 @@ impl Reader {
     fn open_end(&mut self, cx: &mut EventCx) {
         self.clear_reading_mark();
         self.page_status = Some(PageStatus::End);
-        let next_title = self.next_book.as_ref().map(book_title);
+        let next_title = self.next_book.as_ref().map(|book| book.title());
         let title = if self.metadata.title.is_empty() {
             self.book_path.as_deref().map(file_title).unwrap_or_default()
         } else {

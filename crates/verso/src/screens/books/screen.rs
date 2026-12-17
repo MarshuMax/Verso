@@ -101,7 +101,7 @@ impl Books {
                     Ok(image) => Some(SleepArt::Cover(image)),
                     Err(other_err) => {
                         log::debug!("prepared sleep cover unavailable: {e:#}; {other_err:#}");
-                        let title = crate::screens::reader::book_title(book);
+                        let title = book.title();
                         Some(SleepArt::Title { title, authors: book.metadata.authors.clone() })
                     }
                 }

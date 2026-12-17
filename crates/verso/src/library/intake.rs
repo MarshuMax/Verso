@@ -53,10 +53,69 @@ const TAR_MAGIC: (usize, &[u8; 5]) = (257, b"ustar");
 /// (after a BOM and blank lines).
 const FB2_HEADER_WITHIN: usize = 64;
 
-/// The refusal for a file that isn't a book; the transfer page says the same.
-const UNSUPPORTED_BOOK: &str = "Only EPUB, PDF, FB2, comic (CBZ, CBT), Markdown and text (TXT) books can be added here. Use the Files tab for other files.";
 const WINDOWS_UNSAFE: [char; 7] = [':', '*', '?', '"', '<', '>', '|'];
 const MAX_FILENAME_BYTES: usize = 235;
+
+/// Why a received book name was refused.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NameProblem {
+    /// Not a safe file name (empty, hidden, path separator, control character, `.sdr`).
+    Invalid,
+    /// Not a book extension Verso reads.
+    UnsupportedFormat,
+    /// Over [`MAX_FILENAME_BYTES`].
+    TooLong,
+}
+
+/// Why a book's first bytes aren't the format its name claims.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InvalidFormat {
+    Epub,
+    Pdf,
+    Comic,
+    Fb2,
+    NotText,
+    NotMarkdown,
+}
+
+/// Why a book exceeds its format's size cap.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SizeLimit {
+    /// Markdown over 16 MB.
+    Markdown,
+    /// A plain FB2 or text file over 256 MB.
+    Fb2OrText,
+}
+
+/// Why the Text files rule hides a file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HiddenText {
+    /// The Text files rule is off.
+    Off,
+    /// A name like README or LICENSE, always hidden.
+    Name,
+    /// Under the rule's minimum size, in KB.
+    UnderMinimum { min_kb: u32 },
+}
+
+/// The context of an I/O failure while receiving a book.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum IoContext {
+    /// Reading the saved book's metadata or timestamp failed.
+    SavedBook,
+}
+
+/// A book refused before any I/O: its name, bytes or metadata reader.
+/// Cloneable so a catalogue download keeps and compares it in its status.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Refusal {
+    /// Its file name isn't usable.
+    Name(NameProblem),
+    /// Its first bytes aren't the format its name claims.
+    Invalid(InvalidFormat),
+    /// The format's metadata reader refused the file; `detail` is its error.
+    Metadata { format: BookFormat, detail: String },
+}
 
 /// Why receiving a book failed, before either caller dresses it up (transfer
 /// answers `Response`s; downloads record a status). Plain and semantic: no
@@ -79,40 +138,40 @@ pub enum Error {
     /// The folder is spelled differently from how its parent lists it
     /// (a FAT short name or trailing dots).
     DestinationAlias,
-    /// The file name isn't a usable book name (with why).
-    Name(&'static str),
+    /// The file name isn't a usable book name.
+    Name(NameProblem),
     /// The storage has no room beside what receives have reserved.
     SpaceFull,
     /// Free space could not be read.
     SpaceUnreadable(io::Error),
     /// The first bytes say it isn't the book its name claims.
-    Invalid(&'static str),
+    Invalid(InvalidFormat),
     /// The format's metadata reader refused the file.
-    Metadata(anyhow::Error),
+    Metadata { format: BookFormat, detail: String },
+    /// The book is over its format's size cap.
+    TooLarge(SizeLimit),
+    /// The Text files rule hides the file.
+    HiddenText(HiddenText),
     /// Writing, renaming or statting the file failed.
-    Io { context: &'static str, error: io::Error },
+    Io { context: IoContext, error: io::Error },
     /// The shared library worker isn't running: the file stays on disk for
     /// the next scan.
     WorkerStopped,
 }
 
+impl From<Refusal> for Error {
+    fn from(refusal: Refusal) -> Self {
+        match refusal {
+            Refusal::Name(problem) => Self::Name(problem),
+            Refusal::Invalid(format) => Self::Invalid(format),
+            Refusal::Metadata { format, detail } => Self::Metadata { format, detail },
+        }
+    }
+}
+
 impl std::fmt::Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::DestinationMissing => write!(f, "no destination folder"),
-            Self::DestinationOutside => write!(f, "destination outside the library"),
-            Self::DestinationHidden => write!(f, "destination hidden or a sidecar folder"),
-            Self::DestinationNotFolder => write!(f, "destination is not a folder"),
-            Self::DestinationNotFound => write!(f, "destination folder does not exist"),
-            Self::DestinationUnreadable => write!(f, "destination folder could not be opened"),
-            Self::DestinationAlias => write!(f, "destination not spelled as listed"),
-            Self::Name(msg) | Self::Invalid(msg) => write!(f, "{msg}"),
-            Self::SpaceFull => write!(f, "not enough free space"),
-            Self::SpaceUnreadable(e) => write!(f, "could not check free space: {e}"),
-            Self::Metadata(e) => write!(f, "{e:#}"),
-            Self::Io { context, error } => write!(f, "{context}: {error}"),
-            Self::WorkerStopped => write!(f, "the library worker stopped"),
-        }
+        write!(f, "{self:?}")
     }
 }
 
@@ -405,18 +464,18 @@ pub fn sanitize_book_name(raw: &str) -> Result<String, Error> {
         || trimmed.contains(['/', '\\'])
         || trimmed.chars().any(char::is_control)
     {
-        return Err(Error::Name("Invalid file name."));
+        return Err(Error::Name(NameProblem::Invalid));
     }
     if !BookFormat::is_book(Path::new(trimmed)) {
-        return Err(Error::Name(UNSUPPORTED_BOOK));
+        return Err(Error::Name(NameProblem::UnsupportedFormat));
     }
     let cleaned: String = trimmed.chars().map(|c| if WINDOWS_UNSAFE.contains(&c) { '_' } else { c }).collect();
     let stem = super::format::split_name(&cleaned).0.trim();
     if stem.is_empty() || stem.starts_with('.') || stem.to_ascii_lowercase().ends_with(".sdr") {
-        return Err(Error::Name("Invalid file name."));
+        return Err(Error::Name(NameProblem::Invalid));
     }
     if cleaned.len() > MAX_FILENAME_BYTES {
-        return Err(Error::Name("That file name is too long."));
+        return Err(Error::Name(NameProblem::TooLong));
     }
     Ok(cleaned)
 }
@@ -536,25 +595,19 @@ pub fn default_folder(index: &LibraryIndex, roots: &[PathBuf]) -> Option<PathBuf
     best.map(|(_, root)| root).or_else(|| roots.first().cloned())
 }
 
-/// [`sniff`]'s refusal of a text file, also given to a catalogue
-/// download that turns out to be an HTML page.
-pub const NOT_TEXT: &str = "This file isn't a text file. Use the Files tab for other files.";
-/// [`sniff`]'s refusal of a Markdown file (see [`NOT_TEXT`]).
-pub const NOT_MARKDOWN: &str = "This file isn't valid UTF-8 Markdown. Use the Files tab for other files.";
-
 /// Refuses a book whose first bytes show it isn't one: an EPUB starts with
 /// a zip header; Markdown is UTF-8 without NUL bytes.
 pub fn sniff(format: BookFormat, name: &str, first: &[u8]) -> Result<(), Error> {
     match format {
         BookFormat::Epub => {
             if first.len() < ZIP_HEADER.len() || &first[..ZIP_HEADER.len()] != ZIP_HEADER {
-                return Err(Error::Invalid("This file isn't a valid EPUB. Use the Files tab for other files."));
+                return Err(Error::Invalid(InvalidFormat::Epub));
             }
         }
         BookFormat::Pdf => {
             let window = &first[..first.len().min(PDF_HEADER_WITHIN)];
             if !window.windows(PDF_HEADER.len()).any(|w| w == PDF_HEADER) {
-                return Err(Error::Invalid("This file isn't a valid PDF. Use the Files tab for other files."));
+                return Err(Error::Invalid(InvalidFormat::Pdf));
             }
         }
         BookFormat::Comic => {
@@ -564,7 +617,7 @@ pub fn sniff(format: BookFormat, name: &str, first: &[u8]) -> Result<(), Error> 
                 first.starts_with(ZIP_HEADER)
             };
             if !valid {
-                return Err(Error::Invalid("This file isn't a valid comic. Use the Files tab for other files."));
+                return Err(Error::Invalid(InvalidFormat::Comic));
             }
         }
         BookFormat::Fb2 => {
@@ -576,20 +629,20 @@ pub fn sniff(format: BookFormat, name: &str, first: &[u8]) -> Result<(), Error> 
                 start.starts_with(b"<?xml") || start.starts_with(b"<FictionBook")
             };
             if !valid {
-                return Err(Error::Invalid("This file isn't a valid FB2 book. Use the Files tab for other files."));
+                return Err(Error::Invalid(InvalidFormat::Fb2));
             }
         }
         BookFormat::Text => {
             // UTF-16 holds NUL bytes; anything else with one isn't text.
             let utf16 = first.starts_with(&[0xFF, 0xFE]) || first.starts_with(&[0xFE, 0xFF]);
             if !utf16 && first.contains(&0) {
-                return Err(Error::Invalid(NOT_TEXT));
+                return Err(Error::Invalid(InvalidFormat::NotText));
             }
         }
         BookFormat::Markdown => {
             let invalid_utf8 = std::str::from_utf8(first).err().is_some_and(|e| e.error_len().is_some());
             if first.contains(&0) || invalid_utf8 {
-                return Err(Error::Invalid(NOT_MARKDOWN));
+                return Err(Error::Invalid(InvalidFormat::NotMarkdown));
             }
         }
     }
@@ -598,13 +651,13 @@ pub fn sniff(format: BookFormat, name: &str, first: &[u8]) -> Result<(), Error> 
 
 /// Refuses a book of `size` bytes too big for its format's reader: Markdown
 /// over 16 MB, plain FB2 and text over [`super::fb2::XML_LIMIT`].
-pub fn size_limit(format: BookFormat, name: &str, size: u64) -> Result<(), &'static str> {
+pub fn size_limit(format: BookFormat, name: &str, size: u64) -> Result<(), Error> {
     if format == BookFormat::Markdown && size > crate::markdown::MAX_BYTES as u64 {
-        return Err("Markdown files can be at most 16 MB.");
+        return Err(Error::TooLarge(SizeLimit::Markdown));
     }
     let plain_xml = format == BookFormat::Fb2 && !is_zipped_fb2(name);
     if (plain_xml || format == BookFormat::Text) && size > super::fb2::XML_LIMIT {
-        return Err("FB2 and text files can be at most 256 MB.");
+        return Err(Error::TooLarge(SizeLimit::Fb2OrText));
     }
     Ok(())
 }
@@ -616,14 +669,13 @@ pub fn is_zipped_fb2(name: &str) -> bool {
 
 /// `Err` when the library would hide a text file named `name` of `size`
 /// bytes, with why; `Ok` when it would list it.
-pub fn text_shown(rule: &TextFiles, name: &str, size: u64) -> Result<(), String> {
-    const CHANGE: &str = "Change this in Settings → Library → Text files.";
+pub fn text_shown(rule: &TextFiles, name: &str, size: u64) -> Result<(), Error> {
     if !rule.show {
-        Err(format!("Text files are hidden. {CHANGE}"))
+        Err(Error::HiddenText(HiddenText::Off))
     } else if !rule.names(name) {
-        Err("Text files named README, LICENSE and similar are always hidden.".into())
+        Err(Error::HiddenText(HiddenText::Name))
     } else if !rule.size(size) {
-        Err(format!("Text files under {} KB are hidden. {CHANGE}", rule.min_kb))
+        Err(Error::HiddenText(HiddenText::UnderMinimum { min_kb: rule.min_kb }))
     } else {
         Ok(())
     }
@@ -650,17 +702,17 @@ pub fn header_bytes(format: BookFormat, name: &str) -> usize {
 /// Reads a saved book file the way the library scanner reads it: the
 /// format's metadata reader for `format` (the part file's own name carries
 /// no book extension). The error carries the reader's failure with the
-/// same wording the transfer page has always shown ("Not a valid EPUB: …").
+/// format's name, which the app prefixes the detail with.
 pub fn read_book_metadata(path: &Path, format: BookFormat) -> Result<Metadata, Error> {
-    let (read, invalid) = match format {
-        BookFormat::Epub => (super::epub::read_metadata(path), "Not a valid EPUB"),
-        BookFormat::Pdf => (super::pdf::read_metadata(path), "Not a valid PDF"),
-        BookFormat::Comic => (super::comic::read_metadata(path), "Not a valid comic"),
-        BookFormat::Fb2 => (super::fb2::read_metadata(path), "Not a valid FB2 book"),
-        BookFormat::Text => (super::text::read_metadata(path), "Not a valid text file"),
-        BookFormat::Markdown => (crate::markdown::read_metadata(path), "Not a valid Markdown file"),
+    let read = match format {
+        BookFormat::Epub => super::epub::read_metadata(path),
+        BookFormat::Pdf => super::pdf::read_metadata(path),
+        BookFormat::Comic => super::comic::read_metadata(path),
+        BookFormat::Fb2 => super::fb2::read_metadata(path),
+        BookFormat::Text => super::text::read_metadata(path),
+        BookFormat::Markdown => crate::markdown::read_metadata(path),
     };
-    read.map_err(|e| Error::Metadata(e.context(invalid.to_owned())))
+    read.map_err(|e| Error::Metadata { format, detail: format!("{e:#}") })
 }
 
 /// Renames `part` to `name` in `dir`, or `Name (2).<ext>`, `Name (3).<ext>`, …
@@ -690,11 +742,9 @@ pub fn library_book(target: &Path, mut metadata: Metadata, fingerprint: String) 
         let name = target.file_name().unwrap_or_default().to_string_lossy();
         metadata.title = super::format::split_name(&name).0.to_owned();
     }
-    let stamp = std::fs::metadata(target)
-        .map_err(|e| Error::Io { context: "Couldn't read the saved book.", error: e })
-        .and_then(|m| {
-            worker::stamp(&m)
-                .map_err(|e| Error::Io { context: "Couldn't read the saved book.", error: io::Error::other(e) })
+    let stamp =
+        std::fs::metadata(target).map_err(|e| Error::Io { context: IoContext::SavedBook, error: e }).and_then(|m| {
+            worker::stamp(&m).map_err(|e| Error::Io { context: IoContext::SavedBook, error: io::Error::other(e) })
         })?;
     Ok(Book {
         path: collections::normalize(target),

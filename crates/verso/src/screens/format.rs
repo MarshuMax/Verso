@@ -4,6 +4,10 @@
 //! `update`, `dictionary`) stay language-neutral; screens call these helpers
 //! with their current [`L10n`].
 
+mod text;
+
+pub use text::*;
+
 use std::borrow::Cow;
 
 use fluent_bundle::FluentValue;
@@ -13,7 +17,6 @@ use verso_update::launcher::Reason;
 
 use crate::annotations::{Color, Style};
 use crate::clock::LocalDateTime;
-use crate::dictionary::downloads::InstallError;
 use crate::i18n::L10n;
 use crate::library::Metadata;
 use crate::library::groups::{Browse, Group, ReadingStatus};
@@ -578,43 +581,6 @@ pub fn online_error_plain(error: &OnlineError, l10n: L10n) -> Cow<'static, str> 
         OnlineError::QueryTooLong => l10n.t("online-err-query-too-long"),
         OnlineError::TextTooLong => l10n.t("online-err-text-too-long"),
         OnlineError::SameLanguage | OnlineError::Language(_) => l10n.t("online-err-choose-another-language"),
-    }
-}
-
-/// Explanation for a dictionary pack download/install error.
-pub fn install_error_plain(error: &InstallError, l10n: L10n) -> String {
-    match error {
-        InstallError::Network(CheckError::Fetch(FetchError::Status(404))) => {
-            l10n.t("dict-dl-err-not-found").into_owned()
-        }
-        InstallError::Network(CheckError::Fetch(FetchError::Status(code))) => {
-            l10n.fmt("dict-dl-err-http-status", &[("code", (*code).into())])
-        }
-        InstallError::Network(CheckError::Fetch(FetchError::Timeout | FetchError::Unreachable(_))) => {
-            l10n.t("dict-dl-err-unreachable").into_owned()
-        }
-        InstallError::Network(e) => check_error_plain(e, l10n),
-        InstallError::Catalog(ReleaseError::UnsupportedFormat(_)) => l10n.t("dict-dl-err-catalog-newer").into_owned(),
-        InstallError::Catalog(ReleaseError::Catalog(_)) => l10n.t("dict-dl-err-catalog-damaged").into_owned(),
-        InstallError::Catalog(_) => l10n.t("dict-dl-err-catalog-unsigned").into_owned(),
-        InstallError::Stale(..) => l10n.t("dict-dl-err-stale").into_owned(),
-        InstallError::NotOffered => l10n.t("dict-dl-err-not-offered").into_owned(),
-        InstallError::UpdateVerso(version) => {
-            l10n.fmt("dict-dl-err-update-verso", &[("version", version.to_string().into())])
-        }
-        InstallError::LowBattery(percent) => {
-            l10n.fmt("dict-dl-err-low-battery", &[("percent", (*percent).into()), ("min", MIN_BATTERY.into())])
-        }
-        InstallError::NotEnoughSpace { needed, free } => l10n.fmt(
-            "dict-dl-err-no-space",
-            &[("needed", file_size(*needed, l10n).into()), ("free", file_size(*free, l10n).into())],
-        ),
-        InstallError::DiskFull => l10n.t("dict-dl-err-disk-full").into_owned(),
-        InstallError::Download(_) => l10n.t("dict-dl-err-download").into_owned(),
-        InstallError::Damaged(_) => l10n.t("dict-dl-err-damaged").into_owned(),
-        InstallError::Storage(e) => l10n.fmt("dict-dl-err-storage", &[("error", e.as_str().into())]),
-        InstallError::NotInstalled => l10n.t("dict-dl-err-not-installed").into_owned(),
-        InstallError::Cancelled => l10n.t("dict-dl-err-cancelled").into_owned(),
     }
 }
 

@@ -16,7 +16,7 @@ use std::sync::{Arc, Mutex};
 
 use crate::i18n::L10n;
 use crate::opds::client::{Auth, CatalogueClient, ClientError, is_plain_http};
-use crate::opds::presets::{PRESETS, Preset, new_catalog_id, preset_index, preset_name};
+use crate::opds::presets::{PRESETS, Preset, new_catalog_id, preset_index};
 use crate::platform::TextInput;
 use crate::platform::wifi::Hold;
 use crate::screens::books::ConfirmDelete;
@@ -100,11 +100,11 @@ impl From<ClientError> for TestError {
 /// (a hand edit) reads as its preset's name.
 fn catalog_value(catalog: &Catalog, l10n: L10n) -> String {
     if catalog.url.is_empty() {
-        preset_name(&catalog.preset, l10n)
+        crate::screens::format::catalog_preset_name(&catalog.preset, l10n)
     } else {
         let shown: String = catalog.url.chars().take(48).collect();
         let shown = if catalog.url.chars().count() > 48 { format!("{shown}…") } else { shown };
-        format!("{} · {shown}", preset_name(&catalog.preset, l10n))
+        format!("{} · {shown}", crate::screens::format::catalog_preset_name(&catalog.preset, l10n))
     }
 }
 
@@ -905,7 +905,7 @@ impl Page for CatalogPage {
         let l10n = store.l10n();
         let mut rows = vec![
             Row::link("preset", l10n.t("catalog-preset"))
-                .value(preset_name(&self.catalog.preset, l10n))
+                .value(crate::screens::format::catalog_preset_name(&self.catalog.preset, l10n))
                 .keywords(l10n.keywords("catalog-kw-preset")),
             Row::link("name", l10n.t("catalog-name"))
                 .value(if self.catalog.name.is_empty() {
@@ -1141,7 +1141,7 @@ impl CatalogPresetScreen {
         let rows = PRESETS
             .iter()
             .map(|preset| {
-                let row = list::Row::new(preset_name(preset.key, l10n));
+                let row = list::Row::new(crate::screens::format::catalog_preset_name(preset.key, l10n));
                 if preset.key == current { row.check() } else { row }
             })
             .collect();

@@ -6,7 +6,6 @@ use crate::gfx::HAlign;
 use crate::i18n::L10n;
 use crate::library::covers::CoverImage;
 use crate::library::format::BookFormat;
-use crate::net::FetchError;
 use crate::opds::downloads::{DownloadError, Key, Status, Step};
 use crate::opds::feed::{Access, Acquisition, Entry};
 use crate::platform::KeyAction;
@@ -282,7 +281,7 @@ impl BookSheet {
             BookState::Gone => Some(l10n.t("catalog-book-gone").into_owned()),
             BookState::Waiting { .. } => Some(l10n.t("catalog-state-waiting").into_owned()),
             BookState::Working(step, _) => Some(state_line(step, l10n)),
-            BookState::Failed(error, _) => Some(download_error_line(error, l10n)),
+            BookState::Failed(error, _) => Some(crate::screens::format::catalog_download_error_line(error, l10n)),
         };
         self.place(t, l10n);
     }
@@ -556,37 +555,6 @@ pub(super) fn state_line(step: &Step, l10n: L10n) -> String {
             l10n.fmt("catalog-state-downloading", &[("percent", (*done * 100 / (*total).max(1)).into())])
         }
         Step::Finishing => l10n.t("catalog-state-finishing").into_owned(),
-    }
-}
-
-/// A download failure as the sheet shows it. `Invalid` and `HiddenText`
-/// carry intake's own wording; the rest map onto the catalogue's words.
-fn download_error_line(error: &DownloadError, l10n: L10n) -> String {
-    use crate::update::CheckError;
-    match error {
-        DownloadError::Network(CheckError::WifiOff) => l10n.t("catalog-err-wifi-off").into_owned(),
-        DownloadError::Network(CheckError::NotConnected) => l10n.t("catalog-err-not-connected").into_owned(),
-        DownloadError::Network(_) => l10n.t("catalog-err-no-connection").into_owned(),
-        DownloadError::Login => l10n.t("catalog-err-login").into_owned(),
-        DownloadError::Forbidden => l10n.t("catalog-err-forbidden").into_owned(),
-        DownloadError::NotFound => l10n.t("catalog-err-not-found").into_owned(),
-        DownloadError::Status(code) => l10n.fmt("catalog-err-status", &[("code", (*code).into())]),
-        DownloadError::Fetch(e) => match e {
-            FetchError::Timeout => l10n.t("catalog-err-timeout").into_owned(),
-            FetchError::Status(429) => l10n.t("catalog-err-busy").into_owned(),
-            FetchError::Status(code) => l10n.fmt("catalog-err-status", &[("code", (*code).into())]),
-            FetchError::TooLarge(_) => l10n.t("catalog-err-too-large").into_owned(),
-            _ => l10n.t("catalog-err-unreachable").into_owned(),
-        },
-        DownloadError::TooLarge => l10n.t("catalog-err-too-large").into_owned(),
-        DownloadError::SpaceFull => l10n.fmt("catalog-err-space", &[("device", crate::platform::device_name().into())]),
-        DownloadError::Invalid(msg) => l10n.fmt("catalog-sheet-error", &[("error", msg.clone().into())]),
-        DownloadError::HiddenText(msg) => l10n.fmt("catalog-sheet-error", &[("error", msg.clone().into())]),
-        DownloadError::Io(_) => l10n.t("catalog-err-disk").into_owned(),
-        DownloadError::LiveDataEdited => l10n.t("catalog-err-live-edited").into_owned(),
-        DownloadError::UnsupportedFormat => l10n.t("catalog-err-unsupported").into_owned(),
-        DownloadError::UnknownCatalog => l10n.t("catalog-err-unknown-catalog").into_owned(),
-        DownloadError::Cancelled => l10n.t("common-cancel").into_owned(),
     }
 }
 

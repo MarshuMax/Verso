@@ -178,7 +178,7 @@ fn define(worker: &Worker, word: &str) -> Option<String> {
         Some(State::Definition { entries, .. }) => {
             Some(entries.iter().flat_map(|e| &e.blocks).map(|b| b.text.as_str()).collect())
         }
-        Some(State::Error(e)) => panic!("{e}"),
+        Some(State::Error) => panic!("unreadable"),
         _ => None,
     }
 }
@@ -440,7 +440,7 @@ fn the_catalog_is_verified_saved_and_shown_offline() {
     // Signed with a release key: refused, and the saved catalog stays.
     serve(CATALOG_RELEASE_SIG);
     b.downloads.run(&Job::Catalog, None);
-    assert!(matches!(b.downloads.status().catalog_error, Some(InstallError::Catalog(_))));
+    assert!(matches!(b.downloads.status().catalog_error, Some(InstallError::Network(NetworkError::Release(_)))));
 
     // Validly signed but older than the catalog shown: a replay, refused.
     let shown = b.downloads.status().catalog.unwrap();
@@ -459,9 +459,5 @@ fn the_catalog_is_verified_saved_and_shown_offline() {
     assert_eq!(status.catalog.map(|c| c.packs.len()), Some(3));
     assert!(!status.fresh);
     let error = status.catalog_error.unwrap();
-    assert_eq!(error, InstallError::Network(CheckError::Fetch(FetchError::Status(404))));
-    assert_eq!(
-        crate::screens::format::install_error_plain(&error, crate::i18n::L10n::default()),
-        "The dictionary list wasn’t found on the server."
-    );
+    assert_eq!(error, InstallError::Network(NetworkError::Fetch(FetchError::Status(404))));
 }

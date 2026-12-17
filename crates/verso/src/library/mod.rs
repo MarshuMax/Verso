@@ -217,6 +217,17 @@ pub struct Book {
     pub metadata_pending: bool,
 }
 
+impl Book {
+    /// The book's title for display, or its file's stem when metadata has none.
+    pub fn title(&self) -> String {
+        if self.metadata.title.is_empty() {
+            self.path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default()
+        } else {
+            self.metadata.title.clone()
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LibraryIndex {
     pub version: u32,

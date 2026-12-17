@@ -311,10 +311,7 @@ fn refusals_live_data_and_a_hidden_txt() {
         authors: vec![],
         acquisition: txt,
     };
-    assert_eq!(
-        b.run(&job),
-        Err(DownloadError::HiddenText("Text files named README, LICENSE and similar are always hidden.".into()))
-    );
+    assert_eq!(b.run(&job), Err(DownloadError::HiddenText(intake::HiddenText::Name)));
     assert!(b.server.paths().is_empty(), "nothing fetched for a hidden TXT");
     assert!(b.parts().is_empty());
 }
@@ -768,9 +765,7 @@ fn a_real_download_cancelled_while_queued_never_steals_a_retry() {
     let status = b.downloads.status();
     assert_eq!(
         status.failed.iter().find(|(f, _)| f == &key).map(|(_, e)| e.clone()),
-        Some(DownloadError::HiddenText(
-            "Text files under 50 KB are hidden. Change this in Settings → Library → Text files.".into()
-        )),
+        Some(DownloadError::HiddenText(intake::HiddenText::UnderMinimum { min_kb: 50 })),
         "the retry ran as the txt job, not the cancelled epub"
     );
     assert!(!b.book_path("Same Entry - Author.epub").exists(), "the cancelled epub never ran");

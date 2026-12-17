@@ -37,11 +37,10 @@ use crate::library::format::BookFormat;
 use crate::library::{Book, LibraryIndex, intake};
 use crate::net::{FetchError, SaveError};
 use crate::store::{Store, atomic_bytes, set_aside};
-use crate::update::CheckError;
 use crate::update::download::Pacer;
 use verso_core::device::Waker;
 use verso_core::lock::MutexExt;
-use verso_core::network::{self, CONNECT_WAIT, Hold, Network};
+use verso_core::network::{self, CONNECT_WAIT, Hold, Network, Unreached};
 
 /// The most entry → book records kept (and pruned to, oldest first).
 pub(crate) const RECORDS_LIMIT: usize = 2000;
@@ -121,14 +120,33 @@ struct QueuedJob {
     job: Download,
 }
 
+/// Why getting on the network or fetching the book failed, before the app
+/// words it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum NetworkError {
+    /// Getting on the network failed.
+    Unreached(Unreached),
+    /// Asking the server or transferring the book failed.
+    Fetch(FetchError),
+}
+impl From<Unreached> for NetworkError {
+    fn from(e: Unreached) -> Self {
+        Self::Unreached(e)
+    }
+}
+impl From<FetchError> for NetworkError {
+    fn from(e: FetchError) -> Self {
+        Self::Fetch(e)
+    }
+}
+
 /// Why a download didn't finish. `Debug` and [`kind`](Self::kind) name
 /// the kind only, never a wrapped error's text: a fetch error can carry
 /// a catalogue URL (with a Kavita key or a search query in it).
 #[derive(Clone, PartialEq, Eq)]
 pub enum DownloadError {
-    /// Getting on the network failed (Wi-Fi off and manual, not yet
-    /// connected, or no connection in Automatic mode).
-    Network(CheckError),
+    /// Getting on the network or fetching the book failed.
+    Network(NetworkError),
     /// A second `401`: the username or password is wrong.
     Login,
     /// The server refused (`403`).
@@ -137,8 +155,6 @@ pub enum DownloadError {
     NotFound,
     /// Any other HTTP status.
     Status(u16),
-    /// The transfer itself failed (the server went away mid-book, …).
-    Fetch(FetchError),
     /// The book is over its format's cap, or the 2 GiB hard cap —
     /// stated up front when the server says the length, mid-stream
     /// otherwise.
@@ -146,16 +162,16 @@ pub enum DownloadError {
     /// The storage has no room beside the shared reserve, which an
     /// upload may be holding.
     SpaceFull,
-    /// The bytes aren't the book the acquisition claims (intake's
-    /// sniff or metadata reader, with the reader's wording).
-    Invalid(String),
+    /// The bytes aren't the book the acquisition claims (intake's name,
+    /// sniff or metadata reader).
+    Invalid(intake::Refusal),
     /// Reading or writing the storage failed.
     Io(String),
     /// Live data was edited through the web app; the download refuses
     /// before starting (saving over the edit is what Restart avoids).
     LiveDataEdited,
     /// A text file the Text files rule would hide, with why.
-    HiddenText(String),
+    HiddenText(intake::HiddenText),
     /// Neither the feed nor the href names a format Verso reads.
     UnsupportedFormat,
     /// The catalogue is no longer saved (removed since the feed was
@@ -172,22 +188,23 @@ impl std::fmt::Debug for DownloadError {
 
 impl DownloadError {
     /// For the log: the kind only, never a URL (see the enum's comment).
-    /// `Invalid` and `HiddenText` carry intake's and the Text files
-    /// rule's own fixed wording, which is safe to quote.
+    /// `Invalid` and `HiddenText` carry intake's typed refusal, not a URL.
     pub fn kind(&self) -> String {
         match self {
-            DownloadError::Network(CheckError::WifiOff) => "wifi off".into(),
-            DownloadError::Network(CheckError::NotConnected) => "not connected".into(),
-            DownloadError::Network(CheckError::NoConnection) => "no connection".into(),
-            DownloadError::Network(_) => "unreachable".into(),
+            DownloadError::Network(NetworkError::Unreached(Unreached::Off)) => "wifi off".into(),
+            DownloadError::Network(NetworkError::Unreached(Unreached::Connecting)) => "not connected".into(),
+            DownloadError::Network(NetworkError::Unreached(Unreached::NoConnection | Unreached::Cancelled)) => {
+                "no connection".into()
+            }
+            DownloadError::Network(NetworkError::Fetch(e)) => ClientError::Fetch(e.clone()).kind(),
             DownloadError::Login => "login refused".into(),
             DownloadError::Forbidden => "403".into(),
             DownloadError::NotFound => "404".into(),
             DownloadError::Status(code) => code.to_string(),
-            DownloadError::Fetch(e) => ClientError::Fetch(e.clone()).kind(),
             DownloadError::TooLarge => "too large".into(),
             DownloadError::SpaceFull => "not enough space".into(),
-            DownloadError::Invalid(msg) | DownloadError::HiddenText(msg) => msg.clone(),
+            DownloadError::Invalid(error) => format!("{error:?}"),
+            DownloadError::HiddenText(error) => format!("{error:?}"),
             DownloadError::Io(_) => "disk error".into(),
             DownloadError::LiveDataEdited => "live data edited".into(),
             DownloadError::UnsupportedFormat => "unsupported format".into(),
@@ -201,10 +218,15 @@ fn from_intake(e: intake::Error) -> DownloadError {
     match e {
         intake::Error::SpaceFull => DownloadError::SpaceFull,
         intake::Error::SpaceUnreadable(e) => DownloadError::Io(format!("could not check free space: {e}")),
-        intake::Error::Invalid(msg) | intake::Error::Name(msg) => DownloadError::Invalid(msg.to_owned()),
-        intake::Error::Metadata(e) => DownloadError::Invalid(format!("{e:#}")),
-        intake::Error::Io { context, error } => DownloadError::Io(format!("{context}: {error}")),
-        other => DownloadError::Io(other.to_string()),
+        intake::Error::Name(problem) => DownloadError::Invalid(intake::Refusal::Name(problem)),
+        intake::Error::Invalid(format) => DownloadError::Invalid(intake::Refusal::Invalid(format)),
+        intake::Error::Metadata { format, detail } => {
+            DownloadError::Invalid(intake::Refusal::Metadata { format, detail })
+        }
+        intake::Error::TooLarge(_) => DownloadError::TooLarge,
+        intake::Error::HiddenText(hidden) => DownloadError::HiddenText(hidden),
+        intake::Error::Io { context, error } => DownloadError::Io(format!("{context:?}: {error}")),
+        other => DownloadError::Io(format!("{other:?}")),
     }
 }
 
@@ -214,13 +236,13 @@ fn from_client(e: ClientError) -> DownloadError {
         ClientError::Forbidden => DownloadError::Forbidden,
         ClientError::NotFound => DownloadError::NotFound,
         ClientError::Status(code) => DownloadError::Status(code),
-        ClientError::Fetch(e) => DownloadError::Fetch(e),
+        ClientError::Fetch(e) => DownloadError::Network(e.into()),
         ClientError::Save(SaveError::Cancelled) => DownloadError::Cancelled,
         // The chunk check stopped the save: no room beside the reserve
         // (its `stalled` flag distinguishes a cancel from a full storage).
         ClientError::Save(SaveError::Stalled) => DownloadError::SpaceFull,
         ClientError::Save(SaveError::Fetch(FetchError::TooLarge(_))) => DownloadError::TooLarge,
-        ClientError::Save(SaveError::Fetch(e)) => DownloadError::Fetch(e),
+        ClientError::Save(SaveError::Fetch(e)) => DownloadError::Network(e.into()),
         ClientError::Save(SaveError::Io(e)) => DownloadError::Io(e.to_string()),
     }
 }
@@ -283,7 +305,7 @@ impl Status {
 /// Gets on the network, unless cancelled: `Device::reach`, as dictionary
 /// downloads do (in Automatic Wi-Fi mode it holds Wi-Fi on for the
 /// transfer; the hold drops with the job).
-pub(crate) type Reach = dyn Fn(&dyn Fn() -> bool) -> Result<Option<Hold>, CheckError> + Send + Sync;
+pub(crate) type Reach = dyn Fn(&dyn Fn() -> bool) -> Result<Option<Hold>, NetworkError> + Send + Sync;
 
 /// What downloads ask of the device; tests replace it.
 pub(crate) struct Device {
@@ -782,8 +804,7 @@ impl Downloads {
         // for the finished file (below); the name check stands either way.
         if format == BookFormat::Text {
             let size = job.acquisition.length.unwrap_or(u64::MAX);
-            intake::text_shown(&self.store.settings().text_files(), &planned, size)
-                .map_err(DownloadError::HiddenText)?;
+            intake::text_shown(&self.store.settings().text_files(), &planned, size).map_err(from_intake)?;
         }
         let dir = self.destination()?;
         let cancelled = || self.cancel.load(Ordering::Relaxed);
@@ -939,8 +960,7 @@ impl Downloads {
 
         let name = build_name(job, format, server_name(&answer, &job.acquisition.href))?;
         if format == BookFormat::Text {
-            intake::text_shown(&self.store.settings().text_files(), &name, seen.get())
-                .map_err(DownloadError::HiddenText)?;
+            intake::text_shown(&self.store.settings().text_files(), &name, seen.get()).map_err(from_intake)?;
         }
         if self.cancel.load(Ordering::Relaxed) || !part.cancelled_before_rename() {
             return Err(DownloadError::Cancelled);
@@ -954,8 +974,12 @@ impl Downloads {
         // a book: refused by its type or its first bytes instead.
         let html = || super::atom::looks_like_html(answer.content_type.as_deref().unwrap_or(""), &first);
         match format {
-            BookFormat::Text if html() => return Err(DownloadError::Invalid(intake::NOT_TEXT.to_owned())),
-            BookFormat::Markdown if html() => return Err(DownloadError::Invalid(intake::NOT_MARKDOWN.to_owned())),
+            BookFormat::Text if html() => {
+                return Err(DownloadError::Invalid(intake::Refusal::Invalid(intake::InvalidFormat::NotText)));
+            }
+            BookFormat::Markdown if html() => {
+                return Err(DownloadError::Invalid(intake::Refusal::Invalid(intake::InvalidFormat::NotMarkdown)));
+            }
             _ => {}
         }
         intake::sniff(format, &name, &first).map_err(from_intake)?;
@@ -1342,10 +1366,7 @@ fn build_name(job: &Download, format: BookFormat, server: Option<String>) -> Res
     let stem = clean_stem(&stem);
     let stem = if stem.is_empty() { "book" } else { &stem };
     let name = fit_name(stem, &ext);
-    intake::sanitize_book_name(&name).map_err(|e| match e {
-        intake::Error::Name(msg) | intake::Error::Invalid(msg) => DownloadError::Invalid(msg.to_owned()),
-        other => from_intake(other),
-    })
+    intake::sanitize_book_name(&name).map_err(from_intake)
 }
 
 /// Slashes and control characters become spaces, whitespace collapses,
