@@ -29,6 +29,8 @@ class FakeVersoCore : VersoCore {
     val listingQueries = mutableListOf<LibraryQuery>()
     val deletedBatches = mutableListOf<List<String>>()
     val finishedMarks = mutableListOf<Pair<List<String>, Boolean>>()
+    var lastDeleteRequest: Long? = null
+    var lastFinishRequest: Long? = null
     val importCalls = mutableListOf<ImportCall>()
     var importStarts = true
     val detailsById = mutableMapOf<String, BookDetails>()
@@ -39,9 +41,9 @@ class FakeVersoCore : VersoCore {
         rescans.value += 1
     }
 
-    override suspend fun requestCover(key: String, small: Boolean): Long? {
+    override suspend fun requestCover(key: String, small: Boolean): ByteArray? {
         nextCoverRequest += 1
-        return nextCoverRequest
+        return null
     }
 
     override suspend fun libraryListing(query: LibraryQuery): LibraryListing {
@@ -65,12 +67,16 @@ class FakeVersoCore : VersoCore {
 
     override suspend fun deleteBooks(ids: List<String>): Long? {
         deletedBatches += ids
-        return ++nextRequest
+        val request = ++nextRequest
+        lastDeleteRequest = request
+        return request
     }
 
     override suspend fun markFinished(ids: List<String>, finished: Boolean): Long? {
         finishedMarks += ids to finished
-        return ++nextRequest
+        val request = ++nextRequest
+        lastFinishRequest = request
+        return request
     }
 
     override suspend fun importBook(fd: Int, displayName: String, mimeType: String?): Long? {

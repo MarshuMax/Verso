@@ -32,14 +32,14 @@ interface VersoCore {
     /** The latest Home summary (Continue reading), updated by drained events. */
     val homeSnapshot: StateFlow<HomeSnapshot?>
 
-    /** Every library event as it is drained, for request replies and worker loss. */
+    /** Library events as they are drained (imports, deletes, finished writes and worker loss). */
     val libraryEvents: SharedFlow<LibraryEvent>
 
     /** Asks the library worker to scan the library roots again. */
     fun rescan()
 
-    /** Reads a cached cover PNG off the bridge thread; the reply arrives as [LibraryEvent.Cover]. */
-    suspend fun requestCover(key: String, small: Boolean): Long?
+    /** Reads a cached cover PNG off the bridge thread; null when unavailable. */
+    suspend fun requestCover(key: String, small: Boolean): ByteArray?
 
     /** Filters, sorts and groups the library on the bridge; null if not ready. */
     suspend fun libraryListing(query: LibraryQuery): LibraryListing?
@@ -175,12 +175,6 @@ sealed interface LibraryEvent {
     data class Details(val requestId: Long, val details: BookDetails) : LibraryEvent
     data class Imported(val requestId: Long, val book: BookItem) : LibraryEvent
     data class ImportFailed(val requestId: Long, val error: ImportError) : LibraryEvent
-    data class Cover(
-        val requestId: Long,
-        val key: String,
-        val png: ByteArray?,
-        val small: Boolean,
-    ) : LibraryEvent
     data class Deleted(
         val requestId: Long,
         val deleted: Long,

@@ -69,6 +69,7 @@ class AndroidVersoCore(
     private val closed = AtomicBoolean(false)
     private val pendingListings = mutableMapOf<Long, CancellableContinuation<LibraryListing?>>()
     private val pendingDetails = mutableMapOf<Long, CancellableContinuation<BookDetails?>>()
+    private val pendingCovers = mutableMapOf<Long, CancellableContinuation<ByteArray?>>()
 
     private val waker = object : Waker {
         override fun wake() {
@@ -92,7 +93,7 @@ class AndroidVersoCore(
         }
     }
 
-    override suspend fun requestCover(key: String, small: Boolean): Long? =
+    override suspend fun requestCover(key: String, small: Boolean): ByteArray? =
         suspendCancellableCoroutine { continuation ->
             val posted = dispatcher.post {
                 if (!continuation.isActive) return@post
@@ -102,7 +103,11 @@ class AndroidVersoCore(
                     VersoLog.e("VersoCore", "request_cover failed: $e")
                     null
                 }
-                if (continuation.isActive) continuation.resume(request)
+                if (request == null) {
+                    if (continuation.isActive) continuation.resume(null)
+                } else {
+                    pendingCovers[request] = continuation
+                }
             }
             if (!posted && continuation.isActive) continuation.resume(null)
         }
@@ -220,6 +225,8 @@ class AndroidVersoCore(
             pendingListings.clear()
             pendingDetails.values.forEach { if (it.isActive) it.resume(null) }
             pendingDetails.clear()
+            pendingCovers.values.forEach { if (it.isActive) it.resume(null) }
+            pendingCovers.clear()
             try {
                 library?.close()
                 app?.close()
@@ -308,7 +315,11 @@ class AndroidVersoCore(
             return
         }
         for (event in ready) {
-            publish(event.toModel())
+            if (event is RustLibraryEvent.Cover) {
+                pendingCovers.remove(event.requestId.toLong())?.let { if (it.isActive) it.resume(event.png) }
+            } else {
+                publish(event.toModel())
+            }
         }
     }
 
@@ -328,6 +339,8 @@ class AndroidVersoCore(
                 pendingListings.clear()
                 pendingDetails.values.forEach { if (it.isActive) it.resume(null) }
                 pendingDetails.clear()
+                pendingCovers.values.forEach { if (it.isActive) it.resume(null) }
+                pendingCovers.clear()
             }
             else -> {}
         }
@@ -456,7 +469,7 @@ private fun RustLibraryEvent.toModel(): LibraryEvent = when (this) {
     is RustLibraryEvent.Details -> LibraryEvent.Details(requestId.toLong(), details.toModel())
     is RustLibraryEvent.Imported -> LibraryEvent.Imported(requestId.toLong(), book.toModel())
     is RustLibraryEvent.ImportFailed -> LibraryEvent.ImportFailed(requestId.toLong(), error.toModel())
-    is RustLibraryEvent.Cover -> LibraryEvent.Cover(requestId.toLong(), key, png, small)
+    is RustLibraryEvent.Cover -> error("cover replies are handled directly")
     is RustLibraryEvent.Deleted -> LibraryEvent.Deleted(
         requestId = requestId.toLong(),
         deleted = deleted.toLong(),

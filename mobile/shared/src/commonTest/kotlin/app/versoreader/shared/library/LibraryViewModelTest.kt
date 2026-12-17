@@ -2,12 +2,15 @@ package app.versoreader.shared.library
 
 import androidx.lifecycle.viewModelScope
 import app.versoreader.shared.core.BookItem
+import app.versoreader.shared.core.LibraryEvent
 import app.versoreader.shared.core.LibrarySnapshot
+import app.versoreader.shared.core.LibrarySort
 import app.versoreader.shared.test.FakeVersoCore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
@@ -16,6 +19,7 @@ import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNull
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class LibraryViewModelTest {
@@ -50,6 +54,94 @@ class LibraryViewModelTest {
         advanceUntilIdle()
         assertEquals(listOf("b"), viewModel.state.value.books?.map { it.id })
         assertEquals(listOf(listOf("a")), core.deletedBatches)
+
+        core.libraryEvents.tryEmit(
+            LibraryEvent.Deleted(
+                requestId = core.lastDeleteRequest!!,
+                deleted = 0,
+                removedBooks = emptyList(),
+                errors = listOf("permission denied"),
+            ),
+        )
+        advanceUntilIdle()
+        assertEquals(listOf("a", "b"), viewModel.state.value.books?.map { it.id })
+        assertEquals("First", viewModel.state.value.deleteFailedTitle)
+        viewModel.deleteFailureShown()
+        assertNull(viewModel.state.value.deleteFailedTitle)
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun finishedRepliesOnlyApplyToTheirRequest() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        core.librarySnapshot.value = LibrarySnapshot(
+            revision = 1,
+            partial = false,
+            cached = false,
+            books = listOf(book("a", "First")),
+        )
+        val viewModel = LibraryViewModel(core)
+        advanceUntilIdle()
+        viewModel.openBook(book("a", "First"))
+        advanceUntilIdle()
+        assertEquals(false, viewModel.state.value.details?.finished)
+
+        viewModel.markFinished(true)
+        advanceUntilIdle()
+        val request = core.lastFinishRequest!!
+        assertEquals(true, viewModel.state.value.details?.finished)
+
+        core.libraryEvents.tryEmit(
+            LibraryEvent.Finished(
+                requestId = request + 1000,
+                finished = false,
+                changed = emptyList(),
+                error = "another request",
+            ),
+        )
+        advanceUntilIdle()
+        assertEquals(true, viewModel.state.value.details?.finished)
+
+        core.libraryEvents.tryEmit(
+            LibraryEvent.Finished(
+                requestId = request,
+                finished = false,
+                changed = emptyList(),
+                error = "failed to save",
+            ),
+        )
+        advanceUntilIdle()
+        assertEquals(false, viewModel.state.value.details?.finished)
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun queryChangesAreDebouncedWhileSortIsImmediate() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        core.librarySnapshot.value = LibrarySnapshot(
+            revision = 1,
+            partial = false,
+            cached = false,
+            books = listOf(book("a", "First")),
+        )
+        val viewModel = LibraryViewModel(core)
+        advanceUntilIdle()
+        viewModel.openSearch()
+        advanceUntilIdle()
+        val immediate = core.listingQueries.size
+
+        viewModel.setQuery("f")
+        viewModel.setQuery("fi")
+        advanceTimeBy(100)
+        assertEquals(immediate, core.listingQueries.size)
+        advanceUntilIdle()
+        assertEquals(immediate + 1, core.listingQueries.size)
+        assertEquals("fi", core.listingQueries.last().query)
+
+        viewModel.setSort(LibrarySort.Author)
+        advanceUntilIdle()
+        assertEquals(immediate + 2, core.listingQueries.size)
+        assertEquals(LibrarySort.Author, core.listingQueries.last().sort)
         viewModel.viewModelScope.cancel()
     }
 

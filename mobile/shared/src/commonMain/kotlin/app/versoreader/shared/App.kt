@@ -14,11 +14,9 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -36,8 +34,6 @@ import app.versoreader.shared.core.LibraryBrowse
 import app.versoreader.shared.core.LibraryGroup
 import app.versoreader.shared.core.LibrarySort
 import app.versoreader.shared.core.VersoCore
-import app.versoreader.shared.covers.CoverLoader
-import app.versoreader.shared.covers.rememberVersoImageLoader
 import app.versoreader.shared.home.HomeScreen
 import app.versoreader.shared.home.HomeUiState
 import app.versoreader.shared.home.HomeViewModel
@@ -55,7 +51,7 @@ import coil3.ImageLoader
 
 /** The app's root screen: strings, error state and the navigation shell. */
 @Composable
-fun App(core: VersoCore, importer: Importer) {
+fun App(core: VersoCore, importer: Importer, imageLoader: ImageLoader) {
     val strings = core.strings.collectAsState().value
     val openError = core.openError.collectAsState().value
     MaterialTheme {
@@ -67,14 +63,6 @@ fun App(core: VersoCore, importer: Importer) {
                             Text(text = tr("open-failed"))
                         }
                     } else {
-                        val coverLoader = remember(core) { CoverLoader(core) }
-                        DisposableEffect(coverLoader) {
-                            onDispose { coverLoader.close() }
-                        }
-                        val imageLoader = rememberVersoImageLoader(coverLoader)
-                        DisposableEffect(imageLoader) {
-                            onDispose { imageLoader.shutdown() }
-                        }
                         val homeViewModel: HomeViewModel = viewModel(
                             key = "home",
                             factory = viewModelFactory { initializer { HomeViewModel(core) } },
@@ -110,6 +98,7 @@ fun App(core: VersoCore, importer: Importer) {
                                 onQueryChange = libraryViewModel::setQuery,
                                 onOpenBook = libraryViewModel::openBook,
                                 onImport = importViewModel::importFromPicker,
+                                onDeleteFailureShown = libraryViewModel::deleteFailureShown,
                             )
                             ImportDialogs(
                                 state = importState,
@@ -168,6 +157,7 @@ private fun VersoNavHost(
     onQueryChange: (String) -> Unit,
     onOpenBook: (BookItem) -> Unit,
     onImport: () -> Unit,
+    onDeleteFailureShown: () -> Unit,
 ) {
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
@@ -217,6 +207,7 @@ private fun VersoNavHost(
                     onQueryChange = onQueryChange,
                     onOpenBook = onOpenBook,
                     onImport = onImport,
+                    onDeleteFailureShown = onDeleteFailureShown,
                 )
             }
         }

@@ -54,6 +54,7 @@ library-action-mark-unfinished = Mark unfinished
 library-action-delete = Delete
 library-delete-book-title = Delete book?
 library-delete-book-body = “{ $title }” and its reading progress will be removed from this device.
+library-delete-failed = Couldn't delete “{ $title }”.
 common-cancel = Cancel
 common-done = Done
 

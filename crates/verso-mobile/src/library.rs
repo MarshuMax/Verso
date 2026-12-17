@@ -1,6 +1,7 @@
 //! The phone library object: snapshots, covers, book import, delete and
 //! finished-state writes, all off the bridge thread through the core library
-//! worker and a small mobile job thread.
+//! worker and two small mobile job threads (imports have their own so a large
+//! import does not stall listings, covers or Home loads).
 
 use std::collections::HashMap;
 use std::fs::File;
@@ -244,13 +245,11 @@ pub enum LibraryEvent {
     WorkerGone,
 }
 
+enum ImportJob {
+    Import { request_id: u64, file: File, display_name: String, mime_type: Option<String> },
+}
+
 enum LibraryJob {
-    Import {
-        request_id: u64,
-        file: File,
-        display_name: String,
-        mime_type: Option<String>,
-    },
     Cover {
         request_id: u64,
         key: String,
@@ -343,6 +342,7 @@ pub struct Library {
     worker: Worker,
     bridge: Arc<Bridge<LibraryEvent>>,
     jobs: JobWorker<LibraryJob>,
+    import_jobs: JobWorker<ImportJob>,
     state: Mutex<LibraryState>,
     initial_home: Arc<Mutex<Option<(u64, HomeSnapshot)>>>,
     home_epoch: Arc<AtomicU64>,
@@ -366,26 +366,12 @@ impl Library {
         let initial_home = Arc::new(Mutex::new(None));
         let home_epoch = Arc::new(AtomicU64::new(0));
         let job_worker = {
-            let (store, worker, bridge, books_dir) = (store.clone(), worker.clone(), bridge.clone(), books_dir.clone());
+            let (store, bridge) = (store.clone(), bridge.clone());
             let (initial_home, home_epoch) = (initial_home.clone(), home_epoch.clone());
             let mut ranks: Ranks = HashMap::new();
             let mut search = SearchCache::default();
             let mut search_index: Option<Arc<LibraryIndex>> = None;
             JobWorker::spawn("verso-mobile-library", bridge.clone(), move |job| match job {
-                LibraryJob::Import { request_id, file, display_name, mime_type } => {
-                    let event = match import::import_book(
-                        file,
-                        &display_name,
-                        mime_type.as_deref(),
-                        &books_dir,
-                        &store,
-                        &worker,
-                    ) {
-                        Ok(book) => LibraryEvent::Imported { request_id, book: BookItem::from(&book) },
-                        Err(error) => LibraryEvent::ImportFailed { request_id, error },
-                    };
-                    bridge.post_always(event);
-                }
                 LibraryJob::Cover { request_id, key, small } => {
                     let path = if small { store.small_cover_path(&key) } else { store.cover_path(&key) };
                     let png = std::fs::read(path).ok();
@@ -428,6 +414,26 @@ impl Library {
                     );
                 }
             })
+            .map_err(|e| MobileError::Io { message: format!("starting the library worker: {e}") })?
+        };
+        let import_worker = {
+            let (store, worker, bridge, books_dir) = (store.clone(), worker.clone(), bridge.clone(), books_dir.clone());
+            JobWorker::spawn("verso-mobile-import", bridge.clone(), move |job| match job {
+                ImportJob::Import { request_id, file, display_name, mime_type } => {
+                    let event = match import::import_book(
+                        file,
+                        &display_name,
+                        mime_type.as_deref(),
+                        &books_dir,
+                        &store,
+                        &worker,
+                    ) {
+                        Ok(book) => LibraryEvent::Imported { request_id, book: BookItem::from(&book) },
+                        Err(error) => LibraryEvent::ImportFailed { request_id, error },
+                    };
+                    bridge.post_always(event);
+                }
+            })
             .map_err(|e| MobileError::Io { message: format!("starting the import worker: {e}") })?
         };
         job_worker
@@ -437,6 +443,7 @@ impl Library {
             worker,
             bridge,
             jobs: job_worker,
+            import_jobs: import_worker,
             state: Mutex::new(LibraryState {
                 snapshot: None,
                 status: None,
@@ -565,7 +572,7 @@ impl Library {
                 return Err(MobileError::InvalidFile { message: "negative descriptor".into() });
             };
             let request_id = self.next_request();
-            self.jobs.send(LibraryJob::Import { request_id, file, display_name, mime_type })?;
+            self.import_jobs.send(ImportJob::Import { request_id, file, display_name, mime_type })?;
             Ok(request_id)
         })
     }
@@ -904,6 +911,47 @@ mod tests {
             )
         });
         assert_eq!(home(&events).unwrap().continue_reading.unwrap().progress, 7500);
+    }
+
+    #[test]
+    fn a_blocked_import_does_not_stall_listings() {
+        use std::os::fd::IntoRawFd;
+
+        let waker = TestWaker::new();
+        let (_dir, app) = test_app(waker);
+        let library = app.library().unwrap();
+        wait_event(&library, |event| matches!(event, LibraryEvent::Snapshot { .. }));
+
+        let (reader, writer) = std::os::unix::net::UnixStream::pair().unwrap();
+        let stream = File::from(std::os::fd::OwnedFd::from(reader));
+        let import = library.import(stream.into_raw_fd(), "blocked.epub".into(), None).unwrap();
+        // Let the import thread block reading the open pipe before listing.
+        std::thread::sleep(Duration::from_millis(50));
+        let request = library
+            .request_listing(LibraryQuery {
+                query: String::new(),
+                sort: LibrarySort::Title,
+                browse: LibraryBrowse::AllBooks,
+                group: None,
+            })
+            .unwrap();
+        let events = wait_event(
+            &library,
+            |event| matches!(event, LibraryEvent::Listing { request_id, .. } if *request_id == request),
+        );
+        assert!(
+            events
+                .iter()
+                .any(|event| matches!(event, LibraryEvent::Listing { request_id, .. } if *request_id == request))
+        );
+
+        drop(writer);
+        wait_event(&library, |event| match event {
+            LibraryEvent::Imported { request_id, .. } | LibraryEvent::ImportFailed { request_id, .. } => {
+                *request_id == import
+            }
+            _ => false,
+        });
     }
 
     #[test]

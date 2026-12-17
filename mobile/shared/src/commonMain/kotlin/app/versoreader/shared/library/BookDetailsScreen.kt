@@ -28,7 +28,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
@@ -57,7 +57,7 @@ fun BookDetailsScreen(
     onMarkFinished: (Boolean) -> Unit,
 ) {
     BackHandler(enabled = true) { onBack() }
-    var confirmDelete by remember(book.id) { mutableStateOf(false) }
+    var confirmDelete by rememberSaveable(book.id) { mutableStateOf(false) }
     Scaffold(
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {

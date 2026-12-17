@@ -7,15 +7,14 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
 import coil3.ImageLoader
+import coil3.PlatformContext
 import coil3.compose.AsyncImage
-import coil3.compose.LocalPlatformContext
 import coil3.decode.DataSource
 import coil3.decode.ImageSource
 import coil3.fetch.FetchResult
@@ -54,19 +53,14 @@ private class CoverFetcher(
     }
 }
 
-/** An ImageLoader with the cover fetcher registered; one per app UI. */
-@Composable
-fun rememberVersoImageLoader(loader: CoverLoader): ImageLoader {
-    val context = LocalPlatformContext.current
-    return remember(context, loader) {
-        ImageLoader.Builder(context)
-            .components {
-                add(CoverKeyer())
-                add(CoverFetcherFactory(loader))
-            }
-            .build()
-    }
-}
+/** An ImageLoader with the cover fetcher registered; create once in app scope. */
+fun versoImageLoader(context: PlatformContext, loader: CoverLoader): ImageLoader =
+    ImageLoader.Builder(context)
+        .components {
+            add(CoverKeyer())
+            add(CoverFetcherFactory(loader))
+        }
+        .build()
 
 /** A book cover, or a placeholder with the title's initial when absent. */
 @Composable

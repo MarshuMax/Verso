@@ -29,9 +29,13 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -67,14 +71,29 @@ fun LibraryScreen(
     onQueryChange: (String) -> Unit,
     onOpenBook: (BookItem) -> Unit,
     onImport: () -> Unit,
+    onDeleteFailureShown: () -> Unit,
 ) {
     BackHandler(enabled = state.detailsBook == null && (state.selectedGroup != null || state.searchActive)) {
         if (state.searchActive) onCloseSearch() else onCloseGroup()
+    }
+    val snackbarHostState = remember { SnackbarHostState() }
+    val failedTitle = state.deleteFailedTitle
+    val failureMessage = if (failedTitle != null) {
+        tr("library-delete-failed", mapOf("title" to failedTitle))
+    } else {
+        null
+    }
+    LaunchedEffect(failedTitle) {
+        if (failureMessage != null) {
+            snackbarHostState.showSnackbar(failureMessage, duration = SnackbarDuration.Short)
+            onDeleteFailureShown()
+        }
     }
     val showingBooks = state.searchActive || state.selectedGroup != null || state.browse == LibraryBrowse.AllBooks
     var sortMenuOpen by remember { mutableStateOf(false) }
     Scaffold(
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
+        snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             TopAppBar(
                 navigationIcon = {

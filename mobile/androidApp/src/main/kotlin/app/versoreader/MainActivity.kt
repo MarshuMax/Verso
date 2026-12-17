@@ -24,7 +24,7 @@ class MainActivity : ComponentActivity() {
         if (savedInstanceState == null) {
             app.importer.onIntent(intent)
         }
-        setContent { App(app.core, app.importer) }
+        setContent { App(app.core, app.importer, app.imageLoader) }
     }
 
     override fun onNewIntent(intent: Intent) {

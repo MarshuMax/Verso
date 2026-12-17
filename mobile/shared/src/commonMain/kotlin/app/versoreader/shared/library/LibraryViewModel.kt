@@ -12,6 +12,7 @@ import app.versoreader.shared.core.LibrarySort
 import app.versoreader.shared.core.VersoCore
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -33,6 +34,8 @@ data class LibraryUiState(
     val detailsBook: BookItem? = null,
     val details: BookDetails? = null,
     val detailsLoading: Boolean = false,
+    /** Title of a book whose delete failed, shown in a snackbar until cleared. */
+    val deleteFailedTitle: String? = null,
 )
 
 class LibraryViewModel(private val core: VersoCore) : ViewModel() {
@@ -40,9 +43,13 @@ class LibraryViewModel(private val core: VersoCore) : ViewModel() {
     val state: StateFlow<LibraryUiState> = _state.asStateFlow()
 
     private var listingJob: Job? = null
+    private var queryJob: Job? = null
     private var listingSequence = 0L
     private var detailsSequence = 0L
-    private val pendingDeletes = mutableMapOf<String, Long?>()
+    private val pendingDeletes = mutableMapOf<String, PendingDelete>()
+    private val pendingFinishes = mutableMapOf<Long, String>()
+
+    private data class PendingDelete(val requestId: Long?, val title: String)
 
     init {
         viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
@@ -71,6 +78,8 @@ class LibraryViewModel(private val core: VersoCore) : ViewModel() {
         }
 
     private fun refreshListing() {
+        queryJob?.cancel()
+        queryJob = null
         val query = queryFor(_state.value)
         val sequence = ++listingSequence
         listingJob?.cancel()
@@ -130,7 +139,12 @@ class LibraryViewModel(private val core: VersoCore) : ViewModel() {
 
     fun setQuery(query: String) {
         _state.update { it.copy(query = query) }
-        refreshListing()
+        queryJob?.cancel()
+        queryJob = viewModelScope.launch {
+            delay(QUERY_DEBOUNCE_MS)
+            queryJob = null
+            refreshListing()
+        }
     }
 
     fun openBook(book: BookItem) {
@@ -157,7 +171,11 @@ class LibraryViewModel(private val core: VersoCore) : ViewModel() {
     /** Removes the book from the visible list immediately, then asks the core to delete it. */
     fun deleteBook(id: String) {
         if (pendingDeletes.containsKey(id)) return
-        pendingDeletes[id] = null
+        val title = _state.value.books?.firstOrNull { it.id == id }?.title
+            ?: _state.value.details?.book?.takeIf { it.id == id }?.title
+            ?: _state.value.detailsBook?.takeIf { it.id == id }?.title
+            ?: ""
+        pendingDeletes[id] = PendingDelete(null, title)
         detailsSequence++
         _state.update { current ->
             val showsDeleted = current.detailsBook?.id == id || current.details?.book?.id == id
@@ -172,11 +190,17 @@ class LibraryViewModel(private val core: VersoCore) : ViewModel() {
             val requestId = core.deleteBooks(listOf(id))
             if (requestId == null) {
                 pendingDeletes.remove(id)
+                _state.update { it.copy(deleteFailedTitle = title) }
                 refreshListing()
             } else if (pendingDeletes.containsKey(id)) {
-                pendingDeletes[id] = requestId
+                pendingDeletes[id] = PendingDelete(requestId, title)
             }
         }
+    }
+
+    /** Clears the failed-delete snackbar message after it has been shown. */
+    fun deleteFailureShown() {
+        _state.update { if (it.deleteFailedTitle == null) it else it.copy(deleteFailedTitle = null) }
     }
 
     fun markFinished(finished: Boolean) {
@@ -189,28 +213,38 @@ class LibraryViewModel(private val core: VersoCore) : ViewModel() {
         }
         viewModelScope.launch {
             val requestId = core.markFinished(listOf(id), finished)
-            if (requestId == null) reloadDetails(id)
+            if (requestId == null) {
+                reloadDetails(id)
+            } else {
+                pendingFinishes[requestId] = id
+            }
         }
     }
 
     private fun onLibraryEvent(event: LibraryEvent) {
         when (event) {
             is LibraryEvent.Deleted -> {
-                val matched = pendingDeletes.filterValues { it == event.requestId }.keys
-                val affected = if (matched.isNotEmpty()) matched else pendingDeletes.filterValues { it == null }.keys
+                val matched = pendingDeletes.filterValues { it.requestId == event.requestId }.keys
+                val affected = if (matched.isNotEmpty()) matched else pendingDeletes.filterValues { it.requestId == null }.keys
                 val removed = event.removedBooks.toSet()
                 var restore = false
+                var failedTitle: String? = null
                 for (id in affected) {
+                    val pending = pendingDeletes[id] ?: continue
                     if (id !in removed) {
                         pendingDeletes.remove(id)
                         restore = true
+                        failedTitle = failedTitle ?: pending.title
+                    } else if (event.errors.isNotEmpty()) {
+                        failedTitle = failedTitle ?: pending.title
                     }
                 }
+                if (failedTitle != null) _state.update { it.copy(deleteFailedTitle = failedTitle) }
                 if (restore) refreshListing()
             }
             is LibraryEvent.Finished -> {
-                val id = _state.value.details?.book?.id ?: _state.value.detailsBook?.id
-                if (id != null && (event.changed.contains(id) || event.error != null)) {
+                val id = pendingFinishes.remove(event.requestId) ?: return
+                if (event.changed.contains(id) || event.error != null) {
                     _state.update { current ->
                         val currentDetails = current.details
                         if (currentDetails?.book?.id != id) {
@@ -240,5 +274,9 @@ class LibraryViewModel(private val core: VersoCore) : ViewModel() {
                 }
             }
         }
+    }
+
+    private companion object {
+        const val QUERY_DEBOUNCE_MS = 150L
     }
 }
