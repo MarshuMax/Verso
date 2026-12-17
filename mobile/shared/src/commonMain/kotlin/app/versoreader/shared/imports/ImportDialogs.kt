@@ -1,0 +1,133 @@
+package app.versoreader.shared.imports
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import app.versoreader.shared.core.ImportError
+import app.versoreader.shared.core.SizeLimit
+import app.versoreader.shared.i18n.tr
+
+/** A Fluent message id and its arguments. */
+internal data class MessageSpec(
+    val id: String,
+    val args: Map<String, String> = emptyMap(),
+)
+
+/** The English message wording lives in en.ftl; one message per import reason. */
+internal fun importFailureSpec(failure: ImportFailure): MessageSpec = when (failure) {
+    ImportFailure.Unreadable -> MessageSpec("import-error-unreadable")
+    is ImportFailure.Refused -> importErrorSpec(failure.error)
+}
+
+internal fun importErrorSpec(error: ImportError): MessageSpec = when (error) {
+    ImportError.InvalidName -> MessageSpec("import-error-invalid-name")
+    ImportError.UnsupportedFormat -> MessageSpec("import-error-unsupported-format")
+    ImportError.NameTooLong -> MessageSpec("import-error-name-too-long")
+    is ImportError.InvalidBook -> MessageSpec("import-error-invalid-book")
+    is ImportError.TooLarge -> MessageSpec(
+        "import-error-too-large",
+        mapOf(
+            "limit" to when (error.limit) {
+                SizeLimit.Markdown -> "markdown"
+                SizeLimit.Fb2OrText -> "fb2-or-text"
+                SizeLimit.Book -> "book"
+            },
+        ),
+    )
+    ImportError.HiddenText -> MessageSpec("import-error-hidden-text")
+    ImportError.Duplicate -> MessageSpec("import-error-duplicate")
+    ImportError.NoSpace -> MessageSpec("import-error-no-space")
+    is ImportError.Io -> MessageSpec("import-error-io")
+    ImportError.WorkerGone -> MessageSpec("import-error-worker-gone")
+}
+
+@Composable
+fun ImportDialogs(state: ImportUiState, onDismissSummary: () -> Unit) {
+    val progress = state.progress
+    val summary = state.summary
+    if (progress != null) {
+        AlertDialog(
+            onDismissRequest = {},
+            title = { Text(tr("import-progress-title")) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        tr(
+                            "import-progress-count",
+                            mapOf(
+                                "done" to progress.done.toString(),
+                                "total" to progress.total.toString(),
+                            ),
+                        ),
+                    )
+                    LinearProgressIndicator(
+                        progress = {
+                            if (progress.total > 0) progress.done.toFloat() / progress.total else 0f
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Text(
+                        text = tr("import-progress-current", mapOf("name" to progress.currentFile)),
+                        style = MaterialTheme.typography.bodyMedium,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            },
+            confirmButton = {},
+        )
+    } else if (summary != null) {
+        AlertDialog(
+            onDismissRequest = onDismissSummary,
+            title = { Text(tr("import-summary-title")) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (summary.imported > 0) {
+                        Text(tr("import-summary-imported", summary.imported.toLong()))
+                    }
+                    if (summary.failures.isNotEmpty()) {
+                        Text(tr("import-summary-failed", summary.failures.size.toLong()))
+                        Column(
+                            modifier = Modifier
+                                .heightIn(max = 240.dp)
+                                .verticalScroll(rememberScrollState()),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            summary.failures.forEach { failure ->
+                                val reason = importFailureText(failure.reason)
+                                Text(
+                                    text = tr(
+                                        "import-failure-line",
+                                        mapOf("name" to failure.fileName, "reason" to reason),
+                                    ),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = onDismissSummary) { Text(tr("common-done")) }
+            },
+        )
+    }
+}
+
+@Composable
+private fun importFailureText(failure: ImportFailure): String {
+    val spec = importFailureSpec(failure)
+    return if (spec.args.isEmpty()) tr(spec.id) else tr(spec.id, spec.args)
+}

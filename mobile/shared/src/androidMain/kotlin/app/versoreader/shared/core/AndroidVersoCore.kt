@@ -1,6 +1,7 @@
 package app.versoreader.shared.core
 
 import android.content.res.AssetManager
+import android.os.ParcelFileDescriptor
 import java.io.File
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -163,6 +164,43 @@ class AndroidVersoCore(
         } catch (e: MobileException) {
             VersoLog.e("VersoCore", "mark_finished failed: $e")
             null
+        }
+    }
+
+    override suspend fun importBook(fd: Int, displayName: String, mimeType: String?): Long? =
+        suspendCancellableCoroutine { continuation ->
+            val posted = dispatcher.post {
+                if (!continuation.isActive) {
+                    closeFd(fd)
+                    return@post
+                }
+                val handle = library
+                if (handle == null) {
+                    closeFd(fd)
+                    if (continuation.isActive) continuation.resume(null)
+                    return@post
+                }
+                val request = try {
+                    handle.`import`(fd, displayName, mimeType).toLong()
+                } catch (e: MobileException) {
+                    // Rust takes ownership of the descriptor before it can fail.
+                    VersoLog.e("VersoCore", "import failed: $e")
+                    null
+                }
+                if (continuation.isActive) continuation.resume(request)
+            }
+            if (!posted) {
+                closeFd(fd)
+                if (continuation.isActive) continuation.resume(null)
+            }
+        }
+
+    private fun closeFd(fd: Int) {
+        if (fd < 0) return
+        try {
+            ParcelFileDescriptor.adoptFd(fd).close()
+        } catch (e: Exception) {
+            VersoLog.w("VersoCore", "closing import descriptor $fd failed: $e")
         }
     }
 

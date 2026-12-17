@@ -18,6 +18,7 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.foundation.lazy.items as listItems
+import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -65,6 +66,7 @@ fun LibraryScreen(
     onCloseSearch: () -> Unit,
     onQueryChange: (String) -> Unit,
     onOpenBook: (BookItem) -> Unit,
+    onImport: () -> Unit,
 ) {
     BackHandler(enabled = state.detailsBook == null && (state.selectedGroup != null || state.searchActive)) {
         if (state.searchActive) onCloseSearch() else onCloseGroup()
@@ -94,6 +96,9 @@ fun LibraryScreen(
                 },
                 actions = {
                     if (!state.searchActive) {
+                        IconButton(onClick = onImport) {
+                            Icon(VersoIcons.Add, contentDescription = tr("import-books"))
+                        }
                         IconButton(onClick = onOpenSearch) {
                             Icon(VersoIcons.Search, contentDescription = tr("library-search"))
                         }
@@ -168,6 +173,7 @@ fun LibraryScreen(
                     state = state,
                     imageLoader = imageLoader,
                     onOpenBook = onOpenBook,
+                    onImport = onImport,
                 )
             } else {
                 GroupList(
@@ -185,6 +191,7 @@ private fun BookList(
     state: LibraryUiState,
     imageLoader: ImageLoader,
     onOpenBook: (BookItem) -> Unit,
+    onImport: () -> Unit,
 ) {
     val books = state.books
     when {
@@ -203,11 +210,23 @@ private fun BookList(
                 state.selectedGroup != null -> "library-empty-group"
                 else -> "library-empty"
             }
-            Text(
-                text = tr(key),
-                style = MaterialTheme.typography.bodyLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Text(
+                    text = tr(key),
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                if (!state.searchActive && state.selectedGroup == null) {
+                    Button(onClick = onImport) {
+                        Icon(VersoIcons.Add, contentDescription = null)
+                        Spacer(Modifier.width(8.dp))
+                        Text(tr("import-books"))
+                    }
+                }
+            }
         }
         state.viewMode == LibraryViewMode.Grid -> LazyVerticalGrid(
             columns = GridCells.Adaptive(minSize = 112.dp),

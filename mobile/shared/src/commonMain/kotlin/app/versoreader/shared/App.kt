@@ -15,6 +15,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -40,6 +41,9 @@ import app.versoreader.shared.covers.rememberVersoImageLoader
 import app.versoreader.shared.home.HomeScreen
 import app.versoreader.shared.home.HomeUiState
 import app.versoreader.shared.home.HomeViewModel
+import app.versoreader.shared.imports.ImportDialogs
+import app.versoreader.shared.imports.ImportViewModel
+import app.versoreader.shared.imports.Importer
 import app.versoreader.shared.i18n.LocalStrings
 import app.versoreader.shared.i18n.tr
 import app.versoreader.shared.library.BookDetailsScreen
@@ -51,7 +55,7 @@ import coil3.ImageLoader
 
 /** The app's root screen: strings, error state and the navigation shell. */
 @Composable
-fun App(core: VersoCore) {
+fun App(core: VersoCore, importer: Importer) {
     val strings = core.strings.collectAsState().value
     val openError = core.openError.collectAsState().value
     MaterialTheme {
@@ -79,8 +83,18 @@ fun App(core: VersoCore) {
                             key = "library",
                             factory = viewModelFactory { initializer { LibraryViewModel(core) } },
                         )
+                        val importViewModel: ImportViewModel = viewModel(
+                            key = "import",
+                            factory = viewModelFactory { initializer { ImportViewModel(core, importer) } },
+                        )
                         val homeState by homeViewModel.state.collectAsState()
                         val libraryState by libraryViewModel.state.collectAsState()
+                        val importState by importViewModel.state.collectAsState()
+                        LaunchedEffect(importState.openBook?.id) {
+                            val book = importState.openBook ?: return@LaunchedEffect
+                            libraryViewModel.openBook(book)
+                            importViewModel.openBookHandled()
+                        }
                         Box(modifier = Modifier.fillMaxSize()) {
                             VersoNavHost(
                                 homeState = homeState,
@@ -95,6 +109,11 @@ fun App(core: VersoCore) {
                                 onCloseSearch = libraryViewModel::closeSearch,
                                 onQueryChange = libraryViewModel::setQuery,
                                 onOpenBook = libraryViewModel::openBook,
+                                onImport = importViewModel::importFromPicker,
+                            )
+                            ImportDialogs(
+                                state = importState,
+                                onDismissSummary = importViewModel::dismissSummary,
                             )
                             val detailsBook = libraryState.detailsBook
                             if (detailsBook != null) {
@@ -148,6 +167,7 @@ private fun VersoNavHost(
     onCloseSearch: () -> Unit,
     onQueryChange: (String) -> Unit,
     onOpenBook: (BookItem) -> Unit,
+    onImport: () -> Unit,
 ) {
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
@@ -196,6 +216,7 @@ private fun VersoNavHost(
                     onCloseSearch = onCloseSearch,
                     onQueryChange = onQueryChange,
                     onOpenBook = onOpenBook,
+                    onImport = onImport,
                 )
             }
         }

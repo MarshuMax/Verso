@@ -1,0 +1,249 @@
+package app.versoreader.shared.imports
+
+import android.content.ContentResolver
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.provider.OpenableColumns
+import app.versoreader.shared.core.VersoLog
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.coroutines.resume
+import kotlinx.coroutines.CancellableContinuation
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
+
+/**
+ * Android's [Importer]: the document picker (launched by the activity it is
+ * attached to), incoming Open with/Share intents, and ContentResolver access
+ * to each URI off the main thread with the right read grant.
+ */
+class AndroidImporter(context: Context) : Importer {
+    private val context = context.applicationContext
+    private val incomingChannel = Channel<List<ImportSource>>(Channel.UNLIMITED)
+
+    override val incoming: Flow<List<ImportSource>> = incomingChannel.receiveAsFlow()
+
+    private var pickerOwner: Any? = null
+    private var pickerLauncher: (() -> Unit)? = null
+    private var pendingPick: CancellableContinuation<List<ImportSource>>? = null
+
+    /** The activity registers its picker launcher here before it is started. */
+    fun attachPicker(owner: Any, launch: () -> Unit) {
+        pickerOwner = owner
+        pickerLauncher = launch
+    }
+
+    fun detachPicker(owner: Any) {
+        if (pickerOwner === owner) {
+            pickerOwner = null
+            pickerLauncher = null
+        }
+    }
+
+    /** The activity forwards the picker's result here. */
+    fun onPickerResult(uris: List<Uri>) {
+        val continuation = pendingPick
+        pendingPick = null
+        if (uris.isEmpty()) {
+            if (continuation != null && continuation.isActive) continuation.resume(emptyList())
+            return
+        }
+        val sources = uris.map { uri ->
+            AndroidImportSource(uri, hintName(uri), mimeType = null, persistable = true)
+        }
+        if (continuation != null && continuation.isActive) {
+            continuation.resume(sources)
+        } else {
+            VersoLog.w("Import", "picker returned files with no import waiting")
+        }
+    }
+
+    /** The activity forwards onCreate's first intent and onNewIntent here. */
+    fun onIntent(intent: Intent?) {
+        if (intent == null) return
+        val sources = when (intent.action) {
+            Intent.ACTION_VIEW -> {
+                val uri = intent.data ?: clipUris(intent).firstOrNull()
+                listOfNotNull(uri?.let { sourceFor(intent, it) })
+            }
+            Intent.ACTION_SEND -> {
+                val uri = streamUri(intent) ?: clipUris(intent).firstOrNull()
+                listOfNotNull(uri?.let { sourceFor(intent, it) })
+            }
+            Intent.ACTION_SEND_MULTIPLE -> {
+                val uris = streamUris(intent).ifEmpty { clipUris(intent) }
+                uris.distinct().map { sourceFor(intent, it) }
+            }
+            else -> emptyList()
+        }
+        if (sources.isNotEmpty()) {
+            incomingChannel.trySend(sources)
+        }
+    }
+
+    override suspend fun pickBooks(): List<ImportSource> = suspendCancellableCoroutine { continuation ->
+        if (!continuation.isActive) return@suspendCancellableCoroutine
+        if (pendingPick != null) {
+            continuation.resume(emptyList())
+            return@suspendCancellableCoroutine
+        }
+        val launch = pickerLauncher
+        if (launch == null) {
+            continuation.resume(emptyList())
+            return@suspendCancellableCoroutine
+        }
+        pendingPick = continuation
+        continuation.invokeOnCancellation {
+            if (pendingPick === continuation) pendingPick = null
+        }
+        try {
+            launch()
+        } catch (e: Exception) {
+            VersoLog.e("Import", "launching the picker failed: $e")
+            if (pendingPick === continuation) pendingPick = null
+            if (continuation.isActive) continuation.resume(emptyList())
+        }
+    }
+
+    override suspend fun open(source: ImportSource): OpenedImport? {
+        val android = source as? AndroidImportSource ?: return null
+        return withContext(Dispatchers.IO) {
+            val resolver = context.contentResolver
+            val uri = android.uri
+            if (android.persistable) {
+                try {
+                    resolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    android.tookPersistable.set(true)
+                } catch (e: SecurityException) {
+                    VersoLog.w("Import", "no persistable read grant for $uri: $e")
+                } catch (e: Exception) {
+                    VersoLog.w("Import", "taking persistable grant for $uri failed: $e")
+                }
+            }
+            val displayName = queryDisplayName(resolver, uri) ?: android.displayName
+            val mimeType = try {
+                resolver.getType(uri)
+            } catch (e: Exception) {
+                VersoLog.w("Import", "reading MIME type for $uri failed: $e")
+                null
+            } ?: android.mimeType
+            val descriptor = try {
+                resolver.openFileDescriptor(uri, "r")
+            } catch (e: Exception) {
+                VersoLog.e("Import", "opening $uri failed: $e")
+                null
+            }
+            if (descriptor == null) {
+                VersoLog.e("Import", "no descriptor for $uri")
+                return@withContext null
+            }
+            val fd = try {
+                descriptor.detachFd()
+            } catch (e: Exception) {
+                try {
+                    descriptor.close()
+                } catch (_: Exception) {
+                }
+                VersoLog.e("Import", "detaching descriptor for $uri failed: $e")
+                return@withContext null
+            }
+            if (fd < 0) {
+                VersoLog.e("Import", "invalid descriptor for $uri")
+                return@withContext null
+            }
+            OpenedImport(fd = fd, displayName = displayName, mimeType = mimeType)
+        }
+    }
+
+    override fun release(source: ImportSource) {
+        val android = source as? AndroidImportSource ?: return
+        if (!android.tookPersistable.compareAndSet(true, false)) return
+        try {
+            context.contentResolver.releasePersistableUriPermission(
+                android.uri,
+                Intent.FLAG_GRANT_READ_URI_PERMISSION,
+            )
+        } catch (e: Exception) {
+            VersoLog.w("Import", "releasing URI grant for ${android.uri} failed: $e")
+        }
+    }
+
+    private fun sourceFor(intent: Intent, uri: Uri): AndroidImportSource {
+        val flags = intent.flags
+        val persistable =
+            (flags and Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION) != 0 &&
+                (flags and Intent.FLAG_GRANT_READ_URI_PERMISSION) != 0
+        val mimeType = intent.type?.takeIf { it.isNotBlank() && it != "*/*" }
+        return AndroidImportSource(uri, hintName(uri), mimeType, persistable)
+    }
+
+    private fun hintName(uri: Uri): String =
+        uri.lastPathSegment?.substringAfterLast('/')?.takeIf { it.isNotBlank() } ?: uri.toString()
+
+    private fun queryDisplayName(resolver: ContentResolver, uri: Uri): String? =
+        try {
+            resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+                if (!cursor.moveToFirst()) return@use null
+                val column = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                if (column < 0) null else cursor.getString(column)?.takeIf { it.isNotBlank() }
+            }
+        } catch (e: Exception) {
+            VersoLog.w("Import", "reading display name for $uri failed: $e")
+            null
+        }
+
+    private fun streamUri(intent: Intent): Uri? =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+        } else {
+            @Suppress("DEPRECATION")
+            intent.getParcelableExtra(Intent.EXTRA_STREAM)
+        }
+
+    private fun streamUris(intent: Intent): List<Uri> =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM, Uri::class.java).orEmpty()
+        } else {
+            @Suppress("DEPRECATION")
+            intent.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM).orEmpty()
+        }
+
+    private fun clipUris(intent: Intent): List<Uri> {
+        val clip = intent.clipData ?: return emptyList()
+        return (0 until clip.itemCount).mapNotNull { clip.getItemAt(it).uri }
+    }
+
+    companion object {
+        /** The formats the core reads, matching crates/verso-mobile/src/import.rs. */
+        val MIME_TYPES: Array<String> = arrayOf(
+            "application/epub+zip",
+            "application/pdf",
+            "application/x-fictionbook+xml",
+            "application/fb2+xml",
+            "text/fb2+xml",
+            "application/x-fictionbook",
+            "application/x-cbz",
+            "application/vnd.comicbook+zip",
+            "application/x-cbt",
+            "application/vnd.comicbook+tar",
+            "text/markdown",
+            "text/x-markdown",
+            "text/plain",
+        )
+    }
+}
+
+private class AndroidImportSource(
+    val uri: Uri,
+    private val hintName: String,
+    override val mimeType: String?,
+    val persistable: Boolean,
+) : ImportSource {
+    override val displayName: String get() = hintName
+    val tookPersistable = AtomicBoolean(false)
+}

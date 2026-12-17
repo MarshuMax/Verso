@@ -52,6 +52,13 @@ interface VersoCore {
 
     /** Marks books finished (or unfinished) through the library worker; returns the request id. */
     suspend fun markFinished(ids: List<String>, finished: Boolean): Long?
+
+    /**
+     * Starts importing a file descriptor opened by the platform importer and
+     * returns the request id, or null if the core couldn't start it. The
+     * descriptor belongs to the core once this is called, even on failure.
+     */
+    suspend fun importBook(fd: Int, displayName: String, mimeType: String?): Long?
 }
 
 /** A book in a library snapshot. */

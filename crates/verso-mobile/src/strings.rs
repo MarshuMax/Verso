@@ -96,4 +96,38 @@ mod tests {
         assert_eq!(unknown.name(), "English");
         assert_eq!(english.locales(), vec![LocaleInfo { code: "en".into(), name: "English".into() }]);
     }
+
+    #[test]
+    fn import_messages_word_every_error_and_name_the_size_limits() {
+        let en = Strings::new("en".into());
+        for id in [
+            "import-error-invalid-name",
+            "import-error-unsupported-format",
+            "import-error-name-too-long",
+            "import-error-invalid-book",
+            "import-error-hidden-text",
+            "import-error-duplicate",
+            "import-error-no-space",
+            "import-error-io",
+            "import-error-worker-gone",
+            "import-error-unreadable",
+        ] {
+            assert_ne!(en.t(id.into()), id, "missing {id}");
+        }
+        let limit =
+            |value: &str| en.fmt("import-error-too-large".into(), HashMap::from([("limit".into(), value.into())]));
+        assert!(limit("markdown").contains("16 MB"));
+        assert!(limit("fb2-or-text").contains("256 MB"));
+        assert!(limit("book").contains("2 GB"));
+        assert_eq!(en.count("import-summary-imported".into(), 1), "1 book was imported.");
+        assert_eq!(en.count("import-summary-imported".into(), 2), "2 books were imported.");
+        assert_eq!(en.count("import-summary-failed".into(), 2), "2 files couldn't be imported:");
+        assert_eq!(
+            en.fmt(
+                "import-progress-count".into(),
+                HashMap::from([("done".into(), "1".into()), ("total".into(), "3".into())])
+            ),
+            "1 of 3 files done"
+        );
+    }
 }

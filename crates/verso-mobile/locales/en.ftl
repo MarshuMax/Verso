@@ -55,3 +55,38 @@ library-action-delete = Delete
 library-delete-book-title = Delete book?
 library-delete-book-body = “{ $title }” and its reading progress will be removed from this device.
 common-cancel = Cancel
+common-done = Done
+
+import-books = Import books
+import-progress-title = Importing books
+import-progress-count = { $done } of { $total } files done
+import-progress-current = Importing { $name }
+import-summary-title = Import finished
+import-summary-imported =
+    { $count ->
+        [one] { $count } book was imported.
+       *[other] { $count } books were imported.
+    }
+import-summary-failed =
+    { $count ->
+        [one] { $count } file couldn't be imported:
+       *[other] { $count } files couldn't be imported:
+    }
+import-failure-line = { $name }: { $reason }
+
+import-error-invalid-name = This file's name isn't valid. Try renaming it and importing it again.
+import-error-unsupported-format = Verso doesn't support this file type.
+import-error-name-too-long = This file's name is too long. Try renaming it and importing it again.
+import-error-invalid-book = This file isn't a valid book. It may be damaged or in a different format.
+import-error-too-large =
+    { $limit ->
+        [markdown] This file is larger than the 16 MB limit for Markdown books.
+        [fb2-or-text] This file is larger than the 256 MB limit for FB2 and text books.
+       *[book] This file is larger than the 2 GB limit for books.
+    }
+import-error-hidden-text = Verso doesn't import text files named like README or LICENSE. Try renaming this one.
+import-error-duplicate = This book is already in your library.
+import-error-no-space = There isn't enough free space on your device to import this book.
+import-error-io = Verso couldn't read this file.
+import-error-worker-gone = The library stopped. Reopen Verso and try importing the book again.
+import-error-unreadable = Verso couldn't open this file. Try importing it again.

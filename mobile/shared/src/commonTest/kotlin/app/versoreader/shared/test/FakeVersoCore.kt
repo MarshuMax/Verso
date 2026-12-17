@@ -29,8 +29,11 @@ class FakeVersoCore : VersoCore {
     val listingQueries = mutableListOf<LibraryQuery>()
     val deletedBatches = mutableListOf<List<String>>()
     val finishedMarks = mutableListOf<Pair<List<String>, Boolean>>()
+    val importCalls = mutableListOf<ImportCall>()
+    var importStarts = true
     val detailsById = mutableMapOf<String, BookDetails>()
     private var nextRequest = 100L
+    private var nextImport = 0L
 
     override fun rescan() {
         rescans.value += 1
@@ -69,4 +72,17 @@ class FakeVersoCore : VersoCore {
         finishedMarks += ids to finished
         return ++nextRequest
     }
+
+    override suspend fun importBook(fd: Int, displayName: String, mimeType: String?): Long? {
+        val requestId = ++nextImport
+        importCalls += ImportCall(fd, displayName, mimeType, requestId)
+        return if (importStarts) requestId else null
+    }
 }
+
+data class ImportCall(
+    val fd: Int,
+    val displayName: String,
+    val mimeType: String?,
+    val requestId: Long,
+)
