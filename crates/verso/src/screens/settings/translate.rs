@@ -4,7 +4,6 @@
 use crate::app_store::{Settings, Store, TranslateProvider};
 use crate::gfx::TextRenderer;
 use crate::i18n::L10n;
-use crate::online::translate::{DeepLTier, deepl_tier, parse_deepl_key};
 use crate::platform::TextInput;
 use crate::screens::transfer::TransferScreen;
 use crate::screens::{Action, EventCx};
@@ -14,6 +13,7 @@ use crate::ui::widget::DrawCx;
 use crate::ui::widgets::{ButtonKind, TextField};
 use verso_core::device::Waker;
 use verso_core::geom::Rect;
+use verso_core::online::translate::{DeepLTier, deepl_tier, parse_deepl_key};
 
 use super::PageId;
 use super::input_panel::{InputPanel, PanelEvent};

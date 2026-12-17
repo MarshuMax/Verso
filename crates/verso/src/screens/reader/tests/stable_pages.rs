@@ -37,7 +37,7 @@ fn generated_pages_follow_the_picture_book_rule_and_show_during_a_preview() {
     let map = |length: u64| Arc::new(TextMap { length, ..Default::default() });
     place_text_page(&mut r, 7, 7_200);
     // Before the text map arrives the bar waits blank, not on screen pages.
-    assert_eq!(r.stable_pages(), crate::document::GeneratedPages::Waiting);
+    assert_eq!(r.stable_pages(), verso_core::document::GeneratedPages::Waiting);
     assert_eq!(book_page(&r), None, "blank while the text map is outstanding");
     // 20 screen pages of 2 000 characters: generated pages.
     test_cx(&t, |cx| r.receive(Reply::TextMap { generation: 1, map: map(40_000) }, cx));
@@ -55,7 +55,7 @@ fn generated_pages_follow_the_picture_book_rule_and_show_during_a_preview() {
     r2.pages = 20;
     place_text_page(&mut r2, 7, 900);
     test_cx(&t, |cx| r2.receive(Reply::TextMap { generation: 1, map: map(1_800) }, cx));
-    assert_eq!(r2.stable_pages(), crate::document::GeneratedPages::Screen);
+    assert_eq!(r2.stable_pages(), verso_core::document::GeneratedPages::Screen);
     assert_eq!(book_page(&r2).as_deref(), Some("8 / 20"));
     // A book with no text (length 0) keeps screen pages too.
     let name3 = "stable-pages-picture3";
@@ -64,7 +64,7 @@ fn generated_pages_follow_the_picture_book_rule_and_show_during_a_preview() {
     r3.pages = 20;
     place_text_page(&mut r3, 7, 0);
     test_cx(&t, |cx| r3.receive(Reply::TextMap { generation: 1, map: map(0) }, cx));
-    assert_eq!(r3.stable_pages(), crate::document::GeneratedPages::Screen);
+    assert_eq!(r3.stable_pages(), verso_core::document::GeneratedPages::Screen);
     assert_eq!(book_page(&r3).as_deref(), Some("8 / 20"));
     // Two pages per screen: the check divides by pages x columns, so 150
     // characters per screen (75 per page) is still a picture book. The
@@ -77,7 +77,7 @@ fn generated_pages_follow_the_picture_book_rule_and_show_during_a_preview() {
     r4.pages = 20;
     place_text_page(&mut r4, 7, 900);
     test_cx(&t, |cx| r4.receive(Reply::TextMap { generation: 1, map: map(3_000) }, cx));
-    assert_eq!(r4.stable_pages(), crate::document::GeneratedPages::Screen);
+    assert_eq!(r4.stable_pages(), verso_core::document::GeneratedPages::Screen);
     assert_eq!(book_page(&r4).as_deref(), Some("8 / 20"));
     drop(r4);
     remove_store(name4);
@@ -160,7 +160,7 @@ fn a_pdf_shows_screen_pages_without_waiting_for_a_text_map() {
     r.pdf = Some(Default::default());
     r.pages = 20;
     place_text_page(&mut r, 7, 7_200);
-    assert_eq!(r.stable_pages(), crate::document::GeneratedPages::Screen);
+    assert_eq!(r.stable_pages(), verso_core::document::GeneratedPages::Screen);
     assert_eq!(book_page(&r).as_deref(), Some("8 / 20"), "screen pages at once, no map to wait for");
     drop(r);
     remove_store(name);
@@ -202,9 +202,12 @@ fn picture_book_decision_is_latched_when_the_text_map_arrives() {
     r.pages = 20;
     place_text_page(&mut r, 7, 7_200);
     test_cx(&t, |cx| r.receive(Reply::TextMap { generation: 1, map: map(40_000) }, cx));
-    assert!(matches!(r.stable_pages(), crate::document::GeneratedPages::Generated(_)));
+    assert!(matches!(r.stable_pages(), verso_core::document::GeneratedPages::Generated(_)));
     r.pages = 500;
-    assert!(matches!(r.stable_pages(), crate::document::GeneratedPages::Generated(_)), "relayout doesn't re-evaluate");
+    assert!(
+        matches!(r.stable_pages(), verso_core::document::GeneratedPages::Generated(_)),
+        "relayout doesn't re-evaluate"
+    );
     assert_eq!(book_page(&r).as_deref(), Some("5 / 23"));
     // And the other way: decided picture book at 20 pages (90/page) stays
     // screen pages even if a relayout drops to 2 pages (900/page).
@@ -214,9 +217,9 @@ fn picture_book_decision_is_latched_when_the_text_map_arrives() {
     r2.pages = 20;
     place_text_page(&mut r2, 7, 900);
     test_cx(&t, |cx| r2.receive(Reply::TextMap { generation: 1, map: map(1_800) }, cx));
-    assert_eq!(r2.stable_pages(), crate::document::GeneratedPages::Screen);
+    assert_eq!(r2.stable_pages(), verso_core::document::GeneratedPages::Screen);
     r2.pages = 2;
-    assert_eq!(r2.stable_pages(), crate::document::GeneratedPages::Screen, "still latched");
+    assert_eq!(r2.stable_pages(), verso_core::document::GeneratedPages::Screen, "still latched");
     drop(r);
     drop(r2);
     remove_store(name);
@@ -225,10 +228,10 @@ fn picture_book_decision_is_latched_when_the_text_map_arrives() {
 
 #[test]
 fn contents_labels_use_chapter_starts_and_menu_slider_interpolates() {
-    use crate::document::TocEntry;
     use crate::reader::TextMap;
     use crate::screens::reader_menu::slider_offset;
     use std::collections::HashMap;
+    use verso_core::document::TocEntry;
     use verso_core::page_layout::PageNumbers;
     let name = "stable-pages-contents";
     remove_store(name);
@@ -282,25 +285,25 @@ fn contents_labels_use_chapter_starts_and_menu_slider_interpolates() {
 
 #[test]
 fn notes_list_labels_use_the_saved_annotations_offsets() {
-    use crate::document::thread::Resolved;
-    use crate::document::{GeneratedPages, StablePages};
     use crate::screens::reader::annotations::{State, View};
+    use verso_core::document::thread::Resolved;
+    use verso_core::document::{GeneratedPages, StablePages};
     use verso_core::page_layout::PageNumbers;
     let t = Theme::for_dpi(300);
     let screen = Rect::new(0, 0, 1072, 1448);
     let mut state = State::default();
     state.ready = true;
-    let ann = |id: &str, start: &str| crate::annotations::Annotation {
+    let ann = |id: &str, start: &str| verso_core::annotations::Annotation {
         version: 1,
-        kind: crate::annotations::Kind::Highlight,
+        kind: verso_core::annotations::Kind::Highlight,
         style: Default::default(),
         color: Default::default(),
         id: id.into(),
         book: "book".into(),
         fingerprint: "content".into(),
-        range: crate::document::TextRange {
-            start: crate::document::Position(start.into()),
-            end: crate::document::Position("/b".into()),
+        range: verso_core::document::TextRange {
+            start: verso_core::document::Position(start.into()),
+            end: verso_core::document::Position("/b".into()),
         },
         quotation: "Quote".into(),
         created: "2026-11-15".into(),
@@ -316,8 +319,8 @@ fn notes_list_labels_use_the_saved_annotations_offsets() {
         Resolved { index: 0, page: Some(2), last: 2, offset: Some(0) },
         Resolved { index: 1, page: Some(6), last: 6, offset: Some(7_200) },
     ];
-    let empty_map = crate::document::PageMap::default();
-    let numbering = crate::document::PageNumbering {
+    let empty_map = verso_core::document::PageMap::default();
+    let numbering = verso_core::document::PageNumbering {
         map: &empty_map,
         mode: PageNumbers::Book,
         hidden: crate::reader::hidden::Hidden::none(),

@@ -2,9 +2,9 @@
 //! `text_page`, `at`, `with_bars`, `draw_reader`, `tap_at`, `refreshes`.
 //! The tests are in `tests/`.
 use super::*;
-use crate::document::thread::ImageRequest;
-use crate::stats::tracker::PageMark;
-use crate::store::BookState;
+use verso_core::document::thread::ImageRequest;
+use verso_core::stats::tracker::PageMark;
+use verso_core::store::BookState;
 
 mod ending;
 mod hidden;

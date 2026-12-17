@@ -39,7 +39,7 @@ pub(super) fn offer() -> verso_update::check::Offer {
 /// mode, many sleep pictures, Translate with DeepL with and without a key.
 #[test]
 fn every_page_fits_every_screen() {
-    use crate::library::app_work::{Pictures, Ready};
+    use verso_core::library::app_work::{Pictures, Ready};
     let dir = tempfile::tempdir().unwrap();
     let store = store(&dir).with_page_buttons(true).with_accelerometer(true).with_page_animation(true);
     let folders = ["/mnt/us/documents/Books from the library sale", "/mnt/us/documents/Calibre exports/Fiction"];
@@ -111,13 +111,13 @@ fn every_page_fits_every_screen() {
                 ..Default::default()
             };
             sync.update_settings(|s| s.progress_sync = sync_cfg.clone()).unwrap();
-            let long_net = crate::sync::SyncError::Network(
+            let long_net = verso_core::sync::SyncError::Network(
             "dns error: failed to lookup address information for very-long-hostname.local.example.com: Name or service not known".into(),
         );
             let login = sync_cfg.login();
             let statuses = [
-                crate::sync::service::Status { stopped: Some(login.clone()), ..Default::default() },
-                crate::sync::service::Status {
+                verso_core::sync::service::Status { stopped: Some(login.clone()), ..Default::default() },
+                verso_core::sync::service::Status {
                     last: Some((0, Err(long_net.clone()))),
                     last_login: Some(login),
                     stopped: None,

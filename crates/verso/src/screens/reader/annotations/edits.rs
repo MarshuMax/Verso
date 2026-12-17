@@ -81,7 +81,7 @@ impl State {
     pub fn set_range(
         &mut self,
         index: usize,
-        range: crate::document::TextRange,
+        range: verso_core::document::TextRange,
         quotation: String,
         chapter: String,
         generation: u64,
@@ -92,7 +92,7 @@ impl State {
     pub(super) fn set_range_with(
         &mut self,
         index: usize,
-        range: crate::document::TextRange,
+        range: verso_core::document::TextRange,
         quotation: String,
         chapter: String,
         generation: u64,

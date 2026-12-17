@@ -93,7 +93,7 @@ impl View {
                             .unwrap_or_default();
                         let text = format!(
                             "{header}{}\n\n{}{note_section}",
-                            crate::annotations::created_local(&a.created),
+                            verso_core::annotations::created_local(&a.created),
                             match a.kind {
                                 Kind::Highlight => a.quotation.clone(),
                                 Kind::Bookmark => {

@@ -3,15 +3,15 @@
 //! strips of Stack covers behind the front one.
 use crate::app_store::Store;
 use crate::gfx::Canvas;
-use crate::library::{
-    Book, Cover,
-    covers::{self, CoverImage},
-};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
 use verso_core::geom::Rect;
 use verso_core::gfx::{ColorMode, dither_picture};
+use verso_core::library::{
+    Book, Cover,
+    covers::{self, CoverImage},
+};
 
 /// How a decoded cover is fitted to its slot.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -745,7 +745,7 @@ mod tests {
         for i in 0..=fits {
             let id = i.to_string();
             image::GrayImage::from_pixel(w as u32, h as u32, image::Luma([i as u8]))
-                .save(crate::library::covers::in_shard(store.tile_cover_path(&id, w as u32, h as u32)))
+                .save(verso_core::library::covers::in_shard(store.tile_cover_path(&id, w as u32, h as u32)))
                 .unwrap();
         }
         let mut cache = Thumbnails::default();
@@ -768,10 +768,10 @@ mod tests {
         let (w, h) = (209, 313);
         for id in ["a", "b"] {
             image::GrayImage::from_pixel(covers::WIDTH, covers::HEIGHT, image::Luma([136]))
-                .save(crate::library::covers::in_shard(store.cover_path(id)))
+                .save(verso_core::library::covers::in_shard(store.cover_path(id)))
                 .unwrap();
             image::GrayImage::from_pixel(covers::SMALL_WIDTH, covers::SMALL_HEIGHT, image::Luma([51]))
-                .save(crate::library::covers::in_shard(store.small_cover_path(id)))
+                .save(verso_core::library::covers::in_shard(store.small_cover_path(id)))
                 .unwrap();
         }
         let spec = |id: &str, fit| CoverSpec { book_id: id.into(), key: id.into(), w, h, fit };

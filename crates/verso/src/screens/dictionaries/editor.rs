@@ -76,7 +76,7 @@ impl Dictionaries {
         // Use the backend's validation before closing the editor.
         let mut preferences = Preferences { sets: self.sets.clone() };
         if let Err(error) = preferences.edit(edit.clone()) {
-            let msg = if error == crate::dictionary::sets::EditError::InvalidLanguageTag {
+            let msg = if error == verso_core::dictionary::sets::EditError::InvalidLanguageTag {
                 cx.l10n.t("dicts-invalid-language-tag").into_owned()
             } else {
                 crate::screens::format::dictionary_edit_error_text(error).to_owned()

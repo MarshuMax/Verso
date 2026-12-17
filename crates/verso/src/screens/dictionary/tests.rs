@@ -4,10 +4,7 @@
 use super::*;
 use crate::{
     app_store::Store,
-    dictionary::{Preference, sets::Preferences},
     gfx::{Canvas, Icon, IconRenderer},
-    net::test_server::{Reply as Http, Server},
-    online::Service,
     ui::gesture::Direction,
 };
 use std::{
@@ -20,6 +17,11 @@ use std::{
 };
 use verso_core::device::Waker;
 use verso_core::network::Link;
+use verso_core::{
+    dictionary::{Preference, sets::Preferences},
+    net::test_server::{Reply as Http, Server},
+    online::Service,
+};
 
 mod basics;
 mod card;
@@ -104,8 +106,8 @@ fn tap(lookup: &mut Lookup, point: verso_core::geom::Point, t: &Theme, screen: R
     })
 }
 
-fn reply(lookup: &Lookup) -> crate::dictionary::worker::Reply {
-    crate::dictionary::worker::Reply {
+fn reply(lookup: &Lookup) -> verso_core::dictionary::worker::Reply {
+    verso_core::dictionary::worker::Reply {
         id: lookup.request,
         matches: lookup.matches.clone(),
         complete: true,

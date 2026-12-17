@@ -90,7 +90,7 @@ pub(super) fn content(
     state: &State,
     pending: bool,
     long: bool,
-    warnings: &[crate::dictionary::worker::Warning],
+    warnings: &[verso_core::dictionary::worker::Warning],
     forms_hint: bool,
     t: &Theme,
     l10n: L10n,

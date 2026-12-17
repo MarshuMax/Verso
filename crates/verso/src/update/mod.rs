@@ -36,11 +36,11 @@ use verso_update::launcher::{self, Rollback};
 use verso_update::stage::{AWAKE_MARKER, Staged};
 use verso_update::{INSTALLED_PATH, Installed, MAX_MANIFEST_BYTES, MAX_SIGNATURE_BYTES, Manifest, Version};
 
-use crate::net::{Client, FetchError};
 use crate::platform::awake;
 use crate::platform::wifi::{self, Hold, Keeper};
 use download::{DownloadError, Pacer, Step};
 use verso_core::device::{Battery, Waker};
+use verso_core::net::{Client, FetchError};
 use verso_core::network::{Link, Unreached, Wait};
 use whats_new::{Due, WhatsNew};
 
@@ -176,7 +176,7 @@ impl Source {
     }
 }
 
-pub use crate::net::Timeouts;
+pub use verso_core::net::Timeouts;
 
 /// The simulator's extra trusted key (`VERSO_UPDATE_KEY`). Never on the
 /// Kindle: only the built-in keys may sign what it installs.
@@ -561,7 +561,7 @@ struct KeepAwake<'a> {
 /// [`KeepAwake`] that owns its updater, for dictionary downloads.
 pub(crate) struct AwakeGuard(Arc<Updates>);
 
-pub use crate::clock::unix_now;
+pub use verso_core::clock::unix_now;
 
 #[cfg(test)]
 mod tests;

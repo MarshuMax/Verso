@@ -108,7 +108,7 @@ impl Screen for Reader {
         // alone. The layout screen shows them live.
         let bare = matches!(self.overlay, Overlay::None);
         if self.bars.live_due || bare && !self.bars.drawn_bare || matches!(self.overlay, Overlay::Layout(_)) {
-            self.bars.clock = crate::clock::LocalTime::now();
+            self.bars.clock = verso_core::clock::LocalTime::now();
             self.bars.battery = cx.battery;
             self.bars.live_due = false;
         }

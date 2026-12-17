@@ -143,9 +143,9 @@ pub(super) fn progress(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::document::{Position, TocEntry};
     use crate::gfx::{Canvas, IconRenderer, TextRenderer};
     use crate::ui::theme::Theme;
+    use verso_core::document::{Position, TocEntry};
     use verso_core::page_layout::BarItem;
 
     /// Renders the bars on a blank 600 × 800 page at 150 dpi.

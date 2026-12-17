@@ -81,7 +81,7 @@ pub fn newest_unseen_crash(data: &Path) -> Option<CrashNotice> {
 
 /// Marks `filename` as seen so the Home notice isn't shown again for this crash.
 pub fn dismiss_crash(data: &Path, filename: &str) -> Result<()> {
-    crate::store::atomic_bytes(&seen_path(data), format!("{filename}\n").as_bytes())
+    verso_core::store::atomic_bytes(&seen_path(data), format!("{filename}\n").as_bytes())
 }
 
 /// Locates `report.sh`: installed under `<storage_root>/verso/tools/report.sh`,

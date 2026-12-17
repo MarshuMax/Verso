@@ -28,7 +28,7 @@ fn search_preserves_scope_query_result_page_and_underlying_navigation() -> anyho
                 &id,
                 &BookState {
                     progress: 4321,
-                    position: crate::document::Position("anchor".into()),
+                    position: verso_core::document::Position("anchor".into()),
                     ..Default::default()
                 },
             )

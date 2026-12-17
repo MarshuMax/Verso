@@ -31,10 +31,6 @@
 //! A book's sleep cover is prepared the same way, at the panel size, into
 //! `cache/sleep/covers/` ([`prepare_cover`]).
 
-use super::app_work::{AppWork, Outcome, Pictures, Ready};
-use super::covers::{self, CoverImage};
-use super::sort::Natural;
-use super::{Book, Stamp};
 use crate::app_store::{SavedSettings, SleepBackground, SleepFit, SleepOrder, SleepShow, Store};
 use anyhow::{Context, Result, ensure};
 use image::metadata::Orientation;
@@ -48,6 +44,10 @@ use std::sync::{Arc, LazyLock};
 use std::time::{Duration, Instant};
 use verso_core::geom::Rect;
 use verso_core::gfx::{ColorMode, luma};
+use verso_core::library::app_work::{AppWork, Outcome, Pictures, Ready};
+use verso_core::library::covers::{self, CoverImage};
+use verso_core::library::sort::Natural;
+use verso_core::library::{Book, Stamp};
 
 /// 2: see-through pixels are kept instead of put on black.
 const VERSION: u8 = 2;
@@ -179,7 +179,7 @@ impl Picture {
             CompressionType::Fast,
             FilterType::Adaptive,
         ))?;
-        crate::store::atomic_bytes(path, bytes.get_ref())
+        verso_core::store::atomic_bytes(path, bytes.get_ref())
     }
 }
 
@@ -453,7 +453,7 @@ fn list(dir: &Path) -> (Vec<(String, PathBuf, Stamp)>, usize) {
                 subfolders += 1;
             }
             let meta = Some(meta).filter(|m| m.is_file())?;
-            let stamp = super::worker::stamp(&meta).ok()?;
+            let stamp = verso_core::library::worker::stamp(&meta).ok()?;
             Some((name, path, stamp))
         })
         .collect();
@@ -807,7 +807,7 @@ pub fn prepare_cover(
     }
     let mut source = book.clone();
     if source.metadata.cover.is_none()
-        && let Ok(metadata) = super::read_metadata(&source.path)
+        && let Ok(metadata) = verso_core::library::read_metadata(&source.path)
     {
         source.metadata = metadata;
     }
@@ -860,11 +860,11 @@ fn prune_covers(kept: &Path) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::library::LibraryIndex;
-    use crate::library::worker::{Worker, scan};
-    use crate::store::BookState;
     use image::GenericImageView;
     use verso_core::device::Waker;
+    use verso_core::library::LibraryIndex;
+    use verso_core::library::worker::{Worker, scan};
+    use verso_core::store::BookState;
 
     const W: u32 = 30;
     const H: u32 = 40;

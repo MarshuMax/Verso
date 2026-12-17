@@ -5,8 +5,8 @@ use super::*;
 
 #[test]
 fn jumps_offer_one_tap_back_until_the_next_page_turn() {
-    use crate::document::TocEntry;
     use crate::gfx::{Canvas, IconRenderer, TextRenderer};
+    use verso_core::document::TocEntry;
     use verso_core::geom::Point;
     let theme = Theme::for_dpi(150);
     let (mut r, commands) = test_reader("jump-back");
@@ -54,7 +54,7 @@ fn jumps_offer_one_tap_back_until_the_next_page_turn() {
     arrive(&mut r, 9);
     assert_eq!(r.back_label(), "Back to p. 4 · One");
     // In Book pages mode, the pill uses the book label, or falls back before the first marker.
-    r.page_map = PageMap { entries: vec![crate::document::PageMapEntry { label: "12".into(), page: 3 }] };
+    r.page_map = PageMap { entries: vec![verso_core::document::PageMapEntry { label: "12".into(), page: 3 }] };
     r.settings.page_numbers = Some(verso_core::page_layout::PageNumbers::Book);
     assert_eq!(r.back_label(), "Back to p. 12 · One");
     r.page_map.entries[0].page = 5;
@@ -100,8 +100,8 @@ fn jumps_offer_one_tap_back_until_the_next_page_turn() {
 
 #[test]
 fn a_footnote_marker_opens_its_note_and_other_links_jump() {
-    use crate::document::{Link, Note};
     use crate::gfx::{Canvas, IconRenderer, TextRenderer};
+    use verso_core::document::{Link, Note};
     use verso_core::geom::Point;
     let theme = Theme::for_dpi(150);
     let (mut r, commands) = test_reader("footnotes");
@@ -188,8 +188,8 @@ fn a_footnote_marker_opens_its_note_and_other_links_jump() {
 
 #[test]
 fn holding_a_picture_opens_the_viewer_before_text_selection() {
-    use crate::document::{ViewerImage, ViewerPixels};
     use crate::platform::Update;
+    use verso_core::document::{ViewerImage, ViewerPixels};
     use verso_core::geom::Point;
     let theme = Theme::for_dpi(150); // 8 mm is 47 px
     let (mut r, commands) = test_reader("image-viewer");
@@ -548,7 +548,7 @@ fn contents_opened_while_book_is_opening_populates_when_contents_arrive() {
         starts: starts.into_iter().map(|(p, o)| (p.into(), o)).collect(),
         ..Default::default()
     }));
-    r.hidden_sections(vec![crate::store::HiddenSection { position: "appendix".into(), level: 1 }]);
+    r.hidden_sections(vec![verso_core::store::HiddenSection { position: "appendix".into(), level: 1 }]);
     r.open_contents(&theme);
     let Overlay::Contents(contents) = &r.overlay else { panic!("Contents closed") };
     assert!(contents.shows_loading());
@@ -664,7 +664,7 @@ fn showing_or_failing_the_target_page_ends_a_pending_repaint() {
 
 #[test]
 fn a_link_reply_leaves_a_hold_that_started_meanwhile_its_touch() {
-    use crate::document::{Link, Note};
+    use verso_core::document::{Link, Note};
     use verso_core::geom::Point;
     let theme = Theme::for_dpi(150);
     let (mut r, commands) = test_reader("late-link");

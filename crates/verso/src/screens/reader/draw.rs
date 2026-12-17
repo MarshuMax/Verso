@@ -54,7 +54,7 @@ impl Reader {
             // a line reads at Kaleido's half-resolution colour.
             let line = t.mm(0.2).max(1);
             let line = if cx.canvas.mode() == verso_core::gfx::ColorMode::Color32 { line * 3 / 2 } else { line };
-            crate::document::thread::Paint::draw(&page.painted, cx.canvas, line);
+            verso_core::document::thread::Paint::draw(&page.painted, cx.canvas, line);
         }
         if matching_page && let Some((_, rects)) = &self.highlight {
             for rect in rects {
@@ -112,7 +112,7 @@ pub(super) fn bar_data<'a>(
     target: usize,
     pages: usize,
     bars: &'a BarState,
-    stable: crate::document::GeneratedPages,
+    stable: verso_core::document::GeneratedPages,
     l10n: crate::i18n::L10n,
 ) -> reader::bars::BarData<'a> {
     let measured = bars.speed.value().or_else(|| bars.global_speed.value());

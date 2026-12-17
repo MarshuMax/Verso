@@ -3,13 +3,13 @@
 //! worker's sleep work can keep them.
 use super::settings::{Settings, normalize_settings, read_settings};
 use super::{core_config, unread_settings};
-use crate::store::atomic;
 use anyhow::Result;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use verso_core::config::SharedConfig;
 use verso_core::lock::MutexExt;
 use verso_core::paths::CorePaths;
+use verso_core::store::atomic;
 use verso_core::sync::config::ReadestLogin;
 
 pub struct SavedSettings {

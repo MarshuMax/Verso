@@ -16,24 +16,24 @@ use verso_update::check::ModuleRefusal;
 use verso_update::launcher::Reason;
 
 use crate::app_store::AutoRotate;
-use crate::clock::LocalDateTime;
 use crate::i18n::L10n;
-use crate::library::Metadata;
-use crate::library::groups::{Browse, Group, ReadingStatus};
-use crate::library::language::DetectedLanguage;
-use crate::library::sort::Sort;
-use crate::net::FetchError;
-use crate::online::Error as OnlineError;
-use crate::online::translate::KeyError;
 use crate::platform::{NetError, ssh};
-use crate::sync::SyncError;
-use crate::sync::service::SignInError;
 use crate::update::download::{DownloadError, MIN_BATTERY};
 use crate::update::{CheckError, CheckFailure, OfferSource, Status};
 use verso_core::annotations::mark::{Color, Style};
+use verso_core::clock::LocalDateTime;
 use verso_core::dictionary::languages::normalize_language;
+use verso_core::library::Metadata;
+use verso_core::library::groups::{Browse, Group, ReadingStatus};
+use verso_core::library::language::DetectedLanguage;
+use verso_core::library::sort::Sort;
+use verso_core::net::FetchError;
+use verso_core::online::Error as OnlineError;
+use verso_core::online::translate::KeyError;
 use verso_core::page_layout::BarItem;
+use verso_core::sync::SyncError;
 use verso_core::sync::config::{AddressError, Preset};
+use verso_core::sync::service::SignInError;
 
 const SHORT_MONTH_KEYS: [&str; 12] = [
     "month-short-1",
@@ -363,7 +363,7 @@ pub fn series_label(meta: &Metadata, l10n: L10n) -> Option<String> {
     if meta.series.is_empty() {
         return None;
     }
-    let number = crate::library::series_number(&meta.series_index);
+    let number = verso_core::library::series_number(&meta.series_index);
     Some(if number.is_empty() {
         meta.series.clone()
     } else {
@@ -636,8 +636,8 @@ pub fn sync_address_error(why: AddressError, l10n: L10n) -> Cow<'static, str> {
 }
 
 /// A translation service's name (`Google Translate`, `DeepL`).
-pub fn translate_service(provider: crate::online::translate::Provider, l10n: L10n) -> Cow<'static, str> {
-    use crate::online::translate::Provider;
+pub fn translate_service(provider: verso_core::online::translate::Provider, l10n: L10n) -> Cow<'static, str> {
+    use verso_core::online::translate::Provider;
     match provider {
         Provider::Google => l10n.t("lookup-provider-google"),
         Provider::DeepL => Cow::Borrowed("DeepL"),

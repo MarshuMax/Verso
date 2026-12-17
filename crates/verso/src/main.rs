@@ -27,37 +27,20 @@ compile_error!("Enable exactly one backend: `desktop` (default), `kindle` or `ko
 #[cfg(not(any(feature = "desktop", feature = "kindle", feature = "kobo")))]
 compile_error!("Enable a backend: `desktop` (default), `kindle` or `kobo`.");
 
-mod annotations;
 mod app;
 mod app_store;
 mod calibre;
-pub use verso_core::clock;
-mod dictionary;
 mod document;
 mod frame_watch;
 mod gfx;
 mod guide;
 mod i18n;
-// Used by the check on open and the bulk import.
-#[cfg_attr(not(test), allow(dead_code))]
-mod koreader;
 mod library;
 mod logging;
-mod markdown;
-pub use verso_core::download;
-pub use verso_core::net;
-mod online;
-// Only the resolvers and search templates so far; later phases use them.
-#[cfg_attr(not(test), allow(dead_code))]
-mod opds;
 mod platform;
 mod reader;
 mod report;
 mod screens;
-mod stats;
-mod store;
-#[allow(dead_code)] // the offer card and the Settings page (Sync now, Test connection) are still to come
-mod sync;
 mod touch_timeline;
 mod transfer;
 mod ui;
@@ -245,7 +228,7 @@ fn start_screens(
     name: Option<&str>,
     theme: &ui::theme::Theme,
     rect: verso_core::geom::Rect,
-    worker: std::rc::Rc<document::thread::Worker>,
+    worker: std::rc::Rc<verso_core::document::thread::Worker>,
     store: app_store::Store,
     net: std::sync::Arc<screens::top_drawer::DrawerWorker>,
 ) -> Result<Vec<Box<dyn Screen>>> {
@@ -289,7 +272,7 @@ fn relayout_screens(
     name: Option<&str>,
     theme: &ui::theme::Theme,
     rect: verso_core::geom::Rect,
-    worker: std::rc::Rc<document::thread::Worker>,
+    worker: std::rc::Rc<verso_core::document::thread::Worker>,
     store: app_store::Store,
     net: std::sync::Arc<screens::top_drawer::DrawerWorker>,
     state: &screens::RelayoutState,
@@ -322,23 +305,26 @@ fn run() -> Result<i32> {
     if std::env::var("VERSO_SEARCH_BENCH").as_deref() == Ok("1") {
         let store = platform::storage::open_store();
         let ranks = store.opened().unwrap_or_default().ranks();
-        println!("{}", library::search::benchmark(&store.library(), &ranks));
+        println!("{}", verso_core::library::search::benchmark(&store.library(), &ranks));
         return Ok(0);
     }
     if std::env::var("VERSO_GROUPS_BENCH").as_deref() == Ok("1") {
-        println!("{}", library::groups::benchmark(5000));
+        println!("{}", verso_core::library::groups::benchmark(5000));
         return Ok(0);
     }
     if std::env::var("VERSO_PREVIEW_BENCH").as_deref() == Ok("1") {
         let store = platform::storage::open_store();
-        println!("{}", library::previews::benchmark(&store, &store.library(), &store.library_folders()));
+        println!("{}", verso_core::library::previews::benchmark(&store, &store.library(), &store.library_folders()));
         return Ok(0);
     }
     if std::env::var("VERSO_FONT_BENCH").as_deref() == Ok("1") {
         // Starts the book engine the way the book thread does: with the font
         // list from the last start, or writing it when there is none.
         let started = Instant::now();
-        let engine = document::CreEngine::new(document::Paths::for_device(&platform::storage::core_paths()), 300)?;
+        let engine = verso_core::document::CreEngine::new(
+            verso_core::document::Paths::for_device(&platform::storage::core_paths()),
+            300,
+        )?;
         println!(
             "fonts: {} faces, engine ready in {:?}, font hash {:08x}",
             engine.fonts().len(),
@@ -348,12 +334,12 @@ fn run() -> Result<i32> {
         return Ok(0);
     }
     if std::env::var("VERSO_LANGUAGE_BENCH").as_deref() == Ok("1") {
-        println!("{}", library::language::benchmark(&platform::storage::open_store().library()));
+        println!("{}", verso_core::library::language::benchmark(&platform::storage::open_store().library()));
         return Ok(0);
     }
     if std::env::var("VERSO_COVER_BENCH").as_deref() == Ok("1") {
         let store = platform::storage::open_store();
-        println!("{}", library::covers::benchmark(&store, &store.library()));
+        println!("{}", verso_core::library::covers::benchmark(&store, &store.library()));
         return Ok(0);
     }
     let started = Instant::now();
@@ -422,7 +408,8 @@ fn run() -> Result<i32> {
     let theme = ui::theme::Theme::for_dpi(info.dpi);
     let bounds = verso_core::geom::Rect::new(0, 0, info.width as i32, info.height as i32);
     let setup = document::prelayout::book_thread_setup;
-    let worker = std::rc::Rc::new(document::thread::Worker::new(setup, info.dpi, info.color, platform.waker()));
+    let worker =
+        std::rc::Rc::new(verso_core::document::thread::Worker::new(setup, info.dpi, info.color, platform.waker()));
     let store = store.with_fonts(worker.shared_fonts());
     worker.set_dark(settings.dark_mode);
     let t_screen = Instant::now();
@@ -879,7 +866,10 @@ fn run() -> Result<i32> {
                 store.updates().check_on_connect(&platform.waker());
             }
             if settings.progress_sync.on {
-                store.sync().send(sync::service::Job::Flush { trigger: sync::service::Trigger::Joined, battery: None });
+                store.sync().send(verso_core::sync::service::Job::Flush {
+                    trigger: verso_core::sync::service::Trigger::Joined,
+                    battery: None,
+                });
             }
         }
     }

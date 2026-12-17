@@ -23,8 +23,8 @@
 use super::opening::load_states;
 use super::*;
 use crate::i18n::L10n;
-use crate::library::groups::{self, Group, ReadingStatus};
 use crate::screens::format;
+use verso_core::library::groups::{self, Group, ReadingStatus};
 
 /// A view name's letters at most, in the button's style (Inter SemiBold,
 /// `small`): its slot is sized without text measurement, which layout

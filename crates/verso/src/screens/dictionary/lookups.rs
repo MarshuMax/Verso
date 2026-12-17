@@ -254,7 +254,7 @@ impl Lookup {
                 self.catalog
                     .iter()
                     .filter(|d| !d.disabled)
-                    .filter_map(|d| d.error.clone().map(crate::dictionary::worker::Warning::Plain)),
+                    .filter_map(|d| d.error.clone().map(verso_core::dictionary::worker::Warning::Plain)),
             );
             self.active_set = reply.active_set;
             self.set_known = true;

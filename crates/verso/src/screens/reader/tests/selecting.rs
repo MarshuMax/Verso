@@ -5,7 +5,7 @@ use super::*;
 
 #[test]
 fn extension_bar_never_takes_a_selection_handle_or_a_drag_through_its_strip() {
-    use crate::document::{Selection, TextRange};
+    use verso_core::document::{Selection, TextRange};
     use verso_core::geom::{Point, Rect};
     let (mut r, _commands) = test_reader("extension-handle");
     let theme = Theme::for_dpi(150);
@@ -51,7 +51,7 @@ fn extension_bar_never_takes_a_selection_handle_or_a_drag_through_its_strip() {
 
 #[test]
 fn the_dictionary_card_acts_on_the_book_selection_and_yields_handles_beside_it() {
-    use crate::document::{Selection, TextRange};
+    use verso_core::document::{Selection, TextRange};
     use verso_core::geom::{Point, Rect};
     let theme = Theme::for_dpi(150);
     let (mut r, commands) = test_reader("lookup-actions");
@@ -156,15 +156,15 @@ fn the_dictionary_card_acts_on_the_book_selection_and_yields_handles_beside_it()
 
 #[test]
 fn a_long_press_stays_offline_and_sleeping_or_closing_drops_online_lookups() {
-    use crate::{
-        document::{Selection, TextRange},
-        online::Service,
-    };
     use std::sync::{Arc, Condvar, Mutex};
     use verso_core::geom::{Point, Rect};
     use verso_core::network::Link;
+    use verso_core::{
+        document::{Selection, TextRange},
+        online::Service,
+    };
     let theme = Theme::for_dpi(150);
-    let server = crate::net::test_server::Server::start(vec![]);
+    let server = verso_core::net::test_server::Server::start(vec![]);
     // Reading the link, which each request starts with, waits for the gate.
     let gate = Arc::new((Mutex::new((false, 0)), Condvar::new()));
     let read = gate.clone();
@@ -256,7 +256,7 @@ fn a_long_press_stays_offline_and_sleeping_or_closing_drops_online_lookups() {
 
 #[test]
 fn the_highlight_follows_each_dictionarys_match_and_a_drag_looks_up_the_passage_alone() {
-    use crate::document::{ContextUnit, LookupContext, Selection, TextRange};
+    use verso_core::document::{ContextUnit, LookupContext, Selection, TextRange};
     use verso_core::geom::Rect;
     let theme = Theme::for_dpi(150);
     let (mut r, commands) = test_reader("lookup-fit");
@@ -383,7 +383,7 @@ fn the_highlight_follows_each_dictionarys_match_and_a_drag_looks_up_the_passage_
 
 #[test]
 fn the_passage_bar_floats_beside_the_passage_and_yields_its_handles() {
-    use crate::document::{Selection, TextRange};
+    use verso_core::document::{Selection, TextRange};
     use verso_core::geom::{Point, Rect};
     let theme = Theme::for_dpi(150);
     let (mut r, commands) = test_reader("passage-bar");
@@ -460,9 +460,9 @@ fn the_passage_bar_floats_beside_the_passage_and_yields_its_handles() {
     // returns to the bar with the selection kept, and a style saves the
     // highlight with the remembered colour and is remembered.
     use verso_core::annotations::mark::{Color, Style};
-    let book = crate::library::selection_tests::book(1);
+    let book = verso_core::library::selection_tests::book(1);
     r.annotations.service =
-        Some(crate::annotations::worker::Worker::new(r.store.core().clone(), book, r.worker.waker(), None));
+        Some(verso_core::annotations::worker::Worker::new(r.store.core().clone(), book, r.worker.waker(), None));
     r.annotations.ready = true;
     open(&mut r);
     let picker = |r: &Reader| match &r.overlay {
@@ -502,10 +502,8 @@ fn the_passage_bar_floats_beside_the_passage_and_yields_its_handles() {
 
 #[test]
 fn extending_hides_search_controls_offers_passage_actions_on_done_and_restores_them_on_cancel() {
-    use crate::{
-        document::{Selection, TextRange},
-        gfx::{Canvas, IconRenderer, TextRenderer},
-    };
+    use crate::gfx::{Canvas, IconRenderer, TextRenderer};
+    use verso_core::document::{Selection, TextRange};
     let (mut r, _commands) = test_reader("extension-bars");
     let theme = Theme::for_dpi(150);
     r.pages = 10;
@@ -570,17 +568,17 @@ fn extending_hides_search_controls_offers_passage_actions_on_done_and_restores_t
 }
 
 fn adjust_fixture(name: &str) -> (Reader, std::sync::mpsc::Receiver<Command>) {
-    use crate::document::{TextRange, thread::Resolved};
+    use verso_core::document::{TextRange, thread::Resolved};
     let (mut r, commands) = test_reader(name);
-    let book = crate::library::selection_tests::book(1);
+    let book = verso_core::library::selection_tests::book(1);
     r.annotations.service =
-        Some(crate::annotations::worker::Worker::new(r.store.core().clone(), book, r.worker.waker(), None));
+        Some(verso_core::annotations::worker::Worker::new(r.store.core().clone(), book, r.worker.waker(), None));
     r.annotations.ready = true;
     r.annotations.revision = 1;
     r.annotations.painted = 1;
-    let mark = |id: &str, start: &str, end: &str, quote: &str| crate::annotations::Annotation {
+    let mark = |id: &str, start: &str, end: &str, quote: &str| verso_core::annotations::Annotation {
         version: 1,
-        kind: crate::annotations::Kind::Highlight,
+        kind: verso_core::annotations::Kind::Highlight,
         style: Default::default(),
         color: Default::default(),
         id: id.into(),
@@ -611,8 +609,8 @@ fn highlighted_page(number: usize, revision: u64) -> Arc<Page> {
     page.annotations = vec![(0, vec![Rect::new(10, 10, 50, 20)])];
     Arc::new(page)
 }
-fn seed_selection(r: &mut Reader, range: crate::document::TextRange, text: &str, page: usize) {
-    use crate::document::Selection;
+fn seed_selection(r: &mut Reader, range: verso_core::document::TextRange, text: &str, page: usize) {
+    use verso_core::document::Selection;
     r.selection.selected = Some(Selection {
         range,
         text: text.into(),
@@ -643,7 +641,7 @@ fn tap_bar(r: &mut Reader, theme: &Theme, index: usize) {
 }
 #[test]
 fn adjusting_from_the_details_selects_the_saved_range_and_hides_the_paint() {
-    use crate::document::Position as Pos;
+    use verso_core::document::Position as Pos;
     let theme = Theme::for_dpi(150);
     let (mut r, commands) = adjust_fixture("adjust-start");
     r.shown = Some(highlighted_page(2, 1));
@@ -752,7 +750,7 @@ fn gestures_wait_out_a_pending_jump_and_a_page_elsewhere_ends_the_edit() {
 }
 #[test]
 fn saving_an_adjust_replaces_the_record_by_id_and_clears_the_hide() {
-    use crate::document::{Position as Pos, TextRange};
+    use verso_core::document::{Position as Pos, TextRange};
     let theme = Theme::for_dpi(150);
     let (mut r, commands) = adjust_fixture("adjust-save");
     r.shown = Some(test_page(1, 2));
@@ -777,7 +775,7 @@ fn saving_an_adjust_replaces_the_record_by_id_and_clears_the_hide() {
 }
 #[test]
 fn saving_while_a_save_is_in_flight_toasts_and_keeps_the_edit() {
-    use crate::document::{Position as Pos, TextRange};
+    use verso_core::document::{Position as Pos, TextRange};
     let theme = Theme::for_dpi(150);
     let (mut r, commands) = adjust_fixture("adjust-busy");
     r.shown = Some(test_page(1, 2));
@@ -829,7 +827,7 @@ fn cancelling_an_adjust_saves_nothing_and_shows_the_paint() {
     // unchanged, whatever that form is.
     {
         let s = r.selection.selected.as_mut().expect("seeded");
-        s.range.end = crate::document::Position("b-rewritten".into());
+        s.range.end = verso_core::document::Position("b-rewritten".into());
     }
     let _ = commands.try_iter().count();
     tap_bar(&mut r, &theme, 2);
@@ -871,7 +869,7 @@ fn cancelling_an_adjust_saves_nothing_and_shows_the_paint() {
 }
 #[test]
 fn saving_after_the_record_was_removed_toasts_and_saves_nothing() {
-    use crate::document::{Position as Pos, TextRange};
+    use verso_core::document::{Position as Pos, TextRange};
     let theme = Theme::for_dpi(150);
     let (mut r, commands) = adjust_fixture("adjust-gone");
     r.shown = Some(test_page(1, 2));
@@ -1000,7 +998,7 @@ fn a_retained_reader_rediscovers_after_dictionary_folders_change() -> anyhow::Re
     r.lookup("Hello", Tab::Dictionary, &mut cx);
     assert_eq!(catalog(&r), ["external", "native"], "the next lookup uses the new folders");
     // Settings edits the same service while this reader is retained.
-    use crate::dictionary::{
+    use verso_core::dictionary::{
         sets::{Edit, Selection},
         worker::Worker as Dictionaries,
     };
@@ -1043,15 +1041,15 @@ fn a_retained_reader_rediscovers_after_dictionary_folders_change() -> anyhow::Re
     assert_eq!(reply.active_set, "english");
     assert_eq!(reply.selected.as_deref(), Some("native.ifo"));
     edit(Edit::Disabled { set: "english".into(), dictionary: "native.ifo".into(), disabled: true });
-    assert_eq!(lookup(&mut r, &mut cx).state, Some(crate::dictionary::worker::State::Disabled));
+    assert_eq!(lookup(&mut r, &mut cx).state, Some(verso_core::dictionary::worker::State::Disabled));
     let mut state = store.book("book");
-    state.dictionary_set = Some(crate::dictionary::sets::DEFAULT.into());
+    state.dictionary_set = Some(verso_core::dictionary::sets::DEFAULT.into());
     store.save_book("book", &state)?;
-    assert_eq!(lookup(&mut r, &mut cx).active_set, crate::dictionary::sets::DEFAULT);
+    assert_eq!(lookup(&mut r, &mut cx).active_set, verso_core::dictionary::sets::DEFAULT);
     // A recreated client still resolves the persisted book choice.
     let selection = Selection { book_set: store.book("book").dictionary_set, language: "en".into() };
     let reply = wait(&settings, settings.lookup_in("Hello".into(), false, selection));
-    assert_eq!(reply.active_set, crate::dictionary::sets::DEFAULT);
+    assert_eq!(reply.active_set, verso_core::dictionary::sets::DEFAULT);
     drop(r);
     std::fs::remove_dir_all(root)?;
     Ok(())
@@ -1059,11 +1057,8 @@ fn a_retained_reader_rediscovers_after_dictionary_folders_change() -> anyhow::Re
 
 #[test]
 fn selection_composes_on_canvas_and_dismissal_or_sleep_restores_cached_pixels() {
-    use crate::{
-        app::App,
-        document::{Selection, TextRange},
-        platform::DeviceInfo,
-    };
+    use crate::{app::App, platform::DeviceInfo};
+    use verso_core::document::{Selection, TextRange};
     use verso_core::geom::Point;
     for sleep in [false, true] {
         let screen = Rect::new(0, 0, 600, 800);
@@ -1148,14 +1143,14 @@ fn a_style_picked_in_the_details_is_saved_remembered_and_used_by_the_next_highli
     use verso_core::annotations::mark::{Color, Style};
     let theme = Theme::for_dpi(150);
     let (mut r, commands) = test_reader("highlight-style");
-    let book = crate::library::selection_tests::book(1);
+    let book = verso_core::library::selection_tests::book(1);
     r.annotations.service =
-        Some(crate::annotations::worker::Worker::new(r.store.core().clone(), book, r.worker.waker(), None));
+        Some(verso_core::annotations::worker::Worker::new(r.store.core().clone(), book, r.worker.waker(), None));
     r.annotations.ready = true;
-    let range = crate::document::TextRange { start: Position("/a".into()), end: Position("/b".into()) };
-    r.annotations.collection.add(crate::annotations::Annotation {
+    let range = verso_core::document::TextRange { start: Position("/a".into()), end: Position("/b".into()) };
+    r.annotations.collection.add(verso_core::annotations::Annotation {
         version: 1,
-        kind: crate::annotations::Kind::Highlight,
+        kind: verso_core::annotations::Kind::Highlight,
         style: Style::Highlight,
         color: Color::Blue,
         id: "h".into(),
@@ -1174,7 +1169,7 @@ fn a_style_picked_in_the_details_is_saved_remembered_and_used_by_the_next_highli
     assert!(r.annotations.pending && commands.try_iter().any(|c| matches!(c, Command::Resolve { .. })));
     let mark = r.store.settings().highlight;
     assert_eq!((mark.style, mark.color), (Style::Underline, Color::Yellow), "only what was picked");
-    r.selection.selected = Some(crate::document::Selection {
+    r.selection.selected = Some(verso_core::document::Selection {
         text: "new".into(),
         range,
         rects: vec![],

@@ -22,12 +22,12 @@
 //! `queue_sync`, `sync_closed`, `sync_on_wake`, `receive_sync`, `sync_later`,
 //! `record_sync_seen`.
 use super::{EventCx, Reader};
-use crate::document::Position;
-use crate::store::BookState;
-use crate::sync::service::{Book, Job, Reply, Trigger};
-use crate::sync::{Local, Remote, Seen};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use verso_core::document::Position;
+use verso_core::store::BookState;
 use verso_core::sync::config::Config;
+use verso_core::sync::service::{Book, Job, Reply, Trigger};
+use verso_core::sync::{Local, Remote, Seen};
 
 #[derive(Default)]
 pub(super) struct State {
@@ -50,7 +50,7 @@ pub(super) struct State {
     /// `pulled` found in a layout, for the pill (`sync_pill`).
     pub pill: Option<super::sync_pill::Pill>,
     /// The book thread is finding this remote's page for the pill.
-    pub lookup: Option<(crate::document::thread::LocateRequest, Remote)>,
+    pub lookup: Option<(verso_core::document::thread::LocateRequest, Remote)>,
     /// Where the pill was drawn last, and whether the current touch
     /// started on it.
     pub rect: verso_core::geom::Rect,
@@ -210,7 +210,7 @@ impl Reader {
                 continue;
             }
             match remote {
-                Some(remote) if crate::sync::fresh(&remote, &ours, book.seen.as_ref(), pushed) => {
+                Some(remote) if verso_core::sync::fresh(&remote, &ours, book.seen.as_ref(), pushed) => {
                     log::info!("sync: the server has a newer position from another device");
                     self.offer_server(remote, pushed, cx);
                 }

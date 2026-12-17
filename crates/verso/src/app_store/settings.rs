@@ -2,7 +2,6 @@
 //! applied when an older or hand-edited file is read.
 use super::{DarkPictures, DarkRefresh, Orientation, TapZones, TranslateProvider};
 use crate::screens::top_drawer::Tile;
-use crate::store::read_to_edit;
 use crate::ui::widgets::{KeyboardLayout, fix_keyboard_layouts};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -11,6 +10,7 @@ use verso_core::library::format::TextFiles;
 use verso_core::library::preview::FolderPreview;
 use verso_core::page_layout::{BarItem, PageLayout, PageNumbers};
 use verso_core::stats::goal::GoalKind;
+use verso_core::store::read_to_edit;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
@@ -95,7 +95,7 @@ pub struct Settings {
     /// How folder tiles in Collections look. Older files read as Covers.
     pub folder_preview: FolderPreview,
     /// The order of books in the library and search.
-    pub library_sort: crate::library::sort::Sort,
+    pub library_sort: verso_core::library::sort::Sort,
     /// Series numbers on library covers. Settings → Library.
     pub series_badges: bool,
     /// A format tag (PDF, CBZ…) on books in Library and Search; EPUB has
@@ -394,8 +394,8 @@ impl Settings {
         TextFiles { show: self.text_files, min_kb: self.text_files_min_kb }
     }
     /// The daily reading goal.
-    pub fn goal(&self) -> crate::stats::aggregate::Goal {
-        crate::stats::aggregate::Goal::chosen(
+    pub fn goal(&self) -> verso_core::stats::aggregate::Goal {
+        verso_core::stats::aggregate::Goal::chosen(
             self.daily_goal_kind,
             self.daily_reading_goal_mins,
             self.daily_reading_goal_pages,
@@ -424,8 +424,10 @@ impl Settings {
         if !FolderPreview::OFFERED.contains(&self.folder_preview) {
             self.folder_preview = FolderPreview::default();
         }
-        self.deepl_api_key =
-            self.deepl_api_key.as_deref().and_then(|key| crate::online::translate::parse_deepl_key(key).ok().flatten());
+        self.deepl_api_key = self
+            .deepl_api_key
+            .as_deref()
+            .and_then(|key| verso_core::online::translate::parse_deepl_key(key).ok().flatten());
         if self.text_files_min_kb > TextFiles::MAX_MIN_KB {
             self.text_files_min_kb = TextFiles::DEFAULT_MIN_KB;
         }
@@ -841,7 +843,7 @@ mod tests {
                 page_flash: 7,
                 developer: true,
                 hostname: "verso".into(),
-                library_sort: crate::library::sort::Sort::Author,
+                library_sort: verso_core::library::sort::Sort::Author,
                 daily_reading_goal_mins: 30,
                 daily_goal_kind: GoalKind::Pages,
                 daily_reading_goal_pages: 50,
@@ -857,7 +859,7 @@ mod tests {
                 page_flash: 7,
                 developer: true,
                 hostname: "verso".into(),
-                library_sort: crate::library::sort::Sort::Author,
+                library_sort: verso_core::library::sort::Sort::Author,
                 daily_reading_goal_mins: 30,
                 daily_goal_kind: GoalKind::Pages,
                 daily_reading_goal_pages: 50,

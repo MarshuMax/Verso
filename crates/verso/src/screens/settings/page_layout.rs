@@ -5,13 +5,13 @@
 use std::time::Instant;
 
 use crate::app_store::{Settings, Store};
-use crate::document::TocEntry;
 use crate::i18n::L10n;
 use crate::screens::reader::layout::{LayoutEvent, LayoutView, sample_data, sample_toc};
 use crate::screens::{Action, EventCx, RelayoutState, Screen};
 use crate::ui::gesture::Gesture;
 use crate::ui::theme::Theme;
 use crate::ui::widget::DrawCx;
+use verso_core::document::TocEntry;
 use verso_core::geom::Rect;
 use verso_core::page_layout::ProgressLine;
 

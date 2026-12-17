@@ -5,7 +5,7 @@ use crate::screens::reader::search::{BarEvent, SearchEvent};
 
 #[test]
 fn search_hits_highlight_navigate_and_return_to_where_search_began() {
-    use crate::document::{SearchBatch, SearchHit, SearchStatus, Selection, TextRange, thread::SearchRequest};
+    use verso_core::document::{SearchBatch, SearchHit, SearchStatus, Selection, TextRange, thread::SearchRequest};
     use verso_core::geom::Point;
     let (worker, commands) = Worker::recording_stub();
     let screen = Rect::new(0, 0, 600, 800);
@@ -260,7 +260,7 @@ fn search_hits_highlight_navigate_and_return_to_where_search_began() {
 
 #[test]
 fn a_pdf_hit_opens_the_part_holding_it_and_is_marked_there_only() {
-    use crate::document::{SearchHit, Selection, TextRange};
+    use verso_core::document::{SearchHit, Selection, TextRange};
     let theme = Theme::for_dpi(150);
     let (mut r, commands) = test_reader("pdf-hit");
     let mut cx = EventCx {

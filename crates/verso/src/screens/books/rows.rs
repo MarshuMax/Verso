@@ -11,12 +11,12 @@ use super::{Books, Target};
 use crate::app_store::LibraryView;
 use crate::gfx::{HAlign, Icon, Weight};
 use crate::i18n::L10n;
-use crate::library::{self, Book, collections};
 use crate::platform::RefreshMode;
 use crate::ui::theme::{INK, INK_FILL, INK2, LINE, PAPER, Theme};
 use crate::ui::widget::DrawCx;
 use crate::ui::widgets::Grid;
 use verso_core::geom::Rect;
+use verso_core::library::{self, Book, collections};
 
 /// A row with a second line: a title over author and series, or a folder's
 /// name over its count.
@@ -271,7 +271,7 @@ mod tests {
     #[test]
     fn bylines_join_author_series_number_and_format() {
         let l10n = L10n::default();
-        let mut book = crate::library::selection_tests::book(0);
+        let mut book = verso_core::library::selection_tests::book(0);
         let m = &mut book.metadata;
         (m.authors, m.series, m.series_index) = ("Brandon Sanderson".into(), "Mistborn".into(), "3".into());
         assert_eq!(byline(&book, l10n, None), "Brandon Sanderson · Mistborn · Book 3");

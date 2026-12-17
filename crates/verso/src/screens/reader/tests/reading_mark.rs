@@ -4,8 +4,8 @@
 use super::*;
 use crate::gfx::{Canvas, IconRenderer, TextRenderer};
 use crate::screens::reader::reading_mark::{detect_line_centers, dot_center, text_scan_range};
-use crate::store::{MarginSide, ReadingMark};
 use verso_core::geom::Point;
+use verso_core::store::{MarginSide, ReadingMark};
 
 /// Paints a horizontal band of ink across the text column on a 600x800 Gray8 page.
 fn paint_band(pixels: &mut [u8], x0: usize, x1: usize, y0: usize, y1: usize, gray: u8) {

@@ -12,27 +12,9 @@ use crate::app_store::{
     LibraryView, ProgressStyle, SleepOrder, SleepShow, Store,
     navigation::{Choices, Writer as NavigationWriter},
 };
-use crate::document::{
-    FontFace, Layout,
-    thread::{Command, Reply, Worker},
-};
 use crate::gfx::{Family, HAlign, Icon, TextStyle, Weight};
 use crate::i18n::L10n;
-use crate::library::{
-    self, Book, Cover, LibraryIndex, PathChange,
-    collections::{self, Collections, Navigation},
-    covers, files,
-    groups::{Browse, Groups},
-    home::Summary,
-    previews::Previews,
-    search::{self, Scope, SearchCache},
-    sleep,
-    sort::{self, Ranks, Sort},
-    worker::{
-        DeleteOperation, DeleteRequest, DeleteResult, LISTED_STATES, MarkFinishedRequest, MarkFinishedResult, Snapshot,
-        WarmRequest, WarmResult, WarmTile, Worker as LibraryWorker,
-    },
-};
+use crate::library::sleep;
 use crate::platform::{RefreshMode, TextInput};
 use crate::screens::reader::{Leave, Reader};
 use crate::screens::styled_sheet::StyledSheet;
@@ -40,7 +22,6 @@ use crate::screens::update::{OfferEvent, OfferSheet, UpdateScreen};
 use crate::screens::{
     Action, EventCx, RelayoutState, SEARCH_DEBOUNCE, Screen, SleepArt, TopDrawerBook, TopDrawerBookAction,
 };
-use crate::store::BookState;
 use crate::ui::gesture::Gesture;
 use crate::ui::theme::{INK, INK_FILL, INK2, LINE, PAPER, Theme};
 use crate::ui::widget::{DrawCx, Press, PressEvent};
@@ -53,9 +34,28 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 use verso_core::document::typography::Typography;
+use verso_core::document::{
+    FontFace, Layout,
+    thread::{Command, Reply, Worker},
+};
 use verso_core::geom::{Point, Rect};
 use verso_core::library::preview::FolderPreview;
+use verso_core::library::{
+    self, Book, Cover, LibraryIndex, PathChange,
+    collections::{self, Collections, Navigation},
+    covers, files,
+    groups::{Browse, Groups},
+    home::Summary,
+    previews::Previews,
+    search::{self, Scope, SearchCache},
+    sort::{self, Ranks, Sort},
+    worker::{
+        DeleteOperation, DeleteRequest, DeleteResult, LISTED_STATES, MarkFinishedRequest, MarkFinishedResult, Snapshot,
+        WarmRequest, WarmResult, WarmTile, Worker as LibraryWorker,
+    },
+};
 use verso_core::page_layout::PageLayout;
+use verso_core::store::BookState;
 use verso_update::check::Offer;
 
 mod actions;
@@ -207,7 +207,7 @@ enum Overlay {
     Sort(PopupMenu),
     Browse(PopupMenu),
     /// Which catalogue to open, when several exist.
-    Catalogs(Vec<crate::store::Catalog>, PopupMenu),
+    Catalogs(Vec<verso_core::store::Catalog>, PopupMenu),
     Jump(PageJump),
     Details(Details),
     /// A book's synopsis, opened from its menu.

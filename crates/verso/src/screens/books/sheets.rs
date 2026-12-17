@@ -577,10 +577,10 @@ pub(in crate::screens) fn fit_samples(
         CrashSheet::new(t, screen, crate::report::CrashNotice { filename: "crash-20261122-123000.txt".into() }, l10n);
     let details = Details::from_text(t, screen, &l10n.t("book-details-title"), "A long line of details. ".repeat(200));
     let read = BookState {
-        stats: Some(crate::stats::BookStats { read_secs: 600, ..Default::default() }),
+        stats: Some(verso_core::stats::BookStats { read_secs: 600, ..Default::default() }),
         ..Default::default()
     };
-    let book_details = Details::new(t, screen, &crate::library::selection_tests::book(1), &read, l10n);
+    let book_details = Details::new(t, screen, &verso_core::library::selection_tests::book(1), &read, l10n);
     let reset = book_details.reset.as_ref().unwrap().1.rect();
     let message =
         selection::selection_delete_message(&files::Contents { books: 12, folders: 2, other_files: 3 }, true, l10n);

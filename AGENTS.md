@@ -28,8 +28,8 @@ don't link paths inside it from public files.
 
 | Path | What |
 |---|---|
-| `crates/verso` | The app (`desktop`, `kindle` or `kobo` feature): `app.rs`, `screens/`, `ui/`, `gfx/`, `document/`, `store/` (core), `app_store/` (settings, device), `platform/`, `transfer/`, `update/` |
-| `crates/verso-core` | Shared core every Verso app builds on: engine, library, store, sync and leaf helpers; never names an app, platform or screen |
+| `crates/verso` | The Kindle/Kobo/desktop app (`desktop`, `kindle` or `kobo` feature): `app.rs`, `screens/`, `ui/`, `gfx/` (text and icons), `document/prelayout`, `library/sleep`, `library/discovery`, `reader/`, `platform/`, `calibre/`, `transfer/`, `update/`, and `app_store/` (settings, device and the `Store` that wraps the core one) |
+| `crates/verso-core` | Shared core every Verso app builds on: document engine and thread, library, annotations, dictionary, sync, OPDS, online lookup, stats, KOReader import, reader rules, network/clock/page-layout/gfx helpers, and the core `Store` (data folder and services); never names an app, platform or screen |
 | `crates/crengine-sys` | Builds and binds crengine; `CRENGINE_FIXES` in `build.rs` patches a copy |
 | `crates/fbink-sys`, `crates/hunspell-sys` | FBInk bindings; Hunspell with a safe stemming wrapper |
 | `crates/verso-update` | Release manifests, signatures, the `verso-release` packaging tool |
@@ -50,8 +50,8 @@ don't link paths inside it from public files.
 | `cargo clippy --all-targets -- -D warnings`, `cargo fmt --check` | Lint and format checks |
 | `cargo kindle-build` | Release build for the Kindle (armv7, cargo-zigbuild) |
 | `cargo kobo-build` | Release build for the Kobo (in progress; output in `target/…/kobo/`) |
-| `scripts/check-core-android.sh` | Builds and links the native libraries for Android (needs the NDK) |
-| `scripts/check-core-edges.sh` | Fails when a module moving into `verso-core` still uses an app module or a Kindle message ID |
+| `scripts/check-core-android.sh` | Builds the native libraries and `verso-core` for Android, and links the native archives whole into one shared library (needs the NDK) |
+| `scripts/check-core-edges.sh` | Fails when `verso-core` uses an app module or a Kindle message ID, or a normal build enables `test-support` |
 | `scripts/deploy.sh [--no-run]` | Build, install on the Kindle, run through the launcher, stream the log |
 | `scripts/kindle-awake.sh on\|off\|status` | Keep the Kindle from sleeping during device work |
 | `scripts/kindle-screenshot.sh [out]` | PNG of the Kindle's screen (read-only) |

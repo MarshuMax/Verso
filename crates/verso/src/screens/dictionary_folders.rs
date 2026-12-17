@@ -6,21 +6,23 @@
 use std::path::{Path, PathBuf};
 
 use crate::app_store::Store;
-use crate::dictionary::worker::Worker;
-use crate::dictionary::{Dictionary, Source, SourceStatus};
 use crate::gfx::{HAlign, Icon};
 use crate::i18n::L10n;
-use crate::library::collections::normalize;
 use crate::screens::books::Details;
 use crate::screens::folders::{FolderPicker, FolderTarget, display_folder};
 use crate::screens::{Action, EventCx, Screen};
-use crate::store::{MAX_DICTIONARY_FOLDERS, find_dictionary_folder, with_dictionary_folder, without_dictionary_folder};
 use crate::ui::gesture::Gesture;
 use crate::ui::theme::{INK, INK_FILL, INK2, LINE, PAPER, Theme};
 use crate::ui::widget::{DrawCx, Press, PressEvent};
 use crate::ui::widgets::{Button, ButtonKind, IconButton, Pager, PagerEvent, TopBar};
 use verso_core::device::Waker;
+use verso_core::dictionary::worker::Worker;
+use verso_core::dictionary::{Dictionary, Source, SourceStatus};
 use verso_core::geom::Rect;
+use verso_core::library::collections::normalize;
+use verso_core::store::{
+    MAX_DICTIONARY_FOLDERS, find_dictionary_folder, with_dictionary_folder, without_dictionary_folder,
+};
 
 /// The rows always shown, before the configured folders.
 const VERSO: usize = 0;
@@ -171,7 +173,7 @@ impl DictionaryFolders {
 
     /// Rereads the folder list from disk and lays out the rows.
     fn reload(&mut self, t: &Theme) {
-        self.saves_seen = crate::store::Store::dictionary_folder_saves();
+        self.saves_seen = verso_core::store::Store::dictionary_folder_saves();
         let config = self.store.dictionary_folders();
         self.folders = config.folders;
         self.config_error = config.error;
@@ -503,7 +505,7 @@ impl Screen for DictionaryFolders {
 
     /// The picker closed (it may have saved) or the catalog arrived.
     fn on_background(&mut self, cx: &mut EventCx) {
-        if crate::store::Store::dictionary_folder_saves() != self.saves_seen {
+        if verso_core::store::Store::dictionary_folder_saves() != self.saves_seen {
             self.changed(cx.theme);
             cx.redraw();
         }

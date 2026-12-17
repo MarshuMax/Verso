@@ -6,7 +6,6 @@ use super::{content::plain, translate::Translate, wikipedia::Wikipedia};
 use crate::{
     gfx::StyledBlock,
     i18n::L10n,
-    online::{Error, QUERY_LIMIT, Service, Worker, translate::Provider, wikipedia::Edition},
     platform::wifi::Keeper,
     ui::{
         gesture::Gesture,
@@ -16,6 +15,7 @@ use crate::{
     },
 };
 use std::sync::Arc;
+use verso_core::online::{Error, QUERY_LIMIT, Service, Worker, translate::Provider, wikipedia::Edition};
 use verso_core::{device::Waker, geom::Rect, network::Hold};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -377,7 +377,7 @@ impl Tabs {
 impl Languages {
     /// The English Wikipedia, in a book written in `book`.
     pub fn for_test(book: Option<&str>, target: Option<&'static str>) -> Self {
-        let written = book.and_then(crate::online::translate::language);
+        let written = book.and_then(verso_core::online::translate::language);
         Self {
             wikipedia: Edition::ENGLISH,
             book: book.and_then(Edition::for_language),

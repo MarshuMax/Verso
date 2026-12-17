@@ -3,18 +3,18 @@
 
 use std::path::Path;
 
-use crate::clock::LocalTime;
-use crate::dictionary::downloads::{InstallError, NetworkError as DictionaryNetworkError};
-use crate::dictionary::sets::EditError;
-use crate::dictionary::worker::{ChangeError, DeleteError, FlushError, PrefsError, Warning};
 use crate::i18n::L10n;
-use crate::library::intake;
-use crate::net::FetchError;
-use crate::opds::downloads::{DownloadError as CatalogDownloadError, NetworkError as CatalogNetworkError};
-use crate::opds::presets::{PRESETS, is_other, preset_index};
 use crate::update::CheckError;
 use crate::update::download::MIN_BATTERY;
+use verso_core::clock::LocalTime;
+use verso_core::dictionary::downloads::{InstallError, NetworkError as DictionaryNetworkError};
+use verso_core::dictionary::sets::EditError;
+use verso_core::dictionary::worker::{ChangeError, DeleteError, FlushError, PrefsError, Warning};
 use verso_core::library::format::BookFormat;
+use verso_core::library::intake;
+use verso_core::net::FetchError;
+use verso_core::opds::downloads::{DownloadError as CatalogDownloadError, NetworkError as CatalogNetworkError};
+use verso_core::opds::presets::{PRESETS, is_other, preset_index};
 use verso_update::Error as ReleaseError;
 
 /// A dictionary source or configuration warning, worded for the screen.

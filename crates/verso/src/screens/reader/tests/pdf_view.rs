@@ -16,7 +16,7 @@ fn serve_pdf(r: &mut Reader, commands: &std::sync::mpsc::Receiver<Command>, part
 
 #[test]
 fn pdf_turns_step_through_parts_then_pages_in_each_view_forward_and_back() {
-    use crate::document::Document;
+    use verso_core::document::Document;
     let theme = Theme::for_dpi(150);
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/columns.pdf");
     for view in [pdf::View::Page, pdf::View::Width, pdf::View::Columns] {
@@ -450,7 +450,7 @@ fn a_long_press_zooms_into_the_pressed_panel_and_back_out() {
     // A panel query whose generation moved on (a relayout started) gets no
     // reply: the relayout drops it, so `busy()` doesn't wait on it forever.
     r.panel_pending = Some(PanelRequest { generation: 1, page: 2, part: 1, at: press, id: 101 });
-    r.image_pending = Some(crate::document::thread::ImageRequest { generation: 1, page: 2, image: 0, id: 101 });
+    r.image_pending = Some(verso_core::document::thread::ImageRequest { generation: 1, page: 2, image: 0, id: 101 });
     r.relayout();
     assert!(r.panel_pending.is_none() && r.image_pending.is_none(), "a relayout drops waiting queries");
     r.layout = LayoutState::Idle { trying: false };
@@ -553,7 +553,7 @@ fn a_panel_step_within_a_page_does_not_flash_but_a_new_page_does() {
 
 #[test]
 fn a_comics_direction_switch_wins_over_comic_info_both_ways_and_reanchors() {
-    use crate::library::PageProgression;
+    use verso_core::library::PageProgression;
     let (mut r, _commands) = test_reader("pdf-direction");
     r.book_path = Some("comic.cbz".into());
     r.pdf = Some(PdfView::default());

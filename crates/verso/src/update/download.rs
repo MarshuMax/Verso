@@ -14,11 +14,11 @@ use verso_update::stage::{self, DOWNLOAD_DIR, STAGED_DIR, StageError, Staged};
 use verso_update::{Component, Manifest, Version};
 
 use super::CheckError;
-use crate::net::{Client, FetchError, SaveError};
+use verso_core::net::{Client, FetchError, SaveError};
 
 #[cfg(test)]
-use crate::download::SPACE_MARGIN;
-pub use crate::download::{
+use verso_core::download::SPACE_MARGIN;
+pub use verso_core::download::{
     MIN_BATTERY, Pacer, archive_url, forget_other_downloads, free_space, space_margin, storage_space,
 };
 

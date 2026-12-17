@@ -10,7 +10,6 @@ use std::time::Instant;
 use crate::app_store::Store;
 use crate::gfx::{Family, HAlign, Icon, TextStyle, Weight};
 use crate::i18n::L10n;
-use crate::library::worker::{CoverPause, Worker as LibraryWorker};
 use crate::screens::{Action, EventCx, Screen};
 use crate::transfer::{Activity, Device, Failure, Phase, Session, SettingChange, Snapshot, Stop};
 use crate::ui::gesture::Gesture;
@@ -19,6 +18,7 @@ use crate::ui::widget::DrawCx;
 use crate::ui::widgets::{Button, ButtonKind, Sheet, TopBar};
 use verso_core::device::Waker;
 use verso_core::geom::Rect;
+use verso_core::library::worker::{CoverPause, Worker as LibraryWorker};
 use verso_update::launcher::{self, EXIT_RESTART};
 
 /// The ready block's height in portrait: the address lines (3 + 8 + 12 + 10 mm)
@@ -985,7 +985,7 @@ mod tests {
         std::fs::create_dir_all(settings.parent().unwrap()).unwrap();
         std::fs::write(&settings, "{\"developer\":true}").unwrap();
         store.save_settings(&store.settings()).unwrap();
-        store.save_book("abc", &crate::store::BookState::default()).unwrap();
+        store.save_book("abc", &verso_core::store::BookState::default()).unwrap();
         assert_eq!(std::fs::read_to_string(&settings).unwrap(), "{\"developer\":true}", "the edit stays");
         assert!(!dir.path().join("data/books/abc.json").exists());
         screen.on_quit().unwrap();

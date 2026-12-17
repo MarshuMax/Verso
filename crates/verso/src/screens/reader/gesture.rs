@@ -267,7 +267,7 @@ impl Reader {
                 if let Some(event) = lookup.on_gesture(&g, cx) {
                     cx.redraw();
                     if let LookupEvent::Set(set) = event {
-                        if let Err(error) = self.save_choice(crate::store::position::Choice::DictionarySet(set)) {
+                        if let Err(error) = self.save_choice(verso_core::store::position::Choice::DictionarySet(set)) {
                             log::error!("saving dictionary set: {error:#}");
                             cx.toast(cx.l10n.t("reader-save-dict-set-error"), None);
                         }
@@ -275,7 +275,9 @@ impl Reader {
                     }
                     if let LookupEvent::Edition(edition) = event {
                         let code = edition.code().to_owned();
-                        if let Err(error) = self.save_choice(crate::store::position::Choice::WikipediaLanguage(code)) {
+                        if let Err(error) =
+                            self.save_choice(verso_core::store::position::Choice::WikipediaLanguage(code))
+                        {
                             log::error!("saving the Wikipedia language: {error:#}");
                             cx.toast(cx.l10n.t("reader-save-wiki-lang-error"), None);
                         }

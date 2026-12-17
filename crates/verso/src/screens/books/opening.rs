@@ -140,10 +140,12 @@ impl Books {
     #[cfg(feature = "desktop")]
     pub fn open_path(&mut self, path: PathBuf, t: &Theme) -> anyhow::Result<()> {
         let path = std::fs::canonicalize(&path).unwrap_or(path);
-        let id = crate::store::book_id(&path)?;
+        let id = verso_core::store::book_id(&path)?;
         let metadata = match verso_core::library::format::BookFormat::from_path(&path) {
-            Some(verso_core::library::format::BookFormat::Markdown) => crate::markdown::read(&path).unwrap_or_default(),
-            _ => crate::library::Metadata::default(),
+            Some(verso_core::library::format::BookFormat::Markdown) => {
+                verso_core::markdown::read(&path).unwrap_or_default()
+            }
+            _ => verso_core::library::Metadata::default(),
         };
         self.open_book(
             Book {
@@ -153,7 +155,7 @@ impl Books {
                 legacy_id: id,
                 fingerprint: String::new(),
                 fingerprint_attempted: false,
-                stamp: crate::library::Stamp::default(),
+                stamp: verso_core::library::Stamp::default(),
                 metadata,
                 error: None,
                 cover: Cover::Pending,
@@ -239,10 +241,10 @@ impl Books {
         let font_hinting = settings.font_hinting;
         self.worker.set_dark(settings.dark_mode);
         let (mut layout, typography, page) = self.open_settings(&settings, t);
-        let language = crate::library::language::resolve(&book.metadata.language, saved.language.as_ref());
+        let language = verso_core::library::language::resolve(&book.metadata.language, saved.language.as_ref());
         layout.shaping =
             verso_core::document::typography::effective_shaping(layout.shaping, &language, &book.metadata.title);
-        layout.rtl = crate::document::book_is_rtl(book.metadata.page_progression, &language);
+        layout.rtl = verso_core::document::book_is_rtl(book.metadata.page_progression, &language);
         self.generation += 1;
         self.reader = Some(Reader::new(
             self.screen,

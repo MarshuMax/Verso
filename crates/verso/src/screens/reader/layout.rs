@@ -9,8 +9,6 @@
 //! in its own page: no top bar, only the bar rows (margins need the real
 //! page; Reader Menu → Layout has them), with [sample values](sample_data).
 use super::bars::{self, BarStyle};
-use crate::clock::LocalTime;
-use crate::document::{PageMap, PageMapEntry, Position, TocEntry};
 use crate::gfx::{HAlign, Weight};
 use crate::i18n::L10n;
 use crate::platform::RefreshMode;
@@ -23,8 +21,10 @@ use crate::ui::widgets::{MenuEvent, PopupMenu, Segmented, SideLabel, Step, Stepp
 use std::borrow::Cow;
 use std::sync::OnceLock;
 use std::time::Instant;
+use verso_core::clock::LocalTime;
 use verso_core::device::Battery;
 use verso_core::document::typography::{Alignment, Typography};
+use verso_core::document::{PageMap, PageMapEntry, Position, TocEntry};
 use verso_core::geom::{Point, Rect};
 use verso_core::page_layout::{
     BAR_MM, Bar, BarItem, MAX_MARGIN_MM, MIN_MARGIN_MM, Margins, PageGeometry, PageLayout, ProgressLine, TICK_MM,
@@ -969,7 +969,7 @@ fn line_index(line: ProgressLine) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::document::{Position, TocEntry};
+    use verso_core::document::{Position, TocEntry};
 
     fn data(toc: &[TocEntry]) -> BarData<'_> {
         BarData {

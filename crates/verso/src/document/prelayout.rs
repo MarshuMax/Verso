@@ -19,13 +19,13 @@ use std::time::Instant;
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 
-use super::background::{BackgroundLayout, Event, Job, Report, key};
-use super::{CreEngine, Document, Layout, Paths};
-use crate::library::home::Summary;
-use crate::library::sort::{self, Ranks, Sort};
-use crate::library::{Book, LibraryIndex, Stamp};
 use crate::platform::storage::core_paths;
+use verso_core::document::background::{BackgroundLayout, Event, Job, Report, key};
+use verso_core::document::{CreEngine, Document, Layout, Paths};
 use verso_core::library::format::BookFormat;
+use verso_core::library::home::Summary;
+use verso_core::library::sort::{self, Ranks, Sort};
+use verso_core::library::{Book, LibraryIndex, Stamp};
 
 /// The argument that starts Verso as the pre-layout process.
 pub const ARG: &str = "--prelayout";
@@ -212,16 +212,16 @@ pub fn candidates_for_job(
     opened: Option<&HashSet<String>>,
     record: &Record,
     job: &Job,
-    saved_language: impl Fn(&str) -> Option<crate::library::language::DetectedLanguage>,
+    saved_language: impl Fn(&str) -> Option<verso_core::library::language::DetectedLanguage>,
 ) -> Vec<Candidate> {
     pick_books(home, index, opened)
         .into_iter()
         .filter_map(|b| {
             let saved = saved_language(&b.id);
-            let language = crate::library::language::resolve(&b.metadata.language, saved.as_ref());
+            let language = verso_core::library::language::resolve(&b.metadata.language, saved.as_ref());
             let shaping =
                 verso_core::document::typography::effective_shaping(job.layout.shaping, &language, &b.metadata.title);
-            let rtl = super::book_is_rtl(b.metadata.page_progression, &language);
+            let rtl = verso_core::document::book_is_rtl(b.metadata.page_progression, &language);
             let layout = Layout { shaping, rtl, ..job.layout.clone() };
             let book_key = key(&layout, &job.typography, &job.page, job.dpi, job.font_hash, &language);
             (!record.skips(&book_key, &b.path, &b.stamp)).then(|| Candidate {
@@ -255,7 +255,7 @@ pub(crate) fn next_in_folder<'a>(index: &'a LibraryIndex, path: &Path) -> Option
 
 /// The file's size and modification time, as the library index records them.
 fn stamp_of(path: &Path) -> Option<Stamp> {
-    std::fs::metadata(path).ok().and_then(|m| crate::library::worker::stamp(&m).ok())
+    std::fs::metadata(path).ok().and_then(|m| verso_core::library::worker::stamp(&m).ok())
 }
 
 /// The child process: lays out the chosen books and exits. Reads its `Job`
@@ -412,7 +412,7 @@ pub struct Runner {
     /// Read-only here: `start` chooses books from it before spawning. A store
     /// of its own like the child's, so it can't form an `Arc` cycle with the
     /// app's.
-    store: crate::store::Store,
+    store: verso_core::store::Store,
     /// Starts the child; tests swap it so none is exec'd.
     spawner: fn(&Job) -> Result<Child>,
 }
@@ -708,9 +708,9 @@ fn spawn(job: &Job) -> Result<Child> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::library::home::{Entry as HomeEntry, Status};
-    use crate::library::selection_tests::book;
     use verso_core::document::typography::{TextShaping, Typography};
+    use verso_core::library::home::{Entry as HomeEntry, Status};
+    use verso_core::library::selection_tests::book;
     use verso_core::page_layout::PageLayout;
 
     fn index(books: Vec<Book>) -> LibraryIndex {
@@ -939,7 +939,7 @@ mod tests {
 
     #[test]
     fn candidates_for_job_promotes_rtl_without_wiping_ltr_record() {
-        use crate::library::language::{DETECTOR_VERSION, DetectedLanguage};
+        use verso_core::library::language::{DETECTOR_VERSION, DetectedLanguage};
         let mut ltr = at(1, "/ltr.epub");
         ltr.metadata.language = "en".into();
         let mut rtl = at(2, "/rtl.epub");
@@ -1041,7 +1041,7 @@ mod tests {
         std::fs::write(&path, vec![b'a'; MIN_CACHED_SIZE as usize]).unwrap();
         let mut b = at(1, path.to_str().unwrap());
         b.stamp = stamp_of(&path).unwrap();
-        let store = crate::store::Store::at(dir.path().to_path_buf());
+        let store = verso_core::store::Store::at(dir.path().to_path_buf());
         store.save_library(&index(vec![b])).unwrap();
         let job = Job {
             layout: Layout {

@@ -2,7 +2,7 @@
 //! editor.
 
 use super::*;
-use crate::document::GeneratedPages;
+use verso_core::document::GeneratedPages;
 #[test]
 fn obsolete_resolutions_and_cancelled_imports_never_change_saved_entries() {
     let mut state = State { revision: 7, resolving: true, import_id: 9, importing: true, ..Default::default() };
@@ -132,9 +132,9 @@ fn with_bookmarks() -> State {
 }
 fn opening(start: &str) -> Opening {
     Opening {
-        range: crate::document::TextRange {
-            start: crate::document::Position(start.into()),
-            end: crate::document::Position(format!("{start}/text().20")),
+        range: verso_core::document::TextRange {
+            start: verso_core::document::Position(start.into()),
+            end: verso_core::document::Position(format!("{start}/text().20")),
         },
         text: "It was a bright cold".into(),
         offset: None,
@@ -259,21 +259,21 @@ fn stale_or_failed_opening_replies_add_nothing() {
 fn entry(id: &str, note: Option<&str>) -> Annotation {
     Annotation {
         version: 1,
-        kind: crate::annotations::Kind::Highlight,
+        kind: verso_core::annotations::Kind::Highlight,
         style: Default::default(),
         color: Default::default(),
         id: id.into(),
         book: "book".into(),
         fingerprint: "content".into(),
-        range: crate::document::TextRange {
-            start: crate::document::Position("/a".into()),
-            end: crate::document::Position("/b".into()),
+        range: verso_core::document::TextRange {
+            start: verso_core::document::Position("/a".into()),
+            end: verso_core::document::Position("/b".into()),
         },
         quotation: format!("Quote {id}"),
         created: "2026-11-15".into(),
         chapter: "Chapter".into(),
         note: note.map(Into::into),
-        provenance: Some(crate::annotations::Provenance { source: "s".into(), entry: id.into() }),
+        provenance: Some(verso_core::annotations::Provenance { source: "s".into(), entry: id.into() }),
     }
 }
 fn ready(ids: &[&str]) -> State {
@@ -292,7 +292,7 @@ fn imported_bookmarks_take_their_opening_words_and_unresolved_ones_are_left_out(
     let mut records = vec![entry("highlight", None), entry("bookmark", None), entry("lost", None)];
     for a in &mut records[1..] {
         a.kind = Kind::Bookmark;
-        a.range.end = crate::document::Position(String::new());
+        a.range.end = verso_core::document::Position(String::new());
         a.quotation.clear();
     }
     let preview = Preview { records, duplicates: 4, unsupported: 1, ..Default::default() };
@@ -342,7 +342,7 @@ fn bulk_imported_bookmarks_are_placed_on_open_and_lost_ones_removed() {
     let mut state = ready(&["h", "placed", "lost", "own"]);
     for (i, a) in state.collection.records.iter_mut().enumerate().skip(1) {
         a.kind = Kind::Bookmark;
-        a.range.end = crate::document::Position(String::new());
+        a.range.end = verso_core::document::Position(String::new());
         a.quotation.clear();
         if i < 3 {
             a.fingerprint.clear();
@@ -445,7 +445,7 @@ fn a_held_tap_on_a_notes_row_is_dropped_when_the_rows_reorder_under_it() {
 fn a_new_note_saves_with_its_highlight_and_waits_while_a_save_runs() {
     let mut state = ready(&[]);
     let mut a = entry("new", None);
-    a.note = crate::annotations::clean_note("  a thought ");
+    a.note = verso_core::annotations::clean_note("  a thought ");
     assert!(state.add(a.clone()).is_ok());
     assert!(state.pending, "one save carries the highlight and its note");
     assert_eq!(state.collection.records[0].note.as_deref(), Some("a thought"));
@@ -602,8 +602,8 @@ fn the_notes_list_mixes_kinds_in_reading_order_filters_them_and_opens_near_the_p
     // Book mode: shows the first book label (`p. 12`), or omits it before the first marker.
     let pub_map = PageMap {
         entries: vec![
-            crate::document::PageMapEntry { label: "12".into(), page: 4 },
-            crate::document::PageMapEntry { label: "13".into(), page: 4 },
+            verso_core::document::PageMapEntry { label: "12".into(), page: 4 },
+            verso_core::document::PageMapEntry { label: "13".into(), page: 4 },
         ],
     };
     let pub_screen = PageNumbering {
@@ -679,7 +679,7 @@ fn the_notes_list_order_and_offsets_with_many_annotations_equal_the_old_ones() {
     let id_refs: Vec<&str> = ids.iter().map(String::as_str).collect();
     let mut state = ready(&id_refs);
     for (i, a) in state.collection.records.iter_mut().enumerate() {
-        a.range.start = crate::document::Position(format!("/p{i}"));
+        a.range.start = verso_core::document::Position(format!("/p{i}"));
     }
     // Text-map fallback offsets, deliberately far from the resolved ones:
     // a row that picks the wrong source shows a wildly different label.
@@ -699,7 +699,7 @@ fn the_notes_list_order_and_offsets_with_many_annotations_equal_the_old_ones() {
     }
     let empty_map = PageMap::default();
     let numbering = PageNumbering {
-        stable: GeneratedPages::Generated(crate::document::StablePages { length: 10_000_000, chars: 1_000 }),
+        stable: GeneratedPages::Generated(verso_core::document::StablePages { length: 10_000_000, chars: 1_000 }),
         map: &empty_map,
         mode: PageNumbers::Book,
         hidden: crate::reader::hidden::Hidden::none(),
@@ -767,7 +767,7 @@ fn restyling_a_highlight_swaps_its_record_quietly_and_resolves_again() {
 fn editing_a_highlight_range_keeps_metadata_and_skips_unchanged() {
     let dir = tempfile::tempdir().unwrap();
     let store = crate::app_store::Store::at(dir.path().to_path_buf());
-    let mut book = crate::library::selection_tests::book(1);
+    let mut book = verso_core::library::selection_tests::book(1);
     book.fingerprint = "book-fp".into();
     let mut state = ready(&["first", "second"]);
     state.service = Some(worker::Worker::new(store.core().clone(), book, verso_core::device::Waker::new(|| {}), None));
@@ -789,9 +789,9 @@ fn editing_a_highlight_range_keeps_metadata_and_skips_unchanged() {
     assert!(sent.is_empty() && !state.pending);
     assert_eq!(state.collection.records[1].id, before.id);
 
-    let grown = crate::document::TextRange {
-        start: crate::document::Position("/a".into()),
-        end: crate::document::Position("/c".into()),
+    let grown = verso_core::document::TextRange {
+        start: verso_core::document::Position("/a".into()),
+        end: verso_core::document::Position("/c".into()),
     };
     assert_eq!(
         state.set_range_with(1, grown.clone(), "Longer quote".into(), "Chapter 2".into(), 1, &mut |c| sent.push(c)),

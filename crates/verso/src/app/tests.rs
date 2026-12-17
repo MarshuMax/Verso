@@ -37,7 +37,7 @@ impl Screen for BookScreen {
     }
     fn sleep_art(&mut self, width: u32, height: u32) -> Option<SleepArt> {
         self.cover.then(|| {
-            SleepArt::Cover(crate::library::covers::CoverImage::Gray(image::GrayImage::from_pixel(
+            SleepArt::Cover(verso_core::library::covers::CoverImage::Gray(image::GrayImage::from_pixel(
                 width,
                 height,
                 image::Luma([119]),
@@ -97,12 +97,12 @@ impl Screen for TimedScreen {
 #[test]
 fn opening_the_guide_leaves_the_book_under_settings() {
     use crate::app_store::Store;
-    use crate::document::Position;
-    use crate::document::thread::{Command, Page, Reply, Worker};
     use crate::screens::books::Books;
     use crate::screens::settings::{Env, PageId};
     use std::sync::Arc;
     use verso_core::device::Waker;
+    use verso_core::document::Position;
+    use verso_core::document::thread::{Command, Page, Reply, Worker};
     use verso_core::geom::Rect;
 
     let dir = tempfile::tempdir().unwrap();

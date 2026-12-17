@@ -4,9 +4,6 @@
 use super::COVER_W;
 use crate::gfx::HAlign;
 use crate::i18n::L10n;
-use crate::library::covers::CoverImage;
-use crate::opds::downloads::{DownloadError, Key, Status, Step};
-use crate::opds::feed::{Access, Acquisition, Entry};
 use crate::platform::KeyAction;
 use crate::screens::books::{cover_title_style, synopsis_html};
 use crate::screens::dictionary::styled_blocks;
@@ -16,7 +13,10 @@ use crate::ui::theme::{INK, INK2, PAPER, Theme};
 use crate::ui::widget::DrawCx;
 use crate::ui::widgets::{Button, ButtonKind, Sheet};
 use verso_core::geom::Rect;
+use verso_core::library::covers::CoverImage;
 use verso_core::library::format::BookFormat;
+use verso_core::opds::downloads::{DownloadError, Key, Status, Step};
+use verso_core::opds::feed::{Access, Acquisition, Entry};
 
 /// What the book sheet shows, from the download service's status: the
 /// book is in the library, a download is queued or running, it failed
@@ -234,9 +234,10 @@ impl BookSheet {
         // the text is the details alone. Nothing is loading here —
         // the feed is parsed whole before the sheet opens — so no
         // *Loading…* placeholder stands in for an absent one.
-        let blocks: Vec<_> = styled_blocks(&crate::dictionary::html_blocks(&html), t, l10n).collect();
+        let blocks: Vec<_> = styled_blocks(&verso_core::dictionary::html_blocks(&html), t, l10n).collect();
         // The details lead the paged text, so they never share its lines.
-        let mut lead: Vec<_> = styled_blocks(&[crate::dictionary::Block::plain(details.clone())], t, l10n).collect();
+        let mut lead: Vec<_> =
+            styled_blocks(&[verso_core::dictionary::Block::plain(details.clone())], t, l10n).collect();
         lead.extend(blocks);
         let blocks = lead;
         let text = PagedText::new(blocks, "catalogue summary");
@@ -563,7 +564,7 @@ pub(super) fn format_list(acquisitions: &[Acquisition]) -> String {
     let mut seen: Vec<BookFormat> = Vec::new();
     for acquisition in acquisitions {
         if let Some(format) = acquisition.format
-            && acquisition.access != crate::opds::feed::Access::Other
+            && acquisition.access != verso_core::opds::feed::Access::Other
             && !seen.contains(&format)
         {
             seen.push(format);

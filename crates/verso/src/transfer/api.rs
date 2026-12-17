@@ -450,7 +450,7 @@ mod tests {
             handler.contains("p.pattern === typed"),
             "only a preset's own pattern counts as untouched, so a typed address stands: {handler}"
         );
-        for preset in crate::opds::presets::PRESETS {
+        for preset in verso_core::opds::presets::PRESETS {
             assert!(
                 PAGE_SOURCE.contains(&format!("[\"{}\"]", preset.key))
                     || preset.key.is_empty()

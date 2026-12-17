@@ -487,16 +487,16 @@ fn a_tap_past_the_last_page_opens_the_sheet_with_undo_next_and_home() {
         .iter()
         .enumerate()
         .map(|(i, title)| {
-            let mut book = crate::library::selection_tests::book(i);
+            let mut book = verso_core::library::selection_tests::book(i);
             book.path = folder.join(format!("{title}.epub"));
             book.metadata.title = format!("The {title}");
             book
         })
         .collect();
-    let mut elsewhere = crate::library::selection_tests::book(7);
+    let mut elsewhere = verso_core::library::selection_tests::book(7);
     elsewhere.path = "/books/Book 3.epub".into();
-    let index = crate::library::LibraryIndex {
-        version: crate::library::LibraryIndex::VERSION,
+    let index = verso_core::library::LibraryIndex {
+        version: verso_core::library::LibraryIndex::VERSION,
         books: [books.clone(), vec![elsewhere]].concat(),
         empty_folders: vec![],
     };
@@ -611,7 +611,7 @@ fn the_finished_sheet_counts_saved_and_unwritten_reading() {
         remove_store(name);
         line
     };
-    let earlier = crate::stats::BookStats {
+    let earlier = verso_core::stats::BookStats {
         read_secs: 3600,
         days_read: 2,
         last_read_day: "2020-01-02".into(),

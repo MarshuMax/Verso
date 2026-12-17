@@ -1,12 +1,12 @@
 //! Temporary selection and touch capture. At most one engine request is in
 //! flight; movement while waiting replaces a single queued focus point.
-use crate::document::{
-    Selection, SelectionQuery, TextRange,
-    thread::{Command, SelectionRequest, Worker},
-};
 use crate::platform::RefreshMode;
 use crate::screens::EventCx;
 use crate::ui::{gesture::Gesture, widget::DrawCx};
+use verso_core::document::{
+    Selection, SelectionQuery, TextRange,
+    thread::{Command, SelectionRequest, Worker},
+};
 use verso_core::geom::{Point, Rect};
 
 /// A selection's range, text and anchor from before `fit` changed them.
@@ -381,8 +381,8 @@ impl SelectionState {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::document::Position;
     use crate::ui::{gesture::Direction, theme::Theme};
+    use verso_core::document::Position;
 
     fn with_context(
         test: impl FnOnce(&mut SelectionState, &Worker, &std::sync::mpsc::Receiver<Command>, &mut EventCx),

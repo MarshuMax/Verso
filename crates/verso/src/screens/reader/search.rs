@@ -5,10 +5,6 @@
 //! `open_search`, `open_hit`, `show_hit`, `hit_shown`, `return_to_origin`,
 //! `on_bar`, `on_search`.
 use super::*;
-use crate::document::{
-    Position, SearchBatch, SearchHit, SearchStatus, TocEntry,
-    thread::{Command, SearchRequest, Worker},
-};
 use crate::gfx::{HAlign, Icon, Weight};
 use crate::i18n::L10n;
 use crate::platform::{RefreshMode, TextInput};
@@ -18,6 +14,10 @@ use crate::ui::theme::{INK, INK_FILL, INK2, INK3, LINE, PAPER, Theme};
 use crate::ui::widget::{DrawCx, Press, PressEvent};
 use crate::ui::widgets::{Button, ButtonKind, IconButton, Keyboard, KeyboardLayout, Pager, TextField, TopBar};
 use unicode_segmentation::UnicodeSegmentation;
+use verso_core::document::{
+    Position, SearchBatch, SearchHit, SearchStatus, TocEntry,
+    thread::{Command, SearchRequest, Worker},
+};
 use verso_core::geom::{Point, Rect};
 
 /// Must match `SNIPPET_BEFORE` in the crengine shim: a context this long was cut.
@@ -1101,7 +1101,7 @@ impl Reader {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::document::{GeneratedPages, TextRange};
+    use verso_core::document::{GeneratedPages, TextRange};
 
     fn hit(before: &str, matched: &str, after: &str) -> SearchHit {
         SearchHit {
@@ -1295,7 +1295,7 @@ mod tests {
 
     #[test]
     fn search_labels_use_book_pages_and_hide_stale_results() {
-        use crate::document::{PageMap, PageMapEntry};
+        use verso_core::document::{PageMap, PageMapEntry};
         use verso_core::page_layout::PageNumbers;
         let map = PageMap {
             entries: vec![PageMapEntry { label: "12".into(), page: 3 }, PageMapEntry { label: "13".into(), page: 3 }],
@@ -1323,7 +1323,7 @@ mod tests {
         // hit without one shows no label.
         let empty = PageMap { entries: Vec::new() };
         let generated = PageNumbering {
-            stable: GeneratedPages::Generated(crate::document::StablePages { length: 10_000, chars: 1_800 }),
+            stable: GeneratedPages::Generated(verso_core::document::StablePages { length: 10_000, chars: 1_800 }),
             map: &empty,
             mode: PageNumbers::Book,
             hidden: crate::reader::hidden::Hidden::none(),

@@ -6,13 +6,13 @@ use std::time::Duration;
 
 use super::*;
 use crate::app_store::Store;
-use crate::clock::LocalTime;
 use crate::platform::DeviceInfo;
 use crate::screens::top_drawer::tests::FakeNet;
 use crate::screens::{Action, EventCx, Screen};
 use crate::ui::gesture::Gesture;
 use crate::ui::theme::Theme;
 use crate::ui::widget::DrawCx;
+use verso_core::clock::LocalTime;
 use verso_core::device::Waker;
 use verso_core::geom::Rect;
 

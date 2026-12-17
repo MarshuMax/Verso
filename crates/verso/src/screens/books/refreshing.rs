@@ -663,7 +663,7 @@ fn shown_letter(c: char) -> Option<char> {
     if c.is_ascii() {
         return Some(if c.is_ascii_digit() { '#' } else { c.to_ascii_uppercase() });
     }
-    let folded = crate::library::search::fold(&c.to_string());
+    let folded = verso_core::library::search::fold(&c.to_string());
     let first = folded.chars().next()?;
     if first.is_ascii_digit() {
         return Some('#');

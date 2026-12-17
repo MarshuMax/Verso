@@ -12,7 +12,7 @@ use serde_json::json;
 
 use super::Activity;
 use super::http::{Body, Response};
-use crate::library::intake::{self, Reservation};
+use verso_core::library::intake::{self, Reservation};
 
 /// Reports uploads and deletes to the Kindle screen's activity list.
 pub trait ActivitySink: Send + Sync {

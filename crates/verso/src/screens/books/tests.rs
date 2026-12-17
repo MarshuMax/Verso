@@ -3,8 +3,8 @@
 //! The tests are in `tests/`.
 use super::home::{HOME_CARD_GAP_MM, HomeCard, continue_cover_rect, stats_subtitle, stats_subtitles};
 use super::*;
-use crate::library::selection_tests::book;
 use crate::platform::KeyAction;
+use verso_core::library::selection_tests::book;
 
 mod book_actions;
 mod catalogs;
@@ -186,7 +186,7 @@ fn wait_deleting(books: &mut Books, cx: &mut EventCx) {
 }
 
 /// The off-thread warm-up's result (5 s at most).
-fn wait_warm(books: &mut Books) -> crate::library::worker::WarmResult {
+fn wait_warm(books: &mut Books) -> verso_core::library::worker::WarmResult {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
     loop {
         if let Some(warm) = books.library.take_warm() {
@@ -239,9 +239,9 @@ fn preview_fixture(label: &str) -> anyhow::Result<(Store, PathBuf)> {
         .collect();
     for b in &mut books[..48] {
         image::GrayImage::from_pixel(288, 432, image::Luma([136]))
-            .save(crate::library::covers::in_shard(store.cover_path(&b.id)))?;
+            .save(verso_core::library::covers::in_shard(store.cover_path(&b.id)))?;
         image::GrayImage::from_pixel(144, 216, image::Luma([51]))
-            .save(crate::library::covers::in_shard(store.small_cover_path(&b.id)))?;
+            .save(verso_core::library::covers::in_shard(store.small_cover_path(&b.id)))?;
         b.cover = Cover::Ready(b.id.clone());
     }
     store.save_library(&LibraryIndex { books, ..Default::default() })?;
@@ -273,9 +273,9 @@ fn warm_fixture(label: &str, extra: usize) -> anyhow::Result<(Store, PathBuf)> {
         if !(32..36).contains(&i) {
             let key = covers::key(b, verso_core::gfx::ColorMode::Gray8, false);
             image::GrayImage::from_pixel(288, 432, image::Luma([128]))
-                .save(crate::library::covers::in_shard(store.cover_path(&key)))?;
+                .save(verso_core::library::covers::in_shard(store.cover_path(&key)))?;
             image::GrayImage::from_pixel(144, 216, image::Luma([50]))
-                .save(crate::library::covers::in_shard(store.small_cover_path(&key)))?;
+                .save(verso_core::library::covers::in_shard(store.small_cover_path(&key)))?;
             b.cover = Cover::Ready(key);
         }
     }

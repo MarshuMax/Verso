@@ -2,11 +2,11 @@
 //! position writer only after they are on screen (`after_present`), and
 //! sleep, close and quit share one teardown (`stop_pending`, `save_all`).
 use super::{LayoutState, Overlay, Reader};
-use crate::dictionary::worker::{FLUSH_WAIT, Flushed};
-use crate::document::thread::Command;
-use crate::stats::tracker::{Moment, PageMark};
-use crate::store::position::Presented;
 use std::time::{SystemTime, UNIX_EPOCH};
+use verso_core::dictionary::worker::{FLUSH_WAIT, Flushed};
+use verso_core::document::thread::Command;
+use verso_core::stats::tracker::{Moment, PageMark};
+use verso_core::store::position::Presented;
 
 impl Reader {
     pub(super) fn save(&mut self) {

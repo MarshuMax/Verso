@@ -1568,7 +1568,7 @@ impl App {
             && services.store.settings().progress_sync.sends_automatically()
             && services.store.sync().open().is_none()
         {
-            use crate::sync::service::{Job, Trigger};
+            use verso_core::sync::service::{Job, Trigger};
             services.store.sync().send(Job::Flush { trigger: Trigger::Wake, battery: self.battery });
         }
         // Sleep turned Wi-Fi off and its holds stopped counting; a running SSH
@@ -1625,7 +1625,7 @@ impl App {
     /// can't open (it's gone, or its saved state couldn't be read), the
     /// catalogue comes back on top with the gone message, and its sheet
     /// offers *Download* again.
-    fn open_downloaded(&mut self, book: crate::library::Book) {
+    fn open_downloaded(&mut self, book: verso_core::library::Book) {
         if self.stack.len() < 2 {
             return;
         }

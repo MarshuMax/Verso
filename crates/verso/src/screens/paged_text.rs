@@ -162,7 +162,7 @@ mod tests {
         let mut renderer = TextRenderer::new();
         let text = |words: usize| {
             let blocks = styled_blocks(
-                &crate::dictionary::html_blocks(&"word ".repeat(words)),
+                &verso_core::dictionary::html_blocks(&"word ".repeat(words)),
                 &t,
                 crate::i18n::L10n::english(),
             )

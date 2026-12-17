@@ -1,26 +1,28 @@
 #!/usr/bin/env bash
-# Checks that the modules that move into verso-core have no edges back into
-# the Kindle app (its own Store in app_store and its sleep module included),
-# call none of its Store's own services (updates, Wi-Fi), and keep no Kindle
-# message lookups; gfx, reader and guide are matched too until Phase 8 moves
-# the core and the last of their shared parts:
+# Checks that verso-core has no edges back into an app (its own Store in
+# app_store and its sleep module included), calls none of the Kindle
+# Store's own services (updates, Wi-Fi), and keeps no Kindle message
+# lookups:
 #
 #   scripts/check-core-edges.sh [SOURCE_ROOT]
 #
-# SOURCE_ROOT defaults to crates/verso/src; Phase 8 points it at
-# crates/verso-core/src. Module paths are relative to SOURCE_ROOT.
+# SOURCE_ROOT defaults to crates/verso-core/src. Module paths are relative
+# to SOURCE_ROOT.
 #
-# Reports every hit as file:line: text and the count at the end; exits 1 when
-# there is a hit, 0 when none. Test code is included: it moves with the code.
+# Also fails when cargo tree -e features,no-dev shows verso-core's
+# test-support feature in a normal build: only an app's [dev-dependencies]
+# may turn it on.
+#
+# Reports every edge as file:line: text and the count at the end; exits 1
+# when there is one, 0 when none. Test code is included: it moves with the
+# code.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
 
-SOURCE_ROOT="${1:-crates/verso/src}"
-# Modules that move to verso-core, with their <name>.rs file or folder.
-MODULES=(document library annotations store stats koreader sync dictionary opds online)
-# Parts of those modules that stay in the Kindle app.
-STAYS=(document/prelayout library/sleep library/discovery)
+SOURCE_ROOT="${1:-crates/verso-core/src}"
+# Modules in verso-core that came from the app.
+MODULES=(document library annotations store stats koreader sync dictionary opds online markdown)
 
 files=()
 for module in "${MODULES[@]}"; do
@@ -29,15 +31,7 @@ for module in "${MODULES[@]}"; do
     fi
     [ -d "$SOURCE_ROOT/$module" ] || continue
     while IFS= read -r file; do
-        rel="${file#"$SOURCE_ROOT/"}"
-        stays=0
-        for stay in "${STAYS[@]}"; do
-            if [ "$rel" = "$stay.rs" ] || [ "${rel#"$stay/"}" != "$rel" ]; then
-                stays=1
-                break
-            fi
-        done
-        [ "$stays" -eq 0 ] && files+=("$file")
+        files+=("$file")
     done < <(find "$SOURCE_ROOT/$module" -type f -name '*.rs' | sort)
 done
 
@@ -49,7 +43,7 @@ fi
 awk '
 # Whether line has an app module as a crate:: path.
 function app_edges(line) {
-    return line ~ /crate[[:space:]]*::[[:space:]]*(platform|screens|ui|app|app_store|update|transfer|calibre|gfx|reader|guide)([^A-Za-z0-9_]|$)/
+    return line ~ /crate::[[:space:]]*(platform|screens|ui|app|app_store|update|transfer|calibre)([^A-Za-z0-9_]|$)/
 }
 # The app side of the library worker: library/sleep.rs. (thread::sleep( is
 # not a path into it.)
@@ -58,13 +52,13 @@ function sleep_edge(line) {
 }
 # Services only the Kindle Store has: its updater and Wi-Fi keeper.
 function service_call(line) {
-    return line ~ /\.(updates|wifi)[[:space:]]*\(\)/
+    return line ~ /\.(updates|wifi)[[:space:]]*\(/
 }
 # Whether line, inside a grouped use crate::{...}, names an app module.
 function grouped_edges(line,    pos, start, prev, prev2, after, rest) {
     rest = line
     pos = 1
-    while (match(rest, /(platform|screens|ui|app|app_store|update|transfer|calibre|gfx|reader|guide)/)) {
+    while (match(rest, /(platform|screens|ui|app|app_store|update|transfer|calibre)/)) {
         start = pos + RSTART - 1
         prev = start > 1 ? substr(line, start - 1, 1) : ""
         prev2 = start > 2 ? substr(line, start - 2, 2) : ""
@@ -153,3 +147,13 @@ END {
     exit (total > 0 ? 1 : 0)
 }
 ' "${files[@]}"
+
+# only an app's dev-dependencies may turn test-support on
+if ! tree="$(cargo tree -e features,no-dev 2>&1)"; then
+    printf '%s\n' "$tree" >&2
+    exit 1
+fi
+if grep -q 'verso-core feature "test-support"' <<<"$tree"; then
+    echo "verso-core feature \"test-support\" is enabled in a normal build" >&2
+    exit 1
+fi

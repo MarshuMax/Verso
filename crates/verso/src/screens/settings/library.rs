@@ -649,17 +649,17 @@ mod tests {
         let store = Store::at(dir.path().join("data"));
         let lib = dir.path().join("lib");
         let books: Vec<_> = (0..2)
-            .map(|i| crate::library::Book {
+            .map(|i| verso_core::library::Book {
                 path: lib.join(format!("{i}.epub")),
-                ..crate::library::selection_tests::book(i)
+                ..verso_core::library::selection_tests::book(i)
             })
             .collect();
         for book in &books {
-            let path = crate::koreader::metadata_path(&book.path).unwrap();
+            let path = verso_core::koreader::metadata_path(&book.path).unwrap();
             std::fs::create_dir_all(path.parent().unwrap())?;
             std::fs::write(&path, "return { last_xpointer = '/k', percent_finished = 0.25 }")?;
         }
-        store.save_library(&crate::library::LibraryIndex { books, ..Default::default() })?;
+        store.save_library(&verso_core::library::LibraryIndex { books, ..Default::default() })?;
         let (t, screen) = (Theme::for_dpi(300), Rect::new(0, 0, 1272, 1696));
         let env = Env { open_book: Some("1".into()), ..env(&store) };
         let mut page = SettingsPage::new(&t, screen, store.clone(), LibraryPage::new(env));

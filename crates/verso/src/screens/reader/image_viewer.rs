@@ -9,7 +9,6 @@
 //! as pictures on pages are; a pan and the bar are `Ui`.
 mod picture;
 
-use crate::document::ViewerImage;
 use crate::gfx::{HAlign, Icon};
 use crate::platform::RefreshMode;
 use crate::screens::EventCx;
@@ -18,6 +17,7 @@ use crate::ui::theme::{FILL, INK, INK3, LINE, PAPER, Theme};
 use crate::ui::widget::DrawCx;
 use crate::ui::widgets::IconButton;
 use picture::{Picture, ZOOMS};
+use verso_core::document::ViewerImage;
 use verso_core::geom::{Point, Rect};
 
 /// The bar's height and its buttons' size.
@@ -202,8 +202,8 @@ impl ImageViewer {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::document::ViewerPixels;
     use crate::platform::Update;
+    use verso_core::document::ViewerPixels;
 
     const SCREEN: Rect = Rect::new(0, 0, 600, 800);
 

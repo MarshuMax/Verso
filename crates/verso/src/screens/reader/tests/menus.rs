@@ -172,7 +172,7 @@ fn page_buttons_turn_pages_in_plain_reading_and_page_open_lists() {
 
 #[test]
 fn the_corner_and_the_menu_ribbon_toggle_the_bookmark_without_rendering_the_page() {
-    use crate::document::{Opening, TextRange};
+    use verso_core::document::{Opening, TextRange};
     use verso_core::geom::Point;
     let theme = Theme::for_dpi(150);
     let (mut r, commands) = test_reader("bookmarks");
@@ -511,8 +511,8 @@ fn settings_saved_over_the_book_apply_without_reopening_it() -> anyhow::Result<(
     .into();
     r.page_map = PageMap {
         entries: vec![
-            crate::document::PageMapEntry { page: 7, label: "12".into() },
-            crate::document::PageMapEntry { page: 20, label: "340".into() },
+            verso_core::document::PageMapEntry { page: 7, label: "12".into() },
+            verso_core::document::PageMapEntry { page: 20, label: "340".into() },
         ],
     };
     r.open_contents(&theme);
@@ -546,22 +546,23 @@ fn settings_saved_over_the_book_apply_without_reopening_it() -> anyhow::Result<(
     assert!(r.layout.due().is_some());
     // Changing Page numbers also refreshes an open Highlights overlay on return.
     r.annotations.ready = true;
-    r.annotations.collection.add(crate::annotations::Annotation {
+    r.annotations.collection.add(verso_core::annotations::Annotation {
         version: 1,
-        kind: crate::annotations::Kind::Highlight,
+        kind: verso_core::annotations::Kind::Highlight,
         style: Default::default(),
         color: Default::default(),
         id: "h1".into(),
         book: "b".into(),
         fingerprint: String::new(),
-        range: crate::document::TextRange { start: Position("a".into()), end: Position("b".into()) },
+        range: verso_core::document::TextRange { start: Position("a".into()), end: Position("b".into()) },
         quotation: "Quoted text".into(),
         created: "2026-01-01T00:00:00Z".into(),
         chapter: "Chapter 1".into(),
         note: None,
         provenance: None,
     });
-    r.annotations.resolved = vec![crate::document::thread::Resolved { index: 0, page: Some(7), last: 7, offset: None }];
+    r.annotations.resolved =
+        vec![verso_core::document::thread::Resolved { index: 0, page: Some(7), last: 7, offset: None }];
     test_cx(&theme, |cx| r.open_highlights(None, cx));
     let Overlay::Highlights(view) = &r.overlay else { unreachable!() };
     assert_eq!(view.row_subs(), vec![Some("Chapter 1 · p. 12")]);
@@ -692,9 +693,9 @@ fn holding_the_footer_band_opens_the_layout_panel() {
         s.page_layout.progress = progress;
         s
     };
-    let selection = crate::document::Selection {
+    let selection = verso_core::document::Selection {
         text: "word".into(),
-        range: crate::document::TextRange { start: Position("s".into()), end: Position("e".into()) },
+        range: verso_core::document::TextRange { start: Position("s".into()), end: Position("e".into()) },
         rects: vec![Rect::new(30, 80, 50, 20)],
         start_page: 5,
         start_visible: true,

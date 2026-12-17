@@ -8,14 +8,14 @@ use std::borrow::Cow;
 use crate::app_store::Store;
 use crate::gfx::HAlign;
 use crate::i18n::L10n;
-use crate::koreader::bulk::{Event, ImportPhase, Imported, Job, Preview, Scan, UNREADABLE_SHOWN};
-use crate::sync::service::Job as SyncJob;
 use crate::ui::gesture::Gesture;
 use crate::ui::theme::{INK2, Theme};
 use crate::ui::widget::DrawCx;
 use crate::ui::widgets::{Button, ButtonKind, Sheet};
 use verso_core::device::Waker;
 use verso_core::geom::Rect;
+use verso_core::koreader::bulk::{Event, ImportPhase, Imported, Job, Preview, Scan, UNREADABLE_SHOWN};
+use verso_core::sync::service::Job as SyncJob;
 
 enum FlowError {
     Read,
@@ -583,8 +583,8 @@ mod tests {
     /// result.
     #[test]
     fn a_bulk_import_marks_the_books_whose_highlights_changed() {
-        use crate::sync::clippings::ClippingsState;
-        use crate::sync::service::tests::setup_with;
+        use verso_core::sync::clippings::ClippingsState;
+        use verso_core::sync::service::tests::setup_with;
         let t = setup_with(None, Box::new(|_, _, _| Ok(None)));
         let store = Store::at(t.data.clone()).with_sync(t.service.clone());
         let imported = |book: &str| {

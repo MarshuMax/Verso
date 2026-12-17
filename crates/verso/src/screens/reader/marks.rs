@@ -181,16 +181,19 @@ impl Reader {
         }
     }
     /// A new record for the current selection (not yet added or saved).
-    pub(super) fn draft(&self, mark: verso_core::annotations::mark::Mark) -> Option<crate::annotations::Annotation> {
+    pub(super) fn draft(
+        &self,
+        mark: verso_core::annotations::mark::Mark,
+    ) -> Option<verso_core::annotations::Annotation> {
         let s = self.selection.selected.clone()?;
         let service = self.annotations.service.as_ref()?;
         let created = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_nanos().to_string();
-        let id = crate::annotations::digest(
+        let id = verso_core::annotations::digest(
             format!("{}:{}:{}", service.book.annotation_id, created, s.range.start.0).as_bytes(),
         );
-        Some(crate::annotations::Annotation {
+        Some(verso_core::annotations::Annotation {
             version: 1,
-            kind: crate::annotations::Kind::Highlight,
+            kind: verso_core::annotations::Kind::Highlight,
             style: mark.style,
             color: mark.color,
             id,
@@ -198,7 +201,7 @@ impl Reader {
             fingerprint: service.book.fingerprint.clone(),
             range: s.range,
             quotation: s.text,
-            created: crate::annotations::created_now(),
+            created: verso_core::annotations::created_now(),
             chapter: reader::chapter_title(&self.toc, s.start_page).unwrap_or_default().into_owned(),
             note: None,
             provenance: None,
@@ -300,7 +303,7 @@ impl Reader {
             }
             Event::Retry => self.annotations.save(),
             Event::SaveNote(target, text) => {
-                let note = crate::annotations::clean_note(&text);
+                let note = verso_core::annotations::clean_note(&text);
                 // A note that can't be saved yet stays in the open editor.
                 let result = match target {
                     annotations::NoteTarget::New(mut a) => {

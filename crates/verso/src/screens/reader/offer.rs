@@ -11,21 +11,21 @@
 //! The reader's side: `koreader_checked`, `offer_server`, `offer_locate`,
 //! `offer_located`, `card_visible`, `offer_answer`.
 use super::*;
-use crate::clock::LocalDateTime;
-use crate::document::Position;
-use crate::document::thread::LocateRequest;
 use crate::gfx::{HAlign, Weight};
 use crate::i18n::L10n;
-use crate::koreader::{OnOpen, Progress, Seen};
 use crate::screens::format::ago;
-use crate::store::BookState;
-use crate::sync::Remote;
 use crate::ui::gesture::Gesture;
 use crate::ui::theme::{INK, INK2, PAPER, Theme};
 use crate::ui::widget::DrawCx;
 use crate::ui::widgets::{Button, ButtonKind};
 use std::borrow::Cow;
+use verso_core::clock::LocalDateTime;
+use verso_core::document::Position;
+use verso_core::document::thread::LocateRequest;
 use verso_core::geom::Rect;
+use verso_core::koreader::{OnOpen, Progress, Seen};
+use verso_core::store::BookState;
+use verso_core::sync::Remote;
 
 pub(super) fn lost(l10n: L10n) -> Cow<'static, str> {
     l10n.t("offer-lost")
@@ -254,7 +254,7 @@ impl Check {
         };
         let by_progress = found.is_none();
         match found.or_else(|| source.percent().map(|p| page_by_progress(p, pages))) {
-            Some((page, page_progress)) if crate::sync::elsewhere(remote, page, here.1) => {
+            Some((page, page_progress)) if verso_core::sync::elsewhere(remote, page, here.1) => {
                 Located::Offer { source, page, page_progress, by_progress, here }
             }
             _ => Located::Record(source),
@@ -399,7 +399,7 @@ impl Reader {
     /// The I/O thread's KOReader check arrived.
     pub(super) fn koreader_checked(
         &mut self,
-        result: Result<Option<(crate::koreader::OnOpen, crate::koreader::Progress)>, String>,
+        result: Result<Option<(verso_core::koreader::OnOpen, verso_core::koreader::Progress)>, String>,
         cx: &mut EventCx,
     ) {
         let had_card = self.offer.card().is_some();
@@ -469,7 +469,7 @@ impl Reader {
                 let now = SystemTime::now()
                     .duration_since(UNIX_EPOCH)
                     .ok()
-                    .and_then(|d| crate::clock::LocalDateTime::at(d.as_secs()));
+                    .and_then(|d| verso_core::clock::LocalDateTime::at(d.as_secs()));
                 let geometry = self.settings.page_layout.geometry(self.screen.w, self.screen.h, t.dpi);
                 // Above the bottom bar, or over the bottom margin.
                 let bottom = geometry.bottom_bar.map_or(self.screen.bottom() - t.mm(3.0), |b| b.y - t.mm(1.5));
@@ -531,7 +531,7 @@ pub(super) fn fit_samples(t: &Theme, screen: Rect, l10n: L10n) -> Vec<crate::ui:
     let progress = Progress {
         position: Position("/k".into()),
         percent: 0.62,
-        status: crate::koreader::Status::Reading,
+        status: verso_core::koreader::Status::Reading,
         modified: 100,
         status_day: None,
     };
@@ -543,7 +543,7 @@ pub(super) fn fit_samples(t: &Theme, screen: Rect, l10n: L10n) -> Vec<crate::ui:
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::koreader::Status;
+    use verso_core::koreader::Status;
 
     fn progress(position: &str) -> Progress {
         Progress {

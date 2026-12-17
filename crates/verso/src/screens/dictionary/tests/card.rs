@@ -41,7 +41,7 @@ fn a_russian_miss_offers_word_forms_while_the_pack_is_offered() {
 #[test]
 fn the_compact_card_stands_away_from_the_word_and_expands_on_demand() {
     let root = std::env::temp_dir().join(format!("verso-lookup-geometry-{}", std::process::id()));
-    let worker = Rc::new(Worker::new(crate::store::Store::at(root.clone()), Waker::new(|| {})));
+    let worker = Rc::new(Worker::new(verso_core::store::Store::at(root.clone()), Waker::new(|| {})));
     for (w, h, dpi) in [(1272, 1696, 300), (1072, 1448, 300), (600, 800, 167)] {
         let t = Theme::for_dpi(dpi);
         let screen = Rect::new(0, 0, w, h);
@@ -337,7 +337,10 @@ fn the_pager_shows_only_for_definitions_longer_than_a_page() {
     assert_eq!(lookup.pages.as_ref().unwrap().size(), (lookup.body.w, lookup.body.h));
     // A short entry takes the pager's row for text.
     lookup.state = State::Definition {
-        entries: vec![crate::dictionary::Entry { headword: "box".into(), blocks: vec![Block::plain("A container.")] }],
+        entries: vec![verso_core::dictionary::Entry {
+            headword: "box".into(),
+            blocks: vec![Block::plain("A container.")],
+        }],
         base_forms: None,
     };
     lookup.pages = None;

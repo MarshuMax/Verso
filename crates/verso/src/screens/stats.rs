@@ -35,10 +35,6 @@ use crate::gfx::{HAlign, Icon, TextStyle, Weight};
 use crate::i18n::L10n;
 use crate::screens::books::ConfirmDelete;
 use crate::screens::{Action, EventCx, RelayoutState, Screen, format};
-use crate::stats::Day;
-use crate::stats::aggregate::{Entry, Filter, History, Period, Span, mins};
-use crate::stats::store::Books;
-use crate::store::BookStateIds;
 use crate::ui::gesture::Gesture;
 use crate::ui::theme::{INK2, INK3, LINE, Theme};
 use crate::ui::widget::DrawCx;
@@ -48,7 +44,11 @@ use calendar::Calendar;
 use overview::{GoalPick, Overview};
 use verso_core::device::Waker;
 use verso_core::geom::Rect;
+use verso_core::stats::Day;
+use verso_core::stats::aggregate::{Entry, Filter, History, Period, Span, mins};
 use verso_core::stats::goal::GoalKind;
+use verso_core::stats::store::Books;
+use verso_core::store::BookStateIds;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Tab {
@@ -698,13 +698,13 @@ fn pages(n: u64, l10n: L10n) -> String {
 
 /// `29 Nov 2026`.
 pub fn long_date(day: Day, l10n: L10n) -> String {
-    let (y, m, d) = crate::clock::civil_from_days(day.0);
+    let (y, m, d) = verso_core::clock::civil_from_days(day.0);
     format::date_ymd(y, m, d, l10n)
 }
 
 /// `29 Nov`, with the year when it isn't this one: `3 Mar 2025`.
 fn short_date(day: Day, today: Day, l10n: L10n) -> String {
-    let (y, m, d) = crate::clock::civil_from_days(day.0);
+    let (y, m, d) = verso_core::clock::civil_from_days(day.0);
     format::date_short_or_year(y, m, d, today.year(), l10n)
 }
 

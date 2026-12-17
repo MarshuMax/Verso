@@ -601,7 +601,7 @@ pub struct Env {
     /// `library.json` or waits on the library worker. `None` where no
     /// Books is under Settings (the simulator's settings stack, tests):
     /// the choice page then offers the library folders alone.
-    pub library: Option<std::sync::Arc<crate::library::LibraryIndex>>,
+    pub library: Option<std::sync::Arc<verso_core::library::LibraryIndex>>,
 }
 
 /// One settings screen on the app stack, as `RelayoutState` remembers it.

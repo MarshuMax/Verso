@@ -110,7 +110,8 @@ impl State {
         }
         let book = self.service.as_ref().map(|w| w.book.annotation_id.clone()).unwrap_or_default();
         let created = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos();
-        let id = crate::annotations::digest(format!("{book}:{created}:bookmark:{}", opening.range.start.0).as_bytes());
+        let id =
+            verso_core::annotations::digest(format!("{book}:{created}:bookmark:{}", opening.range.start.0).as_bytes());
         let bookmark = Annotation {
             version: 1,
             kind: Kind::Bookmark,
@@ -121,7 +122,7 @@ impl State {
             fingerprint: self.fingerprint(),
             range: opening.range,
             quotation: opening.text,
-            created: crate::annotations::created_now(),
+            created: verso_core::annotations::created_now(),
             chapter,
             note: None,
             provenance: None,

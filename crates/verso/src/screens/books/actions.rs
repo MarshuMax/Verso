@@ -226,8 +226,10 @@ impl Books {
         state.mark_finished(finished, crate::update::unix_now());
         match self.store.save_book(id, &state) {
             Ok(()) => {
-                if let Some(finish) = crate::stats::store::Finish::between(id, &old, &state, crate::clock::utc_offset) {
-                    self.store.record_finished(&[(finish, self.book(id).map(crate::stats::Title::of))]);
+                if let Some(finish) =
+                    verso_core::stats::store::Finish::between(id, &old, &state, verso_core::clock::utc_offset)
+                {
+                    self.store.record_finished(&[(finish, self.book(id).map(verso_core::stats::Title::of))]);
                 }
                 self.set_book_state(id.to_owned(), state);
                 self.state_changed(cx);
@@ -455,7 +457,9 @@ impl Books {
         // them from the index for the reading statistics.
         let titles = {
             let lookup = self.batch_books(ids.len(), &self.index.books);
-            ids.iter().filter_map(|id| lookup(id).map(|book| (id.clone(), crate::stats::Title::of(book)))).collect()
+            ids.iter()
+                .filter_map(|id| lookup(id).map(|book| (id.clone(), verso_core::stats::Title::of(book))))
+                .collect()
         };
         self.mark_seq = self.mark_seq.wrapping_add(1);
         self.pending_marks.push_back(self.mark_seq);

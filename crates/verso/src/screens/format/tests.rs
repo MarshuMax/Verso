@@ -2,9 +2,9 @@
 //! its grammar differs: plurals, dates and the decimal comma.
 
 use super::*;
-use crate::clock::LocalTime;
 use crate::i18n::locale;
-use crate::library::language::DETECTOR_VERSION;
+use verso_core::clock::LocalTime;
+use verso_core::library::language::DETECTOR_VERSION;
 
 fn en() -> L10n {
     L10n::english()
@@ -375,14 +375,14 @@ fn a_failed_switch_names_the_switch() {
 
 #[test]
 fn every_changed_error_type_words_every_variant_as_before() {
-    use crate::dictionary::downloads::{InstallError, NetworkError as DictNetwork};
-    use crate::dictionary::sets::EditError;
-    use crate::dictionary::worker::{ChangeError, DeleteError, FlushError, PrefsError, Warning};
-    use crate::library::intake;
-    use crate::net::FetchError as F;
-    use crate::opds::downloads::{DownloadError as CatalogError, NetworkError as CatalogNetwork};
     use std::path::PathBuf;
+    use verso_core::dictionary::downloads::{InstallError, NetworkError as DictNetwork};
+    use verso_core::dictionary::sets::EditError;
+    use verso_core::dictionary::worker::{ChangeError, DeleteError, FlushError, PrefsError, Warning};
     use verso_core::library::format::BookFormat;
+    use verso_core::library::intake;
+    use verso_core::net::FetchError as F;
+    use verso_core::opds::downloads::{DownloadError as CatalogError, NetworkError as CatalogNetwork};
 
     let en = en();
     let folders = PathBuf::from("/mnt/us/ext");
@@ -692,7 +692,7 @@ fn every_changed_error_type_words_every_variant_as_before() {
 
 #[test]
 fn dictionary_warnings_follow_the_interface_language() {
-    let warning = crate::dictionary::worker::Warning::FolderAbsent("/mnt/us/ext".into());
+    let warning = verso_core::dictionary::worker::Warning::FolderAbsent("/mnt/us/ext".into());
     let english = dictionary_warning_text(&warning, en());
     let russian = dictionary_warning_text(&warning, ru());
     assert!(russian.contains("/mnt/us/ext"));

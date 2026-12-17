@@ -18,9 +18,9 @@ use super::Activity;
 use super::http::{BUFFER, Body, Request, Response, Stop};
 use super::upload::{ActivitySink, UploadGuard, err, intake_error, read_error, receive, write_error};
 use crate::app_store::Store;
-use crate::dictionary::worker::{DeleteError, Service};
-use crate::dictionary::{self, COMPANION_EXTS, Info, basename, companion, discover_catalog, is_gzip, sibling};
-use crate::library::intake::{self, Reservation};
+use verso_core::dictionary::worker::{DeleteError, Service};
+use verso_core::dictionary::{self, COMPANION_EXTS, Info, basename, companion, discover_catalog, is_gzip, sibling};
+use verso_core::library::intake::{self, Reservation};
 
 /// Maximum total unpacked bytes across one archive or staging batch (2 GiB).
 pub const MAX_UNPACKED_BYTES: u64 = 2 * 1024 * 1024 * 1024;
@@ -669,7 +669,7 @@ struct UnpackTracker<'a> {
     limits: Limits,
     /// Unpacking gives up when the server stops.
     stop: Stop,
-    space: &'a crate::library::intake::Space,
+    space: &'a verso_core::library::intake::Space,
     probe_dir: &'a Path,
     /// A streamed archive's upload, released as it unpacks.
     reserved: Option<Reservation>,
@@ -681,7 +681,7 @@ struct UnpackTracker<'a> {
 }
 
 impl<'a> UnpackTracker<'a> {
-    fn new(limits: Limits, space: &'a crate::library::intake::Space, probe_dir: &'a Path, stop: Stop) -> Self {
+    fn new(limits: Limits, space: &'a verso_core::library::intake::Space, probe_dir: &'a Path, stop: Stop) -> Self {
         Self {
             limits,
             stop,

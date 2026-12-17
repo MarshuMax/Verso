@@ -4,7 +4,7 @@
 //! and the page numbers in Contents, the way back and the KOReader card.
 use super::*;
 use crate::screens::reader::draw::bar_data;
-use crate::store::HiddenSection;
+use verso_core::store::HiddenSection;
 
 fn page_at(number: usize, progress: u32, offset: Option<u64>) -> Arc<Page> {
     let mut page = (*test_page(1, number)).clone();
@@ -563,14 +563,14 @@ fn contents_the_way_back_and_the_koreader_card_show_main_page_numbers() {
     place(&mut r, 0);
     r.offer = offer::Check::new(&BookState::default(), true);
     r.offer.shown(1, 0);
-    let progress = crate::koreader::Progress {
+    let progress = verso_core::koreader::Progress {
         position: Position::default(),
         percent: 0.6,
-        status: crate::koreader::Status::Reading,
+        status: verso_core::koreader::Status::Reading,
         modified: 100,
         status_day: None,
     };
-    test_cx(&t, |cx| r.koreader_checked(Ok(Some((crate::koreader::OnOpen::Offer, progress))), cx));
+    test_cx(&t, |cx| r.koreader_checked(Ok(Some((verso_core::koreader::OnOpen::Offer, progress))), cx));
     assert_eq!(r.offer.card().expect("the card is up").title, "KOReader: p. 3 · 75%");
     drop(r);
     remove_store(name);

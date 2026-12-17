@@ -388,7 +388,7 @@ fn resolutions_render_again_only_pages_whose_highlights_change() {
             .collect()
     };
     let generation = r.cache.generation;
-    let resolve = |r: &mut Reader, entries: Vec<crate::document::thread::Resolved>, painted| {
+    let resolve = |r: &mut Reader, entries: Vec<verso_core::document::thread::Resolved>, painted| {
         r.annotations.revision += 1;
         r.annotations.resolving = true;
         let revision = r.annotations.revision;
@@ -399,22 +399,23 @@ fn resolutions_render_again_only_pages_whose_highlights_change() {
     assert!(!resolve(&mut r, vec![], 1));
     assert!(rendered().is_empty() && !r.annotations.paint_pending);
     // A highlight now on the next page renders just that page again.
-    r.annotations.collection.records = vec![crate::annotations::Annotation {
+    r.annotations.collection.records = vec![verso_core::annotations::Annotation {
         version: 1,
-        kind: crate::annotations::Kind::Highlight,
+        kind: verso_core::annotations::Kind::Highlight,
         style: Default::default(),
         color: Default::default(),
         id: "h".into(),
         book: "book".into(),
         fingerprint: String::new(),
-        range: crate::document::TextRange { start: Position::default(), end: Position::default() },
+        range: verso_core::document::TextRange { start: Position::default(), end: Position::default() },
         quotation: "words".into(),
         created: String::new(),
         chapter: String::new(),
         note: None,
         provenance: None,
     }];
-    let on = |page, last| vec![crate::document::thread::Resolved { index: 0, page: Some(page), last, offset: None }];
+    let on =
+        |page, last| vec![verso_core::document::thread::Resolved { index: 0, page: Some(page), last, offset: None }];
     assert!(!resolve(&mut r, on(1, 1), 2));
     assert_eq!(rendered(), vec![1]);
     assert!(!r.annotations.paint_pending, "the shown page is still right");
@@ -433,15 +434,15 @@ fn resolutions_render_again_only_pages_whose_highlights_change() {
     // A page painted under the replaced resolution is dropped, and can be asked for again.
     let mut old = (*test_page(1, 1)).clone();
     old.annotation_revision = 2;
-    let book = crate::library::selection_tests::book(1);
+    let book = verso_core::library::selection_tests::book(1);
     r.annotations.service =
-        Some(crate::annotations::worker::Worker::new(r.store.core().clone(), book, r.worker.waker(), None));
+        Some(verso_core::annotations::worker::Worker::new(r.store.core().clone(), book, r.worker.waker(), None));
     test_cx(&theme, |cx| r.receive(Reply::Page(Arc::new(old)), cx));
     assert!(r.cache.get(1, 0).is_none() && r.cache.request(1, 0));
     r.annotations.service = None;
     let mut page = (*test_page(1, 0)).clone();
     page.annotation_revision = 4;
-    page.painted = vec![crate::document::thread::Paint {
+    page.painted = vec![verso_core::document::thread::Paint {
         rect: Rect::new(0, 0, 10, 10),
         pixels: vec![],
         style: Default::default(),
@@ -457,21 +458,21 @@ fn resolutions_render_again_only_pages_whose_highlights_change() {
 fn hiding_a_highlight_takes_a_revision_and_evicts_highlighted_pages() {
     let theme = Theme::for_dpi(150);
     let (mut r, commands) = test_reader("reader-hide");
-    let book = crate::library::selection_tests::book(1);
+    let book = verso_core::library::selection_tests::book(1);
     r.annotations.service =
-        Some(crate::annotations::worker::Worker::new(r.store.core().clone(), book, r.worker.waker(), None));
+        Some(verso_core::annotations::worker::Worker::new(r.store.core().clone(), book, r.worker.waker(), None));
     r.annotations.ready = true;
     r.annotations.revision = 1;
     r.annotations.painted = 1;
-    let mark = |id: &str| crate::annotations::Annotation {
+    let mark = |id: &str| verso_core::annotations::Annotation {
         version: 1,
-        kind: crate::annotations::Kind::Highlight,
+        kind: verso_core::annotations::Kind::Highlight,
         style: Default::default(),
         color: Default::default(),
         id: id.into(),
         book: "book".into(),
         fingerprint: String::new(),
-        range: crate::document::TextRange { start: Position::default(), end: Position::default() },
+        range: verso_core::document::TextRange { start: Position::default(), end: Position::default() },
         quotation: "words".into(),
         created: String::new(),
         chapter: String::new(),
@@ -660,9 +661,9 @@ fn dark_mode_switch_renders_paper_on_timeout_keeps_position_and_handles_stale_re
     r.bars.speed.add(25.0);
     let samples_before = r.bars.speed.samples;
     r.highlight = Some((SelectionRequest { generation: 1, page: 3, id: 1 }, vec![Rect::new(20, 20, 40, 20)]));
-    r.selection.selected = Some(crate::document::Selection {
+    r.selection.selected = Some(verso_core::document::Selection {
         text: "word".into(),
-        range: crate::document::TextRange { start: Position("s".into()), end: Position("e".into()) },
+        range: verso_core::document::TextRange { start: Position("s".into()), end: Position("e".into()) },
         rects: vec![Rect::new(30, 80, 50, 20)],
         start_page: 3,
         start_visible: true,

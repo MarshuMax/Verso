@@ -17,14 +17,14 @@ use super::{compact, days, duration, grouped, line_h, long_date, pages, session_
 use crate::gfx::{HAlign, Icon, Weight};
 use crate::i18n::L10n;
 use crate::platform::RefreshMode;
-use crate::stats::Day;
-use crate::stats::aggregate::{BookLine, Filter, History};
-use crate::store::BookStateIds;
 use crate::ui::gesture::{Direction, Gesture};
 use crate::ui::theme::{FILL, INK, INK_FILL, INK2, INK3, LINE, PAPER, Theme};
 use crate::ui::widget::{DrawCx, Press, PressEvent};
 use crate::ui::widgets::{Button, ButtonKind, Pager, PagerEvent, Segmented, Sheet};
 use verso_core::geom::Rect;
+use verso_core::stats::Day;
+use verso_core::stats::aggregate::{BookLine, Filter, History};
+use verso_core::store::BookStateIds;
 
 const FILTERS: [Filter; 2] = [Filter::All, Filter::Finished];
 
@@ -584,8 +584,8 @@ impl BookSheet {
 #[cfg(test)]
 pub(super) fn fit_samples(t: &Theme, screen: Rect, l10n: L10n) -> Vec<crate::ui::fit::Parts> {
     use super::overview::kpi_cells;
-    use crate::stats::Totals;
     use crate::ui::fit::Parts;
+    use verso_core::stats::Totals;
     let mut text = crate::gfx::TextRenderer::new();
     let s = super::tests::sample(t, screen, l10n);
     let b = &s.books;

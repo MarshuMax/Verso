@@ -6,7 +6,6 @@
 //! the app then rebuilds every screen in the new font and lands back here.
 
 use crate::app_store::{Settings, Store, UiFont};
-use crate::document::FontFace;
 use crate::i18n::L10n;
 use crate::platform::KeyAction;
 use crate::screens::downloads::DownloadsScreen;
@@ -16,6 +15,7 @@ use crate::ui::gesture::Gesture;
 use crate::ui::theme::{PAPER, Theme};
 use crate::ui::widget::DrawCx;
 use crate::ui::widgets::{KeyboardLayout, TopBar, fix_keyboard_layouts};
+use verso_core::document::FontFace;
 use verso_core::geom::Rect;
 
 use super::model::{Page, Row, RowEvent, RowId, Section};

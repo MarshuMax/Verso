@@ -4,13 +4,13 @@
 //! screen (never the whole zoomed picture), and the result is kept until the
 //! view changes, so redrawing the scene for the bar costs a copy.
 
-use crate::document::{ViewerImage, ViewerPixels};
 use crate::gfx::Canvas;
-use crate::library::covers::{self, CoverImage};
 use crate::ui::theme::PAPER;
 use image::{GrayImage, RgbImage};
+use verso_core::document::{ViewerImage, ViewerPixels};
 use verso_core::geom::Rect;
 use verso_core::gfx::luma;
+use verso_core::library::covers::{self, CoverImage};
 
 /// Zoom steps over the fitted size; the first is `Fit`.
 pub(super) const ZOOMS: [f32; 5] = [1.0, 1.5, 2.0, 3.0, 4.0];

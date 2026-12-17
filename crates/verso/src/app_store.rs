@@ -1,8 +1,8 @@
-//! The app's own store: the core's [`Store`](crate::store::Store), which it
+//! The app's own store: the core's [`Store`](verso_core::store::Store), which it
 //! derefs to, with the settings (`settings`, `saved`), what the device has and
 //! shows, and the app's services (updates, Wi-Fi).
 //!
-//! Only app code names this type. The core's modules take `crate::store::Store`,
+//! Only app code names this type. The core's modules take `verso_core::store::Store`,
 //! and their workers hold clones of that one, so they can't keep a handle of
 //! the app's. A method here must not share its name with one of the core
 //! store's (the deref would hide it), except `at` and `with_color`, which make
@@ -10,12 +10,9 @@
 pub mod navigation;
 mod saved;
 mod settings;
-use crate::library::collections::{Navigation, distinct_roots, normalize};
 use crate::library::sleep::Sleep;
-pub use crate::online::translate::Provider as TranslateProvider;
 pub use crate::platform::{DarkPictures, DarkRefresh, Orientation};
 pub use crate::reader::TapZones;
-use crate::store::{atomic, read};
 use anyhow::Result;
 pub use saved::SavedSettings;
 #[allow(unused_imports)]
@@ -32,15 +29,18 @@ use std::sync::{Arc, OnceLock};
 use verso_core::config::{CoreConfig, SharedConfig};
 use verso_core::device::{AwakeGuard, KeepAwake};
 use verso_core::host::Host;
+use verso_core::library::collections::{Navigation, distinct_roots, normalize};
 use verso_core::lock::MutexExt;
 use verso_core::network::Network;
+pub use verso_core::online::translate::Provider as TranslateProvider;
 use verso_core::paths::CorePaths;
+use verso_core::store::{atomic, read};
 use verso_core::sync::config::ReadestLogin;
 
 #[derive(Clone)]
 pub struct Store {
     /// First, so the core's services end before the app's that they use.
-    core: crate::store::Store,
+    core: verso_core::store::Store,
     services: Arc<Services>,
     /// The user's sleep pictures and their prepared copies.
     sleep_pictures: PathBuf,
@@ -83,7 +83,7 @@ pub struct Store {
     /// Book fonts registered by `verso-book`, attached by `main` (`with_fonts`).
     /// `None` outer means no book thread is attached (tests); `None` inner means
     /// registration is still running.
-    fonts: Option<crate::document::thread::SharedFonts>,
+    fonts: Option<verso_core::document::thread::SharedFonts>,
 }
 /// What the app's store and the core's services share. It holds no `Store`:
 /// the core store keeps it as its [`Host`].
@@ -139,7 +139,7 @@ impl Host for Services {
     }
 }
 impl std::ops::Deref for Store {
-    type Target = crate::store::Store;
+    type Target = verso_core::store::Store;
     fn deref(&self) -> &Self::Target {
         &self.core
     }
@@ -161,7 +161,7 @@ impl Store {
             wifi: Default::default(),
         });
         Self {
-            core: crate::store::Store::new(paths, config, Some(services.clone())),
+            core: verso_core::store::Store::new(paths, config, Some(services.clone())),
             services,
             sleep_pictures,
             sleep_cache,
@@ -184,22 +184,22 @@ impl Store {
     /// A core store for reading the library and the books' records beside a
     /// running Verso. It leaves `settings.json` alone (reading an invalid one
     /// sets it aside), so its configuration is the defaults.
-    pub fn records_only(paths: CorePaths) -> crate::store::Store {
+    pub fn records_only(paths: CorePaths) -> verso_core::store::Store {
         let config = core_config(&paths, &normalize_settings(Settings::default()));
-        crate::store::Store::new(Arc::new(paths), SharedConfig::new(config), None)
+        verso_core::store::Store::new(Arc::new(paths), SharedConfig::new(config), None)
     }
     /// The core's store, for code that keeps one: `&store` is enough where
     /// it's only borrowed.
-    pub fn core(&self) -> &crate::store::Store {
+    pub fn core(&self) -> &verso_core::store::Store {
         &self.core
     }
-    pub fn with_fonts(mut self, fonts: crate::document::thread::SharedFonts) -> Self {
+    pub fn with_fonts(mut self, fonts: verso_core::document::thread::SharedFonts) -> Self {
         self.fonts = Some(fonts);
         self
     }
     /// The book fonts `verso-book` registered (empty before it finishes or in
     /// tests without a book thread).
-    pub fn fonts(&self) -> Vec<crate::document::FontFace> {
+    pub fn fonts(&self) -> Vec<verso_core::document::FontFace> {
         self.fonts.as_ref().and_then(|shared| shared.lock_unpoisoned().clone()).unwrap_or_default()
     }
     /// True while a book thread is attached and still registering fonts.
@@ -302,7 +302,7 @@ impl Store {
         self.ui_font_failed.store(failed, std::sync::atomic::Ordering::Relaxed);
     }
     /// Returns the shared library worker, starting one if none is running.
-    pub fn library_worker(&self, waker: verso_core::device::Waker) -> crate::library::worker::Worker {
+    pub fn library_worker(&self, waker: verso_core::device::Waker) -> verso_core::library::worker::Worker {
         self.core.library_worker_with(waker, || Some(Box::new(Sleep::new(self))))
     }
     /// The saved settings on their own, for work that mustn't hold a store.
@@ -383,13 +383,13 @@ impl Store {
     }
     /// Syncs through `service` instead of the configured server.
     #[cfg(test)]
-    pub fn with_sync(mut self, service: Arc<crate::sync::service::Service>) -> Self {
+    pub fn with_sync(mut self, service: Arc<verso_core::sync::service::Service>) -> Self {
         self.core.set_sync(service);
         self
     }
     /// Looks things up through `service` instead of the internet.
     #[cfg(test)]
-    pub fn with_online(mut self, service: Arc<crate::online::Service>) -> Self {
+    pub fn with_online(mut self, service: Arc<verso_core::online::Service>) -> Self {
         self.core.set_online(service);
         self
     }
@@ -416,7 +416,7 @@ impl Store {
         // store directly in the temp folder, where folders beside it would
         // be shared between tests running side by side.
         let (pictures, cache) = (root.join("sleep"), root.join("cache").join("sleep"));
-        Self::new(crate::store::test_paths(root), pictures, cache)
+        Self::new(verso_core::store::test_paths(root), pictures, cache)
     }
 }
 
@@ -493,9 +493,9 @@ fn folder_paths_with(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::library::LibraryIndex;
-    use crate::store::{BookState, test_paths};
     use verso_core::document::typography::Typography;
+    use verso_core::library::LibraryIndex;
+    use verso_core::store::{BookState, test_paths};
     #[test]
     fn adding_folders_skips_covered_ones_and_absorbs_subfolders() {
         let folders = vec![PathBuf::from("/mnt/us/documents"), PathBuf::from("/mnt/us/books/Tolkien")];
@@ -613,8 +613,8 @@ mod tests {
     /// `a_text_files_change_rescans`.)
     #[test]
     fn workers_start_on_the_saved_settings_and_follow_changes() -> Result<()> {
-        use crate::sync::SyncError;
-        use crate::sync::service::{Ask, Asker};
+        use verso_core::sync::SyncError;
+        use verso_core::sync::service::{Ask, Asker};
         let dir = tempfile::tempdir()?;
         let (data, books) = (dir.path().join("data"), dir.path().join("books"));
         std::fs::create_dir_all(&books)?;
@@ -692,7 +692,7 @@ mod tests {
     }
     #[test]
     fn concurrent_update_settings_never_corrupts_or_loses_fields() -> Result<()> {
-        use crate::library::sort::Sort;
+        use verso_core::library::sort::Sort;
         let dir = tempfile::tempdir()?;
         let store = Store::at(dir.path().to_path_buf());
         let rounds = 20usize;

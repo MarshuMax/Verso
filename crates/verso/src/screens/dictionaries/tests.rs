@@ -208,7 +208,7 @@ fn management_edits_sets_languages_order_and_flags_and_returns_from_folders() {
     assert!(s.details.is_some(), "the row opens its details");
     assert!(matches!(s.view, View::WordForms));
     s.details = None;
-    crate::dictionary::write_pack(&store.wordforms_dir().join("ru.vwf"), "ru", &[("кошки", &["кошка"])]);
+    verso_core::dictionary::write_pack(&store.wordforms_dir().join("ru.vwf"), "ru", &[("кошки", &["кошка"])]);
     let rescan = s.rescan.rect().center();
     tap(&mut s, rescan, &t);
     wait(&mut s, &t);
@@ -227,7 +227,7 @@ fn management_edits_sets_languages_order_and_flags_and_returns_from_folders() {
         s.sets[0]
             .dictionaries
             .iter()
-            .map(|d| crate::dictionary::Preference { id: d.id.clone(), disabled: true })
+            .map(|d| verso_core::dictionary::Preference { id: d.id.clone(), disabled: true })
             .collect::<Vec<_>>()
     );
     row(&mut s, 1, &t);
@@ -309,7 +309,7 @@ fn management_edits_sets_languages_order_and_flags_and_returns_from_folders() {
     wait(&mut s, &t);
     assert_eq!(s.toolbar.len(), 1, "Default has neither delete nor language actions");
     s.worker.flush().unwrap();
-    let prefs: crate::dictionary::sets::Preferences =
+    let prefs: verso_core::dictionary::sets::Preferences =
         serde_json::from_slice(&fs::read(store.dictionary_preferences()).unwrap()).unwrap();
     assert_eq!(prefs.sets.len(), 1);
     drop(s);
@@ -628,13 +628,13 @@ fn offered_russian_forms_replace_the_missing_pack_row_and_open_the_install_sheet
 fn hunspell_languages_get_rows_with_their_files_and_errors() {
     let (root, store) = temp_store("management-hunspell");
     let dir = store.hunspell_dir();
-    crate::dictionary::install_hunspell_fixture(&dir.join("de"), "de_DE");
-    crate::dictionary::install_hunspell_fixture(&dir, "de_DE");
+    verso_core::dictionary::install_hunspell_fixture(&dir.join("de"), "de_DE");
+    verso_core::dictionary::install_hunspell_fixture(&dir, "de_DE");
     fs::rename(dir.join("de_DE.aff"), dir.join("de_DE_frami.aff")).unwrap();
     fs::rename(dir.join("de_DE.dic"), dir.join("de_DE_frami.dic")).unwrap();
-    crate::dictionary::write_hunspell(&dir, "fr_FR", "SET KOI8-R\n", "1\nmot\n");
-    crate::dictionary::write_hunspell(&dir, "it_IT", "SET UTF-8\n", "no count\n");
-    crate::dictionary::write_hunspell(&dir, "en_US", "SET UTF-8\n", "1\nword\n");
+    verso_core::dictionary::write_hunspell(&dir, "fr_FR", "SET KOI8-R\n", "1\nmot\n");
+    verso_core::dictionary::write_hunspell(&dir, "it_IT", "SET UTF-8\n", "no count\n");
+    verso_core::dictionary::write_hunspell(&dir, "en_US", "SET UTF-8\n", "1\nword\n");
     let t = Theme::for_dpi(300);
     let screen = Rect::new(0, 0, 1272, 1696);
     let mut s = Dictionaries::new(&t, screen, store.clone(), Waker::new(|| {}), None);

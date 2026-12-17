@@ -8,8 +8,8 @@
 //! opening and return, and the reader's end of book check [`is`].
 use std::path::PathBuf;
 
-use crate::library::{Book, Cover, Metadata, Stamp};
 pub use verso_core::guide::{ID, is};
+use verso_core::library::{Book, Cover, Metadata, Stamp};
 
 /// Where the installed guide is: in the `app` component under the install
 /// root, or the repository's own in the simulator and tests.

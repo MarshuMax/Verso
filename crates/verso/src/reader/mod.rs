@@ -1,14 +1,14 @@
 //! Reader logic independent of widgets and crengine.
 pub mod bars;
-use crate::document::{
-    TocEntry,
-    thread::{LAST_PART, Page},
-};
 use crate::platform::RefreshMode;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
+use verso_core::document::{
+    TocEntry,
+    thread::{LAST_PART, Page},
+};
 pub use verso_core::reader::hidden;
 pub use verso_core::reader::{BOOKMARK_CORNER_MM, TapZones, TextMap, Zone, bookmark_corner, bookmark_mark, tap_zone};
 
@@ -339,7 +339,7 @@ impl Refresh {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::document::Position;
+    use verso_core::document::Position;
     #[test]
     fn chapter_lookup_equals_the_linear_scan() {
         // Levels 1 to 3, several entries on one page, gaps between pages.

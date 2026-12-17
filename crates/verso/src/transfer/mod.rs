@@ -33,7 +33,6 @@ use std::time::{Duration, Instant};
 use verso_core::lock::MutexExt;
 
 use crate::app_store::Store;
-use crate::library::worker::Worker as LibraryWorker;
 use crate::platform::wifi;
 use api::{Api, Context};
 use auth::Auth;
@@ -47,6 +46,7 @@ use server::{Server, Timeouts};
 use translate::Translate;
 use upload::ActivitySink;
 use verso_core::device::{Battery, Waker};
+use verso_core::library::worker::Worker as LibraryWorker;
 use verso_core::network::Wait;
 
 pub use device::Device;

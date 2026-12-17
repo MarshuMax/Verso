@@ -39,7 +39,7 @@ const READ_MM: f32 = 5.5;
 
 /// `Read in 6 h 12 min across 8 days` or `Read in 45 min`; nothing under a
 /// minute.
-pub(super) fn read_line(stats: &crate::stats::BookStats, l10n: L10n) -> Option<String> {
+pub(super) fn read_line(stats: &verso_core::stats::BookStats, l10n: L10n) -> Option<String> {
     if stats.read_secs < 60 {
         return None;
     }

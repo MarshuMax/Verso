@@ -23,7 +23,6 @@ use std::time::Instant;
 use crate::app_store::Store;
 use crate::gfx::HAlign;
 use crate::i18n::L10n;
-use crate::library::search::fold;
 use crate::platform::TextInput;
 use crate::screens::{Action, EventCx, RelayoutState, SEARCH_DEBOUNCE, Screen};
 use crate::ui::gesture::Gesture;
@@ -31,6 +30,7 @@ use crate::ui::theme::{INK2, Theme};
 use crate::ui::widget::DrawCx;
 use crate::ui::widgets::{Keyboard, List, ListEvent, Pager, PagerEvent, TextField, TopBar, list};
 use verso_core::geom::Rect;
+use verso_core::library::search::fold;
 
 use super::model::RowId;
 use super::{Env, PageId, SettingsScreen};

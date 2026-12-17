@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
 # Checks that the native libraries (crengine, MuPDF, Hunspell) build and link
-# for Android, for phones (arm64) and the emulator (x86_64):
+# for Android, for phones (arm64) and the emulator (x86_64), and that
+# verso-core builds there:
 #
 #   scripts/check-core-android.sh [cargo build options, e.g. --release]
 #
-# Links each crate's tests and examples as Android programs, then all the C
-# and C++ archives, whole, into one shared library like the app's, so a symbol
-# Android lacks fails here even where no test reaches it. Nothing
-# runs.
+# Builds each native crate with its tests and examples, and verso-core with
+# its library and tests, as Android programs, then all the C and C++ archives,
+# whole, into one shared library like the app's, so a symbol Android lacks
+# fails here even where no test reaches it. Nothing runs.
 #
 # Needs the Rust targets and an NDK: ANDROID_NDK_HOME, or the newest one in
 # ANDROID_HOME (default ~/Android/Sdk).
@@ -40,6 +41,9 @@ for target in "${TARGETS[@]}"; do
     echo "==> $target: tests and examples"
     messages="$(cargo build --target "$target" "${PACKAGES[@]/#/--package=}" --lib --tests --examples \
         --message-format=json-render-diagnostics "$@")"
+
+    echo "==> $target: verso-core"
+    cargo build --target "$target" --package=verso-core --lib --tests "$@"
 
     echo "==> $target: one shared library"
     archives=()

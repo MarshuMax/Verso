@@ -4,15 +4,15 @@
 use std::borrow::Cow;
 use std::time::Instant;
 
-use crate::document::pdf::{PdfView, View};
 use crate::gfx::HAlign;
 use crate::i18n::L10n;
-use crate::library::PageProgression;
 use crate::ui::gesture::Gesture;
 use crate::ui::theme::Theme;
 use crate::ui::widget::DrawCx;
 use crate::ui::widgets::{Segmented, Sheet, SideLabel, Step, Stepper, Toggle};
+use verso_core::document::pdf::{PdfView, View};
 use verso_core::geom::Rect;
+use verso_core::library::PageProgression;
 
 pub enum PageViewEvent {
     Close,

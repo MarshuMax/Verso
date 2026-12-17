@@ -88,7 +88,7 @@ pub(super) fn write_record<'a>(
             })
             .collect(),
     };
-    crate::store::atomic_bytes(&root.join(FROM_FILES), &serde_json::to_vec_pretty(&record)?)
+    verso_core::store::atomic_bytes(&root.join(FROM_FILES), &serde_json::to_vec_pretty(&record)?)
 }
 
 /// Removes the record: a staging from files that failed, or one it can't read.

@@ -71,7 +71,7 @@ impl Books {
 
     /// Pushes one catalogue's page, flushing pending navigation first as
     /// the other screens pushed from here do.
-    fn open_catalog(&mut self, cx: &mut EventCx, catalog: crate::store::Catalog) -> Action {
+    fn open_catalog(&mut self, cx: &mut EventCx, catalog: verso_core::store::Catalog) -> Action {
         self.flush_navigation();
         Action::Push(Box::new(crate::screens::catalog::Catalog::new(
             cx.theme,

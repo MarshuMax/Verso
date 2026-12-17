@@ -98,7 +98,7 @@ fn turning_the_screen_keeps_home_library_page_open_book_and_settings() -> anyhow
     store.save_book(
         &id,
         &BookState {
-            position: crate::document::Position("chapter-3".into()),
+            position: verso_core::document::Position("chapter-3".into()),
             progress: 2500,
             raw_progress: Some(2000),
             ..Default::default()
@@ -136,7 +136,7 @@ fn turning_the_screen_keeps_home_library_page_open_book_and_settings() -> anyhow
         }
         _ => None,
     });
-    assert_eq!(open, Some((2, 1696, crate::document::Position("chapter-3".into()), 2000)));
+    assert_eq!(open, Some((2, 1696, verso_core::document::Position("chapter-3".into()), 2000)));
     with_cx(&t, landscape, |cx| books.returned(cx));
     assert!(books.is_in_library());
     assert_eq!(books.navigation.folder.as_ref(), Some(&nested));
@@ -265,7 +265,7 @@ fn home_reader_uses_authoritative_position_and_returns_to_home() -> anyhow::Resu
     store.save_library(&index)?;
     let book = index.books[0].clone();
     let state = BookState {
-        position: crate::document::Position("authoritative-anchor".into()),
+        position: verso_core::document::Position("authoritative-anchor".into()),
         last_opened: 7,
         progress: 1000,
         ..Default::default()
@@ -317,7 +317,7 @@ fn failed_open_from_home_returns_home_and_leaves_history_unchanged() -> anyhow::
         store.save_book(
             &b.id,
             &BookState {
-                position: crate::document::Position("exact".into()),
+                position: verso_core::document::Position("exact".into()),
                 last_opened: i as u64 + 1,
                 ..Default::default()
             },
@@ -652,7 +652,7 @@ fn sleep_art_follows_the_last_book_when_search_or_collections_hide_continue() ->
 #[test]
 fn sleep_shows_pictures_by_setting_and_falls_back_to_the_cover() -> anyhow::Result<()> {
     use crate::app_store::{SleepOrder, SleepShow};
-    use crate::library::app_work::{Pictures, Ready};
+    use verso_core::library::app_work::{Pictures, Ready};
     let (store, root) = collection_fixture("sleep-pictures")?;
     let t = Theme::for_dpi(300);
     let screen = Rect::new(0, 0, 1272, 1696);
@@ -778,7 +778,7 @@ fn back_from_the_koreader_import_every_state_and_home_are_reloaded() -> anyhow::
     let index = store.library();
     store.save_book(
         "3",
-        &BookState { position: crate::document::Position("/v".into()), last_opened: 50, ..Default::default() },
+        &BookState { position: verso_core::document::Position("/v".into()), last_opened: 50, ..Default::default() },
     )?;
     store.rebuild_home_summary(&index)?;
     let t = Theme::for_dpi(300);
@@ -790,7 +790,7 @@ fn back_from_the_koreader_import_every_state_and_home_are_reloaded() -> anyhow::
     assert_eq!(books.home.resume().unwrap().book.id, "3");
     // The import in Settings: book 7 read last in KOReader, 3 finished there.
     let imported = BookState {
-        position: crate::document::Position("/k".into()),
+        position: verso_core::document::Position("/k".into()),
         progress: 4000,
         last_opened: 90,
         ..Default::default()
@@ -885,7 +885,7 @@ fn manual_refresh_triggers_rescan_and_toasts_on_completion() -> anyhow::Result<(
     let asked = books.manual_rescan.expect("a rescan was asked");
     assert!(books.scanning);
     std::thread::sleep(std::time::Duration::from_millis(50));
-    books.library.post_status(crate::library::worker::Status {
+    books.library.post_status(verso_core::library::worker::Status {
         scanning: false,
         working: false,
         errors: Vec::new(),
@@ -953,7 +953,7 @@ fn a_missing_library_folder_offers_choose_folders_until_it_returns() -> anyhow::
     for errors in [Vec::new(), books.errors.clone()] {
         let scanning = errors.is_empty();
         let missing = books.missing_roots.clone();
-        books.library.post_status(crate::library::worker::Status {
+        books.library.post_status(verso_core::library::worker::Status {
             scanning,
             working: scanning,
             errors,
@@ -1083,14 +1083,14 @@ fn finding_notices_animate_dots_after_five_seconds_and_stop_when_done() -> anyho
 
 #[test]
 fn reopening_untagged_rtl_book_uses_saved_language_for_full_shaping() -> anyhow::Result<()> {
-    use crate::library::language::{DETECTOR_VERSION, DetectedLanguage};
     use verso_core::document::typography::TextShaping;
+    use verso_core::library::language::{DETECTOR_VERSION, DetectedLanguage};
     let (store, root) = collection_fixture("reopen-untagged-rtl")?;
     let mut b = book(1);
     b.metadata.language.clear();
     b.metadata.title = "Untitled".into();
     let (recording, commands) = Worker::recording_stub();
-    let writer = crate::store::position::Writer::new(store.core().clone(), b.id.clone(), recording.waker());
+    let writer = verso_core::store::position::Writer::new(store.core().clone(), b.id.clone(), recording.waker());
     writer.save_language(DetectedLanguage { code: "ar".into(), reliable: true, version: DETECTOR_VERSION });
     writer.flush()?;
     let t = Theme::for_dpi(300);

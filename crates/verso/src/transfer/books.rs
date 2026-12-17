@@ -22,16 +22,16 @@ use super::http::{BUFFER, Body, Request, Response, ScratchPath, Stop};
 use super::upload::{
     ActivitySink, UploadGuard, err, intake_error, read_error, read_json, receive, restart_first, write_error,
 };
-use crate::annotations::{self, Collection, Manifest, export};
 use crate::app_store::Store;
 use crate::i18n::L10n;
-use crate::library::collections::{self, Collections};
-use crate::library::intake::{self, Reservation};
-use crate::library::{self, Book, LibraryIndex, PathChange, files, search};
-#[cfg(test)]
-use crate::library::{Cover, epub};
-use crate::store::BookState;
+use verso_core::annotations::{self, Collection, Manifest, export};
+use verso_core::library::collections::{self, Collections};
 use verso_core::library::format::BookFormat;
+use verso_core::library::intake::{self, Reservation};
+use verso_core::library::{self, Book, LibraryIndex, PathChange, files, search};
+#[cfg(test)]
+use verso_core::library::{Cover, epub};
+use verso_core::store::BookState;
 
 /// Everything the Books API handlers need.
 pub struct Books {

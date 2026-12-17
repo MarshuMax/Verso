@@ -12,7 +12,7 @@ use super::http::{Body, Response};
 use super::upload::{ActivitySink, err, read_json, restart_first};
 use super::{Activity, SettingChange};
 use crate::app_store::{Settings, Store, TranslateProvider};
-use crate::online::translate::{KeyError, deepl_tier, parse_deepl_key};
+use verso_core::online::translate::{KeyError, deepl_tier, parse_deepl_key};
 
 const MAX_BODY: usize = 1024;
 

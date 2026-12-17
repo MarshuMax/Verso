@@ -4,11 +4,11 @@
 //! `detected_language`, `book_language`, `start_language_detection`,
 //! `receive_language`.
 use super::*;
-use crate::library::language::{self, DetectedLanguage};
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::time::Instant;
 use verso_core::device::Waker;
+use verso_core::library::language::{self, DetectedLanguage};
 
 #[derive(Default)]
 pub(super) struct BookLanguage {

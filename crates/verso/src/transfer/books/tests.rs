@@ -3,10 +3,6 @@
 //! `tests/`.
 
 use super::*;
-use crate::annotations::{Annotation, Collection};
-use crate::document::{Position, TextRange};
-use crate::library::epub::tests::fixture;
-use crate::library::intake::FREE_SPACE_RESERVE;
 use crate::transfer::api::{Api, Context};
 use crate::transfer::auth::Auth;
 use crate::transfer::server::{Server, Timeouts};
@@ -14,7 +10,11 @@ use std::net::TcpStream;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
+use verso_core::annotations::{Annotation, Collection};
 use verso_core::device::Waker;
+use verso_core::document::{Position, TextRange};
+use verso_core::library::epub::tests::fixture;
+use verso_core::library::intake::FREE_SPACE_RESERVE;
 
 mod destinations;
 mod highlight_exports;

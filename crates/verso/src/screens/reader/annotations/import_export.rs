@@ -149,7 +149,7 @@ impl State {
                 }
                 self.collection.add(a);
             }
-            crate::annotations::import::restyle(&mut self.collection, &p.restyles);
+            verso_core::annotations::import::restyle(&mut self.collection, &p.restyles);
             self.save();
             self.resolve_with(generation, send);
         }

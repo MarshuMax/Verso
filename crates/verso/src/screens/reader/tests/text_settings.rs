@@ -220,8 +220,8 @@ fn font_picker_back_returns_to_text_sheet_and_close_returns_to_book() {
     let theme = Theme::for_dpi(300);
     r.screen = Rect::new(0, 0, 1272, 1696);
     r.fonts = vec![
-        crate::document::FontFace { name: "Bookerly".into(), file: None },
-        crate::document::FontFace { name: "Literata".into(), file: None },
+        verso_core::document::FontFace { name: "Bookerly".into(), file: None },
+        verso_core::document::FontFace { name: "Literata".into(), file: None },
     ];
     let tap = |r: &mut Reader, p: verso_core::geom::Point| {
         test_cx(&theme, |cx| {
@@ -300,8 +300,8 @@ fn step_size(r: &mut Reader, theme: &Theme, commands: &std::sync::mpsc::Receiver
 
 #[test]
 fn text_sheet_previews_keep_the_anchor_refresh_calmly_and_save_nothing() {
-    use crate::sync::service::tests::setup_with;
     use verso_core::sync::config::{Config, Direction};
+    use verso_core::sync::service::tests::setup_with;
     let theme = Theme::for_dpi(150);
     let (mut r, commands) = text_sheet_reader("text-previews", &theme);
     let t = setup_with(Some(Direction::Automatic), Box::new(|_, _, _| Ok(None)));

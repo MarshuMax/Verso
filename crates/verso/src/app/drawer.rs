@@ -10,11 +10,11 @@ use crate::app_store::{AutoRotate, Store};
 use crate::platform::{RefreshMode, SleepRefusal, Update, wifi};
 use crate::screens::TopDrawerBookAction;
 use crate::screens::top_drawer::{self, DrawerEvent, DrawerWorker, NetOps, TopDrawer};
-use crate::sync::service::{Ask, Asker};
 use crate::ui::gesture::{Direction, Gesture};
 use crate::ui::widgets::Toast;
 use verso_core::device::Waker;
 use verso_core::geom::Rect;
+use verso_core::sync::service::{Ask, Asker};
 
 /// What the Top Drawer needs from the rest of Verso: settings, screens to
 /// open, Wi-Fi, and a way to wake the UI when Wi-Fi or SSH finishes switching.
@@ -1275,9 +1275,9 @@ pub(super) mod tests {
     /// drawer and toasts *Sync now*'s result.
     #[test]
     fn sync_tile_shows_unless_off_and_toasts_the_result() {
-        use crate::sync::service::tests::setup_with;
         use top_drawer::Tile;
         use verso_core::sync::config::{Config, Direction};
+        use verso_core::sync::service::tests::setup_with;
         let mut d = drawer_app(true, true);
         let sync = setup_with(Some(Direction::Manual), Box::new(|_, _, _| Ok(None)));
         let store = d.store.clone().with_sync(sync.service.clone());

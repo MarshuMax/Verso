@@ -2,12 +2,12 @@
 //! bar's width. Drawing lives in `screens::reader::bars`.
 use super::TextMap;
 use super::hidden::{Hidden, PageNumber};
-use crate::clock::LocalTime;
-use crate::document::{GeneratedPages, PageMap, TocEntry};
 use crate::i18n::L10n;
 use crate::screens::format;
 use std::borrow::Cow;
+use verso_core::clock::LocalTime;
 use verso_core::device::Battery;
+use verso_core::document::{GeneratedPages, PageMap, TocEntry};
 use verso_core::page_layout::BarItem;
 
 /// What the bar items are computed from: the displayed page, the book, and
@@ -305,7 +305,7 @@ pub fn book_percent(page: usize, last_main: usize, progress: u32) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::document::{Position, StablePages};
+    use verso_core::document::{Position, StablePages};
 
     fn toc() -> Vec<TocEntry> {
         let entry = |title: &str, level, page| TocEntry {
@@ -382,7 +382,7 @@ mod tests {
 
     #[test]
     fn stale_pages_hide_page_numbers_and_counts_only() {
-        use crate::document::PageMapEntry;
+        use verso_core::document::PageMapEntry;
         let (toc, map) = (toc(), PageMap { entries: vec![PageMapEntry { label: "12".into(), page: 7 }] });
         let d = BarData {
             page_map: Some(&map),
@@ -424,7 +424,7 @@ mod tests {
 
     #[test]
     fn book_page_formats_page_map_and_falls_back_to_page_total_when_empty() {
-        use crate::document::PageMapEntry;
+        use verso_core::document::PageMapEntry;
         let toc = toc();
         let map = PageMap {
             entries: vec![

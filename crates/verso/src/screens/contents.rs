@@ -8,17 +8,17 @@
 //! In crengine books a long press on an entry offers to leave it out of
 //! progress, or to count it in again; left-out entries are dimmed.
 
-use crate::document::{PageNumbering, Position, TocEntry};
 use crate::gfx::HAlign;
 use crate::i18n::L10n;
 use crate::reader::TextMap;
-use crate::store::HiddenSection;
 use crate::ui::gesture::Gesture;
 use crate::ui::theme::{INK2, LINE, Theme};
 use crate::ui::widget::DrawCx;
 use crate::ui::widgets::{List, ListEvent, MenuEvent, Pager, PopupMenu, Row, ToggleCell, TopBar};
 use std::sync::Arc;
+use verso_core::document::{PageNumbering, Position, TocEntry};
 use verso_core::geom::Rect;
+use verso_core::store::HiddenSection;
 
 /// Nesting deeper than this draws at this depth: deep tables would push
 /// titles off the screen.
@@ -480,7 +480,7 @@ fn tree(toc: &[TocEntry]) -> (Vec<Option<usize>>, Vec<bool>, Vec<usize>) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::document::{GeneratedPages, PageMap, PageMapEntry};
+    use verso_core::document::{GeneratedPages, PageMap, PageMapEntry};
     use verso_core::geom::Point;
     use verso_core::page_layout::PageNumbers;
 

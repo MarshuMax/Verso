@@ -7,7 +7,6 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use crate::app_store::{Settings, Store};
-use crate::clock::LocalDateTime;
 use crate::gfx::{HAlign, TextRenderer};
 use crate::i18n::L10n;
 use crate::platform::{RefreshMode, awake};
@@ -20,6 +19,7 @@ use crate::ui::theme::{FILL, INK, INK2, Theme};
 use crate::ui::widget::{DrawCx, Press, PressEvent};
 use crate::ui::widgets::{Button, ButtonKind};
 use crate::update::{self, OfferSource, Updates, whats_new};
+use verso_core::clock::LocalDateTime;
 use verso_core::geom::Rect;
 use verso_update::Version;
 use verso_update::check::{CHECK_EVERY, Offer};

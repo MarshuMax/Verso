@@ -35,7 +35,7 @@ fn sleep_pictures_show_their_background_through_see_through_pixels() {
             let mut alpha = image::GrayImage::from_pixel(width, height, image::Luma([255]));
             image.as_mut()[..2].copy_from_slice(&[0, 50]);
             alpha.as_mut()[..2].copy_from_slice(&[0, 128]);
-            let image = crate::library::covers::CoverImage::Gray(image);
+            let image = verso_core::library::covers::CoverImage::Gray(image);
             Some(SleepArt::Picture(crate::library::sleep::Picture { image, alpha: Some(alpha) }, self.0))
         }
     }
@@ -73,7 +73,7 @@ fn landscape_sleep_cover_stands_upright_on_the_panel() {
             assert_eq!((width, height), (600, 800), "covers are made for the portrait panel");
             let mut cover = image::GrayImage::from_pixel(width, height, image::Luma([119]));
             cover.put_pixel(0, 0, image::Luma([0]));
-            Some(SleepArt::Cover(crate::library::covers::CoverImage::Gray(cover)))
+            Some(SleepArt::Cover(verso_core::library::covers::CoverImage::Gray(cover)))
         }
     }
     let info =
@@ -107,7 +107,7 @@ fn landscape_sleep_cover_stands_upright_on_the_panel() {
                 fn sleep_art(&mut self, width: u32, height: u32) -> Option<SleepArt> {
                     let mut img = image::RgbImage::from_pixel(width, height, image::Rgb([0, 0, 0]));
                     img.put_pixel(10, 20, image::Rgb([40, 130, 210]));
-                    Some(SleepArt::Cover(crate::library::covers::CoverImage::Rgb(img)))
+                    Some(SleepArt::Cover(verso_core::library::covers::CoverImage::Rgb(img)))
                 }
             }
             let info = DeviceInfo { name: "test".into(), width: w, height: h, dpi: 150, color: mode };
@@ -281,8 +281,8 @@ fn a_sensor_reading_reaches_the_store() {
 /// sending is Automatic; over a book, the reader's wake pull does.
 #[test]
 fn a_wake_without_a_book_sends_what_is_waiting() {
-    use crate::sync::service::{Offline, Reach, Trigger, tests::setup_with};
     use verso_core::sync::config::Direction;
+    use verso_core::sync::service::{Offline, Reach, Trigger, tests::setup_with};
     let reach: Box<Reach> = Box::new(|trigger, _, _| if trigger == Trigger::Sleep { Err(Offline) } else { Ok(None) });
     let sync = setup_with(Some(Direction::Automatic), reach);
     sync.config.lock().unwrap().check = Direction::Manual;

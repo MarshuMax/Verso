@@ -18,11 +18,6 @@ use import_export::import_summary;
 use view::{bookmark_label, format_page_status};
 
 use crate::{
-    annotations::{Annotation, Collection, Kind, NOTE_LIMIT, export::Export, import::Preview, worker},
-    document::{
-        Opening, PageMap, PageNumbering,
-        thread::{Command, OpeningRequest, Reply, Resolved, Worker},
-    },
     gfx::{HAlign, Icon},
     i18n::L10n,
     platform::TextInput,
@@ -43,6 +38,13 @@ use std::path::PathBuf;
 use verso_core::annotations::mark::{Color, Style};
 use verso_core::geom::Rect;
 use verso_core::page_layout::PageNumbers;
+use verso_core::{
+    annotations::{Annotation, Collection, Kind, NOTE_LIMIT, export::Export, import::Preview, worker},
+    document::{
+        Opening, PageMap, PageNumbering,
+        thread::{Command, OpeningRequest, Reply, Resolved, Worker},
+    },
+};
 #[derive(Default)]
 pub(super) struct State {
     pub l10n: L10n,
@@ -99,7 +101,7 @@ pub(super) struct State {
     quiet: bool,
     /// The KOReader check's reply, for the reader to take
     /// (`Reader::koreader_checked`).
-    pub koreader: Option<Result<Option<(crate::koreader::OnOpen, crate::koreader::Progress)>, String>>,
+    pub koreader: Option<Result<Option<(verso_core::koreader::OnOpen, verso_core::koreader::Progress)>, String>>,
 }
 impl State {
     pub fn new(l10n: L10n) -> Self {

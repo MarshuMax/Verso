@@ -7,14 +7,14 @@ use super::{
 use crate::{
     gfx::{StyledBlock, StyledParagraph, TextStyle, Weight},
     i18n::L10n,
-    online::{
-        Answer, Error, Reply, Request,
-        wikipedia::{Article, Block, Edition, Found, Hit},
-    },
     ui::{
         theme::{INK2, LINE, Theme},
         widgets::Row,
     },
+};
+use verso_core::online::{
+    Answer, Error, Reply, Request,
+    wikipedia::{Article, Block, Edition, Found, Hit},
 };
 
 #[derive(Default)]

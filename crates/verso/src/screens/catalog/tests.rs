@@ -1,14 +1,14 @@
 use super::sheet::format_buttons;
 use super::worker::COVER_LIMIT;
 use super::*;
-use crate::net::test_server::{Reply as Http, Request, Server};
-use crate::opds::downloads::Step;
-use crate::opds::downloads::{Downloads as DlService, Status as DlStatus};
 use crate::platform::wifi::tests::FakeRadio;
 use crate::platform::wifi::{Keeper, Radio as _};
 use std::sync::Mutex;
 use std::time::Duration;
 use verso_core::library::format::BookFormat;
+use verso_core::net::test_server::{Reply as Http, Request, Server};
+use verso_core::opds::downloads::Step;
+use verso_core::opds::downloads::{Downloads as DlService, Status as DlStatus};
 
 const SCREEN: Rect = Rect { x: 0, y: 0, w: 1272, h: 1696 };
 
@@ -764,8 +764,8 @@ fn a_cover_over_the_byte_cap_shows_the_placeholder() {
 /// ever saw it in flight — the flake this replaces.
 #[test]
 fn rows_and_the_sheet_follow_the_download_status() {
-    use crate::opds::downloads::Device;
     use std::sync::{Arc, Condvar, Mutex};
+    use verso_core::opds::downloads::Device;
 
     #[derive(Default)]
     struct ReachGate {
@@ -776,7 +776,7 @@ fn rows_and_the_sheet_follow_the_download_status() {
         fn reach(
             &self,
             cancelled: &dyn Fn() -> bool,
-        ) -> Result<Option<verso_core::network::Hold>, crate::opds::downloads::NetworkError> {
+        ) -> Result<Option<verso_core::network::Hold>, verso_core::opds::downloads::NetworkError> {
             {
                 let mut entered = self.entered.lock().unwrap();
                 *entered = true;
@@ -787,7 +787,7 @@ fn rows_and_the_sheet_follow_the_download_status() {
             while !cancelled() {
                 std::thread::sleep(Duration::from_millis(1));
             }
-            Err(crate::opds::downloads::NetworkError::Unreached(verso_core::network::Unreached::Cancelled))
+            Err(verso_core::opds::downloads::NetworkError::Unreached(verso_core::network::Unreached::Cancelled))
         }
         fn wait_entered(&self) {
             let started = Instant::now();
@@ -899,7 +899,7 @@ fn rows_and_the_sheet_follow_the_download_status() {
 
 /// The `Book` `add_book` returned for entry `b1`'s download, read off
 /// the service's status the way the sheet does.
-fn status_book(downloads: &DlService) -> crate::library::Book {
+fn status_book(downloads: &DlService) -> verso_core::library::Book {
     downloads
         .status()
         .downloaded_book("home", "b1")
@@ -911,7 +911,7 @@ fn status_book(downloads: &DlService) -> crate::library::Book {
 /// adds through it), and a downloads service that can finish. The
 /// folder, the worker and the tempdir leak, as in `open`.
 fn open_store(catalog: &SavedCatalog) -> (Store, Arc<DlService>, std::path::PathBuf) {
-    use crate::opds::downloads::Device;
+    use verso_core::opds::downloads::Device;
     let dir = tempfile::tempdir().unwrap();
     let root = std::fs::canonicalize(dir.path()).unwrap();
     let library = root.join("library");
@@ -957,7 +957,7 @@ fn finish_download(downloads: &Arc<DlService>, catalog: &SavedCatalog) {
         entry: "b1".into(),
         title: "The Book".into(),
         authors: vec!["An Author".into()],
-        acquisition: crate::opds::feed::Acquisition {
+        acquisition: verso_core::opds::feed::Acquisition {
             href: format!("{}/book.epub", catalog.url.trim_end_matches("/feed")),
             format: Some(BookFormat::Epub),
             length: None,
@@ -1026,7 +1026,7 @@ fn open_right_after_a_download_returns_the_book_add_book_returned() {
 /// worker's published index — `current_nowait`, never a wait.
 #[test]
 fn open_resolves_an_earlier_sessions_record_through_the_worker_index() {
-    use crate::opds::downloads::Device;
+    use verso_core::opds::downloads::Device;
     let server = open_server();
     let mut catalog = sample("home");
     catalog.url = server.url("/feed");
@@ -1094,7 +1094,7 @@ fn a_deleted_book_says_so_and_offers_download_again() {
     }
     let fresh = Arc::new(DlService::with(
         store.core().clone(),
-        crate::opds::downloads::Device { reach: Box::new(|_| Ok(None)) },
+        verso_core::opds::downloads::Device { reach: Box::new(|_| Ok(None)) },
     ));
     let mut page = open_page(store, &catalog, fresh.clone());
     settle(&mut page, &t);

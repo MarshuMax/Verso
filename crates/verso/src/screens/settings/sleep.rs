@@ -9,7 +9,7 @@ use std::sync::Arc;
 use crate::app_store::{Settings, SleepBackground, SleepFit, SleepOrder, SleepShow, Store};
 use crate::gfx::{HAlign, Icon, Weight};
 use crate::i18n::L10n;
-use crate::library::{app_work, sleep};
+use crate::library::sleep;
 use crate::platform::RefreshMode;
 use crate::screens::{Action, EventCx, RelayoutState, Screen};
 use crate::ui::gesture::Gesture;
@@ -17,6 +17,7 @@ use crate::ui::theme::{INK, INK_FILL, INK2, PAPER, Theme};
 use crate::ui::widget::DrawCx;
 use crate::ui::widgets::{Grid, GridEvent, Pager, PagerEvent, TopBar};
 use verso_core::geom::Rect;
+use verso_core::library::app_work;
 
 use super::model::{Page, Row, RowEvent, RowId, Section};
 use super::picker::{top_bar, top_bar_gesture};
@@ -816,7 +817,7 @@ mod tests {
     /// prepared again, never a picture pass.
     #[test]
     fn cover_background_saves_and_asks_for_a_cover_prepare() {
-        use crate::library::worker::Worker;
+        use verso_core::library::worker::Worker;
 
         let dir = tempfile::tempdir().unwrap();
         let store = Store::at(dir.path().join("data"));

@@ -410,7 +410,7 @@ impl Reader {
     pub(super) fn image_arrived(
         &mut self,
         request: ImageRequest,
-        result: Result<crate::document::ViewerImage, String>,
+        result: Result<verso_core::document::ViewerImage, String>,
         cx: &mut EventCx,
     ) {
         if self.image_pending.take_if(|pending| *pending == request).is_none() {

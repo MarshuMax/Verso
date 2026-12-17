@@ -185,7 +185,7 @@ fn device() -> DevicePaths {
     let storage = std::env::var_os("VERSO_STORAGE").map(|s| {
         let p = PathBuf::from(s);
         let abs = if p.is_relative() { std::env::current_dir().map_or(p.clone(), |cwd| cwd.join(&p)) } else { p };
-        crate::library::collections::normalize(&abs)
+        verso_core::library::collections::normalize(&abs)
     });
     let data_home = std::env::var_os("XDG_DATA_HOME")
         .map(PathBuf::from)

@@ -253,8 +253,8 @@ fn back_restores_the_dictionary_and_page_at_once_or_asks_again_after_a_rescan() 
     // then restores the dictionary and the page.
     lookup.look_up_word("box".into(), None);
     wait(&mut lookup, &t, screen);
-    worker.edit(crate::dictionary::sets::Edit::MoveDictionary {
-        set: crate::dictionary::sets::DEFAULT.into(),
+    worker.edit(verso_core::dictionary::sets::Edit::MoveDictionary {
+        set: verso_core::dictionary::sets::DEFAULT.into(),
         dictionary: "13.ifo".into(),
         position: 13,
     });
@@ -282,7 +282,7 @@ fn back_restores_the_dictionary_and_page_at_once_or_asks_again_after_a_rescan() 
 #[test]
 fn history_keeps_24_steps_and_the_newest_6_replies() {
     let root = std::env::temp_dir().join(format!("verso-history-{}", std::process::id()));
-    let worker = Rc::new(Worker::new(crate::store::Store::at(root.clone()), Waker::new(|| {})));
+    let worker = Rc::new(Worker::new(verso_core::store::Store::at(root.clone()), Waker::new(|| {})));
     let t = Theme::for_dpi(300);
     let mut lookup = Lookup::new(
         "w0",

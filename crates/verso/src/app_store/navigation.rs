@@ -6,11 +6,11 @@
 //! queue behind a slow write collapse to the newest.
 use super::LibraryView;
 use super::Store;
-use crate::library::{collections::Navigation, sort::Sort};
 use anyhow::{Context, Result};
 use std::sync::mpsc;
 use std::thread::JoinHandle;
 use verso_core::device::Waker;
+use verso_core::library::{collections::Navigation, sort::Sort};
 
 /// How Library shows its items, saved in `settings.json` together.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
