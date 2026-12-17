@@ -45,7 +45,11 @@ class AndroidImporter(context: Context) : Importer {
         }
     }
 
-    /** The activity forwards the picker's result here. */
+    /**
+     * The activity forwards the picker's result here. With no import waiting
+     * (the process died while the picker was open), the files go to
+     * [incoming] so the pick still imports.
+     */
     fun onPickerResult(uris: List<Uri>) {
         val continuation = pendingPick
         pendingPick = null
@@ -59,28 +63,28 @@ class AndroidImporter(context: Context) : Importer {
         if (continuation != null && continuation.isActive) {
             continuation.resume(sources)
         } else {
-            VersoLog.w("Import", "picker returned files with no import waiting")
+            incomingChannel.trySend(sources)
         }
     }
 
-    /** The activity forwards onCreate's first intent and onNewIntent here. */
+    /**
+     * The activity forwards onCreate's first intent and onNewIntent here. An
+     * intent relaunched from Recents was already imported, and only content
+     * URIs are opened: a file:// URI would be read with Verso's own
+     * permissions, so another app could make it import Verso's private files.
+     */
     fun onIntent(intent: Intent?) {
         if (intent == null) return
-        val sources = when (intent.action) {
-            Intent.ACTION_VIEW -> {
-                val uri = intent.data ?: clipUris(intent).firstOrNull()
-                listOfNotNull(uri?.let { sourceFor(intent, it) })
-            }
-            Intent.ACTION_SEND -> {
-                val uri = streamUri(intent) ?: clipUris(intent).firstOrNull()
-                listOfNotNull(uri?.let { sourceFor(intent, it) })
-            }
-            Intent.ACTION_SEND_MULTIPLE -> {
-                val uris = streamUris(intent).ifEmpty { clipUris(intent) }
-                uris.distinct().map { sourceFor(intent, it) }
-            }
+        if ((intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0) return
+        val uris = when (intent.action) {
+            Intent.ACTION_VIEW -> listOfNotNull(intent.data ?: clipUris(intent).firstOrNull())
+            Intent.ACTION_SEND -> listOfNotNull(streamUri(intent) ?: clipUris(intent).firstOrNull())
+            Intent.ACTION_SEND_MULTIPLE -> streamUris(intent).ifEmpty { clipUris(intent) }.distinct()
             else -> emptyList()
         }
+        val sources = uris
+            .filter { it.scheme == ContentResolver.SCHEME_CONTENT }
+            .map { sourceFor(intent, it) }
         if (sources.isNotEmpty()) {
             incomingChannel.trySend(sources)
         }
