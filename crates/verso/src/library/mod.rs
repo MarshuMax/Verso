@@ -9,6 +9,7 @@
 //! `annotation_id` (content-based), and `legacy_id` for state lookup; `search`
 //! filters cached metadata in memory and `sort` orders books.
 
+pub mod app_work;
 pub mod collections;
 pub mod comic;
 pub mod covers;
@@ -25,7 +26,6 @@ pub mod pdf;
 pub mod previews;
 pub mod search;
 pub mod sleep;
-pub mod sleep_work;
 pub mod sort;
 pub mod text;
 pub mod worker;

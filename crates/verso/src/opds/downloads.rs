@@ -33,10 +33,10 @@ use std::time::Instant;
 
 use super::client::{CatalogueClient, ClientError, content_disposition_filename, log_host, save_url_chunked};
 use super::feed::{Access, Acquisition, Entry};
+use crate::download::Pacer;
 use crate::library::{Book, LibraryIndex, intake};
 use crate::net::{FetchError, SaveError};
 use crate::store::{Store, atomic_bytes, set_aside};
-use crate::update::download::Pacer;
 use verso_core::device::Waker;
 use verso_core::library::format::BookFormat;
 use verso_core::lock::MutexExt;

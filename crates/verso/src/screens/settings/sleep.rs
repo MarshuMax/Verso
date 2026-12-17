@@ -9,7 +9,7 @@ use std::sync::Arc;
 use crate::app_store::{Settings, SleepBackground, SleepFit, SleepOrder, SleepShow, Store};
 use crate::gfx::{HAlign, Icon, Weight};
 use crate::i18n::L10n;
-use crate::library::{sleep, sleep_work};
+use crate::library::{app_work, sleep};
 use crate::platform::RefreshMode;
 use crate::screens::{Action, EventCx, RelayoutState, Screen};
 use crate::ui::gesture::Gesture;
@@ -125,7 +125,7 @@ pub(super) fn options_summary(s: &Settings, l10n: L10n) -> String {
 pub(super) struct SleepPage {
     env: Env,
     /// The library worker's latest pass, for the note's counts.
-    pub(super) pictures: Arc<sleep_work::Pictures>,
+    pub(super) pictures: Arc<app_work::Pictures>,
 }
 
 impl SleepPage {
@@ -327,7 +327,7 @@ pub(super) struct SleepPictureScreen {
     /// clears it.
     thumbs: HashMap<ThumbKey, Option<sleep::Picture>>,
     /// The worker's latest published pass.
-    pub(super) pictures: Arc<sleep_work::Pictures>,
+    pub(super) pictures: Arc<app_work::Pictures>,
 }
 
 /// A cached thumbnail's key: its picture's name and the size it was
@@ -709,11 +709,11 @@ mod tests {
         (value.clone(), row.enabled)
     }
 
-    fn ready(names: &[&str]) -> Arc<sleep_work::Pictures> {
-        Arc::new(sleep_work::Pictures {
+    fn ready(names: &[&str]) -> Arc<app_work::Pictures> {
+        Arc::new(app_work::Pictures {
             ready: names
                 .iter()
-                .map(|name| sleep_work::Ready { name: (*name).to_owned(), path: PathBuf::new(), thumb: PathBuf::new() })
+                .map(|name| app_work::Ready { name: (*name).to_owned(), path: PathBuf::new(), thumb: PathBuf::new() })
                 .collect(),
             skipped: 0,
             subfolders: 0,
@@ -1141,8 +1141,8 @@ mod tests {
                 })
                 .unwrap();
             let mut picker = SleepPictureScreen::new(&t, screen, env(&store));
-            picker.pictures = Arc::new(sleep_work::Pictures {
-                ready: vec![sleep_work::Ready {
+            picker.pictures = Arc::new(app_work::Pictures {
+                ready: vec![app_work::Ready {
                     name: "cat.png".into(),
                     path: PathBuf::new(),
                     thumb: thumb_path.clone(),
@@ -1219,7 +1219,7 @@ mod tests {
             let mut pictures = (*ready(&names)).clone();
             pictures
                 .ready
-                .insert(0, sleep_work::Ready { name: long.into(), path: PathBuf::new(), thumb: PathBuf::new() });
+                .insert(0, app_work::Ready { name: long.into(), path: PathBuf::new(), thumb: PathBuf::new() });
             picker.pictures = Arc::new(pictures);
             picker.reload(&t);
             draw(&mut picker, &t, screen);

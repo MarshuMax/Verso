@@ -26,7 +26,7 @@ pub struct Moment {
 }
 impl Moment {
     pub fn now() -> Self {
-        Self { mono: Instant::now(), unix: crate::update::unix_now() }
+        Self { mono: Instant::now(), unix: crate::clock::unix_now() }
     }
 }
 

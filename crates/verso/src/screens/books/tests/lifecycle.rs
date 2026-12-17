@@ -652,7 +652,7 @@ fn sleep_art_follows_the_last_book_when_search_or_collections_hide_continue() ->
 #[test]
 fn sleep_shows_pictures_by_setting_and_falls_back_to_the_cover() -> anyhow::Result<()> {
     use crate::app_store::{SleepOrder, SleepShow};
-    use crate::library::sleep_work::{Pictures, Ready};
+    use crate::library::app_work::{Pictures, Ready};
     let (store, root) = collection_fixture("sleep-pictures")?;
     let t = Theme::for_dpi(300);
     let screen = Rect::new(0, 0, 1272, 1696);

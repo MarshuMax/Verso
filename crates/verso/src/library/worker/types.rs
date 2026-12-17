@@ -144,14 +144,6 @@ impl DeleteResult {
     }
 }
 
-/// One screen-sized book cover to prepare. Only the latest request is kept:
-/// sleep shows the open or last-read book, not a backlog of earlier opens.
-#[derive(Clone, Debug)]
-pub(super) enum SleepCoverRequest {
-    Book(Box<Book>),
-    LastRead,
-}
-
 #[derive(Default)]
 pub(super) struct Shared {
     pub(super) stop: bool,
@@ -207,13 +199,13 @@ pub(super) struct Shared {
     /// Recursive counts and confirmed deletes, with their replies, in request order.
     pub(super) delete_requests: VecDeque<DeleteRequest>,
     pub(super) delete_results: VecDeque<DeleteResult>,
-    /// The sleep settings changed: prepare sleep pictures without a scan.
-    pub(super) sleep_requested: bool,
-    /// The open or last-read book whose sleep cover should be prepared. This
-    /// one-shot request runs while ordinary library work is paused for reading.
-    pub(super) sleep_cover_request: Option<SleepCoverRequest>,
-    /// The latest sleep pictures pass.
-    pub(super) sleep_pictures: Arc<sleep_work::Pictures>,
+    /// The app asked for a background pass without a scan.
+    pub(super) app_pass_requested: bool,
+    /// The book whose one-shot app job should be prepared. This runs while
+    /// ordinary library work is paused for reading.
+    pub(super) app_job_request: Option<app_work::AppJob>,
+    /// The latest app pass.
+    pub(super) app_pictures: Arc<app_work::Pictures>,
     /// High-res hero cover requested for Home's Continue reading card: `(book_id, w, h)`.
     pub(super) hero_request: Option<(String, u32, u32)>,
     /// Finished hero covers ready to replace their upscaled thumbnail: `(key, w, h)`.
@@ -280,7 +272,7 @@ impl Channel {
             && state.changes.is_empty()
             && state.mark_finished_requests.is_empty()
             && state.delete_requests.is_empty()
-            && state.sleep_cover_request.is_none()
+            && state.app_job_request.is_none()
             && state.roots.is_none()
             && state.text_files.is_none()
         {
@@ -289,7 +281,7 @@ impl Channel {
         if !state.changes.is_empty()
             || !state.mark_finished_requests.is_empty()
             || !state.delete_requests.is_empty()
-            || state.sleep_cover_request.is_some()
+            || state.app_job_request.is_some()
             || state.roots.is_some()
             || state.text_files.is_some()
         {
@@ -301,7 +293,7 @@ impl Channel {
             || !state.changes.is_empty()
             || !state.mark_finished_requests.is_empty()
             || !state.delete_requests.is_empty()
-            || state.sleep_cover_request.is_some()
+            || state.app_job_request.is_some()
             || state.roots.is_some()
             || state.text_files.is_some()
     }
@@ -315,7 +307,7 @@ impl Channel {
             && state.changes.is_empty()
             && state.mark_finished_requests.is_empty()
             && state.delete_requests.is_empty()
-            && state.sleep_cover_request.is_none()
+            && state.app_job_request.is_none()
             && state.stretch_covers.is_none()
         {
             state = self.wait(state);
@@ -328,7 +320,7 @@ impl Channel {
             || !state.changes.is_empty()
             || !state.mark_finished_requests.is_empty()
             || !state.delete_requests.is_empty()
-            || state.sleep_cover_request.is_some()
+            || state.app_job_request.is_some()
             || state.stretch_covers.is_some()
     }
     /// Cover and identity work stop for a new scan request or queued edits.
@@ -408,13 +400,13 @@ impl Channel {
             self.waker.wake();
         }
     }
-    pub(super) fn take_sleep_cover_request(&self) -> Option<SleepCoverRequest> {
-        self.lock().sleep_cover_request.take()
+    pub(super) fn take_app_job(&self) -> Option<app_work::AppJob> {
+        self.lock().app_job_request.take()
     }
-    pub(super) fn sleep_pictures(&self, pictures: sleep_work::Pictures) {
+    pub(super) fn app_pictures(&self, pictures: app_work::Pictures) {
         let mut state = self.lock();
-        if *state.sleep_pictures != pictures {
-            state.sleep_pictures = Arc::new(pictures);
+        if *state.app_pictures != pictures {
+            state.app_pictures = Arc::new(pictures);
             drop(state);
             self.waker.wake();
         }

@@ -850,7 +850,7 @@ mod tests {
         assert!(!store.book("0").finished && !store.book("1").finished);
 
         // KOReader saves book 0 again later (read there): marked again.
-        let later = crate::update::unix_now() + 100;
+        let later = crate::clock::unix_now() + 100;
         sidecar(&path(0), &koreader("/k0", "complete"), later);
         let again = run_scan(&store, &index, history, None);
         let p = &again.preview;

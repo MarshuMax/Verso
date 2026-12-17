@@ -31,7 +31,7 @@ mod annotations;
 mod app;
 mod app_store;
 mod calibre;
-mod clock;
+pub use verso_core::clock;
 mod dictionary;
 mod document;
 mod frame_watch;
@@ -44,7 +44,8 @@ mod koreader;
 mod library;
 mod logging;
 mod markdown;
-mod net;
+pub use verso_core::download;
+pub use verso_core::net;
 mod online;
 // Only the resolvers and search templates so far; later phases use them.
 #[cfg_attr(not(test), allow(dead_code))]

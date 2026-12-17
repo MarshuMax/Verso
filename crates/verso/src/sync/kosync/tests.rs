@@ -1,5 +1,5 @@
 use super::*;
-use crate::net::tests::{Reply, Server};
+use crate::net::test_server::{Reply, Server};
 use crate::sync::Server as _;
 use serde_json::json;
 

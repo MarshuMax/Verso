@@ -1,6 +1,6 @@
 //! The worker thread's loop: `Background::run` waits for requests and runs
 //! `pass` (scan, covers, identities), finished-state batches, recursive counts
-//! and deletes, sleep pictures and one-shot sleep covers, queued `change_paths`, and publishing
+//! and deletes, app passes and one-shot app jobs, queued `change_paths`, and publishing
 //! (`changed`, `publish`, `save`, `set_status`) and Home (`rebuild_home`, `add_to_home`, `refresh_home_metadata`).
 //! Identity work an interrupted `pass` left is finished by the idle cover
 //! branches, which end like `pass` does (`finish_identities`).
@@ -23,7 +23,7 @@ impl Background {
         }
         // First: a book opened early pauses the passes that prepare pictures,
         // and sleeping in it should still show the cached ones.
-        self.sleep_pictures(false);
+        self.run_app_pass(false);
         // Before the Home rebuild: Home already loads thumbnails from their
         // shards, so legacy flat ones should move there as soon as possible.
         self.startup_listing = Some(covers::sweep(&self.store));
@@ -58,8 +58,8 @@ impl Background {
                 self.delete_files(request);
                 continue;
             }
-            if let Some(request) = self.channel.take_sleep_cover_request() {
-                self.sleep_cover(request);
+            if let Some(job) = self.channel.take_app_job() {
+                self.run_app_job(job);
                 continue;
             }
             let (retry, rescans, scan, home, hero, run_covers, run_pending_covers, repairs, run_sleep) = {
@@ -67,7 +67,7 @@ impl Background {
                 while !state.stop
                     && state.mark_finished_requests.is_empty()
                     && state.delete_requests.is_empty()
-                    && state.sleep_cover_request.is_none()
+                    && state.app_job_request.is_none()
                     && !state.requested
                     && !state.home_requested
                     && state.changes.is_empty()
@@ -76,8 +76,8 @@ impl Background {
                     && ((state.paused || state.covers_paused > 0)
                         || (!self.covers_needed
                             && self.pending_covers.is_empty()
-                            && !self.sleep_needed
-                            && !state.sleep_requested
+                            && !self.app_needed
+                            && !state.app_pass_requested
                             && state.hero_request.is_none()
                             && state.repairs.is_empty()))
                     && (state.paused || state.warm_request.is_none())
@@ -116,7 +116,7 @@ impl Background {
                     self.covers_needed = true;
                 }
                 let drawn = std::mem::take(&mut state.drawn_sizes);
-                self.sleep_needed |= std::mem::take(&mut state.sleep_requested);
+                self.app_needed |= std::mem::take(&mut state.app_pass_requested);
                 drop(state);
                 if self.use_tile_sizes(&drawn) {
                     self.covers_needed = true;
@@ -135,7 +135,7 @@ impl Background {
                     && !run_pending_covers
                     && !repairs
                     && covers_ok
-                    && std::mem::take(&mut self.sleep_needed);
+                    && std::mem::take(&mut self.app_needed);
                 (
                     retry,
                     rescans,
@@ -224,7 +224,7 @@ impl Background {
                 self.set_status(false, false, &errors);
                 self.last_errors = errors;
             } else if run_sleep {
-                self.sleep_pictures(true);
+                self.run_app_pass(true);
             } else if let Some(request) = self.channel.take_warm_request() {
                 self.warm(request);
             }
@@ -379,7 +379,7 @@ impl Background {
 
         // Before identities: those aren't displayed, and new pictures are few.
         if !interrupted {
-            self.sleep_pictures(true);
+            self.run_app_pass(true);
         }
 
         let identity_started = (Instant::now(), self.channel.waited.get());
@@ -397,7 +397,7 @@ impl Background {
             // A scan edit restarts the pass at once. A scan-free edit does not, so
             // leave the remaining identity work to the idle cover branch.
             self.covers_needed = true;
-            self.sleep_needed = true;
+            self.app_needed = true;
             self.identities_owed = true;
             self.publish();
             self.set_status(false, true, &errors);
@@ -436,12 +436,12 @@ impl Background {
         }
     }
 
-    /// Renders one open or last-read book's sleep cover. Unlike the ordinary
+    /// Renders one open or last-read book's app job. Unlike the ordinary
     /// cover pass, this bounded one-shot runs while a reader pauses the library.
-    fn sleep_cover(&self, request: SleepCoverRequest) {
-        let book = match request {
-            SleepCoverRequest::Book(book) => Some(*book),
-            SleepCoverRequest::LastRead => {
+    fn run_app_job(&self, job: app_work::AppJob) {
+        let book = match job {
+            app_work::AppJob::Book(book) => Some(*book),
+            app_work::AppJob::LastRead => {
                 // A fit change over an opening reader can arrive before its
                 // first position save reaches Home. Prefer its staged book.
                 let opening = self.channel.lock().paused.then(|| self.store.selected_home_book()).flatten();
@@ -460,42 +460,42 @@ impl Background {
             }
         };
         let Some(book) = book else { return };
-        if let Some(sleep) = &self.sleep {
-            sleep.cover(&book);
+        if let Some(app) = &self.app {
+            app.job(&book);
         }
     }
 
-    /// Prepares new sleep pictures and publishes the ready list, also during
-    /// the pass and when it is interrupted: an open book pauses this pass,
-    /// and sleep while reading needs the pictures already cached. Without
-    /// `prepare` it only publishes the cached ones, as at startup.
-    fn sleep_pictures(&mut self, prepare: bool) {
-        let Some(sleep) = &mut self.sleep else { return };
-        let (started, waited, prepared) = (Instant::now(), self.channel.waited.get(), sleep.prepared());
+    /// Runs the app pass and publishes what is ready, also during the pass
+    /// and when it is interrupted: an open book pauses this pass, and an app
+    /// job while reading needs the items already cached. Without `prepare` it
+    /// only publishes the cached ones, as at startup.
+    fn run_app_pass(&mut self, prepare: bool) {
+        let Some(app) = &mut self.app else { return };
+        let (started, waited, prepared) = (Instant::now(), self.channel.waited.get(), app.prepared());
         let channel = &self.channel;
         let mut cached = 0;
         let interrupted = || !prepare || channel.interrupted();
-        let mut publish = |ready: sleep_work::Pictures| {
+        let mut publish = |ready: app_work::Pictures| {
             cached = ready.ready.len();
-            channel.sleep_pictures(ready);
+            channel.app_pictures(ready);
         };
-        match sleep.pass(&interrupted, &mut publish) {
-            sleep_work::Outcome::Off => {}
-            sleep_work::Outcome::Interrupted if !prepare => {
-                log::info!("sleep pictures: {cached} cached at startup");
-                self.sleep_needed = true;
+        match app.pass(&interrupted, &mut publish) {
+            app_work::Outcome::Off => {}
+            app_work::Outcome::Interrupted if !prepare => {
+                log::info!("app pass: {cached} cached at startup");
+                self.app_needed = true;
             }
-            sleep_work::Outcome::Interrupted => self.sleep_needed = !self.channel.stopped(),
-            sleep_work::Outcome::Done(pictures) => {
+            app_work::Outcome::Interrupted => self.app_needed = !self.channel.stopped(),
+            app_work::Outcome::Done(pictures) => {
                 let took = working_time(started, self.channel.waited.get() - waited);
                 log::info!(
-                    "sleep pictures: {} ready, {} skipped, {} prepared in {took}, {} subfolder(s) ignored",
+                    "app pass: {} ready, {} skipped, {} prepared in {took}, {} subfolder(s) ignored",
                     pictures.ready.len(),
                     pictures.skipped,
-                    sleep.prepared() - prepared,
+                    app.prepared() - prepared,
                     pictures.subfolders
                 );
-                self.channel.sleep_pictures(pictures);
+                channel.app_pictures(pictures);
             }
         }
     }

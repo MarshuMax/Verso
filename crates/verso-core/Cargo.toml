@@ -14,7 +14,15 @@ md-5 = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 unicode-script = { workspace = true }
+flate2 = { workspace = true }
+tiny-skia = { workspace = true }
+ureq = { workspace = true }
+
+[features]
+# Test helpers an app's tests use from the core (never in a normal app build).
+test-support = []
 
 [dev-dependencies]
+tempfile = { workspace = true }
 tear-pbt = { workspace = true }
 whatlang = { workspace = true }

@@ -140,7 +140,7 @@ struct StoreBackend {
     /// bring it back, so they stop.
     removed: bool,
     stats: Recorder,
-    /// The user guide (`crate::guide`): its own state is kept, but nothing
+    /// The user guide (`verso_core::guide`): its own state is kept, but nothing
     /// derived about it (Home, the opened order, statistics, the global
     /// reading speed, the finished status).
     guide: bool,
@@ -149,7 +149,7 @@ impl StoreBackend {
     fn new(store: Store, id: String) -> Self {
         let stats = Recorder::new(store.root(), id.clone());
         let opened_at = store.book_saves();
-        let guide = crate::guide::is(&id);
+        let guide = verso_core::guide::is(&id);
         Self { store, id, fresh_open: true, home_dirty: false, cached: None, opened_at, removed: false, stats, guide }
     }
     /// The book's state to change and write back while the returned lock is
@@ -1089,11 +1089,11 @@ mod tests {
         let others = || {
             let mut out = std::collections::BTreeMap::new();
             files(&root, &mut out);
-            out.remove(&store.book_path(crate::guide::ID));
+            out.remove(&store.book_path(verso_core::guide::ID));
             out
         };
         let before = others();
-        let writer = Writer::new(store.clone(), crate::guide::ID.into(), Waker::new(|| {}));
+        let writer = Writer::new(store.clone(), verso_core::guide::ID.into(), Waker::new(|| {}));
         writer.stats_title(Title { title: "Verso User Guide".into(), authors: String::new() });
         writer.seed(ReadingSpeed { chars_per_sec: 20.0, samples: 50 });
         let day = Day::parse("2026-11-24").unwrap();
@@ -1109,7 +1109,7 @@ mod tests {
         writer.flush()?;
         drop(writer);
         assert_eq!(others(), before, "Home, the opened order, statistics and the reading speed are unchanged");
-        let state = store.book(crate::guide::ID);
+        let state = store.book(verso_core::guide::ID);
         assert_eq!((state.position.0.as_str(), state.finished, state.stats.is_none()), ("page-9", false, true));
         Ok(())
     }
@@ -1877,7 +1877,7 @@ mod tests {
     }
 
     /// Guide-book isolation: arbitrary command sequences for
-    /// `crate::guide::ID` through the real StoreBackend change nothing on
+    /// `verso_core::guide::ID` through the real StoreBackend change nothing on
     /// disk except the guide's own record.
     #[tear_pbt::test(runs = 50)]
     fn guide_commands_change_nothing_but_the_guide_record() {
@@ -1917,9 +1917,9 @@ mod tests {
             for name in ["2026.json", "books.json", "summary.json"] {
                 std::fs::write(root.join("stats").join(name), b"sentinel").unwrap();
             }
-            let guide_path = store.book_path(crate::guide::ID);
+            let guide_path = store.book_path(verso_core::guide::ID);
             let before = snapshot(&root, &guide_path);
-            let writer = Writer::new(store.clone(), crate::guide::ID.into(), Waker::new(|| {}));
+            let writer = Writer::new(store.clone(), verso_core::guide::ID.into(), Waker::new(|| {}));
             for shape in &trace {
                 match shape {
                     Shape::Save { page, sections, raw } => {
@@ -1947,7 +1947,7 @@ mod tests {
             drop(writer);
             let after = snapshot(&root, &guide_path);
             prop_assert_eq!(before, after, "guide trace touched other files\n trace={trace:?}");
-            let g = store.book(crate::guide::ID);
+            let g = store.book(verso_core::guide::ID);
             prop_assert!(!g.finished, "guide finished by a status command\n trace={trace:?}");
             prop_assert!(g.stats.is_none(), "guide gained statistics\n trace={trace:?}");
         })

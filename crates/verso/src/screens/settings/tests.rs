@@ -39,7 +39,7 @@ pub(super) fn offer() -> verso_update::check::Offer {
 /// mode, many sleep pictures, Translate with DeepL with and without a key.
 #[test]
 fn every_page_fits_every_screen() {
-    use crate::library::sleep_work::{Pictures, Ready};
+    use crate::library::app_work::{Pictures, Ready};
     let dir = tempfile::tempdir().unwrap();
     let store = store(&dir).with_page_buttons(true).with_accelerometer(true).with_page_animation(true);
     let folders = ["/mnt/us/documents/Books from the library sale", "/mnt/us/documents/Calibre exports/Fiction"];

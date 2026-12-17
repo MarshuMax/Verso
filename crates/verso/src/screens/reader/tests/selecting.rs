@@ -164,7 +164,7 @@ fn a_long_press_stays_offline_and_sleeping_or_closing_drops_online_lookups() {
     use verso_core::geom::{Point, Rect};
     use verso_core::network::Link;
     let theme = Theme::for_dpi(150);
-    let server = crate::net::tests::Server::start(vec![]);
+    let server = crate::net::test_server::Server::start(vec![]);
     // Reading the link, which each request starts with, waits for the gate.
     let gate = Arc::new((Mutex::new((false, 0)), Condvar::new()));
     let read = gate.clone();

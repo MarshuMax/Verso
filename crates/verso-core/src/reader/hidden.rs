@@ -9,11 +9,19 @@
 //! always count. The document layer stays raw: pages, offsets and
 //! `Page.progress` are converted where they are shown or saved.
 
-use super::TextMap;
 use crate::document::TocEntry;
-use crate::store::HiddenSection;
+use crate::reader::TextMap;
+use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
+
+/// A Contents entry left out of progress: its position and level, since a
+/// part and its first chapter can share a position.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct HiddenSection {
+    pub position: String,
+    pub level: usize,
+}
 
 /// Merged, sorted, non-overlapping `[start, end)` spans with prefix sums of
 /// their lengths, for mapping a raw value onto what is left outside them.

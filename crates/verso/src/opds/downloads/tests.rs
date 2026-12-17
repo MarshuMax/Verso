@@ -6,7 +6,7 @@
 //! records directly.
 use super::*;
 use crate::library::intake::FREE_SPACE_RESERVE;
-use crate::net::tests::{Gate, Reply as Serve, Server};
+use crate::net::test_server::{Gate, Reply as Serve, Server};
 use crate::opds::feed::{Access, Acquisition, Entry, EntryKind};
 use crate::store::Catalog;
 use std::collections::{BTreeMap, HashMap};

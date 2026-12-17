@@ -141,13 +141,7 @@ fn lenient_mark<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Reading
         Mark::Other(_) => None,
     })
 }
-/// A Contents entry left out of progress: its position and level, since a
-/// part and its first chapter can share a position.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub struct HiddenSection {
-    pub position: String,
-    pub level: usize,
-}
+pub use verso_core::reader::hidden::HiddenSection;
 /// `BookState::hidden_sections` as read: items that aren't a
 /// `HiddenSection` (an older bare position, say) are dropped, and anything
 /// but a list reads as none, so a bad value never fails the whole file.
@@ -339,11 +333,11 @@ impl Store {
         self.services.host.as_deref().expect("a worker's store starts no services")
     }
     /// Returns the shared library worker, starting one if none is running.
-    /// `sleep` makes the app's sleep work for a worker that starts.
+    /// `work` makes the app's own work for a worker that starts.
     pub fn library_worker_with(
         &self,
         waker: verso_core::device::Waker,
-        sleep: impl FnOnce() -> Option<Box<dyn crate::library::sleep_work::SleepWork>>,
+        work: impl FnOnce() -> Option<Box<dyn crate::library::app_work::AppWork>>,
     ) -> crate::library::worker::Worker {
         let mut slot = self.services.library_worker.lock_unpoisoned();
         if let Some(inner) = slot.upgrade() {
@@ -351,7 +345,7 @@ impl Store {
         }
         self.host().refresh_config();
         let worker =
-            crate::library::worker::Worker::with_sleep(self.worker_clone(), self.library_folders(), sleep(), waker);
+            crate::library::worker::Worker::with_app(self.worker_clone(), self.library_folders(), work(), waker);
         *slot = worker.weak();
         worker
     }
@@ -474,7 +468,7 @@ impl Store {
         let mut files = Vec::new();
         let mut finishes = Vec::new();
         let mut error = None;
-        let now = crate::update::unix_now();
+        let now = crate::clock::unix_now();
         let lock = self.lock_books();
         let saved = (!finished).then(|| self.saved_book_ids());
         for id in ids {
@@ -800,12 +794,15 @@ impl Store {
         self.paths.dictionary_downloads.clone()
     }
     /// The dictionary catalog and the `verso-dict-download` thread.
-    pub fn dictionary_downloads(&self) -> std::sync::Arc<crate::dictionary::downloads::Downloads> {
+    pub fn dictionary_downloads(
+        &self,
+        app: verso_update::Version,
+    ) -> std::sync::Arc<crate::dictionary::downloads::Downloads> {
         self.services
             .dictionary_downloads
             .get_or_init(|| {
                 let keep_awake = self.host().keep_awake();
-                crate::dictionary::downloads::Downloads::new(self, self.host().network(), keep_awake)
+                crate::dictionary::downloads::Downloads::new(self, self.host().network(), keep_awake, app)
             })
             .clone()
     }

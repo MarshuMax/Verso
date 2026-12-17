@@ -1,6 +1,5 @@
 use super::*;
-use crate::net::tests::{Gate, Reply as NetReply, Server};
-use crate::platform::wifi::{Keeper, tests::FakeRadio};
+use crate::net::test_server::{Gate, Reply as NetReply, Server};
 use crate::sync::readest::{self, Error as ReadestError, Poll as ReadestPoll};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
@@ -59,8 +58,8 @@ fn setup_at(server: &Server) -> (Setup, Instant) {
     (t, base)
 }
 
-fn wifi_reach() -> (Arc<Keeper>, Box<Reach>) {
-    let (_, keeper) = FakeRadio::auto_keeper();
+fn wifi_reach() -> (Arc<FakeNetwork>, Box<Reach>) {
+    let keeper = FakeNetwork::auto();
     let wifi = keeper.clone();
     let reach = Box::new(move |trigger, battery, rule| {
         crate::sync::service::reach(&*wifi, Duration::from_secs(5), trigger, battery, rule)

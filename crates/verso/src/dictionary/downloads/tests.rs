@@ -3,7 +3,7 @@
 use super::*;
 use crate::dictionary::sets::{DEFAULT, Edit};
 use crate::dictionary::worker::{Reply, State, Worker};
-use crate::net::tests::{Reply as Serve, Server};
+use crate::net::test_server::{Reply as Serve, Server};
 use std::collections::HashMap;
 use std::sync::atomic::AtomicU64;
 use verso_update::{CATALOG_FORMAT, Languages};

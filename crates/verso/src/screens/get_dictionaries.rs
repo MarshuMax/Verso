@@ -256,7 +256,7 @@ pub struct GetDictionaries {
 impl GetDictionaries {
     pub fn new(t: &Theme, screen: Rect, store: Store, waker: Waker) -> Self {
         let l10n = store.l10n();
-        let downloads = store.dictionary_downloads();
+        let downloads = store.dictionary_downloads(crate::update::app_version());
         downloads.fetch_catalog(&waker);
         let mut top = TopBar::new(l10n.t("lookup-get-dictionaries"), true);
         top.place(screen, t);

@@ -31,8 +31,8 @@
 //! A book's sleep cover is prepared the same way, at the panel size, into
 //! `cache/sleep/covers/` ([`prepare_cover`]).
 
+use super::app_work::{AppWork, Outcome, Pictures, Ready};
 use super::covers::{self, CoverImage};
-use super::sleep_work::{Outcome, Pictures, Ready, SleepWork};
 use super::sort::Natural;
 use super::{Book, Stamp};
 use crate::app_store::{SavedSettings, SleepBackground, SleepFit, SleepOrder, SleepShow, Store};
@@ -237,13 +237,13 @@ impl Sleep {
     }
 }
 
-impl SleepWork for Sleep {
+impl AppWork for Sleep {
     fn prepared(&self) -> usize {
         self.prepared
     }
 
     /// Prepares `book`'s sleep cover as the settings say now.
-    fn cover(&self, book: &Book) {
+    fn job(&self, book: &Book) {
         let (width, height) = self.panel;
         if width == 0 || height == 0 {
             return;
@@ -1449,12 +1449,8 @@ mod tests {
         let store = Store::at(dir.path().join("data")).with_panel((30, 40));
         std::fs::create_dir_all(store.sleep_dir())?;
         image::GrayImage::new(10, 10).save(store.sleep_dir().join("a.png"))?;
-        let worker = Worker::with_sleep(
-            store.core().clone(),
-            vec![books],
-            Some(Box::new(Sleep::new(&store))),
-            Waker::new(|| {}),
-        );
+        let worker =
+            Worker::with_app(store.core().clone(), vec![books], Some(Box::new(Sleep::new(&store))), Waker::new(|| {}));
         let wait = |ready: usize| {
             let started = Instant::now();
             while worker.sleep_pictures().ready.len() != ready {
@@ -1488,12 +1484,8 @@ mod tests {
         store.save_library(&index)?;
         store.save_book(&book.id, &BookState { last_opened: 10, ..Default::default() })?;
         store.rebuild_home_summary(&index)?;
-        let worker = Worker::with_sleep(
-            store.core().clone(),
-            vec![books],
-            Some(Box::new(Sleep::new(&store))),
-            Waker::new(|| {}),
-        );
+        let worker =
+            Worker::with_app(store.core().clone(), vec![books], Some(Box::new(Sleep::new(&store))), Waker::new(|| {}));
         worker.pause(true);
         worker.prepare_sleep_cover(book.clone());
         let fit = cover_path(

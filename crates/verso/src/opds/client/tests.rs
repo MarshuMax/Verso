@@ -1,6 +1,6 @@
 //! Catalogue requests against a local server, as in `online/tests.rs`.
 use super::*;
-use crate::net::tests::{Reply as Http, Server};
+use crate::net::test_server::{Reply as Http, Server};
 use base64::Engine;
 use std::sync::atomic::{AtomicUsize, Ordering};
 

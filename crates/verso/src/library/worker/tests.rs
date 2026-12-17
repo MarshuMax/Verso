@@ -490,8 +490,8 @@ fn the_idle_cover_branch_finishes_the_startup_identity_work() -> Result<()> {
         collections: None,
         groups: None,
         roots_changed: false,
-        sleep: None,
-        sleep_needed: false,
+        app: None,
+        app_needed: false,
         identities_owed: true,
         startup_listing: None,
     };

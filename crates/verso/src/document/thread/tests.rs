@@ -25,7 +25,7 @@ fn prepared_highlights_preserve_cached_pixels_and_cap_patch_memory() {
     let fill = (Style::Highlight, MarkColor::Yellow);
     let rects = [Rect::new(0, 0, 10, 10), Rect::new(5, 5, 10, 10)].map(|r| (fill, r, None));
     let patches = Paint::prepare(rects.into_iter(), &source, (20, 20), ColorMode::Gray8, false);
-    let mut canvas = crate::gfx::Canvas::new(20, 20);
+    let mut canvas = verso_core::gfx::Canvas::new(20, 20);
     canvas.set_gray(&source);
     for p in patches {
         assert!(!p.pixels.is_empty());
@@ -97,14 +97,14 @@ fn lines_sit_on_the_text_line_or_else_the_rectangle_on_every_canvas() {
     ];
     for mode in [ColorMode::Gray8, ColorMode::Color32] {
         for dark in [false, true] {
-            let mut canvas = crate::gfx::Canvas::with_mode(20, 55, mode);
+            let mut canvas = verso_core::gfx::Canvas::with_mode(20, 55, mode);
             canvas.set_dark(dark);
             canvas.fill(255);
             Paint::draw(&marks, &mut canvas, 2);
             let first = canvas.raw().to_vec();
             Paint::draw(&marks, &mut canvas, 2);
             assert_eq!(canvas.raw(), first, "{mode:?} dark={dark}: drawing twice changes nothing");
-            let line = crate::gfx::Tint::of(MarkColor::Blue).shades(dark).1;
+            let line = verso_core::gfx::Tint::of(MarkColor::Blue).shades(dark).1;
             let expected: &[u8] = match mode {
                 ColorMode::Gray8 => &[0],
                 ColorMode::Color32 => &[line.r, line.g, line.b, 255],

@@ -9,14 +9,7 @@
 use std::path::PathBuf;
 
 use crate::library::{Book, Cover, Metadata, Stamp};
-
-/// The guide's book id. Library ids are hex hashes, so it can't clash.
-pub const ID: &str = "user-guide";
-
-/// Whether `id` is the guide's.
-pub fn is(id: &str) -> bool {
-    id == ID
-}
+pub use verso_core::guide::{ID, is};
 
 /// Where the installed guide is: in the `app` component under the install
 /// root, or the repository's own in the simulator and tests.

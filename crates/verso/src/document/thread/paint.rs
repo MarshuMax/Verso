@@ -127,20 +127,20 @@ impl Paint {
     }
     /// Draws a page's `marks` on the canvas over the page: fills first, so a
     /// prepared patch never covers a line, then lines `thickness` pixels thick.
-    pub fn draw(marks: &[Self], canvas: &mut crate::gfx::Canvas, thickness: i32) {
+    pub fn draw(marks: &[Self], canvas: &mut verso_core::gfx::Canvas, thickness: i32) {
         // Prepared patches are the gray highlight; a color canvas tints the
         // page itself.
         let color = canvas.mode() == ColorMode::Color32;
         for mark in marks.iter().filter(|m| m.style == Style::Highlight) {
             if mark.pixels.is_empty() || color {
-                canvas.highlight_rect(mark.rect, crate::gfx::Tint::of(mark.color));
+                canvas.highlight_rect(mark.rect, verso_core::gfx::Tint::of(mark.color));
             } else {
                 canvas.blit_gray(mark.rect, &mark.pixels, mark.rect.w as usize);
             }
         }
         for mark in marks {
             if let Some(line) = mark.style.line(mark.rect, thickness, mark.text, mark.whole) {
-                canvas.mark_line(line, crate::gfx::Tint::of(mark.color));
+                canvas.mark_line(line, verso_core::gfx::Tint::of(mark.color));
             }
         }
     }

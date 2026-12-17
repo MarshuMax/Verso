@@ -1,7 +1,6 @@
 //! Fixed-size cover cache (8-bit grayscale in `Gray8`, 24-bit RGB in `Color32`).
 //! All source decoding happens on the library thread.
 use super::{Book, Cover, LibraryIndex, Stamp, epub, fb2};
-use crate::gfx::Canvas;
 use crate::store::{Store, atomic_batch, atomic_bytes};
 use anyhow::{Context, Result, ensure};
 use image::metadata::Orientation;
@@ -10,6 +9,7 @@ use sha2::{Digest, Sha256};
 use std::io::{Cursor, Read};
 use std::path::Path;
 use verso_core::geom::Rect;
+use verso_core::gfx::Canvas;
 use verso_core::gfx::{ColorMode, luma};
 use verso_core::library::format::BookFormat;
 

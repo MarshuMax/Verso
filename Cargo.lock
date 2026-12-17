@@ -3101,13 +3101,17 @@ name = "verso-core"
 version = "0.6.2"
 dependencies = [
  "anyhow",
+ "flate2",
  "libc",
  "log",
  "md-5",
  "serde",
  "serde_json",
  "tear-pbt",
+ "tempfile",
+ "tiny-skia 0.12.0",
  "unicode-script",
+ "ureq",
  "whatlang",
 ]
 

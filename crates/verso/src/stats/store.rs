@@ -443,7 +443,7 @@ impl Recorder {
             applied: HashMap::new(),
             derived_due: false,
             zone: crate::clock::utc_offset,
-            now: crate::update::unix_now,
+            now: crate::clock::unix_now,
         }
     }
     pub fn set_title(&mut self, title: Title) {

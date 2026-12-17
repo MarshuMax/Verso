@@ -53,7 +53,6 @@ use super::{
     SearchStatus, Selection, SelectionQuery, TocEntry, ViewerImage,
 };
 use crate::annotations::{Annotation, Kind};
-use crate::gfx::highlight_gray;
 use anyhow::Result;
 pub use paint::{
     ImageRequest, LinkRequest, LocateRequest, OpeningRequest, Page, Paint, PanelRequest, Resolved, SearchRequest,
@@ -78,6 +77,7 @@ use verso_core::document::TextLine;
 use verso_core::document::typography::{FontHinting, TextShaping, Typography};
 use verso_core::geom::{Point, Rect};
 use verso_core::gfx::ColorMode;
+use verso_core::gfx::highlight_gray;
 use verso_core::library::format::BookFormat;
 use verso_core::lock::MutexExt;
 use verso_core::page_layout::PageLayout;
@@ -320,7 +320,7 @@ pub enum Reply {
     /// the text offsets of chapter starts, by position.
     TextMap {
         generation: u64,
-        map: Arc<crate::reader::TextMap>,
+        map: Arc<verso_core::reader::TextMap>,
     },
     Page(Arc<Page>),
     /// The page at the anchor in a partial layout (`Command::Layout` with
@@ -1328,7 +1328,7 @@ fn send_text_map(d: &mut Book, out: &Replies, generation: u64, contents: &[TocEn
         log::info!("chapter offsets in {:?}", started.elapsed());
         let marked_hidden = d.doc().hidden_ranges();
         let has_non_linear_flows = d.doc().has_non_linear_flows();
-        let map = Arc::new(crate::reader::TextMap {
+        let map = Arc::new(verso_core::reader::TextMap {
             length,
             starts,
             marked_hidden,

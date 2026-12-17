@@ -2,7 +2,8 @@
 # Checks that the modules that move into verso-core have no edges back into
 # the Kindle app (its own Store in app_store and its sleep module included),
 # call none of its Store's own services (updates, Wi-Fi), and keep no Kindle
-# message lookups:
+# message lookups; gfx, reader and guide are matched too until Phase 8 moves
+# the core and the last of their shared parts:
 #
 #   scripts/check-core-edges.sh [SOURCE_ROOT]
 #
@@ -48,7 +49,7 @@ fi
 awk '
 # Whether line has an app module as a crate:: path.
 function app_edges(line) {
-    return line ~ /crate[[:space:]]*::[[:space:]]*(platform|screens|ui|app|app_store|update|transfer|calibre)([^A-Za-z0-9_]|$)/
+    return line ~ /crate[[:space:]]*::[[:space:]]*(platform|screens|ui|app|app_store|update|transfer|calibre|gfx|reader|guide)([^A-Za-z0-9_]|$)/
 }
 # The app side of the library worker: library/sleep.rs. (thread::sleep( is
 # not a path into it.)
@@ -63,7 +64,7 @@ function service_call(line) {
 function grouped_edges(line,    pos, start, prev, prev2, after, rest) {
     rest = line
     pos = 1
-    while (match(rest, /(platform|screens|ui|app|app_store|update|transfer|calibre)/)) {
+    while (match(rest, /(platform|screens|ui|app|app_store|update|transfer|calibre|gfx|reader|guide)/)) {
         start = pos + RSTART - 1
         prev = start > 1 ? substr(line, start - 1, 1) : ""
         prev2 = start > 2 ? substr(line, start - 2, 2) : ""

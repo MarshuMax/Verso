@@ -1,7 +1,7 @@
 use super::sheet::format_buttons;
 use super::worker::COVER_LIMIT;
 use super::*;
-use crate::net::tests::{Reply as Http, Request, Server};
+use crate::net::test_server::{Reply as Http, Request, Server};
 use crate::opds::downloads::Step;
 use crate::opds::downloads::{Downloads as DlService, Status as DlStatus};
 use crate::platform::wifi::tests::FakeRadio;

@@ -5,7 +5,7 @@
 use super::server::{Field, halves};
 use super::*;
 use crate::app_store::Store;
-use crate::net::tests::{Reply as NetReply, Server};
+use crate::net::test_server::{Reply as NetReply, Server};
 use crate::platform::TextInput;
 use crate::screens::Screen;
 use crate::screens::settings::screen::SettingsPage;

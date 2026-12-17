@@ -11,7 +11,7 @@ use super::groups::{self, Browse, Groups};
 use super::home::Summary;
 use super::previews;
 use super::sort::{self, Sort};
-use super::{Book, Cover, LibraryIndex, Metadata, PathChange, Stamp, assign_ids, covers, read_metadata, sleep_work};
+use super::{Book, Cover, LibraryIndex, Metadata, PathChange, Stamp, app_work, assign_ids, covers, read_metadata};
 use crate::store::{BookState, Store, book_id_with_size};
 use anyhow::Result;
 use sha2::{Digest, Sha256};
@@ -36,7 +36,7 @@ pub(crate) use scan::stamp;
 #[cfg(test)]
 pub(crate) use scan::{fingerprint_for_test, scan};
 pub(crate) use types::LISTED_STATES;
-use types::{Channel, Shared, SleepCoverRequest, SyncState};
+use types::{Channel, Shared, SyncState};
 pub use types::{
     DeleteOperation, DeleteRequest, DeleteResult, MarkFinishedRequest, MarkFinishedResult, Snapshot, Status,
     WarmRequest, WarmResult, WarmTile,
@@ -96,11 +96,11 @@ struct Background {
     /// Roots or the text-file rule changed via Settings: refresh Home's cached
     /// library counts even if the book index itself is unchanged.
     roots_changed: bool,
-    /// The app's sleep work, where it has any.
-    sleep: Option<Box<dyn sleep_work::SleepWork>>,
-    /// A sleep pictures pass is due (asked for, or interrupted), run once
-    /// cover work isn't paused, without a scan.
-    sleep_needed: bool,
+    /// The app's own work, where it has any.
+    app: Option<Box<dyn app_work::AppWork>>,
+    /// An app pass is due (asked for, or interrupted), run once cover work
+    /// isn't paused, without a scan.
+    app_needed: bool,
     /// The startup pass returned before its identity step finished; the idle
     /// cover branches owe `finish_identities` once it has.
     identities_owed: bool,
@@ -163,17 +163,12 @@ pub struct Worker {
 }
 
 impl Worker {
-    /// A worker for an app without sleep work.
+    /// A worker for an app without its own work.
     #[cfg(test)]
     pub fn new(store: Store, roots: Vec<PathBuf>, waker: Waker) -> Self {
-        Self::with_sleep(store, roots, None, waker)
+        Self::with_app(store, roots, None, waker)
     }
-    pub fn with_sleep(
-        store: Store,
-        roots: Vec<PathBuf>,
-        sleep: Option<Box<dyn sleep_work::SleepWork>>,
-        waker: Waker,
-    ) -> Self {
+    pub fn with_app(store: Store, roots: Vec<PathBuf>, app: Option<Box<dyn app_work::AppWork>>, waker: Waker) -> Self {
         let config = store.config();
         let (text_files, stretch_covers) = (config.text_files, config.stretch_covers);
         let shared = Arc::new(SyncState {
@@ -225,8 +220,8 @@ impl Worker {
                     collections: None,
                     groups: None,
                     roots_changed: false,
-                    sleep,
-                    sleep_needed: false,
+                    app,
+                    app_needed: false,
                     identities_owed: false,
                     startup_listing: None,
                 }
@@ -441,48 +436,48 @@ impl Worker {
     /// Prepares sleep pictures without a scan, after the sleep settings
     /// changed.
     pub fn prepare_sleep_pictures(&self) {
-        self.state().sleep_requested = true;
+        self.state().app_pass_requested = true;
         self.inner.shared.wake.notify_all();
     }
     /// Prepares an opening book's sleep cover off the UI thread. This one-shot
     /// request runs while scans and ordinary cover work are paused for reading.
     pub fn prepare_sleep_cover(&self, book: Book) {
-        self.request_sleep_cover(SleepCoverRequest::Book(Box::new(book)));
+        self.request_app_job(app_work::AppJob::Book(Box::new(book)));
     }
     /// Prepares the last-read book's cover at launch or after its fit changes.
     pub fn prepare_last_sleep_cover(&self) {
-        self.request_sleep_cover(SleepCoverRequest::LastRead);
+        self.request_app_job(app_work::AppJob::LastRead);
     }
-    fn request_sleep_cover(&self, request: SleepCoverRequest) {
-        self.state().sleep_cover_request = Some(request);
+    fn request_app_job(&self, job: app_work::AppJob) {
+        self.state().app_job_request = Some(job);
         self.inner.shared.wake.notify_all();
     }
     /// The ready sleep pictures and the skipped count, from the latest pass:
     /// none before the first.
-    pub fn sleep_pictures(&self) -> Arc<sleep_work::Pictures> {
-        self.state().sleep_pictures.clone()
+    pub fn sleep_pictures(&self) -> Arc<app_work::Pictures> {
+        self.state().app_pictures.clone()
     }
     #[cfg(test)]
-    pub fn set_sleep_pictures(&self, pictures: sleep_work::Pictures) {
-        self.state().sleep_pictures = Arc::new(pictures);
+    pub fn set_sleep_pictures(&self, pictures: app_work::Pictures) {
+        self.state().app_pictures = Arc::new(pictures);
     }
     /// Whether a sleep-cover prepare is pending, as [`Self::prepare_last_sleep_cover`] leaves it.
     #[cfg(test)]
     pub fn sleep_cover_pending(&self) -> bool {
-        self.state().sleep_cover_request.is_some()
+        self.state().app_job_request.is_some()
     }
     /// The book whose sleep cover a pending prepare is for, if it names one.
     #[cfg(test)]
     pub fn sleep_cover_book(&self) -> Option<String> {
-        match &self.state().sleep_cover_request {
-            Some(SleepCoverRequest::Book(book)) => Some(book.id.clone()),
+        match &self.state().app_job_request {
+            Some(app_work::AppJob::Book(book)) => Some(book.id.clone()),
             _ => None,
         }
     }
     /// Whether a sleep-picture pass is pending, as [`Self::prepare_sleep_pictures`] leaves it.
     #[cfg(test)]
     pub fn sleep_pictures_pending(&self) -> bool {
-        self.state().sleep_requested
+        self.state().app_pass_requested
     }
     /// The finished Home warm-up, if any.
     pub fn take_warm(&self) -> Option<WarmResult> {

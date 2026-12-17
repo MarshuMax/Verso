@@ -26,7 +26,7 @@ resvg = { version = "0.49.0", default-features = false }
 serde = { workspace = true }
 serde_json = { workspace = true }
 softbuffer = { version = "0.4.8", optional = true }
-tiny-skia = "0.12.0"
+tiny-skia = { workspace = true }
 winit = { version = "0.30.13", optional = true }
 zip = { workspace = true }
 tar = { workspace = true }
@@ -51,7 +51,7 @@ unicode-normalization = { workspace = true }
 caseless = { workspace = true }
 # The script type in cosmic-text's font fallback trait, which it doesn't re-export.
 unicode-script = { workspace = true }
-ureq = { version = "3.5.2", default-features = false, features = ["rustls", "gzip"] }
+ureq = { workspace = true }
 # Percent-encoding for OPDS hrefs and search queries (already brought in by ureq;
 # named here so the OPDS resolver doesn't need the `url` crate's IDNA tables).
 percent-encoding = "2"
@@ -80,6 +80,7 @@ fluent-syntax = "0.12.0"
 unic-langid = "0.9.6"
 
 [dev-dependencies]
+verso-core = { path = "../verso-core", features = ["test-support"] }
 tempfile = { workspace = true }
 # Tests sign release zips with a key made for the run.
 minisign = "0.11"

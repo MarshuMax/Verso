@@ -275,7 +275,7 @@ impl Background {
             && state.changes.is_empty()
             && state.mark_finished_requests.is_empty()
             && state.delete_requests.is_empty()
-            && state.sleep_cover_request.is_none()
+            && state.app_job_request.is_none()
             && state.stretch_covers.is_none()
         {
             state = self.channel.wait(state);
@@ -292,7 +292,7 @@ impl Background {
             || state.requested
             || !state.mark_finished_requests.is_empty()
             || !state.delete_requests.is_empty()
-            || state.sleep_cover_request.is_some()
+            || state.app_job_request.is_some()
             || state.stretch_covers.is_some()
         {
             return None;

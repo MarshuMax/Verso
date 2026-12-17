@@ -3,13 +3,13 @@ use super::wikipedia::tests::hit;
 use super::wikipedia::{Article, Block, Edition, Found};
 use super::worker::Reply;
 use super::*;
-use crate::net::tests::{Reply as Http, Request as HttpRequest, Server};
+use crate::net::test_server::{Reply as Http, Request as HttpRequest, Server};
 use serde_json::json;
 use std::sync::atomic::{AtomicU8, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 use verso_core::device::Waker;
-use verso_core::network::Link;
+use verso_core::network::{Connection, Hold, Link, Network, Wait};
 
 struct Bench {
     server: Server,
@@ -156,48 +156,72 @@ fn without_wifi_nothing_is_sent() {
     assert_eq!(b.hits(), 0);
 }
 
+/// A network that gives holds and joins once `connect` is called.
+struct FakeNetwork {
+    connects: Arc<std::sync::atomic::AtomicBool>,
+    held: Arc<AtomicUsize>,
+}
+
+struct FakeHold {
+    connects: Arc<std::sync::atomic::AtomicBool>,
+    held: Arc<AtomicUsize>,
+}
+
+impl Connection for FakeHold {
+    fn wait_connected(&self, timeout: Duration) -> Result<(), Wait> {
+        if self.connects.load(Ordering::SeqCst) {
+            return Ok(());
+        }
+        std::thread::sleep(timeout);
+        if self.connects.load(Ordering::SeqCst) { Ok(()) } else { Err(Wait::TimedOut) }
+    }
+}
+
+impl Drop for FakeHold {
+    fn drop(&mut self) {
+        self.held.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+impl Network for FakeNetwork {
+    fn link(&self) -> anyhow::Result<Link> {
+        Ok(if self.connects.load(Ordering::SeqCst) { Link::Connected } else { Link::Off })
+    }
+    fn auto_hold(&self, _: &'static str) -> Option<Hold> {
+        self.held.fetch_add(1, Ordering::SeqCst);
+        Some(Hold::new(FakeHold { connects: self.connects.clone(), held: self.held.clone() }))
+    }
+}
+
+impl FakeNetwork {
+    fn new() -> Arc<Self> {
+        Arc::new(Self { connects: Arc::default(), held: Arc::default() })
+    }
+    fn connect(&self) {
+        self.connects.store(true, Ordering::SeqCst);
+    }
+    fn holds(&self) -> usize {
+        self.held.load(Ordering::SeqCst)
+    }
+}
+
 #[test]
-fn in_automatic_mode_a_lookup_waits_for_wifi_and_an_open_tab_holds_it() {
-    use crate::platform::wifi::{Keeper, tests::FakeRadio};
-    use crate::screens::dictionary::{Languages, Tab, Tabs};
+fn in_automatic_mode_a_lookup_waits_for_wifi_and_holds_it_until_answered() {
     let server = Server::answering(|_| found(&[]));
-    let radio = FakeRadio::new(false);
-    let keeper = Arc::new(Keeper::new(radio.clone(), true));
-    let service = Service::for_test_auto(&server.base, Duration::from_secs(5), keeper.clone(), Duration::from_secs(5));
-    let tabs = |tab| {
-        Tabs::new(tab, &service, Waker::new(|| {}), Languages::for_test(None, None), crate::i18n::L10n::default())
-    };
+    let network = FakeNetwork::new();
+    let service = Service::for_test_auto(&server.base, Duration::from_secs(5), network.clone(), Duration::from_secs(5));
     let worker = Worker::new(service.clone(), Waker::new(|| {}));
     worker.request(lookup("fox"));
     // Wi-Fi off isn't an answer: it's turned on, and the lookup waits.
-    wait_until("Wi-Fi on", || radio.calls() == ["wifi true"]);
-    // A card that asks says so, and its request ends with it.
-    let mut card = tabs(Tab::Wikipedia).with_wifi(keeper.clone());
-    card.ask("hare");
-    wait_until("connecting shown", || {
-        card.receive();
-        card.joining()
-    });
-    drop(card);
-    wait_until("the card's request over", || service.threads() == 1);
-    std::thread::sleep(Duration::from_millis(50));
-    assert_eq!((worker.receive(), server.paths().len()), (None, 0));
-    radio.connects.store(true, Ordering::SeqCst);
+    wait_until("Wi-Fi on", || network.holds() == 1);
+    assert_eq!(server.paths().len(), 0, "nothing sent before the network joins");
+    network.connect();
     assert_eq!(receive(&worker).result, Ok(Answer::Found(Found::Hits(Vec::new()))));
-    assert!(!keeper.held(), "the request lets go once answered");
-    // An online tab holds Wi-Fi while it shows.
-    let mut card = tabs(Tab::Dictionary);
-    assert!(!keeper.held());
-    card.show(Tab::Translate);
-    assert!(keeper.held());
-    card.show(Tab::Dictionary);
-    assert!(!keeper.held());
-    drop((card, tabs(Tab::Wikipedia)));
-    assert!(!keeper.held(), "closing the card lets go");
+    wait_until("the hold is released", || network.holds() == 0);
     // No network in time: Retry.
-    let radio = FakeRadio::new(false);
-    let keeper = Arc::new(Keeper::new(radio, true));
-    let service = Service::for_test_auto(&server.base, Duration::from_secs(5), keeper, Duration::from_millis(100));
+    let network = FakeNetwork::new();
+    let service =
+        Service::for_test_auto(&server.base, Duration::from_secs(5), network.clone(), Duration::from_millis(100));
     let worker = Worker::new(service, Waker::new(|| {}));
     worker.request(lookup("fox"));
     let error = receive(&worker).result.unwrap_err();

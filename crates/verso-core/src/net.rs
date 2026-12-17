@@ -13,7 +13,7 @@ use std::time::Duration;
 use ureq::unversioned::resolver::DefaultResolver;
 use ureq::unversioned::transport::{ConnectionDetails, Connector, DefaultConnector, Transport};
 
-use verso_core::lock::MutexExt;
+use crate::lock::MutexExt;
 
 /// What requests say unless a client is told otherwise: the app and its
 /// version, and nothing else.
@@ -62,8 +62,46 @@ impl Connector<()> for SharedConnector {
 
 /// Test-only hook run between a chunked save's chunk check and its
 /// write (see [`Client::save_chunked`]).
-#[cfg(test)]
-pub(crate) type BeforeWrite = std::sync::Arc<dyn Fn() + Send + Sync>;
+#[cfg(any(test, feature = "test-support"))]
+pub type BeforeWrite = std::sync::Arc<dyn Fn() + Send + Sync>;
+
+/// A check is two small files; give up rather than keep a thread waiting.
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+const CHECK_TIMEOUT: Duration = Duration::from_secs(30);
+/// An archive download gives up when no data arrives for this long; a
+/// retry continues where it stopped.
+const IDLE_TIMEOUT: Duration = Duration::from_secs(20);
+/// After a wake Wi-Fi takes about a minute to reconnect, so a due check
+/// looks at it every [`WAKE_POLL`] until [`WAKE_WINDOW`] has passed.
+const WAKE_POLL: Duration = Duration::from_secs(5);
+const WAKE_WINDOW: Duration = Duration::from_secs(120);
+
+/// How long a check may take: per connection, and per request.
+#[derive(Clone, Copy, Debug)]
+pub struct Timeouts {
+    pub connect: Duration,
+    pub total: Duration,
+    /// For archives: the longest wait for more data.
+    pub idle: Duration,
+    /// After a wake: how often to look for a network, and for how long.
+    pub wake_poll: Duration,
+    pub wake_window: Duration,
+    /// Automatic Wi-Fi: the longest wait for a network.
+    pub wifi: Duration,
+}
+
+impl Default for Timeouts {
+    fn default() -> Self {
+        Self {
+            connect: CONNECT_TIMEOUT,
+            total: CHECK_TIMEOUT,
+            idle: IDLE_TIMEOUT,
+            wake_poll: WAKE_POLL,
+            wake_window: WAKE_WINDOW,
+            wifi: crate::network::CONNECT_WAIT,
+        }
+    }
+}
 
 /// A configured HTTP client backed by a pooled `ureq::Agent` per
 /// `(https_only, user_agent)` variant. Responses may arrive compressed (gzip),
@@ -76,7 +114,7 @@ pub struct Client {
     /// Test-only: run just before each chunked save writes its chunk,
     /// between the caller's chunk check and the write, so a test can act
     /// (a competing reservation) exactly there.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     before_write: std::sync::Arc<std::sync::Mutex<Option<BeforeWrite>>>,
 }
 
@@ -242,7 +280,7 @@ impl Client {
             connect,
             total,
             idle,
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             before_write: std::sync::Arc::new(std::sync::Mutex::new(None)),
         }
     }
@@ -250,12 +288,12 @@ impl Client {
     /// Test-only: installs the hook [`Client::save_chunked`] runs before
     /// writing each chunk, between the caller's chunk check and the
     /// write. Calling it again replaces the hook.
-    #[cfg(test)]
-    pub(crate) fn set_before_write(&self, hook: std::sync::Arc<dyn Fn() + Send + Sync>) {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_before_write(&self, hook: std::sync::Arc<dyn Fn() + Send + Sync>) {
         *self.before_write.lock_unpoisoned() = Some(hook);
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     fn run_before_write(&self) {
         let hook = self.before_write.lock_unpoisoned().clone();
         if let Some(hook) = hook {
@@ -548,7 +586,7 @@ impl Client {
             if !chunk(&buf[..n], next) {
                 return Err(SaveError::Stalled);
             }
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             self.run_before_write();
             file.write_all(&buf[..n]).map_err(SaveError::Io)?;
             length = next;
@@ -663,265 +701,17 @@ fn classify(error: ureq::Error, limit: u64) -> FetchError {
     }
 }
 
+#[cfg(any(test, feature = "test-support"))]
+pub mod test_server;
+
 #[cfg(test)]
-pub(crate) mod tests {
+mod tests {
+    use super::test_server::*;
     use super::*;
     use std::io::{BufRead, BufReader, Write};
-    use std::net::{TcpListener, TcpStream};
-    use std::sync::{Arc, Mutex};
+    use std::net::TcpListener;
+    use std::sync::Arc;
     use std::time::Instant;
-
-    /// What the test server does with a request for a path.
-    #[derive(Clone)]
-    pub(crate) enum Reply {
-        Ok(Vec<u8>),
-        /// Like `Ok`, compressed.
-        Gzip(Vec<u8>),
-        Status(u16),
-        Redirect(String),
-        /// Sends headers promising `len` bytes, then stalls.
-        Stall(usize),
-        /// Never answers.
-        Silent,
-        /// Like `Ok`, and answers `Range: bytes=N-` with 206.
-        Ranged(Vec<u8>),
-        /// Promises the whole body, sends the first `n` bytes (of the part
-        /// asked for, honouring ranges) and closes the connection.
-        Cut(Vec<u8>, usize),
-        /// A status with extra header lines (each ending in `\r\n`) and a body.
-        Answer(u16, String, Vec<u8>),
-        /// Like `Ok`, but chunked: no `Content-Length` to stop on early.
-        Chunked(Vec<u8>),
-        /// Sends headers and the first `to` bytes (as one chunk), then
-        /// waits on the gate before sending the rest: a test can act
-        /// while the body is mid-stream.
-        Gated(Vec<u8>, usize, Arc<Gate>),
-    }
-
-    /// A one-shot gate for a [`Reply::Gated`]: `wait` blocks until
-    /// `open` is called.
-    pub(crate) struct Gate {
-        open: std::sync::Mutex<bool>,
-        cond: std::sync::Condvar,
-    }
-
-    impl Gate {
-        pub(crate) fn new() -> Arc<Self> {
-            Arc::new(Self { open: Mutex::new(false), cond: std::sync::Condvar::new() })
-        }
-
-        pub(crate) fn wait(&self) {
-            let mut open = self.open.lock().unwrap();
-            while !*open {
-                open = self.cond.wait(open).unwrap();
-            }
-        }
-
-        pub(crate) fn open(&self) {
-            let mut open = self.open.lock().unwrap();
-            *open = true;
-            self.cond.notify_all();
-        }
-    }
-
-    /// A request as the test server got it.
-    #[derive(Clone, Debug, Default)]
-    pub(crate) struct Request {
-        pub method: String,
-        /// With the query, as sent.
-        pub path: String,
-        pub user_agent: String,
-        pub authorization: String,
-        pub accept_encoding: String,
-        pub content_type: String,
-        /// Every header, its name in lowercase.
-        pub headers: Vec<(String, String)>,
-        pub body: String,
-    }
-
-    impl Request {
-        /// A decoded parameter of the query or the posted form.
-        pub(crate) fn param(&self, name: &str) -> Option<String> {
-            let query = self.path.split_once('?').map_or("", |(_, q)| q);
-            let mut pairs = query.split('&').chain(self.body.split('&')).filter_map(|p| p.split_once('='));
-            pairs.find(|(n, _)| *n == name).map(|(_, value)| crate::transfer::http::decode_component(value).unwrap())
-        }
-
-        /// A header's value, by its lowercase name.
-        pub(crate) fn header(&self, name: &str) -> Option<&str> {
-            self.headers.iter().find(|(n, _)| n == name).map(|(_, value)| value.as_str())
-        }
-    }
-
-    type Handler = dyn Fn(&Request) -> Reply + Send + Sync;
-
-    /// A tiny HTTP/1.1 server on 127.0.0.1 for tests. It records every
-    /// request.
-    pub(crate) struct Server {
-        pub base: String,
-        pub requests: Arc<Mutex<Vec<Request>>>,
-        /// Each request's path and Range header, if it had one.
-        pub ranges: Arc<RangeLog>,
-    }
-
-    type RangeLog = Mutex<Vec<(String, Option<String>)>>;
-
-    impl Server {
-        pub(crate) fn start(routes: Vec<(&str, Reply)>) -> Self {
-            let routes: Vec<(String, Reply)> = routes.into_iter().map(|(p, r)| (p.to_string(), r)).collect();
-            Self::answering(move |request| {
-                routes.iter().find(|(p, _)| *p == request.path).map_or(Reply::Status(404), |(_, r)| r.clone())
-            })
-        }
-
-        /// A server that works out each reply from the request.
-        pub(crate) fn answering(handler: impl Fn(&Request) -> Reply + Send + Sync + 'static) -> Self {
-            let handler: Arc<Handler> = Arc::new(handler);
-            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-            let base = format!("http://{}", listener.local_addr().unwrap());
-            let requests = Arc::new(Mutex::new(Vec::new()));
-            let ranges = Arc::new(Mutex::new(Vec::new()));
-            let (log, range_log) = (requests.clone(), ranges.clone());
-            std::thread::spawn(move || {
-                for stream in listener.incoming() {
-                    let Ok(stream) = stream else { break };
-                    let handler = handler.clone();
-                    let (log, range_log) = (log.clone(), range_log.clone());
-                    std::thread::spawn(move || serve(stream, &*handler, &log, &range_log));
-                }
-            });
-            Self { base, requests, ranges }
-        }
-
-        pub(crate) fn url(&self, path: &str) -> String {
-            format!("{}{path}", self.base)
-        }
-
-        pub(crate) fn paths(&self) -> Vec<String> {
-            self.requests.lock().unwrap().iter().map(|r| r.path.clone()).collect()
-        }
-
-        pub(crate) fn request(&self, index: usize) -> Request {
-            self.requests.lock().unwrap()[index].clone()
-        }
-    }
-
-    fn serve(mut stream: TcpStream, handler: &Handler, log: &Mutex<Vec<Request>>, ranges: &RangeLog) {
-        let mut reader = BufReader::new(stream.try_clone().unwrap());
-        let mut line = String::new();
-        if reader.read_line(&mut line).is_err() {
-            return;
-        }
-        let mut words = line.split_whitespace().map(str::to_string);
-        let mut request = Request { method: words.next().unwrap_or_default(), ..Request::default() };
-        request.path = words.next().unwrap_or_default();
-        let mut range = None;
-        let mut length = 0;
-        loop {
-            let mut header = String::new();
-            if reader.read_line(&mut header).unwrap_or(0) == 0 || header == "\r\n" {
-                break;
-            }
-            if let Some((name, value)) = header.split_once(':') {
-                let value = value.trim().to_string();
-                request.headers.push((name.to_ascii_lowercase(), value.clone()));
-                match name.to_ascii_lowercase().as_str() {
-                    "user-agent" => request.user_agent = value,
-                    "authorization" => request.authorization = value,
-                    "accept-encoding" => request.accept_encoding = value,
-                    "content-type" => request.content_type = value,
-                    "content-length" => length = value.parse().unwrap(),
-                    "range" => range = Some(value),
-                    _ => {}
-                }
-            }
-        }
-        let mut body = vec![0; length];
-        if reader.read_exact(&mut body).is_err() {
-            return;
-        }
-        request.body = String::from_utf8(body).unwrap();
-        ranges.lock().unwrap().push((request.path.clone(), range.clone()));
-        log.lock().unwrap().push(request.clone());
-        // The offset a `bytes=N-` range asks for.
-        let from = range.as_deref().and_then(|r| r.strip_prefix("bytes=")?.strip_suffix('-')?.parse::<usize>().ok());
-        let reply = handler(&request);
-        let head = |status: &str, extra: &str, len: usize| {
-            format!("HTTP/1.1 {status}\r\nContent-Length: {len}\r\nConnection: close\r\n{extra}\r\n")
-        };
-        let _ = match reply {
-            Reply::Ok(body) => {
-                stream.write_all(head("200 OK", "", body.len()).as_bytes()).and_then(|()| stream.write_all(&body))
-            }
-            Reply::Chunked(body) => stream
-                .write_all(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n")
-                .and_then(|()| {
-                    body.chunks(16 * 1024)
-                        .map(|chunk| {
-                            stream
-                                .write_all(format!("{:x}\r\n", chunk.len()).as_bytes())
-                                .and_then(|()| stream.write_all(chunk))
-                                .and_then(|()| stream.write_all(b"\r\n"))
-                        })
-                        .collect::<Result<Vec<_>, _>>()
-                        .and_then(|_| stream.write_all(b"0\r\n\r\n"))
-                }),
-            Reply::Gated(body, to, gate) => {
-                let first = &body[..to.min(body.len())];
-                let rest = &body[first.len()..];
-                stream
-                    .write_all(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n")
-                    .and_then(|()| stream.write_all(format!("{:x}\r\n", first.len()).as_bytes()))
-                    .and_then(|()| stream.write_all(first))
-                    .and_then(|()| stream.write_all(b"\r\n"))
-                    .map(|()| gate.wait())
-                    .and_then(|()| stream.write_all(format!("{:x}\r\n", rest.len()).as_bytes()))
-                    .and_then(|()| stream.write_all(rest))
-                    .and_then(|()| stream.write_all(b"\r\n0\r\n\r\n"))
-            }
-            Reply::Gzip(body) => {
-                let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
-                encoder.write_all(&body).unwrap();
-                let body = encoder.finish().unwrap();
-                let header = head("200 OK", "Content-Encoding: gzip\r\n", body.len());
-                stream.write_all(header.as_bytes()).and_then(|()| stream.write_all(&body))
-            }
-            Reply::Status(code) => stream.write_all(head(&format!("{code} Error"), "", 0).as_bytes()),
-            Reply::Answer(code, extra, body) => stream
-                .write_all(head(&format!("{code} Answer"), &extra, body.len()).as_bytes())
-                .and_then(|()| stream.write_all(&body)),
-            Reply::Redirect(to) => stream.write_all(head("302 Found", &format!("Location: {to}\r\n"), 0).as_bytes()),
-            Reply::Stall(len) => {
-                let _ = stream.write_all(head("200 OK", "", len).as_bytes()).and_then(|()| stream.write_all(b"x"));
-                std::thread::sleep(Duration::from_secs(5));
-                Ok(())
-            }
-            Reply::Silent => {
-                std::thread::sleep(Duration::from_secs(5));
-                Ok(())
-            }
-            Reply::Ranged(body) | Reply::Cut(body, _) if from.is_some_and(|n| n >= body.len()) => {
-                let extra = format!("Content-Range: bytes */{}\r\n", body.len());
-                stream.write_all(head("416 Range Not Satisfiable", &extra, 0).as_bytes())
-            }
-            Reply::Ranged(ref body) | Reply::Cut(ref body, _) => {
-                let start = from.unwrap_or(0);
-                let part = &body[start..];
-                let send = match reply {
-                    Reply::Cut(_, n) => &part[..n.min(part.len())],
-                    _ => part,
-                };
-                let header = match from {
-                    Some(n) => {
-                        let extra = format!("Content-Range: bytes {n}-{}/{}\r\n", body.len() - 1, body.len());
-                        head("206 Partial Content", &extra, part.len())
-                    }
-                    None => head("200 OK", "", part.len()),
-                };
-                stream.write_all(header.as_bytes()).and_then(|()| stream.write_all(send))
-            }
-        };
-    }
 
     fn client(total_ms: u64) -> Client {
         Client::new(Duration::from_millis(500), Duration::from_millis(total_ms), false)

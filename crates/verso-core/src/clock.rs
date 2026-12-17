@@ -13,7 +13,7 @@
 // `libc` marks `time_t` deprecated on 32-bit musl while its `time`,
 // `gmtime_r` and `localtime_r` bindings still take it.
 #[allow(deprecated)]
-pub(crate) type TimeT = libc::time_t;
+pub type TimeT = libc::time_t;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct LocalTime {
@@ -229,7 +229,7 @@ pub fn utc_offset(unix: u64) -> Option<i32> {
 
 /// Days since 1970-01-01 for a civil calendar date (Howard Hinnant's
 /// `days_from_civil`).
-pub(crate) fn days_from_civil(year: i32, month: u8, day: u8) -> i64 {
+pub fn days_from_civil(year: i32, month: u8, day: u8) -> i64 {
     let (m, d) = (i64::from(month), i64::from(day));
     let y = i64::from(year) - i64::from(m <= 2);
     let era = y.div_euclid(400);
@@ -240,7 +240,7 @@ pub(crate) fn days_from_civil(year: i32, month: u8, day: u8) -> i64 {
 
 /// The civil date `(year, month, day)` of a count of days since 1970-01-01
 /// (Howard Hinnant's `civil_from_days`).
-pub(crate) fn civil_from_days(days: i64) -> (i32, u8, u8) {
+pub fn civil_from_days(days: i64) -> (i32, u8, u8) {
     let z = days + 719_468;
     let era = z.div_euclid(146_097);
     let doe = z - era * 146_097;
@@ -310,6 +310,12 @@ pub fn parse_local(text: &str) -> Option<u64> {
     let minute = digits(&text[14..16])? as u8;
     let second = digits(&text[17..19])? as u8;
     local_unix(year, month, day, hour, minute, second)
+}
+
+/// The current time as Unix seconds (0 if the clock is before 1970).
+pub fn unix_now() -> u64 {
+    use std::time::{SystemTime, UNIX_EPOCH};
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
 }
 
 #[cfg(test)]

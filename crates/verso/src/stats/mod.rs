@@ -60,7 +60,7 @@ impl Day {
     }
     /// Today in the local time zone; None while the clock isn't set.
     pub fn today() -> Option<Self> {
-        Self::at(crate::update::unix_now(), crate::clock::utc_offset)
+        Self::at(crate::clock::unix_now(), crate::clock::utc_offset)
     }
     /// Its local midnight as a Unix time, with `offset`.
     pub fn start(self, offset: i32) -> u64 {

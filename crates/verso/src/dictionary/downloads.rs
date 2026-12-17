@@ -31,10 +31,12 @@ use serde::{Deserialize, Serialize};
 use verso_update::{Catalog, MAX_CATALOG_BYTES, MAX_SIGNATURE_BYTES, Pack, Version};
 
 use super::worker::Service;
+#[cfg(test)]
+use crate::download::SPACE_MARGIN;
+use crate::download::{MIN_BATTERY, Pacer, archive_url, forget_other_downloads, space_margin};
+use crate::net::Timeouts;
 use crate::net::{Client, FetchError, SaveError};
 use crate::store::{Store, atomic_bytes};
-use crate::update::Timeouts;
-use crate::update::download::{MIN_BATTERY, Pacer, SPACE_MARGIN, archive_url, forget_other_downloads};
 use verso_core::device::{Battery, KeepAwake, Waker};
 use verso_core::network::{self, CONNECT_WAIT, Hold, Network, Unreached};
 
@@ -550,7 +552,7 @@ pub struct Downloads {
 }
 
 impl Downloads {
-    pub fn new(store: &Store, network: Arc<dyn Network>, keep_awake: KeepAwake) -> Arc<Self> {
+    pub fn new(store: &Store, network: Arc<dyn Network>, keep_awake: KeepAwake, app: Version) -> Arc<Self> {
         let device = Device {
             reach: Box::new(move |cancelled| {
                 network::reach(&*network, "a dictionary download", CONNECT_WAIT, cancelled).map_err(Into::into)
@@ -559,7 +561,7 @@ impl Downloads {
             free_space: Box::new(store.paths().free_space),
         };
         let folder = Folder::new(store.dictionary_downloads_dir());
-        Arc::new(Self::with(folder, Source::configured(), crate::update::app_version(), device, Service::shared(store)))
+        Arc::new(Self::with(folder, Source::configured(), app, device, Service::shared(store)))
     }
 
     pub(crate) fn with(folder: Folder, source: Source, app: Version, device: Device, service: Arc<Service>) -> Self {
@@ -927,11 +929,6 @@ impl Downloads {
         }
         self.service.remove(id).map_err(storage)
     }
-}
-
-/// [`SPACE_MARGIN`], or `VERSO_UPDATE_MARGIN` bytes, as for updates.
-fn space_margin() -> u64 {
-    std::env::var("VERSO_UPDATE_MARGIN").ok().and_then(|m| m.trim().parse().ok()).unwrap_or(SPACE_MARGIN)
 }
 
 /// Checks a downloaded archive's size and hash against the catalog.

@@ -30,6 +30,7 @@
 
 use super::*;
 use serde::{Deserialize, Serialize};
+use std::time::UNIX_EPOCH;
 use verso_update::files::{self as scanning, FileInfo, Found, Part, RELEASE_DIR};
 use verso_update::stage::{STAGED_DIR, STAGED_FILE};
 

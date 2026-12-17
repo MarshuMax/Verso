@@ -14,10 +14,10 @@
 
 use tiny_skia::{FillRule, Paint, Path, PathBuilder, PixmapMut, Stroke, Transform};
 
-use crate::platform::Orientation;
-use verso_core::annotations::mark::Color as HighlightColor;
-use verso_core::geom::Rect;
-use verso_core::gfx::{ColorMode, dither_row, dither_row_from, luma};
+use super::Orientation;
+use super::{ColorMode, dither_row, dither_row_from, luma};
+use crate::annotations::mark::Color as HighlightColor;
+use crate::geom::Rect;
 
 // Straight parts of rounded rectangles use short reusable RGBA bands.
 // Curved caps stay intact to preserve the rasterizer's edge coverage.
@@ -143,7 +143,7 @@ pub struct Canvas {
 
 impl Canvas {
     /// A white gray canvas.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn new(width: u32, height: u32) -> Self {
         Self::with_mode(width, height, ColorMode::Gray8)
     }
@@ -273,7 +273,6 @@ impl Canvas {
 
     /// Replaces the whole canvas with an RGBA image (alpha ignored: pages
     /// are opaque). A gray canvas keeps each pixel's brightness.
-    #[cfg_attr(not(test), allow(dead_code))]
     pub fn set_rgba(&mut self, pixels: &[u8]) {
         match &mut self.pixels {
             Pixels::Gray(p) => {
@@ -309,7 +308,7 @@ impl Canvas {
     }
 
     /// The gray pixels of a `Gray8` canvas.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn gray_data(&self) -> &[u8] {
         match &self.pixels {
             Pixels::Gray(p) => p,
@@ -862,7 +861,6 @@ impl Canvas {
     /// Copies an RGBA image (`stride` pixels per row, alpha ignored) onto
     /// the canvas, with its top-left corner at the top-left of `rect`. A
     /// gray canvas keeps each pixel's brightness.
-    #[cfg_attr(not(test), allow(dead_code))] // color covers and illustrations come with the color content
     pub fn blit_rgba(&mut self, rect: Rect, src: &[u8], stride: usize) {
         let Some(r) = rect.intersect(&self.bounds()) else { return };
         let src = |i: usize| &src.as_chunks::<4>().0[source_at(rect, r, stride, i)..][..r.w as usize];
@@ -913,7 +911,6 @@ impl Canvas {
     /// Copies `rect` into a screen-layout RGBA buffer (`stride` pixels per
     /// row), preserving padding. Gray pixels become `[g, g, g, 255]`. When
     /// `invert` is true, flips RGB (`v ^ 0xff`) and keeps alpha at `0xff`.
-    #[cfg_attr(not(feature = "desktop"), allow(dead_code))] // the simulator's panels
     pub fn copy_rgba(&self, rect: Rect, dst: &mut [u8], stride: usize, invert: bool) {
         self.copy_panel_rgba(rect, dst, stride, invert, false);
     }
@@ -956,7 +953,6 @@ impl Canvas {
 
     /// Makes `out` hold the pixels of `rect` (inside the canvas), dark like
     /// this one, reusing its pixel buffer.
-    #[cfg_attr(not(any(feature = "kindle", feature = "kobo", test)), allow(dead_code))] // the frame check
     pub fn crop_into(&self, rect: Rect, out: &mut Canvas) {
         let bpp = self.bytes_per_pixel();
         let stride = self.width as usize * bpp;
@@ -998,7 +994,6 @@ impl Canvas {
     /// landscape; `stride` bytes per panel row; the pixel rules are on
     /// `Orientation`). Returns the panel rectangle that changed. When
     /// `invert` is true, flips every copied byte (`v ^ 0xff`).
-    #[cfg_attr(not(feature = "kindle"), allow(dead_code))] // the simulator turns its window instead
     pub fn copy_gray_oriented(
         &self,
         rect: Rect,
@@ -1024,7 +1019,6 @@ impl Canvas {
     /// alpha at `0xff`; `swap_rb` swaps red and blue (a BGRA panel). Every
     /// pixel is finished in cached memory and `dst` is only written, never
     /// read, so it can be the mapped framebuffer.
-    #[cfg_attr(not(any(feature = "kindle", test)), allow(dead_code))] // the Kindle's true-color path
     #[allow(clippy::too_many_arguments)]
     pub fn copy_rgba_oriented(
         &self,
@@ -1057,7 +1051,6 @@ impl Canvas {
 
     /// 180°: each canvas row is a panel row read backwards, so it's written
     /// straight into `dst`. `r` lies inside the canvas.
-    #[cfg_attr(not(feature = "kindle"), allow(dead_code))]
     fn copy_gray_flipped(&self, r: Rect, dst: &mut [u8], stride: usize, invert: bool) {
         let flip = if invert { 0xff } else { 0 };
         let (w, at) = (r.w as usize, self.flipped_row(r, stride));
@@ -1100,7 +1093,6 @@ impl Canvas {
     /// panel row `x` holding it bottom to top, so each finished band line
     /// is reversed in cached RAM, then copied into `dst` (inverted on the
     /// way). `r` lies inside the canvas.
-    #[cfg_attr(not(feature = "kindle"), allow(dead_code))]
     fn copy_gray_turned(
         &self,
         r: Rect,
@@ -1251,7 +1243,6 @@ impl Turned {
     }
 
     /// The panel index of canvas pixel (x, y).
-    #[cfg_attr(not(feature = "kindle"), allow(dead_code))]
     fn at(&self, x: usize, y: usize) -> usize {
         if self.ccw { x * self.stride + (self.ch - 1 - y) } else { (self.cw - 1 - x) * self.stride + y }
     }
@@ -1413,21 +1404,6 @@ fn transpose4([a, b, c, d]: [u32; 4]) -> [u32; 4] {
     let (a, b) = ((a & EVEN) | ((b & EVEN) << 8), ((a >> 8) & EVEN) | (b & !EVEN));
     let (c, d) = ((c & EVEN) | ((d & EVEN) << 8), ((c >> 8) & EVEN) | (d & !EVEN));
     [a, b, c, d]
-}
-
-/// Saves an 8-bit grayscale image as a PNG.
-#[cfg(feature = "desktop")]
-pub fn save_gray_png(path: &std::path::Path, width: u32, height: u32, gray: &[u8]) -> anyhow::Result<()> {
-    image::save_buffer(path, gray, width, height, image::ColorType::L8)?;
-    Ok(())
-}
-
-/// Saves an RGBA image (alpha ignored) as an RGB PNG.
-#[cfg(feature = "desktop")]
-pub fn save_rgba_png(path: &std::path::Path, width: u32, height: u32, rgba: &[u8]) -> anyhow::Result<()> {
-    let rgb: Vec<u8> = rgba.as_chunks::<4>().0.iter().flat_map(|p| [p[0], p[1], p[2]]).collect();
-    image::save_buffer(path, &rgb, width, height, image::ColorType::Rgb8)?;
-    Ok(())
 }
 
 /// Where row `i` of `r` (a part of `rect`) starts in a picture drawn at

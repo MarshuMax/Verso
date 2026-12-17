@@ -23,7 +23,8 @@ use std::path::PathBuf;
 
 use anyhow::Result;
 
-use crate::reader::hidden::Hidden;
+pub use verso_core::document::{Position, TocEntry};
+use verso_core::reader::hidden::Hidden;
 
 pub use crengine::{CreDocument, CreEngine};
 use verso_core::document::typography::{TextShaping, Typography};
@@ -97,9 +98,6 @@ pub fn book_is_rtl(progression: Option<crate::library::PageProgression>, languag
         None => verso_core::gfx::script_for_language(language).is_some_and(verso_core::gfx::is_rtl_script),
     }
 }
-
-#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub struct Position(pub String);
 
 /// Stable DOM positions, with an exclusive end. Never pixel offsets or page numbers.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -232,17 +230,6 @@ pub struct SearchBatch {
     pub searched_pages: usize,
     pub pages: usize,
     pub status: SearchStatus,
-}
-
-#[derive(Clone, Debug)]
-pub struct TocEntry {
-    pub title: String,
-    pub level: usize,
-    pub page: usize,
-    pub position: Position,
-    /// Where the entry starts, in ten-thousandths of the book's height (the
-    /// units of `PageList::starts`); None when unknown.
-    pub y: Option<u16>,
 }
 
 /// The pages of a layout, for main page numbers.

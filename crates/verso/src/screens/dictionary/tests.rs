@@ -6,7 +6,7 @@ use crate::{
     app_store::Store,
     dictionary::{Preference, sets::Preferences},
     gfx::{Canvas, Icon, IconRenderer},
-    net::tests::{Reply as Http, Server},
+    net::test_server::{Reply as Http, Server},
     online::Service,
     ui::gesture::Direction,
 };

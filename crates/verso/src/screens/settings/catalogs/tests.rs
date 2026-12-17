@@ -1,7 +1,7 @@
 use super::super::screen::SettingsPage;
 use super::super::screen::tests::{back, draw, env, settle, tap};
 use super::*;
-use crate::net::tests::{Reply as Http, Server};
+use crate::net::test_server::{Reply as Http, Server};
 use crate::platform::wifi::tests::FakeRadio;
 use crate::platform::wifi::{Keeper, Radio as _};
 use std::time::Duration;
