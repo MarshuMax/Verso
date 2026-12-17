@@ -68,7 +68,7 @@ pub fn read(path: &Path) -> Result<Metadata> {
     let mut metadata = read_metadata(path)?;
     if metadata.title.is_empty() {
         let name = path.file_name().unwrap_or_default().to_string_lossy();
-        metadata.title = super::format::split_name(&name).0.to_owned();
+        metadata.title = verso_core::library::format::split_name(&name).0.to_owned();
     }
     Ok(metadata)
 }

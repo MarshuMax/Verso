@@ -1,13 +1,14 @@
 //! `settings.json`: the user's settings, their defaults and the fixes
 //! applied when an older or hand-edited file is read.
 use super::{DarkPictures, DarkRefresh, Orientation, TapZones, TranslateProvider, read_to_edit};
-use crate::document::{FontHinting, TextShaping, Typography};
-use crate::library::format::TextFiles;
-use crate::page_layout::{BarItem, PageLayout, PageNumbers};
 use crate::screens::top_drawer::Tile;
 use crate::ui::widgets::{KeyboardLayout, fix_keyboard_layouts};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
+use verso_core::document::typography::{FontHinting, TextShaping, Typography};
+use verso_core::library::format::TextFiles;
+use verso_core::page_layout::{BarItem, PageLayout, PageNumbers};
+use verso_core::stats::goal::GoalKind;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
@@ -161,7 +162,7 @@ pub struct Settings {
     pub deepl_api_key: Option<String>,
     /// Reading-position sync with a server; Off until set up. Settings →
     /// Reading → Progress sync. Read field by field (`sync::Config`).
-    pub progress_sync: crate::sync::Config,
+    pub progress_sync: verso_core::sync::config::Config,
     /// Calibre's wireless device connection: its address, password and
     /// where books go (`calibre::Config`). Problem reports redact it.
     pub calibre: crate::calibre::Config,
@@ -243,7 +244,7 @@ pub struct Settings {
     /// What Highlight saves with: picking in a highlight's details or in the
     /// style picker (a long-press on Highlight) changes it, and so does
     /// Settings → Reading → Highlights.
-    pub highlight: crate::annotations::Mark,
+    pub highlight: verso_core::annotations::mark::Mark,
     /// The font that replaces Inter in the interface; `None` is Inter.
     /// Settings → Display → Interface → Interface font.
     pub ui_font: Option<UiFont>,
@@ -390,6 +391,14 @@ impl Settings {
     pub fn text_files(&self) -> TextFiles {
         TextFiles { show: self.text_files, min_kb: self.text_files_min_kb }
     }
+    /// The daily reading goal.
+    pub fn goal(&self) -> crate::stats::aggregate::Goal {
+        crate::stats::aggregate::Goal::chosen(
+            self.daily_goal_kind,
+            self.daily_reading_goal_mins,
+            self.daily_reading_goal_pages,
+        )
+    }
     /// The dark-mode waveform settings the platform needs.
     pub fn dark_refresh(&self) -> DarkRefresh {
         DarkRefresh { full_updates: self.dark_full_updates, pictures: self.dark_pictures }
@@ -444,14 +453,6 @@ pub enum PrelayoutMode {
     Off,
 }
 
-/// Whether the daily reading goal counts time or pages.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum GoalKind {
-    #[default]
-    Time,
-    Pages,
-}
 pub const DEFAULT_PAGE_FLASH: u32 = 0;
 /// The Top Drawer's tiles on a new install.
 pub const DRAWER_TILES: [Tile; 7] =
@@ -746,6 +747,31 @@ mod tests {
     use super::*;
     use anyhow::Result;
 
+    /// Existing users' files, and an older Verso reading what this one
+    /// saved: `defaults.json` is what a new install saves, `changed.json` a
+    /// file with every setting changed.
+    #[test]
+    fn a_settings_file_loads_and_saves_with_the_same_keys_and_values() -> Result<()> {
+        const DEFAULTS: &str = include_str!("../../tests/fixtures/settings/defaults.json");
+        const CHANGED: &str = include_str!("../../tests/fixtures/settings/changed.json");
+        type Fields = serde_json::Map<String, serde_json::Value>;
+        let parse = |text: &str| serde_json::from_str::<Fields>(text);
+        let (defaults, changed) = (parse(DEFAULTS)?, parse(CHANGED)?);
+        for (key, value) in &defaults {
+            assert!(changed.get(key).is_some_and(|c| c != value), "changed.json leaves {key} as it is");
+        }
+        for (file, saved) in [(None, defaults), (Some(CHANGED), changed)] {
+            let dir = tempfile::tempdir()?;
+            let path = dir.path().join("settings.json");
+            if let Some(file) = file {
+                std::fs::write(&path, file)?;
+            }
+            crate::store::Store::at(dir.path().to_path_buf()).update_settings(|_| {})?;
+            let written = std::fs::read_to_string(&path)?;
+            assert_eq!(parse(&written)?, saved);
+        }
+        Ok(())
+    }
     #[test]
     fn existing_settings_default_to_stack_and_round_trip() -> Result<()> {
         // The removed sleep screen choice is ignored in existing files.
@@ -837,8 +863,8 @@ mod tests {
     /// reset fails here.
     #[tear_pbt::test]
     fn one_bad_key_resets_only_its_field_and_normalize_is_idempotent() {
-        use crate::library::format::TextFiles as TF;
         use tear_pbt::prelude::*;
+        use verso_core::library::format::TextFiles as TF;
 
         // A known-good base document: the default, with a few fields set so
         // the salvage of their neighbours is observable.
@@ -1308,10 +1334,14 @@ mod tests {
         settings.normalize();
         assert_eq!(settings.page_layout.margins.sides, 10);
         assert!(!settings.page_layout.bottom.on);
-        assert_eq!(settings.page_layout.progress, crate::page_layout::ProgressLine::Off, "the footer off had no line");
+        assert_eq!(
+            settings.page_layout.progress,
+            verso_core::page_layout::ProgressLine::Off,
+            "the footer off had no line"
+        );
         assert_eq!(
             (settings.typography.size_pt, settings.typography.line_spacing, settings.typography.alignment),
-            (11.0, 100, crate::document::Alignment::Left),
+            (11.0, 100, verso_core::document::typography::Alignment::Left),
             "tight spacing and justify off"
         );
         assert_eq!(settings.typography.paragraph_spacing, 60, "the gap Spaced always had");
@@ -1326,11 +1356,11 @@ mod tests {
         let mut normal: Settings =
             serde_json::from_str(r#"{"typography":{"margins":1,"spacing":1,"justify":true},"footer":true}"#)?;
         normal.normalize();
-        assert_eq!(normal.typography, crate::document::Typography::default());
+        assert_eq!(normal.typography, verso_core::document::typography::Typography::default());
         assert_eq!(
             normal.page_layout,
             PageLayout {
-                margins: crate::page_layout::Margins { sides: 7, ..Default::default() },
+                margins: verso_core::page_layout::Margins { sides: 7, ..Default::default() },
                 ..PageLayout::default()
             }
         );
@@ -1339,8 +1369,8 @@ mod tests {
         let migrated = r#"{"page_layout":{"bottom":{"on":false,"slots":[null,null,null]},"progress":"bottom"}}"#;
         let mut migrated: Settings = serde_json::from_str(migrated)?;
         migrated.normalize();
-        assert_eq!(migrated.page_layout.progress, crate::page_layout::ProgressLine::Off);
-        migrated.page_layout.progress = crate::page_layout::ProgressLine::Bottom;
+        assert_eq!(migrated.page_layout.progress, verso_core::page_layout::ProgressLine::Off);
+        migrated.page_layout.progress = verso_core::page_layout::ProgressLine::Bottom;
         let mut restored: Settings = serde_json::from_str(&serde_json::to_string(&migrated)?)?;
         restored.normalize();
         assert_eq!(restored.page_layout, migrated.page_layout);

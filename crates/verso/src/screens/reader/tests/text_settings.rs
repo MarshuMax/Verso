@@ -111,7 +111,7 @@ fn leaving_page_layout_relays_out_once_only_when_the_text_moves() {
     // Slots and chapter marks only redraw, but are saved.
     open_layout(&mut r, &theme);
     edit_layout(&mut r, |l| {
-        l.bottom.slots[1] = Some(crate::page_layout::BarItem::Battery);
+        l.bottom.slots[1] = Some(verso_core::page_layout::BarItem::Battery);
         l.chapter_marks = false;
     });
     leave_layout_screen(&mut r, &theme);
@@ -119,7 +119,7 @@ fn leaving_page_layout_relays_out_once_only_when_the_text_moves() {
     assert_eq!(r.cache.generation, 1);
     assert!(r.layout.due().is_none() && !r.settings_save_pending);
     let saved = r.store.settings().page_layout;
-    assert_eq!(saved.bottom.slots[1], Some(crate::page_layout::BarItem::Battery));
+    assert_eq!(saved.bottom.slots[1], Some(verso_core::page_layout::BarItem::Battery));
     assert_eq!(saved, r.settings.page_layout);
     // Several margin and bar changes in one visit: one layout, on leaving.
     open_layout(&mut r, &theme);
@@ -188,7 +188,7 @@ fn page_layout_save_failures_stay_pending_and_retry() -> anyhow::Result<()> {
     r.save_pending = true;
     r.after_present();
     open_layout(&mut r, &theme);
-    edit_layout(&mut r, |l| l.top.slots = [None, Some(crate::page_layout::BarItem::Author), None]);
+    edit_layout(&mut r, |l| l.top.slots = [None, Some(verso_core::page_layout::BarItem::Author), None]);
     leave_layout_screen(&mut r, &theme);
     assert!(r.settings_save_pending, "a failed save stays pending");
     assert!(layouts(&commands).is_empty());
@@ -202,7 +202,7 @@ fn page_layout_save_failures_stay_pending_and_retry() -> anyhow::Result<()> {
     assert!(matches!(r.overlay, Overlay::None));
     assert!(!r.settings_save_pending);
     let saved = r.store.settings().page_layout;
-    assert_eq!(saved.top.slots[1], Some(crate::page_layout::BarItem::Author));
+    assert_eq!(saved.top.slots[1], Some(verso_core::page_layout::BarItem::Author));
     assert_eq!(saved.margins.bottom, 12);
     assert!(r.layout.due().is_some(), "the margin change lays out once, after wake");
     // So does closing the book.
@@ -301,7 +301,7 @@ fn step_size(r: &mut Reader, theme: &Theme, commands: &std::sync::mpsc::Receiver
 #[test]
 fn text_sheet_previews_keep_the_anchor_refresh_calmly_and_save_nothing() {
     use crate::sync::service::tests::setup_with;
-    use crate::sync::{Config, Direction};
+    use verso_core::sync::config::{Config, Direction};
     let theme = Theme::for_dpi(150);
     let (mut r, commands) = text_sheet_reader("text-previews", &theme);
     let t = setup_with(Some(Direction::Automatic), Box::new(|_, _, _| Ok(None)));
@@ -339,7 +339,7 @@ fn text_sheet_previews_keep_the_anchor_refresh_calmly_and_save_nothing() {
         );
         assert_eq!((bars.page, bars.progress), (5, 1234));
         assert_eq!(bars.offset, Some(6_900));
-        assert_eq!(bars.text(crate::page_layout::BarItem::BookPage).unwrap().tail, "5 / 23");
+        assert_eq!(bars.text(verso_core::page_layout::BarItem::BookPage).unwrap().tail, "5 / 23");
         assert!(commands.try_recv().is_err(), "nothing is read ahead from a preview");
     }
     // A latch set over a preview (a TextMap with hidden ranges) waits for

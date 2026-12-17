@@ -433,7 +433,7 @@ impl Lookup {
     }
     /// Shows the style picker in the action strip's place, `mark`
     /// selected; `color` screens also pick a colour.
-    pub fn pick_style(&mut self, t: &Theme, mark: crate::annotations::Mark, color: bool) {
+    pub fn pick_style(&mut self, t: &Theme, mark: verso_core::annotations::mark::Mark, color: bool) {
         self.style_picker = Some(StylePicker::new(mark, color));
         self.place(t);
     }

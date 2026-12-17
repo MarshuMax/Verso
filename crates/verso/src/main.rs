@@ -48,7 +48,6 @@ mod online;
 // Only the resolvers and search templates so far; later phases use them.
 #[cfg_attr(not(test), allow(dead_code))]
 mod opds;
-mod page_layout;
 mod platform;
 mod reader;
 mod report;

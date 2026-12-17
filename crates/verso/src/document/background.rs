@@ -6,9 +6,10 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use super::{CreEngine, Layout, Typography};
+use super::{CreEngine, Layout};
 use crate::library::Stamp;
-use crate::page_layout::PageLayout;
+use verso_core::document::typography::Typography;
+use verso_core::page_layout::PageLayout;
 
 /// Lays out books in the background, sharing crengine's cache with the book
 /// thread, which owns it and makes every call.
@@ -145,7 +146,7 @@ pub enum Event {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::document::TextShaping;
+    use verso_core::document::typography::{Alignment, Paragraphs, TextShaping};
 
     #[test]
     fn key_follows_what_changes_the_layout() {
@@ -166,11 +167,11 @@ mod tests {
             Typography { weight: 450, ..t.clone() },
             Typography { line_spacing: 125, ..t.clone() },
             Typography { word_spacing: 90, ..t.clone() },
-            Typography { paragraphs: super::super::Paragraphs::Spaced, ..t.clone() },
+            Typography { paragraphs: Paragraphs::Spaced, ..t.clone() },
             Typography { spaced_indent: true, ..t.clone() },
             Typography { paragraph_spacing: 100, ..t.clone() },
-            Typography { alignment: super::super::Alignment::Left, ..t.clone() },
-            Typography { alignment: super::super::Alignment::Justify, ..t.clone() },
+            Typography { alignment: Alignment::Left, ..t.clone() },
+            Typography { alignment: Alignment::Justify, ..t.clone() },
             Typography { hyphenate: false, ..t.clone() },
             Typography { book_styles: false, ..t.clone() },
             Typography { book_margins: false, ..t.clone() },

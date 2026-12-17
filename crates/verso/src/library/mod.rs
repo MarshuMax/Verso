@@ -16,7 +16,6 @@ pub mod discovery;
 pub mod epub;
 pub mod fb2;
 pub mod files;
-pub mod format;
 pub mod genres;
 pub mod groups;
 pub mod home;
@@ -142,24 +141,28 @@ pub fn push_subject(subjects: &mut Vec<String>, raw: &str) {
 /// Reads display metadata for a supported book file, filling an empty title
 /// from the filename stem.
 pub fn read_metadata(path: &std::path::Path) -> anyhow::Result<Metadata> {
-    match format::BookFormat::from_path(path) {
-        Some(format::BookFormat::Epub) => epub::read(path),
-        Some(format::BookFormat::Markdown) => crate::markdown::read(path),
-        Some(format::BookFormat::Pdf) => pdf::read(path),
-        Some(format::BookFormat::Comic) => comic::read(path),
-        Some(format::BookFormat::Fb2) => fb2::read(path),
-        Some(format::BookFormat::Text) => text::read(path),
+    match verso_core::library::format::BookFormat::from_path(path) {
+        Some(verso_core::library::format::BookFormat::Epub) => epub::read(path),
+        Some(verso_core::library::format::BookFormat::Markdown) => crate::markdown::read(path),
+        Some(verso_core::library::format::BookFormat::Pdf) => pdf::read(path),
+        Some(verso_core::library::format::BookFormat::Comic) => comic::read(path),
+        Some(verso_core::library::format::BookFormat::Fb2) => fb2::read(path),
+        Some(verso_core::library::format::BookFormat::Text) => text::read(path),
         None => anyhow::bail!("Unsupported book format: {}", path.display()),
     }
 }
 
 /// Reads the book's synopsis text (`description` or `synopsis`), or `None` when absent.
 pub fn read_synopsis(path: &std::path::Path) -> anyhow::Result<Option<String>> {
-    match format::BookFormat::from_path(path) {
-        Some(format::BookFormat::Epub) => epub::synopsis(path),
-        Some(format::BookFormat::Markdown) => crate::markdown::synopsis(path),
-        Some(format::BookFormat::Fb2) => fb2::synopsis(path),
-        Some(format::BookFormat::Pdf | format::BookFormat::Comic | format::BookFormat::Text) => Ok(None),
+    match verso_core::library::format::BookFormat::from_path(path) {
+        Some(verso_core::library::format::BookFormat::Epub) => epub::synopsis(path),
+        Some(verso_core::library::format::BookFormat::Markdown) => crate::markdown::synopsis(path),
+        Some(verso_core::library::format::BookFormat::Fb2) => fb2::synopsis(path),
+        Some(
+            verso_core::library::format::BookFormat::Pdf
+            | verso_core::library::format::BookFormat::Comic
+            | verso_core::library::format::BookFormat::Text,
+        ) => Ok(None),
         None => anyhow::bail!("Unsupported book format: {}", path.display()),
     }
 }
@@ -408,7 +411,12 @@ impl PathChange {
     /// Updates Home's library counts for this edit. A removed text file's
     /// size can't be read any more, so only its name decides (`text_files`);
     /// removed books come from the index, where they were listed.
-    pub fn apply_home(&self, home: &mut home::Summary, roots: &[PathBuf], text_files: &format::TextFiles) {
+    pub fn apply_home(
+        &self,
+        home: &mut home::Summary,
+        roots: &[PathBuf],
+        text_files: &verso_core::library::format::TextFiles,
+    ) {
         let is_top_child = |path: &std::path::Path| {
             let path = collections::normalize_cow(path);
             roots.iter().any(|r| path.parent() == Some(collections::normalize_cow(r).as_ref()))
@@ -417,7 +425,7 @@ impl PathChange {
             let path = collections::normalize_cow(path);
             roots.iter().any(|r| path.starts_with(collections::normalize_cow(r).as_ref()))
         };
-        let is_book = |path: &std::path::Path| format::BookFormat::is_book(path);
+        let is_book = |path: &std::path::Path| verso_core::library::format::BookFormat::is_book(path);
         match self {
             Self::Move(from, to) => {
                 for entry in &mut home.books {
@@ -438,7 +446,7 @@ impl PathChange {
             Self::Remove(path) => {
                 home.books.retain(|e| !e.book.path.starts_with(path));
                 if is_book(path) {
-                    if in_roots(path) && format::BookFormat::listed(path, text_files, || None) {
+                    if in_roots(path) && verso_core::library::format::BookFormat::listed(path, text_files, || None) {
                         home.library_books = home.library_books.saturating_sub(1);
                     }
                 } else if home.library_root_count == 1 && is_top_child(path) {
@@ -877,7 +885,7 @@ mod identity_tests {
     #[test]
     fn path_change_apply_home_updates_recursive_book_counts() {
         let roots = vec![PathBuf::from("/books")];
-        let text = format::TextFiles::default();
+        let text = verso_core::library::format::TextFiles::default();
         let mut home = home::Summary::default();
         home.set_library_counts((1, 2, 5));
 
@@ -906,7 +914,7 @@ mod identity_tests {
         PathChange::Remove("/books/Sub/novel.txt".into()).apply_home(&mut home, &roots, &text);
         assert_eq!((home.library_folders, home.library_books), (2, 3));
         PathChange::Remove("/books/Sub/README.txt".into()).apply_home(&mut home, &roots, &text);
-        let off = format::TextFiles { show: false, ..text };
+        let off = verso_core::library::format::TextFiles { show: false, ..text };
         PathChange::Remove("/books/Sub/other.txt".into()).apply_home(&mut home, &roots, &off);
         assert_eq!((home.library_folders, home.library_books), (2, 3));
         PathChange::Add(Box::new(book("/books/novel.txt", "txt"))).apply_home(&mut home, &roots, &text);

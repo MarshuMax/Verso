@@ -108,8 +108,12 @@ impl Reader {
         self.language.start(path, self.worker.waker());
     }
     /// The book's effective shaping (`Light` → `Full` for RTL/complex scripts).
-    pub(super) fn effective_shaping(&self) -> crate::document::TextShaping {
-        crate::document::effective_shaping(self.settings.text_shaping, &self.book_language(), &self.language.title)
+    pub(super) fn effective_shaping(&self) -> verso_core::document::typography::TextShaping {
+        verso_core::document::typography::effective_shaping(
+            self.settings.text_shaping,
+            &self.book_language(),
+            &self.language.title,
+        )
     }
     /// Relayouts in `Full` once language detection promoted shaping, or
     /// with the new direction once detection flipped the two-page

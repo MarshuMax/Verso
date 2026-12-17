@@ -7,7 +7,6 @@
 //! the worker thread's state; its methods live in `background`, `cover_work`
 //! and `warm`. `types` holds the shared types and `scan` the folder scan.
 use super::collections::{self, Collections, Navigation};
-use super::format::{BookFormat, TextFiles};
 use super::groups::{self, Browse, Groups};
 use super::home::Summary;
 use super::previews;
@@ -24,6 +23,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, Weak};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant, UNIX_EPOCH};
 use verso_core::device::Waker;
+use verso_core::library::format::{BookFormat, TextFiles};
 
 mod background;
 mod cover_work;
@@ -162,9 +162,8 @@ pub struct Worker {
 
 impl Worker {
     pub fn new(store: Store, roots: Vec<PathBuf>, waker: Waker) -> Self {
-        let settings = store.settings();
-        let text_files = settings.text_files();
-        let stretch_covers = settings.stretch_covers;
+        let config = store.config();
+        let (text_files, stretch_covers) = (config.text_files, config.stretch_covers);
         let shared = Arc::new(SyncState {
             state: Mutex::new(Shared {
                 requested: true,
@@ -190,6 +189,7 @@ impl Worker {
                         (LibraryIndex::default(), Some(format!("{e:#}")))
                     }
                 };
+                let sleep = sleep::Sleep::new(store.clone());
                 Background {
                     channel,
                     store,
@@ -214,7 +214,7 @@ impl Worker {
                     collections: None,
                     groups: None,
                     roots_changed: false,
-                    sleep: sleep::Sleep::default(),
+                    sleep,
                     sleep_needed: false,
                     identities_owed: false,
                     startup_listing: None,

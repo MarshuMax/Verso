@@ -19,10 +19,10 @@ use std::time::{Duration, SystemTime};
 use sha2::{Digest, Sha256};
 
 use super::collections::{self, Collections};
-use super::format::{BookFormat, TextFiles};
 use super::worker;
 use super::{Book, Cover, LibraryIndex, Metadata};
 use crate::store::{Store, book_id_with_size};
+use verso_core::library::format::{BookFormat, TextFiles};
 use verso_core::lock::MutexExt;
 
 /// Reads the bytes free on the storage holding a path.
@@ -470,7 +470,7 @@ pub fn sanitize_book_name(raw: &str) -> Result<String, Error> {
         return Err(Error::Name(NameProblem::UnsupportedFormat));
     }
     let cleaned: String = trimmed.chars().map(|c| if WINDOWS_UNSAFE.contains(&c) { '_' } else { c }).collect();
-    let stem = super::format::split_name(&cleaned).0.trim();
+    let stem = verso_core::library::format::split_name(&cleaned).0.trim();
     if stem.is_empty() || stem.starts_with('.') || stem.to_ascii_lowercase().ends_with(".sdr") {
         return Err(Error::Name(NameProblem::Invalid));
     }
@@ -664,7 +664,7 @@ pub fn size_limit(format: BookFormat, name: &str, size: u64) -> Result<(), Error
 
 /// Whether an FB2 is zipped (`.fbz`, `.fb2.zip`) rather than plain XML.
 pub fn is_zipped_fb2(name: &str) -> bool {
-    !super::format::split_name(name).1.is_some_and(|e| e.eq_ignore_ascii_case("fb2"))
+    !verso_core::library::format::split_name(name).1.is_some_and(|e| e.eq_ignore_ascii_case("fb2"))
 }
 
 /// `Err` when the library would hide a text file named `name` of `size`
@@ -740,7 +740,7 @@ pub fn library_book(target: &Path, mut metadata: Metadata, fingerprint: String) 
     if metadata.title.is_empty() {
         // The whole extension goes: `Book.fb2.zip` is "Book".
         let name = target.file_name().unwrap_or_default().to_string_lossy();
-        metadata.title = super::format::split_name(&name).0.to_owned();
+        metadata.title = verso_core::library::format::split_name(&name).0.to_owned();
     }
     let stamp =
         std::fs::metadata(target).map_err(|e| Error::Io { context: IoContext::SavedBook, error: e }).and_then(|m| {

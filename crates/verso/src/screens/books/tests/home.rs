@@ -332,7 +332,7 @@ fn the_stats_card_follows_a_goal_changed_in_settings_on_return() -> anyhow::Resu
     assert_eq!(books.home_view.stats_subtitle, "20m / 30m today", "with the minutes goal");
     // The goal kind is switched under Home (Reading Stats was open over it):
     // coming back rebuilds the subtitle from the settings as they now stand.
-    store.update_settings(|s| s.daily_goal_kind = crate::store::GoalKind::Pages)?;
+    store.update_settings(|s| s.daily_goal_kind = verso_core::stats::goal::GoalKind::Pages)?;
     with_cx(&t, screen, |cx| books.on_return(cx));
     assert_eq!(books.home_view.stats_subtitle, "20 / 50 pages today", "with the page goal");
     assert_eq!(books.home_view.stats_subtitle_short, "20/50 pages");

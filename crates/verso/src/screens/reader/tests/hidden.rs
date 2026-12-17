@@ -84,8 +84,8 @@ fn ranges_arriving_after_first_page_redraw_bars_and_correct_saved_progress() {
     let name = "hidden-textmap-correct";
     remove_store(name);
     let mut settings = with_bars(false, true);
-    settings.page_layout.bottom.slots = [None, None, Some(crate::page_layout::BarItem::Percent)];
-    settings.page_layout.progress = crate::page_layout::ProgressLine::Off;
+    settings.page_layout.bottom.slots = [None, None, Some(verso_core::page_layout::BarItem::Percent)];
+    settings.page_layout.progress = verso_core::page_layout::ProgressLine::Off;
     let mut r = open_reader(name, settings);
     r.hide_notes(Some(true));
     let t = Theme::for_dpi(300);

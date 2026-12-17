@@ -4,7 +4,7 @@
 use super::*;
 use crate::sync::service::tests::{Setup, setup_with};
 use crate::sync::service::{Offline, Reach, Trigger};
-use crate::sync::{Config, Direction};
+use verso_core::sync::config::{Config, Direction};
 
 /// A reader for the setup's book, opened with `generation`, with the
 /// service's progress sync settings, On.
@@ -315,8 +315,8 @@ fn a_highlight() -> crate::annotations::Annotation {
     crate::annotations::Annotation {
         version: 1,
         kind: crate::annotations::Kind::Highlight,
-        style: crate::annotations::Style::Highlight,
-        color: crate::annotations::Color::Yellow,
+        style: verso_core::annotations::mark::Style::Highlight,
+        color: verso_core::annotations::mark::Color::Yellow,
         id: "h1".into(),
         book: "ann-a".into(),
         fingerprint: String::new(),

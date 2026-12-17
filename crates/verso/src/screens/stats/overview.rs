@@ -12,7 +12,7 @@
 //! screen and saves when the finger lifts, as each save is a synced write.
 //! The switch shows the chosen kind even when its value is Off, so the
 //! Overview keeps the selection with both values and derives the effective
-//! goal through the same function as `Goal::from_settings`.
+//! goal through the same function as `Settings::goal`.
 
 use std::borrow::Cow;
 use std::time::Instant;
@@ -25,12 +25,13 @@ use crate::platform::RefreshMode;
 use crate::screens::format;
 use crate::stats::Day;
 use crate::stats::aggregate::{Bar, Goal, History, Measure, Period, Span, mins};
-use crate::store::{GoalKind, MAX_DAILY_GOAL_MINS, MAX_DAILY_GOAL_PAGES, Settings};
+use crate::store::{MAX_DAILY_GOAL_MINS, MAX_DAILY_GOAL_PAGES, Settings};
 use crate::ui::gesture::Gesture;
 use crate::ui::theme::{FILL, INK, INK_FILL, INK2, LINE, PAPER, Theme};
 use crate::ui::widget::{DrawCx, Press, PressEvent};
 use crate::ui::widgets::{IconButton, Segmented, SideLabel, Step, Stepper};
 use verso_core::geom::Rect;
+use verso_core::stats::goal::GoalKind;
 
 const SPANS: [Span; 4] = [Span::Week, Span::Month, Span::Year, Span::AllTime];
 const WEEKDAY_INITIAL_KEYS: [&str; 7] = [
@@ -132,7 +133,7 @@ impl Overview {
     }
 
     /// The chosen kind's value, and the effective goal through the one
-    /// derivation `Goal::from_settings` uses: a kind worth 0 is no goal, in
+    /// derivation `Settings::goal` uses: a kind worth 0 is no goal, in
     /// time, whatever the switch shows.
     pub fn goal(&self) -> Goal {
         let (measure, target) = match self.kind {

@@ -1,10 +1,10 @@
 //! Local folder operations. Symlinks are counted as other files and never
 //! traversed (the library scan skips them, as `discovery` does).
 use super::LibraryIndex;
-use super::format::{BookFormat, TextFiles};
 use crate::store::Store;
 use anyhow::{Context, Result, bail, ensure};
 use std::path::{Path, PathBuf};
+use verso_core::library::format::{BookFormat, TextFiles};
 
 const WINDOWS_RESERVED: [char; 8] = ['\\', ':', '*', '?', '"', '<', '>', '|'];
 
@@ -383,7 +383,7 @@ pub fn next_free_name_where(
     free: impl Fn(&Path) -> Result<bool>,
 ) -> Result<PathBuf> {
     // A book keeps its whole extension: `Book (2).fb2.zip`.
-    let (stem, extension) = match name.to_str().map(super::format::split_name) {
+    let (stem, extension) = match name.to_str().map(verso_core::library::format::split_name) {
         _ if !book => (name, None),
         Some((stem, ext)) => (std::ffi::OsStr::new(stem), ext.map(std::ffi::OsStr::new)),
         None => (Path::new(name).file_stem().unwrap_or(name), Path::new(name).extension()),

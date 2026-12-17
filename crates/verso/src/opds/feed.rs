@@ -4,8 +4,8 @@
 //! caps live here so the Atom parser and the OPDS 2 parser cut
 //! fields the same way.
 use super::opensearch::Template;
-use crate::library::format::BookFormat;
 use std::path::Path;
+use verso_core::library::format::BookFormat;
 
 /// How an acquisition link may be used.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

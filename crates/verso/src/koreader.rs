@@ -73,7 +73,8 @@ pub fn metadata_path(book: &Path) -> Option<PathBuf> {
     let ext = book.extension()?.to_str()?;
     let known = FLOWING.iter().chain(&PAGED).any(|p| ext.eq_ignore_ascii_case(p))
         || (ext.eq_ignore_ascii_case("zip")
-            && crate::library::format::BookFormat::from_path(book) == Some(crate::library::format::BookFormat::Fb2));
+            && verso_core::library::format::BookFormat::from_path(book)
+                == Some(verso_core::library::format::BookFormat::Fb2));
     known.then(|| crate::library::files::sidecar(book).join(format!("metadata.{ext}.lua")))
 }
 

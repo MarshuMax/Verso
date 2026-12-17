@@ -16,12 +16,12 @@ use crate::screens::format;
 use crate::screens::{Action, EventCx};
 use crate::store::Settings;
 use crate::sync::service::{Ask, Asker, Status};
-use crate::sync::{Config, Direction, Preset};
 use crate::ui::gesture::Gesture;
 use crate::ui::theme::Theme;
 use crate::ui::widget::DrawCx;
 use crate::ui::widgets::{Button, ButtonKind};
 use verso_core::geom::Rect;
+use verso_core::sync::config::{Config, Direction, Preset};
 
 use super::model::{Page, Row, RowEvent, RowId, Section};
 use super::{Env, PageId, relabel_due, save};

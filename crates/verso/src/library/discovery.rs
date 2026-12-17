@@ -10,7 +10,6 @@
 //! folder holds. Text files count only when the library would list them
 //! ([`TextFiles`]), which stats them.
 use super::collections::normalize;
-use super::format::{BookFormat, TextFiles};
 use crate::annotations::lua;
 use crate::platform::storage::on_storage;
 use std::path::{Path, PathBuf};
@@ -18,6 +17,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver};
 use verso_core::device::Waker;
+use verso_core::library::format::{BookFormat, TextFiles};
 
 /// Counting stops here ("1,000+ books").
 pub const COUNT_CAP: usize = 1000;

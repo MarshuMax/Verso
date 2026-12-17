@@ -6,12 +6,13 @@
 //! stays removed (its identity stays in the manifest's `sources`).
 //! KOReader's `drawer` and `color` become the style and colour; an entry
 //! imported before Verso kept them gets them on the next import (`restyle`).
-use super::{Annotation, Collection, Color, Kind, Provenance, Style, digest, lua};
+use super::{Annotation, Collection, Kind, Provenance, digest, lua};
 use crate::document::{Position, TextRange};
 use crate::store::Store;
 use anyhow::{Context, Result, ensure};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::Path;
+use verso_core::annotations::mark::{Color, Style};
 
 /// What one KOReader file holds for one book, new to Verso.
 #[derive(Clone, Default, Debug)]

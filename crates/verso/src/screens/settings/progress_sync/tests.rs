@@ -12,8 +12,8 @@ use crate::screens::settings::screen::tests::{back, draw, env, settle, tap, with
 use crate::store::Store;
 use crate::sync::service::tests::{Setup, setup_with};
 use crate::sync::service::{Reply, SignInStep};
-use crate::sync::{Config, Direction, ReadestLogin, WifiRule};
 use std::time::Duration;
+use verso_core::sync::config::{Config, Direction, ReadestLogin, WifiRule};
 
 fn page(store: &Store) -> (Theme, Rect, SettingsPage<ProgressSyncPage>) {
     let (t, screen) = (Theme::for_dpi(300), Rect::new(0, 0, 1272, 1696));

@@ -37,7 +37,7 @@ use crate::screens::{Action, EventCx, RelayoutState, Screen, format};
 use crate::stats::Day;
 use crate::stats::aggregate::{Entry, Filter, History, Period, Span, mins};
 use crate::stats::store::Books;
-use crate::store::{BookStateIds, GoalKind, Store};
+use crate::store::{BookStateIds, Store};
 use crate::ui::gesture::Gesture;
 use crate::ui::theme::{INK2, INK3, LINE, Theme};
 use crate::ui::widget::DrawCx;
@@ -47,6 +47,7 @@ use calendar::Calendar;
 use overview::{GoalPick, Overview};
 use verso_core::device::Waker;
 use verso_core::geom::Rect;
+use verso_core::stats::goal::GoalKind;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Tab {

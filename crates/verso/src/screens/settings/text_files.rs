@@ -3,7 +3,6 @@
 //! above the keyboard. `Books` rescans with the new rule when Settings
 //! closes, as for the library folders.
 use crate::i18n::L10n;
-use crate::library::format::TextFiles;
 use crate::platform::TextInput;
 use crate::screens::{Action, EventCx};
 use crate::store::{Settings, Store};
@@ -11,6 +10,7 @@ use crate::ui::gesture::Gesture;
 use crate::ui::theme::Theme;
 use crate::ui::widget::DrawCx;
 use verso_core::geom::Rect;
+use verso_core::library::format::TextFiles;
 
 use super::PageId;
 use super::input_panel::{InputPanel, PanelEvent};

@@ -104,7 +104,7 @@ fn lines_sit_on_the_text_line_or_else_the_rectangle_on_every_canvas() {
             let first = canvas.raw().to_vec();
             Paint::draw(&marks, &mut canvas, 2);
             assert_eq!(canvas.raw(), first, "{mode:?} dark={dark}: drawing twice changes nothing");
-            let line = MarkColor::Blue.tint().shades(dark).1;
+            let line = crate::gfx::Tint::of(MarkColor::Blue).shades(dark).1;
             let expected: &[u8] = match mode {
                 ColorMode::Gray8 => &[0],
                 ColorMode::Color32 => &[line.r, line.g, line.b, 255],
@@ -313,11 +313,11 @@ fn a_reused_check_repaints_only_when_a_style_or_colour_changed() {
     let (mut held, mut painted) = (Painted::new(vec![highlight.clone()]), 3);
     restyle(&[Annotation { note: None, ..highlight.clone() }], 7, &mut held, &mut painted);
     assert_eq!((painted, held.records()[0].note.is_some()), (3, true), "pages painted before stay");
-    let restyled = Annotation { style: crate::annotations::Style::Underline, ..highlight.clone() };
+    let restyled = Annotation { style: verso_core::annotations::mark::Style::Underline, ..highlight.clone() };
     let restyled = [restyled];
     assert!(same_checks(&restyled, held.records()));
     restyle(&restyled, 7, &mut held, &mut painted);
-    assert_eq!((painted, held.records()[0].style), (7, crate::annotations::Style::Underline));
+    assert_eq!((painted, held.records()[0].style), (7, verso_core::annotations::mark::Style::Underline));
     // Highlights are numbered among highlights only; bookmarks aren't painted.
     let bookmark = Annotation { kind: Kind::Bookmark, ..highlight.clone() };
     let mixed = Painted::new(vec![highlight.clone(), bookmark, highlight]);

@@ -49,13 +49,14 @@ use mupdf_sys as sys;
 
 use super::{
     Document, Metadata, Opening, PageInfo, Position, SearchBatch, SearchHit, SearchStatus, Selection, SelectionQuery,
-    Steps, TextRange, TocEntry, Typography,
+    TextRange, TocEntry,
 };
+use verso_core::document::typography::{Steps, Typography};
 mod panels;
 
-use crate::page_layout::PageLayout;
 use verso_core::geom::{Point, Rect};
 use verso_core::gfx::dither_row;
+use verso_core::page_layout::PageLayout;
 
 /// The resource store (decoded images, fonts, glyphs) of the open PDF's context.
 const STORE_BYTES: usize = 32 << 20;
@@ -674,8 +675,8 @@ struct Pdf {
 
 /// What the file is called in messages: a comic, else a PDF.
 fn noun(path: &Path) -> &'static str {
-    match crate::library::format::BookFormat::from_path(path) {
-        Some(crate::library::format::BookFormat::Comic) => "comic",
+    match verso_core::library::format::BookFormat::from_path(path) {
+        Some(verso_core::library::format::BookFormat::Comic) => "comic",
         _ => "PDF",
     }
 }
@@ -1064,8 +1065,8 @@ impl PdfDocument {
             comic_rtl: None,
             gamma: None,
             search: None,
-            comic: crate::library::format::BookFormat::from_path(path)
-                == Some(crate::library::format::BookFormat::Comic),
+            comic: verso_core::library::format::BookFormat::from_path(path)
+                == Some(verso_core::library::format::BookFormat::Comic),
             path: path.to_owned(),
             metadata: None,
         };

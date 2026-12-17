@@ -63,8 +63,10 @@ pub(super) fn bookmark_checks(engine: &CreEngine, layout: &Layout, book: &std::p
     // A bigger font and wider margins move both to the page now holding
     // them. The kept ranges, located again without a check, land where
     // checking them again does, and keep painting.
-    let wide =
-        PageLayout { margins: crate::page_layout::Margins { sides: 14, top: 10, bottom: 10 }, ..PageLayout::default() };
+    let wide = PageLayout {
+        margins: verso_core::page_layout::Margins { sides: 14, top: 10, bottom: 10 },
+        ..PageLayout::default()
+    };
     doc.set_typography(&Typography { size_pt: 19.2, ..Typography::default() }, 150, &wide).unwrap();
     let kept: Vec<_> = (0..).map_while(|i| doc.annotation_kept(i)).collect();
     doc.annotation_clear();

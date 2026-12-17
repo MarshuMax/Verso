@@ -1,11 +1,11 @@
 //! Draws the reader's top and bottom bars over the rendered page, and the
 //! same bars in miniature for the Page layout sketch.
 use crate::gfx::{HAlign, TextStyle};
-use crate::page_layout::{Bar, LINE_MM, PageGeometry, PageLayout, ProgressLine, TICK_MM};
 use crate::reader::bars::{BarData, ItemText, Need, fit};
 use crate::ui::theme::{INK2, LINE, PAPER, Theme};
 use crate::ui::widget::DrawCx;
 use verso_core::geom::Rect;
+use verso_core::page_layout::{Bar, LINE_MM, PageGeometry, PageLayout, ProgressLine, TICK_MM};
 
 /// Space kept between items in a bar.
 const GAP_MM: f32 = 3.0;
@@ -145,8 +145,8 @@ mod tests {
     use super::*;
     use crate::document::{Position, TocEntry};
     use crate::gfx::{Canvas, IconRenderer, TextRenderer};
-    use crate::page_layout::BarItem;
     use crate::ui::theme::Theme;
+    use verso_core::page_layout::BarItem;
 
     /// Renders the bars on a blank 600 × 800 page at 150 dpi.
     fn render(layout: &PageLayout, title: &str) -> (Vec<u8>, PageGeometry) {

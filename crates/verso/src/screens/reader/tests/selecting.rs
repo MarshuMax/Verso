@@ -459,7 +459,7 @@ fn the_passage_bar_floats_beside_the_passage_and_yields_its_handles() {
     // A long-press on Highlight opens the style picker: a tap elsewhere
     // returns to the bar with the selection kept, and a style saves the
     // highlight with the remembered colour and is remembered.
-    use crate::annotations::{Color, Style};
+    use verso_core::annotations::mark::{Color, Style};
     let book = crate::library::selection_tests::book(1);
     r.annotations.service =
         Some(crate::annotations::worker::Worker::new(r.store.clone(), book, r.worker.waker(), None));
@@ -1145,7 +1145,7 @@ fn selection_composes_on_canvas_and_dismissal_or_sleep_restores_cached_pixels() 
 
 #[test]
 fn a_style_picked_in_the_details_is_saved_remembered_and_used_by_the_next_highlight() {
-    use crate::annotations::{Color, Style};
+    use verso_core::annotations::mark::{Color, Style};
     let theme = Theme::for_dpi(150);
     let (mut r, commands) = test_reader("highlight-style");
     let book = crate::library::selection_tests::book(1);

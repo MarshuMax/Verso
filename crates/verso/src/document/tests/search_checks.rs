@@ -277,7 +277,7 @@ pub(super) fn selection_checks(engine: &CreEngine, layout: &Layout) {
     doc.set_typography(
         &Typography { size_pt: 12.0, ..Typography::default() },
         150,
-        &PageLayout { bottom: crate::page_layout::Bar::default(), ..PageLayout::default() },
+        &PageLayout { bottom: verso_core::page_layout::Bar::default(), ..PageLayout::default() },
     )
     .unwrap();
     let restored = doc.select(0, &SelectionQuery::Range(hello.range.clone())).unwrap().unwrap();
@@ -338,7 +338,7 @@ pub(super) fn selection_checks(engine: &CreEngine, layout: &Layout) {
         assert!(!painted(&mut doc, page).is_empty() || page == last_page, "page {page}");
     }
     let settings = |size_pt| Typography { size_pt, ..Typography::default() };
-    let page_layout = PageLayout { bottom: crate::page_layout::Bar::default(), ..PageLayout::default() };
+    let page_layout = PageLayout { bottom: verso_core::page_layout::Bar::default(), ..PageLayout::default() };
     doc.set_typography(&settings(16.0), 150, &page_layout).unwrap();
     let bigger = painted(&mut doc, 0);
     doc.set_typography(&settings(12.0), 150, &page_layout).unwrap();

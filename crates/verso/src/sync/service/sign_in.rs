@@ -31,10 +31,10 @@
 //!   old login's stop and letting a due or pending sync go on. Nothing here
 //!   logs a code, key, key id, username or device code.
 use super::{Job, Offline, Worker, lock};
-use crate::sync::ReadestLogin;
 use crate::sync::readest::{self, Poll, Readest};
 use std::time::{Duration, Instant};
 use verso_core::network::Hold;
+use verso_core::sync::config::ReadestLogin;
 
 /// Why signing in or out failed.
 pub use crate::sync::readest::Error as SignInError;

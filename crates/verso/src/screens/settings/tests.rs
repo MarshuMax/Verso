@@ -100,11 +100,11 @@ fn every_page_fits_every_screen() {
             // http address shows its warning; both checks off shows its note;
             // status notes are checked with both the 401 stop and a long network error.
             let sync = store.clone();
-            let sync_cfg = crate::sync::Config {
+            let sync_cfg = verso_core::sync::config::Config {
                 on: true,
                 check_on_open: false,
                 check_on_wake: false,
-                preset: crate::sync::Preset::BookOrbit,
+                preset: verso_core::sync::config::Preset::BookOrbit,
                 address: "http://192.168.100.200:3000".into(),
                 username: "a-long-user-name@example.com".into(),
                 key: "5f4dcc3b5aa765d61d8327deb882cf99".into(),
@@ -139,8 +139,11 @@ fn every_page_fits_every_screen() {
             let readest = store.clone();
             readest
                 .update_settings(|s| {
-                    s.progress_sync =
-                        crate::sync::Config { on: true, preset: crate::sync::Preset::Readest, ..Default::default() };
+                    s.progress_sync = verso_core::sync::config::Config {
+                        on: true,
+                        preset: verso_core::sync::config::Preset::Readest,
+                        ..Default::default()
+                    };
                 })
                 .unwrap();
             errors.extend(fit(
@@ -151,7 +154,7 @@ fn every_page_fits_every_screen() {
             ));
             readest
                 .update_settings(|s| {
-                    s.progress_sync.readest = crate::sync::ReadestLogin {
+                    s.progress_sync.readest = verso_core::sync::config::ReadestLogin {
                         username: "a-very-long-readest-account-name@example.com".into(),
                         key: "5f4dcc3b5aa765d61d8327deb882cf99".into(),
                         key_id: "12345678-1234-5678-9abc-def012345678".into(),
@@ -387,7 +390,7 @@ fn summaries_follow_the_settings() {
     // The highlight's colour only where colours show.
     let colour = store.clone().with_color(verso_core::gfx::ColorMode::Color32);
     assert_eq!(PageId::Highlights.summary(&colour), "Highlight · Yellow");
-    store.update_settings(|s| s.highlight.style = crate::annotations::Style::Underline).unwrap();
+    store.update_settings(|s| s.highlight.style = verso_core::annotations::mark::Style::Underline).unwrap();
     assert_eq!(PageId::Highlights.summary(&store), "Underline");
     store
         .update_settings(|s| {
@@ -406,7 +409,7 @@ fn summaries_follow_the_settings() {
     assert_eq!(PageId::PageLayout.summary(&store), "Top bar");
     store.update_settings(|s| s.page_layout.top.on = false).unwrap();
     assert_eq!(PageId::PageLayout.summary(&store), "Progress line only");
-    store.update_settings(|s| s.page_layout.progress = crate::page_layout::ProgressLine::Off).unwrap();
+    store.update_settings(|s| s.page_layout.progress = verso_core::page_layout::ProgressLine::Off).unwrap();
     assert_eq!(PageId::PageLayout.summary(&store), "No bars");
     // Each category's summary starts with a capital, and a deeper page's
     // shows on its parent's link.

@@ -7,7 +7,7 @@ use std::borrow::Cow;
 use crate::i18n::L10n;
 use crate::screens::{Action, EventCx};
 use crate::store::{Settings, Store};
-use crate::sync::{Direction, Matching, SEND_EVERY, WifiRule};
+use verso_core::sync::config::{Direction, Matching, SEND_EVERY, WifiRule};
 
 use super::super::model::{Page, Row, RowEvent, RowId, Section};
 use super::super::{PageId, join, save};

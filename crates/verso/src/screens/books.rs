@@ -9,7 +9,7 @@
 //! deleting), `gesture`, `screen` (`impl Screen`, `draw`), `sheets`, `text` and
 //! `cover_draw`; `rg -n '^//!'` lists the rest.
 use crate::document::{
-    FontFace, Layout, Typography,
+    FontFace, Layout,
     thread::{Command, Reply, Worker},
 };
 use crate::gfx::{Family, HAlign, Icon, TextStyle, Weight};
@@ -29,7 +29,6 @@ use crate::library::{
         WarmRequest, WarmResult, WarmTile, Worker as LibraryWorker,
     },
 };
-use crate::page_layout::PageLayout;
 use crate::platform::{RefreshMode, TextInput};
 use crate::screens::reader::{Leave, Reader};
 use crate::screens::styled_sheet::StyledSheet;
@@ -52,7 +51,9 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
+use verso_core::document::typography::Typography;
 use verso_core::geom::{Point, Rect};
+use verso_core::page_layout::PageLayout;
 use verso_update::check::Offer;
 
 mod actions;

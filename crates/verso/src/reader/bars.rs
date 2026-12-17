@@ -5,10 +5,10 @@ use super::hidden::{Hidden, PageNumber};
 use crate::clock::LocalTime;
 use crate::document::{GeneratedPages, PageMap, TocEntry};
 use crate::i18n::L10n;
-use crate::page_layout::BarItem;
 use crate::screens::format;
 use std::borrow::Cow;
 use verso_core::device::Battery;
+use verso_core::page_layout::BarItem;
 
 /// What the bar items are computed from: the displayed page, the book, and
 /// the clock and battery as of the last reader redraw.

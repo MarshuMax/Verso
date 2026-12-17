@@ -55,11 +55,11 @@ fn jumps_offer_one_tap_back_until_the_next_page_turn() {
     assert_eq!(r.back_label(), "Back to p. 4 · One");
     // In Book pages mode, the pill uses the book label, or falls back before the first marker.
     r.page_map = PageMap { entries: vec![crate::document::PageMapEntry { label: "12".into(), page: 3 }] };
-    r.settings.page_numbers = Some(crate::page_layout::PageNumbers::Book);
+    r.settings.page_numbers = Some(verso_core::page_layout::PageNumbers::Book);
     assert_eq!(r.back_label(), "Back to p. 12 · One");
     r.page_map.entries[0].page = 5;
     assert_eq!(r.back_label(), "Back to where you were");
-    r.settings.page_numbers = Some(crate::page_layout::PageNumbers::Screen);
+    r.settings.page_numbers = Some(verso_core::page_layout::PageNumbers::Screen);
     r.page_map = PageMap::default();
     let pill = draw(&mut r);
     assert!(!pill.is_empty() && pill.bottom() <= 800);

@@ -987,7 +987,7 @@ fn colour_chips_list_one_colours_highlights_in_reading_order() {
     let chips = view.chips.as_ref().unwrap().rect();
     assert!(view.filter.rect().bottom() < chips.y && chips.bottom() < view.list_rect.y);
     assert_eq!(view.list.rows[0].icon, Some(Icon::Underline));
-    assert_eq!(view.list.rows[0].swatch, Some(Color::Blue.tint()));
+    assert_eq!(view.list.rows[0].swatch, Some(crate::gfx::Tint::of(Color::Blue)));
     assert_eq!(view.list.rows[2].swatch, None, "bookmarks have no colour");
     let blue = 2;
     tap_segment(&mut view, chips, blue, 5, &state);

@@ -1,7 +1,7 @@
 use super::*;
 use crate::document::Position;
-use crate::sync::{Direction, Matching, Preset};
 use std::path::Path;
+use verso_core::sync::config::{Direction, Matching, Preset};
 
 mod clippings;
 mod sign_in;
@@ -203,7 +203,7 @@ impl Setup {
     fn use_readest(&self) {
         let mut config = lock(&self.config);
         config.preset = Preset::Readest;
-        config.readest = crate::sync::ReadestLogin {
+        config.readest = verso_core::sync::config::ReadestLogin {
             username: "reader@example.com".into(),
             key: "readest-key".into(),
             key_id: "00000000-0000-0000-0000-000000000000".into(),

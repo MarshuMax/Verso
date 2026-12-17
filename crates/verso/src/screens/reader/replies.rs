@@ -231,7 +231,7 @@ impl Reader {
                 }
                 if matches!(self.overlay, Overlay::Contents(_) | Overlay::Menu(_))
                     && self.page_map.is_empty()
-                    && self.settings.page_numbers() == crate::page_layout::PageNumbers::Book
+                    && self.settings.page_numbers() == verso_core::page_layout::PageNumbers::Book
                 {
                     cx.redraw();
                 }
@@ -243,14 +243,14 @@ impl Reader {
                 // ranges) percentage can now show; the first page is often
                 // up already.
                 let layout = &self.settings.page_layout;
-                let uses = |bar: &crate::page_layout::Bar| {
+                let uses = |bar: &verso_core::page_layout::Bar| {
                     bar.on
                         && bar.slots.iter().flatten().any(|i| {
                             matches!(
                                 i,
-                                crate::page_layout::BarItem::TimeLeftChapter
-                                    | crate::page_layout::BarItem::TimeLeftBook
-                            ) || (has_hidden && *i == crate::page_layout::BarItem::Percent)
+                                verso_core::page_layout::BarItem::TimeLeftChapter
+                                    | verso_core::page_layout::BarItem::TimeLeftBook
+                            ) || (has_hidden && *i == verso_core::page_layout::BarItem::Percent)
                         })
                 };
                 // The bar redraws on the map's arrival whenever it would
@@ -258,10 +258,10 @@ impl Reader {
                 // to screen pages for a book with no text.
                 let generated_bar = self.page_map.is_empty()
                     && self.pdf.is_none()
-                    && self.settings.page_layout.shows(crate::page_layout::BarItem::BookPage);
+                    && self.settings.page_layout.shows(verso_core::page_layout::BarItem::BookPage);
                 let bars_need = uses(&layout.top)
                     || uses(&layout.bottom)
-                    || layout.progress != crate::page_layout::ProgressLine::Off
+                    || layout.progress != verso_core::page_layout::ProgressLine::Off
                     || generated_bar
                     || (has_hidden && matches!(self.overlay, Overlay::Menu(_)));
                 if self.shown.is_some() && bars_need {

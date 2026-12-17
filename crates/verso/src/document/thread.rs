@@ -49,13 +49,11 @@ mod render;
 use super::background::{self, BackgroundLayout, Job};
 use super::pdf::{self, PdfDocument, PdfView};
 use super::{
-    CreDocument, CreEngine, Document, FontFace, FontHinting, Layout, Link, Metadata, Opening, PageMap, Paths, Position,
-    SearchBatch, SearchStatus, Selection, SelectionQuery, TextLine, TextShaping, TocEntry, Typography, ViewerImage,
+    CreDocument, CreEngine, Document, FontFace, Layout, Link, Metadata, Opening, PageMap, Paths, Position, SearchBatch,
+    SearchStatus, Selection, SelectionQuery, TocEntry, ViewerImage,
 };
-use crate::annotations::{Annotation, Color as MarkColor, Kind, Style};
+use crate::annotations::{Annotation, Kind};
 use crate::gfx::highlight_gray;
-use crate::library::format::BookFormat;
-use crate::page_layout::PageLayout;
 use anyhow::Result;
 pub use paint::{
     ImageRequest, LinkRequest, LocateRequest, OpeningRequest, Page, Paint, PanelRequest, Resolved, SearchRequest,
@@ -74,10 +72,15 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
+use verso_core::annotations::mark::{Color as MarkColor, Style};
 use verso_core::device::Waker;
+use verso_core::document::TextLine;
+use verso_core::document::typography::{FontHinting, TextShaping, Typography};
 use verso_core::geom::{Point, Rect};
 use verso_core::gfx::ColorMode;
+use verso_core::library::format::BookFormat;
 use verso_core::lock::MutexExt;
+use verso_core::page_layout::PageLayout;
 
 /// Engine time per search step before the queue is checked again.
 const SEARCH_SLICE: Duration = Duration::from_millis(60);

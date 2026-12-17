@@ -17,7 +17,7 @@
 //! the calendar and its shades, and meets a 30 min goal.
 //!
 //! The daily goal is one [`Goal`]: a measure (time or screen pages) and a
-//! target, from settings (`Goal::from_settings`). Under a page goal the
+//! target, from settings (`Goal::chosen`). Under a page goal the
 //! streaks, chart bars and calendar cells count pages (`Measure::amount`);
 //! with no goal (target 0) everything is time. "Read" checks stay on time
 //! (`secs > 0`), so a day with time but no pages is shade 1 and shows "0 p"
@@ -29,9 +29,9 @@
 use super::store::{self, Books, ReadingSession};
 use super::{Day, Totals};
 use crate::clock::{LocalTime, civil_from_days, days_from_civil};
-use crate::store::{GoalKind, Settings};
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
+use verso_core::stats::goal::GoalKind;
 
 /// Minutes a day needs to keep a streak going when no goal is set.
 pub const STREAK_MIN_MINS: u64 = 1;
@@ -93,15 +93,14 @@ impl Goal {
         if target > 0 { Goal { measure, target } } else { Goal::default() }
     }
 
-    /// The goal's chosen kind and value from `settings`; a kind whose value
-    /// is 0 is no goal, in time.
-    pub fn from_settings(settings: &Settings) -> Self {
-        let measure = Measure::from(settings.daily_goal_kind);
-        let settings_target = match measure {
-            Measure::Time => settings.daily_reading_goal_mins,
-            Measure::Pages => settings.daily_reading_goal_pages,
+    /// The goal of the chosen kind, of the minutes and pages saved for each;
+    /// a kind whose value is 0 is no goal, in time.
+    pub fn chosen(kind: GoalKind, mins: u32, pages: u32) -> Self {
+        let target = match kind {
+            GoalKind::Time => mins,
+            GoalKind::Pages => pages,
         };
-        Self::from_kind(measure, u64::from(settings_target))
+        Self::from_kind(Measure::from(kind), u64::from(target))
     }
 
     /// Whether `totals` reached this goal's target in its measure.
@@ -791,15 +790,8 @@ mod tests {
     }
 
     #[test]
-    fn goal_from_settings_takes_the_chosen_kind_or_none() {
-        let from = |kind, mins, pages| {
-            Goal::from_settings(&Settings {
-                daily_goal_kind: kind,
-                daily_reading_goal_mins: mins,
-                daily_reading_goal_pages: pages,
-                ..Settings::default()
-            })
-        };
+    fn a_goal_takes_the_chosen_kind_or_none() {
+        let from = Goal::chosen;
         assert_eq!(from(GoalKind::Time, 30, 50), time_goal(30));
         assert_eq!(from(GoalKind::Pages, 30, 50), pages_goal(50));
         assert_eq!(from(GoalKind::Time, 0, 50), Goal::default(), "a kind worth 0 is no goal, in time");

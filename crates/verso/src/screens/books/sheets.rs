@@ -182,7 +182,7 @@ impl Details {
             l10n.fmt("book-details-language", &[("language", lang.into())]),
             l10n.fmt(status_key, &[("status", status(state, l10n).into())]),
         ];
-        if let Some(name) = crate::library::format::BookFormat::label(&book.path) {
+        if let Some(name) = verso_core::library::format::BookFormat::label(&book.path) {
             parts.push(l10n.fmt("book-details-format", &[("format", name.into())]));
         }
         parts.push(format!(

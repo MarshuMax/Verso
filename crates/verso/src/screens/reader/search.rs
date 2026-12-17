@@ -1150,7 +1150,7 @@ mod tests {
             current: Some(9),
             ..Session::default()
         };
-        let band = crate::page_layout::PageLayout::default().geometry(600, 800, t.dpi).bottom_bar.unwrap();
+        let band = verso_core::page_layout::PageLayout::default().geometry(600, 800, t.dpi).bottom_bar.unwrap();
         let edge = Rect::new(0, 800 - t.mm(1.0), 600, t.mm(1.0));
         for (bottom_bar, inside) in [(Some(band), band), (None, edge)] {
             let mut canvas = Canvas::new(600, 800);
@@ -1296,7 +1296,7 @@ mod tests {
     #[test]
     fn search_labels_use_book_pages_and_hide_stale_results() {
         use crate::document::{PageMap, PageMapEntry};
-        use crate::page_layout::PageNumbers;
+        use verso_core::page_layout::PageNumbers;
         let map = PageMap {
             entries: vec![PageMapEntry { label: "12".into(), page: 3 }, PageMapEntry { label: "13".into(), page: 3 }],
         };

@@ -359,20 +359,22 @@ fn hinting_saved_over_the_book_draws_the_page_again_without_a_layout() -> anyhow
     r.store.save_settings(&settings)?;
     while commands.try_recv().is_ok() {}
     // Saved with a contrast change: both apply before the one page drawn.
-    settings.font_hinting = crate::document::FontHinting::FontsOwn;
+    settings.font_hinting = verso_core::document::typography::FontHinting::FontsOwn;
     settings.typography.contrast += 1;
     r.store.save_settings(&settings)?;
     test_cx(&theme, |cx| r.on_background(cx));
-    assert_eq!(r.settings.font_hinting, crate::document::FontHinting::FontsOwn);
+    assert_eq!(r.settings.font_hinting, verso_core::document::typography::FontHinting::FontsOwn);
     assert!(r.layout.due().is_none() && !r.layout.running(), "no layout");
     let sent: Vec<_> = commands.try_iter().collect();
-    let hinting = sent.iter().position(|c| matches!(c, Command::Hinting(crate::document::FontHinting::FontsOwn)));
+    let hinting = sent
+        .iter()
+        .position(|c| matches!(c, Command::Hinting(verso_core::document::typography::FontHinting::FontsOwn)));
     let pages: Vec<_> = sent.iter().enumerate().filter(|(_, c)| matches!(c, Command::Page { .. })).collect();
     assert_eq!(pages.len(), 1, "one page drawn, in the new hinting and contrast");
     assert!(hinting.is_some_and(|h| h < pages[0].0), "hinting is sent before the page");
     // The page shown was drawn in the old hinting: the one drawn again
     // replaces it and the screen redraws, though nothing else about it differs.
-    let own = crate::document::FontHinting::FontsOwn;
+    let own = verso_core::document::typography::FontHinting::FontsOwn;
     r.target = 3;
     r.shown = Some(test_page(1, 3));
     let mut old = (*test_page(1, 4)).clone();
@@ -406,10 +408,14 @@ fn hinting_saved_over_the_book_draws_the_page_again_without_a_layout() -> anyhow
     assert!(redraw, "the page on screen is drawn again");
     // The reader never edits hinting, so its pending text save doesn't hold it back.
     r.settings_save_pending = true;
-    settings.font_hinting = crate::document::FontHinting::Automatic;
+    settings.font_hinting = verso_core::document::typography::FontHinting::Automatic;
     r.store.save_settings(&settings)?;
     test_cx(&theme, |cx| r.on_background(cx));
-    assert!(commands.try_iter().any(|c| matches!(c, Command::Hinting(crate::document::FontHinting::Automatic))));
+    assert!(
+        commands
+            .try_iter()
+            .any(|c| matches!(c, Command::Hinting(verso_core::document::typography::FontHinting::Automatic)))
+    );
     r.settings_save_pending = false;
     let _ = std::fs::remove_dir_all(settings_path(&r).parent().unwrap());
     Ok(())
@@ -515,7 +521,7 @@ fn settings_saved_over_the_book_apply_without_reopening_it() -> anyhow::Result<(
     assert_eq!(contents.row_values(), vec![Some("1"), Some("8")]);
     settings.typography.size_pt = 18.0;
     settings.page_layout.bottom.on = true;
-    settings.page_numbers = Some(crate::page_layout::PageNumbers::Book);
+    settings.page_numbers = Some(verso_core::page_layout::PageNumbers::Book);
     r.store.save_settings(&settings)?;
     let mut needs_redraw = false;
     r.on_return(&mut EventCx {
@@ -533,7 +539,7 @@ fn settings_saved_over_the_book_apply_without_reopening_it() -> anyhow::Result<(
     assert!(needs_redraw);
     assert_eq!(r.settings.typography.size_pt, 18.0);
     assert!(r.settings.page_layout.bottom.on);
-    assert_eq!(r.settings.page_numbers(), crate::page_layout::PageNumbers::Book);
+    assert_eq!(r.settings.page_numbers(), verso_core::page_layout::PageNumbers::Book);
     let Overlay::Contents(contents) = &r.overlay else { unreachable!() };
     assert_eq!(contents.position(), "p. 12 / 340");
     assert_eq!(contents.row_values(), vec![None, Some("12")]);
@@ -559,7 +565,7 @@ fn settings_saved_over_the_book_apply_without_reopening_it() -> anyhow::Result<(
     test_cx(&theme, |cx| r.open_highlights(None, cx));
     let Overlay::Highlights(view) = &r.overlay else { unreachable!() };
     assert_eq!(view.row_subs(), vec![Some("Chapter 1 · p. 12")]);
-    settings.page_numbers = Some(crate::page_layout::PageNumbers::Screen);
+    settings.page_numbers = Some(verso_core::page_layout::PageNumbers::Screen);
     r.store.save_settings(&settings)?;
     test_cx(&theme, |cx| r.on_return(cx));
     let Overlay::Highlights(view) = &r.overlay else { unreachable!() };
@@ -675,8 +681,8 @@ fn auto_rotate_waits_for_plain_reading() {
 
 #[test]
 fn holding_the_footer_band_opens_the_layout_panel() {
-    use crate::page_layout::ProgressLine;
     use verso_core::geom::Point;
+    use verso_core::page_layout::ProgressLine;
     let (mut r, _commands) = test_reader("footer-hold");
     let theme = Theme::for_dpi(150);
     r.pages = 20;

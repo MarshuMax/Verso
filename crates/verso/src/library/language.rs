@@ -3,13 +3,13 @@
 //! stamp `en` on books in any language), so a reliable detection beats the
 //! tag.
 use super::epub;
-use super::format::BookFormat;
 use anyhow::{Context, Result, ensure};
 use quick_xml::{Reader, events::Event};
 use serde::{Deserialize, Serialize};
 use std::io::{BufReader, Read, Seek};
 use std::path::Path;
 use verso_core::dictionary::languages::normalize_language;
+use verso_core::library::format::BookFormat;
 use zip::ZipArchive;
 
 /// Bump when detection changes enough that stored results should be redone:

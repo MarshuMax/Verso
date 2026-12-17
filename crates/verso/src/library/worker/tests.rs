@@ -350,7 +350,7 @@ fn unchanged_covers_skip_decoding_and_visible_failures_repair_once() -> Result<(
     finished(&worker);
     let (rebuilt, _) = worker.take_home().expect("a summary without a scope is rebuilt");
     assert!(rebuilt.library_scope.is_some());
-    assert!(!rebuilt.library_counts_stale(std::slice::from_ref(&books), store.settings().text_files()));
+    assert!(!rebuilt.library_counts_stale(std::slice::from_ref(&books), store.config().text_files));
     assert_eq!(store.home_summary(), Some(rebuilt));
     drop(worker);
     // Changing roots across a restart without changing the book list still
@@ -359,7 +359,7 @@ fn unchanged_covers_skip_decoding_and_visible_failures_repair_once() -> Result<(
     let worker = Worker::new(store.clone(), roots.clone(), Waker::new(|| {}));
     finished(&worker);
     let (rebuilt, _) = worker.take_home().expect("stale library_scope across restart is rebuilt");
-    assert!(!rebuilt.library_counts_stale(&roots, store.settings().text_files()));
+    assert!(!rebuilt.library_counts_stale(&roots, store.config().text_files));
     assert_eq!(rebuilt.library_scope.as_ref().map(|s| &s.roots), Some(&roots));
     assert_eq!(store.home_summary(), Some(rebuilt));
     drop(worker);
@@ -574,7 +574,7 @@ fn the_idle_cover_branch_finishes_the_startup_identity_work() -> Result<()> {
         channel,
         store: store.clone(),
         roots: vec![books],
-        text_files: store.settings().text_files(),
+        text_files: store.config().text_files,
         stretch_covers: false,
         tile_sizes: Vec::new(),
         index,
@@ -594,7 +594,7 @@ fn the_idle_cover_branch_finishes_the_startup_identity_work() -> Result<()> {
         collections: None,
         groups: None,
         roots_changed: false,
-        sleep: sleep::Sleep::default(),
+        sleep: sleep::Sleep::new(store.clone()),
         sleep_needed: false,
         identities_owed: true,
         startup_listing: None,

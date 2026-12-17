@@ -5,7 +5,6 @@ use super::{
     tabs::too_long,
 };
 use crate::{
-    annotations::Mark,
     gfx::{HAlign, Icon, TextStyle, Weight},
     i18n::L10n,
     platform::RefreshMode,
@@ -15,6 +14,7 @@ use crate::{
         widget::{DrawCx, Press, PressEvent},
     },
 };
+use verso_core::annotations::mark::Mark;
 use verso_core::geom::Rect;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

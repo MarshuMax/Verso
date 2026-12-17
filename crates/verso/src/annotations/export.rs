@@ -173,8 +173,8 @@ mod tests {
         assert!(md.contains("\n*p. 5 of 412*\n"), "a page without a date");
         assert!(md.ends_with("\n*2026-11-15*\n"), "an unresolved highlight has no page and keeps zone-less dates");
         // Only a highlight that isn't a yellow fill names its style and colour.
-        e.records[1].style = crate::annotations::Style::Underline;
-        e.records[1].color = crate::annotations::Color::Blue;
+        e.records[1].style = verso_core::annotations::mark::Style::Underline;
+        e.records[1].color = verso_core::annotations::mark::Color::Blue;
         let styled = markdown(&e, "2026-11-15 12:00:00");
         assert!(styled.contains("\n*Underline · Blue · p. 5 of 412*\n"), "{styled}");
         assert_eq!(styled.replace("Underline · Blue · ", ""), md);

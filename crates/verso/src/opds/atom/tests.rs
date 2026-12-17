@@ -1,5 +1,5 @@
 use super::*;
-use crate::library::format::BookFormat;
+use verso_core::library::format::BookFormat;
 
 const BASE: &str = "http://192.168.1.20:8080/opds";
 

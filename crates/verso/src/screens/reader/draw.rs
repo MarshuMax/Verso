@@ -15,7 +15,7 @@ impl Reader {
                 }
             }
             let layout = &self.settings.page_layout;
-            if layout.top.on || layout.bottom.on || layout.progress != crate::page_layout::ProgressLine::Off {
+            if layout.top.on || layout.bottom.on || layout.progress != verso_core::page_layout::ProgressLine::Off {
                 let started = Instant::now();
                 let mut data = bar_data(
                     &self.toc,

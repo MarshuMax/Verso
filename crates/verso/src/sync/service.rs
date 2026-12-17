@@ -96,10 +96,7 @@
 //!
 //! The address, username and key never go into the log.
 use super::state::State;
-use super::{
-    Config, Details, Key, Local, Login, Preset, ReadestLogin, Remote, Seen, Server, SyncError, WifiRule, fresh,
-    may_push,
-};
+use super::{Details, Key, Local, Remote, Seen, Server, SyncError, fresh, may_push};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, mpsc};
@@ -107,6 +104,7 @@ use std::time::{Duration, Instant};
 use verso_core::device::{Battery, Waker};
 use verso_core::lock::MutexExt;
 use verso_core::network::{CONNECT_WAIT, Hold, Link, Network};
+use verso_core::sync::config::{Config, Login, Preset, ReadestLogin, WifiRule};
 
 mod clippings;
 mod sign_in;
@@ -286,9 +284,14 @@ pub(crate) struct OpenedBook {
     pub details: Details,
 }
 
+/// Saves Readest's login where the app keeps it, or clears it when the login
+/// is empty; the next read of the configuration has it. Called on
+/// `verso-sync` with no sync lock held. False when it couldn't be saved.
+pub(crate) type SaveReadest = dyn Fn(ReadestLogin) -> bool + Send;
+
 /// What the service asks of the rest of Verso; tests replace it.
 pub(crate) struct Hooks {
-    /// `Settings::progress_sync` now.
+    /// The app's progress sync configuration now.
     pub config: Box<dyn Fn() -> Config + Send>,
     /// The server for a configuration and this device's id.
     pub server: Box<MakeServer>,
@@ -302,11 +305,7 @@ pub(crate) struct Hooks {
     /// Each available library book's file by id, to name again a pending
     /// book whose key no longer holds.
     pub book_paths: Box<dyn Fn() -> HashMap<String, PathBuf> + Send>,
-    /// Saves Readest's login in settings.json, or clears it when the login
-    /// is empty: through `Store::update_settings` in the app, serialized
-    /// with other writers and off the UI thread. False when it couldn't be
-    /// saved.
-    pub save_readest: Box<dyn Fn(ReadestLogin) -> bool + Send>,
+    pub save_readest: Box<SaveReadest>,
     /// Readest's API root; tests point it at a local server.
     pub readest_base: Box<dyn Fn() -> String + Send>,
     /// Now, for sign-in polling and expiry deadlines; tests use a fake clock.
@@ -373,32 +372,18 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock_unpoisoned()
 }
 
-/// Saves Readest's login through `Store::update_settings`, serialized with
-/// the UI's settings writes, so a stale copy never overwrites other edits and
-/// the cached settings the UI reads change with it. Call on `verso-sync`, not
-/// the UI thread, and with no sync lock held across the write.
-fn save_readest_login(store: &crate::store::Store, login: ReadestLogin) -> bool {
-    match store.update_settings(|settings| settings.progress_sync.readest = login) {
-        Ok(_) => true,
-        Err(e) => {
-            log::error!("saving the Readest login: {e:#}");
-            false
-        }
-    }
-}
-
 impl Service {
     /// The service for the device. `store` is a clone without the service
-    /// handles, so the thread holds no cycle back to it.
-    pub fn new(store: crate::store::Store, network: Arc<dyn Network>) -> Arc<Self> {
+    /// handles, so the thread holds no cycle back to it. `save_readest` is
+    /// [`Hooks::save_readest`]: the app keeps the login with its settings.
+    pub fn new(store: crate::store::Store, network: Arc<dyn Network>, save_readest: Box<SaveReadest>) -> Arc<Self> {
         let path = State::path(&store.root());
         let books = store.clone();
         let library = store.clone();
         let paths = store.clone();
-        let login_store = store.clone();
         let highlights = clippings::Hooks::new(&store);
         let hooks = Hooks {
-            config: Box::new(move || store.settings().progress_sync),
+            config: Box::new(move || store.config().progress_sync.clone()),
             server: Box::new(|config, device_id, total| {
                 Box::new(match total {
                     Some(total) => super::kosync::Kosync::bounded(config, device_id, total),
@@ -409,7 +394,7 @@ impl Service {
             seen: Box::new(move |id| books.book(id).sync_seen),
             opened_books: Box::new(move || opened_books(&library)),
             book_paths: Box::new(move || book_paths(&paths)),
-            save_readest: Box::new(move |login| save_readest_login(&login_store, login)),
+            save_readest,
             readest_base: Box::new(|| super::kosync::READEST_SERVER.to_owned()),
             clock: Box::new(Instant::now),
             highlights,
@@ -794,7 +779,7 @@ pub(crate) fn opened_books(store: &crate::store::Store) -> Option<Vec<OpenedBook
     let mut seen_ids = HashSet::new();
     let mut opened = Vec::new();
     for book in library.books {
-        if !book.available || book.id.is_empty() || !super::syncable(&book.path) {
+        if !book.available || book.id.is_empty() || !verso_core::sync::config::syncable(&book.path) {
             continue;
         }
         if !seen_ids.insert(book.id.clone()) {

@@ -195,7 +195,7 @@ fn the_readest_login_is_used_only_under_readest() {
         address: "https://sync.example".into(),
         username: "shared-user".into(),
         key: "shared-key".into(),
-        readest: crate::sync::ReadestLogin {
+        readest: verso_core::sync::config::ReadestLogin {
             username: "reader@example.com".into(),
             key: "readest-key".into(),
             key_id: "key-id".into(),

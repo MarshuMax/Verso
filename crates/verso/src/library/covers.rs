@@ -2,7 +2,6 @@
 //! All source decoding happens on the library thread. Sleep covers are also
 //! prepared there at the panel size into `cache/sleep/covers/`; sleep only
 //! decodes that small PNG.
-use super::format::BookFormat;
 use super::{Book, Cover, LibraryIndex, Stamp, epub, fb2};
 use crate::gfx::Canvas;
 use crate::store::{SleepBackground, Store, atomic_batch, atomic_bytes};
@@ -14,6 +13,7 @@ use std::io::{Cursor, Read};
 use std::path::{Path, PathBuf};
 use verso_core::geom::Rect;
 use verso_core::gfx::{ColorMode, luma};
+use verso_core::library::format::BookFormat;
 
 pub const WIDTH: u32 = 288;
 pub const HEIGHT: u32 = 432;

@@ -158,7 +158,7 @@ fn the_passage_bar_floats_beside_the_selection_on_every_screen() {
             // One tap in the picker saves: a style with the remembered
             // colour, a colour with the remembered style, the selected
             // ones too. A touch outside brings the bar back.
-            use crate::annotations::{Color, Mark, Style};
+            use verso_core::annotations::mark::{Color, Mark, Style};
             let mark = Mark { style: Style::Underline, color: Color::Blue };
             let tap = |bar: &mut SelectionActions, p| {
                 bar.on_gesture(&Gesture::Down(p));

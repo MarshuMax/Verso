@@ -4,10 +4,8 @@
 //! pages.
 use std::borrow::Cow;
 
-use crate::annotations::{Color, Style};
 use crate::gfx::{HAlign, TextRenderer};
 use crate::i18n::L10n;
-use crate::page_layout::PageNumbers;
 use crate::screens::format::{color_name, style_name};
 use crate::screens::{Action, EventCx};
 use crate::store::{Settings, Store, TapZones};
@@ -16,7 +14,9 @@ use crate::ui::theme::{INK2, Theme};
 use crate::ui::widget::DrawCx;
 use crate::ui::widgets::{SideLabel, Step, Stepper};
 use std::time::Instant;
+use verso_core::annotations::mark::{Color, Style};
 use verso_core::geom::Rect;
+use verso_core::page_layout::PageNumbers;
 
 use super::model::{Page, Row, RowEvent, RowId, Section};
 use super::{Env, PageId, PendingSave, draw_zones, join, save};
@@ -508,7 +508,7 @@ impl Page for HighlightsPage {
                     colours,
                     Color::ALL.iter().position(|&c| c == mark.color),
                 )
-                .swatches(Color::ALL.map(Color::tint))
+                .swatches(Color::ALL.map(crate::gfx::Tint::of))
                 .keywords(l10n.keywords("highlights-kw-colour")),
             );
         }
@@ -691,7 +691,7 @@ mod tests {
     /// colour screens.
     #[test]
     fn highlights_save_the_default_and_the_colour_row_shows_only_on_colour_screens() {
-        use crate::annotations::Mark;
+        use verso_core::annotations::mark::Mark;
         let dir = tempfile::tempdir().unwrap();
         let gray = Store::at(dir.path().join("data"));
         let colour = gray.clone().with_color(verso_core::gfx::ColorMode::Color32);

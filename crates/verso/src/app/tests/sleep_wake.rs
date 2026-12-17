@@ -281,8 +281,8 @@ fn a_sensor_reading_reaches_the_store() {
 /// sending is Automatic; over a book, the reader's wake pull does.
 #[test]
 fn a_wake_without_a_book_sends_what_is_waiting() {
-    use crate::sync::Direction;
     use crate::sync::service::{Offline, Reach, Trigger, tests::setup_with};
+    use verso_core::sync::config::Direction;
     let reach: Box<Reach> = Box::new(|trigger, _, _| if trigger == Trigger::Sleep { Err(Offline) } else { Ok(None) });
     let sync = setup_with(Some(Direction::Automatic), reach);
     sync.config.lock().unwrap().check = Direction::Manual;

@@ -15,6 +15,7 @@
 use tiny_skia::{FillRule, Paint, Path, PathBuilder, PixmapMut, Stroke, Transform};
 
 use crate::platform::Orientation;
+use verso_core::annotations::mark::Color as HighlightColor;
 use verso_core::geom::Rect;
 use verso_core::gfx::{ColorMode, dither_row, dither_row_from, luma};
 
@@ -75,6 +76,16 @@ pub struct Tint {
     line_dark: Color,
 }
 impl Tint {
+    /// How a colour screen draws a highlight's colour.
+    pub fn of(color: HighlightColor) -> Self {
+        match color {
+            HighlightColor::Yellow => YELLOW,
+            HighlightColor::Orange => ORANGE,
+            HighlightColor::Blue => BLUE,
+            HighlightColor::Pink => PINK,
+            HighlightColor::Green => GREEN,
+        }
+    }
     /// The fill and line stored on the light canvas for `dark` polarity.
     pub const fn shades(self, dark: bool) -> (Color, Color) {
         if dark { (flipped(self.fill_dark), flipped(self.line_dark)) } else { (self.fill, self.line) }

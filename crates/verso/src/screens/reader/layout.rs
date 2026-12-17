@@ -10,12 +10,9 @@
 //! page; Reader Menu → Layout has them), with [sample values](sample_data).
 use super::bars::{self, BarStyle};
 use crate::clock::LocalTime;
-use crate::document::{Alignment, PageMap, PageMapEntry, Position, TocEntry, Typography};
+use crate::document::{PageMap, PageMapEntry, Position, TocEntry};
 use crate::gfx::{HAlign, Weight};
 use crate::i18n::L10n;
-use crate::page_layout::{
-    BAR_MM, Bar, BarItem, MAX_MARGIN_MM, MIN_MARGIN_MM, Margins, PageGeometry, PageLayout, ProgressLine, TICK_MM,
-};
 use crate::platform::RefreshMode;
 use crate::reader::bars::{BarData, ItemText};
 use crate::screens::format::bar_item_label;
@@ -27,7 +24,11 @@ use std::borrow::Cow;
 use std::sync::OnceLock;
 use std::time::Instant;
 use verso_core::device::Battery;
+use verso_core::document::typography::{Alignment, Typography};
 use verso_core::geom::{Point, Rect};
+use verso_core::page_layout::{
+    BAR_MM, Bar, BarItem, MAX_MARGIN_MM, MIN_MARGIN_MM, Margins, PageGeometry, PageLayout, ProgressLine, TICK_MM,
+};
 
 fn bar_labels(l10n: L10n) -> [Cow<'static, str>; 2] {
     [l10n.t("layout-bar-top"), l10n.t("layout-bar-bottom")]

@@ -18,14 +18,13 @@ use import_export::import_summary;
 use view::{bookmark_label, format_page_status};
 
 use crate::{
-    annotations::{Annotation, Collection, Color, Kind, NOTE_LIMIT, Style, export::Export, import::Preview, worker},
+    annotations::{Annotation, Collection, Kind, NOTE_LIMIT, export::Export, import::Preview, worker},
     document::{
         Opening, PageMap, PageNumbering,
         thread::{Command, OpeningRequest, Reply, Resolved, Worker},
     },
     gfx::{HAlign, Icon},
     i18n::L10n,
-    page_layout::PageNumbers,
     platform::TextInput,
     screens::{EventCx, dictionary::style_icon, format::color_name},
     ui::{
@@ -41,7 +40,9 @@ use crate::{
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::path::PathBuf;
+use verso_core::annotations::mark::{Color, Style};
 use verso_core::geom::Rect;
+use verso_core::page_layout::PageNumbers;
 #[derive(Default)]
 pub(super) struct State {
     pub l10n: L10n,

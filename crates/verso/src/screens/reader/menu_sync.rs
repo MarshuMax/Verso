@@ -100,8 +100,8 @@ impl Reader {
     /// A book of text, a PDF or a comic (a PDF opened from a comic file).
     pub(super) fn kind(&self) -> BookKind {
         let comic = || {
-            self.book_path.as_deref().and_then(crate::library::format::BookFormat::from_path)
-                == Some(crate::library::format::BookFormat::Comic)
+            self.book_path.as_deref().and_then(verso_core::library::format::BookFormat::from_path)
+                == Some(verso_core::library::format::BookFormat::Comic)
         };
         match &self.pdf {
             None => BookKind::Text,
@@ -250,7 +250,7 @@ impl Reader {
         }
     }
     /// The hinting pages are drawn in: a PDF has none to choose.
-    pub(super) fn hinting(&self) -> crate::document::FontHinting {
+    pub(super) fn hinting(&self) -> verso_core::document::typography::FontHinting {
         if self.pdf.is_some() { Default::default() } else { self.settings.font_hinting }
     }
     /// The contrast pages are drawn with: the PDF view's, or the text settings'.
@@ -457,14 +457,14 @@ pub(super) fn stable_pages(bars: &BarState, chars: u32, pdf: bool) -> crate::doc
 pub(super) fn page_numbering<'a>(
     map: &'a PageMap,
     hidden: &'a Hidden,
-    mode: crate::page_layout::PageNumbers,
+    mode: verso_core::page_layout::PageNumbers,
     stable: crate::document::GeneratedPages,
 ) -> PageNumbering<'a> {
     PageNumbering { map, mode, hidden, stable }
 }
 pub(super) fn notes_numbering<'a>(
     map: &'a PageMap,
-    mode: crate::page_layout::PageNumbers,
+    mode: verso_core::page_layout::PageNumbers,
     stable: crate::document::GeneratedPages,
 ) -> PageNumbering<'a> {
     PageNumbering { map, mode, hidden: Hidden::none(), stable }

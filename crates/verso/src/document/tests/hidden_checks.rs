@@ -178,7 +178,7 @@ pub(super) fn hidden_ranges_checks(engine: &CreEngine, layout: &Layout) {
         &fixtures.join("text.pdf"),
         (layout.width, layout.height),
         150,
-        &crate::page_layout::PageLayout::default(),
+        &verso_core::page_layout::PageLayout::default(),
         None,
         0,
     )

@@ -145,8 +145,8 @@ fn grayscale_pages_restore_after_menus_usb_and_wake_with_or_without_bars() {
             "book".into(),
             1,
             Settings {
-                page_layout: crate::page_layout::PageLayout {
-                    progress: crate::page_layout::ProgressLine::Top,
+                page_layout: verso_core::page_layout::PageLayout {
+                    progress: verso_core::page_layout::ProgressLine::Top,
                     ..with_bars(top, bottom).page_layout
                 },
                 ..Settings::default()

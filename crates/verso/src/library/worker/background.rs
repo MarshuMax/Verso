@@ -460,16 +460,7 @@ impl Background {
             }
         };
         let Some(book) = book else { return };
-        let (width, height) = self.store.panel();
-        if width == 0 || height == 0 {
-            return;
-        }
-        let settings = self.store.settings();
-        let fill = settings.sleep_cover_fit == crate::store::SleepFit::Fill;
-        let background = settings.sleep_cover_background;
-        if let Err(e) = covers::prepare_sleep(&book, &self.store, width, height, fill, background) {
-            log::debug!("preparing sleep cover for {}: {e:#}", book.path.display());
-        }
+        self.sleep.cover(&book);
     }
 
     /// Prepares new sleep pictures and publishes the ready list, also during
@@ -485,7 +476,7 @@ impl Background {
             cached = ready.ready.len();
             channel.sleep_pictures(ready);
         };
-        match self.sleep.pass(&self.store, &interrupted, &mut publish) {
+        match self.sleep.pass(&interrupted, &mut publish) {
             sleep::Outcome::Off => {}
             sleep::Outcome::Interrupted if !prepare => {
                 log::info!("sleep pictures: {cached} cached at startup");

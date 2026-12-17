@@ -33,12 +33,12 @@ use std::time::Instant;
 
 use super::client::{CatalogueClient, ClientError, content_disposition_filename, log_host, save_url_chunked};
 use super::feed::{Access, Acquisition, Entry};
-use crate::library::format::BookFormat;
 use crate::library::{Book, LibraryIndex, intake};
 use crate::net::{FetchError, SaveError};
 use crate::store::{Store, atomic_bytes, set_aside};
 use crate::update::download::Pacer;
 use verso_core::device::Waker;
+use verso_core::library::format::BookFormat;
 use verso_core::lock::MutexExt;
 use verso_core::network::{self, CONNECT_WAIT, Hold, Network, Unreached};
 
@@ -804,7 +804,7 @@ impl Downloads {
         // for the finished file (below); the name check stands either way.
         if format == BookFormat::Text {
             let size = job.acquisition.length.unwrap_or(u64::MAX);
-            intake::text_shown(&self.store.settings().text_files(), &planned, size).map_err(from_intake)?;
+            intake::text_shown(&self.store.config().text_files, &planned, size).map_err(from_intake)?;
         }
         let dir = self.destination()?;
         let cancelled = || self.cancel.load(Ordering::Relaxed);
@@ -960,7 +960,7 @@ impl Downloads {
 
         let name = build_name(job, format, server_name(&answer, &job.acquisition.href))?;
         if format == BookFormat::Text {
-            intake::text_shown(&self.store.settings().text_files(), &name, seen.get()).map_err(from_intake)?;
+            intake::text_shown(&self.store.config().text_files, &name, seen.get()).map_err(from_intake)?;
         }
         if self.cancel.load(Ordering::Relaxed) || !part.cancelled_before_rename() {
             return Err(DownloadError::Cancelled);
@@ -1040,9 +1040,10 @@ impl Downloads {
     /// a folder inside a library root, else the web app's default rule
     /// (the root with the most books).
     fn destination(&self) -> Result<PathBuf, DownloadError> {
-        let roots = self.store.library_folders();
-        if let Some(chosen) = self.store.settings().catalog_folder.as_deref() {
-            match intake::validate_destination(chosen.to_str().unwrap_or(""), &roots, intake::list_names) {
+        let config = self.store.config();
+        let roots = &config.library_folders;
+        if let Some(chosen) = config.catalog_folder.as_deref() {
+            match intake::validate_destination(chosen.to_str().unwrap_or(""), roots, intake::list_names) {
                 Ok(dir) => return Ok(dir),
                 Err(e) => log::info!("catalogue download: the saved folder is unusable ({e}), using the default"),
             }
@@ -1051,7 +1052,7 @@ impl Downloads {
             .store
             .running_library_worker()
             .map_or_else(|| Arc::new(LibraryIndex::default()), |worker| worker.current());
-        intake::default_folder(&index, &roots).ok_or_else(|| DownloadError::Io("no library folder".into()))
+        intake::default_folder(&index, roots).ok_or_else(|| DownloadError::Io("no library folder".into()))
     }
 
     fn records_path(&self) -> PathBuf {
@@ -1352,7 +1353,7 @@ fn build_name(job: &Download, format: BookFormat, server: Option<String>) -> Res
                 // a conflicting compound subtype (`.fb2.zip` over
                 // non-FB2 bytes) does not, and the name then ends in
                 // the format's own extension, as the planned name did.
-                let (stem, ext) = crate::library::format::split_name(&name);
+                let (stem, ext) = verso_core::library::format::split_name(&name);
                 match BookFormat::from_path(Path::new(&name)) {
                     Some(matched) if matched == format => {
                         (stem.to_owned(), ext.unwrap_or_else(|| format.extension()).to_owned())
@@ -1403,7 +1404,7 @@ fn server_name(answer: &crate::net::Answer, href: &str) -> Option<String> {
 /// subtype through the rename).
 fn server_extension(href: &str, format: BookFormat) -> String {
     let Some(name) = href_server_name(href) else { return format.extension().to_owned() };
-    let ext = crate::library::format::split_name(&name).1;
+    let ext = verso_core::library::format::split_name(&name).1;
     match BookFormat::from_path(Path::new(&name)) {
         Some(matched) if matched == format => ext.unwrap_or_else(|| format.extension()).to_owned(),
         _ => format.extension().to_owned(),

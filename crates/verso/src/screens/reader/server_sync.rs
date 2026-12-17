@@ -25,8 +25,9 @@ use super::{EventCx, Reader};
 use crate::document::Position;
 use crate::store::BookState;
 use crate::sync::service::{Book, Job, Reply, Trigger};
-use crate::sync::{Config, Local, Remote, Seen};
+use crate::sync::{Local, Remote, Seen};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use verso_core::sync::config::Config;
 
 #[derive(Default)]
 pub(super) struct State {
@@ -60,7 +61,7 @@ impl Reader {
     /// The book opened with `saved`: a pull goes with its first page.
     pub(super) fn start_sync(&mut self, path: &std::path::Path, saved: &BookState) {
         let config = &self.settings.progress_sync;
-        if !config.on || !crate::sync::syncable(path) {
+        if !config.on || !verso_core::sync::config::syncable(path) {
             return;
         }
         let book = Book {

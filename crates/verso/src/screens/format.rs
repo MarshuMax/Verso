@@ -15,7 +15,6 @@ use verso_update::Error as ReleaseError;
 use verso_update::check::ModuleRefusal;
 use verso_update::launcher::Reason;
 
-use crate::annotations::{Color, Style};
 use crate::clock::LocalDateTime;
 use crate::i18n::L10n;
 use crate::library::Metadata;
@@ -25,14 +24,16 @@ use crate::library::sort::Sort;
 use crate::net::FetchError;
 use crate::online::Error as OnlineError;
 use crate::online::translate::KeyError;
-use crate::page_layout::BarItem;
 use crate::platform::{NetError, ssh};
 use crate::store::AutoRotate;
+use crate::sync::SyncError;
 use crate::sync::service::SignInError;
-use crate::sync::{AddressError, Preset, SyncError};
 use crate::update::download::{DownloadError, MIN_BATTERY};
 use crate::update::{CheckError, CheckFailure, OfferSource, Status};
+use verso_core::annotations::mark::{Color, Style};
 use verso_core::dictionary::languages::normalize_language;
+use verso_core::page_layout::BarItem;
+use verso_core::sync::config::{AddressError, Preset};
 
 const SHORT_MONTH_KEYS: [&str; 12] = [
     "month-short-1",

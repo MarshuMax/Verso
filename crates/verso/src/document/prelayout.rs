@@ -21,11 +21,11 @@ use serde::{Deserialize, Serialize};
 
 use super::background::{BackgroundLayout, Event, Job, Report, key};
 use super::{CreEngine, Document, Layout, Paths};
-use crate::library::format::BookFormat;
 use crate::library::home::Summary;
 use crate::library::sort::{self, Ranks, Sort};
 use crate::library::{Book, LibraryIndex, Stamp};
 use crate::platform::storage::{core_paths, open_store};
+use verso_core::library::format::BookFormat;
 
 /// The argument that starts Verso as the pre-layout process.
 pub const ARG: &str = "--prelayout";
@@ -219,7 +219,8 @@ pub fn candidates_for_job(
         .filter_map(|b| {
             let saved = saved_language(&b.id);
             let language = crate::library::language::resolve(&b.metadata.language, saved.as_ref());
-            let shaping = super::effective_shaping(job.layout.shaping, &language, &b.metadata.title);
+            let shaping =
+                verso_core::document::typography::effective_shaping(job.layout.shaping, &language, &b.metadata.title);
             let rtl = super::book_is_rtl(b.metadata.page_progression, &language);
             let layout = Layout { shaping, rtl, ..job.layout.clone() };
             let book_key = key(&layout, &job.typography, &job.page, job.dpi, job.font_hash, &language);
@@ -707,10 +708,10 @@ fn spawn(job: &Job) -> Result<Child> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::document::{TextShaping, Typography};
     use crate::library::home::{Entry as HomeEntry, Status};
     use crate::library::selection_tests::book;
-    use crate::page_layout::PageLayout;
+    use verso_core::document::typography::{TextShaping, Typography};
+    use verso_core::page_layout::PageLayout;
 
     fn index(books: Vec<Book>) -> LibraryIndex {
         LibraryIndex { books, ..Default::default() }

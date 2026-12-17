@@ -181,7 +181,7 @@ impl Reader {
         }
     }
     /// A new record for the current selection (not yet added or saved).
-    pub(super) fn draft(&self, mark: crate::annotations::Mark) -> Option<crate::annotations::Annotation> {
+    pub(super) fn draft(&self, mark: verso_core::annotations::mark::Mark) -> Option<crate::annotations::Annotation> {
         let s = self.selection.selected.clone()?;
         let service = self.annotations.service.as_ref()?;
         let created = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_nanos().to_string();
@@ -206,7 +206,7 @@ impl Reader {
     }
     /// Saves the selection as a highlight with the remembered style and
     /// colour, or with `picked` in the style picker, which is remembered.
-    pub(super) fn save_highlight(&mut self, picked: Option<crate::annotations::Mark>, cx: &mut EventCx) {
+    pub(super) fn save_highlight(&mut self, picked: Option<verso_core::annotations::mark::Mark>, cx: &mut EventCx) {
         if !self.annotations.can_save() || self.selection.busy() {
             cx.toast(annotations::not_ready(cx.l10n), None);
             return;
@@ -420,7 +420,7 @@ impl Reader {
     }
     /// Page geometry for the open book: fixed-page geometry for PDFs and
     /// comics (ignoring reflowable text margins), reflowable geometry otherwise.
-    pub(super) fn page_geometry(&self, dpi: f32) -> crate::page_layout::PageGeometry {
+    pub(super) fn page_geometry(&self, dpi: f32) -> verso_core::page_layout::PageGeometry {
         if self.pdf.is_some() {
             self.settings.page_layout.fixed_geometry(self.screen.w, self.screen.h, dpi)
         } else {
@@ -433,7 +433,7 @@ impl Reader {
         self.mark_in(t, &self.page_geometry(t.dpi))
     }
     /// Where the bookmark mark hangs in `geometry`.
-    pub(super) fn mark_in(&self, t: &Theme, geometry: &crate::page_layout::PageGeometry) -> Rect {
+    pub(super) fn mark_in(&self, t: &Theme, geometry: &verso_core::page_layout::PageGeometry) -> Rect {
         reader::bookmark_mark(self.screen, geometry.side, |mm| t.mm(mm))
     }
     /// The bookmark corner's side in pixels, when the corner tap is on.

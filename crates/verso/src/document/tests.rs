@@ -2,6 +2,7 @@
 //! the `*_checks` in `tests/` on a single crengine instance.
 
 use super::*;
+use verso_core::document::typography::{Alignment, FontHinting, Paragraphs, effective_shaping};
 
 mod bookmark_checks;
 mod draw_checks;

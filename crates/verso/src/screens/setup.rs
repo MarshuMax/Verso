@@ -772,7 +772,7 @@ impl SetupScreen {
             bool,
             Option<(usize, usize)>,
             bool,
-            crate::page_layout::PageLayout,
+            verso_core::page_layout::PageLayout,
             Vec<Option<crate::ui::widgets::Step>>,
         ),
         bool,
@@ -1030,7 +1030,7 @@ mod tests {
 
     #[test]
     fn your_page_saves_each_change_and_its_picker_takes_every_tap() -> anyhow::Result<()> {
-        use crate::page_layout::BarItem;
+        use verso_core::page_layout::BarItem;
         let dir = tempfile::tempdir()?;
         let store = Store::at(dir.path().to_path_buf());
         let (mut s, t) = setup(&store);

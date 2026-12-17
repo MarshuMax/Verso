@@ -37,16 +37,18 @@ use serde::{Deserialize, Serialize};
 #[allow(unused_imports)]
 pub use settings::MAX_DAILY_GOAL_PAGES;
 pub use settings::{
-    AutoRotate, DRAWER_TILES, FolderPreview, GoalKind, KeptLight, LibraryView, MAX_DAILY_GOAL_MINS, MAX_DRAWER_TILES,
+    AutoRotate, DRAWER_TILES, FolderPreview, KeptLight, LibraryView, MAX_DAILY_GOAL_MINS, MAX_DRAWER_TILES,
     PrelayoutMode, ProgressStyle, Settings, SleepBackground, SleepFit, SleepOrder, SleepShow, UiFont, fix_drawer_tiles,
 };
 #[cfg(test)]
 pub(crate) use settings::{DEFAULT_PAGE_FLASH, LEGACY_DRAWER_TILES};
 use settings::{normalize_settings, read_settings};
 use std::path::{Path, PathBuf};
+use verso_core::config::{CoreConfig, SharedConfig};
 use verso_core::device::AwakeGuard;
 use verso_core::lock::MutexExt;
 use verso_core::paths::CorePaths;
+use verso_core::sync::config::ReadestLogin;
 
 /// One catalogue's shared login, by catalogue id, with the address and
 /// credentials it was built from (an edit rebuilds it): the scheme and
@@ -234,6 +236,9 @@ pub struct Store {
     /// Where everything is, as the app gave it: the data folder (`root`),
     /// word-form packs, downloaded dictionaries, and the storage calls.
     paths: std::sync::Arc<CorePaths>,
+    /// What the core's code and workers read of the settings, pushed here on
+    /// every load and save of `settings.json` (`cache_settings`).
+    config: SharedConfig,
     /// The user's sleep pictures and their prepared copies.
     sleep_pictures: PathBuf,
     sleep_cache: PathBuf,
@@ -345,8 +350,17 @@ pub struct Store {
 impl Store {
     /// A store on `paths`, with the folders of the user's sleep pictures and
     /// of their prepared copies.
+    ///
+    /// Reads the settings, so the core's configuration holds the saved values
+    /// before any worker can start.
     pub fn new(paths: CorePaths, sleep_pictures: PathBuf, sleep_cache: PathBuf) -> Self {
+        let read = read_settings(&paths.data.join("settings.json")).map(normalize_settings);
+        let (settings, cached) = match read {
+            Ok(s) => (s.clone(), Some(s)),
+            Err(e) => (unread_settings(&e), None),
+        };
         Self {
+            config: SharedConfig::new(core_config(&paths, &settings)),
             paths: std::sync::Arc::new(paths),
             sleep_pictures,
             sleep_cache,
@@ -355,7 +369,7 @@ impl Store {
             selected_home: Default::default(),
             opened_leader: Default::default(),
             settings_saves: Default::default(),
-            settings_cache: Default::default(),
+            settings_cache: std::sync::Arc::new(std::sync::Mutex::new(cached)),
             l10n_override: None,
             settings_write: Default::default(),
             catalogs_cache: Default::default(),
@@ -513,6 +527,7 @@ impl Store {
     fn without_services(&self, keep_library_worker: bool) -> Self {
         let Self {
             paths,
+            config,
             sleep_pictures,
             sleep_cache,
             dictionary_downloads: _,
@@ -556,6 +571,7 @@ impl Store {
         } = self;
         Self {
             paths: paths.clone(),
+            config: config.clone(),
             sleep_pictures: sleep_pictures.clone(),
             sleep_cache: sleep_cache.clone(),
             dictionary_downloads: Default::default(),
@@ -619,6 +635,7 @@ impl Store {
         if let Some(inner) = slot.upgrade() {
             return crate::library::worker::Worker::from_inner(inner);
         }
+        self.retry_unread_settings();
         let context = self.library_worker_context();
         let worker = crate::library::worker::Worker::new(context, self.library_folders(), waker);
         *slot = worker.weak();
@@ -656,13 +673,33 @@ impl Store {
     /// The defaults while `settings.json` can't be read (see `read_settings`);
     /// they aren't cached, so the next call reads it again.
     pub fn settings(&self) -> Settings {
-        self.settings_to_edit().unwrap_or_else(|e| {
-            static LOGGED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-            if !LOGGED.swap(true, std::sync::atomic::Ordering::Relaxed) {
-                log::error!("reading settings, using the defaults: {e:#}");
-            }
-            normalize_settings(Settings::default())
-        })
+        self.settings_to_edit().unwrap_or_else(|e| unread_settings(&e))
+    }
+    /// What the core's code and workers read of the settings. Use it, not
+    /// `settings`, in the modules that become `verso-core`.
+    pub fn config(&self) -> std::sync::Arc<CoreConfig> {
+        self.config.get()
+    }
+    /// Changes the configuration as the app's push does, without settings.
+    #[cfg(test)]
+    pub fn edit_config(&self, edit: impl FnOnce(&mut CoreConfig)) {
+        let mut config = CoreConfig::clone(&self.config());
+        edit(&mut config);
+        self.config.set(config);
+    }
+    /// Reads settings that couldn't be read before, so a worker about to
+    /// start doesn't get the defaults that stood in for them.
+    fn retry_unread_settings(&self) {
+        if self.settings_cache.lock_unpoisoned().is_none() {
+            self.settings();
+        }
+    }
+    /// The one place settings become current: caches them and pushes what the
+    /// core reads of them. Every load and save comes through here, and the
+    /// cache's lock keeps both in the same order.
+    fn cache_settings(&self, cache: &mut Option<Settings>, settings: Settings) {
+        self.config.set(core_config(&self.paths, &settings));
+        *cache = Some(settings);
     }
     /// The settings to change and save, or why they can't be read.
     fn settings_to_edit(&self) -> Result<Settings> {
@@ -671,7 +708,7 @@ impl Store {
             return Ok(cached.clone());
         }
         let s = normalize_settings(read_settings(&self.paths.data.join("settings.json"))?);
-        *slot = Some(s.clone());
+        self.cache_settings(&mut slot, s.clone());
         Ok(s)
     }
     /// Overwrites all settings. Tests only: elsewhere `update_settings`
@@ -704,9 +741,22 @@ impl Store {
     fn write_settings_locked(&self, s: &Settings) -> Result<(u64, u64)> {
         let s = normalize_settings(s.clone());
         atomic(&self.paths.data.join("settings.json"), &s)?;
-        *self.settings_cache.lock_unpoisoned() = Some(s);
+        self.cache_settings(&mut self.settings_cache.lock_unpoisoned(), s);
         let before = self.settings_saves.fetch_add(1, std::sync::atomic::Ordering::Release);
         Ok((before, before + 1))
+    }
+    /// Saves Readest's login, or clears it when it is empty, for the sync
+    /// service: serialized with the UI's settings writes, so a stale copy never
+    /// overwrites other edits. Call it off the UI thread. False when it
+    /// couldn't be saved.
+    fn save_readest_login(&self, login: ReadestLogin) -> bool {
+        match self.update_settings(|settings| settings.progress_sync.readest = login) {
+            Ok(_) => true,
+            Err(e) => {
+                log::error!("saving the Readest login: {e:#}");
+                false
+            }
+        }
     }
     /// A clone whose `l10n` is `l10n` whatever the saved language, for
     /// building screens' text in another language (settings search indexes
@@ -1168,7 +1218,12 @@ impl Store {
     }
     /// Catalogue book downloads and the `verso-opds-download` thread.
     pub fn catalog_downloads(&self) -> std::sync::Arc<crate::opds::downloads::Downloads> {
-        self.catalog_downloads.get_or_init(|| crate::opds::downloads::Downloads::new(self, self.wifi())).clone()
+        self.catalog_downloads
+            .get_or_init(|| {
+                self.retry_unread_settings();
+                crate::opds::downloads::Downloads::new(self, self.wifi())
+            })
+            .clone()
     }
     /// Test-only: register `service` as this store's catalogue download
     /// service, as `catalog_downloads` would have made it, so a removal
@@ -1212,7 +1267,13 @@ impl Store {
     }
     /// Progress sync. Its thread holds a clone without the service handles.
     pub fn sync(&self) -> &std::sync::Arc<crate::sync::service::Service> {
-        self.sync.get_or_init(|| crate::sync::service::Service::new(self.dictionary_context(), self.wifi()))
+        self.sync.get_or_init(|| {
+            self.retry_unread_settings();
+            let store = self.dictionary_context();
+            let login_store = store.clone();
+            let save_login = Box::new(move |login| login_store.save_readest_login(login));
+            crate::sync::service::Service::new(store, self.wifi(), save_login)
+        })
     }
     /// Progress sync if it has started: Settings reads its status without
     /// starting it.
@@ -1287,12 +1348,12 @@ impl Store {
         self.paths.wordforms.clone()
     }
     pub fn library_folders(&self) -> Vec<PathBuf> {
-        self.folder_paths(&self.settings())
+        self.config().library_folders.clone()
     }
     /// The library roots a settings snapshot names, `VERSO_BOOKS` included,
     /// for a caller already holding the settings (so it is read once).
     pub fn folder_paths(&self, settings: &Settings) -> Vec<PathBuf> {
-        folder_paths_with(&self.paths, settings.clone(), std::env::var_os("VERSO_BOOKS"))
+        folder_paths_with(&self.paths, settings, std::env::var_os("VERSO_BOOKS"))
     }
     /// `VERSO_BOOKS` replaces the saved folder list (for development).
     pub fn library_folders_overridden() -> bool {
@@ -1478,15 +1539,35 @@ pub fn narrowed_to(folders: &[PathBuf], folder: &Path) -> Option<Vec<PathBuf>> {
     Some(result)
 }
 
+/// The defaults, for settings that can't be read; logged once.
+fn unread_settings(error: &anyhow::Error) -> Settings {
+    static LOGGED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if !LOGGED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+        log::error!("reading settings, using the defaults: {error:#}");
+    }
+    normalize_settings(Settings::default())
+}
+
+/// What the core reads of `settings`.
+fn core_config(paths: &CorePaths, settings: &Settings) -> CoreConfig {
+    CoreConfig {
+        library_folders: folder_paths_with(paths, settings, std::env::var_os("VERSO_BOOKS")),
+        text_files: settings.text_files(),
+        stretch_covers: settings.stretch_covers,
+        catalog_folder: settings.catalog_folder.clone(),
+        progress_sync: settings.progress_sync.clone(),
+    }
+}
+
 fn folder_paths_with(
     paths: &CorePaths,
-    settings: Settings,
+    settings: &Settings,
     override_folders: Option<std::ffi::OsString>,
 ) -> Vec<PathBuf> {
     let folders = override_folders
         .map(|value| std::env::split_paths(&value).collect())
-        .or(settings.library_folders)
-        .or_else(|| settings.library_folder.map(|p| vec![p]))
+        .or_else(|| settings.library_folders.clone())
+        .or_else(|| settings.library_folder.clone().map(|p| vec![p]))
         .unwrap_or_else(|| paths.library_folders.clone());
     let mut resolved = Vec::new();
     for folder in folders {
@@ -1505,7 +1586,7 @@ fn folder_paths_with(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::document::Typography;
+    use verso_core::document::typography::Typography;
     #[test]
     fn koreader_seen_and_pdf_view_round_trip_and_are_left_out_when_unset() -> Result<()> {
         let plain = serde_json::to_string(&BookState::default())?;
@@ -1724,6 +1805,7 @@ mod tests {
         // Settings too: an unreadable file shows the defaults and isn't
         // overwritten by them; an invalid one is set aside.
         std::fs::create_dir(dir.path().join("settings.json"))?;
+        let store = Store::at(dir.path().to_path_buf());
         assert_eq!(store.settings().page_flash, Settings::default().page_flash);
         assert!(store.update_settings(|s| s.page_flash = 3).is_err());
         assert!(dir.path().join("settings.json").is_dir());
@@ -1737,9 +1819,9 @@ mod tests {
     #[test]
     fn settings_are_cached_across_clones_and_updated_on_save() -> Result<()> {
         let dir = tempfile::tempdir()?;
+        std::fs::write(dir.path().join("settings.json"), r#"{"page_flash":12,"hostname":"bad host!"}"#)?;
         let store = Store::at(dir.path().to_path_buf());
         let clone = store.clone();
-        std::fs::write(dir.path().join("settings.json"), r#"{"page_flash":12,"hostname":"bad host!"}"#)?;
         let initial = store.settings();
         assert_eq!(initial.page_flash, 12);
         assert_eq!(initial.hostname, verso_mdns::DEFAULT_LABEL);
@@ -1764,6 +1846,78 @@ mod tests {
         assert_eq!(clone.settings().page_flash, 4);
         Ok(())
     }
+    /// The core's workers get the settings as configuration: their first job
+    /// runs on the saved values, even when the file couldn't be read as Verso
+    /// started, and a later save reaches a running one. (A running library
+    /// worker is handed changes by the Library screen:
+    /// `a_text_files_change_rescans`.)
+    #[test]
+    fn workers_start_on_the_saved_settings_and_follow_changes() -> Result<()> {
+        use crate::sync::SyncError;
+        use crate::sync::service::{Ask, Asker};
+        let dir = tempfile::tempdir()?;
+        let (data, books) = (dir.path().join("data"), dir.path().join("books"));
+        std::fs::create_dir_all(&books)?;
+        std::fs::write(books.join("novel.txt"), "Once upon a time. ".repeat(10_000))?;
+        std::fs::write(books.join("notes.md"), "# Notes")?;
+        std::fs::create_dir_all(data.join("settings.json"))?;
+        let store = Store::at(data.clone());
+        assert!(store.config().text_files.show, "the defaults stand in for settings that can't be read");
+        std::fs::remove_dir(data.join("settings.json"))?;
+        let saved = Settings {
+            library_folders: Some(vec![books.clone()]),
+            text_files: false,
+            stretch_covers: true,
+            ..Settings::default()
+        };
+        std::fs::write(data.join("settings.json"), serde_json::to_vec(&saved)?)?;
+
+        let worker = store.library_worker(verso_core::device::Waker::new(|| {}));
+        let started = std::time::Instant::now();
+        while worker.scanned().is_none() {
+            assert!(started.elapsed().as_secs() < 10, "the first pass ends");
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        assert_eq!(worker.scanned(), Some(vec![books]));
+        let names: Vec<_> = worker.current().books.iter().map(|b| b.path.file_name().unwrap().to_owned()).collect();
+        assert_eq!(names, ["notes.md"], "text files are off");
+        assert!(!worker.set_stretch_covers(true), "stretched from the start");
+
+        let service = store.sync().clone();
+        let check = || {
+            let id = service.ask(Asker::Settings, Ask::Check);
+            service.wait_idle();
+            service.answer(id)
+        };
+        assert_eq!(check(), Some(Err(SyncError::Off)));
+        store.update_settings(|s| s.progress_sync.on = true)?;
+        assert_eq!(check(), Some(Err(SyncError::NoLogin)), "the running service sees sync On");
+        Ok(())
+    }
+    #[test]
+    fn saving_the_login_uses_the_settings_writer_and_updates_the_cache() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::at(dir.path().to_path_buf());
+        store.update_settings(|s| s.page_flash = 2).unwrap();
+        let saves = store.settings_saves();
+        let login = ReadestLogin { username: "me@example.com".into(), key: "abc123".into(), key_id: "key-id".into() };
+        assert!(store.save_readest_login(login.clone()));
+        assert_eq!(store.settings_saves(), saves + 1);
+        let settings = store.settings();
+        assert_eq!(settings.progress_sync.readest, login);
+        assert_eq!(settings.page_flash, 2, "a concurrent edit is kept");
+        let disk: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(dir.path().join("settings.json")).unwrap()).unwrap();
+        assert_eq!(disk["progress_sync"]["readest"]["username"], "me@example.com");
+        assert_eq!(disk["progress_sync"]["readest"]["key"], "abc123");
+        assert_eq!(disk["progress_sync"]["readest"]["key_id"], "key-id");
+
+        assert!(store.save_readest_login(ReadestLogin::default()));
+        let settings = store.settings();
+        assert_eq!(settings.progress_sync.readest, ReadestLogin::default());
+        assert_eq!(settings.page_flash, 2, "clearing keeps other edits");
+    }
+
     #[test]
     fn saving_settings_is_noticed_by_clones() -> Result<()> {
         let root = std::env::temp_dir().join(format!("verso-store-saves-{}", std::process::id()));
@@ -1847,15 +2001,15 @@ mod tests {
     fn folder_lists_preserve_spaces_and_override_legacy_settings() {
         let paths = test_paths("/data".into());
         let mut settings = Settings { library_folder: Some("/old".into()), ..Default::default() };
-        assert_eq!(folder_paths_with(&paths, settings.clone(), None), vec![PathBuf::from("/old")]);
+        assert_eq!(folder_paths_with(&paths, &settings, None), vec![PathBuf::from("/old")]);
         settings.library_folders =
             Some(vec!["/mnt/us/documents".into(), "/mnt/us/My Library".into(), "/mnt/us/My Library".into()]);
         assert_eq!(
-            folder_paths_with(&paths, settings.clone(), None),
+            folder_paths_with(&paths, &settings, None),
             vec![PathBuf::from("/mnt/us/documents"), PathBuf::from("/mnt/us/My Library")]
         );
         assert_eq!(
-            folder_paths_with(&paths, settings, Some("/override one:/override two".into())),
+            folder_paths_with(&paths, &settings, Some("/override one:/override two".into())),
             vec![PathBuf::from("/override one"), PathBuf::from("/override two")]
         );
     }

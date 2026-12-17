@@ -230,7 +230,7 @@ fn shared_store_handle_reads_current_without_emptying_take_and_adds_without_scan
     let library = dir.path().join("library");
     std::fs::create_dir_all(&library)?;
     let store = Store::at(dir.path().join("data"));
-    store.save_library_folders(vec![library.clone()])?;
+    store.edit_config(|c| c.library_folders = vec![library.clone()]);
 
     let a = store.library_worker(Waker::new(|| {}));
     let b = store.clone().library_worker(Waker::new(|| {}));

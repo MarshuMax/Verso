@@ -1275,8 +1275,9 @@ pub(super) mod tests {
     /// drawer and toasts *Sync now*'s result.
     #[test]
     fn sync_tile_shows_unless_off_and_toasts_the_result() {
-        use crate::sync::{Config, Direction, service::tests::setup_with};
+        use crate::sync::service::tests::setup_with;
         use top_drawer::Tile;
+        use verso_core::sync::config::{Config, Direction};
         let mut d = drawer_app(true, true);
         let sync = setup_with(Some(Direction::Manual), Box::new(|_, _, _| Ok(None)));
         let store = d.store.clone().with_sync(sync.service.clone());

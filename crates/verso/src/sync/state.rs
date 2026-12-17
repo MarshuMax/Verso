@@ -14,12 +14,13 @@
 //! rebuilt, so a missing or broken file loads empty (a broken one set aside
 //! as `.bad`) with a new device id; load it once and keep it. One that can't
 //! be read isn't replaced: the worker reads it again before each job.
-use super::{Details, Key, Local, Matching, Position, Remote};
+use super::{Details, Key, Local, Position, Remote};
 use crate::library::Stamp;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
+use verso_core::sync::config::Matching;
 
 pub const FILE: &str = "sync-state.json";
 /// Books whose refusal is remembered; the oldest record goes first.
@@ -55,7 +56,7 @@ pub struct State {
     /// dropped instead of failing the whole file.
     #[serde(deserialize_with = "read_refused")]
     pub refused: BTreeMap<String, Remote>,
-    /// The [`super::Login::fingerprint`] that `pushed`, `refused`, and
+    /// The [`verso_core::sync::config::Login::fingerprint`] that `pushed`, `refused`, and
     /// `backfilled` belong to.
     #[serde(alias = "refused_login")]
     pub login: String,

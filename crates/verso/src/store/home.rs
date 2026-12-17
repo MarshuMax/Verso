@@ -68,7 +68,7 @@ impl Store {
         index: &LibraryIndex,
         counts: (usize, usize, usize),
         roots: &[std::path::PathBuf],
-        text_files: crate::library::format::TextFiles,
+        text_files: verso_core::library::format::TextFiles,
         cancelled: &dyn Fn() -> bool,
     ) -> Result<(Summary, bool)> {
         self.rebuild_home_summary_with_ids(index, counts, roots, text_files, None, cancelled)
@@ -79,7 +79,7 @@ impl Store {
         index: &LibraryIndex,
         counts: (usize, usize, usize),
         roots: &[std::path::PathBuf],
-        text_files: crate::library::format::TextFiles,
+        text_files: verso_core::library::format::TextFiles,
         saved: Option<BookStateIds>,
         cancelled: &dyn Fn() -> bool,
     ) -> Result<(Summary, bool)> {
@@ -155,7 +155,7 @@ impl Store {
         touched: &[String],
         counts: (usize, usize, usize),
         roots: &[std::path::PathBuf],
-        text_files: crate::library::format::TextFiles,
+        text_files: verso_core::library::format::TextFiles,
     ) -> Result<Option<(Summary, bool)>> {
         let mut guard = SUMMARY_WRITE.lock().unwrap();
         *guard += 1;
@@ -207,7 +207,7 @@ impl Store {
     #[cfg(test)]
     pub fn rebuild_home_summary(&self, index: &LibraryIndex) -> Result<Summary> {
         let roots = self.library_folders();
-        let text_files = self.settings().text_files();
+        let text_files = self.config().text_files;
         let counts = crate::library::collections::Collections::from_index(index, &roots).top_level_counts(&roots);
         self.rebuild_home_summary_until(index, counts, &roots, text_files, &|| false).map(|(summary, _)| summary)
     }
@@ -581,7 +581,7 @@ mod tests {
                 &rebuild_index,
                 (0, 0, 2),
                 &[],
-                crate::library::format::TextFiles::default(),
+                verso_core::library::format::TextFiles::default(),
                 &|| {
                     calls.set(calls.get() + 1);
                     if calls.get() == 2 {
@@ -645,7 +645,7 @@ mod tests {
                     &index,
                     (0, 0, 0),
                     &[],
-                    crate::library::format::TextFiles::default(),
+                    verso_core::library::format::TextFiles::default(),
                     &|| true
                 )
                 .is_err()
@@ -661,7 +661,7 @@ mod tests {
         let root = std::env::temp_dir().join(format!("verso-home-counts-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let store = Store::at(root.clone());
-        store.save_library_folders(vec!["/books".into()])?;
+        store.edit_config(|c| c.library_folders = vec!["/books".into()]);
         let mut b0 = book(0);
         b0.path = "/books/loose.epub".into();
         let mut b1 = book(1);
@@ -679,10 +679,10 @@ mod tests {
         assert_eq!((after.library_root_count, after.library_folders, after.library_books), (1, 1, 2));
         // The save keeps the counts' scope: a folder or text-file change
         // still makes them stale.
-        let text_files = store.settings().text_files();
+        let text_files = store.config().text_files;
         assert!(!after.library_counts_stale(&["/books".into()], text_files));
         assert!(after.library_counts_stale(&["/other".into()], text_files));
-        let shown = crate::library::format::TextFiles { show: !text_files.show, ..text_files };
+        let shown = verso_core::library::format::TextFiles { show: !text_files.show, ..text_files };
         assert!(after.library_counts_stale(&["/books".into()], shown));
         // A complete summary from before scopes existed is recounted once.
         let legacy = Summary { library_scope: None, ..after };
@@ -712,7 +712,7 @@ mod tests {
             },
         )?;
         let roots = store.library_folders();
-        let text_files = store.settings().text_files();
+        let text_files = store.config().text_files;
         let (with_set, _) =
             store.rebuild_home_summary_with_ids(&index, (1, 0, 6), &roots, text_files, None, &|| false)?;
         let opened_with_set = store.opened();
@@ -737,7 +737,7 @@ mod tests {
         crate::library::PathChange::Add(Box::new(book)).apply_noting_adds(index, &mut touched);
         let roots = store.library_folders();
         let counts = crate::library::collections::Collections::from_index(index, &roots).top_level_counts(&roots);
-        let added = store.add_to_home(index, &touched, counts, &roots, store.settings().text_files())?.is_some();
+        let added = store.add_to_home(index, &touched, counts, &roots, store.config().text_files)?.is_some();
         if !added {
             store.rebuild_home_summary(index)?;
         }
@@ -787,7 +787,7 @@ mod tests {
             let _ = cx;
             let dir = tempfile::tempdir().unwrap();
             let store = Store::at(dir.path().to_path_buf());
-            store.save_library_folders(vec!["/books".into()]).unwrap();
+            store.edit_config(|c| c.library_folders = vec!["/books".into()]);
             let mut index = LibraryIndex::default();
             for (i, &(available, last_opened, pinned_at, position, finished, rereading, dnf, hidden)) in
                 states.iter().enumerate()

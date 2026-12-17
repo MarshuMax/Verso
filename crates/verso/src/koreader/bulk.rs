@@ -351,7 +351,7 @@ pub fn import(
     let error = error.or(highlights_error);
     if written > 0 {
         let roots = store.library_folders();
-        let text_files = store.settings().text_files();
+        let text_files = store.config().text_files;
         let counts = store.home_summary().filter(|s| !s.library_counts_stale(&roots, text_files)).map_or_else(
             || Collections::from_index(index, &roots).top_level_counts(&roots),
             |s| (s.library_root_count, s.library_folders, s.library_books),
@@ -811,7 +811,7 @@ mod tests {
         assert!(run_import(&store, &found, &index).error.is_none());
         let records = Collection::load(&store, &b.annotation_id)?.records;
         let styled: Vec<_> = records.iter().map(|a| (a.quotation.as_str(), a.style, a.color)).collect();
-        use annotations::{Color, Style};
+        use verso_core::annotations::mark::{Color, Style};
         assert_eq!(styled, [("Quote", Style::Strikethrough, Color::Green), ("Later", Style::Underline, Color::Blue)]);
         let p = run_scan(&store, &index, Path::new("/nonexistent"), None).preview;
         assert_eq!((p.restyle_books, p.importable()), (0, false), "nothing left to restyle");
@@ -1055,7 +1055,7 @@ mod tests {
         let (store, index) = library(dir.path(), 2);
         let empty = dir.path().join("empty");
         std::fs::create_dir_all(&empty)?;
-        store.save_library_folders(vec![empty])?;
+        store.edit_config(|c| c.library_folders = vec![empty]);
 
         // Non-spawning: returns None without starting a library worker.
         assert!(store.pause_library_covers().is_none());

@@ -8,11 +8,12 @@
 use super::import::{Preview, records};
 use super::lua::Value;
 use super::tests::record;
-use super::{Annotation, Collection, Color, Kind, Provenance, Style};
+use super::{Annotation, Collection, Kind, Provenance};
 use crate::document::{Opening, Position, TextRange};
 use crate::store::Store;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use tear_pbt::r#gen;
+use verso_core::annotations::mark::{Color, Style};
 
 fn bytes_of(a: &Annotation) -> Vec<u8> {
     serde_json::to_vec(a).unwrap()

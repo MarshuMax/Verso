@@ -2,6 +2,7 @@ use super::state::State;
 use super::*;
 use crate::library::Stamp;
 use md5::{Digest, Md5};
+use verso_core::sync::config::*;
 
 fn remote(timestamp: u64, device_id: &str, position: Option<&str>, percent: Option<f64>) -> Remote {
     Remote {
@@ -660,6 +661,6 @@ fn login_log_label_hides_the_login_and_tells_logins_apart() -> anyhow::Result<()
     let crosspoint = serde_json::from_str::<Config>(r#"{"preset":"crosspoint","username":"u","key":"k"}"#)?;
     assert_eq!(crosspoint.preset, Preset::CrossPoint);
     assert!(crosspoint.has_login());
-    assert_eq!(crate::sync::kosync::base(&crosspoint), crate::sync::kosync::CROSSPOINT_SERVER);
+    assert_eq!(crate::sync::kosync::base(&crosspoint), CROSSPOINT_SERVER);
     Ok(())
 }

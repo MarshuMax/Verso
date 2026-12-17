@@ -5,7 +5,6 @@
 //! `Store::update_catalogs` — rather than priming the in-memory
 //! records directly.
 use super::*;
-use crate::library::format::BookFormat;
 use crate::library::intake::FREE_SPACE_RESERVE;
 use crate::net::tests::{Gate, Reply as Serve, Server};
 use crate::opds::feed::{Access, Acquisition, Entry, EntryKind};
@@ -14,6 +13,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::time::Duration;
 use verso_core::device::Waker;
+use verso_core::library::format::BookFormat;
 
 const EPUB: &[u8] = include_bytes!("../../../tests/fixtures/library2.epub");
 const EPUB_TITLE: &str = "Quiet & Calm";
@@ -43,7 +43,7 @@ impl Bench {
         let library = root.join("library");
         std::fs::create_dir_all(&library).unwrap();
         let store = Store::at(root.join("data"));
-        store.save_library_folders(vec![library.clone()]).unwrap();
+        store.edit_config(|c| c.library_folders = vec![library.clone()]);
         store.update_catalogs(|catalogs| catalogs.push(catalog("cat1", "http://127.0.0.1/opds"))).unwrap();
         // The running library worker intake adds books through; wait for
         // its first (empty) scan so later adds are the ones that count.
@@ -321,7 +321,7 @@ fn a_catalog_folder_outside_the_library_falls_back() {
     let b = Bench::new();
     let outside = b.root.join("outside");
     std::fs::create_dir_all(&outside).unwrap();
-    b.store.update_settings(|s| s.catalog_folder = Some(outside.clone())).unwrap();
+    b.store.edit_config(|c| c.catalog_folder = Some(outside.clone()));
     b.serve_book("/book.epub", Serve::Ok(EPUB.to_vec()));
     let job = b.job("e1", "Fallback", &["Author"], Some(EPUB.len() as u64));
     assert_eq!(b.run(&job), Ok(()));
@@ -331,7 +331,7 @@ fn a_catalog_folder_outside_the_library_falls_back() {
     // Inside still wins: a subfolder of the root is honoured.
     let sub = b.root.join("library/Novels");
     std::fs::create_dir_all(&sub).unwrap();
-    b.store.update_settings(|s| s.catalog_folder = Some(sub.clone())).unwrap();
+    b.store.edit_config(|c| c.catalog_folder = Some(sub.clone()));
     let job = b.job("e2", "Nested", &[], Some(EPUB.len() as u64));
     assert_eq!(b.run(&job), Ok(()));
     assert!(sub.join("Nested.epub").exists());
@@ -359,6 +359,7 @@ fn records_are_capped_survive_a_restart_and_prune_with_their_catalogue() {
     // is registered on the bench's store): point the restarted store
     // at it, so its downloads add books through the running worker the
     // way a restarted process's would.
+    restarted_store.edit_config(|c| c.clone_from(&b.store.config()));
     restarted_store.install_library_worker(&b._worker);
     let restarted = restarted_store.catalog_downloads();
     let seen = Arc::new(AtomicUsize::new(0));
@@ -501,6 +502,7 @@ fn records_keep_their_chronology_across_a_restart_for_eviction() {
         let free = b.free.clone();
         Arc::new(move |_| Ok(free.load(Ordering::Relaxed)))
     });
+    restarted_store.edit_config(|c| c.clone_from(&b.store.config()));
     restarted_store.install_library_worker(&b._worker);
     let restarted = restarted_store.catalog_downloads();
     restarted.activate(&Waker::new(|| {}));
@@ -575,6 +577,7 @@ fn a_cold_load_persists_the_filtered_snapshot_for_a_removed_catalogue() {
         let free = b.free.clone();
         Arc::new(move |_| Ok(free.load(Ordering::Relaxed)))
     });
+    fresh_store.edit_config(|c| c.clone_from(&b.store.config()));
     fresh_store.install_library_worker(&b._worker);
     let fresh = fresh_store.catalog_downloads();
     fresh.activate(&Waker::new(|| {}));
@@ -620,6 +623,7 @@ fn an_unreadable_records_file_is_neither_set_aside_nor_written_over() {
         let free = b.free.clone();
         Arc::new(move |_| Ok(free.load(Ordering::Relaxed)))
     });
+    fresh_store.edit_config(|c| c.clone_from(&b.store.config()));
     fresh_store.install_library_worker(&b._worker);
     let fresh = fresh_store.catalog_downloads();
     // The thread loads the records ahead of the job, then the job
@@ -668,7 +672,7 @@ fn a_download_without_a_worker_stays_for_the_next_scan() {
     let library = root.join("library");
     std::fs::create_dir_all(&library).unwrap();
     let store = Store::at(root.join("data"));
-    store.save_library_folders(vec![library.clone()]).unwrap();
+    store.edit_config(|c| c.library_folders = vec![library.clone()]);
     store.update_catalogs(|catalogs| catalogs.push(catalog("cat1", "http://127.0.0.1/opds"))).unwrap();
     // No library worker is started, so intake has nowhere to add it.
     assert!(store.running_library_worker().is_none());
@@ -1120,6 +1124,7 @@ fn oversized_entry_keys_are_compacted_at_derivation_and_round_trip() {
         let free = b.free.clone();
         Arc::new(move |_| Ok(free.load(Ordering::Relaxed)))
     });
+    restarted_store.edit_config(|c| c.clone_from(&b.store.config()));
     restarted_store.install_library_worker(&b._worker);
     let restarted = restarted_store.catalog_downloads();
     restarted.activate(&Waker::new(|| {}));
@@ -1382,7 +1387,7 @@ fn a_store_made_service_drops_with_its_last_store() {
     let library = root.join("library");
     std::fs::create_dir_all(&library).unwrap();
     let store = Store::at(root.join("data"));
-    store.save_library_folders(vec![library.clone()]).unwrap();
+    store.edit_config(|c| c.library_folders = vec![library.clone()]);
     store.update_catalogs(|catalogs| catalogs.push(catalog("cat1", "http://127.0.0.1/opds"))).unwrap();
     let worker = store.library_worker(Waker::new(|| {}));
     let service = store.catalog_downloads();
@@ -1410,7 +1415,7 @@ fn a_with_service_drops_with_its_store() {
     let library = root.join("library");
     std::fs::create_dir_all(&library).unwrap();
     let store = Store::at(root.join("data"));
-    store.save_library_folders(vec![library.clone()]).unwrap();
+    store.edit_config(|c| c.library_folders = vec![library.clone()]);
     store.update_catalogs(|catalogs| catalogs.push(catalog("cat1", "http://127.0.0.1/opds"))).unwrap();
     let service = Arc::new(Downloads::with(store.catalog_context(), Device { reach: Box::new(|_| Ok(None)) }));
     let weak = Arc::downgrade(&service);

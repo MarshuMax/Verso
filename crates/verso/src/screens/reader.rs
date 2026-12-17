@@ -28,14 +28,13 @@ mod selection;
 mod server_sync;
 mod sync_pill;
 use crate::document::{
-    FontFace, Link, Metadata, PageMap, PageNumbering, Position, SelectionQuery, TocEntry, Typography,
+    FontFace, Link, Metadata, PageMap, PageNumbering, Position, SelectionQuery, TocEntry,
     pdf::{self, PdfView},
     thread::{Command, ImageRequest, LAST_PART, LinkRequest, Page, PanelRequest, Reply, SelectionRequest, Worker},
 };
 use crate::gfx::{HAlign, Icon};
 #[cfg(test)]
 use crate::i18n::L10n;
-use crate::page_layout::PageLayout;
 use crate::platform::{KeyAction, RefreshMode, TurnDirection};
 use crate::reader::hidden::Hidden;
 use crate::reader::{self, PageCache, Refresh, TextMap, Zone};
@@ -68,7 +67,9 @@ use selection::SelectionState;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use verso_core::document::typography::Typography;
 use verso_core::geom::Rect;
+use verso_core::page_layout::PageLayout;
 use verso_core::reader::speed::{ReadingSpeed, Sampler, Turn};
 
 pub struct Reader {
@@ -705,8 +706,8 @@ impl Reader {
     pub fn annotations(&mut self, mut book: crate::library::Book, saved: &crate::store::BookState) {
         self.language.tag = book.metadata.language.clone();
         self.page_progression = book.metadata.page_progression;
-        self.comic_progression = (crate::library::format::BookFormat::from_path(&book.path)
-            == Some(crate::library::format::BookFormat::Comic))
+        self.comic_progression = (verso_core::library::format::BookFormat::from_path(&book.path)
+            == Some(verso_core::library::format::BookFormat::Comic))
         .then_some(book.metadata.page_progression)
         .flatten();
         self.language.title = book.metadata.title.clone();

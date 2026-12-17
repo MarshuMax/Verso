@@ -94,7 +94,7 @@ impl View {
         let styles_y = note_y - t.target - gap;
         styles.place(left(styles_y));
         adjust.place(right(styles_y), t);
-        let swatches = || Color::ALL.iter().map(|c| Segment::Swatch(c.tint())).collect();
+        let swatches = || Color::ALL.iter().map(|&c| Segment::Swatch(crate::gfx::Tint::of(c))).collect();
         let colors = color.then(|| {
             let mut colors = Segmented::new(swatches(), 0);
             colors.place(row(styles.rect().y - t.target - gap));
@@ -334,7 +334,7 @@ impl View {
                             row = row.sub(sub.join(" · "));
                         }
                         if a.kind == Kind::Highlight && self.colors.is_some() {
-                            row.swatch = Some(a.color.tint());
+                            row.swatch = Some(crate::gfx::Tint::of(a.color));
                         }
                         row
                     })

@@ -16,7 +16,6 @@
 
 use super::records::{Record, Records};
 use super::session::{Device, Event, Incoming, Space};
-use crate::library::format::BookFormat;
 use crate::library::intake::{self, Hasher, PartFile, Reservation};
 use crate::library::{PathChange, collections, files};
 use crate::screens::format::intake_error_plain;
@@ -25,6 +24,7 @@ use serde_json::{Value, json};
 use std::fs::File;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
+use verso_core::library::format::BookFormat;
 
 pub struct LibraryDevice {
     store: Store,

@@ -5,7 +5,6 @@ use super::COVER_W;
 use crate::gfx::HAlign;
 use crate::i18n::L10n;
 use crate::library::covers::CoverImage;
-use crate::library::format::BookFormat;
 use crate::opds::downloads::{DownloadError, Key, Status, Step};
 use crate::opds::feed::{Access, Acquisition, Entry};
 use crate::platform::KeyAction;
@@ -17,6 +16,7 @@ use crate::ui::theme::{INK, INK2, PAPER, Theme};
 use crate::ui::widget::DrawCx;
 use crate::ui::widgets::{Button, ButtonKind, Sheet};
 use verso_core::geom::Rect;
+use verso_core::library::format::BookFormat;
 
 /// What the book sheet shows, from the download service's status: the
 /// book is in the library, a download is queued or running, it failed

@@ -481,8 +481,8 @@ fn tree(toc: &[TocEntry]) -> (Vec<Option<usize>>, Vec<bool>, Vec<usize>) {
 mod tests {
     use super::*;
     use crate::document::{GeneratedPages, PageMap, PageMapEntry};
-    use crate::page_layout::PageNumbers;
     use verso_core::geom::Point;
+    use verso_core::page_layout::PageNumbers;
 
     fn entry(title: &str, level: usize, page: usize) -> TocEntry {
         TocEntry { title: title.into(), level, page, position: Position(title.into()), y: None }

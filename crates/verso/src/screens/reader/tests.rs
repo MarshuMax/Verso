@@ -27,7 +27,7 @@ fn with_bars(top: bool, bottom: bool) -> Settings {
     settings.page_layout.bottom.on = bottom;
     if !bottom {
         // The default line would stay on its own.
-        settings.page_layout.progress = crate::page_layout::ProgressLine::Off;
+        settings.page_layout.progress = verso_core::page_layout::ProgressLine::Off;
     }
     settings
 }

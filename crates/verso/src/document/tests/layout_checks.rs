@@ -360,7 +360,7 @@ pub(super) fn preview_protocol_checks(engine: CreEngine, paths: Paths, layout: &
 
     // A full resolution finishing while hidden keeps the hide.
     let mut h1_underlined = h1.clone();
-    h1_underlined.style = crate::annotations::Style::Underline;
+    h1_underlined.style = verso_core::annotations::mark::Style::Underline;
     let bookmark = crate::annotations::Annotation { kind: crate::annotations::Kind::Bookmark, ..h1.clone() };
     resolve(3, vec![h0.clone(), h1_underlined, bookmark]);
     let after_resolve = page0();

@@ -10,7 +10,7 @@
 //! address gets a client that allows plain HTTP; any other refuses it,
 //! redirects included.
 use super::clippings::Item;
-use super::{Config, Details, Key, Local, Matching, Preset, Remote, Server, SyncError};
+use super::{Details, Key, Local, Remote, Server, SyncError};
 use crate::document::{Position, pdf};
 use crate::net::{Answer, Client, FetchError};
 use md5::{Digest, Md5};
@@ -18,13 +18,13 @@ use serde_json::Value;
 use std::io::{self, Read, Seek, SeekFrom};
 use std::path::Path;
 use std::time::Duration;
+use verso_core::sync::config::CROSSPOINT_SERVER;
+use verso_core::sync::config::{Config, Matching, Preset};
 
 /// Where BookOrbit serves kosync, under its address.
 pub const BOOKORBIT_PATH: &str = "/api/v1/koreader";
 /// KOReader's public sync server.
 pub const KOREADER_SERVER: &str = "https://sync.koreader.rocks";
-/// CrossPoint Sync's hosted server, kosync at its root.
-pub const CROSSPOINT_SERVER: &str = "https://sync.crosspointreader.com";
 /// Readest's CrossPoint Server, kosync under this root.
 pub const READEST_SERVER: &str = "https://web.readest.com/api/crosspoint";
 /// The `device` our records carry.

@@ -798,7 +798,7 @@ mod tests {
     #[test]
     fn progress_label_shows_page_count_and_the_book_percent_once_known() {
         use crate::document::{PageMap, PageMapEntry};
-        use crate::page_layout::PageNumbers;
+        use verso_core::page_layout::PageNumbers;
         let empty = PageMap::default();
         let screen = PageNumbering {
             stable: GeneratedPages::Screen,

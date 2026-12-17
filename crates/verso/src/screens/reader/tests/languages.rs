@@ -115,7 +115,7 @@ fn online_lookups_use_the_saved_languages() {
 
 #[test]
 fn detected_rtl_language_relayouts_in_full_and_defers_while_trying_text() {
-    use crate::document::TextShaping;
+    use verso_core::document::typography::TextShaping;
     let theme = Theme::for_dpi(150);
     let dir = tempfile::tempdir().unwrap();
     let arabic = "في قديم الزمان كانت هناك مدينة كبيرة يزورها المسافرون من كل مكان لقراءة الكتب والمخطوطات القديمة. ";
@@ -226,7 +226,7 @@ fn detected_rtl_language_relayouts_in_full_and_defers_while_trying_text() {
 
 #[test]
 fn an_untagged_books_shaping_follows_its_library_title() {
-    use crate::document::TextShaping;
+    use verso_core::document::typography::TextShaping;
     let theme = Theme::for_dpi(150);
     let (mut r, _commands) = test_reader("shaping-title");
     let mut book = crate::library::selection_tests::book(1);

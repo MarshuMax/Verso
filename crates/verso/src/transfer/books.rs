@@ -25,12 +25,12 @@ use super::upload::{
 use crate::annotations::{self, Collection, Manifest, export};
 use crate::i18n::L10n;
 use crate::library::collections::{self, Collections};
-use crate::library::format::BookFormat;
 use crate::library::intake::{self, Reservation};
 use crate::library::{self, Book, LibraryIndex, PathChange, files, search};
 #[cfg(test)]
 use crate::library::{Cover, epub};
 use crate::store::{BookState, Store};
+use verso_core::library::format::BookFormat;
 
 /// Everything the Books API handlers need.
 pub struct Books {
@@ -172,7 +172,7 @@ impl Books {
             return intake_error(e);
         }
 
-        let display_stem = crate::library::format::split_name(&name).0.to_owned();
+        let display_stem = verso_core::library::format::split_name(&name).0.to_owned();
         let guard = UploadGuard::start(&*self.activity, display_stem);
         let (target, metadata, fingerprint) =
             match receive_book(body, &mut buf, first_len, &mut reserved, &dest_dir, &name, format) {

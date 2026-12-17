@@ -7,18 +7,19 @@ use std::os::raw::{c_char, c_int};
 use std::path::Path;
 use std::time::Instant;
 
-use crate::library::format::BookFormat;
-use crate::page_layout::PageLayout;
 use anyhow::{Context, Result, bail};
 use crengine_sys as sys;
+use verso_core::library::format::BookFormat;
+use verso_core::page_layout::PageLayout;
 
 const MARKDOWN_CSS: &str = include_str!("markdown.css");
 
 use super::{
-    Alignment, Document, FontFace, FontHinting, Layout, Link, Metadata, Note, Opening, PageInfo, PageList, PageMap,
-    PageMapEntry, Paragraphs, Paths, Position, SearchBatch, SearchHit, SearchStatus, Selection, SelectionQuery,
-    TextRange, TextShaping, TocEntry, Typography, ViewerImage, ViewerPixels,
+    Document, FontFace, Layout, Link, Metadata, Note, Opening, PageInfo, PageList, PageMap, PageMapEntry, Paths,
+    Position, SearchBatch, SearchHit, SearchStatus, Selection, SelectionQuery, TextRange, TocEntry, ViewerImage,
+    ViewerPixels,
 };
+use verso_core::document::typography::{Alignment, FontHinting, Paragraphs, TextShaping, Typography};
 use verso_core::geom::Rect;
 use verso_core::gfx::ColorMode;
 
@@ -550,7 +551,11 @@ impl CreDocument {
         layout: &PageLayout,
         f: impl FnOnce(*mut sys::VersoCreDoc, &sys::VersoCreTypography) -> c_int,
     ) -> Result<c_int> {
-        let face = CString::new(if t.font == super::PUBLISHER_FONT { "Literata" } else { &t.font })?;
+        let face = CString::new(if t.font == verso_core::document::typography::PUBLISHER_FONT {
+            "Literata"
+        } else {
+            &t.font
+        })?;
         let mut t = t.clone();
         t.normalize();
         let px = t.font_px(dpi as f32);
@@ -570,7 +575,7 @@ impl CreDocument {
                 Alignment::Left => 1,
                 Alignment::Justify => 2,
             },
-            publisher: (t.font == super::PUBLISHER_FONT) as c_int,
+            publisher: (t.font == verso_core::document::typography::PUBLISHER_FONT) as c_int,
             weight: t.weight,
             two_pages: two_pages as c_int,
             gamma_index: GAMMA_NONE + t.contrast,
@@ -1349,7 +1354,7 @@ impl CreDocument {
     /// (`SelectionQuery::Geometry`) or annotation geometry, in the same
     /// order; None where crengine has no line for it. Empty after other
     /// selections.
-    pub fn selection_lines(&mut self) -> Vec<Option<super::TextLine>> {
+    pub fn selection_lines(&mut self) -> Vec<Option<verso_core::document::TextLine>> {
         let n = unsafe { sys::verso_cre_selection_lines(self.raw, std::ptr::null_mut(), 0) };
         if !(1..=10000).contains(&n) {
             return vec![];
@@ -1361,7 +1366,7 @@ impl CreDocument {
         lines
             .into_iter()
             .map(|l| {
-                (l.baseline >= 0).then_some(super::TextLine {
+                (l.baseline >= 0).then_some(verso_core::document::TextLine {
                     baseline: l.baseline,
                     x_height: l.x_height,
                     underline: l.underline,
@@ -1396,7 +1401,7 @@ impl CreDocument {
         page: usize,
         kept: usize,
         lined: bool,
-    ) -> Option<(Vec<verso_core::geom::Rect>, Vec<Option<super::TextLine>>)> {
+    ) -> Option<(Vec<verso_core::geom::Rect>, Vec<Option<verso_core::document::TextLine>>)> {
         let rc = unsafe {
             sys::verso_cre_annotation_geometry(self.raw, c_int::try_from(page).ok()?, c_int::try_from(kept).ok()?)
         };

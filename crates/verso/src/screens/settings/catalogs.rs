@@ -24,7 +24,6 @@ use crate::screens::format::sync_address_error;
 use crate::screens::{Action, EventCx, RelayoutState, Screen};
 use crate::store::Store;
 use crate::store::{Catalog, MAX_CATALOG_FIELD_BYTES, MAX_CATALOG_URL_BYTES, MAX_CATALOGS};
-use crate::sync::parse_address;
 use crate::ui::gesture::Gesture;
 use crate::ui::theme::Theme;
 use crate::ui::widget::DrawCx;
@@ -33,6 +32,7 @@ use verso_core::device::Waker;
 use verso_core::geom::Rect;
 use verso_core::lock::MutexExt;
 use verso_core::network::{CONNECT_WAIT, Link, Wait};
+use verso_core::sync::config::parse_address;
 
 use super::input_panel::{InputPanel, PanelEvent};
 use super::model::{Page, Row, RowEvent, RowId, Section, Window};

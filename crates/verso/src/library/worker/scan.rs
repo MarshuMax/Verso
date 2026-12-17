@@ -4,7 +4,7 @@
 //! `fingerprint_for_test` call them directly.
 use super::types::{push_error, working_time};
 use super::*;
-use crate::library::format;
+use verso_core::library::format;
 
 pub struct Scan {
     pub index: LibraryIndex,

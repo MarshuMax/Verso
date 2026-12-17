@@ -148,7 +148,7 @@ pub enum LookupEvent {
     /// Highlight was long-pressed: open the style picker (`pick_style`).
     PickStyle,
     /// Save the highlight with what was picked.
-    HighlightAs(crate::annotations::Mark),
+    HighlightAs(verso_core::annotations::mark::Mark),
     Note,
     /// Search the book for the submitted query.
     Search(String),

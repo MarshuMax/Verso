@@ -17,7 +17,7 @@ fn book_page(r: &Reader) -> Option<String> {
         r.stable_pages(),
         crate::i18n::L10n::english(),
     );
-    d.text(crate::page_layout::BarItem::BookPage).map(|t| t.tail)
+    d.text(verso_core::page_layout::BarItem::BookPage).map(|t| t.tail)
 }
 
 fn place_text_page(r: &mut Reader, number: usize, offset: u64) {
@@ -94,10 +94,12 @@ fn book_page_bar_redraws_when_the_text_map_arrives() {
     let name = "stable-pages-redraw";
     remove_store(name);
     let mut settings = Settings::default();
-    settings.page_layout.bottom =
-        crate::page_layout::Bar { on: true, slots: [None, Some(crate::page_layout::BarItem::BookPage), None] };
+    settings.page_layout.bottom = verso_core::page_layout::Bar {
+        on: true,
+        slots: [None, Some(verso_core::page_layout::BarItem::BookPage), None],
+    };
     settings.page_layout.top.on = false;
-    settings.page_layout.progress = crate::page_layout::ProgressLine::Off;
+    settings.page_layout.progress = verso_core::page_layout::ProgressLine::Off;
     let (worker, _commands) = Worker::recording_stub();
     let mut r = Reader::new(
         Rect::new(0, 0, 600, 800),
@@ -224,14 +226,14 @@ fn picture_book_decision_is_latched_when_the_text_map_arrives() {
 #[test]
 fn contents_labels_use_chapter_starts_and_menu_slider_interpolates() {
     use crate::document::TocEntry;
-    use crate::page_layout::PageNumbers;
     use crate::reader::TextMap;
     use crate::screens::reader_menu::slider_offset;
     use std::collections::HashMap;
+    use verso_core::page_layout::PageNumbers;
     let name = "stable-pages-contents";
     remove_store(name);
     let (mut r, _commands) = test_reader(name);
-    r.settings.page_numbers = Some(crate::page_layout::PageNumbers::Book);
+    r.settings.page_numbers = Some(verso_core::page_layout::PageNumbers::Book);
     let t = Theme::for_dpi(300);
     r.pages = 20;
     r.toc = vec![
@@ -245,7 +247,7 @@ fn contents_labels_use_chapter_starts_and_menu_slider_interpolates() {
     starts.insert("c2".to_owned(), 18_000);
     let map = Arc::new(TextMap { length: 40_000, starts, ..Default::default() });
     // With no visible bars, each overlay requests its own redraw.
-    r.settings.page_layout.progress = crate::page_layout::ProgressLine::Off;
+    r.settings.page_layout.progress = verso_core::page_layout::ProgressLine::Off;
     r.settings.page_layout.bottom.on = false;
     r.settings.page_layout.top.on = false;
     for menu in [true, false] {
@@ -282,8 +284,8 @@ fn contents_labels_use_chapter_starts_and_menu_slider_interpolates() {
 fn notes_list_labels_use_the_saved_annotations_offsets() {
     use crate::document::thread::Resolved;
     use crate::document::{GeneratedPages, StablePages};
-    use crate::page_layout::PageNumbers;
     use crate::screens::reader::annotations::{State, View};
+    use verso_core::page_layout::PageNumbers;
     let t = Theme::for_dpi(300);
     let screen = Rect::new(0, 0, 1072, 1448);
     let mut state = State::default();
@@ -351,7 +353,7 @@ fn back_pill_labels_use_the_origins_offset() {
     let name = "stable-pages-back";
     remove_store(name);
     let (mut r, _commands) = test_reader(name);
-    r.settings.page_numbers = Some(crate::page_layout::PageNumbers::Book);
+    r.settings.page_numbers = Some(verso_core::page_layout::PageNumbers::Book);
     let t = Theme::for_dpi(300);
     r.pages = 20;
     place_text_page(&mut r, 7, 7_200);

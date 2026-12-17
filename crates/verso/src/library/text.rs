@@ -69,7 +69,7 @@ fn decode(path: &Path, mut visit: impl FnMut(&str) -> bool) -> Result<()> {
 /// language detected from the opening text. No authors, cover or synopsis.
 pub fn read(path: &Path) -> Result<Metadata> {
     let name = path.file_name().unwrap_or_default().to_string_lossy();
-    Ok(Metadata { title: super::format::split_name(&name).0.to_owned(), ..read_metadata(path)? })
+    Ok(Metadata { title: verso_core::library::format::split_name(&name).0.to_owned(), ..read_metadata(path)? })
 }
 
 /// [`read`] without the title (an upload's `.part` file has the wrong name).

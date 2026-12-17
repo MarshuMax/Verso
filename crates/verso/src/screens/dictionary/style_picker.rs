@@ -4,7 +4,6 @@
 //! remembered choice (`Settings::highlight`) selected. One tap saves: a
 //! style with the remembered colour, or a colour with the remembered style.
 use crate::{
-    annotations::{Color, Mark, Style},
     gfx::Icon,
     ui::{
         gesture::Gesture,
@@ -13,6 +12,7 @@ use crate::{
         widgets::{Segment, Segmented},
     },
 };
+use verso_core::annotations::mark::{Color, Mark, Style};
 use verso_core::geom::Rect;
 
 /// A style's icon, as the Notes list and a highlight's details show it.
@@ -46,7 +46,7 @@ impl StylePicker {
         let icons = Style::ALL.iter().map(|&s| Segment::Icon(style_icon(s))).collect();
         let styles = Segmented::new(icons, Style::ALL.iter().position(|&s| s == mark.style).unwrap_or(0));
         let colors = color.then(|| {
-            let swatches = Color::ALL.iter().map(|c| Segment::Swatch(c.tint())).collect();
+            let swatches = Color::ALL.iter().map(|&c| Segment::Swatch(crate::gfx::Tint::of(c))).collect();
             Segmented::new(swatches, Color::ALL.iter().position(|&c| c == mark.color).unwrap_or(0))
         });
         Self { mark, styles, colors, rect: Rect::default(), outside: false }

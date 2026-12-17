@@ -1,7 +1,6 @@
 use super::sheet::format_buttons;
 use super::worker::COVER_LIMIT;
 use super::*;
-use crate::library::format::BookFormat;
 use crate::net::tests::{Reply as Http, Request, Server};
 use crate::opds::downloads::Step;
 use crate::opds::downloads::{Downloads as DlService, Status as DlStatus};
@@ -9,6 +8,7 @@ use crate::platform::wifi::tests::FakeRadio;
 use crate::platform::wifi::{Keeper, Radio as _};
 use std::sync::Mutex;
 use std::time::Duration;
+use verso_core::library::format::BookFormat;
 
 const SCREEN: Rect = Rect { x: 0, y: 0, w: 1272, h: 1696 };
 

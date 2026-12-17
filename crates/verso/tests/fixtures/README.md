@@ -94,3 +94,8 @@ kavita.opds.xml (Kavita `OpdsService.cs`), standard-ebooks.opds.xml
 (Standard Ebooks `templates/OpdsAcquisitionEntry.php`) and the
 windows-1251 / UTF-16 encoding feeds. None of them carry book text beyond
 short titles.
+
+settings/defaults.json is the `settings.json` a new install saves, and
+settings/changed.json one with every setting changed, saved by Verso 0.6.2 (the
+logins, keys and paths are made up). They stand for existing users' files:
+extend them when a setting is added, but don't change a saved key or value.

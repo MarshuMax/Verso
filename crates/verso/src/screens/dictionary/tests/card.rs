@@ -230,7 +230,7 @@ fn picker_and_typing_expand_temporarily_and_actions_are_direct() {
             .map(|g| lookup.on_gesture(&g, cx))
     });
     assert!(matches!(held, [None, Some(LookupEvent::PickStyle), None]));
-    let mark = crate::annotations::Mark::default();
+    let mark = verso_core::annotations::mark::Mark::default();
     lookup.pick_style(&t, mark, true);
     let strip = lookup.actions[0].rect().union(&lookup.actions[3].rect());
     // The strip's width; its buttons leave the rounding remainder.
@@ -240,9 +240,11 @@ fn picker_and_typing_expand_temporarily_and_actions_are_direct() {
     assert!(tap(&mut lookup, away, &t, screen).is_none());
     assert!(lookup.style_picker().is_none());
     lookup.pick_style(&t, mark, true);
-    let pink = lookup.style_picker().unwrap().color_rect(crate::annotations::Color::Pink).unwrap().center();
+    let pink = lookup.style_picker().unwrap().color_rect(verso_core::annotations::mark::Color::Pink).unwrap().center();
     let saved = tap(&mut lookup, pink, &t, screen);
-    assert!(matches!(saved, Some(LookupEvent::HighlightAs(m)) if m.color == crate::annotations::Color::Pink));
+    assert!(
+        matches!(saved, Some(LookupEvent::HighlightAs(m)) if m.color == verso_core::annotations::mark::Color::Pink)
+    );
     assert!(lookup.style_picker().is_none());
     // A miss offers the query field and Manage dictionaries at once.
     {

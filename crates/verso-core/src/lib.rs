@@ -4,12 +4,19 @@
 //!
 //! This crate never names an app, a platform or a screen.
 
+pub mod annotations;
+pub mod config;
 pub mod device;
 pub mod dictionary;
+pub mod document;
 pub mod geom;
 pub mod gfx;
+pub mod library;
 pub mod lock;
 pub mod network;
+pub mod page_layout;
 pub mod paths;
 pub mod perf;
 pub mod reader;
+pub mod stats;
+pub mod sync;

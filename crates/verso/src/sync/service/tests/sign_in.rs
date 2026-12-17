@@ -1,10 +1,10 @@
 use super::*;
 use crate::net::tests::{Gate, Reply as NetReply, Server};
 use crate::platform::wifi::{Keeper, tests::FakeRadio};
-use crate::sync::ReadestLogin;
 use crate::sync::readest::{self, Error as ReadestError, Poll as ReadestPoll};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
+use verso_core::sync::config::ReadestLogin;
 
 const KEY_ID: &str = "12345678-1234-5678-9abc-def012345678";
 const OTHER_KEY_ID: &str = "87654321-4321-8765-cba9-876543210fed";
@@ -179,7 +179,7 @@ fn a_second_sign_in_replaces_the_first() {
     assert_eq!(t.service.sign_in_step(), SignInStep::SignedIn);
     let login = lock(&t.config).readest.clone();
     assert_eq!(login.username, "me@example.com");
-    assert_eq!(login.key, crate::sync::password_key("new-token"));
+    assert_eq!(login.key, verso_core::sync::config::password_key("new-token"));
     assert_eq!(login.key_id, KEY_ID);
     assert_eq!(server.paths(), ["/device/code", "/device/code", "/device/token"]);
 }
@@ -404,7 +404,7 @@ fn an_approval_that_races_cancel_sleep_or_expiry_is_kept() {
         t.service.wait_idle();
         let login = lock(&t.config).readest.clone();
         assert_eq!(login.username, "me@example.com", "{race}");
-        assert_eq!(login.key, crate::sync::password_key("new-token"));
+        assert_eq!(login.key, verso_core::sync::config::password_key("new-token"));
         assert_eq!(t.service.sign_in_step(), SignInStep::SignedIn);
     }
 }
@@ -422,7 +422,7 @@ fn a_key_saves_only_its_md5() {
     assert_eq!(t.service.sign_in_step(), SignInStep::SignedIn);
     let login = lock(&t.config).readest.clone();
     assert_eq!(login.username, " me@example.com ");
-    assert_eq!(login.key, crate::sync::password_key("access-token-secret"));
+    assert_eq!(login.key, verso_core::sync::config::password_key("access-token-secret"));
     assert_ne!(login.key, "access-token-secret");
     assert_eq!(login.key_id, KEY_ID);
     let saved = serde_json::to_string(&login).unwrap();
@@ -584,7 +584,7 @@ fn malformed_answers_are_checked_before_use() {
     }
     let parsed = readest::parse_token(token().to_string().as_bytes()).unwrap();
     assert_eq!(parsed.username, "reader@example.com");
-    assert_eq!(parsed.key, crate::sync::password_key("secret-access-token"));
+    assert_eq!(parsed.key, verso_core::sync::config::password_key("secret-access-token"));
     assert_eq!(parsed.key_id, KEY_ID);
     for (username, want) in [("", "Readest"), ("\u{7}\n\t", "Readest"), ("ab\u{7}\ncd", "abcd")] {
         let mut v = token();
@@ -745,7 +745,7 @@ fn signing_in_with_a_new_key_lifts_the_401_stop_and_pending_sync_goes_on() {
     tick(&t, Duration::from_secs(5));
     assert_eq!(t.service.sign_in_step(), SignInStep::SignedIn);
     let new_config = lock(&t.config).clone();
-    assert_eq!(new_config.readest.key, crate::sync::password_key("new-token"));
+    assert_eq!(new_config.readest.key, verso_core::sync::config::password_key("new-token"));
     assert_eq!(new_config.readest.key_id, OTHER_KEY_ID);
     assert!(!t.service.status().stopped_for(&new_config), "a new key lifts the 401 stop");
     assert_eq!(t.service.status().last, last, "signing in doesn't touch Status.last");
@@ -1016,28 +1016,4 @@ fn a_saved_readest_login_starts_signed_in() {
     let service = Service::with(State::path(&t.data), hooks);
     service.wait_idle();
     assert_eq!(service.sign_in_step(), SignInStep::SignedIn);
-}
-
-#[test]
-fn saving_the_login_uses_the_settings_writer_and_updates_the_cache() {
-    let dir = tempfile::tempdir().unwrap();
-    let store = crate::store::Store::at(dir.path().to_path_buf());
-    store.update_settings(|s| s.page_flash = 2).unwrap();
-    let saves = store.settings_saves();
-    let login = ReadestLogin { username: "me@example.com".into(), key: "abc123".into(), key_id: KEY_ID.into() };
-    assert!(super::super::save_readest_login(&store, login.clone()));
-    assert_eq!(store.settings_saves(), saves + 1);
-    let settings = store.settings();
-    assert_eq!(settings.progress_sync.readest, login);
-    assert_eq!(settings.page_flash, 2, "a concurrent edit is kept");
-    let disk: serde_json::Value =
-        serde_json::from_str(&std::fs::read_to_string(dir.path().join("settings.json")).unwrap()).unwrap();
-    assert_eq!(disk["progress_sync"]["readest"]["username"], "me@example.com");
-    assert_eq!(disk["progress_sync"]["readest"]["key"], "abc123");
-    assert_eq!(disk["progress_sync"]["readest"]["key_id"], KEY_ID);
-
-    assert!(super::super::save_readest_login(&store, ReadestLogin::default()));
-    let settings = store.settings();
-    assert_eq!(settings.progress_sync.readest, ReadestLogin::default());
-    assert_eq!(settings.page_flash, 2, "clearing keeps other edits");
 }

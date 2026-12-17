@@ -11,11 +11,11 @@
 //! key are secrets and are never logged; the saved login holds only the key's
 //! MD5 ([ReadestLogin]).
 use super::kosync::{READEST_SERVER, is_plain_http};
-use super::{READEST_FALLBACK_USERNAME, ReadestLogin, password_key};
 use crate::net::{Client, FetchError};
 use serde_json::Value;
 use std::fmt;
 use std::time::Duration;
+use verso_core::sync::config::{READEST_FALLBACK_USERNAME, ReadestLogin, password_key};
 
 /// A sign-in answer is a few hundred bytes.
 const MAX_REPLY: u64 = 64 * 1024;

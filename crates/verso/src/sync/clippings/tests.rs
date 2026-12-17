@@ -1,9 +1,10 @@
 use super::*;
-use crate::annotations::{Annotation, Color, Kind, Style};
+use crate::annotations::{Annotation, Kind};
 use crate::document::{Position, TextRange};
 use crate::sync::Key;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
+use verso_core::annotations::mark::{Color, Style};
 
 /// A plain highlight starting at `start`.
 pub(crate) fn record(start: &str) -> Annotation {

@@ -133,14 +133,14 @@ impl Paint {
         let color = canvas.mode() == ColorMode::Color32;
         for mark in marks.iter().filter(|m| m.style == Style::Highlight) {
             if mark.pixels.is_empty() || color {
-                canvas.highlight_rect(mark.rect, mark.color.tint());
+                canvas.highlight_rect(mark.rect, crate::gfx::Tint::of(mark.color));
             } else {
                 canvas.blit_gray(mark.rect, &mark.pixels, mark.rect.w as usize);
             }
         }
         for mark in marks {
             if let Some(line) = mark.style.line(mark.rect, thickness, mark.text, mark.whole) {
-                canvas.mark_line(line, mark.color.tint());
+                canvas.mark_line(line, crate::gfx::Tint::of(mark.color));
             }
         }
     }

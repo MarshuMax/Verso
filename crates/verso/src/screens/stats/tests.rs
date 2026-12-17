@@ -239,8 +239,8 @@ fn a_goal_picked_inline_is_saved_and_shows_at_once() {
 #[test]
 fn the_goal_steps_by_15_minutes_from_off_to_8_hours() {
     use super::overview::{goal_label, stepped_goal};
-    use crate::store::GoalKind;
     use crate::ui::widgets::Step::{Less, More};
+    use verso_core::stats::goal::GoalKind;
     let steps = [(0, More), (15, Less), (60, More), (465, More), (480, More), (20, More), (20, Less), (999, Less)];
     assert_eq!(steps.map(|(goal, step)| stepped_goal(GoalKind::Time, goal, step)), [15, 0, 75, 480, 480, 30, 15, 465]);
     assert_eq!(
@@ -252,8 +252,8 @@ fn the_goal_steps_by_15_minutes_from_off_to_8_hours() {
 #[test]
 fn the_page_goal_steps_on_its_grid_from_off_to_a_thousand() {
     use super::overview::{goal_label, stepped_goal};
-    use crate::store::GoalKind;
     use crate::ui::widgets::Step::{Less, More};
+    use verso_core::stats::goal::GoalKind;
     // 5 up to 50, 10 up to 200, 50 beyond; ends and off-grid values step to
     // the grid's next one that way.
     let steps = [
@@ -286,7 +286,7 @@ fn the_page_goal_steps_on_its_grid_from_off_to_a_thousand() {
 #[test]
 fn switching_the_goal_kind_saves_it_and_shows_that_kinds_kept_value() {
     use crate::stats::aggregate::{Goal, Measure};
-    use crate::store::GoalKind;
+    use verso_core::stats::goal::GoalKind;
     let t = Theme::for_dpi(300);
     let (dir, mut s) = screen_with(&[("2026-12-01", 20)], &t, PORTRAIT);
     s.store
@@ -503,7 +503,7 @@ fn returning_over_the_screen_reads_the_files_again() {
     // Over it, Settings sets a page goal and imports a day; Wi-Fi transfer deletes the book.
     s.store
         .update_settings(|x| {
-            x.daily_goal_kind = crate::store::GoalKind::Pages;
+            x.daily_goal_kind = verso_core::stats::goal::GoalKind::Pages;
             x.daily_reading_goal_mins = 30;
             x.daily_reading_goal_pages = 25;
         })
@@ -542,7 +542,7 @@ fn returning_over_the_screen_reads_the_files_again() {
         ),
         (
             3600,
-            crate::store::GoalKind::Pages,
+            verso_core::stats::goal::GoalKind::Pages,
             crate::stats::aggregate::Goal { measure: crate::stats::aggregate::Measure::Pages, target: 25 },
             "25 pages"
         ),

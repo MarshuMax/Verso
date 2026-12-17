@@ -140,7 +140,7 @@ impl Books {
     pub(super) fn reload_stats_card(&mut self) {
         if self.reader.is_none() && self.home_reading_stats {
             let summary = crate::stats::store::read_summary(&self.store.root());
-            let goal = Goal::from_settings(&self.store.settings());
+            let goal = self.store.settings().goal();
             let (subtitle, short) = stats_subtitles(summary.as_ref(), crate::stats::Day::today(), goal, self.l10n);
             self.home_view.stats_subtitle = subtitle;
             self.home_view.stats_subtitle_short = short;

@@ -378,11 +378,11 @@ fn every_changed_error_type_words_every_variant_as_before() {
     use crate::dictionary::downloads::{InstallError, NetworkError as DictNetwork};
     use crate::dictionary::sets::EditError;
     use crate::dictionary::worker::{ChangeError, DeleteError, FlushError, PrefsError, Warning};
-    use crate::library::format::BookFormat;
     use crate::library::intake;
     use crate::net::FetchError as F;
     use crate::opds::downloads::{DownloadError as CatalogError, NetworkError as CatalogNetwork};
     use std::path::PathBuf;
+    use verso_core::library::format::BookFormat;
 
     let en = en();
     let folders = PathBuf::from("/mnt/us/ext");

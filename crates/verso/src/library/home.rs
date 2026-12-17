@@ -1,10 +1,10 @@
 //! A bounded display cache, never the authoritative reading position.
-use super::format::TextFiles;
 use super::{Book, Metadata};
 use crate::store::BookState;
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::path::PathBuf;
+use verso_core::library::format::TextFiles;
 
 /// Maximum number of books a reader can pin to Home's Recent books row.
 pub const MAX_PINNED: usize = 4;

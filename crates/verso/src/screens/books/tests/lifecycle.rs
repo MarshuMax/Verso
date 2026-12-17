@@ -1073,8 +1073,8 @@ fn finding_notices_animate_dots_after_five_seconds_and_stop_when_done() -> anyho
 
 #[test]
 fn reopening_untagged_rtl_book_uses_saved_language_for_full_shaping() -> anyhow::Result<()> {
-    use crate::document::TextShaping;
     use crate::library::language::{DETECTOR_VERSION, DetectedLanguage};
+    use verso_core::document::typography::TextShaping;
     let (store, root) = collection_fixture("reopen-untagged-rtl")?;
     let mut b = book(1);
     b.metadata.language.clear();
