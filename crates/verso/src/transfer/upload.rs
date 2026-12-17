@@ -55,7 +55,7 @@ pub(super) fn err(status: u16, message: &str) -> Response {
 
 /// What a change refused until Verso restarts says, after Files edited its
 /// data.
-pub(super) fn restart_first(store: &crate::store::Store) -> String {
+pub(super) fn restart_first(store: &crate::app_store::Store) -> String {
     let device = crate::platform::device_name();
     store.l10n().fmt("web-restart-first", &[("device", device.into())])
 }

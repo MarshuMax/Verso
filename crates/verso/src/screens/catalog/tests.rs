@@ -822,7 +822,7 @@ fn rows_and_the_sheet_follow_the_download_status() {
     let gate = Arc::new(ReachGate::default());
     let held = gate.clone();
     let device = Device { reach: Box::new(move |cancelled| held.reach(cancelled)) };
-    let downloads = Arc::new(DlService::with(store.clone(), device));
+    let downloads = Arc::new(DlService::with(store.core().clone(), device));
     store.install_catalog_downloads(downloads.clone());
     let _worker = store.library_worker(verso_core::device::Waker::new(|| {}));
 
@@ -938,7 +938,7 @@ fn open_store(catalog: &SavedCatalog) -> (Store, Arc<DlService>, std::path::Path
     store.update_catalogs(|catalogs| catalogs.push(catalog.clone())).unwrap();
     store.with_space_free(Arc::new(|_| Ok(1 << 40)));
     let device = Device { reach: Box::new(|_| Ok(None)) };
-    let downloads = Arc::new(DlService::with(store.clone(), device));
+    let downloads = Arc::new(DlService::with(store.core().clone(), device));
     store.install_catalog_downloads(downloads.clone());
     // The running worker intake adds through (`library_worker` registers
     // it on the store, as the app's own worker does).
@@ -1055,7 +1055,7 @@ fn open_resolves_an_earlier_sessions_record_through_the_worker_index() {
     let added = status_book(&downloads);
     // A fresh service over the same store, as a new session has: it
     // loads the records (the id) but holds no Book of this session.
-    let fresh = Arc::new(DlService::with(store.clone(), Device { reach: Box::new(|_| Ok(None)) }));
+    let fresh = Arc::new(DlService::with(store.core().clone(), Device { reach: Box::new(|_| Ok(None)) }));
     let mut page = open_page(store, &catalog, fresh.clone());
     settle(&mut page, &t);
     let status = fresh.status();
@@ -1109,8 +1109,10 @@ fn a_deleted_book_says_so_and_offers_download_again() {
         assert!(started.elapsed() < Duration::from_secs(10), "the rescan never dropped the book");
         std::thread::sleep(Duration::from_millis(5));
     }
-    let fresh =
-        Arc::new(DlService::with(store.clone(), crate::opds::downloads::Device { reach: Box::new(|_| Ok(None)) }));
+    let fresh = Arc::new(DlService::with(
+        store.core().clone(),
+        crate::opds::downloads::Device { reach: Box::new(|_| Ok(None)) },
+    ));
     let mut page = open_page(store, &catalog, fresh.clone());
     settle(&mut page, &t);
     let _ = library;

@@ -197,7 +197,7 @@ impl App {
     /// Starts saving `shot` on its own thread.
     pub(super) fn start_screenshot(&mut self, shot: Shot) {
         let Some(services) = &self.services else { return };
-        let (store, waker) = (services.store.dictionary_context(), WakeOnExit(services.waker.clone()));
+        let (store, waker) = (services.store.worker_clone(), WakeOnExit(services.waker.clone()));
         let (tx, rx) = std::sync::mpsc::channel();
         let spawned = std::thread::Builder::new().name("verso-screenshot".into()).spawn(move || {
             // In this order so the sender drops before the waker wakes

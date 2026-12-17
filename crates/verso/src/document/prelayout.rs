@@ -412,7 +412,7 @@ pub struct Runner {
     /// Read-only here: `start` chooses books from it before spawning. A fresh
     /// `open_store()` like the child's, so it holds no started service handles
     /// and can't form an `Arc` cycle with the app's `Store`.
-    store: crate::store::Store,
+    store: crate::app_store::Store,
     /// Starts the child; tests swap it so none is exec'd.
     spawner: fn(&Job) -> Result<Child>,
 }
@@ -1041,7 +1041,7 @@ mod tests {
         std::fs::write(&path, vec![b'a'; MIN_CACHED_SIZE as usize]).unwrap();
         let mut b = at(1, path.to_str().unwrap());
         b.stamp = stamp_of(&path).unwrap();
-        let store = crate::store::Store::at(dir.path().to_path_buf());
+        let store = crate::app_store::Store::at(dir.path().to_path_buf());
         store.save_library(&index(vec![b])).unwrap();
         let job = Job {
             layout: Layout {

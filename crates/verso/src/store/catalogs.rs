@@ -159,7 +159,7 @@ impl Store {
         // unloaded service filters the catalogue at load instead.
         if !removed.is_empty() {
             self.catalog_auths.lock_unpoisoned().retain(|id, _| !removed.iter().any(|r| r == id));
-            if let Some(downloads) = self.catalog_downloads.get() {
+            if let Some(downloads) = self.catalog_downloads_started() {
                 let downloads = downloads.clone();
                 for id in &removed {
                     downloads.forget_catalog(id);

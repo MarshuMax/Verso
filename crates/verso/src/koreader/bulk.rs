@@ -508,6 +508,7 @@ impl Job {
     }
     fn spawn(store: Store, waker: Waker, work: impl FnOnce(&Store, &Reporter, &AtomicBool) + Send + 'static) -> Self {
         let pause = store.pause_library_covers();
+        let store = store.worker_clone();
         let (tx, events) = mpsc::channel();
         let cancel = Arc::new(AtomicBool::new(false));
         let flag = cancel.clone();
@@ -1061,7 +1062,7 @@ mod tests {
         assert!(store.pause_library_covers().is_none());
         assert!(store.pause_library_covers().is_none());
 
-        let worker = store.library_worker(Waker::new(|| {}));
+        let worker = store.library_worker_with(Waker::new(|| {}), || None);
         let deadline = Instant::now() + Duration::from_secs(5);
         while worker.scanned().is_none() {
             assert!(Instant::now() < deadline, "initial library scan did not finish");

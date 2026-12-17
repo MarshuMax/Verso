@@ -4,11 +4,11 @@
 //! pages.
 use std::borrow::Cow;
 
+use crate::app_store::{Settings, Store, TapZones};
 use crate::gfx::{HAlign, TextRenderer};
 use crate::i18n::L10n;
 use crate::screens::format::{color_name, style_name};
 use crate::screens::{Action, EventCx};
-use crate::store::{Settings, Store, TapZones};
 use crate::ui::gesture::Gesture;
 use crate::ui::theme::{INK2, Theme};
 use crate::ui::widget::DrawCx;

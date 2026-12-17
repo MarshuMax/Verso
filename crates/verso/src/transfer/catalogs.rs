@@ -20,8 +20,9 @@ use serde_json::{Value, json};
 use super::http::{Body, Response};
 use super::upload::{ActivitySink, err, read_json, restart_first};
 use super::{Activity, SettingChange};
+use crate::app_store::Store;
 use crate::opds::presets::{PRESETS, new_catalog_id};
-use crate::store::{Catalog, MAX_CATALOG_FIELD_BYTES, MAX_CATALOG_URL_BYTES, MAX_CATALOGS, Store};
+use crate::store::{Catalog, MAX_CATALOG_FIELD_BYTES, MAX_CATALOG_URL_BYTES, MAX_CATALOGS};
 use verso_core::sync::config::{AddressError, parse_address};
 
 /// The longest body: 50 catalogues at their field limits, as escaped JSON

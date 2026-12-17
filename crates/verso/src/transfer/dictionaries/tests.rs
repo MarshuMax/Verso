@@ -580,7 +580,7 @@ fn delete_closes_files_removes_cache_and_only_touches_verso_folder() {
     let (status, _) = env.batch(&dict_files("Gone", "g", Syn::Plain));
     assert_eq!(status, 201);
     // A lookup opens the dictionary in the shared service and builds its cache.
-    let worker = crate::dictionary::worker::Worker::new(env.store.clone(), Waker::new(|| {}));
+    let worker = crate::dictionary::worker::Worker::new(env.store.core().clone(), Waker::new(|| {}));
     worker.lookup("apple".into(), true);
     let started = Instant::now();
     loop {

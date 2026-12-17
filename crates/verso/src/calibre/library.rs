@@ -16,10 +16,10 @@
 
 use super::records::{Record, Records};
 use super::session::{Device, Event, Incoming, Space};
+use crate::app_store::Store;
 use crate::library::intake::{self, Hasher, PartFile, Reservation};
 use crate::library::{PathChange, collections, files};
 use crate::screens::format::intake_error_plain;
-use crate::store::Store;
 use serde_json::{Value, json};
 use std::fs::File;
 use std::io::{self, Write};

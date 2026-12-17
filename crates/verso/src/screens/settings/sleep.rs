@@ -6,12 +6,12 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
 
+use crate::app_store::{Settings, SleepBackground, SleepFit, SleepOrder, SleepShow, Store};
 use crate::gfx::{HAlign, Icon, Weight};
 use crate::i18n::L10n;
-use crate::library::sleep;
+use crate::library::{sleep, sleep_work};
 use crate::platform::RefreshMode;
 use crate::screens::{Action, EventCx, RelayoutState, Screen};
-use crate::store::{Settings, SleepBackground, SleepFit, SleepOrder, SleepShow, Store};
 use crate::ui::gesture::Gesture;
 use crate::ui::theme::{INK, INK_FILL, INK2, PAPER, Theme};
 use crate::ui::widget::DrawCx;
@@ -125,7 +125,7 @@ pub(super) fn options_summary(s: &Settings, l10n: L10n) -> String {
 pub(super) struct SleepPage {
     env: Env,
     /// The library worker's latest pass, for the note's counts.
-    pub(super) pictures: Arc<sleep::Pictures>,
+    pub(super) pictures: Arc<sleep_work::Pictures>,
 }
 
 impl SleepPage {
@@ -327,7 +327,7 @@ pub(super) struct SleepPictureScreen {
     /// clears it.
     thumbs: HashMap<ThumbKey, Option<sleep::Picture>>,
     /// The worker's latest published pass.
-    pub(super) pictures: Arc<sleep::Pictures>,
+    pub(super) pictures: Arc<sleep_work::Pictures>,
 }
 
 /// A cached thumbnail's key: its picture's name and the size it was
@@ -709,11 +709,11 @@ mod tests {
         (value.clone(), row.enabled)
     }
 
-    fn ready(names: &[&str]) -> Arc<sleep::Pictures> {
-        Arc::new(sleep::Pictures {
+    fn ready(names: &[&str]) -> Arc<sleep_work::Pictures> {
+        Arc::new(sleep_work::Pictures {
             ready: names
                 .iter()
-                .map(|name| sleep::Ready { name: (*name).to_owned(), path: PathBuf::new(), thumb: PathBuf::new() })
+                .map(|name| sleep_work::Ready { name: (*name).to_owned(), path: PathBuf::new(), thumb: PathBuf::new() })
                 .collect(),
             skipped: 0,
             subfolders: 0,
@@ -1141,8 +1141,12 @@ mod tests {
                 })
                 .unwrap();
             let mut picker = SleepPictureScreen::new(&t, screen, env(&store));
-            picker.pictures = Arc::new(sleep::Pictures {
-                ready: vec![sleep::Ready { name: "cat.png".into(), path: PathBuf::new(), thumb: thumb_path.clone() }],
+            picker.pictures = Arc::new(sleep_work::Pictures {
+                ready: vec![sleep_work::Ready {
+                    name: "cat.png".into(),
+                    path: PathBuf::new(),
+                    thumb: thumb_path.clone(),
+                }],
                 skipped: 0,
                 subfolders: 0,
             });
@@ -1213,7 +1217,9 @@ mod tests {
             let many: Vec<String> = (0..40).map(|i| format!("picture-{i}.png")).collect();
             let names: Vec<&str> = many.iter().map(String::as_str).collect();
             let mut pictures = (*ready(&names)).clone();
-            pictures.ready.insert(0, sleep::Ready { name: long.into(), path: PathBuf::new(), thumb: PathBuf::new() });
+            pictures
+                .ready
+                .insert(0, sleep_work::Ready { name: long.into(), path: PathBuf::new(), thumb: PathBuf::new() });
             picker.pictures = Arc::new(pictures);
             picker.reload(&t);
             draw(&mut picker, &t, screen);

@@ -10,8 +10,8 @@ use std::time::Duration;
 use anyhow::Result;
 
 use super::{Activity, IDLE, NETWORK_WAIT, POSTPONE_SLEEP, Phase};
+use crate::app_store::Store;
 use crate::platform::wifi;
-use crate::store::Store;
 
 type Hook<T> = Box<dyn Fn() -> T + Send + Sync>;
 type Do<T> = Box<dyn Fn(T) + Send + Sync>;

@@ -8,7 +8,7 @@ use std::sync::LazyLock;
 
 use verso_core::paths::{CorePaths, respelled};
 
-use crate::store::Store;
+use crate::app_store::Store;
 
 /// The device's folders. Built once per process.
 #[derive(Clone, Debug)]

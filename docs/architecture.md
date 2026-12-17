@@ -52,9 +52,9 @@ while keeping `verso`, `crengine-sys`, `tiny-skia`, `image`, codec crates and
 Only `platform/` knows which device it runs on. Everything above uses physical
 units (`mm`/`pt` converted via `Theme::for_dpi`) and `Platform`. Device folders
 come from `platform::storage::paths()`; modules moving to `verso-core` get a
-`CorePaths` (folders, storage sync, free space) at construction instead, through
-`Store::paths()`, read settings only as `Store::config()` (a `CoreConfig`,
-pushed on every settings load and save), and reach Wi-Fi through
+`CorePaths` (folders, storage sync, free space) instead, through `Store::paths()`,
+read settings only as `Store::config()` (a `CoreConfig`, pushed on every
+settings load and save), and reach Wi-Fi through
 `verso_core::network::Network` (`wifi::Keeper` implements it; no holds in
 manual mode). The device's name in
 text comes from `platform::device_name()` ("Kindle", "Kobo" or "Tolino", set
@@ -123,7 +123,7 @@ z-order (bottom to top): active `Screen` → `TopDrawer` → queued startup
 | `verso-position` | Per open `Reader` | Single ordered FIFO writing `books/<id>.json` (`Presented`, `Status`, `Language`, `Seen`, `SyncSeen`), `reading-speed.json`, reading statistics (`stats/`) and syncing `home.json`/`opened.json`. |
 | `verso-sync` | `Store::sync()` (`OnceLock`, lazy, stripped from worker clones) | **Sole owner of `sync-state.json` and every progress-sync request** (kosync over ureq; plain HTTP only for an `http://` sync address). The UI only sends jobs (`Pull`, `Push`, `Flush`, `SyncNow`, `Check`) and takes replies; it never waits. Pushes queue in `pending`; every send GETs first and drops the push when another device read further. Network errors back off (1, 5, 15 min or `Retry-After`), and a 401 stops automatic sync until the login changes. Whether a request may go out, and whether to hold Wi-Fi for it, is the `Reach` hook's call from the trigger and the `WifiRule` setting (`service::reach`): in Automatic Wi-Fi mode open, wake and close hold Wi-Fi when the battery is at the rule's level or charging, and *Sync now* always holds; everything else needs a connection already. A login's first online *Sync now* reads `library.json` and `books/<id>.json` once (`Hooks::opened_books`) to queue every opened book; a `PUT` 404/422 (from Readest also 400) drops only that book. Readest's sign-in with a code and sign-out are jobs here too (`service/sign_in.rs`): they run with sync Off and with no login, poll between other jobs while holding Wi-Fi, end at sleep, and the Server page reads their step from `Shared`. Its key is kept apart from the other servers' login and never goes to them. It also sends highlights to a clippings API (CrossPoint Sync's, Readest's; upload only, `service/clippings.rs`): the reader marks a book due with `Job::Annotated` (no network), and the books go after the positions in a job, limited per job outside *Sync now*, only once the server has the book's position. Sleep's send races Wi-Fi going off, so highlights made just before sleep often wait for the wake. Rules: `sync/service.rs`. |
 | `verso-navigation` | `Books` | Coalescing async writer for `library-navigation.json` and the library sort choice (`library_sort` in `settings.json`, serialized with other settings writers through `Store::update_settings`), queued after the frame presents, so FUSE fsyncs never stall UI turns. |
-| `verso-wifi` / `verso-wifi-bt` | `wifi::Keeper` (one, in `Store`) | **Sole owner of Wi-Fi switches.** Features take a `Hold` (workers may block in `wait_connected`); screens only read `Status`. `-bt` brings Bluetooth back after an off. In Automatic mode it also notes the launch state for `verso.sh` to restore. Rules: `platform/wifi/keeper.rs`. |
+| `verso-wifi` / `verso-wifi-bt` | `wifi::Keeper` (one, in the app's `Store`) | **Sole owner of Wi-Fi switches.** Features take a `Hold` (workers may block in `wait_connected`); screens only read `Status`. `-bt` brings Bluetooth back after an off. In Automatic mode it also notes the launch state for `verso.sh` to restore. Rules: `platform/wifi/keeper.rs`. |
 | `verso-net` | `App` (`DrawerWorker`, `Arc`, lazy; shared by the Top Drawer and Settings → Wi-Fi & transfer) | Reads Wi-Fi, Bluetooth and SSH state and runs SSH start/stop off the UI thread. Each Bluetooth switch gets a one-shot `verso-bluetooth` thread, as it can take tens of seconds. |
 | `transfer` / `web-*` | `transfer::Session` | Active only while Wi-Fi transfer is open: HTTP server (≤12 connection threads, ≤6 per client address), firewall port 80, `verso-mdns`, 10-minute idle stop, 60 s sleep-timeout refresh. |
 | `verso-calibre` | `calibre::Connection` (the Calibre screen) | **Sole owner of `calibre.json` and the calibre socket** while the screen is open: UDP discovery (inbound UDP 8134 opened only for the search, marker `/tmp/verso-calibre-firewall`), then one TCP connection answering calibre's Smart Device App requests (`calibre/session.rs`). Books arrive through `library::intake` and deletes through `files::delete_book`, like Wi-Fi transfer's. Holds Wi-Fi while connected and keeps the device awake on calibre's requests and book bytes, not its keep-alive `NOOP`s; the UI only reads `Status`. |
@@ -448,8 +448,8 @@ and Verso exits with `EXIT_RESTART` (87) for the launcher to relaunch cleanly.
   change (`Action::Language`) is applied only in `App::prepare_rebuild`,
   which rebuilds every screen, as for the interface font. Decimals reach
   Fluent as text from `format::decimal` (Fluent prints a dot).
-- **No `Store` self-cycles:** worker clones strip handles to their own services,
-  including `catalog_downloads` in `Store::catalog_context`.
+- **Two stores, no self-cycles:** `app_store::Store` (settings, device) derefs to
+  the core `store::Store`; core modules name only that, workers its `worker_clone`.
 - **Sort keys are built once** per index or sort change (`library::sort::Keys`;
   Recently read also when the opened order changes), so comparisons never fold
   text or parse numbers.

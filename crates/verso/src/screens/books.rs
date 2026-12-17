@@ -8,6 +8,10 @@
 //! `opening` (books and the reader's replies), `actions` (menus, naming,
 //! deleting), `gesture`, `screen` (`impl Screen`, `draw`), `sheets`, `text` and
 //! `cover_draw`; `rg -n '^//!'` lists the rest.
+use crate::app_store::{
+    LibraryView, ProgressStyle, SleepOrder, SleepShow, Store,
+    navigation::{Choices, Writer as NavigationWriter},
+};
 use crate::document::{
     FontFace, Layout,
     thread::{Command, Reply, Worker},
@@ -36,10 +40,7 @@ use crate::screens::update::{OfferEvent, OfferSheet, UpdateScreen};
 use crate::screens::{
     Action, EventCx, RelayoutState, SEARCH_DEBOUNCE, Screen, SleepArt, TopDrawerBook, TopDrawerBookAction,
 };
-use crate::store::{
-    BookState, FolderPreview, LibraryView, ProgressStyle, SleepOrder, SleepShow, Store,
-    navigation::{Choices, Writer as NavigationWriter},
-};
+use crate::store::BookState;
 use crate::ui::gesture::Gesture;
 use crate::ui::theme::{INK, INK_FILL, INK2, LINE, PAPER, Theme};
 use crate::ui::widget::{DrawCx, Press, PressEvent};
@@ -53,6 +54,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use verso_core::document::typography::Typography;
 use verso_core::geom::{Point, Rect};
+use verso_core::library::preview::FolderPreview;
 use verso_core::page_layout::PageLayout;
 use verso_update::check::Offer;
 

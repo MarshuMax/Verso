@@ -9,7 +9,7 @@ fn a_russian_miss_offers_word_forms_while_the_pack_is_offered() {
     let (root, store) = fixture();
     let t = Theme::for_dpi(300);
     let screen = Rect::new(0, 0, 1272, 1696);
-    let worker = Rc::new(Worker::new(store, Waker::new(|| {})));
+    let worker = Rc::new(Worker::new(store.core().clone(), Waker::new(|| {})));
     let card = |query: &str, offer: Option<Module>| {
         let tabs = Tabs::offline(Tab::Dictionary);
         let mut lookup =
@@ -41,7 +41,7 @@ fn a_russian_miss_offers_word_forms_while_the_pack_is_offered() {
 #[test]
 fn the_compact_card_stands_away_from_the_word_and_expands_on_demand() {
     let root = std::env::temp_dir().join(format!("verso-lookup-geometry-{}", std::process::id()));
-    let worker = Rc::new(Worker::new(Store::at(root.clone()), Waker::new(|| {})));
+    let worker = Rc::new(Worker::new(crate::store::Store::at(root.clone()), Waker::new(|| {})));
     for (w, h, dpi) in [(1272, 1696, 300), (1072, 1448, 300), (600, 800, 167)] {
         let t = Theme::for_dpi(dpi);
         let screen = Rect::new(0, 0, w, h);
@@ -146,7 +146,7 @@ fn picker_and_typing_expand_temporarily_and_actions_are_direct() {
     let (root, store) = fixture();
     let t = Theme::for_dpi(300);
     let screen = Rect::new(0, 0, 1272, 1696);
-    let worker = Rc::new(Worker::new(store, Waker::new(|| {})));
+    let worker = Rc::new(Worker::new(store.core().clone(), Waker::new(|| {})));
     let word = Rect::new(400, 1300, 200, 50);
     let mut lookup = Lookup::new(
         "boxes",
@@ -321,7 +321,7 @@ fn the_pager_shows_only_for_definitions_longer_than_a_page() {
     let (root, store) = fixture();
     let screen = Rect::new(0, 0, 1272, 1696);
     let t = Theme::for_dpi(300);
-    let worker = Rc::new(Worker::new(store, Waker::new(|| {})));
+    let worker = Rc::new(Worker::new(store.core().clone(), Waker::new(|| {})));
     let mut lookup =
         Lookup::new("boxes", worker.clone(), &t, screen, None, Default::default(), Tabs::offline(Tab::Dictionary));
     wait(&mut lookup, &t, screen);

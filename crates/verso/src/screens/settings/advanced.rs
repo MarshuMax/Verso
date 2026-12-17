@@ -3,10 +3,10 @@
 //! launcher reads it), and in developer mode the Developer screen.
 use std::borrow::Cow;
 
+use crate::app_store::{PrelayoutMode, Settings, Store};
 use crate::i18n::L10n;
 use crate::screens::developer::DeveloperScreen;
 use crate::screens::{Action, EventCx};
-use crate::store::{PrelayoutMode, Settings, Store};
 use verso_core::document::typography::TextShaping;
 
 use super::model::{Page, Row, RowEvent, RowId, Section};

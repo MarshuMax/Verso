@@ -48,7 +48,7 @@ fn words_in_a_definition_look_up_on_tap_or_long_press_but_not_on_swipes() {
     let (root, store) = words(&[("box", "A container, often a crate."), ("crate", &long)]);
     let t = Theme::for_dpi(300);
     let screen = Rect::new(0, 0, 1272, 1696);
-    let worker = Rc::new(Worker::new(store, Waker::new(|| {})));
+    let worker = Rc::new(Worker::new(store.core().clone(), Waker::new(|| {})));
     let mut text = TextRenderer::new();
     let mut lookup =
         Lookup::new("box", worker.clone(), &t, screen, None, Default::default(), Tabs::offline(Tab::Dictionary));
@@ -129,7 +129,7 @@ fn a_character_tapped_in_a_definition_looks_up_the_longest_word_around_it() {
     let (root, store) = words(&[("china", "他是中国人。"), ("中国人", "Chinese person"), ("国", "country")]);
     let t = Theme::for_dpi(300);
     let screen = Rect::new(0, 0, 1272, 1696);
-    let worker = Rc::new(Worker::new(store, Waker::new(|| {})));
+    let worker = Rc::new(Worker::new(store.core().clone(), Waker::new(|| {})));
     let mut text = TextRenderer::new();
     let mut lookup =
         Lookup::new("china", worker.clone(), &t, screen, None, Default::default(), Tabs::offline(Tab::Dictionary));
@@ -162,7 +162,7 @@ fn a_button_hidden_under_the_finger_lets_go() {
     let (root, store) = fixture();
     let t = Theme::for_dpi(300);
     let screen = Rect::new(0, 0, 1272, 1696);
-    let worker = Rc::new(Worker::new(store, Waker::new(|| {})));
+    let worker = Rc::new(Worker::new(store.core().clone(), Waker::new(|| {})));
     let mut lookup =
         Lookup::new("boxes", worker.clone(), &t, screen, None, Default::default(), Tabs::offline(Tab::Dictionary));
     lookup.place(&t);
@@ -192,7 +192,7 @@ fn back_restores_the_dictionary_and_page_at_once_or_asks_again_after_a_rescan() 
     let (root, store) = fixture();
     let t = Theme::for_dpi(300);
     let screen = Rect::new(0, 0, 1272, 1696);
-    let worker = Rc::new(Worker::new(store, Waker::new(|| {})));
+    let worker = Rc::new(Worker::new(store.core().clone(), Waker::new(|| {})));
     let mut text = TextRenderer::new();
     let mut lookup =
         Lookup::new("boxes", worker.clone(), &t, screen, None, Default::default(), Tabs::offline(Tab::Dictionary));
@@ -282,7 +282,7 @@ fn back_restores_the_dictionary_and_page_at_once_or_asks_again_after_a_rescan() 
 #[test]
 fn history_keeps_24_steps_and_the_newest_6_replies() {
     let root = std::env::temp_dir().join(format!("verso-history-{}", std::process::id()));
-    let worker = Rc::new(Worker::new(Store::at(root.clone()), Waker::new(|| {})));
+    let worker = Rc::new(Worker::new(crate::store::Store::at(root.clone()), Waker::new(|| {})));
     let t = Theme::for_dpi(300);
     let mut lookup = Lookup::new(
         "w0",

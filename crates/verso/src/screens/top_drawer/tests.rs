@@ -3,9 +3,9 @@
 
 use super::layout::{MIN_ROW_TILE_MM, row_parts};
 use super::*;
+use crate::app_store::{LEGACY_DRAWER_TILES, Store};
 use crate::gfx::Canvas;
 use crate::gfx::{IconRenderer, TextRenderer};
-use crate::store::{LEGACY_DRAWER_TILES, Store};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use verso_core::geom::Point;
 use verso_core::network::Link;

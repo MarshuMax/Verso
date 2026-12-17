@@ -10,11 +10,11 @@ use std::borrow::Cow;
 use std::cell::Cell;
 use std::time::Instant;
 
+use crate::app_store::Settings;
 use crate::clock::LocalDateTime;
 use crate::i18n::L10n;
 use crate::screens::format;
 use crate::screens::{Action, EventCx};
-use crate::store::Settings;
 use crate::sync::service::{Ask, Asker, Status};
 use crate::ui::gesture::Gesture;
 use crate::ui::theme::Theme;

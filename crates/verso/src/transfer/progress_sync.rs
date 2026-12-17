@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 use super::http::{Body, Response};
 use super::upload::{ActivitySink, err, read_json, restart_first};
 use super::{Activity, SettingChange};
-use crate::store::{Settings, Store};
+use crate::app_store::{Settings, Store};
 use verso_core::sync::config::{AddressError, parse_address, password_key};
 
 const MAX_BODY: usize = 2048;

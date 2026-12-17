@@ -11,6 +11,7 @@ use std::sync::Arc;
 
 use verso_update::check::{Module, ModuleState, Offer};
 
+use crate::app_store::Store;
 use crate::gfx::{HAlign, Icon};
 use crate::i18n::L10n;
 use crate::platform::RefreshMode;
@@ -18,7 +19,6 @@ use crate::screens::format::{self, check_error_plain, file_size};
 use crate::screens::get_dictionaries::GetDictionaries;
 use crate::screens::update::{UpdateScreen, sheet};
 use crate::screens::{Action, EventCx, Screen};
-use crate::store::Store;
 use crate::ui::gesture::Gesture;
 use crate::ui::theme::{INK, INK_FILL, INK2, LINE, PAPER, Theme};
 use crate::ui::widget::{DrawCx, Press, PressEvent};

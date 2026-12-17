@@ -26,6 +26,7 @@
 use std::borrow::Cow;
 use std::path::PathBuf;
 
+use crate::app_store::{Settings, Store, TapZones};
 use crate::document::TocEntry;
 use crate::gfx::{HAlign, Icon, TextRenderer};
 use crate::i18n::{self, L10n};
@@ -39,7 +40,6 @@ use crate::screens::reader::layout::{LayoutView, sample_data, sample_toc};
 use crate::screens::settings::{draw_zones, switch_row};
 use crate::screens::transfer::TransferScreen;
 use crate::screens::{Action, EventCx, RelayoutState, Screen, untested};
-use crate::store::{Settings, Store, TapZones};
 use crate::ui::gesture::Gesture;
 use crate::ui::theme::{INK2, Theme};
 use crate::ui::widget::{DrawCx, Press, PressEvent};

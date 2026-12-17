@@ -79,6 +79,7 @@ impl Worker {
     /// Starts the book's I/O thread. A KOReader `check` runs first, before
     /// the book is hashed, so its reply can arrive with the first page.
     pub fn new(store: Store, book: Book, waker: Waker, check: Option<KoreaderCheck>) -> Self {
+        let store = store.worker_clone();
         let (tx, commands) = mpsc::channel();
         let (results, rx) = mpsc::channel();
         let mut b = book.clone();

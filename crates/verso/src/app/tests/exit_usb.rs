@@ -207,7 +207,7 @@ fn swapping_turns_the_buttons_only_and_double_taps_need_their_setting() -> anyho
     let keys = Rc::new(std::cell::RefCell::new(Vec::new()));
     d.app.push_screen(Box::new(Keys(keys.clone())));
     for on in [false, true] {
-        let settings = crate::store::Settings { swap_page_buttons: on, double_tap_turn: on, ..d.store.settings() };
+        let settings = crate::app_store::Settings { swap_page_buttons: on, double_tap_turn: on, ..d.store.settings() };
         d.store.save_settings(&settings)?;
         d.app.on_key(PageNext, KeyFrom::Button);
         d.app.on_key(PageNext, KeyFrom::Remote);

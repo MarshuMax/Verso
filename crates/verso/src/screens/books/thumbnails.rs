@@ -1,12 +1,12 @@
 //! Decoded library covers: a byte-bounded cache that keeps the pages next to
 //! the current one, a background decoder that prepares them, and the visible
 //! strips of Stack covers behind the front one.
+use crate::app_store::Store;
 use crate::gfx::Canvas;
 use crate::library::{
     Book, Cover,
     covers::{self, CoverImage},
 };
-use crate::store::Store;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::JoinHandle;

@@ -79,7 +79,7 @@ fn a_language_change_rebuilds_once_after_the_exit_prompt_and_drops_the_old_toast
         DeviceInfo { name: "test".into(), width: 600, height: 800, dpi: 150, color: verso_core::gfx::ColorMode::Gray8 };
     let mut app = App::new(&info, Theme::for_dpi(150), Box::new(Still));
     let dir = tempfile::tempdir().unwrap();
-    let store = crate::store::Store::at(dir.path().to_path_buf());
+    let store = crate::app_store::Store::at(dir.path().to_path_buf());
     let net = std::sync::Arc::new(crate::screens::top_drawer::tests::FakeNet::new(false, false));
     let waker = verso_core::device::Waker::new(|| {});
     app.set_services(Services { store: store.clone(), waker, net: net.clone(), wifi: net.keeper() });

@@ -11,8 +11,8 @@ use super::groups::{self, Browse, Groups};
 use super::home::Summary;
 use super::previews;
 use super::sort::{self, Sort};
-use super::{Book, Cover, LibraryIndex, Metadata, PathChange, Stamp, assign_ids, covers, read_metadata, sleep};
-use crate::store::{BookState, FolderPreview, Store, book_id_with_size};
+use super::{Book, Cover, LibraryIndex, Metadata, PathChange, Stamp, assign_ids, covers, read_metadata, sleep_work};
+use crate::store::{BookState, Store, book_id_with_size};
 use anyhow::Result;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
@@ -24,6 +24,7 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant, UNIX_EPOCH};
 use verso_core::device::Waker;
 use verso_core::library::format::{BookFormat, TextFiles};
+use verso_core::library::preview::FolderPreview;
 
 mod background;
 mod cover_work;
@@ -95,7 +96,8 @@ struct Background {
     /// Roots or the text-file rule changed via Settings: refresh Home's cached
     /// library counts even if the book index itself is unchanged.
     roots_changed: bool,
-    sleep: sleep::Sleep,
+    /// The app's sleep work, where it has any.
+    sleep: Option<Box<dyn sleep_work::SleepWork>>,
     /// A sleep pictures pass is due (asked for, or interrupted), run once
     /// cover work isn't paused, without a scan.
     sleep_needed: bool,
@@ -161,7 +163,17 @@ pub struct Worker {
 }
 
 impl Worker {
+    /// A worker for an app without sleep work.
+    #[cfg(test)]
     pub fn new(store: Store, roots: Vec<PathBuf>, waker: Waker) -> Self {
+        Self::with_sleep(store, roots, None, waker)
+    }
+    pub fn with_sleep(
+        store: Store,
+        roots: Vec<PathBuf>,
+        sleep: Option<Box<dyn sleep_work::SleepWork>>,
+        waker: Waker,
+    ) -> Self {
         let config = store.config();
         let (text_files, stretch_covers) = (config.text_files, config.stretch_covers);
         let shared = Arc::new(SyncState {
@@ -189,7 +201,6 @@ impl Worker {
                         (LibraryIndex::default(), Some(format!("{e:#}")))
                     }
                 };
-                let sleep = sleep::Sleep::new(store.clone());
                 Background {
                     channel,
                     store,
@@ -448,11 +459,11 @@ impl Worker {
     }
     /// The ready sleep pictures and the skipped count, from the latest pass:
     /// none before the first.
-    pub fn sleep_pictures(&self) -> Arc<sleep::Pictures> {
+    pub fn sleep_pictures(&self) -> Arc<sleep_work::Pictures> {
         self.state().sleep_pictures.clone()
     }
     #[cfg(test)]
-    pub fn set_sleep_pictures(&self, pictures: sleep::Pictures) {
+    pub fn set_sleep_pictures(&self, pictures: sleep_work::Pictures) {
         self.state().sleep_pictures = Arc::new(pictures);
     }
     /// Whether a sleep-cover prepare is pending, as [`Self::prepare_last_sleep_cover`] leaves it.

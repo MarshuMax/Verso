@@ -1,27 +1,22 @@
 //! Small, versioned JSON records. Rename replaces a complete file atomically.
 //!
-//! `Store` owns paths under `<data>/` (`settings.json`, `library.json`,
-//! `home.json`, `opened.json`, `library-navigation.json`, `reading-speed.json`,
-//! `books/<id>.json`, `covers/`, `annotations/`, `dictionaries.json`,
-//! `dictionary-folders.json`, `catalogs.json`), caches normalized `Settings`, and coordinates
-//! shared lazy handles (`dictionary_service`, `library_worker`, `updates`, `sync`, `wifi`).
-//! Atomic counters (`settings_saves`, `catalog_saves`, `book_saves`, `bulk_saves`) keep cached
-//! readers/writers coherent without polling FUSE. Worker clones strip service
-//! handles so threads never hold `Arc` cycles. `Store::freeze` silences all
+//! The core [`Store`] owns paths under `<data>/` (`library.json`,
+//! `home.json`, `opened.json`, `reading-speed.json`, `books/<id>.json`,
+//! `covers/`, `annotations/`, `dictionaries.json`, `dictionary-folders.json`,
+//! `catalogs.json`) and the services that work on them, started on first use
+//! (`Services`). Settings and device state are the app's (`app_store`).
+//! Atomic counters (`catalog_saves`, `book_saves`, `bulk_saves`) keep cached
+//! readers/writers coherent without polling FUSE. Worker clones hold no
+//! services, so threads never hold `Arc` cycles. `Store::freeze` silences all
 //! writes before `EXIT_RESTART` after developer live-data edits.
 mod atomic;
 mod catalogs;
 mod dictionary_folders;
 mod home;
-pub mod navigation;
 pub mod position;
-mod settings;
 use crate::document::Position;
 use crate::library::LibraryIndex;
-use crate::library::collections::{Navigation, distinct_roots, normalize};
-pub use crate::online::translate::Provider as TranslateProvider;
-pub use crate::platform::{DarkPictures, DarkRefresh, Orientation};
-pub use crate::reader::TapZones;
+use crate::library::collections::normalize;
 use anyhow::{Context, Result};
 pub(crate) use atomic::{atomic, atomic_batch, atomic_bytes, read, read_checked, read_to_edit, set_aside};
 use atomic::{atomic_batch_with_progress, frozen, sync_removals};
@@ -34,21 +29,11 @@ pub use dictionary_folders::{
     MAX_DICTIONARY_FOLDERS, find_dictionary_folder, with_dictionary_folder, without_dictionary_folder,
 };
 use serde::{Deserialize, Serialize};
-#[allow(unused_imports)]
-pub use settings::MAX_DAILY_GOAL_PAGES;
-pub use settings::{
-    AutoRotate, DRAWER_TILES, FolderPreview, KeptLight, LibraryView, MAX_DAILY_GOAL_MINS, MAX_DRAWER_TILES,
-    PrelayoutMode, ProgressStyle, Settings, SleepBackground, SleepFit, SleepOrder, SleepShow, UiFont, fix_drawer_tiles,
-};
-#[cfg(test)]
-pub(crate) use settings::{DEFAULT_PAGE_FLASH, LEGACY_DRAWER_TILES};
-use settings::{normalize_settings, read_settings};
 use std::path::{Path, PathBuf};
 use verso_core::config::{CoreConfig, SharedConfig};
-use verso_core::device::AwakeGuard;
+use verso_core::host::Host;
 use verso_core::lock::MutexExt;
 use verso_core::paths::CorePaths;
-use verso_core::sync::config::ReadestLogin;
 
 /// One catalogue's shared login, by catalogue id, with the address and
 /// credentials it was built from (an edit rebuilds it): the scheme and
@@ -231,30 +216,22 @@ pub(crate) fn remove_books_calls() -> usize {
     REMOVE_BOOKS_CALLS.with(std::cell::Cell::get)
 }
 
+/// Verso's data folder and the services that work on it, the same for every
+/// app. The app's own store holds its settings and derefs to this one
+/// (`app_store`); the modules that become `verso-core` take and name only
+/// this type, so nothing they hold can reach the app's handles.
+///
+/// Clones share everything. A service or worker keeps a [`Store::worker_clone`].
 #[derive(Clone)]
 pub struct Store {
     /// Where everything is, as the app gave it: the data folder (`root`),
     /// word-form packs, downloaded dictionaries, and the storage calls.
     paths: std::sync::Arc<CorePaths>,
-    /// What the core's code and workers read of the settings, pushed here on
-    /// every load and save of `settings.json` (`cache_settings`).
+    /// What the app's settings say to the code and workers here. The app
+    /// pushes it whenever it loads or saves them.
     config: SharedConfig,
-    /// The user's sleep pictures and their prepared copies.
-    sleep_pictures: PathBuf,
-    sleep_cache: PathBuf,
-    /// Dictionary downloads, made on first use.
-    dictionary_downloads: std::sync::Arc<std::sync::OnceLock<std::sync::Arc<crate::dictionary::downloads::Downloads>>>,
-    /// Catalogue downloads, made on first use. Stripped from worker clones
-    /// (`dictionary_context`, `library_worker`) and from the clone the
-    /// service itself holds (`catalog_context`), as `dictionary_downloads` is.
-    #[allow(dead_code)] // the book sheet (Phase 10)
-    catalog_downloads: std::sync::Arc<std::sync::OnceLock<std::sync::Arc<crate::opds::downloads::Downloads>>>,
-    pub(crate) dictionary_service:
-        std::sync::Arc<std::sync::OnceLock<std::sync::Arc<crate::dictionary::worker::Service>>>,
+    services: Services,
     pub(crate) dictionary_folder_revision: std::sync::Arc<std::sync::atomic::AtomicU64>,
-    /// Shared library worker: screens and Wi-Fi transfer share one handle while
-    /// any is open, and dropping the last handle stops and joins its thread.
-    library_worker: std::sync::Arc<std::sync::Mutex<std::sync::Weak<crate::library::worker::WorkerInner>>>,
     /// The one free-space reservation uploads and catalogue downloads share
     /// (`library::intake::Space`): neither can spend the 50 MB reserve the
     /// other is holding. Made on first use.
@@ -263,17 +240,6 @@ pub struct Store {
     /// The book known to lead `opened.json`, so its saves (page turns) skip
     /// reading the file. None when unknown.
     opened_leader: std::sync::Arc<std::sync::Mutex<Option<String>>>,
-    /// Counts settings saves through this store and its clones, so screens
-    /// can notice a change without rereading the file.
-    settings_saves: std::sync::Arc<std::sync::atomic::AtomicU64>,
-    /// Cached normalized `Settings`, populated on first read and updated on
-    /// `save_settings` so repeated lookups avoid FUSE reads and JSON parses.
-    settings_cache: std::sync::Arc<std::sync::Mutex<Option<Settings>>>,
-    /// The language `l10n` gives instead of the saved one (`with_l10n`).
-    l10n_override: Option<crate::i18n::L10n>,
-    /// Serializes `settings.json` writes (shared `.tmp` file) and
-    /// read-modify-write updates so concurrent writers never clobber each other.
-    settings_write: std::sync::Arc<std::sync::Mutex<()>>,
     /// The catalogues (`catalogs.json`), cached like the settings and counted
     /// with `catalog_saves`, so screens notice one added without re-reading.
     catalogs_cache: std::sync::Arc<std::sync::Mutex<Option<Vec<Catalog>>>>,
@@ -294,350 +260,95 @@ pub struct Store {
     /// Counts bulk state writes (the KOReader import), so the library
     /// reloads every cached state when it comes back from Settings.
     bulk_saves: std::sync::Arc<std::sync::atomic::AtomicU64>,
-    /// The update check, shared by startup and Settings; made on first use.
-    updates: std::sync::Arc<std::sync::OnceLock<std::sync::Arc<crate::update::Updates>>>,
-    /// Online lookups, made on first use; it holds no `Store`.
-    online: std::sync::Arc<std::sync::OnceLock<std::sync::Arc<crate::online::Service>>>,
-    /// Progress sync's `verso-sync` thread, made on first use. It holds a
-    /// clone without the service handles (`dictionary_context`).
-    sync: std::sync::Arc<std::sync::OnceLock<std::sync::Arc<crate::sync::service::Service>>>,
-    /// Every Wi-Fi switch, made on first use; it holds no `Store`.
-    wifi: std::sync::Arc<std::sync::OnceLock<std::sync::Arc<crate::platform::wifi::Keeper>>>,
     /// Set when the web app's Files tab wrote into Verso's live data
     /// (developer mode): Verso still holds the old values and would save
     /// over the edits, so they wait for Restart to apply.
     live_data_edited: std::sync::Arc<std::sync::atomic::AtomicBool>,
     /// Display color mode for cover cache keys, thumbnails and sleep covers.
     color: verso_core::gfx::ColorMode,
-    /// The panel's size held in portrait, which sleep pictures are prepared
-    /// at; `(0, 0)` until the main loop sets it.
-    panel: (u32, u32),
-    /// The model as a value for the About page ("Paperwhite 2 (2013)"),
-    /// plumbed from `platform.model()` at startup; empty off-device or when
-    /// the backend doesn't say.
-    model_name: String,
-    /// The device has page-turn buttons, so Settings offers to swap them.
-    page_buttons: bool,
-    /// The device reports frame double-taps, so Settings offers them.
-    frame_tap: bool,
-    /// The panel has eclipse waveforms, so Settings offers dark mode's Updates row.
-    eclipse_waveforms: bool,
-    /// The device has a motion sensor, so Settings and the drawer offer
-    /// Auto-rotate.
-    accelerometer: bool,
-    /// The display can animate page turns, so Settings offers Page turn
-    /// animation and the reader asks for it.
-    page_animation: bool,
-    /// The light's levels are kept in `Settings::light` (`DeviceModel::keeps_light`).
-    keeps_light: bool,
-    /// A Bluetooth reading found the radio (`App::sync_drawer`), so the
-    /// Top Drawer editor lists its tile. Shared by every clone.
-    bluetooth: std::sync::Arc<std::sync::atomic::AtomicBool>,
-    /// The startup reading found an ambient light sensor, so the Top Drawer
-    /// shows its Auto button. Shared by every clone.
-    light_sensor: std::sync::Arc<std::sync::atomic::AtomicBool>,
-    /// `Orientation::ALL` index of the way the screen is turned now, set by
-    /// the main loop; out of range until then.
-    shown: std::sync::Arc<std::sync::atomic::AtomicU8>,
-    /// The saved interface font's file couldn't be loaded, so the interface
-    /// is in Inter; set by the app when it applies the setting.
-    ui_font_failed: std::sync::Arc<std::sync::atomic::AtomicBool>,
-    /// Book fonts registered by `verso-book`, attached by `main` (`with_fonts`).
-    /// `None` outer means no book thread is attached (tests); `None` inner means
-    /// registration is still running.
-    fonts: Option<crate::document::thread::SharedFonts>,
+}
+/// What a store starts on first use, and the app they need for it. Worker
+/// clones get an empty one, so a thread never keeps its own service, or a
+/// sibling, alive. A new service belongs here, not in [`Store`].
+#[derive(Clone, Default)]
+struct Services {
+    /// Dictionary downloads.
+    dictionary_downloads: std::sync::Arc<std::sync::OnceLock<std::sync::Arc<crate::dictionary::downloads::Downloads>>>,
+    /// Catalogue downloads.
+    #[allow(dead_code)] // the book sheet (Phase 10)
+    catalog_downloads: std::sync::Arc<std::sync::OnceLock<std::sync::Arc<crate::opds::downloads::Downloads>>>,
+    dictionary: std::sync::Arc<std::sync::OnceLock<std::sync::Arc<crate::dictionary::worker::Service>>>,
+    /// Shared library worker: screens and Wi-Fi transfer share one handle while
+    /// any is open, and dropping the last handle stops and joins its thread.
+    library_worker: std::sync::Arc<std::sync::Mutex<std::sync::Weak<crate::library::worker::WorkerInner>>>,
+    /// Online lookups; they hold no `Store`.
+    online: std::sync::Arc<std::sync::OnceLock<std::sync::Arc<crate::online::Service>>>,
+    /// Progress sync's `verso-sync` thread.
+    sync: std::sync::Arc<std::sync::OnceLock<std::sync::Arc<crate::sync::service::Service>>>,
+    /// None in worker clones, which start no services.
+    host: Option<std::sync::Arc<dyn Host>>,
 }
 impl Store {
-    /// A store on `paths`, with the folders of the user's sleep pictures and
-    /// of their prepared copies.
-    ///
-    /// Reads the settings, so the core's configuration holds the saved values
-    /// before any worker can start.
-    pub fn new(paths: CorePaths, sleep_pictures: PathBuf, sleep_cache: PathBuf) -> Self {
-        let read = read_settings(&paths.data.join("settings.json")).map(normalize_settings);
-        let (settings, cached) = match read {
-            Ok(s) => (s.clone(), Some(s)),
-            Err(e) => (unread_settings(&e), None),
-        };
+    /// A store on `paths`. `config` holds the app's saved settings already,
+    /// so no worker can start without them.
+    pub fn new(paths: std::sync::Arc<CorePaths>, config: SharedConfig, host: std::sync::Arc<dyn Host>) -> Self {
         Self {
-            config: SharedConfig::new(core_config(&paths, &settings)),
-            paths: std::sync::Arc::new(paths),
-            sleep_pictures,
-            sleep_cache,
-            dictionary_downloads: Default::default(),
-            catalog_downloads: Default::default(),
+            paths,
+            config,
+            services: Services { host: Some(host), ..Default::default() },
+            dictionary_folder_revision: Default::default(),
+            space: Default::default(),
             selected_home: Default::default(),
             opened_leader: Default::default(),
-            settings_saves: Default::default(),
-            settings_cache: std::sync::Arc::new(std::sync::Mutex::new(cached)),
-            l10n_override: None,
-            settings_write: Default::default(),
             catalogs_cache: Default::default(),
             catalogs_write: Default::default(),
-            catalog_auths: Default::default(),
             catalog_saves: Default::default(),
+            catalog_auths: Default::default(),
             book_saves: Default::default(),
             removed_books: Default::default(),
             bulk_saves: Default::default(),
-            dictionary_service: Default::default(),
-            dictionary_folder_revision: Default::default(),
-            library_worker: Default::default(),
-            space: Default::default(),
-            updates: Default::default(),
-            online: Default::default(),
-            sync: Default::default(),
-            wifi: Default::default(),
             live_data_edited: Default::default(),
             color: verso_core::gfx::ColorMode::Gray8,
-            panel: (0, 0),
-            model_name: String::new(),
-            page_buttons: false,
-            frame_tap: false,
-            eclipse_waveforms: false,
-            accelerometer: false,
-            page_animation: false,
-            keeps_light: false,
-            bluetooth: Default::default(),
-            light_sensor: Default::default(),
-            shown: std::sync::Arc::new(u8::MAX.into()),
-            ui_font_failed: Default::default(),
-            fonts: None,
         }
-    }
-    pub fn with_fonts(mut self, fonts: crate::document::thread::SharedFonts) -> Self {
-        self.fonts = Some(fonts);
-        self
-    }
-    /// The book fonts `verso-book` registered (empty before it finishes or in
-    /// tests without a book thread).
-    pub fn fonts(&self) -> Vec<crate::document::FontFace> {
-        self.fonts.as_ref().and_then(|shared| shared.lock_unpoisoned().clone()).unwrap_or_default()
-    }
-    /// True while a book thread is attached and still registering fonts.
-    pub fn fonts_pending(&self) -> bool {
-        self.fonts.as_ref().is_some_and(|shared| shared.lock_unpoisoned().is_none())
     }
     pub fn with_color(mut self, color: verso_core::gfx::ColorMode) -> Self {
         self.color = color;
         self
     }
-    pub fn with_panel(mut self, portrait: (u32, u32)) -> Self {
-        self.panel = portrait;
-        self
-    }
-    /// The panel's size held in portrait; `(0, 0)` when unknown.
-    pub fn panel(&self) -> (u32, u32) {
-        self.panel
-    }
-    /// The model name for the About page, from `platform.model()`.
-    pub fn with_model_name(mut self, model_name: String) -> Self {
-        self.model_name = model_name;
-        self
-    }
-    /// The model as a value field, or `None` when the backend didn't say
-    /// (see `platform::sysinfo::display_model_name`).
-    pub fn model_name(&self) -> Option<String> {
-        crate::platform::sysinfo::display_model_name(&self.model_name)
-    }
-    pub fn with_page_buttons(mut self, page_buttons: bool) -> Self {
-        self.page_buttons = page_buttons;
-        self
-    }
-    pub fn has_page_buttons(&self) -> bool {
-        self.page_buttons
-    }
-    pub fn with_frame_tap(mut self, frame_tap: bool) -> Self {
-        self.frame_tap = frame_tap;
-        self
-    }
-    pub fn has_frame_tap(&self) -> bool {
-        self.frame_tap
-    }
-    pub fn with_eclipse_waveforms(mut self, eclipse_waveforms: bool) -> Self {
-        self.eclipse_waveforms = eclipse_waveforms;
-        self
-    }
-    pub fn has_eclipse_waveforms(&self) -> bool {
-        self.eclipse_waveforms
-    }
-    pub fn with_keeps_light(mut self, keeps_light: bool) -> Self {
-        self.keeps_light = keeps_light;
-        self
-    }
-    pub fn keeps_light(&self) -> bool {
-        self.keeps_light
-    }
-    pub fn with_accelerometer(mut self, accelerometer: bool) -> Self {
-        self.accelerometer = accelerometer;
-        self
-    }
-    pub fn has_accelerometer(&self) -> bool {
-        self.accelerometer
-    }
-    pub fn with_page_animation(mut self, page_animation: bool) -> Self {
-        self.page_animation = page_animation;
-        self
-    }
-    pub fn has_page_animation(&self) -> bool {
-        self.page_animation
-    }
-    pub fn set_has_bluetooth(&self) {
-        self.bluetooth.store(true, std::sync::atomic::Ordering::Relaxed);
-    }
-    /// Whether a reading this session found Bluetooth (`set_has_bluetooth`).
-    pub fn has_bluetooth(&self) -> bool {
-        self.bluetooth.load(std::sync::atomic::Ordering::Relaxed)
-    }
-    pub fn set_has_light_sensor(&self) {
-        self.light_sensor.store(true, std::sync::atomic::Ordering::Relaxed);
-    }
-    /// Whether the startup reading found an ambient light sensor
-    /// (`set_has_light_sensor`).
-    pub fn has_light_sensor(&self) -> bool {
-        self.light_sensor.load(std::sync::atomic::Ordering::Relaxed)
-    }
-    /// The way the screen is turned now: where auto-rotate turned it, which
-    /// isn't saved, or else the saved orientation.
-    pub fn orientation(&self) -> Orientation {
-        let shown = self.shown.load(std::sync::atomic::Ordering::Relaxed) as usize;
-        Orientation::ALL.get(shown).copied().unwrap_or_else(|| self.settings().orientation)
-    }
-    pub fn set_orientation_shown(&self, orientation: Orientation) {
-        let index = Orientation::ALL.iter().position(|&o| o == orientation).unwrap_or(0);
-        self.shown.store(index as u8, std::sync::atomic::Ordering::Relaxed);
-    }
-    /// Whether the saved interface font failed to load (`set_ui_font_failed`).
-    pub fn ui_font_failed(&self) -> bool {
-        self.ui_font_failed.load(std::sync::atomic::Ordering::Relaxed)
-    }
-    pub fn set_ui_font_failed(&self, failed: bool) {
-        self.ui_font_failed.store(failed, std::sync::atomic::Ordering::Relaxed);
-    }
     pub fn color_mode(&self) -> verso_core::gfx::ColorMode {
         self.color
     }
-    /// Worker clone: keeps data paths, caches, counters and device facts, and
-    /// strips the lazy service handles so workers never hold `Arc` cycles back
-    /// to themselves or spin up sibling services. Every field of `Store` is
-    /// named here so adding a new one forces deciding whether workers share it.
-    ///
-    /// Pass `keep_library_worker = true` only when the worker needs
-    /// `running_library_worker()` (catalogue downloads); the library worker
-    /// itself must strip it.
-    fn without_services(&self, keep_library_worker: bool) -> Self {
-        let Self {
-            paths,
-            config,
-            sleep_pictures,
-            sleep_cache,
-            dictionary_downloads: _,
-            catalog_downloads: _,
-            dictionary_service: _,
-            dictionary_folder_revision,
-            library_worker,
-            space,
-            selected_home,
-            opened_leader,
-            settings_saves,
-            settings_cache,
-            l10n_override: _,
-            settings_write,
-            catalogs_cache,
-            catalogs_write,
-            catalog_saves,
-            catalog_auths,
-            book_saves,
-            removed_books,
-            bulk_saves,
-            updates: _,
-            online: _,
-            sync: _,
-            wifi: _,
-            live_data_edited,
-            color,
-            panel,
-            model_name,
-            page_buttons,
-            frame_tap,
-            eclipse_waveforms,
-            accelerometer,
-            page_animation,
-            keeps_light,
-            bluetooth,
-            light_sensor,
-            shown,
-            ui_font_failed,
-            fonts,
-        } = self;
-        Self {
-            paths: paths.clone(),
-            config: config.clone(),
-            sleep_pictures: sleep_pictures.clone(),
-            sleep_cache: sleep_cache.clone(),
-            dictionary_downloads: Default::default(),
-            catalog_downloads: Default::default(),
-            dictionary_service: Default::default(),
-            dictionary_folder_revision: dictionary_folder_revision.clone(),
-            library_worker: if keep_library_worker { library_worker.clone() } else { Default::default() },
-            space: space.clone(),
-            selected_home: selected_home.clone(),
-            opened_leader: opened_leader.clone(),
-            settings_saves: settings_saves.clone(),
-            settings_cache: settings_cache.clone(),
-            l10n_override: None,
-            settings_write: settings_write.clone(),
-            catalogs_cache: catalogs_cache.clone(),
-            catalogs_write: catalogs_write.clone(),
-            catalog_saves: catalog_saves.clone(),
-            catalog_auths: catalog_auths.clone(),
-            book_saves: book_saves.clone(),
-            removed_books: removed_books.clone(),
-            bulk_saves: bulk_saves.clone(),
-            updates: Default::default(),
-            online: Default::default(),
-            sync: Default::default(),
-            wifi: Default::default(),
-            live_data_edited: live_data_edited.clone(),
-            color: *color,
-            panel: *panel,
-            model_name: model_name.clone(),
-            page_buttons: *page_buttons,
-            frame_tap: *frame_tap,
-            eclipse_waveforms: *eclipse_waveforms,
-            accelerometer: *accelerometer,
-            page_animation: *page_animation,
-            keeps_light: *keeps_light,
-            bluetooth: bluetooth.clone(),
-            light_sensor: light_sensor.clone(),
-            shown: shown.clone(),
-            ui_font_failed: ui_font_failed.clone(),
-            fonts: fonts.clone(),
-        }
+    /// The clone a worker or service holds: the same data, caches and
+    /// counters, without the services, so its thread never keeps alive the
+    /// service that owns it.
+    pub(crate) fn worker_clone(&self) -> Self {
+        Self { services: Services::default(), ..self.clone() }
     }
-    /// The clone the catalogue download service holds: the data paths and
-    /// shared counters, plus the running library worker handle (for intake),
-    /// without the other lazy service registries.
+    /// The clone the catalogue download service holds: a worker clone that
+    /// still finds the running library worker (for intake). The library
+    /// worker itself must not: its thread could end up joining itself.
     pub(crate) fn catalog_context(&self) -> Self {
-        self.without_services(true)
+        let library_worker = self.services.library_worker.clone();
+        Self { services: Services { library_worker, ..Default::default() }, ..self.clone() }
     }
-    /// A worker keeps the data paths and counters, without owning its service registry.
-    pub(crate) fn dictionary_context(&self) -> Self {
-        self.without_services(false)
-    }
-    /// The clone the library worker holds: strips every lazy service handle,
-    /// including `library_worker` and `dictionary_downloads`.
-    fn library_worker_context(&self) -> Self {
-        self.without_services(false)
+    /// The app, for a service that starts.
+    fn host(&self) -> &dyn Host {
+        self.services.host.as_deref().expect("a worker's store starts no services")
     }
     /// Returns the shared library worker, starting one if none is running.
-    pub fn library_worker(&self, waker: verso_core::device::Waker) -> crate::library::worker::Worker {
-        let mut slot = self.library_worker.lock_unpoisoned();
+    /// `sleep` makes the app's sleep work for a worker that starts.
+    pub fn library_worker_with(
+        &self,
+        waker: verso_core::device::Waker,
+        sleep: impl FnOnce() -> Option<Box<dyn crate::library::sleep_work::SleepWork>>,
+    ) -> crate::library::worker::Worker {
+        let mut slot = self.services.library_worker.lock_unpoisoned();
         if let Some(inner) = slot.upgrade() {
             return crate::library::worker::Worker::from_inner(inner);
         }
-        self.retry_unread_settings();
-        let context = self.library_worker_context();
-        let worker = crate::library::worker::Worker::new(context, self.library_folders(), waker);
+        self.host().refresh_config();
+        let worker =
+            crate::library::worker::Worker::with_sleep(self.worker_clone(), self.library_folders(), sleep(), waker);
         *slot = worker.weak();
         worker
     }
@@ -648,15 +359,15 @@ impl Store {
     }
     /// The shared library worker, if one is running; never starts one.
     pub fn running_library_worker(&self) -> Option<crate::library::worker::Worker> {
-        let inner = self.library_worker.lock_unpoisoned().upgrade()?;
+        let inner = self.services.library_worker.lock_unpoisoned().upgrade()?;
         Some(crate::library::worker::Worker::from_inner(inner))
     }
     /// Test-only: make this worker the shared one, as a running
-    /// [`Self::library_worker`] would leave it, so screens that look the
+    /// [`Self::library_worker_with`] would leave it, so screens that look the
     /// worker up find this one.
     #[cfg(test)]
     pub fn install_library_worker(&self, worker: &crate::library::worker::Worker) {
-        *self.library_worker.lock_unpoisoned() = worker.weak();
+        *self.services.library_worker.lock_unpoisoned() = worker.weak();
     }
     /// The free-space reservation shared by book receives (uploads and
     /// catalogue downloads), made on first use. Worker clones keep it: it
@@ -670,13 +381,7 @@ impl Store {
     pub(crate) fn with_space_free(&self, free: crate::library::intake::FreeSpace) {
         let _ = self.space.set(crate::library::intake::Space::with_free(free));
     }
-    /// The defaults while `settings.json` can't be read (see `read_settings`);
-    /// they aren't cached, so the next call reads it again.
-    pub fn settings(&self) -> Settings {
-        self.settings_to_edit().unwrap_or_else(|e| unread_settings(&e))
-    }
-    /// What the core's code and workers read of the settings. Use it, not
-    /// `settings`, in the modules that become `verso-core`.
+    /// What the code and workers here read of the app's settings.
     pub fn config(&self) -> std::sync::Arc<CoreConfig> {
         self.config.get()
     }
@@ -686,112 +391,6 @@ impl Store {
         let mut config = CoreConfig::clone(&self.config());
         edit(&mut config);
         self.config.set(config);
-    }
-    /// Reads settings that couldn't be read before, so a worker about to
-    /// start doesn't get the defaults that stood in for them.
-    fn retry_unread_settings(&self) {
-        if self.settings_cache.lock_unpoisoned().is_none() {
-            self.settings();
-        }
-    }
-    /// The one place settings become current: caches them and pushes what the
-    /// core reads of them. Every load and save comes through here, and the
-    /// cache's lock keeps both in the same order.
-    fn cache_settings(&self, cache: &mut Option<Settings>, settings: Settings) {
-        self.config.set(core_config(&self.paths, &settings));
-        *cache = Some(settings);
-    }
-    /// The settings to change and save, or why they can't be read.
-    fn settings_to_edit(&self) -> Result<Settings> {
-        let mut slot = self.settings_cache.lock_unpoisoned();
-        if let Some(cached) = slot.as_ref() {
-            return Ok(cached.clone());
-        }
-        let s = normalize_settings(read_settings(&self.paths.data.join("settings.json"))?);
-        self.cache_settings(&mut slot, s.clone());
-        Ok(s)
-    }
-    /// Overwrites all settings. Tests only: elsewhere `update_settings`
-    /// changes them, so concurrent edits of other fields aren't lost.
-    #[cfg(test)]
-    pub fn save_settings(&self, s: &Settings) -> Result<()> {
-        let _guard = self.settings_write.lock_unpoisoned();
-        self.write_settings_locked(s).map(|_| ())
-    }
-    /// Keeps the name the mDNS responder won (`verso-2` if another device
-    /// had `verso`), so the Kindle is found by the same name next time.
-    pub fn remember_hostname(&self, name: Option<&str>) {
-        let Some(name) = name else { return };
-        if self.settings().hostname == name {
-            return;
-        }
-        if let Err(e) = self.update_settings(|s| s.hostname = name.to_owned()) {
-            log::error!("saving the device name: {e:#}");
-        }
-    }
-    /// Serialized read-modify-write of `settings.json`, returning the
-    /// `(before, after)` `settings_saves` counters for this write.
-    pub fn update_settings(&self, edit: impl FnOnce(&mut Settings)) -> Result<(u64, u64)> {
-        let _guard = self.settings_write.lock_unpoisoned();
-        let mut settings = self.settings_to_edit()?;
-        edit(&mut settings);
-        self.write_settings_locked(&settings)
-    }
-    /// Writes the normalized settings, the same ones it caches.
-    fn write_settings_locked(&self, s: &Settings) -> Result<(u64, u64)> {
-        let s = normalize_settings(s.clone());
-        atomic(&self.paths.data.join("settings.json"), &s)?;
-        self.cache_settings(&mut self.settings_cache.lock_unpoisoned(), s);
-        let before = self.settings_saves.fetch_add(1, std::sync::atomic::Ordering::Release);
-        Ok((before, before + 1))
-    }
-    /// Saves Readest's login, or clears it when it is empty, for the sync
-    /// service: serialized with the UI's settings writes, so a stale copy never
-    /// overwrites other edits. Call it off the UI thread. False when it
-    /// couldn't be saved.
-    fn save_readest_login(&self, login: ReadestLogin) -> bool {
-        match self.update_settings(|settings| settings.progress_sync.readest = login) {
-            Ok(_) => true,
-            Err(e) => {
-                log::error!("saving the Readest login: {e:#}");
-                false
-            }
-        }
-    }
-    /// A clone whose `l10n` is `l10n` whatever the saved language, for
-    /// building screens' text in another language (settings search indexes
-    /// the English names too). Everything else is shared with `self`; the
-    /// worker contexts made from it drop the override, so a long-lived
-    /// thread started through it still follows the saved language.
-    pub fn with_l10n(&self, l10n: crate::i18n::L10n) -> Self {
-        Self { l10n_override: Some(l10n), ..self.clone() }
-    }
-    /// Active UI localization bundle resolved from `Settings::language`.
-    /// Called per row and per request, so it reads the cached language
-    /// instead of cloning all the settings.
-    pub fn l10n(&self) -> crate::i18n::L10n {
-        if let Some(l10n) = self.l10n_override {
-            return l10n;
-        }
-        if let Some(cached) = self.settings_cache.lock_unpoisoned().as_ref() {
-            return crate::i18n::locale(&cached.language);
-        }
-        crate::i18n::locale(&self.settings().language)
-    }
-    /// Changes whenever settings were saved; compare to notice edits.
-    pub fn settings_saves(&self) -> u64 {
-        self.settings_saves.load(std::sync::atomic::Ordering::Acquire)
-    }
-    /// Lenient on purpose: a failed read opens Library at the top, and the
-    /// next browse saves over it, as any move would.
-    pub fn navigation(&self) -> Navigation {
-        read(&self.paths.data.join("library-navigation.json")).unwrap_or_default()
-    }
-    pub fn save_navigation(&self, navigation: &Navigation) -> Result<()> {
-        let started = std::time::Instant::now();
-        let result = atomic(&self.paths.data.join("library-navigation.json"), navigation);
-        log::debug!("navigation write: {:?}, ok={}", started.elapsed(), result.is_ok());
-        result
     }
     /// The reading speed carried over from previous books. Lenient on
     /// purpose: it's an estimate, and a failed read only restarts it from
@@ -1182,15 +781,6 @@ impl Store {
     pub fn dictionary_dir(&self) -> PathBuf {
         self.paths.data.join("dictionaries")
     }
-    /// The user's sleep pictures (`/mnt/us/verso/sleep`).
-    pub fn sleep_dir(&self) -> PathBuf {
-        self.sleep_pictures.clone()
-    }
-    /// Sleep pictures prepared for the screen, rebuildable
-    /// (`/mnt/us/verso/cache/sleep`).
-    pub fn sleep_cache_dir(&self) -> PathBuf {
-        self.sleep_cache.clone()
-    }
     /// User-installed Hunspell dictionaries (`.aff`/`.dic` pairs) for base
     /// forms, next to the native dictionaries folder.
     pub fn hunspell_dir(&self) -> PathBuf {
@@ -1208,22 +798,38 @@ impl Store {
     }
     /// The dictionary catalog and the `verso-dict-download` thread.
     pub fn dictionary_downloads(&self) -> std::sync::Arc<crate::dictionary::downloads::Downloads> {
-        self.dictionary_downloads
+        self.services
+            .dictionary_downloads
             .get_or_init(|| {
-                let updates = self.updates();
-                let keep_awake = Box::new(move || Some(AwakeGuard::new(updates.hold_awake())));
-                crate::dictionary::downloads::Downloads::new(self, self.wifi(), keep_awake)
+                let keep_awake = self.host().keep_awake();
+                crate::dictionary::downloads::Downloads::new(self, self.host().network(), keep_awake)
             })
             .clone()
     }
+    /// The dictionary service, started on first use.
+    pub(crate) fn dictionary_service(&self) -> std::sync::Arc<crate::dictionary::worker::Service> {
+        self.services
+            .dictionary
+            .get_or_init(|| std::sync::Arc::new(crate::dictionary::worker::Service::new(self.clone())))
+            .clone()
+    }
+    /// The dictionary service if it has started.
+    pub(crate) fn dictionary_service_started(&self) -> Option<&std::sync::Arc<crate::dictionary::worker::Service>> {
+        self.services.dictionary.get()
+    }
     /// Catalogue book downloads and the `verso-opds-download` thread.
     pub fn catalog_downloads(&self) -> std::sync::Arc<crate::opds::downloads::Downloads> {
-        self.catalog_downloads
+        self.services
+            .catalog_downloads
             .get_or_init(|| {
-                self.retry_unread_settings();
-                crate::opds::downloads::Downloads::new(self, self.wifi())
+                self.host().refresh_config();
+                crate::opds::downloads::Downloads::new(self, self.host().network())
             })
             .clone()
+    }
+    /// Catalogue downloads if they have started.
+    fn catalog_downloads_started(&self) -> Option<&std::sync::Arc<crate::opds::downloads::Downloads>> {
+        self.services.catalog_downloads.get()
     }
     /// Test-only: register `service` as this store's catalogue download
     /// service, as `catalog_downloads` would have made it, so a removal
@@ -1232,7 +838,7 @@ impl Store {
     /// service once per store.
     #[cfg(test)]
     pub(crate) fn install_catalog_downloads(&self, service: std::sync::Arc<crate::opds::downloads::Downloads>) {
-        let _ = self.catalog_downloads.set(service);
+        let _ = self.services.catalog_downloads.set(service);
     }
     /// The shared login for `catalog` (by its id, address and credentials):
     /// its fetch threads and the download thread answer challenges on this
@@ -1253,59 +859,31 @@ impl Store {
             }
         }
     }
-    pub fn updates(&self) -> std::sync::Arc<crate::update::Updates> {
-        self.updates
-            .get_or_init(|| {
-                let paths = crate::update::Paths::for_device(&self.paths.data);
-                let source = crate::update::Source::configured();
-                std::sync::Arc::new(crate::update::Updates::new(paths, source, self.wifi()))
-            })
-            .clone()
-    }
     pub fn online(&self) -> &std::sync::Arc<crate::online::Service> {
-        self.online.get_or_init(|| crate::online::Service::new(self.wifi()))
+        self.services.online.get_or_init(|| crate::online::Service::new(self.host().network()))
     }
-    /// Progress sync. Its thread holds a clone without the service handles.
+    /// Progress sync.
     pub fn sync(&self) -> &std::sync::Arc<crate::sync::service::Service> {
-        self.sync.get_or_init(|| {
-            self.retry_unread_settings();
-            let store = self.dictionary_context();
-            let login_store = store.clone();
-            let save_login = Box::new(move |login| login_store.save_readest_login(login));
-            crate::sync::service::Service::new(store, self.wifi(), save_login)
+        self.services.sync.get_or_init(|| {
+            let host = self.host();
+            host.refresh_config();
+            crate::sync::service::Service::new(self.worker_clone(), host.network(), host.login_saver())
         })
     }
     /// Progress sync if it has started: Settings reads its status without
     /// starting it.
     pub fn sync_started(&self) -> Option<&std::sync::Arc<crate::sync::service::Service>> {
-        self.sync.get()
-    }
-    /// The Wi-Fi keeper, in the mode the settings ask for.
-    pub fn wifi(&self) -> std::sync::Arc<crate::platform::wifi::Keeper> {
-        self.wifi
-            .get_or_init(|| {
-                let radio = std::sync::Arc::new(crate::platform::wifi::DeviceRadio);
-                let marker = crate::platform::storage::paths().temp.join(crate::platform::wifi::RESTORE_MARKER);
-                let keeper = crate::platform::wifi::Keeper::new(radio, self.settings().wifi_auto);
-                let mut keeper = keeper.with_restore_marker(marker);
-                let protocol = verso_update::launcher::protocol();
-                if !crate::platform::wifi::auto_available(protocol) {
-                    log::info!("Wi-Fi: no Automatic mode under launcher protocol {protocol}");
-                    keeper = keeper.without_auto();
-                }
-                std::sync::Arc::new(keeper)
-            })
-            .clone()
+        self.services.sync.get()
     }
     /// Syncs through `service` instead of the configured server.
     #[cfg(test)]
-    pub fn with_sync(self, service: std::sync::Arc<crate::sync::service::Service>) -> Self {
-        Self { sync: std::sync::Arc::new(std::sync::OnceLock::from(service)), ..self }
+    pub(crate) fn set_sync(&mut self, service: std::sync::Arc<crate::sync::service::Service>) {
+        self.services.sync = std::sync::Arc::new(std::sync::OnceLock::from(service));
     }
     /// Looks things up through `service` instead of the internet.
     #[cfg(test)]
-    pub fn with_online(self, service: std::sync::Arc<crate::online::Service>) -> Self {
-        Self { online: std::sync::Arc::new(std::sync::OnceLock::from(service)), ..self }
+    pub(crate) fn set_online(&mut self, service: std::sync::Arc<crate::online::Service>) {
+        self.services.online = std::sync::Arc::new(std::sync::OnceLock::from(service));
     }
     /// Notes that the web app wrote into Verso's live data (`*.json`,
     /// `books`, `annotations`): see `live_data_edited`.
@@ -1350,34 +928,48 @@ impl Store {
     pub fn library_folders(&self) -> Vec<PathBuf> {
         self.config().library_folders.clone()
     }
-    /// The library roots a settings snapshot names, `VERSO_BOOKS` included,
-    /// for a caller already holding the settings (so it is read once).
-    pub fn folder_paths(&self, settings: &Settings) -> Vec<PathBuf> {
-        folder_paths_with(&self.paths, settings, std::env::var_os("VERSO_BOOKS"))
-    }
-    /// `VERSO_BOOKS` replaces the saved folder list (for development).
-    pub fn library_folders_overridden() -> bool {
-        std::env::var_os("VERSO_BOOKS").is_some()
-    }
-    /// Saves the folder list edited in Settings.
-    pub fn save_library_folders(&self, folders: Vec<PathBuf>) -> Result<()> {
-        self.update_settings(|settings| {
-            settings.library_folders = Some(folders);
-            settings.library_folder = None;
-        })
-        .map(|_| ())
-    }
+    /// A store on a test's own folder, without an app's settings (`NoApp`).
     #[cfg(test)]
     pub fn at(root: PathBuf) -> Self {
-        // Inside the test's own folder, not beside it: most tests root the
-        // store directly in the temp folder, where folders beside it would
-        // be shared between tests running side by side.
-        let (pictures, cache) = (root.join("sleep"), root.join("cache").join("sleep"));
-        Self::new(test_paths(root), pictures, cache)
+        let paths = test_paths(root);
+        let config = CoreConfig {
+            library_folders: paths.library_folders.clone(),
+            text_files: Default::default(),
+            stretch_covers: false,
+            catalog_folder: None,
+            progress_sync: Default::default(),
+        };
+        Self::new(std::sync::Arc::new(paths), SharedConfig::new(config), std::sync::Arc::new(NoApp))
     }
     fn book_path(&self, id: &str) -> PathBuf {
         self.paths.data.join("books").join(format!("{id}.json"))
     }
+}
+/// The app behind a test's store: the desktop's network, always connected,
+/// and nothing to save with.
+#[cfg(test)]
+struct NoApp;
+#[cfg(test)]
+impl verso_core::network::Network for NoApp {
+    fn link(&self) -> Result<verso_core::network::Link> {
+        Ok(verso_core::network::Link::Connected)
+    }
+    fn auto_hold(&self, _: &'static str) -> Option<verso_core::network::Hold> {
+        None
+    }
+}
+#[cfg(test)]
+impl Host for NoApp {
+    fn network(&self) -> std::sync::Arc<dyn verso_core::network::Network> {
+        std::sync::Arc::new(Self)
+    }
+    fn keep_awake(&self) -> verso_core::device::KeepAwake {
+        Box::new(|| None)
+    }
+    fn login_saver(&self) -> Box<dyn Fn(verso_core::sync::config::ReadestLogin) -> bool + Send> {
+        Box::new(|_| false)
+    }
+    fn refresh_config(&self) {}
 }
 /// A test's own folders under `root`, with the repository's fonts and engine
 /// data, and storage calls that always succeed.
@@ -1513,80 +1105,9 @@ impl BookState {
     }
 }
 
-/// Adds `folder` to `folders`, replacing folders inside it. None when it is
-/// already part of the library (listed, or inside a listed folder).
-pub fn with_folder(folders: &[PathBuf], folder: &Path) -> Option<Vec<PathBuf>> {
-    let folder = normalize(folder);
-    if folders.iter().any(|f| folder.starts_with(normalize(f))) {
-        return None;
-    }
-    let mut result: Vec<_> = folders.iter().filter(|f| !normalize(f).starts_with(&folder)).cloned().collect();
-    result.push(folder);
-    Some(result)
-}
-
-/// Swaps the listed folder holding `folder` for `folder` itself, so a
-/// library set to a wide folder (even the whole storage) can be narrowed.
-/// None unless `folder` is strictly inside a listed folder.
-pub fn narrowed_to(folders: &[PathBuf], folder: &Path) -> Option<Vec<PathBuf>> {
-    let folder = normalize(folder);
-    let outer = folders.iter().position(|f| {
-        let f = normalize(f);
-        folder != f && folder.starts_with(f)
-    })?;
-    let mut result = folders.to_vec();
-    result[outer] = folder;
-    Some(result)
-}
-
-/// The defaults, for settings that can't be read; logged once.
-fn unread_settings(error: &anyhow::Error) -> Settings {
-    static LOGGED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-    if !LOGGED.swap(true, std::sync::atomic::Ordering::Relaxed) {
-        log::error!("reading settings, using the defaults: {error:#}");
-    }
-    normalize_settings(Settings::default())
-}
-
-/// What the core reads of `settings`.
-fn core_config(paths: &CorePaths, settings: &Settings) -> CoreConfig {
-    CoreConfig {
-        library_folders: folder_paths_with(paths, settings, std::env::var_os("VERSO_BOOKS")),
-        text_files: settings.text_files(),
-        stretch_covers: settings.stretch_covers,
-        catalog_folder: settings.catalog_folder.clone(),
-        progress_sync: settings.progress_sync.clone(),
-    }
-}
-
-fn folder_paths_with(
-    paths: &CorePaths,
-    settings: &Settings,
-    override_folders: Option<std::ffi::OsString>,
-) -> Vec<PathBuf> {
-    let folders = override_folders
-        .map(|value| std::env::split_paths(&value).collect())
-        .or_else(|| settings.library_folders.clone())
-        .or_else(|| settings.library_folder.clone().map(|p| vec![p]))
-        .unwrap_or_else(|| paths.library_folders.clone());
-    let mut resolved = Vec::new();
-    for folder in folders {
-        let folder =
-            if folder.is_relative() { std::env::current_dir().unwrap_or_default().join(folder) } else { folder };
-        // Saved through KOReader's home folder as `/mnt/base-us/…` before
-        // that was respelled: the same folder as `/mnt/us/…`.
-        let folder = paths.on_storage(&folder);
-        if !resolved.contains(&folder) {
-            resolved.push(folder);
-        }
-    }
-    distinct_roots(&resolved)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use verso_core::document::typography::Typography;
     #[test]
     fn koreader_seen_and_pdf_view_round_trip_and_are_left_out_when_unset() -> Result<()> {
         let plain = serde_json::to_string(&BookState::default())?;
@@ -1719,62 +1240,6 @@ mod tests {
         Ok(())
     }
     #[test]
-    fn adding_folders_skips_covered_ones_and_absorbs_subfolders() {
-        let folders = vec![PathBuf::from("/mnt/us/documents"), PathBuf::from("/mnt/us/books/Tolkien")];
-        assert_eq!(with_folder(&folders, Path::new("/mnt/us/documents")), None);
-        assert_eq!(with_folder(&folders, Path::new("/mnt/us/documents/Fiction")), None);
-        assert_eq!(
-            with_folder(&folders, Path::new("/mnt/us/books")),
-            Some(vec![PathBuf::from("/mnt/us/documents"), PathBuf::from("/mnt/us/books")])
-        );
-        // A shared prefix that isn't a parent folder is a different folder.
-        assert_eq!(with_folder(&folders, Path::new("/mnt/us/doc")).map(|f| f.len()), Some(3));
-        // Narrowing swaps the folder holding it, and only a strict parent.
-        assert_eq!(
-            narrowed_to(&folders, Path::new("/mnt/us/documents/Fiction")),
-            Some(vec![PathBuf::from("/mnt/us/documents/Fiction"), PathBuf::from("/mnt/us/books/Tolkien")])
-        );
-        assert_eq!(narrowed_to(&folders, Path::new("/mnt/us/documents")), None);
-        assert_eq!(narrowed_to(&folders, Path::new("/mnt/us/books")), None);
-    }
-    #[test]
-    fn freezing_stops_every_save_in_that_data_folder_only() -> Result<()> {
-        let frozen = tempfile::tempdir()?;
-        let other = tempfile::tempdir()?;
-        let store = Store::at(frozen.path().to_path_buf());
-        let elsewhere = Store::at(other.path().to_path_buf());
-        store.save_book("kept", &BookState::default())?;
-        assert!(!store.live_data_edited());
-        store.clone().note_live_data_edit();
-        assert!(store.live_data_edited(), "clones share it");
-        store.clone().freeze();
-        store.save_settings(&Settings::default())?;
-        store.save_library(&LibraryIndex::default())?;
-        store.save_navigation(&Navigation::default())?;
-        store.save_book("new", &BookState::default())?;
-        let (written, err) = store
-            .save_books(&[("b1".into(), BookState::default()), ("b2".into(), BookState::default())], &mut |_, _| {});
-        assert_eq!((written, err.is_none()), (2, true));
-        store.remove_book("kept")?;
-        store.save_dictionary_folders(&[])?;
-        for name in [
-            "settings.json",
-            "library.json",
-            "library-navigation.json",
-            "books/new.json",
-            "books/b1.json",
-            "books/b2.json",
-            "dictionary-folders.json",
-        ] {
-            assert!(!frozen.path().join(name).exists(), "{name} was written");
-        }
-        assert!(frozen.path().join("books/kept.json").exists(), "nor removed");
-        elsewhere.save_settings(&Settings::default())?;
-        assert!(other.path().join("settings.json").exists(), "another data folder still saves");
-        assert!(!elsewhere.live_data_edited());
-        Ok(())
-    }
-    #[test]
     fn book_removals_are_synced_once_per_batch() -> Result<()> {
         let dir = tempfile::tempdir()?;
         let store = Store::at(dir.path().to_path_buf());
@@ -1791,7 +1256,7 @@ mod tests {
         Ok(())
     }
     #[test]
-    fn edits_set_aside_invalid_records_and_stop_at_unreadable_ones() -> Result<()> {
+    fn book_edits_set_aside_invalid_records_and_stop_at_unreadable_ones() -> Result<()> {
         let dir = tempfile::tempdir()?;
         let store = Store::at(dir.path().to_path_buf());
         std::fs::create_dir_all(dir.path().join("books"))?;
@@ -1802,216 +1267,7 @@ mod tests {
         // Not a passing failure to read as a new book, and overwrite.
         std::fs::create_dir(dir.path().join("books/locked.json"))?;
         assert!(store.book_to_edit("locked").is_err());
-        // Settings too: an unreadable file shows the defaults and isn't
-        // overwritten by them; an invalid one is set aside.
-        std::fs::create_dir(dir.path().join("settings.json"))?;
-        let store = Store::at(dir.path().to_path_buf());
-        assert_eq!(store.settings().page_flash, Settings::default().page_flash);
-        assert!(store.update_settings(|s| s.page_flash = 3).is_err());
-        assert!(dir.path().join("settings.json").is_dir());
-        std::fs::remove_dir(dir.path().join("settings.json"))?;
-        std::fs::write(dir.path().join("settings.json"), "[1]")?;
-        store.update_settings(|s| s.page_flash = 3)?;
-        assert_eq!(std::fs::read(dir.path().join("settings.json.bad"))?, b"[1]");
-        assert_eq!(store.settings().page_flash, 3);
         Ok(())
-    }
-    #[test]
-    fn settings_are_cached_across_clones_and_updated_on_save() -> Result<()> {
-        let dir = tempfile::tempdir()?;
-        std::fs::write(dir.path().join("settings.json"), r#"{"page_flash":12,"hostname":"bad host!"}"#)?;
-        let store = Store::at(dir.path().to_path_buf());
-        let clone = store.clone();
-        let initial = store.settings();
-        assert_eq!(initial.page_flash, 12);
-        assert_eq!(initial.hostname, verso_mdns::DEFAULT_LABEL);
-        // External edits on disk are not re-read once cached.
-        std::fs::write(dir.path().join("settings.json"), r#"{"page_flash":3}"#)?;
-        assert_eq!(clone.settings().page_flash, 12);
-        // Saving updates the cache across clones and normalizes the hostname.
-        let updated = Settings { page_flash: 4, hostname: "still bad!".into(), ..initial };
-        store.save_settings(&updated)?;
-        let read_back = clone.settings();
-        assert_eq!(read_back.page_flash, 4);
-        assert_eq!(read_back.hostname, verso_mdns::DEFAULT_LABEL);
-        // The file holds the normalized settings the cache does.
-        store.update_settings(|s| s.text_files_min_kb = 100_001)?;
-        let on_disk: Settings = serde_json::from_slice(&std::fs::read(dir.path().join("settings.json"))?)?;
-        assert_eq!((on_disk.hostname.as_str(), on_disk.text_files_min_kb), (verso_mdns::DEFAULT_LABEL, 50));
-        // A failed save leaves the cached settings untouched.
-        std::fs::remove_file(dir.path().join("settings.json"))?;
-        std::fs::create_dir_all(dir.path().join("settings.json"))?;
-        let bad = Settings { page_flash: 99, ..read_back };
-        assert!(store.save_settings(&bad).is_err());
-        assert_eq!(clone.settings().page_flash, 4);
-        Ok(())
-    }
-    /// The core's workers get the settings as configuration: their first job
-    /// runs on the saved values, even when the file couldn't be read as Verso
-    /// started, and a later save reaches a running one. (A running library
-    /// worker is handed changes by the Library screen:
-    /// `a_text_files_change_rescans`.)
-    #[test]
-    fn workers_start_on_the_saved_settings_and_follow_changes() -> Result<()> {
-        use crate::sync::SyncError;
-        use crate::sync::service::{Ask, Asker};
-        let dir = tempfile::tempdir()?;
-        let (data, books) = (dir.path().join("data"), dir.path().join("books"));
-        std::fs::create_dir_all(&books)?;
-        std::fs::write(books.join("novel.txt"), "Once upon a time. ".repeat(10_000))?;
-        std::fs::write(books.join("notes.md"), "# Notes")?;
-        std::fs::create_dir_all(data.join("settings.json"))?;
-        let store = Store::at(data.clone());
-        assert!(store.config().text_files.show, "the defaults stand in for settings that can't be read");
-        std::fs::remove_dir(data.join("settings.json"))?;
-        let saved = Settings {
-            library_folders: Some(vec![books.clone()]),
-            text_files: false,
-            stretch_covers: true,
-            ..Settings::default()
-        };
-        std::fs::write(data.join("settings.json"), serde_json::to_vec(&saved)?)?;
-
-        let worker = store.library_worker(verso_core::device::Waker::new(|| {}));
-        let started = std::time::Instant::now();
-        while worker.scanned().is_none() {
-            assert!(started.elapsed().as_secs() < 10, "the first pass ends");
-            std::thread::sleep(std::time::Duration::from_millis(2));
-        }
-        assert_eq!(worker.scanned(), Some(vec![books]));
-        let names: Vec<_> = worker.current().books.iter().map(|b| b.path.file_name().unwrap().to_owned()).collect();
-        assert_eq!(names, ["notes.md"], "text files are off");
-        assert!(!worker.set_stretch_covers(true), "stretched from the start");
-
-        let service = store.sync().clone();
-        let check = || {
-            let id = service.ask(Asker::Settings, Ask::Check);
-            service.wait_idle();
-            service.answer(id)
-        };
-        assert_eq!(check(), Some(Err(SyncError::Off)));
-        store.update_settings(|s| s.progress_sync.on = true)?;
-        assert_eq!(check(), Some(Err(SyncError::NoLogin)), "the running service sees sync On");
-        Ok(())
-    }
-    #[test]
-    fn saving_the_login_uses_the_settings_writer_and_updates_the_cache() {
-        let dir = tempfile::tempdir().unwrap();
-        let store = Store::at(dir.path().to_path_buf());
-        store.update_settings(|s| s.page_flash = 2).unwrap();
-        let saves = store.settings_saves();
-        let login = ReadestLogin { username: "me@example.com".into(), key: "abc123".into(), key_id: "key-id".into() };
-        assert!(store.save_readest_login(login.clone()));
-        assert_eq!(store.settings_saves(), saves + 1);
-        let settings = store.settings();
-        assert_eq!(settings.progress_sync.readest, login);
-        assert_eq!(settings.page_flash, 2, "a concurrent edit is kept");
-        let disk: serde_json::Value =
-            serde_json::from_str(&std::fs::read_to_string(dir.path().join("settings.json")).unwrap()).unwrap();
-        assert_eq!(disk["progress_sync"]["readest"]["username"], "me@example.com");
-        assert_eq!(disk["progress_sync"]["readest"]["key"], "abc123");
-        assert_eq!(disk["progress_sync"]["readest"]["key_id"], "key-id");
-
-        assert!(store.save_readest_login(ReadestLogin::default()));
-        let settings = store.settings();
-        assert_eq!(settings.progress_sync.readest, ReadestLogin::default());
-        assert_eq!(settings.page_flash, 2, "clearing keeps other edits");
-    }
-
-    #[test]
-    fn saving_settings_is_noticed_by_clones() -> Result<()> {
-        let root = std::env::temp_dir().join(format!("verso-store-saves-{}", std::process::id()));
-        let store = Store::at(root.clone());
-        let other = store.clone();
-        let before = other.settings_saves();
-        store.save_library_folders(vec!["/books".into()])?;
-        assert_ne!(other.settings_saves(), before);
-        assert_eq!(other.settings().library_folders, Some(vec![PathBuf::from("/books")]));
-        std::fs::remove_dir_all(root)?;
-        Ok(())
-    }
-    #[test]
-    fn concurrent_update_settings_never_corrupts_or_loses_fields() -> Result<()> {
-        use crate::library::sort::Sort;
-        let dir = tempfile::tempdir()?;
-        let store = Store::at(dir.path().to_path_buf());
-        let rounds = 20usize;
-        let barrier = std::sync::Arc::new(std::sync::Barrier::new(3));
-        let key = "12345678-1234-1234-1234-1234567890ab:fx";
-
-        let s1 = store.clone();
-        let b1 = barrier.clone();
-        let t1 = std::thread::spawn(move || {
-            b1.wait();
-            (0..rounds)
-                .map(|i| {
-                    let sort = if i + 1 == rounds { Sort::Series } else { Sort::ALL[i % Sort::ALL.len()] };
-                    s1.update_settings(|s| s.library_sort = sort).unwrap()
-                })
-                .collect::<Vec<_>>()
-        });
-        let s2 = store.clone();
-        let b2 = barrier.clone();
-        let t2 = std::thread::spawn(move || {
-            b2.wait();
-            (0..rounds).map(|_| s2.update_settings(|s| s.page_flash += 1).unwrap()).collect::<Vec<_>>()
-        });
-        let s3 = store.clone();
-        let b3 = barrier.clone();
-        let t3 = std::thread::spawn(move || {
-            b3.wait();
-            (0..rounds)
-                .map(|i| {
-                    let provider = if i + 1 == rounds { TranslateProvider::DeepL } else { TranslateProvider::Google };
-                    s3.update_settings(|s| {
-                        s.translate_provider = provider;
-                        s.deepl_api_key = Some(key.to_owned());
-                    })
-                    .unwrap()
-                })
-                .collect::<Vec<_>>()
-        });
-
-        let mut pairs = Vec::new();
-        for t in [t1, t2, t3] {
-            pairs.extend(t.join().unwrap());
-        }
-        assert_eq!(pairs.len(), rounds * 3);
-        let mut befores: Vec<u64> = pairs
-            .iter()
-            .map(|&(before, after)| {
-                assert_eq!(after, before + 1);
-                before
-            })
-            .collect();
-        befores.sort_unstable();
-        assert_eq!(befores, (0..(rounds * 3) as u64).collect::<Vec<_>>());
-        assert_eq!(store.settings_saves(), (rounds * 3) as u64);
-
-        // Both cached and freshly read settings on disk preserve every thread's edits.
-        for settings in [store.settings(), Store::at(dir.path().to_path_buf()).settings()] {
-            assert_eq!(settings.library_sort, Sort::Series);
-            assert_eq!(settings.page_flash, DEFAULT_PAGE_FLASH + rounds as u32);
-            assert_eq!(settings.translate_provider, TranslateProvider::DeepL);
-            assert_eq!(settings.deepl_api_key.as_deref(), Some(key));
-        }
-        Ok(())
-    }
-    #[test]
-    fn folder_lists_preserve_spaces_and_override_legacy_settings() {
-        let paths = test_paths("/data".into());
-        let mut settings = Settings { library_folder: Some("/old".into()), ..Default::default() };
-        assert_eq!(folder_paths_with(&paths, &settings, None), vec![PathBuf::from("/old")]);
-        settings.library_folders =
-            Some(vec!["/mnt/us/documents".into(), "/mnt/us/My Library".into(), "/mnt/us/My Library".into()]);
-        assert_eq!(
-            folder_paths_with(&paths, &settings, None),
-            vec![PathBuf::from("/mnt/us/documents"), PathBuf::from("/mnt/us/My Library")]
-        );
-        assert_eq!(
-            folder_paths_with(&paths, &settings, Some("/override one:/override two".into())),
-            vec![PathBuf::from("/override one"), PathBuf::from("/override two")]
-        );
     }
     #[test]
     fn records_survive_interrupted_writes_removed_folders_and_moves() -> Result<()> {
@@ -2032,8 +1288,6 @@ mod tests {
         std::fs::write(store.book_path("abc").with_extension("json.tmp"), b"{broken")?;
         assert_eq!(store.book("abc").position, s.position);
         assert_eq!(store.book("absent").progress, 0);
-        store.save_settings(&Settings::default())?;
-        assert_eq!(store.settings().typography, Typography::default());
         let a = root.join("a.epub");
         std::fs::write(&a, b"book")?;
         let id = book_id(&a)?;
@@ -2138,24 +1392,28 @@ mod tests {
     }
 
     #[test]
-    fn library_worker_context_strips_service_handles() {
+    fn worker_clones_hold_no_services_and_share_everything_else() {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::at(dir.path().to_path_buf());
-        let ctx = store.library_worker_context();
-        assert!(!std::sync::Arc::ptr_eq(&ctx.dictionary_service, &store.dictionary_service));
-        assert!(!std::sync::Arc::ptr_eq(&ctx.dictionary_downloads, &store.dictionary_downloads));
-        assert!(!std::sync::Arc::ptr_eq(&ctx.catalog_downloads, &store.catalog_downloads));
-        assert!(!std::sync::Arc::ptr_eq(&ctx.library_worker, &store.library_worker));
-        assert!(!std::sync::Arc::ptr_eq(&ctx.sync, &store.sync));
-        assert!(!std::sync::Arc::ptr_eq(&ctx.wifi, &store.wifi));
-        assert!(!std::sync::Arc::ptr_eq(&ctx.updates, &store.updates));
-        assert!(!std::sync::Arc::ptr_eq(&ctx.online, &store.online));
-        assert!(ctx.l10n_override.is_none());
-        assert!(std::sync::Arc::ptr_eq(&ctx.space, &store.space));
-        assert!(std::sync::Arc::ptr_eq(&ctx.book_saves, &store.book_saves));
+        let same = |a: &Services, b: &Services| {
+            use std::sync::Arc;
+            [
+                Arc::ptr_eq(&a.dictionary_downloads, &b.dictionary_downloads),
+                Arc::ptr_eq(&a.catalog_downloads, &b.catalog_downloads),
+                Arc::ptr_eq(&a.dictionary, &b.dictionary),
+                Arc::ptr_eq(&a.online, &b.online),
+                Arc::ptr_eq(&a.sync, &b.sync),
+                Arc::ptr_eq(&a.library_worker, &b.library_worker),
+            ]
+        };
+        assert_eq!(same(&store.clone().services, &store.services), [true; 6]);
+        let worker = store.worker_clone();
+        assert_eq!(same(&worker.services, &store.services), [false; 6]);
+        assert!(worker.services.host.is_none());
+        assert!(std::sync::Arc::ptr_eq(&worker.space, &store.space));
+        assert!(std::sync::Arc::ptr_eq(&worker.book_saves, &store.book_saves));
         let catalog = store.catalog_context();
-        assert!(std::sync::Arc::ptr_eq(&catalog.library_worker, &store.library_worker));
-        assert!(!std::sync::Arc::ptr_eq(&catalog.catalog_downloads, &store.catalog_downloads));
-        assert!(!std::sync::Arc::ptr_eq(&catalog.dictionary_downloads, &store.dictionary_downloads));
+        assert_eq!(same(&catalog.services, &store.services), [false, false, false, false, false, true]);
+        assert!(catalog.services.host.is_none());
     }
 }

@@ -25,6 +25,7 @@ pub mod pdf;
 pub mod previews;
 pub mod search;
 pub mod sleep;
+pub mod sleep_work;
 pub mod sort;
 pub mod text;
 pub mod worker;

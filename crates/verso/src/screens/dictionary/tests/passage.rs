@@ -26,7 +26,7 @@ fn long_text_reaches_the_dictionaries_and_is_never_cut() {
         idx.len()
     );
     fs::write(path.with_extension("ifo"), ifo).unwrap();
-    let worker = Rc::new(Worker::new(store, Waker::new(|| {})));
+    let worker = Rc::new(Worker::new(store.core().clone(), Waker::new(|| {})));
     let t = Theme::for_dpi(300);
     let screen = Rect::new(0, 0, 1272, 1696);
     let card = |query: &str| {

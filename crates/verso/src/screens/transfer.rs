@@ -7,11 +7,11 @@ use std::borrow::Cow;
 use std::sync::Arc;
 use std::time::Instant;
 
+use crate::app_store::Store;
 use crate::gfx::{Family, HAlign, Icon, TextStyle, Weight};
 use crate::i18n::L10n;
 use crate::library::worker::{CoverPause, Worker as LibraryWorker};
 use crate::screens::{Action, EventCx, Screen};
-use crate::store::Store;
 use crate::transfer::{Activity, Device, Failure, Phase, Session, SettingChange, Snapshot, Stop};
 use crate::ui::gesture::Gesture;
 use crate::ui::theme::{INK, INK2, LINE, Theme};
@@ -321,7 +321,7 @@ impl TransferScreen {
             self.library.prepare_sleep_pictures();
         }
         if self.session.dictionaries_changed()
-            && let Some(service) = self.store.dictionary_service.get()
+            && let Some(service) = self.store.dictionary_service_started()
         {
             service.rescan();
         }
@@ -912,7 +912,7 @@ mod tests {
     fn done_prepares_sleep_pictures_without_a_library_change() {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::at(dir.path().join("data")).with_panel((30, 40));
-        store.update_settings(|s| s.sleep_show = crate::store::SleepShow::Pictures).unwrap();
+        store.update_settings(|s| s.sleep_show = crate::app_store::SleepShow::Pictures).unwrap();
         let net = Arc::new(Mutex::new(Net { wifi: true, address: Some(Ipv4Addr::LOCALHOST), ..Net::default() }));
         let mut device = fake_device(&net, dir.path().join("markers"));
         device.forced = Some(Phase::Stopped(Stop::Idle));

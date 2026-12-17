@@ -17,12 +17,12 @@
 //! under the rows says how to reach them.
 use std::path::{Path, PathBuf};
 
+use crate::app_store::{Settings, Store, with_folder};
 use crate::gfx::HAlign;
 use crate::i18n::L10n;
 use crate::library::discovery::{self, COUNT_CAP, Discovery, Folder};
 use crate::screens::EventCx;
 use crate::screens::folders::display_folder;
-use crate::store::{Settings, Store, with_folder};
 use crate::ui::gesture::Gesture;
 use crate::ui::theme::{INK2, Theme};
 use crate::ui::widget::DrawCx;

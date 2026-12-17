@@ -6,6 +6,7 @@ use std::cell::Cell;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use crate::app_store::{Settings, Store};
 use crate::clock::LocalDateTime;
 use crate::gfx::{HAlign, TextRenderer};
 use crate::i18n::L10n;
@@ -14,7 +15,6 @@ use crate::screens::downloads::DownloadsScreen;
 use crate::screens::format;
 use crate::screens::update::{GoBackSheet, OfferEvent, OfferSheet, UpdateScreen, WhatsNewSheet};
 use crate::screens::{Action, EventCx};
-use crate::store::{Settings, Store};
 use crate::ui::gesture::Gesture;
 use crate::ui::theme::{FILL, INK, INK2, Theme};
 use crate::ui::widget::{DrawCx, Press, PressEvent};

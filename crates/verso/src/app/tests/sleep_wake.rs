@@ -250,7 +250,7 @@ fn initial_frontlight_notifies_screen_once_without_overwriting_user_choice() {
 /// `set_services`, and `Event::Frontlight`) to `set_initial_frontlight`.
 #[test]
 fn a_sensor_reading_reaches_the_store() {
-    use crate::store::Store;
+    use crate::app_store::Store;
     use std::sync::Arc;
     use verso_core::device::Waker;
 
@@ -287,7 +287,7 @@ fn a_wake_without_a_book_sends_what_is_waiting() {
     let sync = setup_with(Some(Direction::Automatic), reach);
     sync.config.lock().unwrap().check = Direction::Manual;
     sync.push_for("/body/p[1]", Trigger::Sleep);
-    let store = crate::store::Store::at(sync.data.join("app")).with_sync(sync.service.clone());
+    let store = crate::app_store::Store::at(sync.data.join("app")).with_sync(sync.service.clone());
     let config = sync.config.lock().unwrap().clone();
     store.update_settings(|s| s.progress_sync = config).unwrap();
     let net = std::sync::Arc::new(crate::screens::top_drawer::tests::FakeNet::new(false, false));

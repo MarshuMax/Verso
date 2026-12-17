@@ -2,12 +2,12 @@
 //! calibre's address (found on the network when empty), the password calibre
 //! asks for, and the folder books go to. The address and the password are
 //! typed in a panel above the keyboard, as on the sync Server page.
+use crate::app_store::Settings;
 use crate::calibre::connection::parse_address;
 use crate::i18n::L10n;
 use crate::platform::TextInput;
 use crate::screens::calibre::CalibreScreen;
 use crate::screens::{Action, EventCx};
-use crate::store::Settings;
 use crate::ui::gesture::Gesture;
 use crate::ui::theme::Theme;
 use crate::ui::widget::DrawCx;

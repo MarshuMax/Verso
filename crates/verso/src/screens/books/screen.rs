@@ -30,7 +30,7 @@ impl Books {
     /// The next sleep picture, or none (no ready pictures, or the one chosen
     /// doesn't load). In order, its name is saved once it's on the panel,
     /// also when it doesn't load, so the next sleep moves past it.
-    fn sleep_picture(&mut self, width: u32, height: u32, settings: &crate::store::Settings) -> Option<SleepArt> {
+    fn sleep_picture(&mut self, width: u32, height: u32, settings: &crate::app_store::Settings) -> Option<SleepArt> {
         let order = settings.sleep_order;
         let pictures = self.library.sleep_pictures();
         let last = match order {
@@ -82,22 +82,22 @@ impl Books {
         };
         let color = self.store.color_mode();
         let settings = self.store.settings();
-        let fill = settings.sleep_cover_fit == crate::store::SleepFit::Fill;
+        let fill = settings.sleep_cover_fit == crate::app_store::SleepFit::Fill;
         let background = settings.sleep_cover_background;
         let key = covers::key(book, color, false);
-        let path = covers::sleep_path(&self.store, &key, width, height, fill, background);
-        match covers::load_sleep(&path, width, height, color) {
+        let path = sleep::cover_path(&self.store.sleep_cache_dir(), &key, width, height, fill, background);
+        match sleep::load_cover(&path, width, height, color) {
             Ok(image) => Some(SleepArt::Cover(image)),
             Err(e) => {
                 // The chosen background's cover isn't ready yet (say, just
                 // after switching): the other background's, same fit,
                 // beats the title until the worker re-renders.
                 let other = match background {
-                    crate::store::SleepBackground::White => crate::store::SleepBackground::Black,
-                    _ => crate::store::SleepBackground::White,
+                    crate::app_store::SleepBackground::White => crate::app_store::SleepBackground::Black,
+                    _ => crate::app_store::SleepBackground::White,
                 };
-                let other_path = covers::sleep_path(&self.store, &key, width, height, fill, other);
-                match covers::load_sleep(&other_path, width, height, color) {
+                let other_path = sleep::cover_path(&self.store.sleep_cache_dir(), &key, width, height, fill, other);
+                match sleep::load_cover(&other_path, width, height, color) {
                     Ok(image) => Some(SleepArt::Cover(image)),
                     Err(other_err) => {
                         log::debug!("prepared sleep cover unavailable: {e:#}; {other_err:#}");

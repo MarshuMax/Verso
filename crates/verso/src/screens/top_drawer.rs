@@ -45,11 +45,11 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 use verso_core::lock::MutexExt;
 
+use crate::app_store::{AutoRotate, KeptLight, MAX_DRAWER_TILES};
 use crate::gfx::{HAlign, Icon, Weight};
 use crate::i18n::L10n;
 use crate::platform::{Edge, Frontlight, LightRange, NetError, Orientation, RefreshMode, bluetooth, ssh, wifi};
 use crate::screens::{TopDrawerBook, format};
-use crate::store::{AutoRotate, KeptLight, MAX_DRAWER_TILES};
 use crate::ui::gesture::{Direction, Gesture};
 use crate::ui::theme::{FILL, INK, INK_FILL, INK2, LINE, PAPER, Theme};
 use crate::ui::widget::{DrawCx, Press, PressEvent};

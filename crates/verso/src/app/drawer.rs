@@ -6,10 +6,10 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use super::App;
+use crate::app_store::{AutoRotate, Store};
 use crate::platform::{RefreshMode, SleepRefusal, Update, wifi};
 use crate::screens::TopDrawerBookAction;
 use crate::screens::top_drawer::{self, DrawerEvent, DrawerWorker, NetOps, TopDrawer};
-use crate::store::{AutoRotate, Store};
 use crate::sync::service::{Ask, Asker};
 use crate::ui::gesture::{Direction, Gesture};
 use crate::ui::widgets::Toast;
@@ -185,7 +185,7 @@ impl App {
         if !services.store.keeps_light() {
             return;
         }
-        let kept = crate::store::KeptLight { brightness: light.brightness, warmth: light.warmth };
+        let kept = crate::app_store::KeptLight { brightness: light.brightness, warmth: light.warmth };
         if let Err(e) = services.store.update_settings(|s| s.light = Some(kept)) {
             log::error!("saving the light: {e:#}");
         }
@@ -695,7 +695,7 @@ pub(super) mod tests {
         assert_eq!(store.settings().light, None, "not saved while the drawer is open");
         let light = d.app.frontlight.unwrap();
         d.app.on_sleep();
-        let kept = crate::store::KeptLight { brightness: light.brightness, warmth: Some(4) };
+        let kept = crate::app_store::KeptLight { brightness: light.brightness, warmth: Some(4) };
         assert_eq!(store.settings().light, Some(kept));
     }
 
@@ -716,7 +716,7 @@ pub(super) mod tests {
         tap(&mut d.app, p);
         assert_eq!(d.app.light_request(), Some(Frontlight { brightness: 0, warmth: Some(4) }));
         d.app.close_drawer();
-        let kept = crate::store::KeptLight { brightness: 9, warmth: Some(4) };
+        let kept = crate::app_store::KeptLight { brightness: 9, warmth: Some(4) };
         assert_eq!(d.store.settings().light_on, Some(kept));
         tap(&mut d.app, Point::new(300, 600));
         let p = label(&d.app);
@@ -1012,7 +1012,7 @@ pub(super) mod tests {
         assert!(d.app.exit_prompt.is_none() && d.app.wants_exit());
         d.app.exit = false;
         // With Confirm before exiting on it asks about a running SSH server…
-        d.store.save_settings(&crate::store::Settings { confirm_exit: true, ..d.store.settings() }).unwrap();
+        d.store.save_settings(&crate::app_store::Settings { confirm_exit: true, ..d.store.settings() }).unwrap();
         open_and_tap(&mut d, Tile::Exit);
         assert!(d.app.exit_prompt.as_ref().is_some_and(|p| p.ssh) && !d.app.wants_exit());
         assert!(d.app.on_text_input(&TextInput::Dismiss));
@@ -1090,7 +1090,7 @@ pub(super) mod tests {
         // The drawer reads its tiles as it opens, so they are chosen before
         // the swipe below.
         store
-            .save_settings(&crate::store::Settings {
+            .save_settings(&crate::app_store::Settings {
                 drawer_tiles: vec![top_drawer::Tile::DarkMode, top_drawer::Tile::Settings],
                 ..store.settings()
             })

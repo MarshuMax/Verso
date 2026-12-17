@@ -91,7 +91,7 @@ fn durations_read_naturally() {
 #[test]
 fn an_update_from_a_file_says_so_instead_of_its_size() {
     let dir = tempfile::tempdir().unwrap();
-    let mut status = crate::store::Store::at(dir.path().join("data")).updates().status();
+    let mut status = crate::app_store::Store::at(dir.path().join("data")).updates().status();
     status.file = Some(crate::screens::update::sample_file(&[], &[], &[]));
     let device = crate::platform::device_name();
     assert_eq!(

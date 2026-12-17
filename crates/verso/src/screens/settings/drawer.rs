@@ -11,11 +11,11 @@
 use std::borrow::Cow;
 use std::ops::Range;
 
+use crate::app_store::{DRAWER_TILES, MAX_DRAWER_TILES, Store, fix_drawer_tiles};
 use crate::gfx::HAlign;
 use crate::i18n::L10n;
 use crate::screens::top_drawer::{Tile, TileSupport, shown_tiles};
 use crate::screens::{Action, EventCx, RelayoutState, Screen};
-use crate::store::{DRAWER_TILES, MAX_DRAWER_TILES, Store, fix_drawer_tiles};
 use crate::ui::gesture::Gesture;
 use crate::ui::theme::{INK2, Theme};
 use crate::ui::widget::DrawCx;
@@ -629,7 +629,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::at(dir.path().join("data"));
         store.set_has_bluetooth();
-        store.update_settings(|s| s.drawer_tiles = crate::store::LEGACY_DRAWER_TILES.to_vec()).unwrap();
+        store.update_settings(|s| s.drawer_tiles = crate::app_store::LEGACY_DRAWER_TILES.to_vec()).unwrap();
         for (w, h, dpi) in SCREENS {
             let (t, screen) = (Theme::for_dpi(dpi), Rect::new(0, 0, w, h));
             let mut s = DrawerScreen::new(&t, screen, store.clone());

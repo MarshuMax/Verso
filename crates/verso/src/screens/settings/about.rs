@@ -606,8 +606,8 @@ mod tests {
     use super::super::screen::SettingsPage;
     use super::super::screen::tests::{draw, tap, with_cx};
     use super::*;
+    use crate::app_store::Store;
     use crate::screens::EventCx;
-    use crate::store::Store;
     use crate::ui::theme::Theme;
 
     /// A fixture tree with the files the readings come from, so the CPU

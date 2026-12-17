@@ -32,9 +32,9 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 use verso_core::lock::MutexExt;
 
+use crate::app_store::Store;
 use crate::library::worker::Worker as LibraryWorker;
 use crate::platform::wifi;
-use crate::store::Store;
 use api::{Api, Context};
 use auth::Auth;
 use books::Books;
@@ -116,7 +116,7 @@ pub enum SettingChange {
     SyncLogin,
     DeepLKeySaved,
     DeepLKeyRemoved,
-    TranslateProvider(crate::store::TranslateProvider),
+    TranslateProvider(crate::app_store::TranslateProvider),
     Catalogs,
 }
 

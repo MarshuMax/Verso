@@ -10,6 +10,7 @@ pub(super) use layout::set_display_name;
 use layout::{wants_russian_forms, word_forms_details};
 
 use crate::{
+    app_store::Store,
     dictionary::{
         Dictionary, Source, WordFormsSource, WordFormsStatus,
         sets::{DEFAULT, Edit, Preferences, Set},
@@ -27,7 +28,6 @@ use crate::{
         get_dictionaries::{GetDictionaries, credits},
         update::UpdateScreen,
     },
-    store::Store,
     ui::{
         gesture::Gesture,
         theme::{INK2, Theme},

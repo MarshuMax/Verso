@@ -20,8 +20,8 @@
 
 use super::session::{self, Device, End, Event};
 use super::wire::{Conn, Stream};
+use crate::app_store::Store;
 use crate::platform::wifi;
-use crate::store::Store;
 use std::io::{self, Read, Write};
 use std::net::{IpAddr, Ipv4Addr, Shutdown, SocketAddr, TcpStream, ToSocketAddrs, UdpSocket};
 use std::path::{Path, PathBuf};

@@ -762,7 +762,7 @@ mod tests {
         let t = Theme::for_dpi(300);
         let t0 = Instant::now();
         let has_globe = |k: &Keyboard| k.keys.iter().any(|key| key.action == KeyAction::Language);
-        let mut k = Keyboard::new(&crate::store::Settings::default().keyboard_layouts);
+        let mut k = Keyboard::new(&crate::app_store::Settings::default().keyboard_layouts);
         k.place(Rect::new(0, 0, 1272, 1696), &t);
         assert!(!has_globe(&k), "English alone by default");
         assert_eq!(tap_label(&mut k, "English", &t, t0), Some(TextInput::Insert(" ".into())));

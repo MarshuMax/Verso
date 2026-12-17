@@ -5,8 +5,8 @@
 //! alone in the library (`cover_draw::draw_title_card`).
 use super::cover_draw::draw_title_card;
 use super::*;
-use crate::store::FolderPreview;
 use crate::ui::theme::PAPER;
+use verso_core::library::preview::FolderPreview;
 
 /// Where a tile draws its previews.
 #[derive(Debug, PartialEq, Eq)]

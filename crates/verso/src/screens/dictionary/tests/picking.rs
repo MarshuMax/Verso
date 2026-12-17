@@ -18,7 +18,7 @@ fn picker_pages_only_matches_switches_sets_and_preserves_pages_on_final_counts()
         let (root, store) = fixture();
         let t = Theme::for_dpi(dpi);
         let screen = Rect::new(0, 0, w, h);
-        let worker = Rc::new(Worker::new(store.clone(), Waker::new(|| {})));
+        let worker = Rc::new(Worker::new(store.core().clone(), Waker::new(|| {})));
         let mut lookup =
             Lookup::new("boxes", worker.clone(), &t, screen, None, Default::default(), Tabs::offline(Tab::Dictionary));
         wait(&mut lookup, &t, screen);
@@ -96,7 +96,7 @@ fn picker_pages_only_matches_switches_sets_and_preserves_pages_on_final_counts()
         assert_eq!(lookup.matches.len(), 1);
         assert_eq!(lookup.selection.book_set.as_deref(), Some("english"));
         // Settings edits invalidate a retained lookup without rebuilding the reader.
-        let settings = Worker::new(store.clone(), Waker::new(|| {}));
+        let settings = Worker::new(store.core().clone(), Waker::new(|| {}));
         settings.edit(crate::dictionary::sets::Edit::Disabled {
             set: "english".into(),
             dictionary: "01.ifo".into(),
@@ -134,7 +134,7 @@ fn a_gone_choice_falls_back_and_a_late_first_result_cannot_replace_a_new_one_or_
     let (root, store) = fixture();
     let t = Theme::for_dpi(300);
     let screen = Rect::new(0, 0, 1272, 1696);
-    let worker = Rc::new(Worker::new(store, Waker::new(|| {})));
+    let worker = Rc::new(Worker::new(store.core().clone(), Waker::new(|| {})));
     let mut lookup =
         Lookup::new("boxes", worker.clone(), &t, screen, None, Default::default(), Tabs::offline(Tab::Dictionary));
     wait(&mut lookup, &t, screen);

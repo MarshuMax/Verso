@@ -21,6 +21,7 @@ use std::time::Instant;
 
 use verso_update::Pack;
 
+use crate::app_store::Store;
 use crate::dictionary::downloads::{Downloads, InstallError, Status, Step};
 use crate::gfx::{HAlign, Weight};
 use crate::i18n::L10n;
@@ -30,7 +31,6 @@ use crate::screens::format::{file_size, install_error_plain};
 use crate::screens::format::{language_label, language_name as localized_name};
 use crate::screens::update::{release_date, sheet};
 use crate::screens::{Action, EventCx, SEARCH_DEBOUNCE, Screen};
-use crate::store::Store;
 use crate::ui::gesture::Gesture;
 use crate::ui::theme::{INK2, Theme};
 use crate::ui::widget::DrawCx;

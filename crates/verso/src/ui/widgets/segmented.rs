@@ -352,7 +352,7 @@ mod tests {
     fn proportional_segments_fit_auto_rotate_on_oasis1() {
         let t = Theme::for_dpi(300);
         let mut text = crate::gfx::TextRenderer::new();
-        let labels = crate::store::AutoRotate::ALL
+        let labels = crate::app_store::AutoRotate::ALL
             .map(|m| crate::screens::format::auto_rotate_label(m, crate::i18n::L10n::default()));
         for (x, w) in [(59, 606), (300, 647)] {
             let mut s = Segmented::texts(&labels.each_ref().map(|l| l.as_ref()), 0).proportional();

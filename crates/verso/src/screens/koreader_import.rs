@@ -5,10 +5,10 @@
 //! work without the sheet, which setup's From KOReader page also shows.
 use std::borrow::Cow;
 
+use crate::app_store::Store;
 use crate::gfx::HAlign;
 use crate::i18n::L10n;
 use crate::koreader::bulk::{Event, ImportPhase, Imported, Job, Preview, Scan, UNREADABLE_SHOWN};
-use crate::store::Store;
 use crate::sync::service::Job as SyncJob;
 use crate::ui::gesture::Gesture;
 use crate::ui::theme::{INK2, Theme};
@@ -47,7 +47,7 @@ pub(crate) struct Flow {
 impl Flow {
     /// Starts the scan. `open` is the book open in the reader: it's left out.
     pub(crate) fn scan(store: Store, waker: Waker, open: Option<String>) -> Self {
-        let job = Job::scan(store.clone(), open, waker.clone());
+        let job = Job::scan(store.core().clone(), open, waker.clone());
         Self { store, waker, stage: Stage::Scanning(0, 0), job: Some(job) }
     }
 
@@ -79,7 +79,7 @@ impl Flow {
         } else {
             Stage::Importing(ImportPhase::Highlights, 0, scan.preview.highlight_books + scan.preview.restyle_books)
         };
-        self.job = Some(Job::import(self.store.clone(), *scan, self.waker.clone()));
+        self.job = Some(Job::import(self.store.core().clone(), *scan, self.waker.clone()));
     }
 
     /// Stops a scan; nothing was written.

@@ -4,13 +4,13 @@
 //! the UI thread and both screens stay in step.
 use std::time::Instant;
 
+use crate::app_store::{Settings, Store};
 use crate::i18n::L10n;
 use crate::platform::ssh;
 use crate::screens::format;
 use crate::screens::top_drawer::{NetState, SshRecheck};
 use crate::screens::transfer::TransferScreen;
 use crate::screens::{Action, EventCx};
-use crate::store::{Settings, Store};
 
 use super::model::{Page, Row, RowEvent, RowId, Section};
 use super::{Env, PageId, join, save};

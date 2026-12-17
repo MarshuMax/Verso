@@ -75,7 +75,7 @@ pub enum Action {
     DarkRefresh(DarkRefresh),
     /// Auto-rotate's mode changed (and was saved): start or stop following
     /// the sensor, or keep another side.
-    AutoRotate(crate::store::AutoRotate),
+    AutoRotate(crate::app_store::AutoRotate),
     /// Apply a saved background prelayout mode to the library under Settings.
     PrelayoutChanged,
     /// Open the Top Drawer (quick settings) over this screen.
@@ -96,7 +96,7 @@ pub enum Action {
     /// The interface font was saved: draw the interface in it (`None`:
     /// Inter). The app saves like on exit and rebuilds its screens as they
     /// were, keeping the open book's reader.
-    UiFont(Option<crate::store::UiFont>),
+    UiFont(Option<crate::app_store::UiFont>),
     /// The interface language changed: rebuild the screens in the new language.
     Language,
 }
@@ -382,7 +382,7 @@ pub trait Screen {
 /// or the book's title and authors when it has no cover that decodes.
 pub enum SleepArt {
     Cover(crate::library::covers::CoverImage),
-    Picture(crate::library::sleep::Picture, crate::store::SleepBackground),
+    Picture(crate::library::sleep::Picture, crate::app_store::SleepBackground),
     Title { title: String, authors: String },
 }
 

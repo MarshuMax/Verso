@@ -47,7 +47,7 @@ impl Bench {
         store.update_catalogs(|catalogs| catalogs.push(catalog("cat1", "http://127.0.0.1/opds"))).unwrap();
         // The running library worker intake adds books through; wait for
         // its first (empty) scan so later adds are the ones that count.
-        let worker = store.library_worker(Waker::new(|| {}));
+        let worker = store.library_worker_with(Waker::new(|| {}), || None);
         let started = std::time::Instant::now();
         loop {
             if let Some(status) = worker.take_status()
@@ -693,7 +693,7 @@ fn a_download_without_a_worker_stays_for_the_next_scan() {
     assert!(library.join("No Worker.epub").exists(), "the file stays on disk");
     assert!(downloads.status().book("cat1", "e1").is_none(), "unrecorded while no worker runs");
     // The next scan (a worker's first) picks it up.
-    let worker = store.library_worker(Waker::new(|| {}));
+    let worker = store.library_worker_with(Waker::new(|| {}), || None);
     let started = std::time::Instant::now();
     loop {
         if let Some(status) = worker.take_status()
@@ -1389,7 +1389,7 @@ fn a_store_made_service_drops_with_its_last_store() {
     let store = Store::at(root.join("data"));
     store.edit_config(|c| c.library_folders = vec![library.clone()]);
     store.update_catalogs(|catalogs| catalogs.push(catalog("cat1", "http://127.0.0.1/opds"))).unwrap();
-    let worker = store.library_worker(Waker::new(|| {}));
+    let worker = store.library_worker_with(Waker::new(|| {}), || None);
     let service = store.catalog_downloads();
     // The service holds a stripped clone, whose library-worker slot is
     // the running worker's weak handle: `running_library_worker` on it

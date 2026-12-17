@@ -213,7 +213,7 @@ pub(super) struct Shared {
     /// one-shot request runs while ordinary library work is paused for reading.
     pub(super) sleep_cover_request: Option<SleepCoverRequest>,
     /// The latest sleep pictures pass.
-    pub(super) sleep_pictures: Arc<sleep::Pictures>,
+    pub(super) sleep_pictures: Arc<sleep_work::Pictures>,
     /// High-res hero cover requested for Home's Continue reading card: `(book_id, w, h)`.
     pub(super) hero_request: Option<(String, u32, u32)>,
     /// Finished hero covers ready to replace their upscaled thumbnail: `(key, w, h)`.
@@ -411,7 +411,7 @@ impl Channel {
     pub(super) fn take_sleep_cover_request(&self) -> Option<SleepCoverRequest> {
         self.lock().sleep_cover_request.take()
     }
-    pub(super) fn sleep_pictures(&self, pictures: sleep::Pictures) {
+    pub(super) fn sleep_pictures(&self, pictures: sleep_work::Pictures) {
         let mut state = self.lock();
         if *state.sleep_pictures != pictures {
             state.sleep_pictures = Arc::new(pictures);

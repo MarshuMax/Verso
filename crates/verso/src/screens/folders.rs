@@ -5,10 +5,10 @@
 use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 
+use crate::app_store::{Store, narrowed_to, with_folder};
 use crate::gfx::HAlign;
 use crate::i18n::L10n;
 use crate::screens::{Action, EventCx, Screen};
-use crate::store::{Store, narrowed_to, with_folder};
 use crate::ui::gesture::Gesture;
 use crate::ui::theme::{INK2, Theme};
 use crate::ui::widget::DrawCx;

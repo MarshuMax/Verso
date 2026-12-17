@@ -6,7 +6,7 @@ impl Dictionaries {
     /// `set` opens that set directly (from a lookup); Back then shows all sets.
     pub fn new(t: &Theme, screen: Rect, store: Store, waker: Waker, set: Option<&str>) -> Self {
         let l10n = store.l10n();
-        let worker = Worker::new(store.clone(), waker.clone());
+        let worker = Worker::new(store.core().clone(), waker.clone());
         let request = worker.catalog_in(set.unwrap_or(DEFAULT), false);
         let mut this = Self {
             store,

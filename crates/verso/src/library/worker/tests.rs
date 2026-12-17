@@ -445,110 +445,6 @@ fn unchanged_covers_skip_decoding_and_visible_failures_repair_once() -> Result<(
 }
 
 #[test]
-fn passes_publish_sleep_pictures_and_a_settings_change_asks_for_one() -> Result<()> {
-    let dir = tempfile::tempdir()?;
-    let books = dir.path().join("books");
-    std::fs::create_dir_all(&books)?;
-    let store = Store::at(dir.path().join("data")).with_panel((30, 40));
-    std::fs::create_dir_all(store.sleep_dir())?;
-    image::GrayImage::new(10, 10).save(store.sleep_dir().join("a.png"))?;
-    let worker = Worker::new(store.clone(), vec![books], Waker::new(|| {}));
-    let wait = |ready: usize| {
-        let started = Instant::now();
-        while worker.sleep_pictures().ready.len() != ready {
-            assert!(started.elapsed().as_secs() < 20, "worker timed out");
-            std::thread::sleep(Duration::from_millis(10));
-        }
-    };
-    // Book cover: the launch pass prepares nothing.
-    while worker.take_status().is_none_or(|s| s.working) {
-        std::thread::sleep(Duration::from_millis(10));
-    }
-    assert_eq!(worker.sleep_pictures().ready.len(), 0);
-    store.update_settings(|s| s.sleep_show = crate::store::SleepShow::Pictures)?;
-    worker.prepare_sleep_pictures();
-    wait(1);
-    Ok(())
-}
-
-#[test]
-fn sleep_covers_prepare_while_reading_pauses_the_library() -> Result<()> {
-    let dir = tempfile::tempdir()?;
-    let books = dir.path().join("books");
-    std::fs::create_dir_all(&books)?;
-    std::fs::copy(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/library3.epub"), books.join("book.epub"))?;
-    let index = scan(&books, &LibraryIndex::default(), false, &|| false, |_| {}).unwrap().index;
-    let book = index.books[0].clone();
-    let store = Store::at(dir.path().join("data")).with_panel((60, 80));
-    store.save_library(&index)?;
-    store.save_book(&book.id, &BookState { last_opened: 10, ..Default::default() })?;
-    store.rebuild_home_summary(&index)?;
-    let worker = Worker::new(store.clone(), vec![books], Waker::new(|| {}));
-    worker.pause(true);
-    worker.prepare_sleep_cover(book.clone());
-    let fit = covers::sleep_path(
-        &store,
-        &covers::key(&book, store.color_mode(), false),
-        60,
-        80,
-        false,
-        crate::store::SleepBackground::Black,
-    );
-    let deadline = Instant::now() + Duration::from_secs(20);
-    while !fit.exists() {
-        assert!(Instant::now() < deadline, "paused worker never prepared the opening book's cover");
-        std::thread::sleep(Duration::from_millis(10));
-    }
-    assert!(worker.paused());
-    assert!(covers::load_sleep(&fit, 60, 80, store.color_mode()).is_ok());
-    assert!(
-        !covers::prepare_sleep(&book, &store, 60, 80, false, crate::store::SleepBackground::Black)?,
-        "a valid cache is not rendered again"
-    );
-
-    // Launch and the cover-fit setting use the last-read Home entry.
-    store.update_settings(|settings| settings.sleep_cover_fit = crate::store::SleepFit::Fill)?;
-    worker.prepare_last_sleep_cover();
-    let fill = covers::sleep_path(
-        &store,
-        &covers::key(&book, store.color_mode(), false),
-        60,
-        80,
-        true,
-        crate::store::SleepBackground::Black,
-    );
-    while !fill.exists() {
-        assert!(Instant::now() < deadline, "paused worker never prepared the last-read book's cover");
-        std::thread::sleep(Duration::from_millis(10));
-    }
-    assert!(covers::load_sleep(&fill, 60, 80, store.color_mode()).is_ok());
-
-    // Only with a cover prepared: the background comes from the settings
-    // too. (Library3's 2:3 cover leaves bars at 60x80: corners carry it.)
-    store.update_settings(|settings| {
-        settings.sleep_cover_fit = crate::store::SleepFit::Fit;
-        settings.sleep_cover_background = crate::store::SleepBackground::White;
-    })?;
-    worker.prepare_last_sleep_cover();
-    let white = covers::sleep_path(
-        &store,
-        &covers::key(&book, store.color_mode(), false),
-        60,
-        80,
-        false,
-        crate::store::SleepBackground::White,
-    );
-    while !white.exists() {
-        assert!(Instant::now() < deadline, "paused worker never prepared the white last-read cover");
-        std::thread::sleep(Duration::from_millis(10));
-    }
-    let white = covers::load_sleep(&white, 60, 80, store.color_mode())?;
-    let covers::CoverImage::Gray(white) = white else { panic!("the white sleep cover should be gray") };
-    assert_eq!(white.get_pixel(0, 0)[0], 255, "the white cover's bars are white");
-    Ok(())
-}
-
-#[test]
 fn the_idle_cover_branch_finishes_the_startup_identity_work() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let books = dir.path().join("books");
@@ -594,7 +490,7 @@ fn the_idle_cover_branch_finishes_the_startup_identity_work() -> Result<()> {
         collections: None,
         groups: None,
         roots_changed: false,
-        sleep: sleep::Sleep::new(store.clone()),
+        sleep: None,
         sleep_needed: false,
         identities_owed: true,
         startup_listing: None,

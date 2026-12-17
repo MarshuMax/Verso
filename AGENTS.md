@@ -28,7 +28,7 @@ don't link paths inside it from public files.
 
 | Path | What |
 |---|---|
-| `crates/verso` | The app (`desktop`, `kindle` or `kobo` feature): `app.rs`, `screens/`, `ui/`, `gfx/`, `document/`, `store/`, `platform/`, `transfer/`, `update/` |
+| `crates/verso` | The app (`desktop`, `kindle` or `kobo` feature): `app.rs`, `screens/`, `ui/`, `gfx/`, `document/`, `store/` (core), `app_store/` (settings, device), `platform/`, `transfer/`, `update/` |
 | `crates/verso-core` | Shared core every Verso app builds on: engine, library, store, sync and leaf helpers; never names an app, platform or screen |
 | `crates/crengine-sys` | Builds and binds crengine; `CRENGINE_FIXES` in `build.rs` patches a copy |
 | `crates/fbink-sys`, `crates/hunspell-sys` | FBInk bindings; Hunspell with a safe stemming wrapper |
@@ -64,8 +64,9 @@ don't link paths inside it from public files.
 - **Threads.** The main UI thread never blocks on the engine, disk scans or the
   network. Only `verso-book` calls crengine, and stale replies are dropped by
   generation. Only `verso-dictionary` owns dictionary files and Hunspell. Call
-  `prelayout.before_open` before opening a book. Worker clones of `Store` strip
-  the service handles (no self-cycles). Table: architecture.md §3.
+  `prelayout.before_open` before opening a book. Workers hold the core store's
+  `worker_clone`, which has no services (no self-cycles). Table:
+  architecture.md §3.
 - **Position writes.** A page enters `verso-position` only from
   `Reader::after_present()`, after it reached the screen. Every write about a
   book (position, status, language, seen) goes through that one FIFO.

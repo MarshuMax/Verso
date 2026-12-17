@@ -10,12 +10,12 @@
 //! and *Sign in again* without signing out first.
 //! The test runs on `verso-sync` like *Sync now*; its answer shows on this
 //! page only.
+use crate::app_store::Settings;
 use crate::gfx::HAlign;
 use crate::i18n::L10n;
 use crate::platform::TextInput;
 use crate::screens::format;
 use crate::screens::{Action, EventCx};
-use crate::store::Settings;
 use crate::sync::SyncError;
 use crate::sync::kosync::is_plain_http;
 use crate::sync::service::{Ask, Job, SignInStep};

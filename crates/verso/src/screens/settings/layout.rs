@@ -3,9 +3,9 @@
 //! tap-zone picture, also drawn by setup and the Developer screen.
 use std::borrow::Cow;
 
+use crate::app_store::TapZones;
 use crate::gfx::{HAlign, Icon, TextRenderer};
 use crate::reader::Zone;
-use crate::store::TapZones;
 use crate::ui::theme::{INK, INK_FILL, INK2, PAPER, Theme};
 use crate::ui::widget::DrawCx;
 use crate::ui::widgets::Toggle;

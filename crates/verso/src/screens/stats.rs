@@ -30,6 +30,7 @@ use std::borrow::Cow;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::time::Instant;
 
+use crate::app_store::Store;
 use crate::gfx::{HAlign, Icon, TextStyle, Weight};
 use crate::i18n::L10n;
 use crate::screens::books::ConfirmDelete;
@@ -37,7 +38,7 @@ use crate::screens::{Action, EventCx, RelayoutState, Screen, format};
 use crate::stats::Day;
 use crate::stats::aggregate::{Entry, Filter, History, Period, Span, mins};
 use crate::stats::store::Books;
-use crate::store::{BookStateIds, Store};
+use crate::store::BookStateIds;
 use crate::ui::gesture::Gesture;
 use crate::ui::theme::{INK2, INK3, LINE, Theme};
 use crate::ui::widget::DrawCx;

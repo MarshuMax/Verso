@@ -6,7 +6,7 @@ use crate::screens::books::navigation::relayout_stack_from;
 
 #[test]
 fn prelayout_respects_power_and_mode_changes() -> anyhow::Result<()> {
-    use crate::store::PrelayoutMode::{Automatic, ChargingOnly, Off};
+    use crate::app_store::PrelayoutMode::{Automatic, ChargingOnly, Off};
     use verso_core::device::Battery;
 
     let dir = tempfile::tempdir()?;
@@ -576,13 +576,14 @@ fn sleep_art_follows_the_last_book_when_search_or_collections_hide_continue() ->
     index.books[0].metadata = library::epub::read(&path)?;
     books.index = Arc::new(index);
     let id = books.index.books[0].id.clone();
-    covers::prepare_sleep(
+    sleep::prepare_cover(
         &books.index.books[0].clone(),
-        &store,
+        &store.sleep_cache_dir(),
+        store.color_mode(),
         600,
         800,
         false,
-        crate::store::SleepBackground::Black,
+        crate::app_store::SleepBackground::Black,
     )?;
     let mut index = (*books.index).clone();
     index.books[0].path = root.join("source-book-removed.epub");
@@ -600,26 +601,27 @@ fn sleep_art_follows_the_last_book_when_search_or_collections_hide_continue() ->
     let mut index = (*books.index).clone();
     index.books[0].path = path.clone();
     books.index = Arc::new(index);
-    covers::prepare_sleep(
+    sleep::prepare_cover(
         &books.index.books[0].clone(),
-        &store,
+        &store.sleep_cache_dir(),
+        store.color_mode(),
         600,
         800,
         false,
-        crate::store::SleepBackground::White,
+        crate::app_store::SleepBackground::White,
     )?;
     let mut index = (*books.index).clone();
     index.books[0].path = root.join("source-book-removed.epub");
     books.index = Arc::new(index);
-    let white_path = covers::sleep_path(
-        &store,
+    let white_path = sleep::cover_path(
+        &store.sleep_cache_dir(),
         &covers::key(&books.index.books[0], store.color_mode(), false),
         600,
         800,
         false,
-        crate::store::SleepBackground::White,
+        crate::app_store::SleepBackground::White,
     );
-    store.update_settings(|s| s.sleep_cover_background = crate::store::SleepBackground::White)?;
+    store.update_settings(|s| s.sleep_cover_background = crate::app_store::SleepBackground::White)?;
     assert!(cover(&mut books), "the white cover shows");
     let Some(SleepArt::Cover(covers::CoverImage::Gray(white))) = books.sleep_art(600, 800) else {
         panic!("the white sleep cover should be gray")
@@ -627,7 +629,7 @@ fn sleep_art_follows_the_last_book_when_search_or_collections_hide_continue() ->
     assert_eq!(white.get_pixel(0, 0)[0], 255, "the named cover's bars are white");
     std::fs::remove_file(&white_path)?;
     assert!(cover(&mut books), "the black cover covers until the white one is prepared");
-    assert!(covers::load_sleep(&white_path, 600, 800, store.color_mode()).is_err());
+    assert!(sleep::load_cover(&white_path, 600, 800, store.color_mode()).is_err());
     // Without a cover that decodes, the title and authors.
     let mut index = (*books.index).clone();
     let b = &mut index.books[0];
@@ -649,8 +651,8 @@ fn sleep_art_follows_the_last_book_when_search_or_collections_hide_continue() ->
 
 #[test]
 fn sleep_shows_pictures_by_setting_and_falls_back_to_the_cover() -> anyhow::Result<()> {
-    use crate::library::sleep::{Pictures, Ready};
-    use crate::store::{SleepOrder, SleepShow};
+    use crate::app_store::{SleepOrder, SleepShow};
+    use crate::library::sleep_work::{Pictures, Ready};
     let (store, root) = collection_fixture("sleep-pictures")?;
     let t = Theme::for_dpi(300);
     let screen = Rect::new(0, 0, 1272, 1696);
@@ -661,7 +663,15 @@ fn sleep_shows_pictures_by_setting_and_falls_back_to_the_cover() -> anyhow::Resu
     index.books[0].metadata = library::epub::read(&path)?;
     books.index = Arc::new(index);
     let book = books.index.books[0].clone();
-    covers::prepare_sleep(&book, &store, 600, 800, false, crate::store::SleepBackground::Black)?;
+    sleep::prepare_cover(
+        &book,
+        &store.sleep_cache_dir(),
+        store.color_mode(),
+        600,
+        800,
+        false,
+        crate::app_store::SleepBackground::Black,
+    )?;
     books.set_book_state(book.id.clone(), BookState { last_opened: 10, ..Default::default() });
     books.home_view.continue_id = None;
     // Prepared pictures: uniform grays, one that doesn't decode.
@@ -1080,7 +1090,7 @@ fn reopening_untagged_rtl_book_uses_saved_language_for_full_shaping() -> anyhow:
     b.metadata.language.clear();
     b.metadata.title = "Untitled".into();
     let (recording, commands) = Worker::recording_stub();
-    let writer = crate::store::position::Writer::new(store.clone(), b.id.clone(), recording.waker());
+    let writer = crate::store::position::Writer::new(store.core().clone(), b.id.clone(), recording.waker());
     writer.save_language(DetectedLanguage { code: "ar".into(), reliable: true, version: DETECTOR_VERSION });
     writer.flush()?;
     let t = Theme::for_dpi(300);

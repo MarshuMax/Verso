@@ -232,8 +232,8 @@ fn shared_store_handle_reads_current_without_emptying_take_and_adds_without_scan
     let store = Store::at(dir.path().join("data"));
     store.edit_config(|c| c.library_folders = vec![library.clone()]);
 
-    let a = store.library_worker(Waker::new(|| {}));
-    let b = store.clone().library_worker(Waker::new(|| {}));
+    let a = store.library_worker_with(Waker::new(|| {}), || None);
+    let b = store.clone().library_worker_with(Waker::new(|| {}), || None);
     let started = Instant::now();
     loop {
         if let Some(status) = a.take_status()

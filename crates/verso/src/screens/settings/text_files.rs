@@ -2,10 +2,10 @@
 //! library and the smallest that does (`TextFiles`), typed in KB in a panel
 //! above the keyboard. `Books` rescans with the new rule when Settings
 //! closes, as for the library folders.
+use crate::app_store::{Settings, Store};
 use crate::i18n::L10n;
 use crate::platform::TextInput;
 use crate::screens::{Action, EventCx};
-use crate::store::{Settings, Store};
 use crate::ui::gesture::Gesture;
 use crate::ui::theme::Theme;
 use crate::ui::widget::DrawCx;

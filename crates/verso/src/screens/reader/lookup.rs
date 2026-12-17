@@ -8,7 +8,7 @@ use super::*;
 impl Reader {
     pub(super) fn dictionary_service(&mut self) -> &Rc<crate::dictionary::worker::Worker> {
         self.dictionary.get_or_insert_with(|| {
-            Rc::new(crate::dictionary::worker::Worker::new(self.store.clone(), self.worker.waker()))
+            Rc::new(crate::dictionary::worker::Worker::new(self.store.core().clone(), self.worker.waker()))
         })
     }
     /// The book's dictionary set choice and language, for lookups and the

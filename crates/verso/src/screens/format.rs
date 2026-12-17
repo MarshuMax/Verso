@@ -15,6 +15,7 @@ use verso_update::Error as ReleaseError;
 use verso_update::check::ModuleRefusal;
 use verso_update::launcher::Reason;
 
+use crate::app_store::AutoRotate;
 use crate::clock::LocalDateTime;
 use crate::i18n::L10n;
 use crate::library::Metadata;
@@ -25,7 +26,6 @@ use crate::net::FetchError;
 use crate::online::Error as OnlineError;
 use crate::online::translate::KeyError;
 use crate::platform::{NetError, ssh};
-use crate::store::AutoRotate;
 use crate::sync::SyncError;
 use crate::sync::service::SignInError;
 use crate::update::download::{DownloadError, MIN_BATTERY};

@@ -7,8 +7,8 @@ use std::sync::Arc;
 use super::model::RowId;
 use super::screen::tests::{back, draw, env, tap};
 use super::*;
+use crate::app_store::{ProgressStyle, SleepShow, TranslateProvider};
 use crate::screens::Action;
-use crate::store::{ProgressStyle, SleepShow, TranslateProvider};
 use crate::ui::fit::SCREENS;
 
 fn store(dir: &tempfile::TempDir) -> Store {
@@ -39,7 +39,7 @@ pub(super) fn offer() -> verso_update::check::Offer {
 /// mode, many sleep pictures, Translate with DeepL with and without a key.
 #[test]
 fn every_page_fits_every_screen() {
-    use crate::library::sleep::{Pictures, Ready};
+    use crate::library::sleep_work::{Pictures, Ready};
     let dir = tempfile::tempdir().unwrap();
     let store = store(&dir).with_page_buttons(true).with_accelerometer(true).with_page_animation(true);
     let folders = ["/mnt/us/documents/Books from the library sale", "/mnt/us/documents/Calibre exports/Fiction"];
@@ -169,7 +169,7 @@ fn every_page_fits_every_screen() {
             // untrusted string on the page.
             store
                 .update_settings(|s| {
-                    s.sleep_order = crate::store::SleepOrder::Selected;
+                    s.sleep_order = crate::app_store::SleepOrder::Selected;
                     s.sleep_picture = Some("صورة-ذات-اسم-عربي-طويل-جداً-للاختبار-في-صف-الصورة-المحددة.png".into());
                 })
                 .unwrap();
@@ -270,7 +270,9 @@ fn every_page_opens_from_its_row_and_back_returns() {
     let mut sleep = SettingsPage::new(&t, screen, store.clone(), sleep::SleepPage::new(env.clone()));
     opens(&mut sleep, "pictures", PageId::SleepOptions, &t, screen);
     store
-        .update_settings(|s| (s.sleep_show, s.sleep_order) = (SleepShow::Pictures, crate::store::SleepOrder::Selected))
+        .update_settings(|s| {
+            (s.sleep_show, s.sleep_order) = (SleepShow::Pictures, crate::app_store::SleepOrder::Selected)
+        })
         .unwrap();
     let mut options = SettingsPage::new(&t, screen, store.clone(), sleep::SleepOptionsPage::new(env.clone()));
     opens(&mut options, "picture", PageId::SleepPicture, &t, screen);

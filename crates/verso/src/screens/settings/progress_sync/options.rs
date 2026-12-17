@@ -4,9 +4,9 @@
 //! under Automatic Wi-Fi, and how books are matched across devices.
 use std::borrow::Cow;
 
+use crate::app_store::{Settings, Store};
 use crate::i18n::L10n;
 use crate::screens::{Action, EventCx};
-use crate::store::{Settings, Store};
 use verso_core::sync::config::{Direction, Matching, SEND_EVERY, WifiRule};
 
 use super::super::model::{Page, Row, RowEvent, RowId, Section};

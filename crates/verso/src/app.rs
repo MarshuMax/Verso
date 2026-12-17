@@ -10,6 +10,7 @@
 
 use std::time::{Duration, Instant};
 
+use crate::app_store::{AutoRotate, SleepBackground};
 use crate::gfx::{Canvas, HAlign, IconRenderer, TextRenderer};
 use crate::platform::ambient::{Sample, Window};
 use crate::platform::{
@@ -21,7 +22,6 @@ use crate::screens::top_drawer::{DrawerWorker, TopDrawer};
 use crate::screens::untested::UntestedSheet;
 use crate::screens::update::{RollbackSheet, WhatsNewSheet};
 use crate::screens::{Action, EventCx, RelayoutState, Screen, SleepArt};
-use crate::store::{AutoRotate, SleepBackground};
 use crate::ui::damage::{self, FrameDiff};
 use crate::ui::gesture::Gesture;
 use crate::ui::theme::{INK2, PAPER, Theme};
@@ -152,7 +152,7 @@ pub struct App {
     /// A screen asked to turn the display; see `prepare_orientation`.
     orientation_request: Option<Orientation>,
     /// A saved interface font to apply; see `prepare_rebuild`.
-    ui_font_request: Option<Option<crate::store::UiFont>>,
+    ui_font_request: Option<Option<crate::app_store::UiFont>>,
     /// A saved language to show; see `prepare_rebuild`.
     language_request: bool,
     /// The language the screens were built in (`Store::l10n` when they were).
@@ -276,7 +276,7 @@ impl App {
     /// its file can't be read and Inter stays, which the store notes for
     /// Settings → Display. Call before screens measure text: at startup
     /// (after `set_services`), before the first frame, or in `prepare_rebuild`.
-    pub fn set_ui_font(&mut self, font: Option<&crate::store::UiFont>) -> bool {
+    pub fn set_ui_font(&mut self, font: Option<&crate::app_store::UiFont>) -> bool {
         let loaded = self.text.set_ui_font(font.map(|f| (f.name.as_str(), f.file.as_path())));
         if let Some(services) = &self.services {
             services.store.set_ui_font_failed(!loaded);
@@ -944,7 +944,7 @@ impl App {
             return;
         }
         let settings = self.services.as_ref().map(|s| s.store.settings());
-        let setting = |pick: fn(&crate::store::Settings) -> bool| settings.as_ref().is_some_and(pick);
+        let setting = |pick: fn(&crate::app_store::Settings) -> bool| settings.as_ref().is_some_and(pick);
         let key = match from {
             KeyFrom::Button if setting(|s| s.swap_page_buttons) => key.reversed(),
             KeyFrom::FrameTap if !setting(|s| s.double_tap_turn) => return,

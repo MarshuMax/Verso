@@ -4,12 +4,12 @@
 //! checking the book the reader has open.
 use super::server::{Field, halves};
 use super::*;
+use crate::app_store::Store;
 use crate::net::tests::{Reply as NetReply, Server};
 use crate::platform::TextInput;
 use crate::screens::Screen;
 use crate::screens::settings::screen::SettingsPage;
 use crate::screens::settings::screen::tests::{back, draw, env, settle, tap, with_cx};
-use crate::store::Store;
 use crate::sync::service::tests::{Setup, setup_with};
 use crate::sync::service::{Reply, SignInStep};
 use std::time::Duration;

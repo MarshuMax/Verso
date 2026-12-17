@@ -1,7 +1,7 @@
 //! Opening books, the reader's replies and return, reading states, library
 //! warm-up and background pre-layout.
 use super::*;
-use crate::store::PrelayoutMode;
+use crate::app_store::PrelayoutMode;
 use verso_core::device::Battery;
 
 pub(super) fn prelayout_allowed(mode: PrelayoutMode, battery: Option<Battery>) -> bool {
@@ -299,7 +299,7 @@ impl Books {
     }
     /// What a book opens with. Background pre-layout uses the same, so the
     /// layout it caches is the one the reader asks for.
-    fn open_settings(&self, settings: &crate::store::Settings, t: &Theme) -> (Layout, Typography, PageLayout) {
+    fn open_settings(&self, settings: &crate::app_store::Settings, t: &Theme) -> (Layout, Typography, PageLayout) {
         let margin = (7.0 * t.dpi / 25.4).round() as u32;
         let layout = Layout {
             width: self.screen.w as u32,

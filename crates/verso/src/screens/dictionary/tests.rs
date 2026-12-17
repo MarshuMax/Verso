@@ -3,11 +3,11 @@
 
 use super::*;
 use crate::{
+    app_store::Store,
     dictionary::{Preference, sets::Preferences},
     gfx::{Canvas, Icon, IconRenderer},
     net::tests::{Reply as Http, Server},
     online::Service,
-    store::Store,
     ui::gesture::Direction,
 };
 use std::{
@@ -214,7 +214,15 @@ fn online_card(
     let service = Service::for_test(&server.base, timeout, Box::new(link));
     let tabs = Tabs::new(tab, &service, Waker::new(|| {}), languages, L10n::default());
     let store = Store::at(std::env::temp_dir().join(format!("verso-online-card-{}", std::process::id())));
-    Lookup::new(query, Rc::new(Worker::new(store, Waker::new(|| {}))), t, screen, None, Default::default(), tabs)
+    Lookup::new(
+        query,
+        Rc::new(Worker::new(store.core().clone(), Waker::new(|| {}))),
+        t,
+        screen,
+        None,
+        Default::default(),
+        tabs,
+    )
 }
 fn submit(lookup: &mut Lookup, query: &str, t: &Theme, screen: Rect) {
     cx(t, screen, |cx| {

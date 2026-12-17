@@ -29,6 +29,7 @@ compile_error!("Enable a backend: `desktop` (default), `kindle` or `kobo`.");
 
 mod annotations;
 mod app;
+mod app_store;
 mod calibre;
 mod clock;
 mod dictionary;
@@ -244,7 +245,7 @@ fn start_screens(
     theme: &ui::theme::Theme,
     rect: verso_core::geom::Rect,
     worker: std::rc::Rc<document::thread::Worker>,
-    store: store::Store,
+    store: app_store::Store,
     net: std::sync::Arc<screens::top_drawer::DrawerWorker>,
 ) -> Result<Vec<Box<dyn Screen>>> {
     let name = name.unwrap_or("home");
@@ -288,7 +289,7 @@ fn relayout_screens(
     theme: &ui::theme::Theme,
     rect: verso_core::geom::Rect,
     worker: std::rc::Rc<document::thread::Worker>,
-    store: store::Store,
+    store: app_store::Store,
     net: std::sync::Arc<screens::top_drawer::DrawerWorker>,
     state: &screens::RelayoutState,
     kept: Option<screens::books::KeptReader>,
@@ -372,7 +373,7 @@ fn run() -> Result<i32> {
     let model = platform.model();
     // Auto-rotate starts the way the device is held, else as saved, on the
     // side its mode keeps (`AutoRotate::pick`).
-    let auto_rotate = if model.accelerometer { settings.auto_rotate } else { store::AutoRotate::Off };
+    let auto_rotate = if model.accelerometer { settings.auto_rotate } else { app_store::AutoRotate::Off };
     let held = if auto_rotate.is_on() { platform.held_orientation() } else { None };
     let orientation = auto_rotate.pick(held, settings.orientation);
     if orientation != platform::Orientation::Portrait {

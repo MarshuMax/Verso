@@ -460,7 +460,9 @@ impl Background {
             }
         };
         let Some(book) = book else { return };
-        self.sleep.cover(&book);
+        if let Some(sleep) = &self.sleep {
+            sleep.cover(&book);
+        }
     }
 
     /// Prepares new sleep pictures and publishes the ready list, also during
@@ -468,28 +470,29 @@ impl Background {
     /// and sleep while reading needs the pictures already cached. Without
     /// `prepare` it only publishes the cached ones, as at startup.
     fn sleep_pictures(&mut self, prepare: bool) {
-        let (started, waited, prepared) = (Instant::now(), self.channel.waited.get(), self.sleep.prepared);
+        let Some(sleep) = &mut self.sleep else { return };
+        let (started, waited, prepared) = (Instant::now(), self.channel.waited.get(), sleep.prepared());
         let channel = &self.channel;
         let mut cached = 0;
         let interrupted = || !prepare || channel.interrupted();
-        let mut publish = |ready: sleep::Pictures| {
+        let mut publish = |ready: sleep_work::Pictures| {
             cached = ready.ready.len();
             channel.sleep_pictures(ready);
         };
-        match self.sleep.pass(&interrupted, &mut publish) {
-            sleep::Outcome::Off => {}
-            sleep::Outcome::Interrupted if !prepare => {
+        match sleep.pass(&interrupted, &mut publish) {
+            sleep_work::Outcome::Off => {}
+            sleep_work::Outcome::Interrupted if !prepare => {
                 log::info!("sleep pictures: {cached} cached at startup");
                 self.sleep_needed = true;
             }
-            sleep::Outcome::Interrupted => self.sleep_needed = !self.channel.stopped(),
-            sleep::Outcome::Done(pictures) => {
+            sleep_work::Outcome::Interrupted => self.sleep_needed = !self.channel.stopped(),
+            sleep_work::Outcome::Done(pictures) => {
                 let took = working_time(started, self.channel.waited.get() - waited);
                 log::info!(
                     "sleep pictures: {} ready, {} skipped, {} prepared in {took}, {} subfolder(s) ignored",
                     pictures.ready.len(),
                     pictures.skipped,
-                    self.sleep.prepared - prepared,
+                    sleep.prepared() - prepared,
                     pictures.subfolders
                 );
                 self.channel.sleep_pictures(pictures);

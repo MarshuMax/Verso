@@ -27,6 +27,7 @@ mod search;
 mod selection;
 mod server_sync;
 mod sync_pill;
+use crate::app_store::{Settings, Store};
 use crate::document::{
     FontFace, Link, Metadata, PageMap, PageNumbering, Position, SelectionQuery, TocEntry,
     pdf::{self, PdfView},
@@ -50,7 +51,7 @@ use crate::screens::update::UpdateScreen;
 use crate::screens::{Action, EventCx, Screen, TopDrawerBook, TopDrawerBookAction};
 use crate::stats::tracker::{Moment, ReadingTracker};
 use crate::store::{
-    HiddenSection, Settings, Store,
+    HiddenSection,
     position::{Status, Writer},
 };
 use crate::ui::gesture::{Direction, Gesture};
@@ -477,7 +478,7 @@ impl Reader {
             settings_seen: store.settings_saves(),
             screen,
             dpi,
-            persistence: Writer::new(store.clone(), id.clone(), worker.waker()),
+            persistence: Writer::new(store.core().clone(), id.clone(), worker.waker()),
             worker,
             store,
             id,
@@ -729,7 +730,7 @@ impl Reader {
         self.stats_saved = saved.stats.clone().unwrap_or_default();
         self.persistence.stats_title(crate::stats::Title::of(&book));
         self.annotations.service =
-            Some(crate::annotations::worker::Worker::new(self.store.clone(), book, self.worker.waker(), check));
+            Some(crate::annotations::worker::Worker::new(self.store.core().clone(), book, self.worker.waker(), check));
     }
     /// The book after this one in its folder, for the end-of-book sheet.
     pub fn next_book(&mut self, next: Option<crate::library::Book>) {

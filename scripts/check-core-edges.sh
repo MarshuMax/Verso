@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Checks that the modules that move into verso-core have no edges back into
-# the Kindle app, call none of its Store's own services (updates, Wi-Fi),
-# and keep no Kindle message lookups:
+# the Kindle app (its own Store in app_store and its sleep module included),
+# call none of its Store's own services (updates, Wi-Fi), and keep no Kindle
+# message lookups:
 #
 #   scripts/check-core-edges.sh [SOURCE_ROOT]
 #
@@ -18,7 +19,7 @@ SOURCE_ROOT="${1:-crates/verso/src}"
 # Modules that move to verso-core, with their <name>.rs file or folder.
 MODULES=(document library annotations store stats koreader sync dictionary opds online)
 # Parts of those modules that stay in the Kindle app.
-STAYS=(document/prelayout library/sleep library/discovery store/navigation)
+STAYS=(document/prelayout library/sleep library/discovery)
 
 files=()
 for module in "${MODULES[@]}"; do
@@ -47,7 +48,12 @@ fi
 awk '
 # Whether line has an app module as a crate:: path.
 function app_edges(line) {
-    return line ~ /crate[[:space:]]*::[[:space:]]*(platform|screens|ui|app|update|transfer|calibre)([^A-Za-z0-9_]|$)/
+    return line ~ /crate[[:space:]]*::[[:space:]]*(platform|screens|ui|app|app_store|update|transfer|calibre)([^A-Za-z0-9_]|$)/
+}
+# The app side of the library worker: library/sleep.rs. (thread::sleep( is
+# not a path into it.)
+function sleep_edge(line) {
+    return line ~ /(^|[^A-Za-z0-9_])sleep[[:space:]]*::/ || line ~ /crate::library::sleep([^A-Za-z0-9_]|$)/
 }
 # Services only the Kindle Store has: its updater and Wi-Fi keeper.
 function service_call(line) {
@@ -57,7 +63,7 @@ function service_call(line) {
 function grouped_edges(line,    pos, start, prev, prev2, after, rest) {
     rest = line
     pos = 1
-    while (match(rest, /(platform|screens|ui|app|update|transfer|calibre)/)) {
+    while (match(rest, /(platform|screens|ui|app|app_store|update|transfer|calibre)/)) {
         start = pos + RSTART - 1
         prev = start > 1 ? substr(line, start - 1, 1) : ""
         prev2 = start > 2 ? substr(line, start - 2, 2) : ""
@@ -114,6 +120,9 @@ FNR == 1 {
         hit = 1
     }
     if (service_call($0)) {
+        hit = 1
+    }
+    if (sleep_edge($0)) {
         hit = 1
     }
     if (l10n_call($0)) {

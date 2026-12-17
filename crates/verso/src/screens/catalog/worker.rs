@@ -5,6 +5,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use super::{COVER_H, COVER_W};
+use crate::app_store::Store;
 use crate::i18n::L10n;
 use crate::library::covers::{self, CoverImage};
 use crate::net::FetchError;
@@ -13,7 +14,7 @@ use crate::opds::client::{Auth, CatalogueClient, ClientError, log_host};
 use crate::opds::feed::Feed;
 use crate::opds::opensearch::{DESCRIPTION_LIMIT, Template};
 use crate::platform::wifi::{Hold, Keeper};
-use crate::store::{Catalog as SavedCatalog, Store};
+use crate::store::Catalog as SavedCatalog;
 use verso_core::device::Waker;
 use verso_core::gfx::ColorMode;
 use verso_core::lock::MutexExt;

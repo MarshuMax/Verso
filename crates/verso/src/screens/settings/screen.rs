@@ -12,10 +12,10 @@ use std::borrow::Cow;
 use std::collections::HashMap;
 use std::time::Instant;
 
+use crate::app_store::Store;
 use crate::gfx::{HAlign, TextRenderer};
 use crate::platform::TextInput;
 use crate::screens::{Action, EventCx, RelayoutState, Screen};
-use crate::store::Store;
 use crate::ui::gesture::{Direction, Gesture};
 use crate::ui::theme::{INK, INK2, Theme};
 use crate::ui::widget::DrawCx;

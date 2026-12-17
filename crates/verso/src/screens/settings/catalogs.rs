@@ -14,6 +14,7 @@ use std::borrow::Cow;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
+use crate::app_store::Store;
 use crate::i18n::L10n;
 use crate::opds::client::{Auth, CatalogueClient, ClientError, is_plain_http};
 use crate::opds::presets::{PRESETS, Preset, new_catalog_id, preset_index};
@@ -22,7 +23,6 @@ use crate::platform::wifi::Hold;
 use crate::screens::books::ConfirmDelete;
 use crate::screens::format::sync_address_error;
 use crate::screens::{Action, EventCx, RelayoutState, Screen};
-use crate::store::Store;
 use crate::store::{Catalog, MAX_CATALOG_FIELD_BYTES, MAX_CATALOG_URL_BYTES, MAX_CATALOGS};
 use crate::ui::gesture::Gesture;
 use crate::ui::theme::Theme;

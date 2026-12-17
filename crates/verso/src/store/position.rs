@@ -378,7 +378,7 @@ pub struct Writer {
 }
 impl Writer {
     pub fn new(store: Store, id: String, waker: Waker) -> Self {
-        Self::start_backend(waker, StoreBackend::new(store, id))
+        Self::start_backend(waker, StoreBackend::new(store.worker_clone(), id))
     }
     #[cfg(test)]
     fn start(waker: Waker, write: impl FnMut(&Presented) -> Result<()> + Send + 'static) -> Self {

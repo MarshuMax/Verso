@@ -4,9 +4,9 @@
 use super::*;
 use crate::screens::dictionary::content::content;
 use crate::{
+    app_store::Store,
     dictionary::sets::{DEFAULT, Edit},
     platform::TextInput,
-    store::Store,
 };
 use std::{
     sync::mpsc,
@@ -23,7 +23,7 @@ fn styled_lookup_orders_content_and_pages_identically_in_both_orientations() -> 
     };
     let t = Theme::for_dpi(300);
     let root = std::env::temp_dir().join(format!("verso-styled-lookup-{}", std::process::id()));
-    let worker = Rc::new(Worker::new(Store::at(root.clone()), Waker::new(|| {})));
+    let worker = Rc::new(Worker::new(crate::store::Store::at(root.clone()), Waker::new(|| {})));
     for screen in [Rect::new(0, 0, 1272, 1696), Rect::new(0, 0, 1696, 1272)] {
         let mut lookup =
             Lookup::new("leaves", worker.clone(), &t, screen, None, Default::default(), Tabs::offline(Tab::Dictionary));
@@ -150,7 +150,7 @@ fn query_editing_switching_preferences_and_stale_replies() -> anyhow::Result<()>
     }
     let (tx, wake) = mpsc::channel();
     let worker = Rc::new(Worker::new(
-        store.clone(),
+        store.core().clone(),
         Waker::new(move || {
             let _ = tx.send(());
         }),

@@ -462,7 +462,7 @@ fn the_passage_bar_floats_beside_the_passage_and_yields_its_handles() {
     use verso_core::annotations::mark::{Color, Style};
     let book = crate::library::selection_tests::book(1);
     r.annotations.service =
-        Some(crate::annotations::worker::Worker::new(r.store.clone(), book, r.worker.waker(), None));
+        Some(crate::annotations::worker::Worker::new(r.store.core().clone(), book, r.worker.waker(), None));
     r.annotations.ready = true;
     open(&mut r);
     let picker = |r: &Reader| match &r.overlay {
@@ -574,7 +574,7 @@ fn adjust_fixture(name: &str) -> (Reader, std::sync::mpsc::Receiver<Command>) {
     let (mut r, commands) = test_reader(name);
     let book = crate::library::selection_tests::book(1);
     r.annotations.service =
-        Some(crate::annotations::worker::Worker::new(r.store.clone(), book, r.worker.waker(), None));
+        Some(crate::annotations::worker::Worker::new(r.store.core().clone(), book, r.worker.waker(), None));
     r.annotations.ready = true;
     r.annotations.revision = 1;
     r.annotations.painted = 1;
@@ -1004,7 +1004,7 @@ fn a_retained_reader_rediscovers_after_dictionary_folders_change() -> anyhow::Re
         sets::{Edit, Selection},
         worker::Worker as Dictionaries,
     };
-    let settings = Dictionaries::new(store.clone(), verso_core::device::Waker::new(|| {}));
+    let settings = Dictionaries::new(store.core().clone(), verso_core::device::Waker::new(|| {}));
     let wait = |worker: &Dictionaries, id| {
         let deadline = Instant::now() + Duration::from_secs(5);
         loop {
@@ -1150,7 +1150,7 @@ fn a_style_picked_in_the_details_is_saved_remembered_and_used_by_the_next_highli
     let (mut r, commands) = test_reader("highlight-style");
     let book = crate::library::selection_tests::book(1);
     r.annotations.service =
-        Some(crate::annotations::worker::Worker::new(r.store.clone(), book, r.worker.waker(), None));
+        Some(crate::annotations::worker::Worker::new(r.store.core().clone(), book, r.worker.waker(), None));
     r.annotations.ready = true;
     let range = crate::document::TextRange { start: Position("/a".into()), end: Position("/b".into()) };
     r.annotations.collection.add(crate::annotations::Annotation {

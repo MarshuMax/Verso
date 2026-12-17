@@ -5,6 +5,7 @@
 //! screen always shows what is on disk.
 use std::path::{Path, PathBuf};
 
+use crate::app_store::Store;
 use crate::dictionary::worker::Worker;
 use crate::dictionary::{Dictionary, Source, SourceStatus};
 use crate::gfx::{HAlign, Icon};
@@ -13,9 +14,7 @@ use crate::library::collections::normalize;
 use crate::screens::books::Details;
 use crate::screens::folders::{FolderPicker, FolderTarget, display_folder};
 use crate::screens::{Action, EventCx, Screen};
-use crate::store::{
-    MAX_DICTIONARY_FOLDERS, Store, find_dictionary_folder, with_dictionary_folder, without_dictionary_folder,
-};
+use crate::store::{MAX_DICTIONARY_FOLDERS, find_dictionary_folder, with_dictionary_folder, without_dictionary_folder};
 use crate::ui::gesture::Gesture;
 use crate::ui::theme::{INK, INK_FILL, INK2, LINE, PAPER, Theme};
 use crate::ui::widget::{DrawCx, Press, PressEvent};
@@ -134,7 +133,7 @@ impl DictionaryFolders {
         let mut top = TopBar::new(l10n.t("dict-folders-title"), true);
         top.place(screen, t);
         let content = screen.split_top(t.top_bar).1.inset(t.margin);
-        let worker = Worker::new(store.clone(), waker);
+        let worker = Worker::new(store.core().clone(), waker);
         let preset = store.paths().koreader_dictionaries();
         let mut this = Self {
             top,
@@ -172,7 +171,7 @@ impl DictionaryFolders {
 
     /// Rereads the folder list from disk and lays out the rows.
     fn reload(&mut self, t: &Theme) {
-        self.saves_seen = Store::dictionary_folder_saves();
+        self.saves_seen = crate::store::Store::dictionary_folder_saves();
         let config = self.store.dictionary_folders();
         self.folders = config.folders;
         self.config_error = config.error;
@@ -504,7 +503,7 @@ impl Screen for DictionaryFolders {
 
     /// The picker closed (it may have saved) or the catalog arrived.
     fn on_background(&mut self, cx: &mut EventCx) {
-        if Store::dictionary_folder_saves() != self.saves_seen {
+        if crate::store::Store::dictionary_folder_saves() != self.saves_seen {
             self.changed(cx.theme);
             cx.redraw();
         }

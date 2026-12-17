@@ -5,13 +5,13 @@
 //! font's name and file (Inter saves `None`) and returns `Action::UiFont`;
 //! the app then rebuilds every screen in the new font and lands back here.
 
+use crate::app_store::{Settings, Store, UiFont};
 use crate::document::FontFace;
 use crate::i18n::L10n;
 use crate::platform::KeyAction;
 use crate::screens::downloads::DownloadsScreen;
 use crate::screens::text_sheet::{FirstFont, FontEvent, FontList, INTER, MoreFonts};
 use crate::screens::{Action, EventCx, RelayoutState, Screen};
-use crate::store::{Settings, Store, UiFont};
 use crate::ui::gesture::Gesture;
 use crate::ui::theme::{PAPER, Theme};
 use crate::ui::widget::DrawCx;

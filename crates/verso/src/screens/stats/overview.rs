@@ -18,6 +18,7 @@ use std::borrow::Cow;
 use std::time::Instant;
 
 use super::{compact, days, duration, grouped, line_h, runs, short_mins, short_pages};
+use crate::app_store::{MAX_DAILY_GOAL_MINS, MAX_DAILY_GOAL_PAGES, Settings};
 use crate::clock::civil_from_days;
 use crate::gfx::{Family, HAlign, Icon, TextStyle, Weight};
 use crate::i18n::L10n;
@@ -25,7 +26,6 @@ use crate::platform::RefreshMode;
 use crate::screens::format;
 use crate::stats::Day;
 use crate::stats::aggregate::{Bar, Goal, History, Measure, Period, Span, mins};
-use crate::store::{MAX_DAILY_GOAL_MINS, MAX_DAILY_GOAL_PAGES, Settings};
 use crate::ui::gesture::Gesture;
 use crate::ui::theme::{FILL, INK, INK_FILL, INK2, LINE, PAPER, Theme};
 use crate::ui::widget::{DrawCx, Press, PressEvent};

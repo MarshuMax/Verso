@@ -435,7 +435,7 @@ fn resolutions_render_again_only_pages_whose_highlights_change() {
     old.annotation_revision = 2;
     let book = crate::library::selection_tests::book(1);
     r.annotations.service =
-        Some(crate::annotations::worker::Worker::new(r.store.clone(), book, r.worker.waker(), None));
+        Some(crate::annotations::worker::Worker::new(r.store.core().clone(), book, r.worker.waker(), None));
     test_cx(&theme, |cx| r.receive(Reply::Page(Arc::new(old)), cx));
     assert!(r.cache.get(1, 0).is_none() && r.cache.request(1, 0));
     r.annotations.service = None;
@@ -459,7 +459,7 @@ fn hiding_a_highlight_takes_a_revision_and_evicts_highlighted_pages() {
     let (mut r, commands) = test_reader("reader-hide");
     let book = crate::library::selection_tests::book(1);
     r.annotations.service =
-        Some(crate::annotations::worker::Worker::new(r.store.clone(), book, r.worker.waker(), None));
+        Some(crate::annotations::worker::Worker::new(r.store.core().clone(), book, r.worker.waker(), None));
     r.annotations.ready = true;
     r.annotations.revision = 1;
     r.annotations.painted = 1;

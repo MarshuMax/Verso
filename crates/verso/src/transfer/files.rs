@@ -22,9 +22,9 @@ use serde_json::{Value, json};
 use super::Activity;
 use super::http::{BUFFER, Body, Request, Response, STALL, Stop};
 use super::upload::{ActivitySink, UploadGuard, err, intake_error, read_json, receive, write_error};
+use crate::app_store::Store;
 use crate::library::intake::{self, Reservation};
 use crate::library::{collections, files as names};
-use crate::store::Store;
 
 /// Jailbreak and system folders at the top of the storage: hidden, or read
 /// only in developer mode. Seen on our Kindle (PW5, WinterBreak, 2026-11-20):
@@ -573,7 +573,7 @@ impl Files {
     /// files are trouble on the Kindle's FUSE storage. Their ids and `.ifo`
     /// paths, to remove their cached indexes once they're gone.
     fn close_dictionaries(&self, paths: &[&Path]) -> Vec<(String, PathBuf)> {
-        let service = self.store.dictionary_service.get();
+        let service = self.store.dictionary_service_started();
         let folders = self.store.dictionary_folders();
         let catalog =
             match crate::dictionary::discover_catalog(&self.store.dictionary_dir(), &folders.folders, &[], &|| true) {
@@ -1170,7 +1170,7 @@ impl Files {
         // lookup opened one meanwhile, and then the cached index goes.
         let cache = self.store.dictionary_cache();
         for (id, ifo) in closed.iter().filter(|(_, ifo)| !ifo.exists()) {
-            if let Some(service) = self.store.dictionary_service.get() {
+            if let Some(service) = self.store.dictionary_service_started() {
                 service.close_sync(id);
             }
             crate::dictionary::remove_cache(ifo, &cache);

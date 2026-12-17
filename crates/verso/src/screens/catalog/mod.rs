@@ -29,6 +29,7 @@ mod worker;
 use std::sync::Arc;
 use std::time::Instant;
 
+use crate::app_store::Store;
 use crate::gfx::{HAlign, Icon};
 use crate::i18n::L10n;
 use crate::opds::downloads::{Download, Downloads, Key, Status};
@@ -37,7 +38,7 @@ use crate::opds::opensearch::Template;
 use crate::platform::wifi::Hold;
 use crate::platform::{KeyAction, TextInput};
 use crate::screens::{Action, EventCx, Screen};
-use crate::store::{Catalog as SavedCatalog, Store};
+use crate::store::Catalog as SavedCatalog;
 use crate::ui::gesture::{Direction, Gesture};
 use crate::ui::theme::{INK2, Theme};
 use crate::ui::widget::DrawCx;

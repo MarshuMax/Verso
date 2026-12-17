@@ -5,6 +5,7 @@
 //! calibre sent. Books land through the library worker, which this screen
 //! keeps running (covers paused) so Books sees them arrive.
 
+use crate::app_store::Store;
 use crate::calibre::connection::{Connection, Failure, Phase, Platform, Status};
 use crate::calibre::library::LibraryDevice;
 use crate::calibre::session::End;
@@ -12,7 +13,6 @@ use crate::gfx::{HAlign, Icon};
 use crate::i18n::L10n;
 use crate::library::worker::{CoverPause, Worker as LibraryWorker};
 use crate::screens::{Action, EventCx, Screen};
-use crate::store::Store;
 use crate::ui::gesture::Gesture;
 use crate::ui::theme::{INK, INK2, LINE};
 use crate::ui::widget::DrawCx;

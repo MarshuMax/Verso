@@ -96,11 +96,11 @@ impl Screen for TimedScreen {
 /// the settings tests.
 #[test]
 fn opening_the_guide_leaves_the_book_under_settings() {
+    use crate::app_store::Store;
     use crate::document::Position;
     use crate::document::thread::{Command, Page, Reply, Worker};
     use crate::screens::books::Books;
     use crate::screens::settings::{Env, PageId};
-    use crate::store::Store;
     use std::sync::Arc;
     use verso_core::device::Waker;
     use verso_core::geom::Rect;

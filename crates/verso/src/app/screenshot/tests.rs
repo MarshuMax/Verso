@@ -5,6 +5,7 @@ use std::sync::mpsc::{Receiver as WakeRx, channel as wake_channel};
 use std::time::Duration;
 
 use super::*;
+use crate::app_store::Store;
 use crate::clock::LocalTime;
 use crate::platform::DeviceInfo;
 use crate::screens::top_drawer::tests::FakeNet;

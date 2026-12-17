@@ -46,10 +46,10 @@ mod wifi;
 
 use std::borrow::Cow;
 
+use crate::app_store::{Settings, Store};
 use crate::gfx::Icon;
 use crate::i18n::L10n;
 use crate::screens::{EventCx, Screen};
-use crate::store::{Settings, Store};
 use crate::ui::theme::Theme;
 use verso_core::device::Waker;
 use verso_core::geom::Rect;

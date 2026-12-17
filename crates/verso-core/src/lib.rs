@@ -11,6 +11,7 @@ pub mod dictionary;
 pub mod document;
 pub mod geom;
 pub mod gfx;
+pub mod host;
 pub mod library;
 pub mod lock;
 pub mod network;

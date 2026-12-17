@@ -766,11 +766,11 @@ fn restyling_a_highlight_swaps_its_record_quietly_and_resolves_again() {
 #[test]
 fn editing_a_highlight_range_keeps_metadata_and_skips_unchanged() {
     let dir = tempfile::tempdir().unwrap();
-    let store = crate::store::Store::at(dir.path().to_path_buf());
+    let store = crate::app_store::Store::at(dir.path().to_path_buf());
     let mut book = crate::library::selection_tests::book(1);
     book.fingerprint = "book-fp".into();
     let mut state = ready(&["first", "second"]);
-    state.service = Some(worker::Worker::new(store, book, verso_core::device::Waker::new(|| {}), None));
+    state.service = Some(worker::Worker::new(store.core().clone(), book, verso_core::device::Waker::new(|| {}), None));
     let before = Annotation {
         style: Style::Underline,
         color: Color::Blue,

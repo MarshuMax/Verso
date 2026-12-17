@@ -764,7 +764,7 @@ impl Service {
         let save_failed = Arc::new(AtomicBool::new(false));
         let save_seen = save_failed.clone();
         // Do not retain Store's service registry from its own thread.
-        let store = store.dictionary_context();
+        let store = store.worker_clone();
         std::thread::Builder::new()
             .name("verso-dictionary".into())
             .spawn(move || {
@@ -918,7 +918,7 @@ impl Service {
     }
     /// The store's service, started on first use.
     pub(crate) fn shared(store: &Store) -> Arc<Self> {
-        store.dictionary_service.get_or_init(|| Arc::new(Service::new(store.clone()))).clone()
+        store.dictionary_service()
     }
     /// Swaps in a pack the download thread unpacked into `staged`, and
     /// waits until it's in. Searches running now are cancelled.
