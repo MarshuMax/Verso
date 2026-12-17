@@ -268,6 +268,9 @@ mod tests {
             assert!(state.on_gesture(Gesture::Swipe { dir: Direction::Left, from: end, to }, CONTEXT, worker, cx));
             state.receive(request, Ok(None), Some(CONTEXT), worker, cx);
             assert_eq!(state.selected.as_ref().unwrap().text, "passage", "blank drag preserves selection");
+            // The release's point, queued behind that reply, keeps the grab's offset.
+            let (_, query) = next(commands);
+            assert!(matches!(query, SelectionQuery::Extend { focus: Point { x: 49, y: 115 }, .. }));
             let outside = Point::new(590, 600);
             assert!(state.on_gesture(Gesture::Down(outside), CONTEXT, worker, cx));
             assert!(state.selected.is_none());
