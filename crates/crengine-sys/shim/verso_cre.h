@@ -232,6 +232,10 @@ void verso_cre_set_line_spacing(VersoCreDoc *doc, int percent);
 void verso_cre_set_size(VersoCreDoc *doc, int width, int height);
 /* Punctuation hangs into the margin. Doesn't move page breaks. */
 void verso_cre_set_hanging_punctuation(VersoCreDoc *doc, int on);
+/* Sets crengine's default text and background colours (0xRRGGBB, opaque).
+ * Book CSS colours still override the default text colour. Apply before
+ * loading, or before the next layout after loading. Returns 0, or -1 on error. */
+int verso_cre_set_colors(VersoCreDoc *doc, uint32_t text, uint32_t background);
 
 /* Opens a book and picks the hyphenation language from its metadata, else
  * `fallback_lang` (may be NULL or empty), else "en". Returns 0 on success. */

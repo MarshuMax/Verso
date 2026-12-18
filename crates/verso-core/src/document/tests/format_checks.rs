@@ -111,7 +111,8 @@ pub(super) fn fb2_txt_checks(engine: &CreEngine, layout: &Layout, cache_dir: &st
     let narrow = Layout { width: 240, height: 400, margins: [20; 4], ..layout.clone() };
     let hyphenate = Typography { hyphenate: true, ..Typography::default() };
     let page = |path: &std::path::Path, language: &str| -> Result<Vec<u8>> {
-        let mut doc = engine.open_with_language(path, language, &narrow, Some((&hyphenate, &PageLayout::default())))?;
+        let mut doc =
+            engine.open_with_language(path, language, &narrow, Some((&hyphenate, &PageLayout::default())), None)?;
         assert_eq!(doc.metadata().language, "");
         doc.go_to_page(2);
         let mut buf = vec![255u8; 240 * 400];
@@ -191,13 +192,14 @@ pub(super) fn markdown_checks(engine: &CreEngine, layout: &Layout, cache_dir: &s
     // 3. Text sheet `paragraphs` override over Markdown defaults.
     rich.go_to_page(0);
     let base_typo = Typography { paragraphs: Paragraphs::Book, ..Typography::default() };
-    rich.set_typography(&base_typo, 150, &PageLayout::default())?;
+    rich.set_typography(&base_typo, 150, &PageLayout::default(), None)?;
     rich.draw(&mut buf, 600, false)?;
     let md_default_buf = buf.clone();
     rich.set_typography(
         &Typography { paragraphs: Paragraphs::Indented, ..base_typo.clone() },
         150,
         &PageLayout::default(),
+        None,
     )?;
     rich.draw(&mut buf, 600, false)?;
     let indented_buf = buf.clone();
@@ -206,6 +208,7 @@ pub(super) fn markdown_checks(engine: &CreEngine, layout: &Layout, cache_dir: &s
         &Typography { paragraphs: Paragraphs::Spaced, ..base_typo.clone() },
         150,
         &PageLayout::default(),
+        None,
     )?;
     rich.draw(&mut buf, 600, false)?;
     assert_ne!(indented_buf, buf, "Paragraphs::Spaced overrides Paragraphs::Indented");
@@ -214,12 +217,13 @@ pub(super) fn markdown_checks(engine: &CreEngine, layout: &Layout, cache_dir: &s
         &Typography { paragraphs: Paragraphs::Spaced, spaced_indent: true, ..base_typo.clone() },
         150,
         &PageLayout::default(),
+        None,
     )?;
     rich.draw(&mut buf, 600, false)?;
     assert_ne!(md_default_buf, buf, "spaced paragraphs can be indented too");
 
     // 4. Search, word selection, and annotation XPointer round-trip across reopen.
-    rich.set_typography(&base_typo, 150, &PageLayout::default())?;
+    rich.set_typography(&base_typo, 150, &PageLayout::default(), None)?;
     let mut hits = Vec::new();
     rich.search_start("restrained")?;
     loop {
@@ -362,7 +366,7 @@ pub(super) fn markdown_checks(engine: &CreEngine, layout: &Layout, cache_dir: &s
     let mut narrow_buf = vec![255u8; 240 * 400];
     ru_doc.draw(&mut narrow_buf, 240, false)?;
     let ru_with_hyph = narrow_buf.clone();
-    ru_doc.set_typography(&hyph_off, 150, &PageLayout::default())?;
+    ru_doc.set_typography(&hyph_off, 150, &PageLayout::default(), None)?;
     ru_doc.draw(&mut narrow_buf, 240, false)?;
     assert_ne!(ru_with_hyph, narrow_buf, "frontmatter lang: ru must drive Russian hyphenation");
     drop(ru_doc);
@@ -460,7 +464,7 @@ pub(super) fn toc_checks(engine: &CreEngine, layout: &Layout) -> Result<()> {
         drop(doc);
         let mut doc = engine.open(&path, layout, None)?;
         assert_eq!(entries(&mut doc)?, toc, "the same from the cache: {}", path.display());
-        doc.set_typography(&Typography { size_pt: 16.0, ..Typography::default() }, 150, &PageLayout::default())?;
+        doc.set_typography(&Typography { size_pt: 16.0, ..Typography::default() }, 150, &PageLayout::default(), None)?;
         let mut steps = 0;
         while !doc.resolve_toc(steps == 0, std::time::Duration::ZERO)? {
             steps += 1;

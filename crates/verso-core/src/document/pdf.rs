@@ -49,7 +49,7 @@ use mupdf_sys as sys;
 
 use super::{
     Document, Metadata, Opening, PageInfo, Position, SearchBatch, SearchHit, SearchStatus, Selection, SelectionQuery,
-    TextRange, TocEntry,
+    TextRange, ThemeColors, TocEntry,
 };
 use crate::document::typography::{Steps, Typography};
 mod panels;
@@ -1544,7 +1544,13 @@ impl Document for PdfDocument {
     }
 
     /// Only the page layout applies: its bars set the viewport.
-    fn set_typography(&mut self, _t: &Typography, dpi: u32, layout: &PageLayout) -> Result<()> {
+    fn set_typography(
+        &mut self,
+        _t: &Typography,
+        dpi: u32,
+        layout: &PageLayout,
+        _colors: Option<&ThemeColors>,
+    ) -> Result<()> {
         self.viewport = viewport(self.screen.0, self.screen.1, dpi, layout);
         self.part();
         Ok(())

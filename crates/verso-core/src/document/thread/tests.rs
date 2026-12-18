@@ -10,6 +10,7 @@ fn shutdown_before_start_skips_font_discovery() {
         || panic!("resolved device paths before startup"),
         300,
         ColorMode::Gray8,
+        32 * 1024 * 1024,
         Waker::new(|| {}),
         None,
     );
@@ -125,6 +126,7 @@ fn layouts_coalesce_without_discarding_navigation() {
         generation,
         typography: Typography::default(),
         page: PageLayout::default(),
+        colors: None,
         position: Position::default(),
         pdf: None,
         preview,
@@ -179,6 +181,7 @@ fn prefetches_yield_to_turns_and_to_commands_behind_them() {
         generation,
         typography: Typography::default(),
         page: PageLayout::default(),
+        colors: None,
         position: Position::default(),
         pdf: None,
         preview: false,
@@ -233,7 +236,7 @@ fn prefetches_yield_to_turns_and_to_commands_behind_them() {
     // A promoted Position drops the prefetches of its layout it overtook
     // (its page moves the reader); in partial layout it still gets the full
     // layout first.
-    let partial = Partial { typography: Typography::default(), page: PageLayout::default() };
+    let partial = Partial { typography: Typography::default(), page: PageLayout::default(), colors: None };
     let old = Command::Page { generation: 4, number: 2, part: 0, dark: false, prefetch: true };
     for c in [page(4, true), old, Command::Position { generation: 5, position: Position::default(), jump: 1 }] {
         tx.send(c).unwrap();
@@ -253,7 +256,7 @@ fn pdf_pages_render_by_part() {
     let dims = (600, 800);
     let d = PdfDocument::open(&path, dims, 150, &PageLayout::default(), Some(view), 0).unwrap();
     let mut book = Book::Pdf(Box::new(d));
-    let pool = PixelPool::new(pixel_bytes(dims, ColorMode::Gray8));
+    let pool = PixelPool::new(pixel_bytes(dims, ColorMode::Gray8), 32 * 1024 * 1024);
     let page = |book: &mut Book, number, part| {
         render(book, 1, Some((number, part)), dims, ColorMode::Gray8, &pool, 0, &Painted::default(), None, false)
             .unwrap()
@@ -326,7 +329,7 @@ fn a_reused_check_repaints_only_when_a_style_or_colour_changed() {
 }
 #[test]
 fn pixel_pool_reuses_dropped_buffers_caps_count_and_clears_on_close() {
-    let pool = PixelPool::new(1024);
+    let pool = PixelPool::new(1024, 32 * 1024 * 1024);
     let a = pool.take();
     let ptr = a.as_ptr();
     assert_eq!(a.len(), 1024);
@@ -358,8 +361,14 @@ fn pixel_pool_reuses_dropped_buffers_caps_count_and_clears_on_close() {
 
     // Byte budget caps large Color32 buffers below POOL_MAX_BUFFERS while
     // keeping Gray8 at POOL_MAX_BUFFERS.
-    let gray_pool = PixelPool::new(pixel_bytes((1272, 1696), ColorMode::Gray8));
-    let color_pool = PixelPool::new(pixel_bytes((1272, 1696), ColorMode::Color32));
+    let budget = 32 * 1024 * 1024;
+    let gray_pool = PixelPool::new(pixel_bytes((1272, 1696), ColorMode::Gray8), budget);
+    let color_pool = PixelPool::new(pixel_bytes((1272, 1696), ColorMode::Color32), budget);
     assert_eq!(gray_pool.inner.lock().unwrap().max_buffers, 4);
     assert_eq!(color_pool.inner.lock().unwrap().max_buffers, 3);
+    // The device's budget sets the pool's cap: an 18 MB phone page fits
+    // once at 32 MiB and three buffers at 64 MiB.
+    let phone_page = pixel_bytes((1440, 3120), ColorMode::Color32);
+    assert_eq!(PixelPool::new(phone_page, 32 << 20).inner.lock().unwrap().max_buffers, 1);
+    assert_eq!(PixelPool::new(phone_page, 64 << 20).inner.lock().unwrap().max_buffers, 3);
 }

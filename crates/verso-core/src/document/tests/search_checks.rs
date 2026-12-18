@@ -99,7 +99,8 @@ pub(super) fn search_checks(engine: &CreEngine, layout: &Layout) {
     // A relayout invalidates a running search; the same query then finds
     // the same ranges at new page numbers.
     doc.search_start("ada").unwrap();
-    doc.set_typography(&Typography { size_pt: 16.0, ..Typography::default() }, 150, &PageLayout::default()).unwrap();
+    doc.set_typography(&Typography { size_pt: 16.0, ..Typography::default() }, 150, &PageLayout::default(), None)
+        .unwrap();
     assert_eq!(doc.search_step(std::time::Duration::from_secs(1)).unwrap().status, SearchStatus::Finished);
     let (relaid, _) = search_all(&mut doc, "ada", std::time::Duration::from_secs(1));
     assert_eq!(relaid.iter().map(|h| &h.range).collect::<Vec<_>>(), hits.iter().map(|h| &h.range).collect::<Vec<_>>());
@@ -278,6 +279,7 @@ pub(super) fn selection_checks(engine: &CreEngine, layout: &Layout) {
         &Typography { size_pt: 12.0, ..Typography::default() },
         150,
         &PageLayout { bottom: crate::page_layout::Bar::default(), ..PageLayout::default() },
+        None,
     )
     .unwrap();
     let restored = doc.select(0, &SelectionQuery::Range(hello.range.clone())).unwrap().unwrap();
@@ -339,9 +341,9 @@ pub(super) fn selection_checks(engine: &CreEngine, layout: &Layout) {
     }
     let settings = |size_pt| Typography { size_pt, ..Typography::default() };
     let page_layout = PageLayout { bottom: crate::page_layout::Bar::default(), ..PageLayout::default() };
-    doc.set_typography(&settings(16.0), 150, &page_layout).unwrap();
+    doc.set_typography(&settings(16.0), 150, &page_layout, None).unwrap();
     let bigger = painted(&mut doc, 0);
-    doc.set_typography(&settings(12.0), 150, &page_layout).unwrap();
+    doc.set_typography(&settings(12.0), 150, &page_layout, None).unwrap();
     assert!(painted(&mut doc, 0).len() > bigger.len(), "drawn in the new layout");
     let reversed = TextRange { start: all.end.clone(), end: all.start.clone() };
     assert_eq!(doc.select(0, &SelectionQuery::Range(reversed)).unwrap().unwrap().text, clipped.text);
@@ -373,7 +375,7 @@ pub(super) fn selection_checks(engine: &CreEngine, layout: &Layout) {
     let restored = crate::annotations::Collection::load(&store, "milestone").unwrap();
     let mut landscape = engine.open(&path, &Layout { width: 800, height: 600, ..layout.clone() }, None).unwrap();
     landscape
-        .set_typography(&Typography { size_pt: 18.0, ..Typography::default() }, 150, &PageLayout::default())
+        .set_typography(&Typography { size_pt: 18.0, ..Typography::default() }, 150, &PageLayout::default(), None)
         .unwrap();
     let saved = &restored.records[0];
     assert!(landscape.annotation_check(&saved.range, &saved.quotation).unwrap());

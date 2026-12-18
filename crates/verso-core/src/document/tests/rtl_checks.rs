@@ -149,7 +149,12 @@ pub(super) fn rtl_checks(engine: &CreEngine, layout: &Layout, cache_dir: &std::p
     // Justify: DOC_FLAG_VERSO_ALIGN_JUSTIFY justifies inherited <html dir="rtl"> right-aligned
     // paragraphs without moving end-aligned ones: LTR right-aligned epigraphs, RTL left-aligned signatures.
     full_doc
-        .set_typography(&Typography { alignment: Alignment::Justify, ..base.clone() }, 300, &PageLayout::default())
+        .set_typography(
+            &Typography { alignment: Alignment::Justify, ..base.clone() },
+            300,
+            &PageLayout::default(),
+            None,
+        )
         .unwrap();
     let rtl_right_just = line_min_x(&mut full_doc, "بدايةيمين");
     let epi_just = line_min_x(&mut full_doc, "EpigraphStart");
@@ -169,7 +174,7 @@ pub(super) fn rtl_checks(engine: &CreEngine, layout: &Layout, cache_dir: &std::p
 
     // Left: DOC_FLAG_VERSO_ALIGN_LEFT maps justify to start (right-aligned in RTL).
     full_doc
-        .set_typography(&Typography { alignment: Alignment::Left, ..base.clone() }, 300, &PageLayout::default())
+        .set_typography(&Typography { alignment: Alignment::Left, ..base.clone() }, 300, &PageLayout::default(), None)
         .unwrap();
     let rtl_just_left = line_min_x(&mut full_doc, "بدايةضبط");
     let rtl_just_word = word_rect(&mut full_doc, "بدايةضبط");
@@ -180,7 +185,7 @@ pub(super) fn rtl_checks(engine: &CreEngine, layout: &Layout, cache_dir: &std::p
     assert!(rtl_just_word.right() > 500, "Left: RTL start-aligned word stays on the right: {rtl_just_word:?}");
 
     // Restore Book alignment for selection/search checks.
-    full_doc.set_typography(&base, 300, &PageLayout::default()).unwrap();
+    full_doc.set_typography(&base, 300, &PageLayout::default(), None).unwrap();
 
     // 7. Vocalized Arabic, vocalized Hebrew, and Persian ZWNJ word selection.
     for expected in ["كَتَبَ", "שָׁלוֹם", "می\u{200c}خواهم"] {

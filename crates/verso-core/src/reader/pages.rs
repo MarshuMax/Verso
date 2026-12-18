@@ -21,20 +21,12 @@ pub struct PageCache {
     /// when a skipping turn lands further away.
     pub ahead: [Option<(usize, usize)>; 2],
 }
-impl Default for PageCache {
-    fn default() -> Self {
-        Self::with_max_bytes(Self::DEFAULT_MAX_BYTES)
-    }
-}
 /// Whether `p` is part `part` of page `number` (`LAST_PART`: its last).
 pub fn shows(p: &Page, number: usize, part: usize) -> bool {
     p.number == number && (p.part == part || part == LAST_PART && p.part + 1 == p.parts)
 }
 impl PageCache {
-    /// Holds 3 full 32-bit Colorsoft pages (~24 MiB) or many 8-bit pages while
-    /// capping memory on larger screens.
-    pub const DEFAULT_MAX_BYTES: usize = 32 * 1024 * 1024;
-
+    /// Keeps at most `max_bytes` of page pixels, the device's budget.
     pub fn with_max_bytes(max_bytes: usize) -> Self {
         Self {
             generation: 0,
@@ -172,7 +164,7 @@ mod tests {
     use crate::document::Position;
     #[test]
     fn stale_pages_never_enter_cache_and_only_three_are_kept() {
-        let mut c = PageCache::default();
+        let mut c = PageCache::with_max_bytes(32 * 1024 * 1024);
         c.reset(2);
         let page = |generation, number, part, parts| {
             Arc::new(Page {
@@ -271,5 +263,19 @@ mod tests {
         // Even a single page larger than the budget stays as current.
         c.insert(sized(5, 250), (5, 0));
         assert_eq!(c.pages.keys().map(|k| k.0).collect::<Vec<_>>(), vec![5]);
+
+        // A phone page (1440x3120 RGBA, ~18 MB): the Kindle's 32 MiB budget
+        // evicts both neighbours, while a device budget of three pages keeps
+        // the current page and both neighbours.
+        let page_bytes = 1440 * 3120 * 4;
+        let phone = [4, 5, 6].map(|number| sized(number, page_bytes));
+        for (budget, kept) in [(32 << 20, vec![5]), (3 * page_bytes, vec![4, 5, 6])] {
+            let mut c = PageCache::with_max_bytes(budget);
+            c.reset(1);
+            for p in &phone {
+                c.insert(Arc::clone(p), (5, 0));
+            }
+            assert_eq!(c.pages.keys().map(|k| k.0).collect::<Vec<_>>(), kept, "budget {budget}");
+        }
     }
 }

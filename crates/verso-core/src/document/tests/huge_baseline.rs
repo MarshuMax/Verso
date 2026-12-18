@@ -115,7 +115,7 @@ fn huge_baseline() {
     step(&mut doc, "open");
     for (i, size) in [11.0f32, 9.0, 12.0, 10.5, 9.5, 10.0].into_iter().enumerate() {
         let a = Instant::now();
-        doc.set_typography(&Typography { size_pt: size, ..Typography::default() }, 300, &pl).unwrap();
+        doc.set_typography(&Typography { size_pt: size, ..Typography::default() }, 300, &pl, None).unwrap();
         let relayout = a.elapsed();
         println!("RELAYOUT {} size={size}: {:?}", i + 1, relayout);
         step(&mut doc, &format!("relayout{} size={size}", i + 1));

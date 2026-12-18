@@ -43,11 +43,13 @@ pub(super) fn position_checks(engine: &CreEngine, layout: &Layout, book: &std::p
 
     draw(&mut doc, w, h);
     doc.go_to_page(5);
-    doc.set_typography(&Typography { size_pt: 19.2, ..Typography::default() }, 150, &PageLayout::default()).unwrap();
+    doc.set_typography(&Typography { size_pt: 19.2, ..Typography::default() }, 150, &PageLayout::default(), None)
+        .unwrap();
     shows(&mut doc, offset);
 
     let mut pages = |size_pt| {
-        doc.set_typography(&Typography { size_pt, ..Typography::default() }, 150, &PageLayout::default()).unwrap();
+        doc.set_typography(&Typography { size_pt, ..Typography::default() }, 150, &PageLayout::default(), None)
+            .unwrap();
         doc.page_count()
     };
     let (px75, px100) = (pages(36.0), pages(48.0));
@@ -93,6 +95,7 @@ pub(super) fn preview_protocol_checks(engine: CreEngine, paths: Paths, layout: &
         move || (paths, Box::new(background)),
         300,
         crate::gfx::ColorMode::Gray8,
+        32 * 1024 * 1024,
         crate::device::Waker::new(|| {}),
     );
     // Replies up to the first that `last` accepts (Fonts and TextMap left
@@ -128,6 +131,7 @@ pub(super) fn preview_protocol_checks(engine: CreEngine, paths: Paths, layout: &
             layout: layout.clone(),
             typography: typography.clone(),
             page: page.clone(),
+            colors: None,
             position,
             progress: 0,
             pdf: None,
@@ -138,6 +142,7 @@ pub(super) fn preview_protocol_checks(engine: CreEngine, paths: Paths, layout: &
             generation,
             typography: typography.clone(),
             page: page.clone(),
+            colors: None,
             position: position.clone(),
             pdf: None,
             preview,
@@ -236,6 +241,7 @@ pub(super) fn preview_protocol_checks(engine: CreEngine, paths: Paths, layout: &
             generation,
             typography: typography.clone(),
             page: two_pages.clone(),
+            colors: None,
             position: position.clone(),
             pdf: None,
             preview,
@@ -251,6 +257,7 @@ pub(super) fn preview_protocol_checks(engine: CreEngine, paths: Paths, layout: &
         layout: landscape,
         typography: base.clone(),
         page: two_pages.clone(),
+        colors: None,
         position: anchor.clone(),
         progress: 0,
         pdf: None,
@@ -384,6 +391,7 @@ pub(super) fn preview_protocol_checks(engine: CreEngine, paths: Paths, layout: &
     worker.send(Command::Layout {
         generation: 10,
         typography: base.clone(),
+        colors: None,
         page: page.clone(),
         position: Position::default(),
         pdf: Some(pdf::PdfView { view: pdf::View::Width, ..pdf::PdfView::default() }),
@@ -461,7 +469,7 @@ pub(super) fn partial_layout_checks(engine: &CreEngine, layout: &Layout) {
     let anchor = clean.page_info().unwrap().position;
     let opening = clean.page_opening(40).unwrap();
     keep(&mut clean, &opening);
-    clean.set_typography(&bigger, 150, &page).unwrap();
+    clean.set_typography(&bigger, 150, &page, None).unwrap();
     let want = (clean.page_count(), clean.current_page(), clean.page_info().unwrap().position);
     let want_pixels = draw(&mut clean);
     let want_rects = painted(&mut clean, &opening);
@@ -476,7 +484,7 @@ pub(super) fn partial_layout_checks(engine: &CreEngine, layout: &Layout) {
     assert!(doc.is_partial());
     let anchor_offset = doc.text_offsets(std::slice::from_ref(&anchor)).unwrap().0[0].unwrap();
     for size_pt in [14.0, 16.0] {
-        doc.set_typography_partial(&Typography { size_pt, ..base.clone() }, 150, &page).unwrap();
+        doc.set_typography_partial(&Typography { size_pt, ..base.clone() }, 150, &page, None).unwrap();
         assert_ne!(draw(&mut doc), before, "{size_pt} pt shows");
         let info = doc.page_info().unwrap();
         assert_eq!(info.position, doc.position().unwrap(), "{size_pt} pt: the preview page's own bookmark");
@@ -484,7 +492,7 @@ pub(super) fn partial_layout_checks(engine: &CreEngine, layout: &Layout) {
     }
     let preview = draw(&mut doc);
     let preview_rects = painted(&mut doc, &opening);
-    doc.finish_partial(&bigger, 150, &page).unwrap();
+    doc.finish_partial(&bigger, 150, &page, None).unwrap();
     assert!(!doc.is_partial());
     assert_eq!((doc.page_count(), doc.current_page(), doc.page_info().unwrap().position), want);
     assert!(draw(&mut doc) == want_pixels, "the full layout draws the clean page");
@@ -500,9 +508,9 @@ pub(super) fn partial_layout_checks(engine: &CreEngine, layout: &Layout) {
         doc.go_to_position(&anchor).unwrap();
         assert!(doc.begin_partial(&anchor).unwrap());
         if staged {
-            doc.set_typography_partial(&bigger, 150, &page).unwrap();
+            doc.set_typography_partial(&bigger, 150, &page, None).unwrap();
         }
-        doc.finish_partial(&bigger, 150, &page).unwrap();
+        doc.finish_partial(&bigger, 150, &page, None).unwrap();
         assert_eq!((doc.page_count(), doc.current_page(), doc.page_info().unwrap().position), want, "staged: {staged}");
         assert!(draw(&mut doc) == want_pixels, "staged: {staged}");
     }
@@ -511,7 +519,7 @@ pub(super) fn partial_layout_checks(engine: &CreEngine, layout: &Layout) {
     let mut doc = open(&book);
     doc.go_to_page(3);
     doc.page_info().unwrap();
-    doc.set_typography(&bigger, 150, &page).unwrap();
+    doc.set_typography(&bigger, 150, &page, None).unwrap();
     doc.go_to_page(5);
     let here = doc.position().unwrap();
     doc.remember_progress(here.clone(), 4321);
@@ -650,15 +658,20 @@ pub(super) fn alignment_checks(engine: &CreEngine, layout: &Layout) {
     );
 
     // Left: explicit justify becomes ragged, while right/center stay untouched.
-    doc.set_typography(&Typography { alignment: Alignment::Left, ..base.clone() }, 150, &PageLayout::default())
+    doc.set_typography(&Typography { alignment: Alignment::Left, ..base.clone() }, 150, &PageLayout::default(), None)
         .unwrap();
     check_headers(&mut doc, "Left");
     let just_left = line_width(&mut doc, "JustStart");
     assert!(just_left < just_book - 20, "Left: justified paragraph should become ragged ({just_left} vs {just_book})");
 
     // Justify: explicit left becomes justified, while right/center stay untouched.
-    doc.set_typography(&Typography { alignment: Alignment::Justify, ..base.clone() }, 150, &PageLayout::default())
-        .unwrap();
+    doc.set_typography(
+        &Typography { alignment: Alignment::Justify, ..base.clone() },
+        150,
+        &PageLayout::default(),
+        None,
+    )
+    .unwrap();
     check_headers(&mut doc, "Justify");
     let rag_just = line_width(&mut doc, "RagStart");
     assert!(rag_just > rag_book + 20, "Justify: ragged paragraph should become justified ({rag_just} vs {rag_book})");

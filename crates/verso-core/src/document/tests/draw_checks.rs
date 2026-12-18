@@ -55,6 +55,43 @@ pub(super) fn missing_glyph_checks(engine: &CreEngine, layout: &Layout) {
     let _ = std::fs::remove_file(&path);
 }
 
+/// Theme colours reach a rendered Color32 page: the background clears to the
+/// theme's background and text draws in the theme's text colour, on open and
+/// after a relayout; clearing the colours restores the old black on white.
+pub(super) fn theme_color_checks(engine: &CreEngine, layout: &Layout) {
+    let book = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../verso/tests/fixtures/reader.epub");
+    let (w, h) = (layout.width as usize, layout.height as usize);
+    let dark =
+        ThemeColors { text: crate::gfx::Color::rgb(232, 220, 190), background: crate::gfx::Color::rgb(24, 32, 48) };
+    let sepia =
+        ThemeColors { text: crate::gfx::Color::rgb(70, 45, 20), background: crate::gfx::Color::rgb(244, 232, 204) };
+    let mut doc = engine
+        .open_with_language(&book, "", layout, Some((&Typography::default(), &PageLayout::default())), Some(&dark))
+        .unwrap();
+    let mut rgba = vec![0u8; w * h * 4];
+    let mut draw = |doc: &mut CreDocument| {
+        doc.draw_rgba(&mut rgba, w * 4, false).unwrap();
+        rgba.clone()
+    };
+    let count = |pixels: &[u8], rgb: [u8; 3]| {
+        pixels.as_chunks::<4>().0.iter().filter(|&&p| p == [rgb[0], rgb[1], rgb[2], 255]).count()
+    };
+    let opened = draw(&mut doc);
+    assert_eq!(&opened[..4], &[24, 32, 48, 255], "margin cleared to the background colour");
+    assert!(count(&opened, [232, 220, 190]) > 50, "text drawn in the text colour");
+    assert_eq!(count(&opened, [0, 0, 0]), 0, "no default black text remains");
+    doc.set_typography(&Typography::default(), 150, &PageLayout::default(), Some(&sepia)).unwrap();
+    let relaid = draw(&mut doc);
+    assert_eq!(&relaid[..4], &[244, 232, 204, 255]);
+    assert!(count(&relaid, [70, 45, 20]) > 50);
+    assert_eq!(count(&relaid, [232, 220, 190]), 0, "the old theme is gone");
+    doc.set_typography(&Typography::default(), 150, &PageLayout::default(), None).unwrap();
+    let plain = draw(&mut doc);
+    assert_eq!(&plain[..4], &[255, 255, 255, 255], "None restores white paper");
+    assert!(count(&plain, [0, 0, 0]) > 50, "None restores black text");
+    drop(doc);
+}
+
 /// Renders an EPUB with colored headings, links and an embedded RGB image
 /// via `draw_rgba` and verifies full color reaches the output buffer.
 pub(super) fn color_draw_checks(engine: &CreEngine, layout: &Layout) {

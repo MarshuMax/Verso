@@ -226,6 +226,7 @@ unsafe extern "C" {
     pub fn verso_cre_set_line_spacing(doc: *mut VersoCreDoc, percent: c_int);
     pub fn verso_cre_set_size(doc: *mut VersoCreDoc, width: c_int, height: c_int);
     pub fn verso_cre_set_hanging_punctuation(doc: *mut VersoCreDoc, on: c_int);
+    pub fn verso_cre_set_colors(doc: *mut VersoCreDoc, text: u32, background: u32) -> c_int;
 
     pub fn verso_cre_load(doc: *mut VersoCreDoc, path: *const c_char, fallback_lang: *const c_char) -> c_int;
     pub fn verso_cre_load_html(

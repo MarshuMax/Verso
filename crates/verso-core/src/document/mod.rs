@@ -66,6 +66,15 @@ pub enum ViewerPixels {
     Rgb8(Vec<u8>),
 }
 
+/// Text and background colours a colour screen draws a book page in. The
+/// book thread applies them only to `ColorMode::Color32`; Gray8 keeps the
+/// engine's default black on white.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ThemeColors {
+    pub text: crate::gfx::Color,
+    pub background: crate::gfx::Color,
+}
+
 /// Page layout settings, in pixels.
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Layout {
@@ -593,7 +602,15 @@ pub trait Document {
         PageMap::default()
     }
     fn metadata(&mut self) -> Metadata;
-    fn set_typography(&mut self, t: &Typography, dpi: u32, layout: &PageLayout) -> Result<()>;
+    /// Sets text settings and, on a colour screen, the theme's text and
+    /// background colours (None keeps the engine's default black on white).
+    fn set_typography(
+        &mut self,
+        t: &Typography,
+        dpi: u32,
+        layout: &PageLayout,
+        colors: Option<&ThemeColors>,
+    ) -> Result<()>;
     /// Sets only `Typography::contrast`: pages draw lighter or darker in the
     /// same layout.
     fn set_contrast(&mut self, contrast: i32);

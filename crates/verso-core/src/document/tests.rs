@@ -15,7 +15,8 @@ mod search_checks;
 
 use bookmark_checks::{bookmark_checks, textless_bookmark_checks};
 use draw_checks::{
-    color_draw_checks, image_scaling_checks, missing_glyph_checks, small_caps_and_blend_checks, viewer_image_checks,
+    color_draw_checks, image_scaling_checks, missing_glyph_checks, small_caps_and_blend_checks, theme_color_checks,
+    viewer_image_checks,
 };
 use format_checks::{fb2_txt_checks, markdown_checks, missing_mimetype_checks, toc_checks};
 use hidden_checks::hidden_ranges_checks;
@@ -369,17 +370,18 @@ fn opens_draws_and_relays_out_a_book() {
     assert!(!metadata.title.is_empty());
     assert!(!engine.fonts().is_empty());
     assert!(doc.go_to_position(&Position("/no-such-element[999]".into())).is_err());
-    doc.set_typography(&Typography { size_pt: 19.2, ..Typography::default() }, 150, &PageLayout::default()).unwrap();
+    doc.set_typography(&Typography { size_pt: 19.2, ..Typography::default() }, 150, &PageLayout::default(), None)
+        .unwrap();
     assert!(doc.page_count() > pages, "a bigger font should need more pages");
     doc.go_to_position(&position).unwrap();
     let typography = Typography { size_pt: 12.0, alignment: Alignment::Left, ..Typography::default() };
-    doc.set_typography(&typography, 150, &PageLayout::default()).unwrap();
+    doc.set_typography(&typography, 150, &PageLayout::default(), None).unwrap();
     doc.go_to_position(&position).unwrap();
     assert!(doc.progress().abs_diff(progress) < 100, "position should preserve text progress");
     doc.draw(&mut buf, 600, false).unwrap();
     let left = buf.clone();
     let base = Typography { alignment: Alignment::Book, ..typography };
-    doc.set_typography(&base, 150, &PageLayout::default()).unwrap();
+    doc.set_typography(&base, 150, &PageLayout::default(), None).unwrap();
     doc.draw(&mut buf, 600, false).unwrap();
     assert_ne!(left, buf, "alignment changes rendering");
     // Every other text setting reaches the engine; contrast only redraws,
@@ -398,7 +400,7 @@ fn opens_draws_and_relays_out_a_book() {
         if changed.contrast != 0 {
             doc.set_contrast(changed.contrast);
         } else {
-            doc.set_typography(&changed, 150, &PageLayout::default()).unwrap();
+            doc.set_typography(&changed, 150, &PageLayout::default(), None).unwrap();
         }
         doc.go_to_position(&position).unwrap();
         doc.draw(&mut buf, 600, false).unwrap();
@@ -408,7 +410,7 @@ fn opens_draws_and_relays_out_a_book() {
             let ink = |b: &[u8]| b.iter().map(|&g| 255 - g as u64).sum::<u64>();
             assert!(ink(&buf) > ink(&justified), "more contrast is darker");
         }
-        doc.set_typography(&base, 150, &PageLayout::default()).unwrap();
+        doc.set_typography(&base, 150, &PageLayout::default(), None).unwrap();
     }
     doc.go_to_position(&position).unwrap();
     doc.draw(&mut buf, 600, false).unwrap();
@@ -431,7 +433,9 @@ fn opens_draws_and_relays_out_a_book() {
     let mut other = engine.open(&styled, &layout, Some((&base, &PageLayout::default()))).unwrap();
     other.draw(&mut buf, 600, false).unwrap();
     let with_styles = buf.clone();
-    other.set_typography(&Typography { book_styles: false, ..base.clone() }, 150, &PageLayout::default()).unwrap();
+    other
+        .set_typography(&Typography { book_styles: false, ..base.clone() }, 150, &PageLayout::default(), None)
+        .unwrap();
     other.draw(&mut buf, 600, false).unwrap();
     assert_ne!(with_styles, buf, "turning the book's styles off changes the page");
     drop(other);
@@ -463,7 +467,7 @@ fn opens_draws_and_relays_out_a_book() {
     assert!(starts.windows(2).all(|w| w[0] <= w[1]), "{starts:?}");
     assert!(starts.iter().all(|&s| s <= length));
     reopened
-        .set_typography(&Typography { size_pt: 19.2, ..Typography::default() }, 150, &PageLayout::default())
+        .set_typography(&Typography { size_pt: 19.2, ..Typography::default() }, 150, &PageLayout::default(), None)
         .unwrap();
     assert_eq!(reopened.text_offsets(&positions).unwrap(), (starts.into_iter().map(Some).collect(), length));
     reopened.go_to_page(0);
@@ -477,6 +481,7 @@ fn opens_draws_and_relays_out_a_book() {
     hidden_ranges_checks(&engine, &layout);
     missing_mimetype_checks(&engine, &layout, &book, pages);
     color_draw_checks(&engine, &layout);
+    theme_color_checks(&engine, &layout);
     small_caps_and_blend_checks(&engine, &layout);
     missing_glyph_checks(&engine, &layout);
     image_scaling_checks(&engine, &layout);

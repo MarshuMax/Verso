@@ -58,6 +58,9 @@ use verso_core::geom::Point;
 
 /// Events handled at most before drawing a frame.
 const MAX_BATCH: usize = 64;
+/// Pixel bytes kept for book pages and the book thread's page buffer pool
+/// (32 MiB: 4 Gray8 PW6 buffers or 3 Color32 Colorsoft pages).
+pub(crate) const PAGE_BUDGET: usize = 32 * 1024 * 1024;
 /// Longer than this between two looks at input, the UI thread logs that it
 /// was busy: it never blocks, so a stall is a bug (or a slow device).
 /// Startup, the sleep screen and `run_pending_work` are allowed to take longer.
@@ -408,8 +411,13 @@ fn run() -> Result<i32> {
     let theme = ui::theme::Theme::for_dpi(info.dpi);
     let bounds = verso_core::geom::Rect::new(0, 0, info.width as i32, info.height as i32);
     let setup = document::prelayout::book_thread_setup;
-    let worker =
-        std::rc::Rc::new(verso_core::document::thread::Worker::new(setup, info.dpi, info.color, platform.waker()));
+    let worker = std::rc::Rc::new(verso_core::document::thread::Worker::new(
+        setup,
+        info.dpi,
+        info.color,
+        PAGE_BUDGET,
+        platform.waker(),
+    ));
     let store = store.with_fonts(worker.shared_fonts());
     worker.set_dark(settings.dark_mode);
     let t_screen = Instant::now();

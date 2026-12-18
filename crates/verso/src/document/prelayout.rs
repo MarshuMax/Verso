@@ -314,7 +314,7 @@ pub fn run_child() -> Result<()> {
         // The stamp of the file laid out, in case it changed since the scan.
         let stamp = stamp_of(&path).unwrap_or(stamp);
         send(&Report::Started { path: path.clone(), key: key.clone() })?;
-        match engine.open_with_language(&path, &language, &layout, Some((&job.typography, &job.page))) {
+        match engine.open_with_language(&path, &language, &layout, Some((&job.typography, &job.page)), None) {
             Ok(mut doc) => {
                 let (stats, pages) = (doc.stats, doc.page_count());
                 // Saved before the extras, so a run stopped during them (a

@@ -451,7 +451,7 @@ impl Reader {
         fonts: Vec<FontFace>,
         anchor: Position,
     ) -> Self {
-        let mut cache = PageCache::default();
+        let mut cache = PageCache::with_max_bytes(crate::PAGE_BUDGET);
         cache.reset(generation);
         let dark = settings.dark_mode;
         let mut refresh = Refresh::new(settings.page_flash);

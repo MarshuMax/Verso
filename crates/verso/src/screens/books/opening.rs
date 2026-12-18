@@ -277,6 +277,7 @@ impl Books {
             layout,
             typography,
             page,
+            colors: None,
             position: saved.position,
             progress: raw_progress,
             pdf: saved.pdf,

@@ -16,8 +16,8 @@ const MARKDOWN_CSS: &str = include_str!("markdown.css");
 
 use super::{
     Document, FontFace, Layout, Link, Metadata, Note, Opening, PageInfo, PageList, PageMap, PageMapEntry, Paths,
-    Position, SearchBatch, SearchHit, SearchStatus, Selection, SelectionQuery, TextRange, TocEntry, ViewerImage,
-    ViewerPixels,
+    Position, SearchBatch, SearchHit, SearchStatus, Selection, SelectionQuery, TextRange, ThemeColors, TocEntry,
+    ViewerImage, ViewerPixels,
 };
 use crate::document::typography::{Alignment, FontHinting, Paragraphs, TextShaping, Typography};
 use crate::geom::Rect;
@@ -396,7 +396,7 @@ impl CreEngine {
         layout: &Layout,
         typography: Option<(&Typography, &PageLayout)>,
     ) -> Result<CreDocument> {
-        self.open_with_language(path, "", layout, typography)
+        self.open_with_language(path, "", layout, typography, None)
     }
 
     /// [`Self::open`], hyphenating in `language` (the library's language for
@@ -408,6 +408,7 @@ impl CreEngine {
         language: &str,
         layout: &Layout,
         typography: Option<(&Typography, &PageLayout)>,
+        colors: Option<&ThemeColors>,
     ) -> Result<CreDocument> {
         let format = BookFormat::from_path(path);
         let markdown =
@@ -428,6 +429,7 @@ impl CreEngine {
             two_pages: false,
             metadata: None,
             hinting: self.hinting.get(),
+            colors: None,
         };
         // FB2 needs its own sheet: epub.css imports html5.css, which hides
         // `title` and `style` (FB2 headings and inline text). fb2.css also
@@ -463,7 +465,9 @@ impl CreEngine {
         }
 
         if let Some((t, page)) = typography {
-            doc.set_typography(t, self.dpi, page)?;
+            doc.set_typography(t, self.dpi, page, colors)?;
+        } else {
+            doc.use_colors(colors)?;
         }
         let (t, cpu) = (Instant::now(), crate::perf::thread_cpu());
         let loaded = if let Some(ref rendered) = markdown {
@@ -548,11 +552,33 @@ pub struct CreDocument {
     metadata: Option<Metadata>,
     /// The hinting it draws in.
     hinting: FontHinting,
+    /// The theme colours applied, if any.
+    colors: Option<ThemeColors>,
 }
 
 impl CreDocument {
     fn prop(&mut self, key: &CStr) -> String {
         read_string(|buf, len| unsafe { sys::verso_cre_get_prop(self.raw, key.as_ptr(), buf, len) }).unwrap_or_default()
+    }
+
+    /// Sets crengine's default text and background colours, or restores its
+    /// default black on white after theme colours were used. Unchanged
+    /// colours do nothing.
+    fn use_colors(&mut self, colors: Option<&ThemeColors>) -> Result<()> {
+        if colors.copied() == self.colors {
+            return Ok(());
+        }
+        let rgb = |c: crate::gfx::Color| (u32::from(c.r) << 16) | (u32::from(c.g) << 8) | u32::from(c.b);
+        let (text, background) = match colors {
+            Some(c) => (rgb(c.text), rgb(c.background)),
+            None => (0x000000, 0xFFFFFF),
+        };
+        anyhow::ensure!(
+            unsafe { sys::verso_cre_set_colors(self.raw, text, background) } == 0,
+            "couldn't set book colours"
+        );
+        self.colors = colors.copied();
+        Ok(())
     }
 
     /// Calls `f` with the engine's form of these text settings, keeping
@@ -562,8 +588,10 @@ impl CreDocument {
         t: &Typography,
         dpi: u32,
         layout: &PageLayout,
+        colors: Option<&ThemeColors>,
         f: impl FnOnce(*mut sys::VersoCreDoc, &sys::VersoCreTypography) -> c_int,
     ) -> Result<c_int> {
+        self.use_colors(colors)?;
         let face =
             CString::new(if t.font == crate::document::typography::PUBLISHER_FONT { "Literata" } else { &t.font })?;
         let mut t = t.clone();
@@ -673,10 +701,17 @@ impl CreDocument {
 
     /// Applies text settings in partial mode: the next draw lays out the
     /// section it shows, at the anchor.
-    pub fn set_typography_partial(&mut self, t: &Typography, dpi: u32, layout: &PageLayout) -> Result<()> {
+    pub fn set_typography_partial(
+        &mut self,
+        t: &Typography,
+        dpi: u32,
+        layout: &PageLayout,
+        colors: Option<&ThemeColors>,
+    ) -> Result<()> {
         let (wall, cpu) = (Instant::now(), crate::perf::thread_cpu());
-        let rc =
-            self.apply(t, dpi, layout, |raw, settings| unsafe { sys::verso_cre_typography_partial(raw, settings) })?;
+        let rc = self.apply(t, dpi, layout, colors, |raw, settings| unsafe {
+            sys::verso_cre_typography_partial(raw, settings)
+        })?;
         anyhow::ensure!(rc == 0, "partial layout isn't on");
         log::info!("typography applied for partial layout in {:?}, CPU {} ms", wall.elapsed(), cpu_ms(cpu));
         Ok(())
@@ -684,9 +719,16 @@ impl CreDocument {
 
     /// Ends partial mode with the final text settings: one full layout when
     /// anything changed, back at the anchor.
-    pub fn finish_partial(&mut self, t: &Typography, dpi: u32, layout: &PageLayout) -> Result<()> {
+    pub fn finish_partial(
+        &mut self,
+        t: &Typography,
+        dpi: u32,
+        layout: &PageLayout,
+        colors: Option<&ThemeColors>,
+    ) -> Result<()> {
         let (wall, cpu) = (Instant::now(), crate::perf::thread_cpu());
-        let rc = self.apply(t, dpi, layout, |raw, settings| unsafe { sys::verso_cre_partial_finish(raw, settings) })?;
+        let rc = self
+            .apply(t, dpi, layout, colors, |raw, settings| unsafe { sys::verso_cre_partial_finish(raw, settings) })?;
         anyhow::ensure!(rc == 0, "partial layout isn't on");
         log::info!("partial layout finished in {:?}, CPU {} ms", wall.elapsed(), cpu_ms(cpu));
         Ok(())
@@ -1035,9 +1077,16 @@ impl Document for CreDocument {
         Metadata { publisher_fonts: unsafe { sys::verso_cre_embedded_fonts(self.raw) } > 0, ..read }
     }
 
-    fn set_typography(&mut self, t: &Typography, dpi: u32, layout: &PageLayout) -> Result<()> {
+    fn set_typography(
+        &mut self,
+        t: &Typography,
+        dpi: u32,
+        layout: &PageLayout,
+        colors: Option<&ThemeColors>,
+    ) -> Result<()> {
         let (wall, cpu) = (Instant::now(), crate::perf::thread_cpu());
-        let rc = self.apply(t, dpi, layout, |raw, settings| unsafe { sys::verso_cre_typography(raw, settings) })?;
+        let rc =
+            self.apply(t, dpi, layout, colors, |raw, settings| unsafe { sys::verso_cre_typography(raw, settings) })?;
         anyhow::ensure!(rc == 0, "couldn't apply text settings");
         log::info!("typography applied in {:?}, CPU {} ms", wall.elapsed(), cpu_ms(cpu));
         Ok(())

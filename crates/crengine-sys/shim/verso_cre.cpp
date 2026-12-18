@@ -2112,6 +2112,16 @@ void verso_cre_set_hanging_punctuation(VersoCreDoc *doc, int on) {
     }
 }
 
+int verso_cre_set_colors(VersoCreDoc *doc, uint32_t text, uint32_t background) {
+    GUARD(-1, {
+        CRPropRef props = LVCreatePropsContainer();
+        props->setHex(PROP_FONT_COLOR, text & 0xFFFFFFu);
+        props->setHex(PROP_BACKGROUND_COLOR, background & 0xFFFFFFu);
+        doc->view->propsApply(props);
+        return 0;
+    })
+}
+
 void verso_cre_set_size(VersoCreDoc *doc, int width, int height) {
     try {
         doc->view->Resize(width, height);

@@ -4,8 +4,8 @@
 //! Font discovery and registration wait for `Command::Start` (sent after
 //! the first frame) or an earlier request such as `Command::Open`.
 //! Rendered pages reuse buffers from a bounded `PixelPool`
-//! (at most 4 buffers / 32 MiB) and closing a book drops pooled buffers and
-//! calls `malloc_trim(0)` so glibc returns freed arenas to the OS. Before any
+//! (at most 4 buffers within the device's page budget) and closing a book drops
+//! pooled buffers and calls `malloc_trim(0)` so glibc returns freed arenas to the OS. Before any
 //! book open, `prelayout.before_open` (the app's `BackgroundLayout`) kills any
 //! idle pre-layout child and reloads crengine's cache index if a run started
 //! laying out a book. An open
@@ -50,7 +50,7 @@ use super::background::{self, BackgroundLayout, Job};
 use super::pdf::{self, PdfDocument, PdfView};
 use super::{
     CreDocument, CreEngine, Document, FontFace, Layout, Link, Metadata, Opening, PageMap, Paths, Position, SearchBatch,
-    SearchStatus, Selection, SelectionQuery, TocEntry, ViewerImage,
+    SearchStatus, Selection, SelectionQuery, ThemeColors, TocEntry, ViewerImage,
 };
 use crate::annotations::mark::{Color as MarkColor, Style};
 use crate::annotations::{Annotation, Kind};
@@ -169,6 +169,8 @@ pub enum Command {
         layout: Layout,
         typography: Typography,
         page: PageLayout,
+        /// Theme colours on a color screen; None keeps the default.
+        colors: Option<ThemeColors>,
         position: Position,
         /// The progress saved with `position`.
         progress: u32,
@@ -181,6 +183,8 @@ pub enum Command {
         generation: u64,
         typography: Typography,
         page: PageLayout,
+        /// Theme colours on a color screen; None keeps the default.
+        colors: Option<ThemeColors>,
         position: Position,
         /// A PDF's new view, crop or contrast; ignored for books.
         pdf: Option<PdfView>,
@@ -370,9 +374,10 @@ impl Worker {
         setup: impl FnOnce() -> (Paths, Box<dyn BackgroundLayout>) + Send + 'static,
         dpi: u32,
         color: ColorMode,
+        page_budget: usize,
         waker: Waker,
     ) -> Self {
-        Self::spawn(setup, dpi, color, waker, None)
+        Self::spawn(setup, dpi, color, page_budget, waker, None)
     }
     /// A book thread on an engine already started (crengine is one per process).
     #[cfg(any(test, feature = "test-support"))]
@@ -381,14 +386,16 @@ impl Worker {
         setup: impl FnOnce() -> (Paths, Box<dyn BackgroundLayout>) + Send + 'static,
         dpi: u32,
         color: ColorMode,
+        page_budget: usize,
         waker: Waker,
     ) -> Self {
-        Self::spawn(setup, dpi, color, waker, Some(engine))
+        Self::spawn(setup, dpi, color, page_budget, waker, Some(engine))
     }
     fn spawn(
         setup: impl FnOnce() -> (Paths, Box<dyn BackgroundLayout>) + Send + 'static,
         dpi: u32,
         color: ColorMode,
+        page_budget: usize,
         waker: Waker,
         engine: Option<CreEngine>,
     ) -> Self {
@@ -434,6 +441,7 @@ impl Worker {
                     dark: worker_dark,
                     dpi,
                     color,
+                    page_budget,
                     doc: None,
                     pool: None,
                     open_book: None,
@@ -536,6 +544,7 @@ impl Replies {
 struct Partial {
     typography: Typography,
     page: PageLayout,
+    colors: Option<ThemeColors>,
 }
 /// A running search.
 struct SearchTask {
@@ -557,6 +566,8 @@ struct EngineLoop {
     dark: Arc<AtomicBool>,
     dpi: u32,
     color: ColorMode,
+    /// Maximum pixel bytes the page buffer pool keeps (the app's device value).
+    page_budget: usize,
     doc: Option<Book>,
     pool: Option<Arc<PixelPool>>,
     /// The open book's file, page size and the language it was opened with
@@ -928,14 +939,25 @@ impl EngineLoop {
                     self.out.send(Reply::Selection { request, result });
                 }
             }
-            Command::Open { generation, path, language, layout, typography, page, position, progress, pdf } => {
+            Command::Open { generation, path, language, layout, typography, page, colors, position, progress, pdf } => {
                 self.generation = generation;
-                let lost = self.open(path, &language, layout, &typography, &page, &position, progress, pdf)?;
+                let lost = self.open(path, &language, layout, &typography, &page, colors, &position, progress, pdf)?;
                 self.finish_open_or_layout(true, lost)?;
             }
-            Command::Layout { generation, typography, page, position, pdf, preview, shaping, language, rtl } => {
+            Command::Layout {
+                generation,
+                typography,
+                page,
+                colors,
+                position,
+                pdf,
+                preview,
+                shaping,
+                language,
+                rtl,
+            } => {
                 self.generation = generation;
-                if self.layout(typography, page, &position, pdf, preview, shaping, language.as_deref(), rtl)? {
+                if self.layout(typography, page, colors, &position, pdf, preview, shaping, language.as_deref(), rtl)? {
                     self.finish_open_or_layout(false, false)?;
                 }
             }
@@ -1071,6 +1093,7 @@ impl EngineLoop {
         layout: Layout,
         typography: &Typography,
         page: &PageLayout,
+        colors: Option<ThemeColors>,
         position: &Position,
         progress: u32,
         pdf: Option<PdfView>,
@@ -1086,7 +1109,9 @@ impl EngineLoop {
             if format == Some(BookFormat::Epub) {
                 crate::library::epub::refuse_drm(&path)?;
             }
-            let mut d = self.engine.open_with_language(&path, language, &layout, Some((typography, page)))?;
+            let colors = colors.filter(|_| self.color == ColorMode::Color32);
+            let mut d =
+                self.engine.open_with_language(&path, language, &layout, Some((typography, page)), colors.as_ref())?;
             let key = background::key(&layout, typography, page, self.dpi, self.font_hash, language);
             self.prelayout.laid_out(&key, &path, d.stats.layout_ms);
             self.open_book = Some((path, layout, language.to_owned()));
@@ -1101,7 +1126,7 @@ impl EngineLoop {
             log::warn!("{e}");
             lost = true;
         }
-        self.pool = Some(PixelPool::new(pixel_bytes(self.dimensions, self.color)));
+        self.pool = Some(PixelPool::new(pixel_bytes(self.dimensions, self.color), self.page_budget));
         self.doc = Some(book);
         Ok(lost)
     }
@@ -1112,6 +1137,7 @@ impl EngineLoop {
         &mut self,
         typography: Typography,
         page: PageLayout,
+        colors: Option<ThemeColors>,
         position: &Position,
         pdf: Option<PdfView>,
         preview: bool,
@@ -1119,6 +1145,7 @@ impl EngineLoop {
         language: Option<&str>,
         rtl: Option<bool>,
     ) -> Result<bool> {
+        let colors = colors.filter(|_| self.color == ColorMode::Color32);
         let Some(d) = &mut self.doc else { return Ok(true) };
         if let Some(c) = d.cre() {
             if let Some(shaping) = shaping {
@@ -1148,7 +1175,7 @@ impl EngineLoop {
                     false
                 });
                 if partial_on {
-                    c.set_typography_partial(&typography, self.dpi, &page)?;
+                    c.set_typography_partial(&typography, self.dpi, &page, colors.as_ref())?;
                 }
                 partial_on
             }
@@ -1167,7 +1194,7 @@ impl EngineLoop {
                     layout.rtl = rtl;
                 }
             }
-            self.partial = Some(Partial { typography, page });
+            self.partial = Some(Partial { typography, page, colors });
             if let Some(p) = &self.pool {
                 let dark = self.dark.load(Ordering::Acquire);
                 let (dimensions, color) = (self.dimensions, self.color);
@@ -1196,7 +1223,7 @@ impl EngineLoop {
                 log::warn!("relayout keeps the preview's place: {e:#}");
             }
             self.partial = None;
-            c.finish_partial(&typography, self.dpi, &page)?;
+            c.finish_partial(&typography, self.dpi, &page, colors.as_ref())?;
         } else {
             if let Book::Pdf(d) = d
                 && let Some(view) = pdf
@@ -1210,7 +1237,7 @@ impl EngineLoop {
             {
                 log::warn!("relayout keeps the current place: {e}");
             }
-            d.doc().set_typography(&typography, self.dpi, &page)?;
+            d.doc().set_typography(&typography, self.dpi, &page, colors.as_ref())?;
         }
         let layout_ms = layout_started.elapsed().as_millis() as u32;
         if let Some((path, layout, opened_in)) = &mut self.open_book {
@@ -1406,12 +1433,13 @@ fn schedule(
         }
     }
     match partial {
-        Some(Partial { typography, page }) if needs_full_layout(&c, generation) => {
+        Some(Partial { typography, page, colors }) if needs_full_layout(&c, generation) => {
             pending.push_front(c);
             Some(Command::Layout {
                 generation,
                 typography: typography.clone(),
                 page: page.clone(),
+                colors: *colors,
                 position: Position::default(),
                 pdf: None,
                 preview: false,

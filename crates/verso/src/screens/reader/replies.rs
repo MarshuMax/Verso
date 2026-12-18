@@ -660,6 +660,7 @@ impl Reader {
             generation: self.cache.generation,
             typography: self.settings.typography.clone(),
             page: self.settings.page_layout.clone(),
+            colors: None,
             position: self.anchor.clone(),
             pdf: self.pdf.clone(),
             preview,

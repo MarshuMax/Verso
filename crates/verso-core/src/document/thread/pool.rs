@@ -4,11 +4,9 @@
 use super::*;
 use crate::lock::MutexExt;
 
-/// Maximum buffers kept in a page pixel pool (capped further by byte budget).
+/// Maximum buffers kept in a page pixel pool (capped further by the device's
+/// page byte budget).
 pub(super) const POOL_MAX_BUFFERS: usize = 4;
-/// Byte budget for pooled page buffers (matches `PageCache::DEFAULT_MAX_BYTES`:
-/// 4 buffers on Gray8 PW6, 3 buffers on Color32 Colorsoft).
-const POOL_MAX_BYTES: usize = 32 * 1024 * 1024;
 pub(super) struct PixelPoolInner {
     bytes: usize,
     pub(super) max_buffers: usize,
@@ -24,8 +22,8 @@ pub(crate) struct PixelPool {
 }
 
 impl PixelPool {
-    pub(super) fn new(bytes: usize) -> Arc<Self> {
-        let max_buffers = POOL_MAX_BYTES.checked_div(bytes).map_or(0, |n| n.clamp(1, POOL_MAX_BUFFERS));
+    pub(super) fn new(bytes: usize, page_budget: usize) -> Arc<Self> {
+        let max_buffers = page_budget.checked_div(bytes).map_or(0, |n| n.clamp(1, POOL_MAX_BUFFERS));
         Arc::new(Self {
             inner: Mutex::new(PixelPoolInner {
                 bytes,

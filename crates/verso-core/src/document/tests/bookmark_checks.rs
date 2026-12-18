@@ -65,7 +65,7 @@ pub(super) fn bookmark_checks(engine: &CreEngine, layout: &Layout, book: &std::p
     // checking them again does, and keep painting.
     let wide =
         PageLayout { margins: crate::page_layout::Margins { sides: 14, top: 10, bottom: 10 }, ..PageLayout::default() };
-    doc.set_typography(&Typography { size_pt: 19.2, ..Typography::default() }, 150, &wide).unwrap();
+    doc.set_typography(&Typography { size_pt: 19.2, ..Typography::default() }, 150, &wide, None).unwrap();
     let kept: Vec<_> = (0..).map_while(|i| doc.annotation_kept(i)).collect();
     doc.annotation_clear();
     assert!(doc.bookmark_check(&opening.range, &opening.text).unwrap());
