@@ -133,7 +133,11 @@ fn search_hits_highlight_navigate_and_return_to_where_search_began() {
     let bar = r.search_bar.as_ref().unwrap().rect();
     let on_bar = Point::new(bar.center().x - 60, bar.center().y);
     let mut linked = (**r.shown.as_ref().unwrap()).clone();
-    linked.links = vec![(0, Rect::new(on_bar.x - 20, on_bar.y - 10, 40, 20))];
+    linked.links = vec![verso_core::document::PageLink {
+        id: 0,
+        rect: Rect::new(on_bar.x - 20, on_bar.y - 10, 40, 20),
+        external: false,
+    }];
     r.shown = Some(Arc::new(linked));
     r.on_gesture(Gesture::Down(on_bar), &mut cx);
     r.on_gesture(Gesture::Tap(on_bar), &mut cx);

@@ -279,11 +279,6 @@ impl ReaderSession {
         self.with("ReaderSession::clear_search", |s| s.clear_search())
     }
 
-    /// Stops any running search and clears its matches and state.
-    pub fn cancel_search(&self) -> Result<bool, MobileError> {
-        self.with("ReaderSession::cancel_search", |s| s.clear_search())
-    }
-
     /// Jumps to match `index` of search `search_id`; true when it moved.
     pub fn go_to_search_hit(&self, search_id: u64, index: u32) -> Result<bool, MobileError> {
         self.with("ReaderSession::go_to_search_hit", |s| s.go_to_search_hit(search_id, index))

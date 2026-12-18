@@ -6,6 +6,7 @@ import android.util.DisplayMetrics
 import android.view.WindowInsets
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalView
@@ -86,6 +87,25 @@ class AndroidReaderDisplay(private val activity: Activity) : ReaderDisplay {
             onDispose {
                 if (active) controller.show(WindowInsetsCompat.Type.systemBars())
             }
+        }
+    }
+
+    @Composable
+    override fun systemBarAppearance(lightBackground: Boolean) {
+        val view = LocalView.current
+        DisposableEffect(view) {
+            val controller = WindowCompat.getInsetsController(activity.window, view)
+            val previousStatus = controller.isAppearanceLightStatusBars
+            val previousNav = controller.isAppearanceLightNavigationBars
+            onDispose {
+                controller.isAppearanceLightStatusBars = previousStatus
+                controller.isAppearanceLightNavigationBars = previousNav
+            }
+        }
+        SideEffect {
+            val controller = WindowCompat.getInsetsController(activity.window, view)
+            controller.isAppearanceLightStatusBars = lightBackground
+            controller.isAppearanceLightNavigationBars = lightBackground
         }
     }
 }

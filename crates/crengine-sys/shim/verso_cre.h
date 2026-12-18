@@ -99,11 +99,12 @@ int verso_cre_selection_rects(VersoCreDoc *doc, VersoCreRect *rects, int capacit
 typedef struct VersoCreLine { int baseline, x_height, underline; } VersoCreLine;
 int verso_cre_selection_lines(VersoCreDoc *doc, VersoCreLine *lines, int capacity);
 
-/* Links. List the internal links on page (0-based) for hit-testing taps:
- * the rectangles of each link's text in window coordinates, and each
- * rectangle's link number in links. Call with rects NULL first: it lists
- * the page and returns the rectangle count; then call with buffers to copy
- * at most capacity. Links out of the book are left out. -1 on error. */
+/* Links. List the internal and external links on page (0-based) for hit-testing
+ * taps: the rectangles of each link's text in window coordinates, and each
+ * rectangle's link number in links (non-negative for internal links; negative
+ * `-(id + 1)` for external links, where `id` is passed to `verso_cre_link`).
+ * Call with rects NULL first: it lists the page and returns the rectangle
+ * count; then call with buffers to copy at most capacity. -1 on error. */
 int verso_cre_page_links(VersoCreDoc *doc, int page, VersoCreRect *rects, int *links, int capacity);
 /* Resolves link number link of page: 1 a footnote (show it in place),
  * 2 another place in the book (jump there), 0 no target, -1 on error.
@@ -234,11 +235,13 @@ void verso_cre_set_size(VersoCreDoc *doc, int width, int height);
 void verso_cre_set_hanging_punctuation(VersoCreDoc *doc, int on);
 /* Sets crengine's default text and background colours (0xRRGGBB, opaque).
  * When `override_book` is non-zero, also appends `!important` user-agent CSS
- * rules forcing text to `text` and `<a href>` links (and their descendants)
- * to `link`, so dark book text and navy links stay readable on dark themes.
+ * rules forcing text to `text`, element backgrounds to `transparent`, and
+ * `<a href>` links (and their descendants) to `link`, so dark book text,
+ * light element backgrounds, and navy links stay readable on dark themes.
  * When `override_book` is 0, `link` is ignored and book CSS colours stand.
- * Apply before loading, or before the next layout after loading. Returns 0,
- * or -1 on error. */
+ * Apply before loading; on an open document, `verso_cre_typography` must
+ * follow a colour-override change so the updated stylesheet takes effect.
+ * Returns 0, or -1 on error. */
 int verso_cre_set_colors(VersoCreDoc *doc, uint32_t text, uint32_t background,
                          int override_book, uint32_t link);
 

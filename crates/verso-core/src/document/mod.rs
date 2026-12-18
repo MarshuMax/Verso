@@ -30,6 +30,16 @@ use crate::page_layout::{PageLayout, PageNumbers};
 use crate::paths::CorePaths;
 pub use crengine::{CreDocument, CreEngine};
 
+/// One link rectangle on a rendered page, for tap hit-testing (`Command::Link`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PageLink {
+    /// The link's index on the page, for `CreDocument::link`.
+    pub id: usize,
+    pub rect: crate::geom::Rect,
+    /// True when the link leaves the book (`http://`, `https://`, `mailto:`, `tel:`).
+    pub external: bool,
+}
+
 /// Current page's metadata collected in a single engine snapshot.
 pub struct PageInfo {
     pub page: usize,
@@ -41,7 +51,7 @@ pub struct PageInfo {
     pub panels: bool,
     /// A PDF page shown as a Grid quarter (Grid view, Panels off).
     pub grid: bool,
-    pub links: Vec<(usize, crate::geom::Rect)>,
+    pub links: Vec<PageLink>,
     /// Where each image is drawn; the index is the image's number for
     /// `CreDocument::image`.
     pub images: Vec<crate::geom::Rect>,

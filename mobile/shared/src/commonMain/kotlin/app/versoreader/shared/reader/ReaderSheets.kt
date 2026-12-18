@@ -138,7 +138,7 @@ private fun ContentsSheet(
             contents.entries.indexOfLast { it.page <= page.page }.takeIf { it >= 0 }
         }
     }
-    val pending = contents?.pending == true
+    val pending = contents == null || contents.pending
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -267,7 +267,10 @@ private fun GoToSheet(
                 color = MaterialTheme.colorScheme.error,
             )
         }
-        Button(onClick = { if (!onGoToPercent(percentInput)) percentError = true }) {
+        Button(
+            onClick = { if (!onGoToPercent(percentInput)) percentError = true },
+            enabled = pages > 0,
+        ) {
             Text(tr("reader-go-to-go"))
         }
     }

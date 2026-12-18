@@ -97,9 +97,12 @@ fun ReaderScreen(
     state: ReaderUiState,
     viewport: ReaderViewport,
     actions: ReaderActions,
+    display: ReaderDisplay? = null,
 ) {
     val fixed = state.layout?.fixed == true
     val theme = if (fixed) Theme.Light else state.settings?.theme ?: Theme.Light
+    val lightBackground = theme == Theme.Light || theme == Theme.Sepia
+    display?.systemBarAppearance(lightBackground)
     val colorScheme = remember(theme) { readerColorScheme(theme) }
     MaterialTheme(colorScheme = colorScheme) {
         ReaderScreenBody(state, viewport, actions)

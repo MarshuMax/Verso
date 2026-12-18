@@ -82,6 +82,20 @@ impl Search {
         }
     }
 
+    /// Clears query, hits and status without resetting `next_id`, so late
+    /// replies from an earlier search in the same generation never match a
+    /// new search.
+    pub fn clear(&mut self) {
+        self.query.clear();
+        self.request = None;
+        self.hits.clear();
+        self.status = None;
+        self.searched_pages = 0;
+        self.pages = 0;
+        self.error = None;
+        self.interrupted = false;
+    }
+
     /// True when the reply belongs to the current request.
     pub fn receive(&mut self, request: SearchRequest, result: Result<SearchBatch, String>) -> bool {
         if self.request != Some(request) || self.interrupted {

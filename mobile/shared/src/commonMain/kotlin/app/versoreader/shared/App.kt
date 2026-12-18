@@ -193,6 +193,7 @@ fun App(
                                         state = readerState,
                                         viewport = viewport,
                                         actions = readerActions,
+                                        display = readerDisplay,
                                     )
                                 }
                             }

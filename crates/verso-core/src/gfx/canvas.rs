@@ -90,6 +90,10 @@ impl Tint {
     pub const fn shades(self, dark: bool) -> (Color, Color) {
         if dark { (flipped(self.fill_dark), flipped(self.line_dark)) } else { (self.fill, self.line) }
     }
+    /// The fill and line drawn directly onto a dark-background canvas (no panel flip).
+    pub const fn dark_shades(self) -> (Color, Color) {
+        (self.fill_dark, self.line_dark)
+    }
 }
 const fn flipped(c: Color) -> Color {
     Color::rgb(c.r ^ 0xff, c.g ^ 0xff, c.b ^ 0xff)
@@ -356,6 +360,20 @@ impl Canvas {
         self.darken(rect, 0, tint.shades(self.dark).1);
     }
 
+    /// A saved highlight's fill on a dark-background canvas (rendered dark
+    /// directly, without a panel flip): lightens each channel to `tint`'s dark
+    /// fill so light text stays bright.
+    pub fn highlight_rect_on_dark(&mut self, rect: Rect, tint: Tint) {
+        let color = tint.dark_shades().0;
+        self.lighten(rect, color.to_luma(), color);
+    }
+
+    /// An underline or strikethrough on a dark-background canvas (no panel flip).
+    pub fn mark_line_on_dark(&mut self, rect: Rect, tint: Tint) {
+        let color = tint.dark_shades().1;
+        self.lighten(rect, color.to_luma(), color);
+    }
+
     /// Each pixel in `rect` becomes the smaller of itself and `gray` (or of
     /// each channel and `color`).
     fn darken(&mut self, rect: Rect, gray: u8, color: Color) {
@@ -365,6 +383,18 @@ impl Canvas {
             r,
             |_, row| row.iter_mut().for_each(|v| *v = (*v).min(gray)),
             |_, row| row.iter_mut().for_each(|px| *px = [px[0].min(hr), px[1].min(hg), px[2].min(hb), 255]),
+        );
+    }
+
+    /// Each pixel in `rect` becomes the larger of itself and `gray` (or of
+    /// each channel and `color`).
+    fn lighten(&mut self, rect: Rect, gray: u8, color: Color) {
+        let Some(r) = rect.intersect(&self.bounds()) else { return };
+        let [hr, hg, hb, _] = color.rgba();
+        self.rows_mut(
+            r,
+            |_, row| row.iter_mut().for_each(|v| *v = (*v).max(gray)),
+            |_, row| row.iter_mut().for_each(|px| *px = [px[0].max(hr), px[1].max(hg), px[2].max(hb), 255]),
         );
     }
 

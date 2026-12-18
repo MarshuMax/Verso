@@ -104,6 +104,23 @@ internal class AndroidReaderSession(
                 RustReaderEvent.SaveRecovered -> emit(ReaderEvent.SaveRecovered)
                 RustReaderEvent.WorkerGone -> emit(ReaderEvent.WorkerGone)
                 is RustReaderEvent.Closed -> end(event.saved)
+                // Phases 22-23 wire these up to the reader UI.
+                is RustReaderEvent.Annotations,
+                is RustReaderEvent.AnnotationsLoadFailed,
+                RustReaderEvent.AnnotationsSaved,
+                is RustReaderEvent.AnnotationsSaveFailed,
+                is RustReaderEvent.BookmarkFailed,
+                is RustReaderEvent.AnnotationsExported,
+                is RustReaderEvent.AnnotationsExportFailed,
+                is RustReaderEvent.Selection,
+                is RustReaderEvent.Search,
+                is RustReaderEvent.Footnote,
+                is RustReaderEvent.ExternalLink,
+                is RustReaderEvent.LinkJump,
+                is RustReaderEvent.Back,
+                is RustReaderEvent.Image,
+                is RustReaderEvent.ImageFailed,
+                -> Unit
             }
         }
     }

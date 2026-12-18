@@ -4,6 +4,7 @@
 //! `LocateRequest`, `SearchRequest`), `Resolved` and `SharedFonts`.
 use super::pool::PixelBuf;
 use super::*;
+use crate::document::PageLink;
 
 #[derive(Clone, Debug)]
 pub struct Page {
@@ -41,9 +42,8 @@ pub struct Page {
     /// so adding or removing a page bookmark leaves cached pages valid.
     pub annotations: Vec<(usize, Vec<Rect>)>,
     pub painted: Vec<Paint>,
-    /// Internal links on the page: (link number, rectangle) for each piece
-    /// of link text, for `Command::Link`.
-    pub links: Vec<(usize, Rect)>,
+    /// Links on the page: each piece of link text, for `Command::Link`.
+    pub links: Vec<PageLink>,
     /// Where each image is drawn; the index is the image's number for
     /// `Command::Image`.
     pub image_rects: Vec<Rect>,
@@ -141,6 +141,19 @@ impl Paint {
         for mark in marks {
             if let Some(line) = mark.style.line(mark.rect, thickness, mark.text, mark.whole) {
                 canvas.mark_line(line, crate::gfx::Tint::of(mark.color));
+            }
+        }
+    }
+    /// Draws a page's `marks` on a dark-background canvas (rendered dark
+    /// directly, without a panel flip): lightens fills and lines with each
+    /// tint's dark shades so light text stays bright.
+    pub fn draw_on_dark(marks: &[Self], canvas: &mut crate::gfx::Canvas, thickness: i32) {
+        for mark in marks.iter().filter(|m| m.style == Style::Highlight) {
+            canvas.highlight_rect_on_dark(mark.rect, crate::gfx::Tint::of(mark.color));
+        }
+        for mark in marks {
+            if let Some(line) = mark.style.line(mark.rect, thickness, mark.text, mark.whole) {
+                canvas.mark_line_on_dark(line, crate::gfx::Tint::of(mark.color));
             }
         }
     }

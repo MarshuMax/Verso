@@ -32,5 +32,9 @@ interface ReaderDisplay {
     /** Keeps the system bars hidden while [active], restoring them afterwards. */
     @Composable
     fun immersive(active: Boolean)
+
+    /** Matches system bar icon contrast to a light or dark reader background, restoring on dispose. */
+    @Composable
+    fun systemBarAppearance(lightBackground: Boolean) {}
 }
 

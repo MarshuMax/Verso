@@ -36,7 +36,7 @@ impl SelectionState {
         self.selecting.busy()
     }
 
-    fn active(&self) -> bool {
+    pub(super) fn active(&self) -> bool {
         self.selecting.active()
     }
 
@@ -248,6 +248,7 @@ impl Session {
         let selecting = &mut self.selection.selecting;
         let thread = &self.thread;
         let received = thread.with_worker(|worker| selecting.receive(request, result, context, worker));
+        let _ = selecting.take_released();
         match received {
             Received::Stale => return,
             Received::Selected => {

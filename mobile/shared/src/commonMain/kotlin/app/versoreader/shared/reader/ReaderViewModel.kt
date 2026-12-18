@@ -362,8 +362,11 @@ class ReaderViewModel(
     }
 
     private suspend fun loadSettings() {
-        val loaded = core.settings() ?: return
-        _state.update { it.copy(settings = loaded) }
+        settingsLock.withLock {
+            if (_state.value.settings != null) return@withLock
+            val loaded = core.settings() ?: return@withLock
+            _state.update { if (it.settings == null) it.copy(settings = loaded) else it }
+        }
     }
 
     fun dismissFailure() {
@@ -449,6 +452,7 @@ class ReaderViewModel(
 
     /** Moves to [percent] (0..100) of the book; false outside that range. */
     fun goToPercent(percent: Int): Boolean {
+        if (_state.value.layout == null) return false
         if (percent !in 0..100) return false
         val session = prepareJump() ?: return false
         session.goToProgress(percent * 100)
@@ -707,6 +711,7 @@ class ReaderViewModel(
         } else {
             _state.update { it.copy(layout = layout) }
         }
+        if (_state.value.availableFonts.isEmpty()) refreshFonts()
     }
 
     private suspend fun handlePage(session: ReaderSession, page: ReaderPage) {

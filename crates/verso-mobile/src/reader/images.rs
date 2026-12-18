@@ -57,7 +57,7 @@ impl Session {
                 && page.number == request.page
                 && page.generation == self.cache.generation
         });
-        if !shown {
+        if !shown || self.selection.active() {
             return;
         }
         match result.and_then(to_reader_image) {
@@ -77,23 +77,29 @@ impl Session {
 
 fn to_reader_image(image: ViewerImage) -> Result<ReaderImage, String> {
     let ViewerImage { width, height, pixels } = image;
-    let count = width as usize * height as usize;
+    if width == 0 || height == 0 {
+        return Err(format!("empty image {width}x{height}"));
+    }
+    let count =
+        (width as usize).checked_mul(height as usize).ok_or_else(|| format!("image size overflow {width}x{height}"))?;
+    let rgba_len = count.checked_mul(4).ok_or_else(|| format!("image RGBA overflow {width}x{height}"))?;
     let rgba = match pixels {
         ViewerPixels::Gray8(gray) => {
             if gray.len() != count {
                 return Err(format!("gray image {width}x{height} has {} bytes", gray.len()));
             }
-            let mut rgba = Vec::with_capacity(count * 4);
+            let mut rgba = Vec::with_capacity(rgba_len);
             for gray in gray {
                 rgba.extend_from_slice(&[gray, gray, gray, 255]);
             }
             rgba
         }
         ViewerPixels::Rgb8(rgb) => {
-            if rgb.len() != count * 3 {
+            let rgb_len = count.checked_mul(3).ok_or_else(|| format!("image RGB overflow {width}x{height}"))?;
+            if rgb.len() != rgb_len {
                 return Err(format!("RGB image {width}x{height} has {} bytes", rgb.len()));
             }
-            let mut rgba = Vec::with_capacity(count * 4);
+            let mut rgba = Vec::with_capacity(rgba_len);
             for &pixel in rgb.as_chunks::<3>().0 {
                 rgba.extend_from_slice(&[pixel[0], pixel[1], pixel[2], 255]);
             }

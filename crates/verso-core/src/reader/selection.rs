@@ -203,6 +203,7 @@ impl Selecting {
 
     /// While extending, a touch on the page drags the selection's end from `p`.
     pub fn drag_from(&mut self, p: Point, context: SelectionRequest, worker: &Worker) {
+        self.released = false;
         self.dragging = true;
         self.focus(p, context, worker);
     }

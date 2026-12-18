@@ -119,11 +119,12 @@ pub(super) fn footnote_checks(engine: &CreEngine, layout: &Layout) {
         doc.go_to_page(page);
         let links = doc.page_links(page);
         assert_eq!(doc.page_info().unwrap().links, links, "page_info links match page_links on page {page}");
-        assert!(links.iter().all(|(_, r)| r.w > 0 && r.h > 0 && r.right() <= 600 && r.bottom() <= 800));
-        let mut ids: Vec<_> = links.iter().map(|(id, _)| *id).collect();
+        assert!(links.iter().all(|l| l.rect.w > 0 && l.rect.h > 0 && l.rect.right() <= 600 && l.rect.bottom() <= 800));
+        let mut ids: Vec<_> = links.iter().map(|l| (l.id, l.external)).collect();
         ids.dedup();
-        for id in ids {
+        for (id, is_external) in ids {
             let link = doc.link(page, id).unwrap().expect("listed links lead somewhere");
+            assert_eq!(link.external.is_some(), is_external, "page_links external flag matches link()");
             let label = link.note.as_ref().map(|n| n.label.clone());
             found.push((page, label.is_some()));
             if let Some(note) = link.note {

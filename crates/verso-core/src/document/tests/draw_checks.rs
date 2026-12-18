@@ -128,7 +128,7 @@ pub(super) fn theme_color_checks(engine: &CreEngine, layout: &Layout) {
     .unwrap();
     out.start_file("ch1.xhtml", opts).unwrap();
     out.write_all(
-        br##"<?xml version="1.0" encoding="utf-8"?><html xmlns="http://www.w3.org/1999/xhtml"><head><title>Styled</title><style>body, p { color: #000000 !important; } h1 { color: #d02020 !important; } a { color: #000080 !important; }</style></head><body><h1>Red Heading</h1><p style="color: #000000">Explicit black body text that must stay readable.</p><p>Follow <a href="#end"><span>a navy link</span></a> here.</p><p id="end">End.</p></body></html>"##,
+        br##"<?xml version="1.0" encoding="utf-8"?><html xmlns="http://www.w3.org/1999/xhtml"><head><title>Styled</title><style>body, p { color: #000000 !important; background-color: #ffffff !important; } h1 { color: #d02020 !important; background-color: #eeeeee !important; } a { color: #000080 !important; }</style></head><body><h1>Red Heading</h1><p style="color: #000000">Explicit black body text that must stay readable.</p><p>Follow <a href="#end"><span>a navy link</span></a> here.</p><p id="end">End.</p></body></html>"##,
     )
     .unwrap();
     out.finish().unwrap();
@@ -144,6 +144,8 @@ pub(super) fn theme_color_checks(engine: &CreEngine, layout: &Layout) {
         "override forces navy link (and child span) to theme link colour"
     );
     assert_eq!(count(&dark_styled, [0, 0, 0]), 0, "no explicit black text survives dark override");
+    assert_eq!(count(&dark_styled, [255, 255, 255]), 0, "no explicit white background survives dark override");
+    assert_eq!(count(&dark_styled, [238, 238, 238]), 0, "no explicit light background survives dark override");
     assert_eq!(count(&dark_styled, [0, 0, 128]), 0, "no navy link survives dark override");
     assert_eq!(
         dark_styled.as_chunks::<4>().0.iter().filter(|p| p[0] > 160 && p[1] < 80 && p[2] < 80).count(),
@@ -156,6 +158,8 @@ pub(super) fn theme_color_checks(engine: &CreEngine, layout: &Layout) {
     assert_eq!(styled_doc.page_count(), styled_pages);
     let sepia_styled = draw(&mut styled_doc);
     assert!(count(&sepia_styled, [0, 0, 0]) > 50, "Sepia keeps explicit black text");
+    assert!(count(&sepia_styled, [255, 255, 255]) > 200, "Sepia keeps explicit white background");
+    assert!(count(&sepia_styled, [238, 238, 238]) > 100, "Sepia keeps explicit light background");
     assert!(
         sepia_styled.as_chunks::<4>().0.iter().filter(|p| p[0] > 160 && p[1] < 80 && p[2] < 80).count() > 20,
         "Sepia keeps explicit red heading"
@@ -172,6 +176,7 @@ pub(super) fn theme_color_checks(engine: &CreEngine, layout: &Layout) {
     let light_styled = draw(&mut styled_doc);
     assert_eq!(&light_styled[..4], &[255, 255, 255, 255]);
     assert!(count(&light_styled, [0, 0, 0]) > 50, "default keeps explicit black text");
+    assert!(count(&light_styled, [238, 238, 238]) > 100, "default keeps explicit light background");
     assert!(
         light_styled.as_chunks::<4>().0.iter().filter(|p| p[0] > 160 && p[1] < 80 && p[2] < 80).count() > 20,
         "default keeps explicit red heading"

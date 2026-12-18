@@ -149,7 +149,7 @@ fn a_footnote_link_returns_its_text() {
     let links = session.state.lock_unpoisoned().shown.as_ref().unwrap().links.clone();
     assert!(!links.is_empty());
     // The first marker (the bracket "1" to notes.xhtml) follows the contents link.
-    let footnote_rect = links.iter().filter(|(id, _)| *id == 1).map(|(_, rect)| *rect).next().unwrap_or(links[1].1);
+    let footnote_rect = links.iter().filter(|l| l.id == 1).map(|l| l.rect).next().unwrap_or(links[1].rect);
     assert!(session.tap_link(footnote_rect.center().x, footnote_rect.center().y).unwrap());
     let events = wait(&session, |event| matches!(event, ReaderEvent::Footnote { .. }));
     let footnote = events
@@ -177,7 +177,7 @@ fn a_link_jump_and_back_return_to_the_page_it_left() {
     assert!(!session.go_back().unwrap(), "nothing to go back to");
     let links = session.state.lock_unpoisoned().shown.as_ref().unwrap().links.clone();
     // The first link is "Chapter Two", a cross-reference to the chapter heading.
-    let target = links.iter().min_by_key(|(id, _)| *id).map(|(_, rect)| *rect).expect("a link");
+    let target = links.iter().min_by_key(|l| l.id).map(|l| l.rect).expect("a link");
     assert!(session.tap_link(target.center().x, target.center().y).unwrap());
     let events = wait(&session, |event| matches!(event, ReaderEvent::LinkJump { .. }));
     assert!(events.iter().any(|event| matches!(event, ReaderEvent::LinkJump { .. })), "{events:?}");
@@ -209,4 +209,64 @@ fn inspecting_a_page_image_returns_valid_rgba_pixels() {
     assert_eq!(image.rgba.len(), (image.width * image.height * 4) as usize);
     assert!(image.rgba.as_chunks::<4>().0.iter().all(|pixel| pixel[3] == 255), "opaque RGBA");
     assert!(!session.inspect_image_at(1, 1).unwrap(), "no image at the page corner");
+}
+
+#[test]
+fn search_clear_search_in_same_generation_drops_stale_batches() {
+    let shelf = Shelf::new(&["search.epub"]);
+    let session = shelf.open("search.epub");
+    let (_, page) = laid_out(&session);
+    assert!(present(&session, &page));
+
+    // Start a search with many hits, clear it immediately, then start a
+    // different search in the same generation. Core `Search::next_id` must
+    // keep advancing across `clear_search` so late batches from "Ada" never
+    // collide with "Lovelace".
+    assert!(session.search("Ada".into()).unwrap());
+    assert!(session.clear_search().unwrap());
+    assert!(session.search("Lovelace".into()).unwrap());
+    let events = wait(
+        &session,
+        |event| matches!(event, ReaderEvent::Search { search } if search.query == "Lovelace" && search.done && !search.searching),
+    );
+    let final_snap = events
+        .into_iter()
+        .rev()
+        .find_map(|event| match event {
+            ReaderEvent::Search { search } if search.query == "Lovelace" && search.done && !search.searching => {
+                Some(search)
+            }
+            _ => None,
+        })
+        .expect("finished Lovelace search");
+    assert_eq!(final_snap.matches.len(), 1, "no stale Ada hits leaked into Lovelace: {final_snap:?}");
+    assert!(final_snap.matches[0].matched.to_lowercase().contains("lace"));
+}
+
+#[test]
+fn tapping_an_external_link_emits_external_link_event() {
+    let shelf = Shelf::new(&["footnotes.epub"]);
+    let session = shelf.open("footnotes.epub");
+    let (_, mut page) = laid_out(&session);
+    assert!(present(&session, &page));
+
+    let ext_rect = loop {
+        let links = session.state.lock_unpoisoned().shown.as_ref().unwrap().links.clone();
+        if let Some(link) = links.into_iter().find(|l| l.external) {
+            break link.rect;
+        }
+        assert!(session.turn(true).unwrap(), "footnotes.epub has an external link");
+        page = current_page(&session);
+        assert!(present(&session, &page));
+    };
+    assert!(session.tap_link(ext_rect.center().x, ext_rect.center().y).unwrap());
+    let events = wait(&session, |event| matches!(event, ReaderEvent::ExternalLink { .. }));
+    let url = events
+        .into_iter()
+        .find_map(|event| match event {
+            ReaderEvent::ExternalLink { url } => Some(url),
+            _ => None,
+        })
+        .expect("an ExternalLink event");
+    assert_eq!(url, "http://example.com/");
 }

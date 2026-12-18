@@ -28,7 +28,7 @@ impl Session {
     /// nearest link within a 2 mm slop. False when there is none (the tap is
     /// the reader's to handle).
     pub(super) fn tap_link(&mut self, x: i32, y: i32) -> bool {
-        if self.phase != Phase::Open || self.laying_out || self.selection_snapshot().is_some() {
+        if self.phase != Phase::Open || self.laying_out || self.selection.active() {
             return false;
         }
         let Some(page) = self.shown.as_ref().filter(|page| page.generation == self.cache.generation) else {
@@ -41,14 +41,14 @@ impl Session {
             dx * dx + dy * dy
         };
         let slop = i64::from(((self.screen.dpi as f32 * 2.0 / 25.4).round() as i32).max(1));
-        let Some(&(link, _)) =
-            page.links.iter().filter(|(_, r)| distance(r) <= slop * slop).min_by_key(|(_, r)| distance(r))
+        let Some(&link) =
+            page.links.iter().filter(|l| distance(&l.rect) <= slop * slop).min_by_key(|l| distance(&l.rect))
         else {
             return false;
         };
         let (generation, number) = (page.generation, page.number);
         self.links.next_id += 1;
-        let request = LinkRequest { generation, page: number, link, id: self.links.next_id };
+        let request = LinkRequest { generation, page: number, link: link.id, id: self.links.next_id };
         self.links.pending = Some(request);
         self.send(verso_core::document::thread::Command::Link(request));
         true
@@ -68,7 +68,7 @@ impl Session {
                 && page.number == request.page
                 && page.generation == self.cache.generation
         });
-        if !shown || self.selection_snapshot().is_some() {
+        if !shown || self.selection.active() {
             return;
         }
         match result {
@@ -84,12 +84,11 @@ impl Session {
             Ok(Some(Link { external: Some(url), .. })) => {
                 self.events.push(ReaderEvent::ExternalLink { url });
             }
-            Ok(Some(link)) if link.note.is_none() => {
+            Ok(Some(link)) => {
                 let position = link.target.0.clone();
                 self.jump_away(link.target);
                 self.events.push(ReaderEvent::LinkJump { position });
             }
-            Ok(Some(_)) => {}
             Ok(None) => {}
             Err(message) => log::warn!("link: {message}"),
         }

@@ -11,6 +11,7 @@ use verso_core::reader::{Turning, book_percent, main_progress};
 
 use super::types::{PagePixels, ReaderEvent, ReaderPage};
 use super::{Phase, Session};
+use crate::settings::Theme;
 
 impl Session {
     /// Pages are known and none of the layout is under way.
@@ -199,8 +200,13 @@ impl Session {
             page.pixels.to_vec()
         } else {
             let mut canvas = Canvas::from_rgba(self.screen.width, self.screen.height, page.pixels.to_vec());
-            let line = ((0.2 * self.thread.dpi() as f32 / 25.4).round() as i32).max(1) * 3 / 2;
-            Paint::draw(&page.painted, &mut canvas, line.max(1));
+            let line = ((0.2 * self.screen.dpi as f32 / 25.4).round() as i32).max(1) * 3 / 2;
+            let dark_canvas = !self.fixed && matches!(self.applied.theme, Theme::Dark | Theme::Black);
+            if dark_canvas {
+                Paint::draw_on_dark(&page.painted, &mut canvas, line.max(1));
+            } else {
+                Paint::draw(&page.painted, &mut canvas, line.max(1));
+            }
             canvas.into_bytes()
         };
         Some(PagePixels { width: self.screen.width, height: self.screen.height, rgba })

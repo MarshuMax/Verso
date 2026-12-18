@@ -245,3 +245,65 @@ fn edit_delete_bookmark_and_markdown_export() {
     let ann_id = index.books.iter().find(|b| b.path.ends_with("reader.epub")).unwrap().annotation_id.clone();
     assert!(Collection::load(&shelf.app.store, &ann_id).unwrap().records.is_empty());
 }
+
+#[test]
+fn highlight_paints_visibly_on_dark_and_black_themes() {
+    use crate::settings::Theme;
+
+    let shelf = Shelf::new(&["reader.epub"]);
+    let mut settings = shelf.app.settings().unwrap();
+    settings.theme = Theme::Black;
+    shelf.app.update_settings(settings.clone()).unwrap();
+
+    let session = shelf.open("reader.epub");
+    let (_layout, page0) = laid_out(&session);
+    assert!(present(&session, &page0));
+    wait_annotations_ready(&session);
+
+    let before = session.pixels(page0.generation, page0.page, page0.part).unwrap().unwrap();
+    assert_eq!(&before.rgba[..4], &[0, 0, 0, 255], "Black theme clears margin to black");
+
+    let (start, end, quotation) = opening_range(&session, page0.page);
+    session
+        .add_highlight(start, end, quotation, page0.page, HighlightStyle::Highlight, HighlightColor::Yellow, None)
+        .unwrap()
+        .expect("highlight created");
+
+    let repainted = wait(
+        &session,
+        |e| matches!(e, ReaderEvent::Page { page } if page.page == page0.page && page.revision > page0.revision),
+    )
+    .into_iter()
+    .rev()
+    .find_map(|e| match e {
+        ReaderEvent::Page { page } if page.page == page0.page && page.revision > page0.revision => Some(page),
+        _ => None,
+    })
+    .unwrap();
+    let black_after = session.pixels(repainted.generation, repainted.page, repainted.part).unwrap().unwrap();
+    let yellow_dark = verso_core::gfx::Tint::of(Color::Yellow).dark_shades().0;
+    let tinted_black = black_after
+        .rgba
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .filter(|&&p| p == [yellow_dark.r, yellow_dark.g, yellow_dark.b, 255])
+        .count();
+    assert!(tinted_black > 50, "yellow highlight must visibly tint Black background; got {tinted_black} pixels");
+
+    // Switch to Theme::Dark and confirm the highlight tints the dark background too.
+    settings.theme = Theme::Dark;
+    shelf.app.update_settings(settings).unwrap();
+    session.settings_changed().unwrap();
+    let (_dark_layout, dark_page) = laid_out(&session);
+    wait_annotations_ready(&session);
+    let dark_pixels = session.pixels(dark_page.generation, dark_page.page, dark_page.part).unwrap().unwrap();
+    let bg = [dark_pixels.rgba[0], dark_pixels.rgba[1], dark_pixels.rgba[2]];
+    assert!(bg[0] > 0 && bg[0] < 60, "Dark theme has a dark non-black background: {bg:?}");
+    let expected = [bg[0].max(yellow_dark.r), bg[1].max(yellow_dark.g), bg[2].max(yellow_dark.b), 255];
+    let tinted_dark = dark_pixels.rgba.as_chunks::<4>().0.iter().filter(|&&p| p == expected).count();
+    assert!(tinted_dark > 50, "yellow highlight must visibly tint Dark background; got {tinted_dark} pixels");
+
+    session.close_book().unwrap();
+    assert!(closed(&session).contains(&ReaderEvent::Closed { saved: true }));
+}

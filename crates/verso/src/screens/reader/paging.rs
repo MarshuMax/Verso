@@ -199,14 +199,17 @@ impl Reader {
             dx * dx + dy * dy
         };
         let slop = i64::from(slop);
-        let Some(&(link, rect)) =
-            page.links.iter().filter(|(_, r)| distance(r) <= slop * slop).min_by_key(|(_, r)| distance(r))
+        let Some(&link) = page
+            .links
+            .iter()
+            .filter(|link| !link.external && distance(&link.rect) <= slop * slop)
+            .min_by_key(|link| distance(&link.rect))
         else {
             return false;
         };
         self.next_link += 1;
-        let request = LinkRequest { generation: page.generation, page: page.number, link, id: self.next_link };
-        self.link_pending = Some((request, rect));
+        let request = LinkRequest { generation: page.generation, page: page.number, link: link.id, id: self.next_link };
+        self.link_pending = Some((request, link.rect));
         self.worker.send(Command::Link(request));
         true
     }

@@ -15,8 +15,8 @@ use crengine_sys as sys;
 const MARKDOWN_CSS: &str = include_str!("markdown.css");
 
 use super::{
-    Document, FontFace, Layout, Link, Metadata, Note, Opening, PageInfo, PageList, PageMap, PageMapEntry, Paths,
-    Position, SearchBatch, SearchHit, SearchStatus, Selection, SelectionQuery, TextRange, ThemeColors, TocEntry,
+    Document, FontFace, Layout, Link, Metadata, Note, Opening, PageInfo, PageLink, PageList, PageMap, PageMapEntry,
+    Paths, Position, SearchBatch, SearchHit, SearchStatus, Selection, SelectionQuery, TextRange, ThemeColors, TocEntry,
     ViewerImage, ViewerPixels,
 };
 use crate::document::typography::{Alignment, FontHinting, Paragraphs, TextShaping, Typography};
@@ -25,6 +25,14 @@ use crate::gfx::ColorMode;
 
 fn screen_rect(r: &sys::VersoCreRect) -> Rect {
     Rect::new(r.left, r.top, r.right - r.left, r.bottom - r.top)
+}
+
+fn decode_page_link((raw_id, rect): (c_int, sys::VersoCreRect)) -> PageLink {
+    if raw_id < 0 {
+        PageLink { id: (-raw_id - 1) as usize, rect: screen_rect(&rect), external: true }
+    } else {
+        PageLink { id: raw_id as usize, rect: screen_rect(&rect), external: false }
+    }
 }
 
 /// crengine's gamma table without correction; `Typography::contrast` steps from it.
@@ -900,11 +908,7 @@ impl Document for CreDocument {
             let mut ids = vec![0; n as usize];
             let copied =
                 unsafe { sys::verso_cre_page_links(self.raw, raw.page, rects.as_mut_ptr(), ids.as_mut_ptr(), n) };
-            if copied == n {
-                ids.into_iter().zip(rects).map(|(id, r)| (id as usize, screen_rect(&r))).collect()
-            } else {
-                Vec::new()
-            }
+            if copied == n { ids.into_iter().zip(rects).map(decode_page_link).collect() } else { Vec::new() }
         } else {
             Vec::new()
         };
@@ -1315,10 +1319,10 @@ impl CreDocument {
             })
             .collect()
     }
-    /// The internal links on `page`, as (link number, screen rectangle) for
+    /// The internal and external links on `page`, as `PageLink` entries for
     /// each piece of link text. Empty when the engine can't list them.
     #[cfg(test)]
-    pub fn page_links(&mut self, page: usize) -> Vec<(usize, crate::geom::Rect)> {
+    pub fn page_links(&mut self, page: usize) -> Vec<PageLink> {
         let Ok(page) = c_int::try_from(page) else { return Vec::new() };
         let n = unsafe { sys::verso_cre_page_links(self.raw, page, std::ptr::null_mut(), std::ptr::null_mut(), 0) };
         if !(1..=10000).contains(&n) {
@@ -1330,7 +1334,7 @@ impl CreDocument {
         if copied != n {
             return Vec::new();
         }
-        ids.into_iter().zip(rects).map(|(id, r)| (id as usize, screen_rect(&r))).collect()
+        ids.into_iter().zip(rects).map(decode_page_link).collect()
     }
 
     /// Where the images on `page` are drawn, listed like `PageInfo::images`.

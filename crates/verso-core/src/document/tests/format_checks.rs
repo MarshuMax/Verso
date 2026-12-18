@@ -51,8 +51,8 @@ pub(super) fn fb2_txt_checks(engine: &CreEngine, layout: &Layout, cache_dir: &st
         let mut notes = Vec::new();
         for page in 0..5 {
             doc.go_to_page(page);
-            for (id, _) in doc.page_links(page) {
-                notes.extend(doc.link(page, id)?.and_then(|l| l.note).map(|n| (n.label, n.html)));
+            for link in doc.page_links(page) {
+                notes.extend(doc.link(page, link.id)?.and_then(|l| l.note).map(|n| (n.label, n.html)));
             }
         }
         assert!(
@@ -163,7 +163,7 @@ pub(super) fn markdown_checks(engine: &CreEngine, layout: &Layout, cache_dir: &s
     for p in 0..rich.page_count() {
         rich.go_to_page(p);
         let info = rich.page_info()?;
-        let mut ids: Vec<usize> = info.links.iter().map(|(id, _)| *id).collect();
+        let mut ids: Vec<usize> = info.links.iter().map(|l| l.id).collect();
         ids.dedup();
         for id in ids {
             if let Some(link) = rich.link(p, id)?
@@ -306,7 +306,7 @@ pub(super) fn markdown_checks(engine: &CreEngine, layout: &Layout, cache_dir: &s
     for p in 1..doc.page_count() {
         doc.go_to_page(p);
         // A link that wraps has a rectangle per line.
-        let mut ids: Vec<_> = doc.page_links(p).into_iter().map(|(id, _)| id).collect();
+        let mut ids: Vec<_> = doc.page_links(p).into_iter().map(|l| l.id).collect();
         ids.dedup();
         for id in ids {
             if let Some(link) = doc.link(p, id)?

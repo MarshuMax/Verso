@@ -28,7 +28,8 @@ impl Session {
     pub(super) fn annotations_snapshot(&self) -> AnnotationsSnapshot {
         let mut resolved_pages: HashMap<usize, (Option<u32>, Option<u32>)> = HashMap::new();
         let mut bookmarked_pages = Vec::new();
-        if !self.annotations.resolving {
+        let resolving = self.annotations.resolving || self.laying_out;
+        if !resolving {
             for entry in &self.annotations.resolved {
                 let page = entry.page.map(|p| p as u32);
                 let last = entry.page.map(|_| entry.last as u32);
@@ -70,7 +71,7 @@ impl Session {
         AnnotationsSnapshot {
             generation: self.cache.generation,
             ready: self.annotations.ready,
-            resolving: self.annotations.resolving,
+            resolving,
             items,
             bookmarked_pages,
             can_export: self.annotations.can_export(),

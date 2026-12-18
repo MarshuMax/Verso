@@ -110,7 +110,11 @@ fn a_footnote_marker_opens_its_note_and_other_links_jump() {
     r.pages = 20;
     r.layout = LayoutState::Idle { trying: false };
     let mut page = (*test_page(1, 3)).clone();
-    page.links = vec![(4, Rect::new(200, 300, 10, 12)), (7, Rect::new(100, 500, 200, 20))];
+    page.links = vec![
+        verso_core::document::PageLink { id: 4, rect: Rect::new(200, 300, 10, 12), external: false },
+        verso_core::document::PageLink { id: 7, rect: Rect::new(100, 500, 200, 20), external: false },
+        verso_core::document::PageLink { id: 9, rect: Rect::new(800, 300, 180, 20), external: true },
+    ];
     let linked = Arc::new(page);
     r.shown = Some(linked.clone());
     r.target = 3;
@@ -126,6 +130,16 @@ fn a_footnote_marker_opens_its_note_and_other_links_jump() {
             _ => None,
         })
     };
+
+    // Tapping an external link on Kindle is not swallowed: it turns the page
+    // as a normal right-zone tap and sends no Command::Link.
+    let before_ext = r.target;
+    tap(&mut r, Point::new(890, 310));
+    assert!(link_sent().is_none(), "Kindle must not swallow external links");
+    assert_eq!(r.target, before_ext + 1, "tapping an external link turns the page");
+    r.target = 3;
+    r.shown = Some(linked.clone());
+    let _ = commands.try_iter().count();
 
     // Away from links a tap turns the page as before.
     r.cache.insert(test_page(1, 4), (3, 0));
@@ -200,7 +214,7 @@ fn holding_a_picture_opens_the_viewer_before_text_selection() {
     let (picture, icon, strip) =
         (Rect::new(100, 100, 300, 200), Rect::new(100, 500, 30, 30), Rect::new(50, 600, 500, 20));
     page.image_rects = vec![picture, icon, strip];
-    page.links = vec![(2, picture)];
+    page.links = vec![verso_core::document::PageLink { id: 2, rect: picture, external: false }];
     r.shown = Some(Arc::new(page));
     let mut forced = vec![];
     let mut play = |r: &mut Reader, gestures: &[Gesture]| {
@@ -671,7 +685,7 @@ fn a_link_reply_leaves_a_hold_that_started_meanwhile_its_touch() {
     r.pages = 20;
     r.layout = LayoutState::Idle { trying: false };
     let mut page = (*test_page(1, 3)).clone();
-    page.links = vec![(4, Rect::new(200, 300, 10, 12))];
+    page.links = vec![verso_core::document::PageLink { id: 4, rect: Rect::new(200, 300, 10, 12), external: false }];
     r.shown = Some(Arc::new(page));
     r.target = 3;
     let marker = Point::new(205, 306);

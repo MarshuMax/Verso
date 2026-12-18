@@ -52,14 +52,14 @@ impl Session {
         if !self.laid_out() {
             // The thread must see Layout before Search; start once that page arrives.
             self.cancel_core_search();
-            self.search.core = Search::default();
+            self.search.core.clear();
             self.search.pending = Some(query);
         } else {
             self.search.pending = None;
             self.start_core_search(&query);
         }
         let snapshot = self.search_snapshot();
-        self.events.push(ReaderEvent::Search { search: snapshot });
+        self.push_search_event(snapshot);
         true
     }
 
@@ -82,14 +82,14 @@ impl Session {
     fn clear_search_state(&mut self, emit: bool) -> bool {
         let active = self.search.active();
         self.cancel_core_search();
-        self.search.core = Search::default();
+        self.search.core.clear();
         self.search.pending = None;
         if active {
             self.search.next_id += 1;
             self.search.id = self.search.next_id;
             if emit && self.phase == Phase::Open {
                 let snapshot = self.cleared_snapshot();
-                self.events.push(ReaderEvent::Search { search: snapshot });
+                self.push_search_event(snapshot);
             }
         }
         active
@@ -125,7 +125,22 @@ impl Session {
             return;
         }
         let snapshot = self.search_snapshot();
-        self.events.push(ReaderEvent::Search { search: snapshot });
+        self.push_search_event(snapshot);
+    }
+
+    /// Replaces any queued snapshot for the same search `id`, so multiple
+    /// batches arriving before `drain()` don't queue duplicate cumulative lists.
+    fn push_search_event(&mut self, snapshot: SearchSnapshot) {
+        if let Some(ReaderEvent::Search { search }) = self
+            .events
+            .iter_mut()
+            .rev()
+            .find(|event| matches!(event, ReaderEvent::Search { search } if search.id == snapshot.id))
+        {
+            *search = snapshot;
+        } else {
+            self.events.push(ReaderEvent::Search { search: snapshot });
+        }
     }
 
     /// Jumps to match `index` of search `search_id`, with the way back.

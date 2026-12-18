@@ -755,18 +755,25 @@ static ldomNode *link_target(ldomNode *a) {
     return d->getNodeById(d->getAttrValueIndex(id.c_str()));
 }
 
-// A link that leaves the book, with its URL. Relative links crengine can't
-// resolve are not external.
+// A link that leaves the book, with its trimmed URL. Relative links crengine
+// can't resolve, bare schemes with nothing after them, and strings with ASCII
+// control characters are rejected.
 static lString32 external_href(ldomNode *a) {
     lString32 href = a->getAttributeValue(attr_href);
-    if (href.length() < 3 || href[0] == '#') return lString32();
+    href.trim();
+    if (href.length() < 4 || href[0] == '#') return lString32();
+    for (int i = 0; i < href.length(); ++i) {
+        if (href[i] < 0x20) return lString32();
+    }
     lString32 lower = href;
     lower.lowercase();
-    auto starts = [&](const char *prefix) {
+    auto matches_scheme = [&](const char *prefix) {
         lString32 p = Utf8ToUnicode(lString8(prefix));
-        return lower.length() >= p.length() && lower.substr(0, p.length()) == p;
+        return lower.length() > p.length() && lower.substr(0, p.length()) == p;
     };
-    if (starts("http://") || starts("https://") || starts("mailto:") || starts("tel:")) return href;
+    if (matches_scheme("http://") || matches_scheme("https://")
+        || matches_scheme("mailto:") || matches_scheme("tel:"))
+        return href;
     return lString32();
 }
 
@@ -1235,6 +1242,8 @@ static void collect_link_rects(LVDocView *v, const std::vector<ldomNode *> &anch
     ids.clear();
     for (size_t i = 0; i < anchors.size(); ++i) {
         if (!anchors[i]) continue;
+        bool external = !link_target(anchors[i]);
+        int encoded = external ? -(int)i - 1 : (int)i;
         LVArray<lvRect> segments;
         ldomXRange(anchors[i], true).getSegmentRects(segments);
         for (int s = 0; s < segments.length(); ++s) {
@@ -1244,7 +1253,7 @@ static void collect_link_rects(LVDocView *v, const std::vector<ldomNode *> &anch
                 VersoCreRect r;
                 r.left = a.x; r.top = a.y; r.right = b.x; r.bottom = b.y;
                 rects.push_back(r);
-                ids.push_back((int)i);
+                ids.push_back(encoded);
             }
         }
     }
@@ -2145,9 +2154,9 @@ int verso_cre_set_colors(VersoCreDoc *doc, uint32_t text, uint32_t background,
         doc->view->propsApply(props);
         lString8 next;
         if (override_book) {
-            char buf[160];
+            char buf[192];
             snprintf(buf, sizeof(buf),
-                     "\n* { color: #%06x !important; }\n"
+                     "\n* { color: #%06x !important; background-color: transparent !important; }\n"
                      "a[href], a[href] * { color: #%06x !important; }",
                      text & 0xFFFFFFu, link & 0xFFFFFFu);
             next = lString8(buf);
