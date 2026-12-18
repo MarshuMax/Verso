@@ -223,6 +223,9 @@ impl Session {
         if self.phase == Phase::Ended {
             return;
         }
+        self.reset_search_for_close();
+        self.cancel_pending_link();
+        self.cancel_pending_image();
         self.clear_selection_state();
         // Whatever panics here (the last page again, after a panic brought the
         // session to its end), the book is let go and `Closed` comes.

@@ -144,7 +144,7 @@ fn a_footnote_marker_opens_its_note_and_other_links_jump() {
     test_cx(&theme, |cx| r.receive(Reply::Link { request: stale, result: Ok(None) }, cx));
     assert!(r.link_pending.is_some(), "another request's reply is ignored");
     let note = Note { label: "12".into(), html: "<div>The note.</div>".into() };
-    let link = Link { target: Position("note-12".into()), note: Some(note) };
+    let link = Link { target: Position("note-12".into()), note: Some(note), external: None };
     test_cx(&theme, |cx| r.receive(Reply::Link { request, result: Ok(Some(link)) }, cx));
     assert!(matches!(&r.overlay, Overlay::Footnote(note) if note.font() == Some("Charis")), "the book's font");
     assert_eq!(r.target, 3, "the reading position stays");
@@ -175,7 +175,7 @@ fn a_footnote_marker_opens_its_note_and_other_links_jump() {
     tap(&mut r, Point::new(150, 510));
     let request = link_sent().expect("the link is followed");
     assert_eq!(request.link, 7);
-    let link = Link { target: Position("chapter-2".into()), note: None };
+    let link = Link { target: Position("chapter-2".into()), note: None, external: None };
     test_cx(&theme, |cx| r.receive(Reply::Link { request, result: Ok(Some(link)) }, cx));
     assert!(matches!(r.overlay, Overlay::None));
     assert!(
@@ -691,7 +691,7 @@ fn a_link_reply_leaves_a_hold_that_started_meanwhile_its_touch() {
     });
     assert!(r.selection.busy());
     let note = Note { label: "12".into(), html: "<div>The note.</div>".into() };
-    let link = Link { target: Position("note-12".into()), note: Some(note) };
+    let link = Link { target: Position("note-12".into()), note: Some(note), external: None };
     test_cx(&theme, |cx| r.receive(Reply::Link { request, result: Ok(Some(link)) }, cx));
     assert!(matches!(r.overlay, Overlay::None), "no note opens under the held finger");
 }

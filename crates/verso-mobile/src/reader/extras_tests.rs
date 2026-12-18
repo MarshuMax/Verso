@@ -1,0 +1,212 @@
+//! The reader session's search, links, footnotes, back navigation and image
+//! inspection, over the real engine and the EPUB fixtures.
+
+use std::time::Duration;
+
+use verso_core::geom::Rect;
+
+use super::tests::{Shelf, laid_out, present, wait};
+use super::*;
+
+fn current_page(session: &ReaderSession) -> ReaderPage {
+    let events = wait(session, |event| matches!(event, ReaderEvent::Page { .. }));
+    events
+        .into_iter()
+        .rev()
+        .find_map(|event| match event {
+            ReaderEvent::Page { page } => Some(page),
+            _ => None,
+        })
+        .expect("a page event")
+}
+
+fn turn_to_page_with_image(session: &ReaderSession) -> (ReaderPage, Rect) {
+    let (_, mut page) = laid_out(session);
+    assert!(present(session, &page));
+    let dpi = session.state.lock_unpoisoned().screen.dpi;
+    let min = (dpi as f32 * 8.0 / 25.4).round() as i32;
+    loop {
+        let rects =
+            session.state.lock_unpoisoned().shown.as_ref().map(|page| page.image_rects.clone()).unwrap_or_default();
+        if let Some(rect) =
+            rects.into_iter().filter(|r| r.w >= min || r.h >= min).max_by_key(|r| i64::from(r.w) * i64::from(r.h))
+        {
+            return (page, rect);
+        }
+        assert!(session.turn(true).unwrap(), "no image in the book");
+        page = current_page(session);
+        assert!(present(session, &page));
+    }
+}
+
+#[test]
+fn search_batches_arrive_and_replace_cancels_stale_results() {
+    let shelf = Shelf::new(&["search.epub"]);
+    let session = shelf.open("search.epub");
+    let (_, page) = laid_out(&session);
+    assert!(present(&session, &page));
+
+    // A new query while the first is running replaces it; batches of the old
+    // search or layout never reach the caller as matches.
+    assert!(session.search("Ada".into()).unwrap());
+    assert!(session.search("Lovelace".into()).unwrap());
+    let events = wait(&session, |event| match event {
+        ReaderEvent::Search { search } => search.done && !search.searching,
+        _ => false,
+    });
+    let searches: Vec<SearchSnapshot> = events
+        .iter()
+        .filter_map(|event| match event {
+            ReaderEvent::Search { search } => Some(search.clone()),
+            _ => None,
+        })
+        .collect();
+    let first_id = searches.first().map(|s| s.id).unwrap_or(0);
+    let current = searches.last().expect("a search snapshot");
+    assert!(current.id > first_id, "a new search gets a fresh id");
+    assert_eq!(current.query, "Lovelace");
+    assert!(!current.searching && current.done && !current.limited);
+    assert_eq!(current.matches.len(), 1, "{current:?}");
+    let hit = &current.matches[0];
+    assert!(hit.matched.to_lowercase().contains("lace"), "{hit:?}");
+    assert!(hit.start_position != hit.end_position, "the match has a range");
+    assert_eq!(hit.chapter, "The harbour");
+    for stale in searches.iter().filter(|s| s.id < current.id) {
+        assert!(stale.matches.is_empty(), "stale search's batch was dropped: {stale:?}");
+    }
+    assert!(!session.go_to_search_hit(0, 0).unwrap(), "another search's id is refused");
+    assert!(!session.go_to_search_hit(current.id, 99).unwrap());
+    assert!(session.go_to_search_hit(current.id, 0).unwrap());
+    assert!(session.can_go_back().unwrap());
+    let jumped = current_page(&session);
+    assert_eq!(jumped.page, hit.page, "the hit opens on its page");
+    assert!(session.go_back().unwrap());
+    assert!(!session.can_go_back().unwrap());
+    let returned = current_page(&session);
+    assert_eq!(returned.page, page.page);
+
+    // Clearing stops the search and emits an empty snapshot with a newer id;
+    // late worker replies are dropped.
+    assert!(session.search("Ada".into()).unwrap());
+    assert!(session.clear_search().unwrap());
+    let cleared = session
+        .drain()
+        .unwrap()
+        .into_iter()
+        .rev()
+        .find_map(|event| match event {
+            ReaderEvent::Search { search } => Some(search),
+            _ => None,
+        })
+        .expect("a cleared snapshot");
+    assert!(cleared.id > current.id && cleared.query.is_empty() && cleared.matches.is_empty() && cleared.done);
+    std::thread::sleep(Duration::from_millis(120));
+    for event in session.drain().unwrap() {
+        if let ReaderEvent::Search { search } = event {
+            assert!(
+                search.id == cleared.id && search.matches.is_empty(),
+                "a late batch reached the cleared search: {search:?}"
+            );
+        }
+    }
+    // A blank query clears too.
+    assert!(session.search("Ada".into()).unwrap());
+    assert!(!session.search("   ".into()).unwrap());
+    assert!(
+        session
+            .drain()
+            .unwrap()
+            .iter()
+            .any(|event| matches!(event, ReaderEvent::Search { search } if search.query.is_empty()))
+    );
+
+    // A full search accumulates every batch into its final snapshot.
+    assert!(session.search("Ada".into()).unwrap());
+    let events = wait(
+        &session,
+        |event| matches!(event, ReaderEvent::Search { search } if search.query == "Ada" && search.done && !search.searching),
+    );
+    let done = events
+        .into_iter()
+        .rev()
+        .find_map(|event| match event {
+            ReaderEvent::Search { search } if search.query == "Ada" && search.done && !search.searching => Some(search),
+            _ => None,
+        })
+        .expect("the finished search");
+    assert!(done.matches.len() >= 100, "every paragraph matched: {}", done.matches.len());
+    assert!(done.matches.iter().all(|hit| !hit.chapter.is_empty()), "hits know their chapter");
+    assert!(done.matches.iter().any(|hit| hit.chapter == "The return"));
+    assert!(done.matches.iter().any(|hit| hit.page > 0));
+}
+
+#[test]
+fn a_footnote_link_returns_its_text() {
+    let shelf = Shelf::new(&["footnotes.epub"]);
+    let session = shelf.open("footnotes.epub");
+    let (_, page) = laid_out(&session);
+    assert!(present(&session, &page));
+    let links = session.state.lock_unpoisoned().shown.as_ref().unwrap().links.clone();
+    assert!(!links.is_empty());
+    // The first marker (the bracket "1" to notes.xhtml) follows the contents link.
+    let footnote_rect = links.iter().filter(|(id, _)| *id == 1).map(|(_, rect)| *rect).next().unwrap_or(links[1].1);
+    assert!(session.tap_link(footnote_rect.center().x, footnote_rect.center().y).unwrap());
+    let events = wait(&session, |event| matches!(event, ReaderEvent::Footnote { .. }));
+    let footnote = events
+        .into_iter()
+        .find_map(|event| match event {
+            ReaderEvent::Footnote { footnote } => Some(footnote),
+            _ => None,
+        })
+        .expect("the footnote event");
+    assert_eq!(footnote.label, "1");
+    let text = footnote.paragraphs.join(" ");
+    assert!(text.contains("First note"), "{footnote:?}");
+    assert!(!footnote.target_position.is_empty());
+    // Tapping away from any link is not a link tap.
+    assert!(!session.tap_link(1, 1).unwrap());
+}
+
+#[test]
+fn a_link_jump_and_back_return_to_the_page_it_left() {
+    let shelf = Shelf::new(&["footnotes.epub"]);
+    let session = shelf.open("footnotes.epub");
+    let (_, page) = laid_out(&session);
+    assert!(present(&session, &page));
+    assert!(!session.can_go_back().unwrap());
+    assert!(!session.go_back().unwrap(), "nothing to go back to");
+    let links = session.state.lock_unpoisoned().shown.as_ref().unwrap().links.clone();
+    // The first link is "Chapter Two", a cross-reference to the chapter heading.
+    let target = links.iter().min_by_key(|(id, _)| *id).map(|(_, rect)| *rect).expect("a link");
+    assert!(session.tap_link(target.center().x, target.center().y).unwrap());
+    let events = wait(&session, |event| matches!(event, ReaderEvent::LinkJump { .. }));
+    assert!(events.iter().any(|event| matches!(event, ReaderEvent::LinkJump { .. })), "{events:?}");
+    assert!(session.can_go_back().unwrap());
+    let arrived = current_page(&session);
+    assert_ne!(arrived.page, page.page, "the link jumped to another page");
+    assert!(session.go_back().unwrap());
+    assert!(!session.can_go_back().unwrap());
+    let returned = current_page(&session);
+    assert_eq!(returned.page, page.page, "Back returns to the page it left");
+}
+
+#[test]
+fn inspecting_a_page_image_returns_valid_rgba_pixels() {
+    let shelf = Shelf::new(&["images.epub"]);
+    let session = shelf.open("images.epub");
+    let (_page, rect) = turn_to_page_with_image(&session);
+    assert!(session.inspect_image_at(rect.center().x, rect.center().y).unwrap());
+    let events = wait(&session, |event| matches!(event, ReaderEvent::Image { .. } | ReaderEvent::ImageFailed { .. }));
+    let image = events
+        .into_iter()
+        .find_map(|event| match event {
+            ReaderEvent::Image { image } => Some(image),
+            ReaderEvent::ImageFailed { detail } => panic!("image failed: {detail}"),
+            _ => None,
+        })
+        .expect("an image event");
+    assert!(image.width > 0 && image.height > 0);
+    assert_eq!(image.rgba.len(), (image.width * image.height * 4) as usize);
+    assert!(image.rgba.as_chunks::<4>().0.iter().all(|pixel| pixel[3] == 255), "opaque RGBA");
+    assert!(!session.inspect_image_at(1, 1).unwrap(), "no image at the page corner");
+}

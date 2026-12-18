@@ -226,7 +226,9 @@ impl Reader {
             return;
         }
         match result {
-            Ok(Some(Link { target, note: Some(note) })) => {
+            // The Kindle has no browser: a web link goes nowhere, as before.
+            Ok(Some(Link { external: Some(_), .. })) => {}
+            Ok(Some(Link { target, note: Some(note), .. })) => {
                 let font = self.note_font();
                 self.overlay = Overlay::Footnote(Box::new(Footnote::new(
                     &note,

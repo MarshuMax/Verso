@@ -1402,13 +1402,17 @@ impl CreDocument {
         let field = |f| read_string(|buf, len| unsafe { sys::verso_cre_link_text(self.raw, f, buf, len) });
         let target = Position(field(sys::VERSO_CRE_LINK_TARGET)?);
         let rule = field(sys::VERSO_CRE_LINK_RULE)?;
+        if kind == 3 {
+            log::info!("link {link} on page {}: external ({rule})", page + 1);
+            return Ok(Some(Link { target: Position::default(), note: None, external: Some(target.0) }));
+        }
         let note = if kind == 1 {
             Some(Note { label: field(sys::VERSO_CRE_LINK_LABEL)?, html: field(sys::VERSO_CRE_LINK_NOTE)? })
         } else {
             None
         };
         log::info!("link {link} on page {}: {} ({rule})", page + 1, if note.is_some() { "footnote" } else { "jump" });
-        Ok(Some(Link { target, note }))
+        Ok(Some(Link { target, note, external: None }))
     }
 
     /// The text line under each rectangle of the last geometry selection

@@ -86,6 +86,9 @@ impl Session {
             Reply::Opening { request, result } => {
                 self.receive_opening(request, result);
             }
+            Reply::Link { request, result } => self.receive_link(request, result),
+            Reply::Image { request, result } => self.receive_image(request, result),
+            Reply::Search { request, result } => self.receive_search(request, result),
             Reply::Contents { generation, toc } if generation == current => {
                 self.toc = toc;
                 self.contents_pending = false;

@@ -755,6 +755,21 @@ static ldomNode *link_target(ldomNode *a) {
     return d->getNodeById(d->getAttrValueIndex(id.c_str()));
 }
 
+// A link that leaves the book, with its URL. Relative links crengine can't
+// resolve are not external.
+static lString32 external_href(ldomNode *a) {
+    lString32 href = a->getAttributeValue(attr_href);
+    if (href.length() < 3 || href[0] == '#') return lString32();
+    lString32 lower = href;
+    lower.lowercase();
+    auto starts = [&](const char *prefix) {
+        lString32 p = Utf8ToUnicode(lString8(prefix));
+        return lower.length() >= p.length() && lower.substr(0, p.length()) == p;
+    };
+    if (starts("http://") || starts("https://") || starts("mailto:") || starts("tel:")) return href;
+    return lString32();
+}
+
 static bool same(ldomNode *a, ldomNode *b) {
     return a && b && a->getDataIndex() == b->getDataIndex();
 }
@@ -1021,7 +1036,7 @@ static void scan_page_range(const LVRef<ldomXRange> &range, std::vector<ldomNode
             for (ldomNode *prev : seen)
                 if (prev == elem) return;
             seen.push_back(elem);
-            anchors->push_back(link_target(elem) ? elem : NULL);
+            anchors->push_back((link_target(elem) || !external_href(elem).empty()) ? elem : NULL);
         }
     public:
         PageScanner(std::vector<ldomNode *> *img, std::vector<ldomNode *> *a) : images(img), anchors(a) {}
@@ -2862,7 +2877,14 @@ int verso_cre_link(VersoCreDoc *doc, int page, int link) {
         ldomNode *a = anchors[link];
         if (!a) return 0;
         ldomNode *t = link_target(a);
-        if (!t) return 0;
+        if (!t) {
+            lString32 url = external_href(a);
+            if (url.empty()) return 0;
+            doc->link_target = url;
+            doc->link_label = bare(a->getText());
+            doc->link_rule = "external";
+            return 3;
+        }
         doc->link_target = ldomXPointer(t, 0).toString();
         lString32 label = bare(a->getText());
         doc->link_label = label;

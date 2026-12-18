@@ -21,16 +21,22 @@
 //! Children: `types` (what crosses the bridge), `open` (the book thread, one
 //! book at a time, opening), `layout`, `replies` (the book thread's),
 //! `turns` (target, jumps, prefetch), `presented` (saving, statistics,
-//! background, close), `annotations` (highlights, notes, bookmarks, export)
-//! and `selection` (temporary selection with handles and highlight hit-test).
+//! background, close), `annotations` (highlights, notes, bookmarks, export),
+//! `selection` (temporary selection with handles and highlight hit-test),
+//! `search`, `links` (links, footnotes and the back origin) and `images`.
 
 mod annotations;
 #[cfg(test)]
 mod annotations_tests;
+#[cfg(test)]
+mod extras_tests;
+mod images;
 mod layout;
+mod links;
 mod open;
 mod presented;
 mod replies;
+mod search;
 mod selection;
 #[cfg(test)]
 mod selection_tests;
@@ -66,8 +72,9 @@ pub(crate) use open::{BookThread, OpenBook};
 use open::{Job, Note};
 pub use types::{
     AnnotationItem, AnnotationKind, AnnotationsSnapshot, BookmarkToggle, ContentsEntry, HighlightColor, HighlightStyle,
-    PagePixels, ReaderContents, ReaderEvent, ReaderFailure, ReaderLayout, ReaderPage, ReaderScreen, ReaderSelection,
-    SelectionHandle, SelectionHandleGeometry, SelectionRect,
+    PagePixels, ReaderContents, ReaderEvent, ReaderFailure, ReaderFootnote, ReaderImage, ReaderLayout, ReaderPage,
+    ReaderScreen, ReaderSelection, SearchMatch, SearchSnapshot, SelectionHandle, SelectionHandleGeometry,
+    SelectionRect,
 };
 
 /// An open book. Dropping it without `close_book` still saves, but waits for it.
@@ -121,6 +128,9 @@ struct Session {
     contents_pending: bool,
     annotations: Annotations,
     selection: selection::SelectionState,
+    search: search::SearchState,
+    links: links::LinkState,
+    images: images::ImageState,
     pages: usize,
     columns: u32,
     flows: Vec<u16>,
@@ -251,10 +261,32 @@ impl ReaderSession {
         self.with("ReaderSession::go_to_progress", |s| s.go_to_progress(progress))
     }
 
-    /// Jumps to a position, such as a Contents entry's. During a layout the
-    /// jump waits for it.
+    /// Jumps to a position, such as a Contents entry's or a search hit's. During
+    /// a layout the jump waits for it; the departure place stays for `go_back`.
     pub fn go_to_position(&self, position: String) -> Result<(), MobileError> {
-        self.with("ReaderSession::go_to_position", |s| s.jump_to(Position(position)))
+        self.with("ReaderSession::go_to_position", |s| s.jump_away(Position(position)))
+    }
+
+    /// Starts a new in-book search, replacing any running one. Snapshots arrive
+    /// as `Search` events. False when the book is closed or the query is blank
+    /// (which clears the search).
+    pub fn search(&self, query: String) -> Result<bool, MobileError> {
+        self.with("ReaderSession::search", |s| s.search(query))
+    }
+
+    /// Stops any running search and clears its matches and state.
+    pub fn clear_search(&self) -> Result<bool, MobileError> {
+        self.with("ReaderSession::clear_search", |s| s.clear_search())
+    }
+
+    /// Stops any running search and clears its matches and state.
+    pub fn cancel_search(&self) -> Result<bool, MobileError> {
+        self.with("ReaderSession::cancel_search", |s| s.clear_search())
+    }
+
+    /// Jumps to match `index` of search `search_id`; true when it moved.
+    pub fn go_to_search_hit(&self, search_id: u64, index: u32) -> Result<bool, MobileError> {
+        self.with("ReaderSession::go_to_search_hit", |s| s.go_to_search_hit(search_id, index))
     }
 
     /// The page reached the screen and settled there: the one way a place is
@@ -412,6 +444,31 @@ impl ReaderSession {
     /// displayed page, if any.
     pub fn annotation_at(&self, x: i32, y: i32) -> Result<Option<String>, MobileError> {
         self.with("ReaderSession::annotation_at", |s| s.annotation_at(x, y))
+    }
+
+    /// Follows the link under page pixel `(x, y)` on the displayed page: a
+    /// footnote, a web link or a jump inside the book arrives as an event.
+    /// False when there is no link there.
+    pub fn tap_link(&self, x: i32, y: i32) -> Result<bool, MobileError> {
+        self.with("ReaderSession::tap_link", |s| s.tap_link(x, y))
+    }
+
+    /// Whether `go_back()` can return to where a jump or search hit left.
+    pub fn can_go_back(&self) -> Result<bool, MobileError> {
+        self.with("ReaderSession::can_go_back", |s| s.can_go_back_state())
+    }
+
+    /// Returns to where the last link, footnote, contents or search jump left;
+    /// false when there is nowhere to go.
+    pub fn go_back(&self) -> Result<bool, MobileError> {
+        self.with("ReaderSession::go_back", |s| s.go_back())
+    }
+
+    /// Asks the book thread for the image under page pixel `(x, y)` on the
+    /// displayed page; `Image` or `ImageFailed` follows. False when there is
+    /// no picture there.
+    pub fn inspect_image_at(&self, x: i32, y: i32) -> Result<bool, MobileError> {
+        self.with("ReaderSession::inspect_image_at", |s| s.inspect_image_at(x, y))
     }
 
     /// Saves and closes the book; `Closed` comes once it is written.

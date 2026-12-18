@@ -301,6 +301,60 @@ pub struct ReaderSelection {
     pub can_save: bool,
 }
 
+/// One match from book search, with the text around it in the same block.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct SearchMatch {
+    /// 0-based page in the search's layout.
+    pub page: u32,
+    /// The chapter the page is in, or empty when the book has no contents entry.
+    pub chapter: String,
+    pub before: String,
+    pub matched: String,
+    pub after: String,
+    /// The match's start and end positions, for `go_to_position`.
+    pub start_position: String,
+    pub end_position: String,
+}
+
+/// A search's state after the latest batch (or when it started or was cleared).
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct SearchSnapshot {
+    /// Grows with each search or clear; replies for an older id are dropped.
+    pub id: u64,
+    /// The layout generation the hits belong to.
+    pub generation: u64,
+    pub query: String,
+    /// All matches found so far, in reading order.
+    pub matches: Vec<SearchMatch>,
+    pub searching: bool,
+    /// The search ended (finished, hit its limit, failed or was cleared).
+    pub done: bool,
+    /// Stopped at the engine's hit limit.
+    pub limited: bool,
+    pub searched_pages: u32,
+    pub pages: u32,
+    pub error: Option<String>,
+}
+
+/// A book footnote to show over the page its marker is on.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct ReaderFootnote {
+    /// The marker's text without brackets: "12", "*", or a linked phrase.
+    pub label: String,
+    /// The note's text, one entry per paragraph.
+    pub paragraphs: Vec<String>,
+    /// Where the note sits in the book, for `go_to_position`.
+    pub target_position: String,
+}
+
+/// A decoded page image, opaque RGBA without row padding.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct ReaderImage {
+    pub width: u32,
+    pub height: u32,
+    pub rgba: Vec<u8>,
+}
+
 /// Events returned by `ReaderSession::drain`.
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Enum)]
 pub enum ReaderEvent {
@@ -327,6 +381,35 @@ pub enum ReaderEvent {
     /// The temporary selection was made, changed, or cleared.
     Selection {
         selection: Option<ReaderSelection>,
+    },
+    /// Search state changed: started, a batch of matches arrived, finished or
+    /// was cleared. Snapshots are cumulative and carry the search `id`.
+    Search {
+        search: SearchSnapshot,
+    },
+    /// A tapped link points at a footnote; show it over the page.
+    Footnote {
+        footnote: ReaderFootnote,
+    },
+    /// A tapped link leaves the book; Kotlin may ask and open `url`.
+    ExternalLink {
+        url: String,
+    },
+    /// A tapped link jumps inside the book; a `Page` follows at `position`.
+    LinkJump {
+        position: String,
+    },
+    /// The back stack changed: `go_back()` can return to where a jump left.
+    Back {
+        can_go_back: bool,
+    },
+    /// An inspected page image decoded to opaque RGBA pixels.
+    Image {
+        image: ReaderImage,
+    },
+    /// The image couldn't be decoded.
+    ImageFailed {
+        detail: String,
     },
     /// Loading the book's annotations failed; nothing can be saved.
     AnnotationsLoadFailed {

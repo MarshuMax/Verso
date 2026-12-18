@@ -108,12 +108,13 @@ pub(super) fn search_checks(engine: &CreEngine, layout: &Layout) {
 }
 
 /// Footnote markers of the shapes real books use open as notes; contents
-/// entries, cross-references and the ways back jump; web links aren't listed.
+/// entries, cross-references and the ways back jump; web links are external.
 pub(super) fn footnote_checks(engine: &CreEngine, layout: &Layout) {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../verso/tests/fixtures/footnotes.epub");
     let mut doc = engine.open(&path, layout, None).unwrap();
     let mut found = Vec::new();
     let mut notes = std::collections::BTreeMap::new();
+    let mut external = Vec::new();
     for page in 0..doc.page_count() {
         doc.go_to_page(page);
         let links = doc.page_links(page);
@@ -128,11 +129,20 @@ pub(super) fn footnote_checks(engine: &CreEngine, layout: &Layout) {
             if let Some(note) = link.note {
                 notes.insert(note.label, note.html);
             }
+            if let Some(url) = link.external {
+                external.push(url);
+                continue;
+            }
             doc.go_to_position(&link.target).unwrap();
         }
     }
     assert_eq!(found.iter().filter(|(_, note)| *note).count(), 5, "{notes:?}");
-    assert_eq!(found.iter().filter(|(_, note)| !*note).count(), 6, "contents, cross-reference, four ways back");
+    assert_eq!(
+        found.iter().filter(|(_, note)| !*note).count(),
+        7,
+        "contents, cross-reference, four ways back, web link"
+    );
+    assert_eq!(external, ["http://example.com/"]);
     assert!(found.iter().filter(|(_, note)| *note).all(|(page, _)| *page == 0), "only the markers");
     for (label, text) in [
         ("1", "First note"),

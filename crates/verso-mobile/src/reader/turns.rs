@@ -14,7 +14,7 @@ use super::{Phase, Session};
 
 impl Session {
     /// Pages are known and none of the layout is under way.
-    fn laid_out(&self) -> bool {
+    pub(super) fn laid_out(&self) -> bool {
         self.phase == Phase::Open && !self.laying_out && self.pages > 0
     }
 
@@ -73,6 +73,9 @@ impl Session {
             return false;
         }
         self.clear_selection_state();
+        self.clear_back();
+        self.cancel_pending_link();
+        self.cancel_pending_image();
         self.jump = 0;
         self.jump_destination = None;
         self.pending_page = None;
@@ -91,6 +94,8 @@ impl Session {
             return;
         }
         self.clear_selection_state();
+        self.cancel_pending_link();
+        self.cancel_pending_image();
         // A position jump is the latest choice, over any pending page jump.
         self.pending_page = None;
         if !self.laid_out() {
@@ -116,6 +121,7 @@ impl Session {
         self.anchor_progress = page.progress;
         let described = self.describe(page);
         self.events.push(ReaderEvent::Page { page: described });
+        self.start_pending_search();
         if let Some(position) = self.pending_jump.take() {
             return self.jump_to(position);
         }

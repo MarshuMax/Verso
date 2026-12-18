@@ -217,9 +217,12 @@ pub enum SelectionQuery {
 /// Where a link in the book leads (see `CreDocument::link`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Link {
+    /// Where the link goes in the book; empty for an external link.
     pub target: Position,
     /// Set when the target is a footnote to show in place rather than jump to.
     pub note: Option<Note>,
+    /// Set when the link leaves the book (an http, https, mailto or tel URL).
+    pub external: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
