@@ -59,7 +59,8 @@ impl Session {
 
     pub(super) fn announce_layout(&mut self) {
         let title = self.metadata.title.trim();
-        let black_on_white = ThemeColors { text: Color::gray(0), background: Color::gray(255) };
+        let black_on_white =
+            ThemeColors { text: Color::gray(0), background: Color::gray(255), link: None, override_book: false };
         let colors = theme_colors(self.applied.theme).filter(|_| !self.fixed).unwrap_or(black_on_white);
         let layout = ReaderLayout {
             generation: self.cache.generation,

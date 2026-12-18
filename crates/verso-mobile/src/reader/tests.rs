@@ -484,3 +484,18 @@ fn a_book_that_does_not_open_says_why_and_lets_go() {
     *shelf.app.book_thread.lock_unpoisoned() = running;
     laid_out(&shelf.open("reader.epub"));
 }
+
+#[test]
+fn dark_and_black_themes_override_book_colors_only() {
+    use super::types::theme_colors;
+
+    assert!(theme_colors(Theme::Light).is_none());
+    let sepia = theme_colors(Theme::Sepia).expect("Sepia has theme colours");
+    assert!(!sepia.override_book);
+    assert!(sepia.link.is_none());
+    for theme in [Theme::Dark, Theme::Black] {
+        let colors = theme_colors(theme).expect("dark theme has theme colours");
+        assert!(colors.override_book, "{theme:?} overrides book colours");
+        assert!(colors.link.is_some(), "{theme:?} sets a readable link colour");
+    }
+}

@@ -58,16 +58,29 @@ pub(super) fn missing_glyph_checks(engine: &CreEngine, layout: &Layout) {
 /// Theme colours reach a rendered Color32 page: the background clears to the
 /// theme's background and text draws in the theme's text colour, on open and
 /// after a relayout; clearing the colours restores the old black on white.
+/// When `override_book` is set, explicit book CSS text and link colours are
+/// overridden with the theme's text and link colours without changing layout;
+/// when unset (e.g. Sepia or `None`), explicit book CSS colours stand.
 pub(super) fn theme_color_checks(engine: &CreEngine, layout: &Layout) {
+    use std::io::Write;
     let book = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../verso/tests/fixtures/reader.epub");
     let (w, h) = (layout.width as usize, layout.height as usize);
-    let dark =
-        ThemeColors { text: crate::gfx::Color::rgb(232, 220, 190), background: crate::gfx::Color::rgb(24, 32, 48) };
-    let sepia =
-        ThemeColors { text: crate::gfx::Color::rgb(70, 45, 20), background: crate::gfx::Color::rgb(244, 232, 204) };
+    let dark = ThemeColors {
+        text: crate::gfx::Color::rgb(232, 220, 190),
+        background: crate::gfx::Color::rgb(24, 32, 48),
+        link: Some(crate::gfx::Color::rgb(138, 180, 248)),
+        override_book: true,
+    };
+    let sepia = ThemeColors {
+        text: crate::gfx::Color::rgb(70, 45, 20),
+        background: crate::gfx::Color::rgb(244, 232, 204),
+        link: None,
+        override_book: false,
+    };
     let mut doc = engine
         .open_with_language(&book, "", layout, Some((&Typography::default(), &PageLayout::default())), Some(&dark))
         .unwrap();
+    let dark_pages = doc.page_count();
     let mut rgba = vec![0u8; w * h * 4];
     let mut draw = |doc: &mut CreDocument| {
         doc.draw_rgba(&mut rgba, w * 4, false).unwrap();
@@ -80,16 +93,91 @@ pub(super) fn theme_color_checks(engine: &CreEngine, layout: &Layout) {
     assert_eq!(&opened[..4], &[24, 32, 48, 255], "margin cleared to the background colour");
     assert!(count(&opened, [232, 220, 190]) > 50, "text drawn in the text colour");
     assert_eq!(count(&opened, [0, 0, 0]), 0, "no default black text remains");
-    doc.set_typography(&Typography::default(), 150, &PageLayout::default(), Some(&sepia)).unwrap();
+    doc.set_typography(&Typography::default(), 300, &PageLayout::default(), Some(&sepia)).unwrap();
+    assert_eq!(doc.page_count(), dark_pages, "colour override does not change pagination");
     let relaid = draw(&mut doc);
     assert_eq!(&relaid[..4], &[244, 232, 204, 255]);
     assert!(count(&relaid, [70, 45, 20]) > 50);
     assert_eq!(count(&relaid, [232, 220, 190]), 0, "the old theme is gone");
-    doc.set_typography(&Typography::default(), 150, &PageLayout::default(), None).unwrap();
+    doc.set_typography(&Typography::default(), 300, &PageLayout::default(), None).unwrap();
+    assert_eq!(doc.page_count(), dark_pages, "clearing theme colours keeps pagination");
     let plain = draw(&mut doc);
     assert_eq!(&plain[..4], &[255, 255, 255, 255], "None restores white paper");
     assert!(count(&plain, [0, 0, 0]) > 50, "None restores black text");
     drop(doc);
+
+    // Explicit book CSS colours: dark text, red heading and a navy link.
+    let styled = std::env::temp_dir().join(format!("verso-theme-override-{}.epub", std::process::id()));
+    let mut out = zip::ZipWriter::new(std::fs::File::create(&styled).unwrap());
+    let opts = zip::write::SimpleFileOptions::default();
+    out.start_file(
+        "mimetype",
+        zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored),
+    )
+    .unwrap();
+    out.write_all(b"application/epub+zip").unwrap();
+    out.start_file("META-INF/container.xml", opts).unwrap();
+    out.write_all(
+        br#"<?xml version="1.0"?><container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>"#,
+    )
+    .unwrap();
+    out.start_file("content.opf", opts).unwrap();
+    out.write_all(
+        br#"<?xml version="1.0"?><package xmlns="http://www.idpf.org/2007/opf" version="2.0"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>Styled</dc:title></metadata><manifest><item id="ch1" href="ch1.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="ch1"/></spine></package>"#,
+    )
+    .unwrap();
+    out.start_file("ch1.xhtml", opts).unwrap();
+    out.write_all(
+        br##"<?xml version="1.0" encoding="utf-8"?><html xmlns="http://www.w3.org/1999/xhtml"><head><title>Styled</title><style>body, p { color: #000000 !important; } h1 { color: #d02020 !important; } a { color: #000080 !important; }</style></head><body><h1>Red Heading</h1><p style="color: #000000">Explicit black body text that must stay readable.</p><p>Follow <a href="#end"><span>a navy link</span></a> here.</p><p id="end">End.</p></body></html>"##,
+    )
+    .unwrap();
+    out.finish().unwrap();
+
+    let mut styled_doc = engine
+        .open_with_language(&styled, "", layout, Some((&Typography::default(), &PageLayout::default())), Some(&dark))
+        .unwrap();
+    let styled_pages = styled_doc.page_count();
+    let dark_styled = draw(&mut styled_doc);
+    assert!(count(&dark_styled, [232, 220, 190]) > 50, "override forces explicit black text to theme text colour");
+    assert!(
+        count(&dark_styled, [138, 180, 248]) > 20,
+        "override forces navy link (and child span) to theme link colour"
+    );
+    assert_eq!(count(&dark_styled, [0, 0, 0]), 0, "no explicit black text survives dark override");
+    assert_eq!(count(&dark_styled, [0, 0, 128]), 0, "no navy link survives dark override");
+    assert_eq!(
+        dark_styled.as_chunks::<4>().0.iter().filter(|p| p[0] > 160 && p[1] < 80 && p[2] < 80).count(),
+        0,
+        "no red heading survives dark override"
+    );
+
+    // Sepia (`override_book: false`) leaves explicit book CSS colours alone.
+    styled_doc.set_typography(&Typography::default(), 300, &PageLayout::default(), Some(&sepia)).unwrap();
+    assert_eq!(styled_doc.page_count(), styled_pages);
+    let sepia_styled = draw(&mut styled_doc);
+    assert!(count(&sepia_styled, [0, 0, 0]) > 50, "Sepia keeps explicit black text");
+    assert!(
+        sepia_styled.as_chunks::<4>().0.iter().filter(|p| p[0] > 160 && p[1] < 80 && p[2] < 80).count() > 20,
+        "Sepia keeps explicit red heading"
+    );
+    assert!(
+        sepia_styled.as_chunks::<4>().0.iter().filter(|p| p[2] > 90 && p[0] < 60 && p[1] < 60).count() > 10,
+        "Sepia keeps explicit navy link"
+    );
+    assert_eq!(count(&sepia_styled, [138, 180, 248]), 0, "old dark link override is cleared");
+
+    // `None` (Light / Kindle default) leaves explicit book CSS colours alone.
+    styled_doc.set_typography(&Typography::default(), 300, &PageLayout::default(), None).unwrap();
+    assert_eq!(styled_doc.page_count(), styled_pages);
+    let light_styled = draw(&mut styled_doc);
+    assert_eq!(&light_styled[..4], &[255, 255, 255, 255]);
+    assert!(count(&light_styled, [0, 0, 0]) > 50, "default keeps explicit black text");
+    assert!(
+        light_styled.as_chunks::<4>().0.iter().filter(|p| p[0] > 160 && p[1] < 80 && p[2] < 80).count() > 20,
+        "default keeps explicit red heading"
+    );
+    drop(styled_doc);
+    let _ = std::fs::remove_file(&styled);
 }
 
 /// Renders an EPUB with colored headings, links and an embedded RGB image

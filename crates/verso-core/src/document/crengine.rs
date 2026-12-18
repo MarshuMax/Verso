@@ -563,20 +563,20 @@ impl CreDocument {
         read_string(|buf, len| unsafe { sys::verso_cre_get_prop(self.raw, key.as_ptr(), buf, len) }).unwrap_or_default()
     }
 
-    /// Sets crengine's default text and background colours, or restores its
-    /// default black on white after theme colours were used. Unchanged
-    /// colours do nothing.
+    /// Sets crengine's default text and background colours (plus optional
+    /// book-CSS text/link overrides), or restores its default black on white
+    /// after theme colours were used. Unchanged colours do nothing.
     fn use_colors(&mut self, colors: Option<&ThemeColors>) -> Result<()> {
         if colors.copied() == self.colors {
             return Ok(());
         }
         let rgb = |c: crate::gfx::Color| (u32::from(c.r) << 16) | (u32::from(c.g) << 8) | u32::from(c.b);
-        let (text, background) = match colors {
-            Some(c) => (rgb(c.text), rgb(c.background)),
-            None => (0x000000, 0xFFFFFF),
+        let (text, background, override_book, link) = match colors {
+            Some(c) => (rgb(c.text), rgb(c.background), c.override_book, rgb(c.link.unwrap_or(c.text))),
+            None => (0x000000, 0xFFFFFF, false, 0x000000),
         };
         anyhow::ensure!(
-            unsafe { sys::verso_cre_set_colors(self.raw, text, background) } == 0,
+            unsafe { sys::verso_cre_set_colors(self.raw, text, background, override_book as c_int, link) } == 0,
             "couldn't set book colours"
         );
         self.colors = colors.copied();

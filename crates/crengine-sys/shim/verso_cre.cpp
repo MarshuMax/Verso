@@ -34,6 +34,7 @@ enum class SearchMarks { Ignore, Exact, Prefix };
 struct VersoCreDoc {
     LVDocView *view;
     lString8 css;
+    lString8 color_css;
     std::vector<LVTocItem *> toc;
     // Contents entries whose pages verso_cre_toc_resolve still works out,
     // the root last (its page count marks the pages valid), and the next one.
@@ -2021,13 +2022,21 @@ void verso_cre_free(VersoCreDoc *doc) {
     delete doc;
 }
 
+static lString8 with_color_css(const lString8 &css, const lString8 &color_css) {
+    if (color_css.empty())
+        return css;
+    lString8 out = css;
+    out << color_css;
+    return out;
+}
+
 int verso_cre_set_stylesheet_file(VersoCreDoc *doc, const char *path) {
     GUARD(-1, {
         lString8 css;
         if (!LVLoadStylesheetFile(Utf8ToUnicode(path), css))
             return -1;
         doc->css = css;
-        doc->view->setStyleSheet(css, false);
+        doc->view->setStyleSheet(with_color_css(doc->css, doc->color_css), false);
         return 0;
     })
 }
@@ -2041,7 +2050,7 @@ int verso_cre_append_stylesheet(VersoCreDoc *doc, const char *css) {
                 doc->css << "\n";
             doc->css << css;
         }
-        doc->view->setStyleSheet(doc->css, false);
+        doc->view->setStyleSheet(with_color_css(doc->css, doc->color_css), false);
         return 0;
     })
 }
@@ -2112,12 +2121,26 @@ void verso_cre_set_hanging_punctuation(VersoCreDoc *doc, int on) {
     }
 }
 
-int verso_cre_set_colors(VersoCreDoc *doc, uint32_t text, uint32_t background) {
+int verso_cre_set_colors(VersoCreDoc *doc, uint32_t text, uint32_t background,
+                         int override_book, uint32_t link) {
     GUARD(-1, {
         CRPropRef props = LVCreatePropsContainer();
         props->setHex(PROP_FONT_COLOR, text & 0xFFFFFFu);
         props->setHex(PROP_BACKGROUND_COLOR, background & 0xFFFFFFu);
         doc->view->propsApply(props);
+        lString8 next;
+        if (override_book) {
+            char buf[160];
+            snprintf(buf, sizeof(buf),
+                     "\n* { color: #%06x !important; }\n"
+                     "a[href], a[href] * { color: #%06x !important; }",
+                     text & 0xFFFFFFu, link & 0xFFFFFFu);
+            next = lString8(buf);
+        }
+        if (next != doc->color_css) {
+            doc->color_css = next;
+            doc->view->setStyleSheet(with_color_css(doc->css, doc->color_css), false);
+        }
         return 0;
     })
 }
@@ -2499,6 +2522,8 @@ static void apply_typography(VersoCreDoc *doc, const VersoCreTypography *t) {
     }
     if (!t->book_margins)
         css << "\nbody { margin: 0 !important; padding: 0 !important; }";
+    if (!doc->color_css.empty())
+        css << doc->color_css;
     v->setStyleSheet(css, false);
 }
 // Drops what lists pages of the old layout. Text offsets stay: they count

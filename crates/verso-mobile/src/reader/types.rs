@@ -166,16 +166,30 @@ pub enum ReaderEvent {
 }
 
 /// The colours a theme draws books in; `None` is the engine's black on white.
+/// Dark and Black override the book's own CSS text and link colours so dark
+/// text or navy links stay readable; Light and Sepia leave book CSS alone.
 pub(super) fn theme_colors(theme: Theme) -> Option<ThemeColors> {
-    let colors = |text: [u8; 3], background: [u8; 3]| {
-        let color = |[r, g, b]: [u8; 3]| Color { r, g, b };
-        Some(ThemeColors { text: color(text), background: color(background) })
-    };
+    let color = |[r, g, b]: [u8; 3]| Color { r, g, b };
     match theme {
         Theme::Light => None,
-        Theme::Sepia => colors([0x4A, 0x38, 0x28], [0xF6, 0xEC, 0xD9]),
-        Theme::Dark => colors([0xD6, 0xD3, 0xCE], [0x1C, 0x1B, 0x1A]),
-        Theme::Black => colors([0xC4, 0xC4, 0xC4], [0, 0, 0]),
+        Theme::Sepia => Some(ThemeColors {
+            text: color([0x4A, 0x38, 0x28]),
+            background: color([0xF6, 0xEC, 0xD9]),
+            link: None,
+            override_book: false,
+        }),
+        Theme::Dark => Some(ThemeColors {
+            text: color([0xD6, 0xD3, 0xCE]),
+            background: color([0x1C, 0x1B, 0x1A]),
+            link: Some(color([0x8A, 0xB4, 0xF8])),
+            override_book: true,
+        }),
+        Theme::Black => Some(ThemeColors {
+            text: color([0xC4, 0xC4, 0xC4]),
+            background: color([0, 0, 0]),
+            link: Some(color([0x7C, 0xA6, 0xE8])),
+            override_book: true,
+        }),
     }
 }
 

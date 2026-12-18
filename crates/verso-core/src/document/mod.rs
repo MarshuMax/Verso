@@ -93,6 +93,12 @@ impl Refused {
 pub struct ThemeColors {
     pub text: crate::gfx::Color,
     pub background: crate::gfx::Color,
+    /// Link colour used when `override_book` is set (falls back to `text`
+    /// when `None`). Ignored when `override_book` is false.
+    pub link: Option<crate::gfx::Color>,
+    /// Override the book's own CSS text and link colours with `text` and
+    /// `link`, so dark text or navy links stay readable on dark themes.
+    pub override_book: bool,
 }
 
 /// Page layout settings, in pixels.
