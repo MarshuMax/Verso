@@ -69,6 +69,20 @@ interface VersoCore {
     /** The registered book font family names, sorted; empty before the engine starts. */
     suspend fun availableFonts(): List<String>
 
+    /** Lookup results as they are drained: progressive replies, then the complete one. */
+    val lookupResults: SharedFlow<LookupResult>
+
+    /**
+     * Starts a lookup of [text] in the dictionaries for the open book's
+     * language (Rust passes the language the reader resolved, detection
+     * included, when it prepared the book); a newer lookup replaces the older. Returns its request id, or
+     * null when the dictionaries aren't available.
+     */
+    suspend fun lookupWord(text: String): Long?
+
+    /** Shows another matching dictionary's definition for the latest lookup. */
+    suspend fun showLookupDictionary(dictionaryId: String)
+
     /** The one open reader session; null until a book opens and once it ended. */
     val reader: StateFlow<ReaderSession?>
 

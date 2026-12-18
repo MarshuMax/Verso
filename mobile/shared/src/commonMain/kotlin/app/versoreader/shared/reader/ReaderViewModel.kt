@@ -7,6 +7,9 @@ import app.versoreader.shared.core.AnnotationItem
 import app.versoreader.shared.core.ContentsEntry
 import app.versoreader.shared.core.HighlightColor
 import app.versoreader.shared.core.HighlightStyle
+import app.versoreader.shared.core.LookupError
+import app.versoreader.shared.core.LookupResult
+import app.versoreader.shared.core.LookupState
 import app.versoreader.shared.core.OpenReaderResult
 import app.versoreader.shared.core.PagePixels
 import app.versoreader.shared.core.PhoneSettings
@@ -18,6 +21,7 @@ import app.versoreader.shared.core.ReaderImage
 import app.versoreader.shared.core.ReaderLayout
 import app.versoreader.shared.core.ReaderPage
 import app.versoreader.shared.core.ReaderScreen
+import app.versoreader.shared.core.ReaderSelection
 import app.versoreader.shared.core.ReaderSession
 import app.versoreader.shared.core.ReaderTap
 import app.versoreader.shared.core.SearchHitMark
@@ -99,6 +103,8 @@ data class ReaderUiState(
     val canGoBack: Boolean = false,
     /** A footnote over the page its marker is on. */
     val footnote: ReaderFootnoteUi? = null,
+    /** The dictionary lookup card over the page. */
+    val lookup: ReaderLookupUi? = null,
     /** An external link waiting for the reader to confirm opening it. */
     val externalLink: String? = null,
     /** A picture in the full-screen viewer. */
@@ -134,6 +140,8 @@ class ReaderViewModel(
         scope = viewModelScope,
         onNoteEditorCovered = ::onNoteEditorCovered,
         onNotice = ::showNotice,
+        onWordSelected = { selection -> lookupSelected(selection) },
+        dragSlop = { (latestScreen?.dpi ?: 160) * 12 / 160 },
     )
 
     /** Selection, annotations and their menus over the page. */
@@ -213,6 +221,14 @@ class ReaderViewModel(
     private var noteEditorCovered = false
     private var viewerToken = 0L
 
+    /** Bumped by each lookup and by closing the card, so an answer for an older one is ignored. */
+    private var lookupToken = 0L
+    private var lookupJob: Job? = null
+    /** The core's request id of the lookup on the card; null while the call is going out. */
+    private var lookupId: Long? = null
+    /** A result that arrived before the core said which request it started. */
+    private var earlyLookup: LookupResult? = null
+
     init {
         viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
             for (request in openRequests) handleOpen(request)
@@ -232,6 +248,9 @@ class ReaderViewModel(
             }
         }
         viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) { loadSettings() }
+        viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
+            core.lookupResults.collect(::onLookupResult)
+        }
     }
 
     /** Opens [bookId], closing a different open book first. */
@@ -316,6 +335,7 @@ class ReaderViewModel(
         covered = false
         noteEditorCovered = false
         viewerToken++
+        resetLookup()
         releaseViewer(_state.value.viewer)
         _state.update {
             it.copy(
@@ -327,6 +347,7 @@ class ReaderViewModel(
                 contents = null,
                 canGoBack = false,
                 footnote = null,
+                lookup = null,
                 externalLink = null,
                 viewer = null,
             )
@@ -355,6 +376,7 @@ class ReaderViewModel(
                 search = null,
                 canGoBack = false,
                 footnote = null,
+                lookup = null,
                 externalLink = null,
                 viewer = null,
             )
@@ -417,6 +439,10 @@ class ReaderViewModel(
     private fun closeOpenOverlay(): Boolean {
         val current = annotationController.ui.value
         if (current.noteEditor != null) return true
+        if (_state.value.lookup != null) {
+            dismissLookup()
+            return true
+        }
         if (current.selection != null || current.selectionMenu) {
             annotationController.dismissSelection()
             return true
@@ -426,6 +452,10 @@ class ReaderViewModel(
             return true
         }
         val state = _state.value
+        if (state.lookup != null) {
+            dismissLookup()
+            return true
+        }
         if (state.footnote != null) {
             dismissFootnote()
             return true
@@ -471,6 +501,7 @@ class ReaderViewModel(
             if (image) {
                 showViewerLoading()
             } else if (_state.value.layout?.fixed != true) {
+                dismissLookup()
                 annotationController.startSelectionTouch(x, y)
                 pending.drag?.let { annotationController.dragSelection(it.first, it.second) }
                 if (pending.ended) annotationController.endSelectionTouch()
@@ -562,6 +593,132 @@ class ReaderViewModel(
 
     fun deleteAnnotation(item: AnnotationItem) = annotationController.deleteAnnotation(item)
 
+    /** Looks the selected text up and shows the card; the selection is cleared. */
+    fun lookupSelection() {
+        val selection = annotationController.ui.value.selection ?: return
+        annotationController.closeMenus()
+        lookupSelected(selection)
+    }
+
+    /** The card for [selection], which stays selected under it for Highlight and Note. */
+    private fun lookupSelected(selection: ReaderSelection) {
+        val rows = selection.rects.map { it.y + it.height / 2 }
+        val anchorY = if (rows.isEmpty()) (latestScreen?.height ?: 0) / 2 else rows.sum() / rows.size
+        startLookup(selection.text, anchorY, fromSelection = true)
+    }
+
+    /** Highlights the selection the card was opened for and closes the card. */
+    fun highlightLookup() {
+        if (_state.value.lookup?.fromSelection != true) return
+        annotationController.highlightSelection()
+        closeLookupCard()
+    }
+
+    /** Opens the note editor for the selection the card was opened for and closes the card. */
+    fun noteLookup() {
+        if (_state.value.lookup?.fromSelection != true) return
+        annotationController.openSelectionNote()
+        closeLookupCard()
+    }
+
+    /** Looks up a cross-reference tapped inside a definition, keeping the card where it is. */
+    fun lookupText(text: String) {
+        val anchorY = _state.value.lookup?.anchorY ?: (latestScreen?.height ?: 0) / 2
+        startLookup(text, anchorY, fromSelection = false)
+    }
+
+    private fun startLookup(text: String, anchorY: Int, fromSelection: Boolean) {
+        val query = text.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }.joinToString(" ")
+        if (query.isEmpty() || leaving || bound == null) return
+        val token = ++lookupToken
+        lookupId = null
+        earlyLookup = null
+        lookupJob?.cancel()
+        _state.update { it.copy(lookup = ReaderLookupUi(query, null, anchorY, fromSelection), footnote = null, barsVisible = false) }
+        updateCovered()
+        lookupJob = viewModelScope.launch {
+            val id = try {
+                core.lookupWord(query)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                platform.logDebug("Reader", "lookup failed: $e")
+                null
+            }
+            if (token != lookupToken) return@launch
+            if (id == null) {
+                showLookupResult(lookupFailed(query))
+                return@launch
+            }
+            lookupId = id
+            val early = earlyLookup
+            earlyLookup = null
+            if (early != null && early.requestId == id) showLookupResult(early)
+        }
+    }
+
+    private fun lookupFailed(query: String) = LookupResult(
+        requestId = 0,
+        query = query,
+        state = LookupState.Error,
+        complete = true,
+        preparing = null,
+        dictionary = null,
+        matches = emptyList(),
+        error = LookupError.ReadFailed,
+    )
+
+    private fun onLookupResult(result: LookupResult) {
+        if (_state.value.lookup == null) return
+        val id = lookupId
+        if (id == null) {
+            val early = earlyLookup
+            if (early == null || result.requestId >= early.requestId) earlyLookup = result
+            return
+        }
+        if (result.requestId == id) showLookupResult(result)
+    }
+
+    private fun showLookupResult(result: LookupResult) {
+        _state.update { state -> state.lookup?.let { state.copy(lookup = it.copy(result = result)) } ?: state }
+    }
+
+    /** Shows another matching dictionary's definition for the word on the card. */
+    fun showLookupDictionary(dictionaryId: String) {
+        if (_state.value.lookup == null) return
+        viewModelScope.launch {
+            try {
+                core.showLookupDictionary(dictionaryId)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                platform.logDebug("Reader", "showing a dictionary failed: $e")
+            }
+        }
+    }
+
+    /** Closes the lookup card, forgets its word and clears the selection it was opened for. */
+    fun dismissLookup() {
+        if (_state.value.lookup == null) return
+        closeLookupCard()
+        annotationController.dismissSelection()
+    }
+
+    /** Closes the card without touching the selection (Highlight and Note use it). */
+    private fun closeLookupCard() {
+        resetLookup()
+        _state.update { it.copy(lookup = null) }
+        updateCovered()
+    }
+
+    private fun resetLookup() {
+        lookupToken++
+        lookupJob?.cancel()
+        lookupJob = null
+        lookupId = null
+        earlyLookup = null
+    }
+
     /** Closes the footnote popup without moving the page. */
     fun dismissFootnote() {
         if (_state.value.footnote == null) return
@@ -623,6 +780,7 @@ class ReaderViewModel(
         when {
             current.viewer != null -> closeViewer()
             current.externalLink != null -> dismissExternalLink()
+            current.lookup != null -> dismissLookup()
             current.footnote != null -> dismissFootnote()
             annotations.noteEditor != null -> annotationController.cancelNote()
             annotations.bookmarkConfirm -> annotationController.dismissBookmarkConfirm()
@@ -666,7 +824,8 @@ class ReaderViewModel(
         val session = bound ?: return
         val current = _state.value
         val next = current.barsVisible || current.sheet != null || current.search != null ||
-            current.footnote != null || current.externalLink != null || current.viewer != null || noteEditorCovered
+            current.footnote != null || current.lookup != null || current.externalLink != null ||
+            current.viewer != null || noteEditorCovered
         if (next == covered) return
         covered = next
         session.setCovered(next)
@@ -1169,6 +1328,7 @@ class ReaderViewModel(
         covered = false
         noteEditorCovered = false
         viewerToken++
+        resetLookup()
         releaseViewer(_state.value.viewer)
         annotationController.unbind()
         sessionJobs.forEach { it.cancel() }
@@ -1204,6 +1364,7 @@ class ReaderViewModel(
                 search = null,
                 canGoBack = false,
                 footnote = null,
+                lookup = null,
                 externalLink = null,
                 viewer = null,
                 contents = null,

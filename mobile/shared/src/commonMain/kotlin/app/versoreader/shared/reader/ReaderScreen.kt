@@ -131,6 +131,7 @@ data class ReaderActions(
     val onSelectionNote: () -> Unit,
     val onSelectionCopy: () -> Unit,
     val onSelectionShare: () -> Unit,
+    val onSelectionLookup: () -> Unit,
     val onHighlightMenuDismiss: () -> Unit,
     val onHighlightStyle: (HighlightStyle) -> Unit,
     val onHighlightColor: (HighlightColor) -> Unit,
@@ -141,6 +142,11 @@ data class ReaderActions(
     val onNoteChange: (String) -> Unit,
     val onNoteSave: () -> Unit,
     val onNoteCancel: () -> Unit,
+    val onLookupDictionary: (String) -> Unit,
+    val onLookupText: (String) -> Unit,
+    val onLookupDismiss: () -> Unit,
+    val onLookupHighlight: () -> Unit,
+    val onLookupNote: () -> Unit,
     val onFootnoteDismiss: () -> Unit,
     val onFootnoteGoTo: () -> Unit,
     val onExternalLinkOpen: () -> Unit,
@@ -537,7 +543,7 @@ private fun ReaderScreenBody(
                 actions = actions,
             )
         }
-        val showBack = state.canGoBack && state.footnote == null && state.externalLink == null &&
+        val showBack = state.canGoBack && state.footnote == null && state.lookup == null && state.externalLink == null &&
             state.viewer == null && state.search == null && state.sheet == null
         if (showBack) {
             ReaderBackButton(
@@ -553,6 +559,19 @@ private fun ReaderScreenBody(
                 viewport = viewport,
                 onGoTo = actions.onFootnoteGoTo,
                 onClose = actions.onFootnoteDismiss,
+            )
+        }
+        val lookup = state.lookup
+        if (lookup != null) {
+            ReaderLookupCard(
+                lookup = lookup,
+                viewport = viewport,
+                canSave = annotations.selection?.canSave == true,
+                onShowDictionary = actions.onLookupDictionary,
+                onLookup = actions.onLookupText,
+                onHighlight = actions.onLookupHighlight,
+                onNote = actions.onLookupNote,
+                onClose = actions.onLookupDismiss,
             )
         }
         val sheet = state.sheet

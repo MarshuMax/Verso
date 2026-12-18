@@ -17,6 +17,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlin.math.abs
 
 /** What a note editor saves: a new highlight from a selection, or an existing annotation's note. */
 sealed interface ReaderNoteTarget {
@@ -80,6 +81,10 @@ internal class ReaderAnnotationsController(
     private val scope: CoroutineScope,
     private val onNoteEditorCovered: (Boolean) -> Unit,
     private val onNotice: (ReaderMessage) -> Unit,
+    /** A long press lifted without a drag selected one word: the lookup card opens instead of the menu. */
+    private val onWordSelected: (ReaderSelection) -> Unit,
+    /** How far in page pixels a long press may move and still count as a single word. */
+    private val dragSlop: () -> Int,
 ) {
     private val _ui = MutableStateFlow(ReaderAnnotationUi())
     val ui: StateFlow<ReaderAnnotationUi> = _ui.asStateFlow()
@@ -87,12 +92,17 @@ internal class ReaderAnnotationsController(
     private var session: ReaderSession? = null
     private var touchActive = false
     private var showMenuOnRelease = false
+    private var touchStart: Pair<Int, Int>? = null
+    private var dragged = false
+    /** The selection lands after the touch ended: open the card for it instead of the menu. */
+    private var lookupOnRelease = false
     private var bookmarkConfirmPage: Int? = null
 
     fun bind(session: ReaderSession) {
         this.session = session
         touchActive = false
         showMenuOnRelease = false
+        lookupOnRelease = false
         bookmarkConfirmPage = null
         _ui.value = ReaderAnnotationUi()
     }
@@ -102,6 +112,7 @@ internal class ReaderAnnotationsController(
         session = null
         touchActive = false
         showMenuOnRelease = false
+        lookupOnRelease = false
         bookmarkConfirmPage = null
         _ui.value = ReaderAnnotationUi()
         if (editorOpen) onNoteEditorCovered(false)
@@ -150,6 +161,12 @@ internal class ReaderAnnotationsController(
             next = next.copy(selectionMenu = false)
         } else if (!touchActive && showMenuOnRelease) {
             showMenuOnRelease = false
+            if (lookupOnRelease) {
+                lookupOnRelease = false
+                _ui.value = next
+                onWordSelected(selection)
+                return
+            }
             next = next.copy(selectionMenu = true)
         }
         _ui.value = next
@@ -180,6 +197,9 @@ internal class ReaderAnnotationsController(
         val active = session ?: return
         touchActive = true
         showMenuOnRelease = false
+        lookupOnRelease = false
+        touchStart = x to y
+        dragged = false
         _ui.update { it.copy(selectionMenu = false, highlightMenu = null) }
         active.startSelection(x, y)
     }
@@ -189,6 +209,9 @@ internal class ReaderAnnotationsController(
         val active = session ?: return
         touchActive = true
         showMenuOnRelease = false
+        lookupOnRelease = false
+        touchStart = null
+        dragged = true
         _ui.update { it.copy(selectionMenu = false, highlightMenu = null) }
         active.beginHandleDrag(handle)
     }
@@ -196,6 +219,10 @@ internal class ReaderAnnotationsController(
     /** Moves the dragged end while a selection touch is active. */
     fun dragSelection(x: Int, y: Int) {
         if (!touchActive) return
+        touchStart?.let { (startX, startY) ->
+            val slop = dragSlop()
+            if (abs(x - startX) > slop || abs(y - startY) > slop) dragged = true
+        }
         session?.dragSelection(x, y)
     }
 
@@ -205,11 +232,13 @@ internal class ReaderAnnotationsController(
         touchActive = false
         session?.endHandleDrag()
         val selection = _ui.value.selection
+        val single = !dragged
         if (selection != null) {
             showMenuOnRelease = false
-            _ui.update { it.copy(selectionMenu = true) }
+            if (single) onWordSelected(selection) else _ui.update { it.copy(selectionMenu = true) }
         } else {
             showMenuOnRelease = true
+            lookupOnRelease = single
         }
     }
 

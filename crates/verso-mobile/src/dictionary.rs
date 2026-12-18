@@ -196,6 +196,19 @@ impl Dictionary {
         })
     }
 
+    /// Shows another dictionary's definition for the latest lookup. The
+    /// answer arrives in `drain` as a lookup result with the same request id.
+    /// Does nothing without a lookup, or for a dictionary that didn't match it.
+    pub fn show(&self, dictionary_id: String) -> Result<(), MobileError> {
+        self.guarded("Dictionary::show", || {
+            let state = self.state.lock_unpoisoned();
+            if state.active_lookup.is_some() {
+                self.lookup.open(&dictionary_id);
+            }
+            Ok(())
+        })
+    }
+
     /// Takes every ready lookup result and pack/dictionary snapshot change.
     pub fn drain(&self) -> Result<Vec<DictionaryEvent>, MobileError> {
         self.guarded("Dictionary::drain", || {
@@ -233,12 +246,11 @@ impl Dictionary {
                     .filter(|active| active.core_id == reply.id)
                     .map(|active| (active.request_id, active.query.clone()));
                 if let Some((request_id, query)) = matching {
-                    let complete = reply.complete;
+                    // The lookup stays active after it completes: `show` opens
+                    // another match in the same core session and answers with the
+                    // same core id.
                     let result = lookup::result_from_reply(request_id, query, &reply);
                     events.push(DictionaryEvent::Lookup { result });
-                    if complete {
-                        state.active_lookup = None;
-                    }
                 }
             }
             let status = self.downloads.status();

@@ -196,6 +196,36 @@ fn a_newer_lookup_drops_the_older_reply() {
 }
 
 #[test]
+fn show_opens_another_matching_dictionary_for_the_same_lookup() {
+    let waker = TestWaker::new();
+    let (dir, app) = test_app(waker);
+    write_stardict(&dir.path().join("files/verso/dictionaries/a.ifo"), "Alpha", &[("cat", "first definition")]);
+    write_stardict(&dir.path().join("files/verso/dictionaries/b.ifo"), "Beta", &[("cat", "second definition")]);
+    let dictionary = app.dictionary().unwrap();
+
+    let request = dictionary.lookup("cat".into(), Some("en".into())).unwrap();
+    let events = wait_dictionary(
+        &dictionary,
+        |event| matches!(event, DictionaryEvent::Lookup { result } if result.request_id == request && result.complete),
+    );
+    let first = complete_lookup(&events, request).expect("complete lookup");
+    assert_eq!(first.matches.len(), 2);
+    let shown = first.dictionary.as_ref().unwrap().id.clone();
+    let other = first.matches.iter().find(|m| m.dictionary_id != shown).unwrap().dictionary_id.clone();
+
+    dictionary.show(other.clone()).unwrap();
+    let events = wait_dictionary(&dictionary, |event| {
+        matches!(event, DictionaryEvent::Lookup { result }
+            if result.request_id == request && result.dictionary.as_ref().is_some_and(|d| d.id == other))
+    });
+    let second = complete_lookup(&events, request).expect("the other dictionary's definition");
+    let entry = &second.dictionary.as_ref().unwrap().entries[0];
+    assert!(entry.blocks.iter().any(|b| b.text.contains("definition")));
+    assert_ne!(second.dictionary.as_ref().unwrap().name, first.dictionary.as_ref().unwrap().name);
+    assert_eq!(second.matches.len(), 2);
+}
+
+#[test]
 fn a_download_refused_by_battery_says_why() {
     let waker = TestWaker::new();
     let (_dir, app) = test_app(waker);

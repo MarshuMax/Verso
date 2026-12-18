@@ -289,6 +289,7 @@ private fun SelectionMenuContent(selection: ReaderSelection, actions: ReaderActi
             modifier = Modifier.blockPointerInput().padding(horizontal = 4.dp, vertical = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            MenuTextButton(label = tr("reader-selection-lookup"), onClick = actions.onSelectionLookup)
             MenuTextButton(
                 label = tr("reader-selection-highlight"),
                 enabled = selection.canSave,

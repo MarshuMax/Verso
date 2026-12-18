@@ -22,6 +22,8 @@ import uniffi.verso_mobile.BarSettings as RustBarSettings
 import uniffi.verso_mobile.BookDetails as RustBookDetails
 import uniffi.verso_mobile.BookItem as RustBookItem
 import uniffi.verso_mobile.BookStatus as RustBookStatus
+import uniffi.verso_mobile.Dictionary as RustDictionary
+import uniffi.verso_mobile.DictionaryEvent as RustDictionaryEvent
 import uniffi.verso_mobile.HomeBook as RustHomeBook
 import uniffi.verso_mobile.HomeSnapshot as RustHomeSnapshot
 import uniffi.verso_mobile.ImportException
@@ -34,6 +36,15 @@ import uniffi.verso_mobile.LibraryQuery as RustLibraryQuery
 import uniffi.verso_mobile.LibrarySnapshot as RustLibrarySnapshot
 import uniffi.verso_mobile.LibrarySort as RustLibrarySort
 import uniffi.verso_mobile.LibraryStatus as RustLibraryStatus
+import uniffi.verso_mobile.LookupBlock as RustLookupBlock
+import uniffi.verso_mobile.LookupBlockKind as RustLookupBlockKind
+import uniffi.verso_mobile.LookupDictionary as RustLookupDictionary
+import uniffi.verso_mobile.LookupEntry as RustLookupEntry
+import uniffi.verso_mobile.LookupError as RustLookupError
+import uniffi.verso_mobile.LookupMatch as RustLookupMatch
+import uniffi.verso_mobile.LookupResult as RustLookupResult
+import uniffi.verso_mobile.LookupSpan as RustLookupSpan
+import uniffi.verso_mobile.LookupState as RustLookupState
 import uniffi.verso_mobile.MobileException
 import uniffi.verso_mobile.PageLayoutSettings as RustPageLayoutSettings
 import uniffi.verso_mobile.ParagraphsMode as RustParagraphsMode
@@ -75,6 +86,9 @@ class AndroidVersoCore(
 
     private var app: App? = null
     private var library: LibraryHandle? = null
+    private var dictionary: RustDictionary? = null
+    private val lookups = MutableSharedFlow<LookupResult>(extraBufferCapacity = 32)
+    override val lookupResults: SharedFlow<LookupResult> = lookups.asSharedFlow()
     private val activeReader = MutableStateFlow<AndroidReaderSession?>(null)
     private var rustStrings: RustStrings? = null
     override val reader: StateFlow<ReaderSession?> = activeReader.asStateFlow()
@@ -247,6 +261,33 @@ class AndroidVersoCore(
             }
         }
 
+    override suspend fun lookupWord(text: String): Long? = onDispatcher {
+        try {
+            dictionaryObject()?.lookup(text, null)?.toLong()
+        } catch (e: MobileException) {
+            VersoLog.e("VersoCore", "lookup failed: $e")
+            null
+        }
+    }
+
+    override suspend fun showLookupDictionary(dictionaryId: String) {
+        onDispatcher {
+            try {
+                dictionaryObject()?.show(dictionaryId)
+            } catch (e: MobileException) {
+                VersoLog.e("VersoCore", "show failed: $e")
+            }
+        }
+    }
+
+    /** The app's dictionary object, started on first use; only on the dispatcher. */
+    private fun dictionaryObject(): RustDictionary? {
+        dictionary?.let { return it }
+        val started = app?.dictionary() ?: return null
+        dictionary = started
+        return started
+    }
+
     override suspend fun openReader(bookId: String, screen: ReaderScreen): OpenReaderResult =
         suspendCancellableCoroutine { continuation ->
             val posted = dispatcher.post {
@@ -264,6 +305,12 @@ class AndroidVersoCore(
     private fun openReaderNow(bookId: String, screen: ReaderScreen): OpenReaderResult {
         val app = app ?: return OpenReaderResult.NotReady
         return try {
+            // The reader prepares the book's language only once the dictionary exists.
+            try {
+                dictionaryObject()
+            } catch (e: MobileException) {
+                VersoLog.w("VersoCore", "dictionary start failed: $e")
+            }
             val session = AndroidReaderSession(bookId, app.openReader(bookId, screen.toRust()), dispatcher) { ended ->
                 if (activeReader.value === ended) activeReader.value = null
             }
@@ -316,9 +363,11 @@ class AndroidVersoCore(
                 activeReader.value?.end(saved = true)
                 activeReader.value = null
                 library?.close()
+                dictionary?.close()
                 app?.close()
                 rustStrings?.close()
                 library = null
+                dictionary = null
                 app = null
                 rustStrings = null
                 stringsFlow.value = null
@@ -370,6 +419,10 @@ class AndroidVersoCore(
         } catch (_: Exception) {
         }
         try {
+            dictionary?.close()
+        } catch (_: Exception) {
+        }
+        try {
             app?.close()
         } catch (_: Exception) {
         }
@@ -378,6 +431,7 @@ class AndroidVersoCore(
         } catch (_: Exception) {
         }
         library = null
+        dictionary = null
         app = null
         rustStrings = null
         stringsFlow.value = null
@@ -404,6 +458,21 @@ class AndroidVersoCore(
             activeReader.value?.drain()
         } catch (t: Throwable) {
             VersoLog.e("VersoCore", "reader drain failed: $t")
+        }
+        try {
+            drainDictionary()
+        } catch (t: Throwable) {
+            VersoLog.e("VersoCore", "dictionary drain failed: $t")
+        }
+    }
+
+    private fun drainDictionary() {
+        val dictionary = dictionary ?: return
+        for (event in dictionary.drain()) {
+            // Pack snapshots and manage failures are mapped with the Dictionaries screen.
+            if (event is RustDictionaryEvent.Lookup && !lookups.tryEmit(event.result.toModel())) {
+                VersoLog.w("VersoCore", "lookup result dropped: a collector is behind")
+            }
         }
     }
 
@@ -465,6 +534,74 @@ class AndroidVersoCore(
         }
     }
 }
+
+private fun RustLookupResult.toModel() = LookupResult(
+    requestId = requestId.toLong(),
+    query = query,
+    state = state.toModel(),
+    complete = complete,
+    preparing = preparing?.let { LookupPreparing(it.dictionaryId, it.dictionaryName) },
+    dictionary = dictionary?.toModel(),
+    matches = matches.map { it.toModel() },
+    error = error?.toModel(),
+)
+
+private fun RustLookupState.toModel() = when (this) {
+    RustLookupState.FOUND -> LookupState.Found
+    RustLookupState.NOT_FOUND -> LookupState.NotFound
+    RustLookupState.NO_DICTIONARIES -> LookupState.NoDictionaries
+    RustLookupState.DISABLED -> LookupState.Disabled
+    RustLookupState.SEARCHING -> LookupState.Searching
+    RustLookupState.INDEXING -> LookupState.Indexing
+    RustLookupState.ERROR -> LookupState.Error
+}
+
+private fun RustLookupError.toModel(): LookupError = when (this) {
+    is RustLookupError.QueryTooLong -> LookupError.QueryTooLong(maxChars.toInt())
+    is RustLookupError.ReadFailed -> LookupError.ReadFailed
+}
+
+private fun RustLookupDictionary.toModel() = LookupDictionary(
+    id = id,
+    name = name,
+    baseForms = baseForms?.let { LookupBaseForms(it.query, it.count.toInt(), it.parts) },
+    entries = entries.map { it.toModel() },
+)
+
+private fun RustLookupEntry.toModel() = LookupEntry(headword = headword, blocks = blocks.map { it.toModel() })
+
+private fun RustLookupBlock.toModel() = LookupBlock(
+    kind = kind.toModel(),
+    depth = depth.toInt(),
+    text = text,
+    spans = spans.map { it.toModel() },
+)
+
+private fun RustLookupBlockKind.toModel() = when (this) {
+    RustLookupBlockKind.TEXT -> LookupBlockKind.Text
+    RustLookupBlockKind.HEADING -> LookupBlockKind.Heading
+    RustLookupBlockKind.GAP -> LookupBlockKind.Gap
+    RustLookupBlockKind.RULE -> LookupBlockKind.Rule
+    RustLookupBlockKind.NOTICE_NO_TEXT -> LookupBlockKind.NoticeNoText
+    RustLookupBlockKind.NOTICE_OMITTED -> LookupBlockKind.NoticeOmitted
+}
+
+private fun RustLookupSpan.toModel() = LookupSpan(
+    start = start.toInt(),
+    end = end.toInt(),
+    bold = bold,
+    italic = italic,
+    muted = muted,
+    phonetic = phonetic,
+    link = link,
+)
+
+private fun RustLookupMatch.toModel() = LookupMatch(
+    dictionaryId = dictionaryId,
+    dictionaryName = dictionaryName,
+    query = query,
+    headwords = headwords,
+)
 
 private class RustStringsAdapter(private val strings: RustStrings) : Strings {
     override val code: String get() = strings.code()

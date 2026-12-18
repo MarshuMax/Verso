@@ -13,6 +13,7 @@ import app.versoreader.shared.core.LibraryListing
 import app.versoreader.shared.core.LibraryQuery
 import app.versoreader.shared.core.LibrarySnapshot
 import app.versoreader.shared.core.LibraryStatus
+import app.versoreader.shared.core.LookupResult
 import app.versoreader.shared.core.OpenReaderResult
 import app.versoreader.shared.core.PageLayoutSettings
 import app.versoreader.shared.core.ParagraphsMode
@@ -124,6 +125,20 @@ class FakeVersoCore : VersoCore {
                 if (pendingImports[requestId] === continuation) pendingImports.remove(requestId)
             }
         }
+    }
+
+    override val lookupResults = MutableSharedFlow<LookupResult>(extraBufferCapacity = 16)
+    val lookups = mutableListOf<String>()
+    val shownDictionaries = mutableListOf<String>()
+    var nextLookupId = 0L
+
+    override suspend fun lookupWord(text: String): Long {
+        lookups += text
+        return ++nextLookupId
+    }
+
+    override suspend fun showLookupDictionary(dictionaryId: String) {
+        shownDictionaries += dictionaryId
     }
 
     /** The session [openReader] opened last; null once it ended. */

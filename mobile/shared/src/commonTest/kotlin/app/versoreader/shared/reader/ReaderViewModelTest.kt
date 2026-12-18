@@ -7,6 +7,11 @@ import app.versoreader.shared.core.AnnotationsSnapshot
 import app.versoreader.shared.core.ContentsEntry
 import app.versoreader.shared.core.HighlightColor
 import app.versoreader.shared.core.HighlightStyle
+import app.versoreader.shared.core.LookupDictionary
+import app.versoreader.shared.core.LookupEntry
+import app.versoreader.shared.core.LookupMatch
+import app.versoreader.shared.core.LookupResult
+import app.versoreader.shared.core.LookupState
 import app.versoreader.shared.core.ReaderContents
 import app.versoreader.shared.core.ReaderEvent
 import app.versoreader.shared.core.ReaderFootnote
@@ -763,6 +768,7 @@ class ReaderViewModelTest {
         advanceUntilIdle()
         viewModel.startSelection(120, 200)
         advanceUntilIdle()
+        viewModel.dragSelection(300, 200)
         viewModel.endSelectionTouch()
         advanceUntilIdle()
         viewModel.openSelectionNote()
@@ -982,6 +988,7 @@ class ReaderViewModelTest {
         advanceUntilIdle()
         viewModel.startSelection(120, 200)
         advanceUntilIdle()
+        viewModel.dragSelection(300, 200)
         viewModel.endSelectionTouch()
         advanceUntilIdle()
         viewModel.openSelectionNote()
@@ -1402,6 +1409,102 @@ class ReaderViewModelTest {
         advanceUntilIdle()
         assertNull(viewModel.state.value.viewer)
         assertEquals(ReaderMessage.ImageFailed, viewModel.state.value.notice?.message)
+        viewModel.viewModelScope.cancel()
+    }
+
+    private fun lookupResult(id: Long, query: String, dictionary: String = "Alpha") = LookupResult(
+        requestId = id,
+        query = query,
+        state = LookupState.Found,
+        complete = true,
+        preparing = null,
+        dictionary = LookupDictionary(
+            id = dictionary,
+            name = dictionary,
+            baseForms = null,
+            entries = listOf(LookupEntry(query, emptyList())),
+        ),
+        matches = listOf(
+            LookupMatch("Alpha", "Alpha", query, listOf(query)),
+            LookupMatch("Beta", "Beta", query, listOf(query)),
+        ),
+        error = null,
+    )
+
+    @Test
+    fun aLookupForANewWordDropsTheOldResult() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val viewModel = ReaderViewModel(core, FakePageDecoder(), FakeSharing())
+        val session = open(core, viewModel)
+        advanceUntilIdle()
+
+        session.showSelection(selection("cat"))
+        advanceUntilIdle()
+        viewModel.lookupSelection()
+        advanceUntilIdle()
+        assertEquals(listOf("cat"), core.lookups)
+        assertEquals("cat", viewModel.annotations.value.selection?.text, "the selection stays under the card")
+        assertNull(viewModel.state.value.lookup?.result, "searching until the core answers")
+        core.lookupResults.emit(lookupResult(1, "cat"))
+        advanceUntilIdle()
+        assertEquals("cat", viewModel.state.value.lookup?.result?.query)
+
+        session.showSelection(selection("dog"))
+        advanceUntilIdle()
+        viewModel.lookupSelection()
+        advanceUntilIdle()
+        assertEquals("dog", viewModel.state.value.lookup?.query)
+        assertNull(viewModel.state.value.lookup?.result, "the old definition is gone at once")
+        core.lookupResults.emit(lookupResult(1, "cat"))
+        advanceUntilIdle()
+        assertNull(viewModel.state.value.lookup?.result, "a late answer for the old word is ignored")
+        core.lookupResults.emit(lookupResult(2, "dog"))
+        advanceUntilIdle()
+        assertEquals("dog", viewModel.state.value.lookup?.result?.query)
+
+        viewModel.showLookupDictionary("Beta")
+        advanceUntilIdle()
+        assertEquals(listOf("Beta"), core.shownDictionaries)
+
+        viewModel.onSystemBack()
+        assertNull(viewModel.state.value.lookup)
+        assertNull(viewModel.annotations.value.selection, "closing the card clears the selection")
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun aSingleWordLongPressOpensTheCardAndADragStillGivesTheMenu() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val viewModel = ReaderViewModel(core, FakePageDecoder(), FakeSharing())
+        val session = open(core, viewModel)
+        advanceUntilIdle()
+        session.updateAnnotations(snapshot(emptyList()))
+        advanceUntilIdle()
+
+        viewModel.startSelection(120, 200)
+        advanceUntilIdle()
+        viewModel.dragSelection(124, 203)
+        viewModel.endSelectionTouch()
+        advanceUntilIdle()
+        assertEquals(listOf("word"), core.lookups)
+        assertTrue(viewModel.state.value.lookup?.fromSelection == true)
+        assertFalse(viewModel.annotations.value.selectionMenu, "the card replaces the menu")
+        assertEquals("word", viewModel.annotations.value.selection?.text)
+
+        viewModel.highlightLookup()
+        advanceUntilIdle()
+        assertNull(viewModel.state.value.lookup, "Highlight closes the card")
+        assertEquals(1, session.highlightSelectionCalls.size)
+
+        core.lookups.clear()
+        viewModel.startSelection(120, 200)
+        advanceUntilIdle()
+        viewModel.dragSelection(220, 200)
+        viewModel.endSelectionTouch()
+        advanceUntilIdle()
+        assertTrue(core.lookups.isEmpty(), "a dragged passage waits for the menu")
+        assertNull(viewModel.state.value.lookup)
+        assertTrue(viewModel.annotations.value.selectionMenu)
         viewModel.viewModelScope.cancel()
     }
 }
