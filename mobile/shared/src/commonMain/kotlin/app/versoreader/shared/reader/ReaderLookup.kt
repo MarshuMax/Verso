@@ -74,6 +74,7 @@ internal fun ReaderLookupCard(
     onLookup: (String) -> Unit,
     onHighlight: () -> Unit,
     onNote: () -> Unit,
+    onOpenDictionaries: () -> Unit,
     onClose: () -> Unit,
 ) {
     val density = LocalDensity.current
@@ -140,7 +141,7 @@ internal fun ReaderLookupCard(
                         .verticalScroll(rememberScrollState())
                         .padding(end = 8.dp),
                 ) {
-                    LookupBody(lookup, onLookup)
+                    LookupBody(lookup, onLookup, onOpenDictionaries)
                 }
                 if (lookup.fromSelection) {
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
@@ -156,7 +157,7 @@ internal fun ReaderLookupCard(
 }
 
 @Composable
-private fun LookupBody(lookup: ReaderLookupUi, onLookup: (String) -> Unit) {
+private fun LookupBody(lookup: ReaderLookupUi, onLookup: (String) -> Unit, onOpenDictionaries: () -> Unit) {
     val result = lookup.result
     if (result == null) {
         LookupProgress(tr("lookup-searching"))
@@ -171,8 +172,8 @@ private fun LookupBody(lookup: ReaderLookupUi, onLookup: (String) -> Unit) {
         )
         LookupState.NotFound ->
             LookupMessage(tr("lookup-not-found", mapOf("query" to isolateBidi(result.query))))
-        LookupState.NoDictionaries -> LookupMessage(tr("lookup-missing"))
-        LookupState.Disabled -> LookupMessage(tr("lookup-disabled"))
+        LookupState.NoDictionaries -> LookupMessageWithDictionaries(tr("lookup-missing"), onOpenDictionaries)
+        LookupState.Disabled -> LookupMessageWithDictionaries(tr("lookup-disabled"), onOpenDictionaries)
         LookupState.Error -> LookupMessage(
             when (result.error) {
                 is LookupError.QueryTooLong -> tr("lookup-error-too-long")
@@ -191,6 +192,15 @@ private fun LookupProgress(text: String) {
     ) {
         CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
         Text(text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+/** A message that points at the Dictionaries screen, with a button that opens it. */
+@Composable
+private fun LookupMessageWithDictionaries(text: String, onOpenDictionaries: () -> Unit) {
+    Column {
+        LookupMessage(text)
+        TextButton(onClick = onOpenDictionaries) { Text(tr("dictionaries-title")) }
     }
 }
 

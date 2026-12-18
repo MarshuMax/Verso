@@ -4,7 +4,10 @@ import android.app.Application
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.ProcessLifecycleOwner
+import app.versoreader.shared.core.AndroidBatteryMonitor
+import app.versoreader.shared.core.AndroidNetworkMonitor
 import app.versoreader.shared.core.AndroidSharing
+import app.versoreader.shared.core.BatteryMonitor
 import app.versoreader.shared.core.AndroidVersoCore
 import app.versoreader.shared.core.Sharing
 import app.versoreader.shared.core.VersoCore
@@ -37,17 +40,21 @@ class VersoApplication : Application() {
         private set
     lateinit var linkOpener: LinkOpener
         private set
+    lateinit var battery: BatteryMonitor
+        private set
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     override fun onCreate() {
         super.onCreate()
         importer = AndroidImporter(this)
         sharing = AndroidSharing(this)
+        battery = AndroidBatteryMonitor(this)
         core = AndroidVersoCore(
             filesDir = filesDir.absolutePath,
             cacheDir = cacheDir.absolutePath,
             assets = assets,
             engineMarker = engineMarker(),
+            network = AndroidNetworkMonitor(this),
         )
         coverLoader = CoverLoader(core)
         imageLoader = versoImageLoader(this, coverLoader)

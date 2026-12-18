@@ -225,3 +225,41 @@ reader-external-link-title = Open link?
 reader-external-link-open = Open
 reader-image-close = Close picture
 reader-image-loading = Loading picture
+
+dictionaries-title = Dictionaries
+dictionaries-installed = Installed
+dictionaries-available = Get more
+dictionaries-none-installed = No dictionaries yet. Download one below.
+dictionaries-none-available = There are no more dictionaries to download.
+dictionaries-loading = Loading the list of dictionaries…
+dictionaries-words =
+    { $count ->
+        [one] { $count } word
+       *[other] { $count } words
+    }
+dictionaries-unreadable = Couldn't be read
+dictionaries-languages = { $from } → { $to }
+dictionaries-thesaurus = Thesaurus
+dictionaries-download = Download
+dictionaries-update = Update
+dictionaries-remove = Remove
+dictionaries-retry = Try again
+dictionaries-remove-title = Remove dictionary?
+dictionaries-remove-body = “{ $name }” will be removed from this device. You can download it again later.
+dictionaries-queued = Waiting…
+dictionaries-preparing = Preparing…
+dictionaries-downloading = Downloading { $done } of { $total }
+dictionaries-unpacking = Unpacking…
+dictionaries-installing = Installing…
+dictionaries-removing = Removing…
+dictionaries-error-low-battery = The battery is at { $percent }%. Charge it to at least { $minimum }% or plug in the phone, then try again.
+dictionaries-error-no-space = There isn't enough free space on your device. This needs { $needed } and { $free } is free.
+dictionaries-error-disk-full = Your device ran out of space. Free some space and try again.
+dictionaries-error-no-network = The phone isn't online. Connect to the internet and try again.
+dictionaries-error-connection = Couldn't reach the dictionary server. Try again in a moment.
+dictionaries-error-damaged = The download couldn't be verified. Try again.
+dictionaries-error-update-app = This needs a newer version of Verso. Update the app and try again.
+dictionaries-error-stale = The list of dictionaries has changed. Try again.
+dictionaries-error-failed = Something went wrong. Try again.
+dictionaries-error-unknown = That dictionary is no longer installed.
+dictionaries-error-save = Couldn't save that change. Try again.

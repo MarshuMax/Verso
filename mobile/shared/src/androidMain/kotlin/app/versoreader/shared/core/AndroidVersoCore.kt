@@ -22,7 +22,16 @@ import uniffi.verso_mobile.BarSettings as RustBarSettings
 import uniffi.verso_mobile.BookDetails as RustBookDetails
 import uniffi.verso_mobile.BookItem as RustBookItem
 import uniffi.verso_mobile.BookStatus as RustBookStatus
+import uniffi.verso_mobile.BatteryReading as RustBatteryReading
 import uniffi.verso_mobile.Dictionary as RustDictionary
+import uniffi.verso_mobile.DictionaryManageError as RustDictionaryManageError
+import uniffi.verso_mobile.InstalledDictionary as RustInstalledDictionary
+import uniffi.verso_mobile.PackError as RustPackError
+import uniffi.verso_mobile.PackInfo as RustPackInfo
+import uniffi.verso_mobile.PackKind as RustPackKind
+import uniffi.verso_mobile.PackStep as RustPackStep
+import uniffi.verso_mobile.PackVariant as RustPackVariant
+import uniffi.verso_mobile.PacksSnapshot as RustPacksSnapshot
 import uniffi.verso_mobile.DictionaryEvent as RustDictionaryEvent
 import uniffi.verso_mobile.HomeBook as RustHomeBook
 import uniffi.verso_mobile.HomeSnapshot as RustHomeSnapshot
@@ -68,6 +77,7 @@ class AndroidVersoCore(
     private val cacheDir: String,
     assets: AssetManager,
     engineMarker: String,
+    private val network: AndroidNetworkMonitor? = null,
 ) : VersoCore {
     private val snapshot = MutableStateFlow<LibrarySnapshot?>(null)
     private val status = MutableStateFlow<LibraryStatus?>(null)
@@ -88,6 +98,10 @@ class AndroidVersoCore(
     private var library: LibraryHandle? = null
     private var dictionary: RustDictionary? = null
     private val lookups = MutableSharedFlow<LookupResult>(extraBufferCapacity = 32)
+    private val packsFlow = MutableStateFlow<PacksSnapshot?>(null)
+    private val manageFailures = MutableSharedFlow<DictionaryManageError>(extraBufferCapacity = 16)
+    override val packs: StateFlow<PacksSnapshot?> = packsFlow.asStateFlow()
+    override val dictionaryFailures: SharedFlow<DictionaryManageError> = manageFailures.asSharedFlow()
     override val lookupResults: SharedFlow<LookupResult> = lookups.asSharedFlow()
     private val activeReader = MutableStateFlow<AndroidReaderSession?>(null)
     private var rustStrings: RustStrings? = null
@@ -280,6 +294,59 @@ class AndroidVersoCore(
         }
     }
 
+    override suspend fun refreshPacks() {
+        onDispatcher {
+            try {
+                val dictionary = dictionaryObject() ?: return@onDispatcher
+                // The snapshot shows what is saved before the fresh catalog arrives.
+                packsFlow.value = dictionary.packs().toModel()
+                dictionary.refresh()
+            } catch (e: MobileException) {
+                VersoLog.e("VersoCore", "refresh packs failed: $e")
+            }
+        }
+    }
+
+    override suspend fun installPack(id: String, battery: BatteryReading) {
+        onDispatcher {
+            try {
+                dictionaryObject()?.installPack(id, RustBatteryReading(battery.percent.coerceIn(0, 100).toUByte(), battery.charging))
+            } catch (e: MobileException) {
+                VersoLog.e("VersoCore", "install_pack failed: $e")
+            }
+        }
+    }
+
+    override suspend fun cancelPack(id: String) {
+        onDispatcher {
+            try {
+                dictionaryObject()?.cancelPack(id)
+            } catch (e: MobileException) {
+                VersoLog.e("VersoCore", "cancel_pack failed: $e")
+            }
+        }
+    }
+
+    override suspend fun removePack(id: String) {
+        onDispatcher {
+            try {
+                dictionaryObject()?.removePack(id)
+            } catch (e: MobileException) {
+                VersoLog.e("VersoCore", "remove_pack failed: $e")
+            }
+        }
+    }
+
+    override suspend fun setDictionaryEnabled(dictionaryId: String, enabled: Boolean) {
+        onDispatcher {
+            try {
+                dictionaryObject()?.setDictionaryEnabled(dictionaryId, enabled)
+            } catch (e: MobileException) {
+                VersoLog.e("VersoCore", "set_dictionary_enabled failed: $e")
+            }
+        }
+    }
+
     /** The app's dictionary object, started on first use; only on the dispatcher. */
     private fun dictionaryObject(): RustDictionary? {
         dictionary?.let { return it }
@@ -347,6 +414,7 @@ class AndroidVersoCore(
     fun close() {
         if (!closed.compareAndSet(false, true)) return
         val done = CountDownLatch(1)
+        network?.stop()
         val posted = dispatcher.post {
             pendingListings.values.forEach { if (it.isActive) it.resume(null) }
             pendingListings.clear()
@@ -371,6 +439,7 @@ class AndroidVersoCore(
                 app = null
                 rustStrings = null
                 stringsFlow.value = null
+                packsFlow.value = null
                 home.value = null
             } finally {
                 done.countDown()
@@ -403,6 +472,10 @@ class AndroidVersoCore(
             rustStrings = strings
             stringsFlow.value = RustStringsAdapter(strings)
             library = app.library()
+            network?.let { monitor ->
+                app.setNetworkLink(monitor.current())
+                monitor.start { link -> dispatcher.post { this.app?.setNetworkLink(link) } }
+            }
             openErrorFlow.value = null
             drain()
         } catch (e: Exception) {
@@ -469,9 +542,14 @@ class AndroidVersoCore(
     private fun drainDictionary() {
         val dictionary = dictionary ?: return
         for (event in dictionary.drain()) {
-            // Pack snapshots and manage failures are mapped with the Dictionaries screen.
-            if (event is RustDictionaryEvent.Lookup && !lookups.tryEmit(event.result.toModel())) {
-                VersoLog.w("VersoCore", "lookup result dropped: a collector is behind")
+            when (event) {
+                is RustDictionaryEvent.Lookup -> if (!lookups.tryEmit(event.result.toModel())) {
+                    VersoLog.w("VersoCore", "lookup result dropped: a collector is behind")
+                }
+                is RustDictionaryEvent.Packs -> packsFlow.value = event.packs.toModel()
+                is RustDictionaryEvent.ManageFailed -> if (!manageFailures.tryEmit(event.error.toModel())) {
+                    VersoLog.w("VersoCore", "dictionary failure dropped: a collector is behind")
+                }
             }
         }
     }
@@ -602,6 +680,86 @@ private fun RustLookupMatch.toModel() = LookupMatch(
     query = query,
     headwords = headwords,
 )
+
+private fun RustPacksSnapshot.toModel() = PacksSnapshot(
+    revision = revision.toLong(),
+    catalog = catalog?.packs?.map { it.toModel() },
+    fetching = fetching,
+    catalogError = catalogError?.toModel(),
+    installed = installed.map { it.toModel() },
+    dictionaries = dictionaries.map { it.toModel() },
+    working = working?.let { PackWorking(it.id, it.step.toModel()) },
+    queued = queued,
+    failed = failed.map { PackFailure(it.id, it.error.toModel()) },
+)
+
+private fun RustPackInfo.toModel() = PackInfo(
+    id = id,
+    version = version,
+    name = name,
+    description = description,
+    kind = when (kind) {
+        RustPackKind.DICTIONARY -> PackKind.Dictionary
+        RustPackKind.THESAURUS -> PackKind.Thesaurus
+    },
+    languageFrom = languageFrom,
+    languageTo = languageTo,
+    variant = when (variant) {
+        RustPackVariant.FULL -> PackVariant.Full
+        RustPackVariant.COMPACT -> PackVariant.Compact
+    },
+    downloadBytes = downloadBytes.toLong(),
+    unpackedBytes = unpackedBytes.toLong(),
+    licence = licence,
+    installedVersion = installedVersion,
+    updateAvailable = updateAvailable,
+)
+
+private fun RustInstalledDictionary.toModel() = InstalledDictionary(
+    id = id,
+    name = name,
+    packId = packId,
+    wordCount = wordCount?.toInt(),
+    enabled = enabled,
+    unreadable = error != null,
+)
+
+private fun RustPackStep.toModel(): PackStep = when (this) {
+    is RustPackStep.Preparing -> PackStep.Preparing
+    is RustPackStep.Downloading -> PackStep.Downloading(done.toLong(), total.toLong())
+    is RustPackStep.Unpacking -> PackStep.Unpacking
+    is RustPackStep.Installing -> PackStep.Installing
+    is RustPackStep.Removing -> PackStep.Removing
+}
+
+private fun RustPackError.toModel(): PackError = when (this) {
+    is RustPackError.LowBattery -> PackError.LowBattery(percent.toInt(), minimum.toInt())
+    is RustPackError.NotEnoughSpace -> PackError.NotEnoughSpace(needed.toLong(), free.toLong())
+    is RustPackError.DiskFull -> PackError.DiskFull
+    is RustPackError.NoNetwork -> PackError.NoNetwork
+    is RustPackError.Timeout -> PackError.Timeout
+    is RustPackError.Unreachable -> PackError.Unreachable
+    is RustPackError.Tls -> PackError.Tls
+    is RustPackError.HttpStatus -> PackError.HttpStatus(status.toInt())
+    is RustPackError.BadResponse -> PackError.BadResponse
+    is RustPackError.Signature -> PackError.Signature
+    is RustPackError.Damaged -> PackError.Damaged
+    is RustPackError.CatalogTooNew -> PackError.CatalogTooNew
+    is RustPackError.CatalogInvalid -> PackError.CatalogInvalid(detail)
+    is RustPackError.StaleCatalog -> PackError.StaleCatalog
+    is RustPackError.UpdateApp -> PackError.UpdateApp(version)
+    is RustPackError.NotOffered -> PackError.NotOffered
+    is RustPackError.NotInstalled -> PackError.NotInstalled
+    is RustPackError.Storage -> PackError.Storage(detail)
+    is RustPackError.Cancelled -> PackError.Cancelled
+    is RustPackError.Other -> PackError.Other(detail)
+}
+
+private fun RustDictionaryManageError.toModel(): DictionaryManageError = when (this) {
+    is RustDictionaryManageError.UnknownDictionary, is RustDictionaryManageError.UnknownSet ->
+        DictionaryManageError.UnknownDictionary
+    else -> DictionaryManageError.SaveFailed
+}
 
 private class RustStringsAdapter(private val strings: RustStrings) : Strings {
     override val code: String get() = strings.code()

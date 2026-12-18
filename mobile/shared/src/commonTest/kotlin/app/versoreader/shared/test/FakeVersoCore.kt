@@ -2,7 +2,10 @@ package app.versoreader.shared.test
 
 import app.versoreader.shared.core.BarItem
 import app.versoreader.shared.core.BarSettings
+import app.versoreader.shared.core.BatteryReading
 import app.versoreader.shared.core.BookDetails
+import app.versoreader.shared.core.DictionaryManageError
+import app.versoreader.shared.core.PacksSnapshot
 import app.versoreader.shared.core.BookStatus
 import app.versoreader.shared.core.HomeSnapshot
 import app.versoreader.shared.core.ImportError
@@ -139,6 +142,34 @@ class FakeVersoCore : VersoCore {
 
     override suspend fun showLookupDictionary(dictionaryId: String) {
         shownDictionaries += dictionaryId
+    }
+
+    override val packs = MutableStateFlow<PacksSnapshot?>(null)
+    override val dictionaryFailures = MutableSharedFlow<DictionaryManageError>(extraBufferCapacity = 16)
+    var packRefreshes = 0
+    val installs = mutableListOf<Pair<String, BatteryReading>>()
+    val cancelledPacks = mutableListOf<String>()
+    val removedPacks = mutableListOf<String>()
+    val enabledChanges = mutableListOf<Pair<String, Boolean>>()
+
+    override suspend fun refreshPacks() {
+        packRefreshes += 1
+    }
+
+    override suspend fun installPack(id: String, battery: BatteryReading) {
+        installs += id to battery
+    }
+
+    override suspend fun cancelPack(id: String) {
+        cancelledPacks += id
+    }
+
+    override suspend fun removePack(id: String) {
+        removedPacks += id
+    }
+
+    override suspend fun setDictionaryEnabled(dictionaryId: String, enabled: Boolean) {
+        enabledChanges += dictionaryId to enabled
     }
 
     /** The session [openReader] opened last; null once it ended. */

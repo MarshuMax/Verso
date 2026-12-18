@@ -26,7 +26,7 @@ class MainActivity : ComponentActivity() {
         if (savedInstanceState == null) {
             app.importer.onIntent(intent)
         }
-        setContent { App(app.core, app.importer, app.sharing, app.imageLoader, app.pageDecoder, app.linkOpener, readerDisplay) }
+        setContent { App(app.core, app.importer, app.sharing, app.imageLoader, app.pageDecoder, app.linkOpener, readerDisplay, app.battery) }
     }
 
     override fun onNewIntent(intent: Intent) {

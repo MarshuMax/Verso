@@ -32,12 +32,16 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import app.versoreader.shared.core.BatteryMonitor
 import app.versoreader.shared.core.BookItem
 import app.versoreader.shared.core.LibraryBrowse
 import app.versoreader.shared.core.LibraryGroup
 import app.versoreader.shared.core.LibrarySort
 import app.versoreader.shared.core.Sharing
 import app.versoreader.shared.core.VersoCore
+import app.versoreader.shared.dictionaries.DictionariesActions
+import app.versoreader.shared.dictionaries.DictionariesScreen
+import app.versoreader.shared.dictionaries.DictionariesViewModel
 import app.versoreader.shared.home.HomeScreen
 import app.versoreader.shared.home.HomeUiState
 import app.versoreader.shared.home.HomeViewModel
@@ -70,6 +74,7 @@ fun App(
     pageDecoder: PageDecoder,
     linkOpener: LinkOpener,
     readerDisplay: ReaderDisplay,
+    battery: BatteryMonitor,
 ) {
     val strings = core.strings.collectAsState().value
     val openError = core.openError.collectAsState().value
@@ -101,12 +106,17 @@ fun App(
                                 initializer { ReaderViewModel(core, pageDecoder, sharing, linkOpener) }
                             },
                         )
+                        val dictionariesViewModel: DictionariesViewModel = viewModel(
+                            key = "dictionaries",
+                            factory = viewModelFactory { initializer { DictionariesViewModel(core, battery) } },
+                        )
                         val homeState by homeViewModel.state.collectAsState()
+                        val dictionariesState by dictionariesViewModel.state.collectAsState()
                         val libraryState by libraryViewModel.state.collectAsState()
                         val importState by importViewModel.state.collectAsState()
                         val readerState by readerViewModel.state.collectAsState()
                         val annotationState by readerViewModel.annotations.collectAsState()
-                        val readerActions = remember(readerViewModel) {
+                        val readerActions = remember(readerViewModel, dictionariesViewModel) {
                             ReaderActions(
                                 onTap = readerViewModel::onTap,
                                 onTurn = readerViewModel::turn,
@@ -168,6 +178,10 @@ fun App(
                                 onLookupDismiss = readerViewModel::dismissLookup,
                                 onLookupHighlight = readerViewModel::highlightLookup,
                                 onLookupNote = readerViewModel::noteLookup,
+                                onOpenDictionaries = {
+                                    readerViewModel.dismissLookup()
+                                    dictionariesViewModel.open()
+                                },
                                 onFootnoteDismiss = readerViewModel::dismissFootnote,
                                 onFootnoteGoTo = readerViewModel::goToFootnote,
                                 onExternalLinkOpen = readerViewModel::openExternalLink,
@@ -247,6 +261,28 @@ fun App(
                                         actions = readerActions,
                                         display = readerDisplay,
                                     )
+                                }
+                            }
+                            if (dictionariesState.visible) {
+                                val dictionariesActions = remember(dictionariesViewModel) {
+                                    DictionariesActions(
+                                        onBack = dictionariesViewModel::close,
+                                        onRefresh = dictionariesViewModel::refresh,
+                                        onInstall = dictionariesViewModel::install,
+                                        onCancel = dictionariesViewModel::cancel,
+                                        onAskRemove = dictionariesViewModel::askRemove,
+                                        onConfirmRemove = dictionariesViewModel::confirmRemove,
+                                        onDismissRemove = dictionariesViewModel::dismissRemove,
+                                        onSetEnabled = dictionariesViewModel::setEnabled,
+                                        onNoticeShown = dictionariesViewModel::noticeShown,
+                                    )
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .background(MaterialTheme.colorScheme.background),
+                                ) {
+                                    DictionariesScreen(state = dictionariesState, actions = dictionariesActions)
                                 }
                             }
                             ImportDialogs(

@@ -73,3 +73,97 @@ data class LookupMatch(
     val query: String,
     val headwords: List<String>,
 )
+
+/** Why changing a dictionary's preferences failed. */
+enum class DictionaryManageError { UnknownDictionary, SaveFailed }
+
+/** The phone's battery, passed with each pack install; the core refuses a download on a low one. */
+data class BatteryReading(val percent: Int, val charging: Boolean)
+
+/** What a pack holds. */
+enum class PackKind { Dictionary, Thesaurus }
+
+/** A pack's size variant. */
+enum class PackVariant { Full, Compact }
+
+/** A pack offered by the catalog, or installed. */
+data class PackInfo(
+    val id: String,
+    val version: String,
+    val name: String,
+    val description: String,
+    val kind: PackKind,
+    val languageFrom: String,
+    val languageTo: String,
+    val variant: PackVariant,
+    val downloadBytes: Long,
+    val unpackedBytes: Long,
+    val licence: String,
+    /** The installed version when this pack is installed. */
+    val installedVersion: String?,
+    /** A newer catalog version is offered than the installed one. */
+    val updateAvailable: Boolean,
+)
+
+/** Why a pack download, install or removal failed, or the catalog didn't load. */
+sealed interface PackError {
+    data class LowBattery(val percent: Int, val minimum: Int) : PackError
+    data class NotEnoughSpace(val needed: Long, val free: Long) : PackError
+    data object DiskFull : PackError
+    data object NoNetwork : PackError
+    data object Timeout : PackError
+    data object Unreachable : PackError
+    data object Tls : PackError
+    data class HttpStatus(val status: Int) : PackError
+    data object BadResponse : PackError
+    data object Signature : PackError
+    data object Damaged : PackError
+    data object CatalogTooNew : PackError
+    data class CatalogInvalid(val detail: String) : PackError
+    data object StaleCatalog : PackError
+    data class UpdateApp(val version: String) : PackError
+    data object NotOffered : PackError
+    data object NotInstalled : PackError
+    data class Storage(val detail: String) : PackError
+    data object Cancelled : PackError
+    data class Other(val detail: String) : PackError
+}
+
+/** How far a pack job has got. */
+sealed interface PackStep {
+    data object Preparing : PackStep
+    data class Downloading(val done: Long, val total: Long) : PackStep
+    data object Unpacking : PackStep
+    data object Installing : PackStep
+    data object Removing : PackStep
+}
+
+data class PackWorking(val id: String, val step: PackStep)
+
+data class PackFailure(val id: String, val error: PackError)
+
+/** An installed dictionary, from a downloaded pack or the native folder. */
+data class InstalledDictionary(
+    val id: String,
+    val name: String,
+    /** The downloaded pack this dictionary came from, when it did. */
+    val packId: String?,
+    val wordCount: Int?,
+    val enabled: Boolean,
+    /** True when the dictionary couldn't be read. */
+    val unreadable: Boolean,
+)
+
+/** The pack catalog, installed packs and dictionaries, and jobs, as of one revision. */
+data class PacksSnapshot(
+    val revision: Long,
+    /** The offered packs; null until a catalog (saved or fetched) has loaded. */
+    val catalog: List<PackInfo>?,
+    val fetching: Boolean,
+    val catalogError: PackError?,
+    val installed: List<PackInfo>,
+    val dictionaries: List<InstalledDictionary>,
+    val working: PackWorking?,
+    val queued: List<String>,
+    val failed: List<PackFailure>,
+)

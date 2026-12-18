@@ -147,6 +147,7 @@ data class ReaderActions(
     val onLookupDismiss: () -> Unit,
     val onLookupHighlight: () -> Unit,
     val onLookupNote: () -> Unit,
+    val onOpenDictionaries: () -> Unit,
     val onFootnoteDismiss: () -> Unit,
     val onFootnoteGoTo: () -> Unit,
     val onExternalLinkOpen: () -> Unit,
@@ -571,6 +572,7 @@ private fun ReaderScreenBody(
                 onLookup = actions.onLookupText,
                 onHighlight = actions.onLookupHighlight,
                 onNote = actions.onLookupNote,
+                onOpenDictionaries = actions.onOpenDictionaries,
                 onClose = actions.onLookupDismiss,
             )
         }

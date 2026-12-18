@@ -83,6 +83,30 @@ interface VersoCore {
     /** Shows another matching dictionary's definition for the latest lookup. */
     suspend fun showLookupDictionary(dictionaryId: String)
 
+    /** The latest pack catalog, installed packs, dictionaries and jobs; null until the dictionaries start. */
+    val packs: StateFlow<PacksSnapshot?>
+
+    /** Why changing a dictionary's setting failed, as drained. */
+    val dictionaryFailures: SharedFlow<DictionaryManageError>
+
+    /**
+     * Starts the dictionary object if needed and loads the pack catalog (the saved one first,
+     * then a fresh one) and the installed dictionaries.
+     */
+    suspend fun refreshPacks()
+
+    /** Downloads and installs (or updates) pack [id]; the core refuses it on a low [battery]. */
+    suspend fun installPack(id: String, battery: BatteryReading)
+
+    /** Stops pack [id]'s queued or running job. */
+    suspend fun cancelPack(id: String)
+
+    /** Removes installed pack [id]. */
+    suspend fun removePack(id: String)
+
+    /** Turns one installed dictionary on or off. */
+    suspend fun setDictionaryEnabled(dictionaryId: String, enabled: Boolean)
+
     /** The one open reader session; null until a book opens and once it ended. */
     val reader: StateFlow<ReaderSession?>
 
