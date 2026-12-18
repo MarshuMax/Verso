@@ -86,12 +86,12 @@ interface ReaderSession {
     /** Clears the active selection; [ReaderEvent.Selection] follows when one was active. */
     fun clearSelection()
 
-    /** Saves the active selection as a highlight and clears it on success. */
-    fun highlightSelection(style: HighlightStyle, color: HighlightColor, note: String?)
+    /** Saves the active selection as a highlight and clears it on success; null when it can't save. */
+    suspend fun highlightSelection(style: HighlightStyle, color: HighlightColor, note: String?): String?
 
-    /** Creates a highlight from an explicit range and quotation. */
+    /** Creates a highlight from an explicit range and quotation; null when it can't save. */
     @Suppress("LongParameterList")
-    fun addHighlight(
+    suspend fun addHighlight(
         startPosition: String,
         endPosition: String,
         quotation: String,
@@ -99,7 +99,7 @@ interface ReaderSession {
         style: HighlightStyle,
         color: HighlightColor,
         note: String?,
-    )
+    ): String?
 
     /** The id of the painted highlight under page pixel (x, y), if any. */
     suspend fun annotationAt(x: Int, y: Int): String?
@@ -112,6 +112,15 @@ interface ReaderSession {
 
     /** Deletes annotation [id] (a highlight or bookmark). */
     fun deleteAnnotation(id: String)
+
+    /**
+     * Toggles the bookmark on [page] (or the displayed page), or removes every
+     * bookmark on it; asks for confirmation when one has a note.
+     */
+    suspend fun toggleBookmark(page: Int?, confirmed: Boolean): BookmarkToggle
+
+    /** Starts writing the Markdown export; `AnnotationsExported` or `AnnotationsExportFailed` follows. */
+    suspend fun exportAnnotations(): Boolean
 }
 
 /** The page area in pixels and its density. */
@@ -264,6 +273,21 @@ data class AnnotationsSnapshot(
     val canExport: Boolean,
 )
 
+/** What toggling a page bookmark did or needs. */
+enum class BookmarkToggle {
+    /** Asked for the page's opening words; the bookmark arrives in an [ReaderEvent.Annotations] event. */
+    Requested,
+
+    /** Removed every bookmark on the page. */
+    Removed,
+
+    /** A bookmark on the page has a note: ask the reader, then call again with `confirmed = true`. */
+    ConfirmNote,
+
+    /** Annotations or the layout aren't ready, or a save is still running. */
+    NotReady,
+}
+
 /** Why a book didn't open. */
 enum class ReaderFailure { Drm, Password, Missing, Damaged, StateUnreadable, Engine }
 
@@ -293,6 +317,15 @@ sealed interface ReaderEvent {
 
     /** Saving annotations failed; the snapshot stays pending for retry or flush. */
     data class AnnotationsSaveFailed(val detail: String) : ReaderEvent
+
+    /** Reading the page's opening words for a new bookmark failed. */
+    data class BookmarkFailed(val detail: String) : ReaderEvent
+
+    /** Markdown export wrote the file at [path]. */
+    data class AnnotationsExported(val path: String) : ReaderEvent
+
+    /** Markdown export failed. */
+    data class AnnotationsExportFailed(val detail: String) : ReaderEvent
 
     /** The session ended and another book can open. */
     data class Closed(val saved: Boolean) : ReaderEvent

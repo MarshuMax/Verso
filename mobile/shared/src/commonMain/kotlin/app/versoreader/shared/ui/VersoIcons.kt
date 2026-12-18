@@ -386,6 +386,87 @@ object VersoIcons {
         }.build()
     }
 
+    val Bookmark: ImageVector by lazy {
+        ImageVector.Builder(
+            name = "Bookmark",
+            defaultWidth = 24.dp,
+            defaultHeight = 24.dp,
+            viewportWidth = 24f,
+            viewportHeight = 24f,
+        ).apply {
+            path(fill = SolidColor(Color.Black)) {
+                moveTo(17f, 3f)
+                horizontalLineTo(7f)
+                curveTo(5.9f, 3f, 5f, 3.9f, 5f, 5f)
+                verticalLineTo(21f)
+                lineTo(12f, 18f)
+                lineTo(19f, 21f)
+                verticalLineTo(5f)
+                curveTo(19f, 3.9f, 18.1f, 3f, 17f, 3f)
+                close()
+            }
+        }.build()
+    }
+
+    val BookmarkBorder: ImageVector by lazy {
+        ImageVector.Builder(
+            name = "BookmarkBorder",
+            defaultWidth = 24.dp,
+            defaultHeight = 24.dp,
+            viewportWidth = 24f,
+            viewportHeight = 24f,
+        ).apply {
+            path(fill = SolidColor(Color.Black)) {
+                moveTo(7f, 3f)
+                horizontalLineTo(17f)
+                curveTo(18.1f, 3f, 19f, 3.9f, 19f, 5f)
+                verticalLineTo(21f)
+                lineTo(12f, 18f)
+                lineTo(5f, 21f)
+                verticalLineTo(5f)
+                curveTo(5f, 3.9f, 5.9f, 3f, 7f, 3f)
+                close()
+                moveTo(7f, 5f)
+                verticalLineTo(18f)
+                lineTo(12f, 15.82f)
+                lineTo(17f, 18f)
+                verticalLineTo(5f)
+                close()
+            }
+        }.build()
+    }
+
+    val MoreVert: ImageVector by lazy {
+        ImageVector.Builder(
+            name = "MoreVert",
+            defaultWidth = 24.dp,
+            defaultHeight = 24.dp,
+            viewportWidth = 24f,
+            viewportHeight = 24f,
+        ).apply {
+            path(fill = SolidColor(Color.Black)) {
+                moveTo(12f, 8f)
+                curveTo(13.1f, 8f, 14f, 7.1f, 14f, 6f)
+                curveTo(14f, 4.9f, 13.1f, 4f, 12f, 4f)
+                curveTo(10.9f, 4f, 10f, 4.9f, 10f, 6f)
+                curveTo(10f, 7.1f, 10.9f, 8f, 12f, 8f)
+                close()
+                moveTo(12f, 10f)
+                curveTo(10.9f, 10f, 10f, 10.9f, 10f, 12f)
+                curveTo(10f, 13.1f, 10.9f, 14f, 12f, 14f)
+                curveTo(13.1f, 14f, 14f, 13.1f, 14f, 12f)
+                curveTo(14f, 10.9f, 13.1f, 10f, 12f, 10f)
+                close()
+                moveTo(12f, 16f)
+                curveTo(10.9f, 16f, 10f, 16.9f, 10f, 18f)
+                curveTo(10f, 19.1f, 10.9f, 20f, 12f, 20f)
+                curveTo(13.1f, 20f, 14f, 19.1f, 14f, 18f)
+                curveTo(14f, 16.9f, 13.1f, 16f, 12f, 16f)
+                close()
+            }
+        }.build()
+    }
+
     val Settings: ImageVector by lazy {
         ImageVector.Builder(
             name = "Settings",

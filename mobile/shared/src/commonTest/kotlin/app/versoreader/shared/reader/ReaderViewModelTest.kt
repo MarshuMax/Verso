@@ -483,13 +483,37 @@ class ReaderViewModelTest {
         endPosition = end,
     )
 
-    private fun snapshot(items: List<AnnotationItem>) = AnnotationsSnapshot(
+    private fun bookmark(
+        id: String = "b1",
+        note: String? = null,
+        page: Int = 0,
+        quotation: String = "chapter start",
+    ) = AnnotationItem(
+        id = id,
+        kind = AnnotationKind.Bookmark,
+        style = HighlightStyle.Highlight,
+        color = HighlightColor.Yellow,
+        quotation = quotation,
+        note = note,
+        chapter = "Chapter 1",
+        created = "2026-01-01 10:00",
+        page = page,
+        lastPage = page,
+        startPosition = "/b/1",
+        endPosition = "/b/2",
+    )
+
+    private fun snapshot(
+        items: List<AnnotationItem>,
+        bookmarkedPages: List<Int> = emptyList(),
+        canExport: Boolean = items.isNotEmpty(),
+    ) = AnnotationsSnapshot(
         generation = 1,
         ready = true,
         resolving = false,
         items = items,
-        bookmarkedPages = emptyList(),
-        canExport = items.isNotEmpty(),
+        bookmarkedPages = bookmarkedPages,
+        canExport = canExport,
     )
 
     @Test
@@ -518,6 +542,23 @@ class ReaderViewModelTest {
         assertEquals("h1-1", viewModel.annotations.value.highlightMenu?.id, "the menu follows the new record id")
         assertEquals(1, session.annotationAtCalls.size, "nothing reloaded the annotations")
         assertEquals(listOf(true, false), session.covered)
+
+        // Editing the same note from the highlights list also updates the snapshot in place.
+        viewModel.openContents()
+        val listed = viewModel.annotations.value.annotations!!.items.single()
+        viewModel.editAnnotationNote(listed)
+        assertEquals("new note", viewModel.annotations.value.noteEditor?.text)
+        viewModel.updateNoteDraft("list note")
+        viewModel.saveNote()
+        advanceUntilIdle()
+        assertEquals(
+            listOf<Pair<String, String?>>("h1" to "new note", "h1-1" to "list note"),
+            session.noteUpdates,
+        )
+        assertNull(viewModel.annotations.value.noteEditor)
+        assertEquals(listOf("list note"), viewModel.annotations.value.annotations?.items?.map { it.note })
+        assertEquals(1, session.annotationAtCalls.size, "the list did not reload the annotations")
+        assertEquals(ReaderSheet.Contents, viewModel.state.value.sheet, "the sheet stays open after editing")
         viewModel.viewModelScope.cancel()
     }
 
@@ -555,9 +596,14 @@ class ReaderViewModelTest {
         advanceUntilIdle()
         assertEquals(ReaderMessage.AnnotationsSaveFailed, viewModel.state.value.notice?.message)
 
+        session.emit(ReaderEvent.BookmarkFailed("no page"))
+        advanceUntilIdle()
+        assertEquals(ReaderMessage.BookmarkFailed, viewModel.state.value.notice?.message)
+
         session.emit(ReaderEvent.AnnotationsLoadFailed("unreadable"))
         advanceUntilIdle()
         assertEquals(ReaderMessage.AnnotationsLoadFailed, viewModel.state.value.notice?.message)
+        assertTrue(viewModel.annotations.value.annotationsLoadFailed)
         viewModel.viewModelScope.cancel()
     }
 
@@ -737,6 +783,217 @@ class ReaderViewModelTest {
         assertTrue(session.highlightSelectionCalls.isEmpty())
         assertNull(viewModel.annotations.value.noteEditor)
         assertEquals(listOf("draft note"), viewModel.annotations.value.annotations?.items?.map { it.note })
+        assertEquals(listOf(true, false), session.covered)
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun selectingAListItemJumpsAndClosesTheSheet() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val viewModel = ReaderViewModel(core, FakePageDecoder(), FakeSharing())
+        val session = open(core, viewModel)
+        advanceUntilIdle()
+        session.updateAnnotations(snapshot(listOf(bookmark())))
+        advanceUntilIdle()
+        viewModel.openContents()
+        assertEquals(ReaderSheet.Contents, viewModel.state.value.sheet)
+
+        viewModel.selectAnnotation(viewModel.annotations.value.annotations!!.items.single())
+        advanceUntilIdle()
+        assertEquals(listOf("/b/1"), session.positions)
+        assertNull(viewModel.state.value.sheet)
+        assertFalse(viewModel.state.value.barsVisible)
+
+        val onPage = highlight(id = "h2", start = "", end = "").copy(page = 4, lastPage = 4)
+        session.updateAnnotations(snapshot(listOf(onPage)))
+        advanceUntilIdle()
+        viewModel.openContents()
+        viewModel.selectAnnotation(viewModel.annotations.value.annotations!!.items.single())
+        advanceUntilIdle()
+        assertEquals(listOf(4), session.pageJumps)
+        assertNull(viewModel.state.value.sheet)
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun removingABookmarkWithANoteAsksFirst() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val viewModel = ReaderViewModel(core, FakePageDecoder(), FakeSharing())
+        val session = open(core, viewModel)
+        advanceUntilIdle()
+        session.updateAnnotations(snapshot(listOf(bookmark(note = "remember this")), bookmarkedPages = listOf(0)))
+        advanceUntilIdle()
+
+        viewModel.toggleBookmark()
+        advanceUntilIdle()
+        assertEquals(listOf<Pair<Int?, Boolean>>(0 to false), session.bookmarkRequests)
+        assertTrue(viewModel.annotations.value.bookmarkConfirm, "a noted bookmark asks before removal")
+        assertEquals(1, viewModel.annotations.value.annotations?.items?.size)
+
+        viewModel.confirmBookmarkRemoval()
+        advanceUntilIdle()
+        assertEquals(listOf<Pair<Int?, Boolean>>(0 to false, 0 to true), session.bookmarkRequests)
+        assertFalse(viewModel.annotations.value.bookmarkConfirm)
+        assertTrue(viewModel.annotations.value.annotations?.items.isNullOrEmpty())
+        assertTrue(viewModel.annotations.value.annotations?.bookmarkedPages.isNullOrEmpty())
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun exportSharesTheFileAndReportsFailures() = runTest(dispatcher) {
+        val sharing = FakeSharing()
+        val core = FakeVersoCore()
+        val viewModel = ReaderViewModel(core, FakePageDecoder(), sharing)
+        val session = open(core, viewModel)
+        advanceUntilIdle()
+        session.updateAnnotations(snapshot(listOf(highlight())))
+        advanceUntilIdle()
+
+        viewModel.exportAnnotations()
+        advanceUntilIdle()
+        assertEquals(1, session.exportCalls)
+        assertTrue(viewModel.annotations.value.exporting)
+        session.emit(ReaderEvent.AnnotationsExported("/files/verso/exports/Book.md"))
+        advanceUntilIdle()
+        assertEquals(listOf("/files/verso/exports/Book.md"), sharing.sharedFiles)
+        assertFalse(viewModel.annotations.value.exporting)
+
+        session.emit(ReaderEvent.AnnotationsExportFailed("disk full"))
+        advanceUntilIdle()
+        assertEquals(ReaderMessage.ExportFailed, viewModel.state.value.notice?.message)
+        assertTrue(viewModel.annotations.value.exportFailed)
+        assertFalse(viewModel.annotations.value.exporting)
+
+        session.updateAnnotations(snapshot(emptyList(), canExport = false))
+        advanceUntilIdle()
+        viewModel.exportAnnotations()
+        advanceUntilIdle()
+        assertEquals(1, session.exportCalls, "export is disabled when nothing can be exported")
+
+        session.updateAnnotations(snapshot(listOf(highlight())))
+        advanceUntilIdle()
+        session.exportResult = false
+        viewModel.exportAnnotations()
+        advanceUntilIdle()
+        assertEquals(2, session.exportCalls)
+        assertEquals(ReaderMessage.ExportFailed, viewModel.state.value.notice?.message)
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun aRefusedNoteEditKeepsTheEditorOpenWithItsText() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val viewModel = ReaderViewModel(core, FakePageDecoder(), FakeSharing())
+        val session = open(core, viewModel)
+        advanceUntilIdle()
+        session.updateAnnotations(snapshot(listOf(highlight(note = "old"))))
+        advanceUntilIdle()
+        session.annotationAtResult = "h1"
+        viewModel.onTap(0.5f, 100, 100)
+        advanceUntilIdle()
+        assertEquals("h1", viewModel.annotations.value.highlightMenu?.id)
+
+        viewModel.openHighlightNote()
+        viewModel.updateNoteDraft("kept")
+        session.noteFailuresRemaining = 10
+        viewModel.saveNote()
+        advanceUntilIdle()
+        val editor = viewModel.annotations.value.noteEditor
+        assertNotNull(editor, "a refused edit keeps the editor open")
+        assertEquals("kept", editor.text)
+        assertEquals(ReaderMessage.NoteNotSaved, editor.error)
+        assertEquals("old", viewModel.annotations.value.annotations?.items?.single()?.note)
+        assertEquals(listOf(true), session.covered)
+
+        session.noteFailuresRemaining = 0
+        viewModel.saveNote()
+        advanceUntilIdle()
+        assertNull(viewModel.annotations.value.noteEditor)
+        assertEquals("kept", viewModel.annotations.value.annotations?.items?.single()?.note)
+        assertEquals(listOf(true, false), session.covered)
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun aNoteEditRetriesTheReplacedRecord() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val viewModel = ReaderViewModel(core, FakePageDecoder(), FakeSharing())
+        val session = open(core, viewModel)
+        advanceUntilIdle()
+        session.updateAnnotations(snapshot(listOf(highlight(id = "h1", note = "old"))))
+        advanceUntilIdle()
+        session.annotationAtResult = "h1"
+        viewModel.onTap(0.5f, 100, 100)
+        advanceUntilIdle()
+        viewModel.openHighlightNote()
+        viewModel.updateNoteDraft("moved")
+
+        session.updateAnnotations(snapshot(listOf(highlight(id = "h2", note = "old"))))
+        advanceUntilIdle()
+        viewModel.saveNote()
+        advanceUntilIdle()
+        assertNull(viewModel.annotations.value.noteEditor)
+        assertEquals(
+            listOf<Pair<String, String?>>("h1" to "moved", "h2" to "moved"),
+            session.noteUpdates,
+        )
+        assertEquals("moved", viewModel.annotations.value.annotations?.items?.single()?.note)
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun aRefusedStyleChangeShowsAMessage() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val viewModel = ReaderViewModel(core, FakePageDecoder(), FakeSharing())
+        val session = open(core, viewModel)
+        advanceUntilIdle()
+        session.updateAnnotations(snapshot(listOf(highlight())))
+        advanceUntilIdle()
+        session.annotationAtResult = "h1"
+        viewModel.onTap(0.5f, 100, 100)
+        advanceUntilIdle()
+        assertNotNull(viewModel.annotations.value.highlightMenu)
+
+        session.styleFailuresRemaining = 10
+        viewModel.changeHighlightStyle(HighlightStyle.Underline)
+        advanceUntilIdle()
+        assertEquals(ReaderMessage.StyleNotSaved, viewModel.state.value.notice?.message)
+        assertEquals(HighlightStyle.Highlight, viewModel.annotations.value.annotations?.items?.single()?.style)
+        assertNotNull(viewModel.annotations.value.highlightMenu)
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun aRefusedNewHighlightKeepsTheNoteEditorOpen() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val viewModel = ReaderViewModel(core, FakePageDecoder(), FakeSharing())
+        val session = open(core, viewModel)
+        advanceUntilIdle()
+        session.updateAnnotations(snapshot(emptyList()))
+        advanceUntilIdle()
+        viewModel.startSelection(120, 200)
+        advanceUntilIdle()
+        viewModel.endSelectionTouch()
+        advanceUntilIdle()
+        viewModel.openSelectionNote()
+        viewModel.updateNoteDraft("keep me")
+
+        session.highlightSaveFailuresRemaining = 10
+        viewModel.saveNote()
+        advanceUntilIdle()
+        val editor = viewModel.annotations.value.noteEditor
+        assertNotNull(editor, "a refused new highlight keeps the editor open")
+        assertEquals("keep me", editor.text)
+        assertEquals(ReaderMessage.HighlightNotSaved, editor.error)
+        assertTrue(viewModel.annotations.value.annotations?.items.isNullOrEmpty())
+        assertNotNull(viewModel.annotations.value.selection)
+        assertEquals(listOf(true), session.covered)
+
+        session.highlightSaveFailuresRemaining = 0
+        viewModel.saveNote()
+        advanceUntilIdle()
+        assertNull(viewModel.annotations.value.noteEditor)
+        assertEquals("keep me", viewModel.annotations.value.annotations?.items?.single()?.note)
         assertEquals(listOf(true, false), session.covered)
         viewModel.viewModelScope.cancel()
     }

@@ -9,6 +9,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.suspendCancellableCoroutine
+import uniffi.verso_mobile.BookmarkToggle as RustBookmarkToggle
 import uniffi.verso_mobile.HighlightColor as RustHighlightColor
 import uniffi.verso_mobile.HighlightStyle as RustHighlightStyle
 import uniffi.verso_mobile.PagePixels as RustPagePixels
@@ -100,10 +101,10 @@ internal class AndroidReaderSession(
 
     override fun clearSelection() = run("clear_selection") { it.clearSelection() }
 
-    override fun highlightSelection(style: HighlightStyle, color: HighlightColor, note: String?) =
-        run("highlight_selection") { it.highlightSelection(style.toRust(), color.toRust(), note) }
+    override suspend fun highlightSelection(style: HighlightStyle, color: HighlightColor, note: String?): String? =
+        ask("highlight_selection", null) { it.highlightSelection(style.toRust(), color.toRust(), note) }
 
-    override fun addHighlight(
+    override suspend fun addHighlight(
         startPosition: String,
         endPosition: String,
         quotation: String,
@@ -111,7 +112,7 @@ internal class AndroidReaderSession(
         style: HighlightStyle,
         color: HighlightColor,
         note: String?,
-    ) = run("add_highlight") {
+    ): String? = ask("add_highlight", null) {
         it.addHighlight(
             startPosition = startPosition,
             endPosition = endPosition,
@@ -133,6 +134,14 @@ internal class AndroidReaderSession(
         ask("set_highlight_style", null) { it.setHighlightStyle(id, style.toRust(), color.toRust()) }
 
     override fun deleteAnnotation(id: String) = run("delete_annotation") { it.deleteAnnotation(id) }
+
+    override suspend fun toggleBookmark(page: Int?, confirmed: Boolean): BookmarkToggle =
+        ask("toggle_bookmark", BookmarkToggle.NotReady) {
+            it.toggleBookmark(page?.coerceAtLeast(0)?.toUInt(), confirmed).toModel()
+        }
+
+    override suspend fun exportAnnotations(): Boolean =
+        ask("export_annotations", false) { it.exportAnnotations() }
 
     /** Publishes Rust's events; runs on the dispatcher for every wake. */
     fun drain() {
@@ -158,11 +167,12 @@ internal class AndroidReaderSession(
                     emit(ReaderEvent.AnnotationsLoadFailed(event.detail))
                 is RustReaderEvent.AnnotationsSaveFailed ->
                     emit(ReaderEvent.AnnotationsSaveFailed(event.detail))
-                // Phases 22-23 wire these up to the reader UI.
+                is RustReaderEvent.BookmarkFailed -> emit(ReaderEvent.BookmarkFailed(event.detail))
+                is RustReaderEvent.AnnotationsExported -> emit(ReaderEvent.AnnotationsExported(event.path))
+                is RustReaderEvent.AnnotationsExportFailed ->
+                    emit(ReaderEvent.AnnotationsExportFailed(event.detail))
+                // Later phases wire these up to the reader UI.
                 RustReaderEvent.AnnotationsSaved,
-                is RustReaderEvent.BookmarkFailed,
-                is RustReaderEvent.AnnotationsExported,
-                is RustReaderEvent.AnnotationsExportFailed,
                 is RustReaderEvent.Search,
                 is RustReaderEvent.Footnote,
                 is RustReaderEvent.ExternalLink,
@@ -293,6 +303,13 @@ private fun RustHighlightColor.toModel() = when (this) {
     RustHighlightColor.BLUE -> HighlightColor.Blue
     RustHighlightColor.PINK -> HighlightColor.Pink
     RustHighlightColor.GREEN -> HighlightColor.Green
+}
+
+private fun RustBookmarkToggle.toModel() = when (this) {
+    RustBookmarkToggle.REQUESTED -> BookmarkToggle.Requested
+    RustBookmarkToggle.REMOVED -> BookmarkToggle.Removed
+    RustBookmarkToggle.CONFIRM_NOTE -> BookmarkToggle.ConfirmNote
+    RustBookmarkToggle.NOT_READY -> BookmarkToggle.NotReady
 }
 
 private fun SelectionHandle.toRust() = when (this) {

@@ -3,6 +3,7 @@ package app.versoreader.shared.test
 import app.versoreader.shared.core.AnnotationItem
 import app.versoreader.shared.core.AnnotationKind
 import app.versoreader.shared.core.AnnotationsSnapshot
+import app.versoreader.shared.core.BookmarkToggle
 import app.versoreader.shared.core.HighlightColor
 import app.versoreader.shared.core.HighlightStyle
 import app.versoreader.shared.core.PagePixels
@@ -73,8 +74,15 @@ class FakeReaderSession(
     val styleUpdates = mutableListOf<Triple<String, HighlightStyle, HighlightColor>>()
     val deletedAnnotations = mutableListOf<String>()
     val annotationAtCalls = mutableListOf<Pair<Int, Int>>()
+    val bookmarkRequests = mutableListOf<Pair<Int?, Boolean>>()
+    var exportCalls = 0
+    var exportResult = true
+    var noteFailuresRemaining = 0
+    var styleFailuresRemaining = 0
+    var highlightSaveFailuresRemaining = 0
     private var editSequence = 0
     private var highlightSequence = 0
+    private var bookmarkSequence = 0
 
     fun emit(event: ReaderEvent) {
         eventChannel.trySend(event)
@@ -117,35 +125,36 @@ class FakeReaderSession(
         if (had != null) emit(ReaderEvent.Selection(null))
     }
 
-    override fun highlightSelection(style: HighlightStyle, color: HighlightColor, note: String?) {
-        val current = selection
+    override suspend fun highlightSelection(style: HighlightStyle, color: HighlightColor, note: String?): String? {
         highlightSelectionCalls += HighlightSelectionCall(style, color, note)
-        selection = null
-        if (current != null) {
-            emit(ReaderEvent.Selection(null))
-            val snapshot = annotationsSnapshot
-            if (snapshot != null) {
-                val id = "highlight-${++highlightSequence}"
-                val item = AnnotationItem(
-                    id = id,
-                    kind = AnnotationKind.Highlight,
-                    style = style,
-                    color = color,
-                    quotation = current.text,
-                    note = note?.trim()?.takeIf { it.isNotEmpty() },
-                    chapter = "",
-                    created = "",
-                    page = current.page,
-                    lastPage = current.page,
-                    startPosition = current.startPosition,
-                    endPosition = current.endPosition,
-                )
-                updateAnnotations(snapshot.copy(items = snapshot.items + item))
-            }
+        if (highlightSaveFailuresRemaining > 0) {
+            highlightSaveFailuresRemaining--
+            return null
         }
+        val current = selection ?: return null
+        selection = null
+        emit(ReaderEvent.Selection(null))
+        val snapshot = annotationsSnapshot ?: return null
+        val id = "highlight-${++highlightSequence}"
+        val item = AnnotationItem(
+            id = id,
+            kind = AnnotationKind.Highlight,
+            style = style,
+            color = color,
+            quotation = current.text,
+            note = note?.trim()?.takeIf { it.isNotEmpty() },
+            chapter = "",
+            created = "",
+            page = current.page,
+            lastPage = current.page,
+            startPosition = current.startPosition,
+            endPosition = current.endPosition,
+        )
+        updateAnnotations(snapshot.copy(items = snapshot.items + item))
+        return id
     }
 
-    override fun addHighlight(
+    override suspend fun addHighlight(
         startPosition: String,
         endPosition: String,
         quotation: String,
@@ -153,7 +162,7 @@ class FakeReaderSession(
         style: HighlightStyle,
         color: HighlightColor,
         note: String?,
-    ) {
+    ): String? {
         addHighlightCalls += AddHighlightCall(
             startPosition = startPosition,
             endPosition = endPosition,
@@ -163,7 +172,11 @@ class FakeReaderSession(
             color = color,
             note = note,
         )
-        val snapshot = annotationsSnapshot ?: return
+        if (highlightSaveFailuresRemaining > 0) {
+            highlightSaveFailuresRemaining--
+            return null
+        }
+        val snapshot = annotationsSnapshot ?: return null
         val id = "highlight-${++highlightSequence}"
         val item = AnnotationItem(
             id = id,
@@ -180,6 +193,7 @@ class FakeReaderSession(
             endPosition = endPosition,
         )
         updateAnnotations(snapshot.copy(items = snapshot.items + item))
+        return id
     }
 
     override suspend fun annotationAt(x: Int, y: Int): String? {
@@ -189,6 +203,10 @@ class FakeReaderSession(
 
     override suspend fun setAnnotationNote(id: String, note: String?): String? {
         noteUpdates += id to note
+        if (noteFailuresRemaining > 0) {
+            noteFailuresRemaining--
+            return null
+        }
         val snapshot = annotationsSnapshot ?: return null
         val index = snapshot.items.indexOfFirst { it.id == id }
         if (index < 0) return null
@@ -204,6 +222,10 @@ class FakeReaderSession(
 
     override suspend fun setHighlightStyle(id: String, style: HighlightStyle, color: HighlightColor): String? {
         styleUpdates += Triple(id, style, color)
+        if (styleFailuresRemaining > 0) {
+            styleFailuresRemaining--
+            return null
+        }
         val snapshot = annotationsSnapshot ?: return null
         val index = snapshot.items.indexOfFirst { it.id == id }
         if (index < 0) return null
@@ -220,6 +242,48 @@ class FakeReaderSession(
         deletedAnnotations += id
         val snapshot = annotationsSnapshot ?: return
         updateAnnotations(snapshot.copy(items = snapshot.items.filterNot { it.id == id }))
+    }
+
+    override suspend fun toggleBookmark(page: Int?, confirmed: Boolean): BookmarkToggle {
+        bookmarkRequests += page to confirmed
+        val snapshot = annotationsSnapshot ?: return BookmarkToggle.NotReady
+        val target = page ?: this.page.value?.page ?: return BookmarkToggle.NotReady
+        val marks = snapshot.items.filter {
+            it.kind == AnnotationKind.Bookmark && it.page == target
+        }
+        if (marks.isEmpty()) {
+            val item = AnnotationItem(
+                id = "bookmark-${++bookmarkSequence}",
+                kind = AnnotationKind.Bookmark,
+                style = HighlightStyle.Highlight,
+                color = HighlightColor.Yellow,
+                quotation = "opening words",
+                note = null,
+                chapter = "",
+                created = "",
+                page = target,
+                lastPage = target,
+                startPosition = "/bm/start",
+                endPosition = "/bm/end",
+            )
+            val pages = (snapshot.bookmarkedPages + target).distinct().sorted()
+            updateAnnotations(snapshot.copy(items = snapshot.items + item, bookmarkedPages = pages))
+            return BookmarkToggle.Requested
+        }
+        if (!confirmed && marks.any { it.note != null }) return BookmarkToggle.ConfirmNote
+        val ids = marks.map { it.id }.toSet()
+        updateAnnotations(
+            snapshot.copy(
+                items = snapshot.items.filterNot { it.id in ids },
+                bookmarkedPages = snapshot.bookmarkedPages.filterNot { it == target },
+            ),
+        )
+        return BookmarkToggle.Removed
+    }
+
+    override suspend fun exportAnnotations(): Boolean {
+        exportCalls += 1
+        return exportResult
     }
 
     private fun defaultSelection(x: Int, y: Int): ReaderSelection {

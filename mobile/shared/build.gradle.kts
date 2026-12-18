@@ -88,6 +88,7 @@ kotlin {
             implementation(libs.kotlinx.coroutines.test)
         }
         androidMain.dependencies {
+            implementation(libs.androidx.core)
             implementation("net.java.dev.jna:jna:" + libs.versions.jna.get() + "@aar")
         }
     }

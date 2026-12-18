@@ -20,4 +20,9 @@ internal fun readerMessageSpec(message: ReaderMessage): MessageSpec = when (mess
     ReaderMessage.SaveFailed -> MessageSpec("reader-error-save-failed")
     ReaderMessage.AnnotationsLoadFailed -> MessageSpec("reader-error-annotations-load-failed")
     ReaderMessage.AnnotationsSaveFailed -> MessageSpec("reader-error-annotations-save-failed")
+    ReaderMessage.BookmarkFailed -> MessageSpec("reader-error-bookmark-failed")
+    ReaderMessage.HighlightNotSaved -> MessageSpec("reader-error-highlight-not-saved")
+    ReaderMessage.NoteNotSaved -> MessageSpec("reader-error-note-not-saved")
+    ReaderMessage.StyleNotSaved -> MessageSpec("reader-error-style-not-saved")
+    ReaderMessage.ExportFailed -> MessageSpec("reader-error-export-failed")
 }

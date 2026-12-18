@@ -3,6 +3,7 @@ package app.versoreader.shared.reader
 import app.versoreader.shared.core.AnnotationItem
 import app.versoreader.shared.core.AnnotationKind
 import app.versoreader.shared.core.AnnotationsSnapshot
+import app.versoreader.shared.core.BookmarkToggle
 import app.versoreader.shared.core.HighlightColor
 import app.versoreader.shared.core.HighlightStyle
 import app.versoreader.shared.core.ReaderEvent
@@ -17,7 +18,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
-/** What a note editor saves: a new highlight from a selection, or an existing highlight's note. */
+/** What a note editor saves: a new highlight from a selection, or an existing annotation's note. */
 sealed interface ReaderNoteTarget {
     /** The selection is copied so a relayout can clear it while the note stays. */
     data class NewHighlight(
@@ -27,10 +28,21 @@ sealed interface ReaderNoteTarget {
         val startPage: Int,
     ) : ReaderNoteTarget
 
-    data class Existing(val id: String, val quotation: String) : ReaderNoteTarget
+    data class Existing(
+        val id: String,
+        val quotation: String,
+        val kind: AnnotationKind,
+        val startPosition: String,
+        val endPosition: String,
+    ) : ReaderNoteTarget
 }
 
-data class ReaderNoteEditor(val target: ReaderNoteTarget, val text: String)
+data class ReaderNoteEditor(
+    val target: ReaderNoteTarget,
+    val text: String,
+    val saving: Boolean = false,
+    val error: ReaderMessage? = null,
+)
 
 /** A highlight's menu, anchored at the page pixel where it was tapped. */
 data class ReaderHighlightMenu(
@@ -41,25 +53,33 @@ data class ReaderHighlightMenu(
     val anchorY: Int,
 )
 
-/** Selection, annotations and the menus over the reader page. */
+/** Selection, annotations, their menus and the note editor over the reader page. */
 data class ReaderAnnotationUi(
     val selection: ReaderSelection? = null,
     val annotations: AnnotationsSnapshot? = null,
     val selectionMenu: Boolean = false,
     val highlightMenu: ReaderHighlightMenu? = null,
     val noteEditor: ReaderNoteEditor? = null,
+    /** A page bookmark with a note is about to be removed; ask first. */
+    val bookmarkConfirm: Boolean = false,
+    val annotationsLoadFailed: Boolean = false,
+    /** A Markdown export is being written. */
+    val exporting: Boolean = false,
+    /** The last export failed; the sheet shows it where the export button is. */
+    val exportFailed: Boolean = false,
 )
 
 /**
- * Selection touches, menus and note editing over one [ReaderSession]. The
- * view model forwards session events here; nothing touches engine or disk
- * directly. The selection's rectangles and handle geometry come from Rust,
- * and the session clears it on turns and relayouts.
+ * Selection touches, menus, bookmarks, note editing and export over one
+ * [ReaderSession]. The view model forwards session events here; nothing
+ * touches engine or disk directly. The selection's rectangles and handle
+ * geometry come from Rust, and the session clears it on turns and relayouts.
  */
 internal class ReaderAnnotationsController(
     private val sharing: Sharing,
     private val scope: CoroutineScope,
     private val onNoteEditorCovered: (Boolean) -> Unit,
+    private val onNotice: (ReaderMessage) -> Unit,
 ) {
     private val _ui = MutableStateFlow(ReaderAnnotationUi())
     val ui: StateFlow<ReaderAnnotationUi> = _ui.asStateFlow()
@@ -67,11 +87,13 @@ internal class ReaderAnnotationsController(
     private var session: ReaderSession? = null
     private var touchActive = false
     private var showMenuOnRelease = false
+    private var bookmarkConfirmPage: Int? = null
 
     fun bind(session: ReaderSession) {
         this.session = session
         touchActive = false
         showMenuOnRelease = false
+        bookmarkConfirmPage = null
         _ui.value = ReaderAnnotationUi()
     }
 
@@ -80,6 +102,7 @@ internal class ReaderAnnotationsController(
         session = null
         touchActive = false
         showMenuOnRelease = false
+        bookmarkConfirmPage = null
         _ui.value = ReaderAnnotationUi()
         if (editorOpen) onNoteEditorCovered(false)
     }
@@ -92,14 +115,30 @@ internal class ReaderAnnotationsController(
         }
     }
 
+    fun onAnnotationsLoadFailed() {
+        _ui.update { it.copy(annotationsLoadFailed = true) }
+    }
+
+    fun onExported(path: String) {
+        _ui.update { it.copy(exporting = false, exportFailed = false) }
+        sharing.shareFile(path)
+    }
+
+    fun onExportFailed() {
+        _ui.update { it.copy(exporting = false, exportFailed = true) }
+    }
+
     fun onLayoutChanged(generation: Long) {
         val current = _ui.value
         val staleSelection = current.selection != null && current.selection.generation != generation
-        if (staleSelection || current.highlightMenu != null) {
+        val confirm = current.bookmarkConfirm
+        if (staleSelection || current.highlightMenu != null || confirm) {
+            if (confirm) bookmarkConfirmPage = null
             _ui.value = current.copy(
                 selection = if (staleSelection) null else current.selection,
                 selectionMenu = if (staleSelection) false else current.selectionMenu,
                 highlightMenu = null,
+                bookmarkConfirm = false,
             )
         }
     }
@@ -129,7 +168,11 @@ internal class ReaderAnnotationsController(
                 }
             nextMenu = item?.let { menu.copy(id = it.id) }
         }
-        _ui.value = current.copy(annotations = annotations, highlightMenu = nextMenu)
+        _ui.value = current.copy(
+            annotations = annotations,
+            highlightMenu = nextMenu,
+            annotationsLoadFailed = if (annotations.ready) false else current.annotationsLoadFailed,
+        )
     }
 
     /** Starts a long-press selection touch at page pixel (x, y). */
@@ -190,7 +233,10 @@ internal class ReaderAnnotationsController(
         val selection = _ui.value.selection ?: return
         if (!selection.canSave) return
         _ui.update { it.copy(selectionMenu = false) }
-        active.highlightSelection(HighlightStyle.Highlight, HighlightColor.Yellow, null)
+        scope.launch {
+            val id = active.highlightSelection(HighlightStyle.Highlight, HighlightColor.Yellow, null)
+            if (id == null) onNotice(ReaderMessage.HighlightNotSaved)
+        }
     }
 
     fun copySelection() {
@@ -256,10 +302,7 @@ internal class ReaderAnnotationsController(
         val item = highlightMenuItem() ?: return
         if (item.style == style) return
         val color = item.color
-        scope.launch {
-            val newId = active.setHighlightStyle(item.id, style, color)
-            if (newId != null) updateMenuId(item.id, newId)
-        }
+        scope.launch { applyHighlightStyle(active, item, style, color) }
     }
 
     fun changeHighlightColor(color: HighlightColor) {
@@ -267,17 +310,51 @@ internal class ReaderAnnotationsController(
         val item = highlightMenuItem() ?: return
         if (item.color == color) return
         val style = item.style
-        scope.launch {
-            val newId = active.setHighlightStyle(item.id, style, color)
-            if (newId != null) updateMenuId(item.id, newId)
+        scope.launch { applyHighlightStyle(active, item, style, color) }
+    }
+
+    private suspend fun applyHighlightStyle(
+        active: ReaderSession,
+        item: AnnotationItem,
+        style: HighlightStyle,
+        color: HighlightColor,
+    ) {
+        var newId = active.setHighlightStyle(item.id, style, color)
+        if (newId == null) {
+            val current = findCurrent(item.id, item.kind, item.startPosition, item.endPosition)
+            if (current != null && current.id != item.id) {
+                newId = active.setHighlightStyle(current.id, style, color)
+            }
+        }
+        if (newId != null) {
+            updateMenuId(item, newId)
+        } else {
+            onNotice(ReaderMessage.StyleNotSaved)
         }
     }
 
-    private fun updateMenuId(oldId: String, newId: String) {
+    private fun updateMenuId(item: AnnotationItem, newId: String) {
         _ui.update { current ->
-            val menu = current.highlightMenu
-            if (menu?.id == oldId) current.copy(highlightMenu = menu.copy(id = newId)) else current
+            val menu = current.highlightMenu ?: return@update current
+            val matches = menu.id == item.id ||
+                (menu.startPosition == item.startPosition && menu.endPosition == item.endPosition)
+            if (matches) current.copy(highlightMenu = menu.copy(id = newId)) else current
         }
+    }
+
+    private fun findCurrent(
+        id: String,
+        kind: AnnotationKind,
+        startPosition: String,
+        endPosition: String,
+    ): AnnotationItem? {
+        val items = _ui.value.annotations?.items.orEmpty()
+        return items.firstOrNull { it.id == id }
+            ?: items.firstOrNull {
+                it.kind == kind &&
+                    it.startPosition == startPosition &&
+                    it.endPosition == endPosition
+            }
     }
 
     fun copyHighlight() {
@@ -300,61 +377,162 @@ internal class ReaderAnnotationsController(
 
     fun openHighlightNote() {
         val item = highlightMenuItem() ?: return
+        openAnnotationNote(item)
+    }
+
+    /** Opens the note editor for a row in the highlights list. */
+    fun openAnnotationNote(item: AnnotationItem) {
         val editor = ReaderNoteEditor(
-            target = ReaderNoteTarget.Existing(id = item.id, quotation = item.quotation),
+            target = ReaderNoteTarget.Existing(
+                id = item.id,
+                quotation = item.quotation,
+                kind = item.kind,
+                startPosition = item.startPosition,
+                endPosition = item.endPosition,
+            ),
             text = item.note.orEmpty(),
         )
         _ui.update { it.copy(noteEditor = editor) }
         onNoteEditorCovered(true)
     }
 
+    fun shareAnnotation(item: AnnotationItem) {
+        sharing.shareText(item.quotation.ifBlank { item.chapter })
+    }
+
+    fun deleteAnnotation(item: AnnotationItem) {
+        session?.deleteAnnotation(item.id)
+    }
+
+    /** Writes the Markdown export; its path is shared when the export event arrives. */
+    fun exportAnnotations() {
+        val active = session ?: return
+        val snapshot = _ui.value.annotations ?: return
+        if (!snapshot.canExport || _ui.value.exporting) return
+        _ui.update { it.copy(exporting = true, exportFailed = false) }
+        scope.launch {
+            if (!active.exportAnnotations()) {
+                _ui.update { it.copy(exporting = false, exportFailed = true) }
+                onNotice(ReaderMessage.ExportFailed)
+            }
+        }
+    }
+
+    /** Toggles the bookmark on [page]; asks first when a bookmark there has a note. */
+    fun toggleBookmark(page: Int) {
+        val active = session ?: return
+        scope.launch {
+            handleBookmarkToggle(page, active.toggleBookmark(page, confirmed = false))
+        }
+    }
+
+    /** Removes the bookmarked page after the reader confirmed dropping its note. */
+    fun confirmBookmarkRemoval() {
+        val active = session ?: return
+        if (!_ui.value.bookmarkConfirm) return
+        val page = bookmarkConfirmPage ?: return
+        _ui.update { it.copy(bookmarkConfirm = false) }
+        scope.launch {
+            handleBookmarkToggle(page, active.toggleBookmark(page, confirmed = true))
+        }
+    }
+
+    fun dismissBookmarkConfirm() {
+        bookmarkConfirmPage = null
+        _ui.update { it.copy(bookmarkConfirm = false) }
+    }
+
+    private fun handleBookmarkToggle(page: Int, result: BookmarkToggle) {
+        when (result) {
+            BookmarkToggle.Requested, BookmarkToggle.Removed -> bookmarkConfirmPage = null
+            BookmarkToggle.ConfirmNote -> {
+                bookmarkConfirmPage = page
+                _ui.update { it.copy(bookmarkConfirm = true) }
+            }
+            BookmarkToggle.NotReady -> onNotice(ReaderMessage.BookmarkFailed)
+        }
+    }
+
     fun updateNoteDraft(text: String) {
         _ui.update { current ->
             val editor = current.noteEditor ?: return@update current
-            current.copy(noteEditor = editor.copy(text = text))
+            if (editor.saving) return@update current
+            current.copy(noteEditor = editor.copy(text = text, error = null))
         }
     }
 
     fun saveNote() {
         val editor = _ui.value.noteEditor ?: return
-        closeNoteEditor()
-        val note = editor.text.ifEmpty { null }
+        if (editor.saving) return
         val active = session ?: return
-        when (val target = editor.target) {
-            is ReaderNoteTarget.NewHighlight -> {
-                val selection = _ui.value.selection
-                if (selection != null &&
-                    selection.startPosition == target.startPosition &&
-                    selection.endPosition == target.endPosition &&
-                    selection.canSave
-                ) {
-                    _ui.update { it.copy(selectionMenu = false) }
-                    active.highlightSelection(HighlightStyle.Highlight, HighlightColor.Yellow, note)
-                } else {
-                    active.addHighlight(
-                        startPosition = target.startPosition,
-                        endPosition = target.endPosition,
-                        quotation = target.quotation,
-                        startPage = target.startPage,
-                        style = HighlightStyle.Highlight,
-                        color = HighlightColor.Yellow,
-                        note = note,
-                    )
-                }
+        val note = editor.text.ifEmpty { null }
+        _ui.update { it.copy(noteEditor = editor.copy(saving = true, error = null)) }
+        scope.launch {
+            val saved = when (val target = editor.target) {
+                is ReaderNoteTarget.NewHighlight -> saveNewHighlight(active, target, note)
+                is ReaderNoteTarget.Existing -> saveExistingNote(active, target, note)
             }
-            is ReaderNoteTarget.Existing -> {
-                scope.launch { active.setAnnotationNote(target.id, note) }
+            val current = _ui.value.noteEditor
+            if (current == null || current.target != editor.target) return@launch
+            if (saved) {
+                closeNoteEditor()
+            } else {
+                val message = when (editor.target) {
+                    is ReaderNoteTarget.NewHighlight -> ReaderMessage.HighlightNotSaved
+                    is ReaderNoteTarget.Existing -> ReaderMessage.NoteNotSaved
+                }
+                _ui.update { it.copy(noteEditor = current.copy(saving = false, error = message)) }
             }
         }
     }
 
+    private suspend fun saveNewHighlight(
+        active: ReaderSession,
+        target: ReaderNoteTarget.NewHighlight,
+        note: String?,
+    ): Boolean {
+        val selection = _ui.value.selection
+        if (selection != null &&
+            selection.startPosition == target.startPosition &&
+            selection.endPosition == target.endPosition &&
+            selection.canSave
+        ) {
+            _ui.update { it.copy(selectionMenu = false) }
+            active.highlightSelection(HighlightStyle.Highlight, HighlightColor.Yellow, note)?.let { return true }
+        }
+        return active.addHighlight(
+            startPosition = target.startPosition,
+            endPosition = target.endPosition,
+            quotation = target.quotation,
+            startPage = target.startPage,
+            style = HighlightStyle.Highlight,
+            color = HighlightColor.Yellow,
+            note = note,
+        ) != null
+    }
+
+    private suspend fun saveExistingNote(
+        active: ReaderSession,
+        target: ReaderNoteTarget.Existing,
+        note: String?,
+    ): Boolean {
+        active.setAnnotationNote(target.id, note)?.let { return true }
+        val current = findCurrent(target.id, target.kind, target.startPosition, target.endPosition)
+        if (current != null && current.id != target.id) {
+            return active.setAnnotationNote(current.id, note) != null
+        }
+        return false
+    }
+
     fun cancelNote() {
-        if (_ui.value.noteEditor == null) return
+        val editor = _ui.value.noteEditor ?: return
+        if (editor.saving) return
         closeNoteEditor()
     }
 
     private fun closeNoteEditor() {
+        val had = _ui.value.noteEditor != null
         _ui.update { it.copy(noteEditor = null) }
-        onNoteEditorCovered(false)
+        if (had) onNoteEditorCovered(false)
     }
 }

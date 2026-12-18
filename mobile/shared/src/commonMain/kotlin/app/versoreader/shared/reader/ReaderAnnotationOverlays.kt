@@ -144,13 +144,13 @@ internal fun DrawScope.drawReaderSelection(
     }
 }
 
-private fun styleLabel(style: HighlightStyle): String = when (style) {
+internal fun styleLabel(style: HighlightStyle): String = when (style) {
     HighlightStyle.Highlight -> "reader-highlight-style-highlight"
     HighlightStyle.Underline -> "reader-highlight-style-underline"
     HighlightStyle.Strikethrough -> "reader-highlight-style-strikethrough"
 }
 
-private fun colorLabel(color: HighlightColor): String = when (color) {
+internal fun colorLabel(color: HighlightColor): String = when (color) {
     HighlightColor.Yellow -> "reader-highlight-color-yellow"
     HighlightColor.Orange -> "reader-highlight-color-orange"
     HighlightColor.Blue -> "reader-highlight-color-blue"
@@ -449,17 +449,27 @@ internal fun ReaderNoteEditorDialog(
                         value = editor.text,
                         onValueChange = onTextChange,
                         modifier = Modifier.fillMaxWidth(),
+                        enabled = !editor.saving,
                         label = { Text(tr("reader-note-placeholder")) },
                         minLines = 3,
                         maxLines = 6,
                     )
+                    val error = editor.error
+                    if (error != null) {
+                        val spec = readerMessageSpec(error)
+                        Text(
+                            text = if (spec.args.isEmpty()) tr(spec.id) else tr(spec.id, spec.args),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        TextButton(onClick = onCancel) { Text(tr("common-cancel")) }
-                        Button(onClick = onSave) { Text(tr("common-done")) }
+                        TextButton(onClick = onCancel, enabled = !editor.saving) { Text(tr("common-cancel")) }
+                        Button(onClick = onSave, enabled = !editor.saving) { Text(tr("common-done")) }
                     }
                 }
             }

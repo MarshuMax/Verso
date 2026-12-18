@@ -3,6 +3,7 @@ package app.versoreader.shared.reader
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import app.versoreader.shared.core.AnnotationItem
 import app.versoreader.shared.core.AnnotationKind
 import app.versoreader.shared.core.ContentsEntry
 import app.versoreader.shared.core.HighlightColor
@@ -52,7 +53,10 @@ data class ReaderSlide(
 )
 
 /** A short reader message: a failed page or layout, a failed save, or annotations. */
-enum class ReaderMessage { PageFailed, Failed, SaveFailed, AnnotationsLoadFailed, AnnotationsSaveFailed }
+enum class ReaderMessage {
+    PageFailed, Failed, SaveFailed, AnnotationsLoadFailed, AnnotationsSaveFailed,
+    BookmarkFailed, HighlightNotSaved, NoteNotSaved, StyleNotSaved, ExportFailed,
+}
 
 data class ReaderNotice(val id: Long, val message: ReaderMessage)
 
@@ -100,6 +104,7 @@ class ReaderViewModel(
         sharing = sharing,
         scope = viewModelScope,
         onNoteEditorCovered = ::onNoteEditorCovered,
+        onNotice = ::showNotice,
     )
 
     /** Selection, annotations and their menus over the page. */
@@ -383,6 +388,36 @@ class ReaderViewModel(
     fun saveNote() = annotationController.saveNote()
 
     fun cancelNote() = annotationController.cancelNote()
+
+    /** Toggles the bookmark on the displayed page; a noted bookmark asks first. */
+    fun toggleBookmark() {
+        val page = _state.value.page?.page?.page ?: return
+        annotationController.toggleBookmark(page)
+    }
+
+    fun confirmBookmarkRemoval() = annotationController.confirmBookmarkRemoval()
+
+    fun dismissBookmarkConfirm() = annotationController.dismissBookmarkConfirm()
+
+    fun exportAnnotations() = annotationController.exportAnnotations()
+
+    /** Jumps to a highlight or bookmark by position or page and closes the sheet. */
+    fun selectAnnotation(item: AnnotationItem) {
+        if (item.startPosition.isEmpty() && item.page == null) return
+        val session = prepareJump() ?: return
+        if (item.startPosition.isNotEmpty()) {
+            session.goToPosition(item.startPosition)
+        } else {
+            session.goToPage(item.page!!.coerceAtLeast(0))
+        }
+        finishJump()
+    }
+
+    fun editAnnotationNote(item: AnnotationItem) = annotationController.openAnnotationNote(item)
+
+    fun shareAnnotation(item: AnnotationItem) = annotationController.shareAnnotation(item)
+
+    fun deleteAnnotation(item: AnnotationItem) = annotationController.deleteAnnotation(item)
 
     private fun onNoteEditorCovered(covered: Boolean) {
         val session = bound ?: return
@@ -776,11 +811,22 @@ class ReaderViewModel(
             is ReaderEvent.Selection -> annotationController.onEvent(event)
             is ReaderEvent.AnnotationsLoadFailed -> {
                 platform.logDebug("Reader", "annotations load failed: ${event.detail}")
+                annotationController.onAnnotationsLoadFailed()
                 showNotice(ReaderMessage.AnnotationsLoadFailed)
             }
             is ReaderEvent.AnnotationsSaveFailed -> {
                 platform.logDebug("Reader", "annotations save failed: ${event.detail}")
                 showNotice(ReaderMessage.AnnotationsSaveFailed)
+            }
+            is ReaderEvent.BookmarkFailed -> {
+                platform.logDebug("Reader", "bookmark failed: ${event.detail}")
+                showNotice(ReaderMessage.BookmarkFailed)
+            }
+            is ReaderEvent.AnnotationsExported -> annotationController.onExported(event.path)
+            is ReaderEvent.AnnotationsExportFailed -> {
+                platform.logDebug("Reader", "annotations export failed: ${event.detail}")
+                annotationController.onExportFailed()
+                showNotice(ReaderMessage.ExportFailed)
             }
             is ReaderEvent.Closed -> {}
             ReaderEvent.WorkerGone -> {

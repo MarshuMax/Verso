@@ -30,8 +30,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Slider
+import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -47,6 +50,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import app.versoreader.shared.core.AnnotationItem
 import app.versoreader.shared.core.ContentsEntry
 import app.versoreader.shared.core.PhoneSettings
 import app.versoreader.shared.core.ReaderContents
@@ -63,6 +67,7 @@ import kotlin.math.roundToInt
 internal fun ReaderSheetsHost(
     sheet: ReaderSheet,
     state: ReaderUiState,
+    annotations: ReaderAnnotationUi,
     onDismiss: () -> Unit,
     onContentsEntry: (ContentsEntry) -> Unit,
     onGoToPage: (String) -> Boolean,
@@ -72,6 +77,11 @@ internal fun ReaderSheetsHost(
     onFontSizeChange: (Float) -> Unit,
     onMarginsChange: (Int) -> Unit,
     onLineSpacingChange: (Int) -> Unit,
+    onAnnotationsExport: () -> Unit,
+    onAnnotationSelect: (AnnotationItem) -> Unit,
+    onAnnotationEditNote: (AnnotationItem) -> Unit,
+    onAnnotationShare: (AnnotationItem) -> Unit,
+    onAnnotationDelete: (AnnotationItem) -> Unit,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ModalBottomSheet(
@@ -82,7 +92,13 @@ internal fun ReaderSheetsHost(
             ReaderSheet.Contents -> ContentsSheet(
                 contents = state.contents,
                 page = state.page?.page,
+                annotations = annotations,
                 onEntry = onContentsEntry,
+                onAnnotationsExport = onAnnotationsExport,
+                onAnnotationSelect = onAnnotationSelect,
+                onAnnotationEditNote = onAnnotationEditNote,
+                onAnnotationShare = onAnnotationShare,
+                onAnnotationDelete = onAnnotationDelete,
                 onDismiss = onDismiss,
             )
             ReaderSheet.GoTo -> GoToSheet(
@@ -123,12 +139,81 @@ private fun SheetHeader(title: String, onDismiss: () -> Unit) {
     }
 }
 
+private enum class ContentsTab { Contents, Annotations }
+
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ContentsSheet(
     contents: ReaderContents?,
     page: ReaderPage?,
+    annotations: ReaderAnnotationUi,
     onEntry: (ContentsEntry) -> Unit,
+    onAnnotationsExport: () -> Unit,
+    onAnnotationSelect: (AnnotationItem) -> Unit,
+    onAnnotationEditNote: (AnnotationItem) -> Unit,
+    onAnnotationShare: (AnnotationItem) -> Unit,
+    onAnnotationDelete: (AnnotationItem) -> Unit,
     onDismiss: () -> Unit,
+) {
+    var tab by remember { mutableStateOf(ContentsTab.Contents) }
+    val canExport = annotations.annotations?.canExport == true && !annotations.exporting
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 24.dp)
+            .padding(bottom = 24.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            PrimaryTabRow(
+                selectedTabIndex = tab.ordinal,
+                modifier = Modifier.weight(1f),
+                containerColor = Color.Transparent,
+            ) {
+                Tab(
+                    selected = tab == ContentsTab.Contents,
+                    onClick = { tab = ContentsTab.Contents },
+                    text = { Text(tr("reader-contents")) },
+                )
+                Tab(
+                    selected = tab == ContentsTab.Annotations,
+                    onClick = { tab = ContentsTab.Annotations },
+                    text = { Text(tr("reader-annotations")) },
+                )
+            }
+            if (tab == ContentsTab.Annotations) {
+                TextButton(onClick = onAnnotationsExport, enabled = canExport) {
+                    Text(tr("reader-annotations-export"))
+                }
+            }
+            IconButton(onClick = onDismiss) {
+                Icon(VersoIcons.Close, contentDescription = tr("common-close"))
+            }
+        }
+        when (tab) {
+            ContentsTab.Contents -> ContentsTabContent(
+                contents = contents,
+                page = page,
+                onEntry = onEntry,
+            )
+            ContentsTab.Annotations -> AnnotationsTabContent(
+                ui = annotations,
+                onSelect = onAnnotationSelect,
+                onEditNote = onAnnotationEditNote,
+                onShare = onAnnotationShare,
+                onDelete = onAnnotationDelete,
+            )
+        }
+    }
+}
+
+@Composable
+private fun ContentsTabContent(
+    contents: ReaderContents?,
+    page: ReaderPage?,
+    onEntry: (ContentsEntry) -> Unit,
 ) {
     val entries = contents?.entries.orEmpty()
     val currentIndex = remember(contents, page) {
@@ -139,65 +224,57 @@ private fun ContentsSheet(
         }
     }
     val pending = contents == null || contents.pending
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 24.dp)
-            .padding(bottom = 24.dp),
-    ) {
-        SheetHeader(tr("reader-contents"), onDismiss)
-        if (pending) {
+    if (pending) {
+        Text(
+            text = tr("reader-contents-loading"),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(bottom = 8.dp),
+        )
+        LinearProgressIndicator(modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp))
+    }
+    if (entries.isEmpty()) {
+        if (!pending) {
             Text(
-                text = tr("reader-contents-loading"),
-                style = MaterialTheme.typography.bodyMedium,
+                text = tr("reader-contents-empty"),
+                style = MaterialTheme.typography.bodyLarge,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(bottom = 8.dp),
+                modifier = Modifier.padding(vertical = 24.dp),
             )
-            LinearProgressIndicator(modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp))
         }
-        if (entries.isEmpty()) {
-            if (!pending) {
-                Text(
-                    text = tr("reader-contents-empty"),
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(vertical = 24.dp),
-                )
-            }
-        } else {
-            LazyColumn(
-                modifier = Modifier.fillMaxWidth().heightIn(max = 480.dp),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
-            ) {
-                itemsIndexed(entries) { index, entry ->
-                    val selected = index == currentIndex
-                    val indent = (entry.level.coerceAtLeast(1) - 1).coerceAtMost(8) * 16
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(
-                                if (selected) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent,
-                            )
-                            .clickable { onEntry(entry) }
-                            .padding(start = (8 + indent).dp, end = 12.dp, top = 10.dp, bottom = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = entry.title,
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f),
+    } else {
+        LazyColumn(
+            modifier = Modifier.fillMaxWidth().heightIn(max = 480.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            itemsIndexed(entries) { index, entry ->
+                val selected = index == currentIndex
+                val indent = (entry.level.coerceAtLeast(1) - 1).coerceAtMost(8) * 16
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(
+                            if (selected) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent,
                         )
-                        Spacer(Modifier.width(12.dp))
-                        Text(
-                            text = (entry.page + 1).toString(),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
+                        .clickable { onEntry(entry) }
+                        .padding(start = (8 + indent).dp, end = 12.dp, top = 10.dp, bottom = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = entry.title,
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Spacer(Modifier.width(12.dp))
+                    Text(
+                        text = (entry.page + 1).toString(),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
             }
         }

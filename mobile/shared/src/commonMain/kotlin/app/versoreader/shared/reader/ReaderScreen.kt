@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -26,6 +27,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -43,7 +45,9 @@ import androidx.compose.ui.backhandler.BackHandler
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.PointerEvent
 import androidx.compose.ui.input.pointer.pointerInput
@@ -56,6 +60,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import app.versoreader.shared.core.AnnotationItem
 import app.versoreader.shared.core.ContentsEntry
 import app.versoreader.shared.core.HighlightColor
 import app.versoreader.shared.core.HighlightStyle
@@ -86,8 +91,16 @@ data class ReaderActions(
     val onContents: () -> Unit,
     val onGoTo: () -> Unit,
     val onSettings: () -> Unit,
+    val onBookmark: () -> Unit,
+    val onBookmarkConfirm: () -> Unit,
+    val onBookmarkConfirmDismiss: () -> Unit,
     val onDismissSheet: () -> Unit,
     val onContentsEntry: (ContentsEntry) -> Unit,
+    val onAnnotationsExport: () -> Unit,
+    val onAnnotationSelect: (AnnotationItem) -> Unit,
+    val onAnnotationEditNote: (AnnotationItem) -> Unit,
+    val onAnnotationShare: (AnnotationItem) -> Unit,
+    val onAnnotationDelete: (AnnotationItem) -> Unit,
     val onGoToPage: (String) -> Boolean,
     val onGoToPercent: (String) -> Boolean,
     val onThemeChange: (Theme) -> Unit,
@@ -160,6 +173,7 @@ private fun ReaderScreenBody(
     BackHandler(enabled = true) {
         when {
             annotations.noteEditor != null -> actions.onNoteCancel()
+            annotations.bookmarkConfirm -> actions.onBookmarkConfirmDismiss()
             annotations.highlightMenu != null -> actions.onHighlightMenuDismiss()
             annotations.selection != null || annotations.selectionMenu -> actions.onSelectionDismiss()
             state.sheet != null -> actions.onDismissSheet()
@@ -168,6 +182,15 @@ private fun ReaderScreenBody(
     }
     val rtl = state.layout?.rtl == true
     val background = state.layout?.let { Color(it.backgroundColor) } ?: MaterialTheme.colorScheme.background
+    val bookmarkColor = MaterialTheme.colorScheme.primary
+    val bookmarkHalo = MaterialTheme.colorScheme.surface
+    val shownPageForMark = state.page?.page
+    val markSnapshot = annotations.annotations
+    val showBookmarkMark = !state.barsVisible &&
+        shownPageForMark != null &&
+        markSnapshot != null &&
+        markSnapshot.generation == shownPageForMark.generation &&
+        markSnapshot.bookmarkedPages.contains(shownPageForMark.page)
     val slide = state.slide
     val slideProgress = remember { Animatable(1f) }
     var dragOffset by remember { mutableFloatStateOf(0f) }
@@ -461,6 +484,9 @@ private fun ReaderScreenBody(
                     strokeWidth = handleStrokePx,
                 )
             }
+            if (showBookmarkMark && shownSlide == null && drag == 0f) {
+                drawBookmarkMark(viewport, bookmarkColor, bookmarkHalo)
+            }
         }
         if (showLoading && state.page == null) {
             CircularProgressIndicator(
@@ -484,6 +510,7 @@ private fun ReaderScreenBody(
         if (state.barsVisible) {
             ReaderBars(
                 state = state,
+                annotations = annotations,
                 viewport = viewport,
                 actions = actions,
             )
@@ -493,6 +520,7 @@ private fun ReaderScreenBody(
             ReaderSheetsHost(
                 sheet = sheet,
                 state = state,
+                annotations = annotations,
                 onDismiss = actions.onDismissSheet,
                 onContentsEntry = actions.onContentsEntry,
                 onGoToPage = actions.onGoToPage,
@@ -502,6 +530,11 @@ private fun ReaderScreenBody(
                 onFontSizeChange = actions.onFontSizeChange,
                 onMarginsChange = actions.onMarginsChange,
                 onLineSpacingChange = actions.onLineSpacingChange,
+                onAnnotationsExport = actions.onAnnotationsExport,
+                onAnnotationSelect = actions.onAnnotationSelect,
+                onAnnotationEditNote = actions.onAnnotationEditNote,
+                onAnnotationShare = actions.onAnnotationShare,
+                onAnnotationDelete = actions.onAnnotationDelete,
             )
         }
         val noteEditor = annotations.noteEditor
@@ -511,6 +544,23 @@ private fun ReaderScreenBody(
                 onTextChange = actions.onNoteChange,
                 onSave = actions.onNoteSave,
                 onCancel = actions.onNoteCancel,
+            )
+        }
+        if (annotations.bookmarkConfirm) {
+            AlertDialog(
+                onDismissRequest = actions.onBookmarkConfirmDismiss,
+                title = { Text(tr("reader-bookmark-confirm-title")) },
+                text = { Text(tr("reader-bookmark-confirm-body")) },
+                confirmButton = {
+                    TextButton(onClick = actions.onBookmarkConfirm) {
+                        Text(tr("reader-bookmark-confirm-remove"))
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = actions.onBookmarkConfirmDismiss) {
+                        Text(tr("common-cancel"))
+                    }
+                },
             )
         }
     }
@@ -536,9 +586,31 @@ private fun DrawScope.drawPageFrame(bitmap: ImageBitmap?, viewport: ReaderViewpo
     )
 }
 
+private fun DrawScope.drawBookmarkMark(viewport: ReaderViewport, color: Color, halo: Color) {
+    val margin = 10.dp.toPx()
+    val width = 22.dp.toPx()
+    val height = 34.dp.toPx()
+    val notch = 8.dp.toPx()
+    val right = viewport.left + viewport.screen.width - margin
+    val left = right - width
+    val top = viewport.top + margin
+    val bottom = top + height
+    val path = Path().apply {
+        moveTo(left, top)
+        lineTo(right, top)
+        lineTo(right, bottom)
+        lineTo((left + right) / 2f, bottom - notch)
+        lineTo(left, bottom)
+        close()
+    }
+    drawPath(path, color = halo, style = Stroke(width = 2.dp.toPx() * 2f))
+    drawPath(path, color = color)
+}
+
 @Composable
 private fun ReaderBars(
     state: ReaderUiState,
+    annotations: ReaderAnnotationUi,
     viewport: ReaderViewport,
     actions: ReaderActions,
 ) {
@@ -550,6 +622,12 @@ private fun ReaderBars(
     val progressLabel = tr("reader-progress")
     val page = state.page?.page
     val layout = state.layout
+    val snapshot = annotations.annotations
+    val bookmarked = snapshot != null && page != null &&
+        snapshot.generation == page.generation &&
+        snapshot.bookmarkedPages.contains(page.page)
+    val canBookmark = snapshot != null && snapshot.ready && !snapshot.resolving && page != null &&
+        snapshot.generation == page.generation
     val pageProgress = page?.progress ?: 0
     var sliderValue by remember { mutableFloatStateOf(0f) }
     var sliderDragging by remember { mutableStateOf(false) }
@@ -581,6 +659,14 @@ private fun ReaderBars(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f).padding(start = 4.dp),
                 )
+                IconButton(onClick = actions.onBookmark, enabled = canBookmark) {
+                    Icon(
+                        if (bookmarked) VersoIcons.Bookmark else VersoIcons.BookmarkBorder,
+                        contentDescription = tr(
+                            if (bookmarked) "reader-bookmark-remove" else "reader-bookmark-add",
+                        ),
+                    )
+                }
                 IconButton(onClick = actions.onContents) {
                     Icon(VersoIcons.Contents, contentDescription = tr("reader-contents"))
                 }
