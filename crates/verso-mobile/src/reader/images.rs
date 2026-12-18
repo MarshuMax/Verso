@@ -3,7 +3,7 @@
 //! from an old request, page or layout are dropped.
 
 use verso_core::document::thread::ImageRequest;
-use verso_core::document::{ViewerImage, ViewerPixels};
+use verso_core::document::{MAX_IMAGE_PIXELS, ViewerImage, ViewerPixels};
 use verso_core::geom::Point;
 
 use super::types::{ReaderEvent, ReaderImage};
@@ -82,6 +82,9 @@ fn to_reader_image(image: ViewerImage) -> Result<ReaderImage, String> {
     }
     let count =
         (width as usize).checked_mul(height as usize).ok_or_else(|| format!("image size overflow {width}x{height}"))?;
+    if count > MAX_IMAGE_PIXELS as usize {
+        return Err(format!("image {width}x{height} is larger than the viewer allows"));
+    }
     let rgba_len = count.checked_mul(4).ok_or_else(|| format!("image RGBA overflow {width}x{height}"))?;
     let rgba = match pixels {
         ViewerPixels::Gray8(gray) => {

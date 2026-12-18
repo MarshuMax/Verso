@@ -248,6 +248,12 @@ private fun SearchResultRow(match: SearchMatch, onClick: () -> Unit) {
     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
 }
 
+/** True when the opened match's lines would sit under the slim bar at the top. */
+internal fun markUnderTopBar(mark: SearchHitMark?, barHeightPx: Float): Boolean {
+    if (mark == null) return false
+    return mark.rects.any { it.y < barHeightPx && it.y + it.height > 0 }
+}
+
 /** The slim bar over the page while visiting search hits. */
 @Composable
 internal fun BoxScope.ReaderSearchBar(
@@ -261,6 +267,9 @@ internal fun BoxScope.ReaderSearchBar(
     val startInset = with(density) { viewport.left.toDp() }
     val endInset = with(density) { viewport.right.toDp() }
     val topInset = with(density) { viewport.top.toDp() }
+    val bottomInset = with(density) { viewport.bottom.toDp() }
+    val barHeightPx = with(density) { 52.dp.toPx() }
+    val atBottom = markUnderTopBar(search.mark, barHeightPx)
     val snapshot = search.snapshot
     val total = snapshot?.matches?.size ?: 0
     val current = search.current
@@ -272,7 +281,10 @@ internal fun BoxScope.ReaderSearchBar(
         ""
     }
     Surface(
-        modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth().blockPointerInput(),
+        modifier = Modifier
+            .align(if (atBottom) Alignment.BottomCenter else Alignment.TopCenter)
+            .fillMaxWidth()
+            .blockPointerInput(),
         color = MaterialTheme.colorScheme.surface,
         tonalElevation = 3.dp,
         shadowElevation = 6.dp,
@@ -280,7 +292,12 @@ internal fun BoxScope.ReaderSearchBar(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(top = topInset, start = startInset, end = endInset)
+                .padding(
+                    top = if (atBottom) 0.dp else topInset,
+                    bottom = if (atBottom) bottomInset else 0.dp,
+                    start = startInset,
+                    end = endInset,
+                )
                 .height(52.dp)
                 .padding(horizontal = 4.dp),
             verticalAlignment = Alignment.CenterVertically,

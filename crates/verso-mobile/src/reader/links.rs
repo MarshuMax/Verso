@@ -7,7 +7,7 @@ use verso_core::document::thread::LinkRequest;
 use verso_core::document::{Link, Position};
 use verso_core::geom::{Point, Rect};
 
-use super::types::{ReaderEvent, ReaderFootnote};
+use super::types::{ReaderEvent, ReaderFootnote, ReaderTap};
 use super::{Phase, Session};
 
 /// Where a jump left, stable across relayouts as a text position.
@@ -24,6 +24,19 @@ pub(super) struct LinkState {
 }
 
 impl Session {
+    /// Decides what a tap on page pixel `(x, y)` does, in the reader's
+    /// order: a highlight opens its menu first, then a link is followed,
+    /// otherwise the tap belongs to the page's zones.
+    pub(super) fn tap(&mut self, x: i32, y: i32) -> ReaderTap {
+        if self.phase != Phase::Open || self.laying_out || self.selection.active() {
+            return ReaderTap::None;
+        }
+        if let Some(id) = self.annotation_at(x, y) {
+            return ReaderTap::Highlight { id };
+        }
+        if self.tap_link(x, y) { ReaderTap::Link } else { ReaderTap::None }
+    }
+
     /// Follows the link under page pixel `(x, y)` on the displayed page: the
     /// nearest link within a 2 mm slop. False when there is none (the tap is
     /// the reader's to handle).
@@ -81,9 +94,10 @@ impl Session {
                 let footnote = ReaderFootnote { label: note.label, paragraphs, target_position: target.0 };
                 self.events.push(ReaderEvent::Footnote { footnote });
             }
-            Ok(Some(Link { external: Some(url), .. })) => {
-                self.events.push(ReaderEvent::ExternalLink { url });
-            }
+            Ok(Some(Link { external: Some(url), .. })) => match openable_url(&url) {
+                Some(url) => self.events.push(ReaderEvent::ExternalLink { url: url.to_owned() }),
+                None => log::info!("link: ignoring an external link with an unsupported scheme"),
+            },
             Ok(Some(link)) => {
                 let position = link.target.0.clone();
                 self.jump_away(link.target);
@@ -137,5 +151,24 @@ impl Session {
         self.events.push(ReaderEvent::Back { can_go_back: false });
         self.jump_to(origin.position);
         true
+    }
+}
+
+/// The URL to open for a link that leaves the book, or None when its scheme
+/// isn't one the phone opens. A book is untrusted input and a platform
+/// intent can launch any app that claims a scheme, so only web and mail
+/// links leave Verso.
+pub(super) fn openable_url(url: &str) -> Option<&str> {
+    let url = url.trim();
+    if url.chars().any(char::is_control) {
+        return None;
+    }
+    let (scheme, rest) = url.split_once(':')?;
+    if scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https") {
+        (rest.starts_with("//") && rest.len() > 2 && !rest.chars().any(char::is_whitespace)).then_some(url)
+    } else if scheme.eq_ignore_ascii_case("mailto") {
+        (!rest.is_empty() && !rest.chars().any(char::is_whitespace)).then_some(url)
+    } else {
+        None
     }
 }

@@ -50,6 +50,7 @@ import app.versoreader.shared.library.BookDetailsScreen
 import app.versoreader.shared.library.LibraryScreen
 import app.versoreader.shared.library.LibraryUiState
 import app.versoreader.shared.library.LibraryViewModel
+import app.versoreader.shared.reader.LinkOpener
 import app.versoreader.shared.reader.PageDecoder
 import app.versoreader.shared.reader.ReaderActions
 import app.versoreader.shared.reader.ReaderDisplay
@@ -67,6 +68,7 @@ fun App(
     sharing: Sharing,
     imageLoader: ImageLoader,
     pageDecoder: PageDecoder,
+    linkOpener: LinkOpener,
     readerDisplay: ReaderDisplay,
 ) {
     val strings = core.strings.collectAsState().value
@@ -96,7 +98,7 @@ fun App(
                         val readerViewModel: ReaderViewModel = viewModel(
                             key = "reader",
                             factory = viewModelFactory {
-                                initializer { ReaderViewModel(core, pageDecoder, sharing) }
+                                initializer { ReaderViewModel(core, pageDecoder, sharing, linkOpener) }
                             },
                         )
                         val homeState by homeViewModel.state.collectAsState()
@@ -111,6 +113,8 @@ fun App(
                                 onSlideFrame = readerViewModel::onSlideFrame,
                                 onSlideFinished = readerViewModel::onSlideFinished,
                                 onBack = readerViewModel::leave,
+                                onSystemBack = readerViewModel::onSystemBack,
+                                onGoBack = readerViewModel::goBack,
                                 onProgress = readerViewModel::goToProgress,
                                 onNoticeShown = readerViewModel::noticeShown,
                                 onContents = readerViewModel::openContents,
@@ -158,6 +162,11 @@ fun App(
                                 onNoteChange = readerViewModel::updateNoteDraft,
                                 onNoteSave = readerViewModel::saveNote,
                                 onNoteCancel = readerViewModel::cancelNote,
+                                onFootnoteDismiss = readerViewModel::dismissFootnote,
+                                onFootnoteGoTo = readerViewModel::goToFootnote,
+                                onExternalLinkOpen = readerViewModel::openExternalLink,
+                                onExternalLinkDismiss = readerViewModel::dismissExternalLink,
+                                onViewerClose = readerViewModel::closeViewer,
                             )
                         }
                         val openBook: (BookItem) -> Unit = { book ->

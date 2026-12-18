@@ -11,7 +11,9 @@ import app.versoreader.shared.core.VersoCore
 import app.versoreader.shared.covers.CoverLoader
 import app.versoreader.shared.covers.versoImageLoader
 import app.versoreader.shared.imports.AndroidImporter
+import app.versoreader.shared.reader.AndroidLinkOpener
 import app.versoreader.shared.reader.AndroidPageDecoder
+import app.versoreader.shared.reader.LinkOpener
 import app.versoreader.shared.reader.PageDecoder
 import coil3.ImageLoader
 import kotlinx.coroutines.CoroutineScope
@@ -33,6 +35,8 @@ class VersoApplication : Application() {
         private set
     lateinit var pageDecoder: PageDecoder
         private set
+    lateinit var linkOpener: LinkOpener
+        private set
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     override fun onCreate() {
@@ -48,6 +52,7 @@ class VersoApplication : Application() {
         coverLoader = CoverLoader(core)
         imageLoader = versoImageLoader(this, coverLoader)
         pageDecoder = AndroidPageDecoder(this)
+        linkOpener = AndroidLinkOpener(this)
         ProcessLifecycleOwner.get().lifecycle.addObserver(object : DefaultLifecycleObserver {
             override fun onStart(owner: LifecycleOwner) {
                 core.reader.value?.foreground()

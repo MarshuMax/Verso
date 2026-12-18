@@ -124,8 +124,13 @@ internal class AndroidReaderSession(
         )
     }
 
-    override suspend fun annotationAt(x: Int, y: Int): String? =
-        ask("annotation_at", null) { it.annotationAt(x, y) }
+    override suspend fun tap(x: Int, y: Int): ReaderTap =
+        ask("tap", ReaderTap.None) { it.tap(x, y).toModel() }
+
+    override suspend fun goBack(): Boolean = ask("go_back", false) { it.goBack() }
+
+    override suspend fun inspectImage(x: Int, y: Int): Boolean =
+        ask("inspect_image_at", false) { it.inspectImageAt(x, y) }
 
     override fun search(query: String) = run("search") { it.search(query) }
 
@@ -174,6 +179,12 @@ internal class AndroidReaderSession(
                 is RustReaderEvent.Selection -> emit(ReaderEvent.Selection(event.selection?.toModel()))
                 is RustReaderEvent.Search -> emit(ReaderEvent.Search(event.search.toModel()))
                 is RustReaderEvent.SearchHit -> emit(ReaderEvent.SearchHit(event.hit.toModel()))
+                is RustReaderEvent.Footnote -> emit(ReaderEvent.Footnote(event.footnote.toModel()))
+                is RustReaderEvent.ExternalLink -> emit(ReaderEvent.ExternalLink(event.url))
+                is RustReaderEvent.LinkJump -> emit(ReaderEvent.LinkJump(event.position))
+                is RustReaderEvent.Back -> emit(ReaderEvent.Back(event.canGoBack))
+                is RustReaderEvent.Image -> emit(ReaderEvent.Image(event.image.toModel()))
+                is RustReaderEvent.ImageFailed -> emit(ReaderEvent.ImageFailed(event.detail))
                 is RustReaderEvent.AnnotationsLoadFailed ->
                     emit(ReaderEvent.AnnotationsLoadFailed(event.detail))
                 is RustReaderEvent.AnnotationsSaveFailed ->
@@ -182,15 +193,8 @@ internal class AndroidReaderSession(
                 is RustReaderEvent.AnnotationsExported -> emit(ReaderEvent.AnnotationsExported(event.path))
                 is RustReaderEvent.AnnotationsExportFailed ->
                     emit(ReaderEvent.AnnotationsExportFailed(event.detail))
-                // Later phases wire these up to the reader UI.
-                RustReaderEvent.AnnotationsSaved,
-                is RustReaderEvent.Footnote,
-                is RustReaderEvent.ExternalLink,
-                is RustReaderEvent.LinkJump,
-                is RustReaderEvent.Back,
-                is RustReaderEvent.Image,
-                is RustReaderEvent.ImageFailed,
-                -> Unit
+                // The UI has no state to refresh on a save commit; the snapshot carried it.
+                RustReaderEvent.AnnotationsSaved -> Unit
             }
         }
     }
@@ -376,6 +380,24 @@ private fun uniffi.verso_mobile.SearchHitMark.toModel() = SearchHitMark(
     part = part.toInt(),
     rects = rects.map { it.toModel() },
 )
+
+private fun uniffi.verso_mobile.ReaderFootnote.toModel() = ReaderFootnote(
+    label = label,
+    paragraphs = paragraphs,
+    targetPosition = targetPosition,
+)
+
+private fun uniffi.verso_mobile.ReaderImage.toModel() = ReaderImage(
+    width = width.toInt(),
+    height = height.toInt(),
+    rgba = rgba,
+)
+
+private fun uniffi.verso_mobile.ReaderTap.toModel(): ReaderTap = when (this) {
+    is uniffi.verso_mobile.ReaderTap.Highlight -> ReaderTap.Highlight(id)
+    uniffi.verso_mobile.ReaderTap.Link -> ReaderTap.Link
+    uniffi.verso_mobile.ReaderTap.None -> ReaderTap.None
+}
 
 private fun uniffi.verso_mobile.ReaderSelection.toModel() = ReaderSelection(
     generation = generation.toLong(),

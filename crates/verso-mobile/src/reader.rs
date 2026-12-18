@@ -73,7 +73,7 @@ use open::{Job, Note};
 pub use types::{
     AnnotationItem, AnnotationKind, AnnotationsSnapshot, BookmarkToggle, ContentsEntry, HighlightColor, HighlightStyle,
     PagePixels, ReaderContents, ReaderEvent, ReaderFailure, ReaderFootnote, ReaderImage, ReaderLayout, ReaderPage,
-    ReaderScreen, ReaderSelection, SearchHitMark, SearchMatch, SearchSnapshot, SelectionHandle,
+    ReaderScreen, ReaderSelection, ReaderTap, SearchHitMark, SearchMatch, SearchSnapshot, SelectionHandle,
     SelectionHandleGeometry, SelectionRect,
 };
 
@@ -439,6 +439,14 @@ impl ReaderSession {
     /// displayed page, if any.
     pub fn annotation_at(&self, x: i32, y: i32) -> Result<Option<String>, MobileError> {
         self.with("ReaderSession::annotation_at", |s| s.annotation_at(x, y))
+    }
+
+    /// Decides one tap on page pixel `(x, y)` of the displayed page: a
+    /// highlight opens its menu, a link is followed (its event follows), or
+    /// the tap belongs to the page's zones. All from memory, without waiting
+    /// for the engine.
+    pub fn tap(&self, x: i32, y: i32) -> Result<ReaderTap, MobileError> {
+        self.with("ReaderSession::tap", |s| s.tap(x, y))
     }
 
     /// Follows the link under page pixel `(x, y)` on the displayed page: a

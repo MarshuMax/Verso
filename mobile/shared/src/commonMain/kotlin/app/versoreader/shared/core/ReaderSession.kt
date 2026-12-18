@@ -101,8 +101,17 @@ interface ReaderSession {
         note: String?,
     ): String?
 
-    /** The id of the painted highlight under page pixel (x, y), if any. */
-    suspend fun annotationAt(x: Int, y: Int): String?
+    /**
+     * Decides one tap on page pixel (x, y) of the displayed page: a
+     * highlight under it, a link (whose event follows) or the page's zones.
+     */
+    suspend fun tap(x: Int, y: Int): ReaderTap
+
+    /** Returns to where the last jump left; false when there is nowhere to go. */
+    suspend fun goBack(): Boolean
+
+    /** Asks the engine for the picture under page pixel (x, y); [ReaderEvent.Image] or [ReaderEvent.ImageFailed] follows. */
+    suspend fun inspectImage(x: Int, y: Int): Boolean
 
     /** Starts a new in-book search, replacing any running one; [ReaderEvent.Search] snapshots follow. */
     fun search(query: String)
@@ -197,6 +206,31 @@ data class ReaderPage(
 
 /** A page's opaque RGBA pixels, without row padding. */
 class PagePixels(val width: Int, val height: Int, val rgba: ByteArray)
+
+/** What a tap on the displayed page hit, in the order taps are handled. */
+sealed interface ReaderTap {
+    /** A painted highlight under the tap; open its menu. */
+    data class Highlight(val id: String) : ReaderTap
+
+    /** A link under the tap; its event follows. */
+    data object Link : ReaderTap
+
+    /** Neither: the tap belongs to the page's zones. */
+    data object None : ReaderTap
+}
+
+/** A book footnote to show over the page its marker is on. */
+data class ReaderFootnote(
+    /** The marker's text without brackets: "12", "*", or a linked phrase. */
+    val label: String,
+    /** The note's text, one entry per paragraph. */
+    val paragraphs: List<String>,
+    /** Where the note sits in the book, for [ReaderSession.goToPosition]. */
+    val targetPosition: String,
+)
+
+/** A decoded page image, opaque RGBA without row padding. */
+class ReaderImage(val width: Int, val height: Int, val rgba: ByteArray)
 
 /** A rectangle on the page in page pixels (0, 0 at the page's top-left). */
 data class SelectionRect(val x: Int, val y: Int, val width: Int, val height: Int)
@@ -369,6 +403,24 @@ sealed interface ReaderEvent {
 
     /** The opened search hit's rectangles on its page are ready to mark. */
     data class SearchHit(val hit: SearchHitMark) : ReaderEvent
+
+    /** A tapped link points at a footnote; show it over the page. */
+    data class Footnote(val footnote: ReaderFootnote) : ReaderEvent
+
+    /** A tapped link leaves the book; ask the reader before opening [url]. */
+    data class ExternalLink(val url: String) : ReaderEvent
+
+    /** A tapped link jumps inside the book; a page event follows at [position]. */
+    data class LinkJump(val position: String) : ReaderEvent
+
+    /** The back stack changed: [ReaderSession.goBack] can return to where a jump left. */
+    data class Back(val canGoBack: Boolean) : ReaderEvent
+
+    /** An inspected page image decoded to opaque RGBA pixels. */
+    data class Image(val image: ReaderImage) : ReaderEvent
+
+    /** The image couldn't be decoded. */
+    data class ImageFailed(val detail: String) : ReaderEvent
 
     /** Loading the book's annotations failed; nothing can be saved. */
     data class AnnotationsLoadFailed(val detail: String) : ReaderEvent

@@ -4,7 +4,6 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import app.versoreader.shared.core.AnnotationItem
-import app.versoreader.shared.core.AnnotationKind
 import app.versoreader.shared.core.ContentsEntry
 import app.versoreader.shared.core.HighlightColor
 import app.versoreader.shared.core.HighlightStyle
@@ -14,10 +13,13 @@ import app.versoreader.shared.core.PhoneSettings
 import app.versoreader.shared.core.ReaderContents
 import app.versoreader.shared.core.ReaderEvent
 import app.versoreader.shared.core.ReaderFailure
+import app.versoreader.shared.core.ReaderFootnote
+import app.versoreader.shared.core.ReaderImage
 import app.versoreader.shared.core.ReaderLayout
 import app.versoreader.shared.core.ReaderPage
 import app.versoreader.shared.core.ReaderScreen
 import app.versoreader.shared.core.ReaderSession
+import app.versoreader.shared.core.ReaderTap
 import app.versoreader.shared.core.SearchHitMark
 import app.versoreader.shared.core.SearchSnapshot
 import app.versoreader.shared.core.SelectionHandle
@@ -58,12 +60,26 @@ data class ReaderSlide(
 enum class ReaderMessage {
     PageFailed, Failed, SaveFailed, AnnotationsLoadFailed, AnnotationsSaveFailed,
     BookmarkFailed, HighlightNotSaved, NoteNotSaved, StyleNotSaved, ExportFailed,
+    ImageFailed, ExternalLinkFailed,
 }
 
 data class ReaderNotice(val id: Long, val message: ReaderMessage)
 
 /** A bottom sheet over the reader page. */
 enum class ReaderSheet { Contents, GoTo, Settings }
+
+/** A book footnote over its page, with the tapped marker point in page pixels. */
+data class ReaderFootnoteUi(
+    val footnote: ReaderFootnote,
+    val markerX: Int,
+    val markerY: Int,
+)
+
+/** The full-screen book picture viewer; pixels are absent while it opens or decodes. */
+sealed interface ReaderImageViewer {
+    data object Loading : ReaderImageViewer
+    data class Shown(val bitmap: ImageBitmap?) : ReaderImageViewer
+}
 
 data class ReaderUiState(
     /** The reader screen should cover the library. */
@@ -79,6 +95,14 @@ data class ReaderUiState(
     val sheet: ReaderSheet? = null,
     /** The in-book search over the page: results or the slim bar; null when closed. */
     val search: ReaderSearchUi? = null,
+    /** A link jump left a way back; Rust decides when the stack changes. */
+    val canGoBack: Boolean = false,
+    /** A footnote over the page its marker is on. */
+    val footnote: ReaderFootnoteUi? = null,
+    /** An external link waiting for the reader to confirm opening it. */
+    val externalLink: String? = null,
+    /** A picture in the full-screen viewer. */
+    val viewer: ReaderImageViewer? = null,
     /** The bound book's latest table of contents. */
     val contents: ReaderContents? = null,
     /** The saved phone settings; null until read. */
@@ -100,6 +124,7 @@ class ReaderViewModel(
     private val core: VersoCore,
     private val platform: PageDecoder,
     sharing: Sharing,
+    private val linkOpener: LinkOpener = LinkOpener { false },
 ) : ViewModel() {
     private val _state = MutableStateFlow(ReaderUiState())
     val state: StateFlow<ReaderUiState> = _state.asStateFlow()
@@ -140,6 +165,13 @@ class ReaderViewModel(
 
     private data class OpenRequest(val bookId: String, val screen: ReaderScreen)
 
+    private data class PageTap(val zoneFraction: Float, val pageX: Int, val pageY: Int)
+
+    private class PendingLongPress {
+        var drag: Pair<Int, Int>? = null
+        var ended = false
+    }
+
     private var bound: ReaderSession? = null
     private val sessionJobs = mutableListOf<Job>()
     private val openRequests = Channel<OpenRequest>(Channel.UNLIMITED)
@@ -174,9 +206,21 @@ class ReaderViewModel(
     private var turnWaiterBefore: PageKey? = null
     private var activeTurn: TurnRequest? = null
 
+    private val pageTaps = Channel<PageTap>(Channel.UNLIMITED)
+    private var pendingLongPress: PendingLongPress? = null
+    private var pendingLinkTap: Pair<Int, Int>? = null
+    private var covered = false
+    private var noteEditorCovered = false
+    private var viewerToken = 0L
+
     init {
         viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
             for (request in openRequests) handleOpen(request)
+        }
+        viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
+            for (tap in pageTaps) {
+                if (bound != null) processTap(tap)
+            }
         }
         viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
             core.reader.collect { session ->
@@ -267,8 +311,25 @@ class ReaderViewModel(
         pendingTurns.clear()
         turnJob?.cancel()
         turnJob = null
+        pendingLinkTap = null
+        pendingLongPress = null
+        covered = false
+        noteEditorCovered = false
+        viewerToken++
+        releaseViewer(_state.value.viewer)
         _state.update {
-            it.copy(visible = false, failure = reason, barsVisible = false, sheet = null, search = null, contents = null)
+            it.copy(
+                visible = false,
+                failure = reason,
+                barsVisible = false,
+                sheet = null,
+                search = null,
+                contents = null,
+                canGoBack = false,
+                footnote = null,
+                externalLink = null,
+                viewer = null,
+            )
         }
     }
 
@@ -280,7 +341,24 @@ class ReaderViewModel(
         turnJob?.cancel()
         turnJob = null
         activeSearchId = null
-        _state.update { it.copy(visible = false, barsVisible = false, sheet = null, search = null) }
+        pendingLinkTap = null
+        pendingLongPress = null
+        covered = false
+        noteEditorCovered = false
+        viewerToken++
+        releaseViewer(_state.value.viewer)
+        _state.update {
+            it.copy(
+                visible = false,
+                barsVisible = false,
+                sheet = null,
+                search = null,
+                canGoBack = false,
+                footnote = null,
+                externalLink = null,
+                viewer = null,
+            )
+        }
         if (session == null) return
         viewModelScope.launch {
             try {
@@ -302,44 +380,62 @@ class ReaderViewModel(
     }
 
     /**
-     * A tap across the page area: a selection, its menu or a highlight menu
-     * consumes it; otherwise a painted highlight opens its menu, and the
-     * left/right zones turn (mirrored for rtl) while the middle toggles bars.
+     * A tap across the page area. Taps are decided in order: an open
+     * selection, menu or popup closes; a highlight opens its menu; a link is
+     * followed; otherwise the left/right zones turn (mirrored for rtl) and
+     * the middle toggles bars. Deciding a tap reads only memory in Rust, so
+     * plain text still turns at once, and queued taps keep their order.
      */
     fun onTap(zoneFraction: Float, pageX: Int, pageY: Int) {
+        if (leaving || bound == null) return
+        pageTaps.trySend(PageTap(zoneFraction, pageX, pageY))
+    }
+
+    private suspend fun processTap(tap: PageTap) {
+        val session = bound ?: return
+        if (leaving) return
+        if (closeOpenOverlay()) return
+        val decision = try {
+            session.tap(tap.pageX, tap.pageY)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            platform.logDebug("Reader", "tap decision failed: $e")
+            ReaderTap.None
+        }
+        if (bound !== session || leaving) return
+        // A faster tap, menu or popup may have appeared while Rust answered.
+        if (closeOpenOverlay()) return
+        when (decision) {
+            is ReaderTap.Highlight -> annotationController.openHighlightMenu(decision.id, tap.pageX, tap.pageY)
+            ReaderTap.Link -> pendingLinkTap = tap.pageX to tap.pageY
+            ReaderTap.None -> performTap(tap.zoneFraction)
+        }
+    }
+
+    /** Closes whatever covers the page, first in the tap order; false when bare. */
+    private fun closeOpenOverlay(): Boolean {
         val current = annotationController.ui.value
-        if (current.noteEditor != null) return
+        if (current.noteEditor != null) return true
         if (current.selection != null || current.selectionMenu) {
             annotationController.dismissSelection()
-            return
+            return true
         }
         if (current.highlightMenu != null) {
             annotationController.closeHighlightMenu()
-            return
+            return true
         }
-        val session = bound
-        val hasHighlights = current.annotations?.items?.any { it.kind == AnnotationKind.Highlight } == true
-        if (session == null || !hasHighlights) {
-            performTap(zoneFraction)
-            return
+        val state = _state.value
+        if (state.footnote != null) {
+            dismissFootnote()
+            return true
         }
-        viewModelScope.launch {
-            val hit = try {
-                session.annotationAt(pageX, pageY)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Throwable) {
-                null
-            }
-            if (bound !== session) return@launch
-            val state = annotationController.ui.value
-            if (state.selection != null || state.selectionMenu || state.highlightMenu != null) return@launch
-            if (hit != null) {
-                annotationController.openHighlightMenu(hit, pageX, pageY)
-            } else {
-                performTap(zoneFraction)
-            }
+        if (state.externalLink != null) {
+            dismissExternalLink()
+            return true
         }
+        if (state.viewer != null) return true
+        return false
     }
 
     private fun performTap(zoneFraction: Float) {
@@ -355,14 +451,52 @@ class ReaderViewModel(
         }
     }
 
-    /** Starts a long-press selection touch at page pixel (x, y). */
-    fun startSelection(x: Int, y: Int) = annotationController.startSelectionTouch(x, y)
+    /** A long press at page pixel (x, y): opens an image under it, else selects text. */
+    fun startSelection(x: Int, y: Int) {
+        val session = bound ?: return
+        if (leaving) return
+        val pending = PendingLongPress()
+        pendingLongPress = pending
+        viewModelScope.launch {
+            val image = try {
+                session.inspectImage(x, y)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                platform.logDebug("Reader", "image inspection failed: $e")
+                false
+            }
+            if (pendingLongPress !== pending || bound !== session || leaving) return@launch
+            pendingLongPress = null
+            if (image) {
+                showViewerLoading()
+            } else if (_state.value.layout?.fixed != true) {
+                annotationController.startSelectionTouch(x, y)
+                pending.drag?.let { annotationController.dragSelection(it.first, it.second) }
+                if (pending.ended) annotationController.endSelectionTouch()
+            }
+        }
+    }
 
     /** Moves the selection's dragged end to page pixel (x, y). */
-    fun dragSelection(x: Int, y: Int) = annotationController.dragSelection(x, y)
+    fun dragSelection(x: Int, y: Int) {
+        val pending = pendingLongPress
+        if (pending != null) {
+            pending.drag = x to y
+            return
+        }
+        annotationController.dragSelection(x, y)
+    }
 
     /** Ends the touch holding the selection; its menu shows once released. */
-    fun endSelectionTouch() = annotationController.endSelectionTouch()
+    fun endSelectionTouch() {
+        val pending = pendingLongPress
+        if (pending != null) {
+            pending.ended = true
+            return
+        }
+        annotationController.endSelectionTouch()
+    }
 
     /** Starts dragging [handle] of the active selection. */
     fun beginHandleDrag(handle: SelectionHandle) = annotationController.beginHandleDrag(handle)
@@ -428,11 +562,114 @@ class ReaderViewModel(
 
     fun deleteAnnotation(item: AnnotationItem) = annotationController.deleteAnnotation(item)
 
-    private fun onNoteEditorCovered(covered: Boolean) {
+    /** Closes the footnote popup without moving the page. */
+    fun dismissFootnote() {
+        if (_state.value.footnote == null) return
+        _state.update { it.copy(footnote = null) }
+        updateCovered()
+    }
+
+    /** Jumps to the note the popup describes; the way back stays in Rust. */
+    fun goToFootnote() {
+        val target = _state.value.footnote?.footnote?.targetPosition ?: return
+        dismissFootnote()
+        val session = prepareJump() ?: return
+        session.goToPosition(target)
+        finishJump()
+    }
+
+    /** Opens the confirmed external link in another app, saying so when none answers. */
+    fun openExternalLink() {
+        val url = _state.value.externalLink ?: return
+        _state.update { it.copy(externalLink = null) }
+        updateCovered()
+        val opened = try {
+            linkOpener.open(url)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            platform.logDebug("Reader", "opening a link failed: $e")
+            false
+        }
+        if (!opened) showNotice(ReaderMessage.ExternalLinkFailed)
+    }
+
+    fun dismissExternalLink() {
+        if (_state.value.externalLink == null) return
+        _state.update { it.copy(externalLink = null) }
+        updateCovered()
+    }
+
+    /** Returns to the page the last jump left; Rust says whether there is one. */
+    fun goBack() {
+        if (leaving || !_state.value.canGoBack) return
+        val session = prepareJump() ?: return
+        finishJump()
+        viewModelScope.launch {
+            try {
+                session.goBack()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                platform.logDebug("Reader", "going back failed: $e")
+            }
+        }
+    }
+
+    /** System Back: overlays close first, then returns from a jump, then leaves the book. */
+    fun onSystemBack() {
+        val current = _state.value
+        val annotations = annotationController.ui.value
+        when {
+            current.viewer != null -> closeViewer()
+            current.externalLink != null -> dismissExternalLink()
+            current.footnote != null -> dismissFootnote()
+            annotations.noteEditor != null -> annotationController.cancelNote()
+            annotations.bookmarkConfirm -> annotationController.dismissBookmarkConfirm()
+            current.search != null -> closeSearch()
+            annotations.highlightMenu != null -> annotationController.closeHighlightMenu()
+            annotations.selection != null || annotations.selectionMenu -> annotationController.dismissSelection()
+            current.sheet != null -> dismissSheet()
+            current.canGoBack -> goBack()
+            else -> leave()
+        }
+    }
+
+    /** A decoded picture takes the page; another jump or turn leaves it to Rust. */
+    private fun showViewerLoading() {
+        releaseViewer(_state.value.viewer)
+        viewerToken++
+        _state.update { it.copy(viewer = ReaderImageViewer.Loading, footnote = null) }
+        updateCovered()
+    }
+
+    /** Closes the picture viewer and frees its bitmap. */
+    fun closeViewer() {
+        val viewer = _state.value.viewer ?: return
+        viewerToken++
+        _state.update { it.copy(viewer = null) }
+        releaseViewer(viewer)
+        updateCovered()
+    }
+
+    private fun releaseViewer(viewer: ReaderImageViewer?) {
+        if (viewer is ReaderImageViewer.Shown) platform.releaseImage(viewer.bitmap)
+    }
+
+    private fun onNoteEditorCovered(active: Boolean) {
+        noteEditorCovered = active
+        updateCovered()
+    }
+
+    /** Tells Rust once whether anything covers the page, whichever overlay changed. */
+    private fun updateCovered() {
         val session = bound ?: return
         val current = _state.value
-        if (current.barsVisible || current.sheet != null) return
-        session.setCovered(covered)
+        val next = current.barsVisible || current.sheet != null || current.search != null ||
+            current.footnote != null || current.externalLink != null || current.viewer != null || noteEditorCovered
+        if (next == covered) return
+        covered = next
+        session.setCovered(next)
     }
 
     fun toggleBars() {
@@ -441,9 +678,8 @@ class ReaderViewModel(
             dismissSheet()
             return
         }
-        val visible = !current.barsVisible
-        _state.update { it.copy(barsVisible = visible) }
-        bound?.setCovered(visible)
+        _state.update { it.copy(barsVisible = !current.barsVisible) }
+        updateCovered()
     }
 
     fun openContents() = openSheet(ReaderSheet.Contents)
@@ -459,7 +695,7 @@ class ReaderViewModel(
         val current = _state.value
         if (current.sheet == null) return
         _state.update { it.copy(sheet = null) }
-        if (!current.barsVisible) bound?.setCovered(false)
+        updateCovered()
     }
 
     /** Opens the in-book search results screen, covering the page like a sheet. */
@@ -469,12 +705,11 @@ class ReaderViewModel(
         if (current.search != null) return
         annotationController.dismissSelection()
         annotationController.closeMenus()
-        val wasCovered = current.barsVisible || current.sheet != null
         activeSearchId = null
         _state.update {
             it.copy(search = ReaderSearchUi(), sheet = null, barsVisible = true)
         }
-        if (!wasCovered) bound?.setCovered(true)
+        updateCovered()
     }
 
     /** Starts [query] (a blank one does nothing), clearing the old results at once. */
@@ -509,7 +744,7 @@ class ReaderViewModel(
         val bars = if (fromBar) false else current.barsVisible
         _state.update { it.copy(search = null, barsVisible = bars) }
         bound?.clearSearch()
-        if (!bars && current.sheet == null) bound?.setCovered(false)
+        updateCovered()
     }
 
     /** Opens match [index] of the results, hiding them behind the slim search bar. */
@@ -639,7 +874,7 @@ class ReaderViewModel(
         val fromBar = search.view == ReaderSearchView.Bar
         val bars = if (fromBar) false else current.barsVisible
         _state.update { it.copy(search = null, barsVisible = bars) }
-        if (!bars && current.sheet == null) bound?.setCovered(false)
+        updateCovered()
     }
 
     private fun openSheet(sheet: ReaderSheet) {
@@ -647,9 +882,8 @@ class ReaderViewModel(
         val current = _state.value
         if (current.sheet == sheet) return
         annotationController.closeMenus()
-        val wasCovered = current.barsVisible || current.sheet != null
         _state.update { it.copy(sheet = sheet, barsVisible = true) }
-        if (!wasCovered) bound?.setCovered(true)
+        updateCovered()
     }
 
     private fun refreshFonts() {
@@ -707,9 +941,11 @@ class ReaderViewModel(
         val session = bound ?: return
         if (leaving || session.layout.value == null) return
         annotationController.onTurnStarted()
-        if (_state.value.barsVisible) {
-            _state.update { it.copy(barsVisible = false) }
-            session.setCovered(false)
+        pendingLinkTap = null
+        val current = _state.value
+        if (current.barsVisible || current.footnote != null) {
+            _state.update { it.copy(barsVisible = false, footnote = null) }
+            updateCovered()
         }
         pendingTurns.addLast(
             TurnRequest(
@@ -808,6 +1044,14 @@ class ReaderViewModel(
     private fun prepareJump(): ReaderSession? {
         val session = bound ?: return null
         if (leaving) return null
+        cancelTurnWork()
+        pendingLongPress = null
+        pendingLinkTap = null
+        if (_state.value.footnote != null) dismissFootnote()
+        return session
+    }
+
+    private fun cancelTurnWork() {
         pendingTurns.clear()
         turnJob?.cancel()
         turnJob = null
@@ -816,15 +1060,12 @@ class ReaderViewModel(
         activeTurn = null
         if (slide != null) snapshotSlide()
         presented = null
-        return session
     }
 
     /** Returns to the page with the bars and any sheet hidden. */
     private fun finishJump() {
-        val current = _state.value
-        val wasCovered = current.barsVisible || current.sheet != null
         _state.update { it.copy(sheet = null, barsVisible = false) }
-        if (wasCovered) bound?.setCovered(false)
+        updateCovered()
     }
 
     fun onSlideFrame(id: Long) {
@@ -923,6 +1164,12 @@ class ReaderViewModel(
         bound = null
         activeSearchId = null
         highestSearchId = 0
+        pendingLongPress = null
+        pendingLinkTap = null
+        covered = false
+        noteEditorCovered = false
+        viewerToken++
+        releaseViewer(_state.value.viewer)
         annotationController.unbind()
         sessionJobs.forEach { it.cancel() }
         sessionJobs.clear()
@@ -955,6 +1202,10 @@ class ReaderViewModel(
                 barsVisible = false,
                 sheet = null,
                 search = null,
+                canGoBack = false,
+                footnote = null,
+                externalLink = null,
+                viewer = null,
                 contents = null,
                 notice = null,
             )
@@ -977,6 +1228,7 @@ class ReaderViewModel(
             is ReaderEvent.OpenFailed -> {
                 platform.logDebug("Reader", "open failed: ${event.reason} (${event.detail})")
                 activeSearchId = null
+                val oldViewer = _state.value.viewer
                 _state.update {
                     it.copy(
                         visible = false,
@@ -984,9 +1236,19 @@ class ReaderViewModel(
                         barsVisible = false,
                         sheet = null,
                         search = null,
+                        canGoBack = false,
+                        footnote = null,
+                        externalLink = null,
+                        viewer = null,
                         contents = null,
                     )
                 }
+                pendingLinkTap = null
+                pendingLongPress = null
+                covered = false
+                noteEditorCovered = false
+                viewerToken++
+                releaseViewer(oldViewer)
                 session.requestClose()
             }
             is ReaderEvent.Failed -> {
@@ -1011,6 +1273,18 @@ class ReaderViewModel(
             is ReaderEvent.Selection -> annotationController.onEvent(event)
             is ReaderEvent.Search -> onSearchSnapshot(event.search)
             is ReaderEvent.SearchHit -> onSearchHitMark(event.hit)
+            is ReaderEvent.Footnote -> onFootnote(event.footnote)
+            is ReaderEvent.ExternalLink -> onExternalLink(event.url)
+            is ReaderEvent.LinkJump -> onLinkJump()
+            is ReaderEvent.Back -> _state.update { it.copy(canGoBack = event.canGoBack) }
+            is ReaderEvent.Image -> onImage(session, event.image)
+            is ReaderEvent.ImageFailed -> {
+                platform.logDebug("Reader", "image failed: " + event.detail)
+                if (_state.value.viewer != null) {
+                    closeViewer()
+                    showNotice(ReaderMessage.ImageFailed)
+                }
+            }
             is ReaderEvent.AnnotationsLoadFailed -> {
                 platform.logDebug("Reader", "annotations load failed: ${event.detail}")
                 annotationController.onAnnotationsLoadFailed()
@@ -1038,6 +1312,57 @@ class ReaderViewModel(
         }
     }
 
+    private fun onFootnote(footnote: ReaderFootnote) {
+        val anchor = pendingLinkTap ?: latestScreen?.let { it.width / 2 to it.height / 2 } ?: (0 to 0)
+        pendingLinkTap = null
+        _state.update {
+            it.copy(footnote = ReaderFootnoteUi(footnote, anchor.first, anchor.second), barsVisible = false)
+        }
+        updateCovered()
+    }
+
+    private fun onExternalLink(url: String) {
+        pendingLinkTap = null
+        _state.update { it.copy(externalLink = url) }
+        updateCovered()
+    }
+
+    private fun onLinkJump() {
+        pendingLinkTap = null
+        pendingLongPress = null
+        cancelTurnWork()
+        val current = _state.value
+        if (current.barsVisible || current.sheet != null || current.footnote != null) {
+            _state.update { it.copy(barsVisible = false, sheet = null, footnote = null) }
+            updateCovered()
+        }
+    }
+
+    private fun onImage(session: ReaderSession, image: ReaderImage) {
+        if (_state.value.viewer == null) return
+        val token = viewerToken
+        viewModelScope.launch {
+            val decoded = try {
+                platform.decodeImage(image)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                platform.logDebug("Reader", "decoding an image failed: $e")
+                null
+            }
+            if (bound !== session || token != viewerToken || _state.value.viewer == null) {
+                if (decoded != null) platform.releaseImage(decoded.bitmap)
+                return@launch
+            }
+            if (decoded == null) {
+                closeViewer()
+                showNotice(ReaderMessage.ImageFailed)
+            } else {
+                _state.update { it.copy(viewer = ReaderImageViewer.Shown(decoded.bitmap)) }
+            }
+        }
+    }
+
     private fun releaseTurnWaiter() {
         val waiter = turnWaiter ?: return
         turnWaiter = null
@@ -1060,6 +1385,10 @@ class ReaderViewModel(
             annotationController.onLayoutChanged(layout.generation)
             // A relayout clears the search in Rust; show nothing from the old pages.
             activeSearchId = null
+            pendingLinkTap = null
+            pendingLongPress = null
+            val oldViewer = _state.value.viewer
+            viewerToken++
             if (_state.value.search != null) closeSearchFromRust()
             pendingTurns.clear()
             turnJob?.cancel()
@@ -1078,7 +1407,18 @@ class ReaderViewModel(
             neighbourNext = null
             presented = null
             publishNeighbours()
-            _state.update { it.copy(layout = layout, slide = null, previous = null, next = null) }
+            _state.update {
+                it.copy(
+                    layout = layout,
+                    slide = null,
+                    previous = null,
+                    next = null,
+                    footnote = null,
+                    viewer = null,
+                )
+            }
+            releaseViewer(oldViewer)
+            updateCovered()
         } else {
             _state.update { it.copy(layout = layout) }
         }

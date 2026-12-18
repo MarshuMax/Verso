@@ -14,6 +14,7 @@ import app.versoreader.shared.core.ReaderPage
 import app.versoreader.shared.core.ReaderScreen
 import app.versoreader.shared.core.ReaderSelection
 import app.versoreader.shared.core.ReaderSession
+import app.versoreader.shared.core.ReaderTap
 import app.versoreader.shared.core.SelectionHandle
 import app.versoreader.shared.core.SelectionHandleGeometry
 import app.versoreader.shared.core.SelectionRect
@@ -63,6 +64,12 @@ class FakeReaderSession(
     var selection: ReaderSelection? = null
     var selectionAtStart: ReaderSelection? = null
     var annotationAtResult: String? = null
+    var tapResult: ReaderTap = ReaderTap.None
+    val tapCalls = mutableListOf<Pair<Int, Int>>()
+    var backAvailable = false
+    var goBackCalls = 0
+    var inspectImageResult = false
+    val imageInspections = mutableListOf<Pair<Int, Int>>()
     val selectionStarts = mutableListOf<Pair<Int, Int>>()
     val selectionDrags = mutableListOf<Pair<Int, Int>>()
     val handleDragStarts = mutableListOf<SelectionHandle>()
@@ -199,9 +206,29 @@ class FakeReaderSession(
         return id
     }
 
-    override suspend fun annotationAt(x: Int, y: Int): String? {
+    suspend fun annotationAt(x: Int, y: Int): String? {
         annotationAtCalls += x to y
         return annotationAtResult
+    }
+
+    override suspend fun tap(x: Int, y: Int): ReaderTap {
+        tapCalls += x to y
+        val hit = annotationAt(x, y)
+        if (hit != null) return ReaderTap.Highlight(hit)
+        return tapResult
+    }
+
+    override suspend fun goBack(): Boolean {
+        goBackCalls += 1
+        if (!backAvailable) return false
+        backAvailable = false
+        emit(ReaderEvent.Back(canGoBack = false))
+        return true
+    }
+
+    override suspend fun inspectImage(x: Int, y: Int): Boolean {
+        imageInspections += x to y
+        return inspectImageResult
     }
 
     override fun search(query: String) {

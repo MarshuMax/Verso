@@ -353,6 +353,17 @@ pub struct SearchHitMark {
     pub rects: Vec<SelectionRect>,
 }
 
+/// What one tap on the displayed page hit, in the order a tap is handled.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum ReaderTap {
+    /// A painted highlight is under the tap; open its menu.
+    Highlight { id: String },
+    /// A link is under the tap; its event follows.
+    Link,
+    /// Neither: the tap belongs to the page's zones.
+    None,
+}
+
 /// A book footnote to show over the page its marker is on.
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
 pub struct ReaderFootnote {

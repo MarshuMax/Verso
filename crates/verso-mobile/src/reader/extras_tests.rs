@@ -296,6 +296,42 @@ fn search_clear_search_in_same_generation_drops_stale_batches() {
 }
 
 #[test]
+fn a_tap_decides_a_link_or_the_page_without_waiting_for_the_thread() {
+    let shelf = Shelf::new(&["footnotes.epub"]);
+    let session = shelf.open("footnotes.epub");
+    let (_, page) = laid_out(&session);
+    assert!(present(&session, &page));
+    let links = session.state.lock_unpoisoned().shown.as_ref().unwrap().links.clone();
+    let footnote_rect = links.iter().filter(|l| l.id == 1).map(|l| l.rect).next().unwrap_or(links[1].rect);
+    assert_eq!(session.tap(footnote_rect.center().x, footnote_rect.center().y).unwrap(), ReaderTap::Link);
+    assert_eq!(session.tap(1, 1).unwrap(), ReaderTap::None);
+}
+
+#[test]
+fn only_web_and_mail_links_can_leave_the_book() {
+    use super::links::openable_url;
+    assert_eq!(openable_url("https://example.com/a?b=c"), Some("https://example.com/a?b=c"));
+    assert_eq!(openable_url("  HTTP://example.com  "), Some("HTTP://example.com"));
+    assert_eq!(openable_url("mailto:reader@example.com"), Some("mailto:reader@example.com"));
+    for refused in [
+        "",
+        "tel:+15551234",
+        "javascript:alert(1)",
+        "file:///etc/passwd",
+        "content://books/1",
+        "httpx://example.com",
+        "http:example.com",
+        "https://",
+        "mailto:",
+        "mailto:a b@example.com",
+        "https://example.com/a b",
+        "https://example.com/\nnext",
+    ] {
+        assert_eq!(openable_url(refused), None, "{refused:?} must not leave the book");
+    }
+}
+
+#[test]
 fn tapping_an_external_link_emits_external_link_event() {
     let shelf = Shelf::new(&["footnotes.epub"]);
     let session = shelf.open("footnotes.epub");

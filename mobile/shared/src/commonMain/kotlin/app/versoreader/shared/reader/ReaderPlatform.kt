@@ -3,15 +3,25 @@ package app.versoreader.shared.reader
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.ImageBitmap
 import app.versoreader.shared.core.PagePixels
+import app.versoreader.shared.core.ReaderImage
 import app.versoreader.shared.core.ReaderScreen
 
-/** A decoded page; the bitmap is null only in tests without a graphics backend. */
+/** A decoded page or picture; the bitmap is null only in tests without a graphics backend. */
 class PageBitmap(val bitmap: ImageBitmap?)
 
-/** Turns RGBA page bytes into a bitmap off the main thread. */
+/** Turns RGBA pixels into bitmaps off the main thread and frees pictures on close. */
 interface PageDecoder {
     suspend fun decodePage(pixels: PagePixels): PageBitmap?
+    suspend fun decodeImage(image: ReaderImage): PageBitmap?
+
+    /** Frees the bitmap of a closed image viewer. */
+    fun releaseImage(bitmap: ImageBitmap?)
     fun logDebug(component: String, message: String)
+}
+
+/** Opens an external link in another app; true when an app handled it. */
+fun interface LinkOpener {
+    fun open(url: String): Boolean
 }
 
 /** The page area in device pixels with the cutout insets it sits inside. */

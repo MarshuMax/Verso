@@ -1,0 +1,123 @@
+package app.versoreader.shared.reader
+
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.dp
+import app.versoreader.shared.i18n.tr
+import app.versoreader.shared.ui.VersoIcons
+
+/** A book footnote card over its page, kept off the marker and scrollable when long. */
+@Composable
+internal fun ReaderFootnotePopup(
+    footnote: ReaderFootnoteUi,
+    viewport: ReaderViewport,
+    onGoTo: () -> Unit,
+    onClose: () -> Unit,
+) {
+    val density = LocalDensity.current
+    val startInset = with(density) { viewport.left.toDp() }
+    val endInset = with(density) { viewport.right.toDp() }
+    val topInset = with(density) { viewport.top.toDp() }
+    val bottomInset = with(density) { viewport.bottom.toDp() }
+    val outerPx = with(density) { 10.dp.toPx() }
+    val gapPx = with(density) { 8.dp.toPx() }
+    val minCardPx = with(density) { 120.dp.toPx() }
+    val pageHeight = viewport.screen.height.toFloat().coerceAtLeast(1f)
+    val anchorY = footnote.markerY.toFloat().coerceIn(0f, pageHeight)
+    val cardAtBottom = anchorY < pageHeight / 2f
+    val spacePx = if (cardAtBottom) pageHeight - anchorY - outerPx - gapPx else anchorY - outerPx - gapPx
+    val limitPx = (pageHeight - outerPx * 2f).coerceAtLeast(1f)
+    val maxHeightPx = spacePx.coerceIn(minOf(minCardPx, limitPx), limitPx)
+    val maxHeight = with(density) { maxHeightPx.toDp() }
+    val title = if (footnote.footnote.label.isBlank()) {
+        tr("reader-footnote-label")
+    } else {
+        tr("reader-footnote-title", mapOf("label" to footnote.footnote.label))
+    }
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(
+                start = startInset + 10.dp,
+                top = topInset + 8.dp,
+                end = endInset + 10.dp,
+                bottom = bottomInset + 8.dp,
+            ),
+    ) {
+        Surface(
+            modifier = Modifier
+                .align(if (cardAtBottom) Alignment.BottomCenter else Alignment.TopCenter)
+                .fillMaxWidth()
+                .heightIn(max = maxHeight)
+                .blockPointerInput(),
+            shape = RoundedCornerShape(16.dp),
+            color = MaterialTheme.colorScheme.surface,
+            tonalElevation = 3.dp,
+            shadowElevation = 8.dp,
+        ) {
+            Column(modifier = Modifier.padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 6.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.titleMedium,
+                        modifier = Modifier.weight(1f),
+                    )
+                    IconButton(onClick = onClose) {
+                        Icon(VersoIcons.Close, contentDescription = tr("common-close"))
+                    }
+                }
+                val paragraphs = footnote.footnote.paragraphs
+                if (paragraphs.isEmpty()) {
+                    Text(
+                        text = tr("reader-footnote-empty"),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(start = 4.dp, end = 8.dp, bottom = 8.dp),
+                    )
+                } else {
+                    Column(
+                        modifier = Modifier
+                            .weight(1f, fill = false)
+                            .verticalScroll(rememberScrollState())
+                            .padding(start = 4.dp, end = 8.dp),
+                    ) {
+                        paragraphs.forEachIndexed { index, paragraph ->
+                            Text(
+                                text = paragraph,
+                                style = MaterialTheme.typography.bodyMedium,
+                                modifier = Modifier.padding(bottom = if (index == paragraphs.lastIndex) 4.dp else 10.dp),
+                            )
+                        }
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End,
+                ) {
+                    TextButton(onClick = onGoTo) {
+                        Text(tr("reader-footnote-go-to"))
+                    }
+                }
+            }
+        }
+    }
+}

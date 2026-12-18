@@ -9,8 +9,11 @@ import app.versoreader.shared.core.HighlightColor
 import app.versoreader.shared.core.HighlightStyle
 import app.versoreader.shared.core.ReaderContents
 import app.versoreader.shared.core.ReaderEvent
+import app.versoreader.shared.core.ReaderFootnote
+import app.versoreader.shared.core.ReaderImage
 import app.versoreader.shared.core.ReaderScreen
 import app.versoreader.shared.core.ReaderSelection
+import app.versoreader.shared.core.ReaderTap
 import app.versoreader.shared.core.SearchHitMark
 import app.versoreader.shared.core.SearchMatch
 import app.versoreader.shared.core.SearchSnapshot
@@ -19,6 +22,7 @@ import app.versoreader.shared.core.SelectionHandleGeometry
 import app.versoreader.shared.core.SelectionRect
 import app.versoreader.shared.core.Theme
 import app.versoreader.shared.test.AddHighlightCall
+import app.versoreader.shared.test.FakeLinkOpener
 import app.versoreader.shared.test.FakePageDecoder
 import app.versoreader.shared.test.FakeReaderSession
 import app.versoreader.shared.test.FakeSharing
@@ -186,6 +190,7 @@ class ReaderViewModelTest {
         advanceUntilIdle()
 
         viewModel.onTap(0.5f, 200, 300)
+        advanceUntilIdle()
         assertEquals(listOf(true), session.covered)
         assertTrue(viewModel.state.value.barsVisible)
 
@@ -199,6 +204,7 @@ class ReaderViewModelTest {
         advanceUntilIdle()
 
         viewModel.onTap(0.5f, 200, 300)
+        advanceUntilIdle()
         assertTrue(viewModel.state.value.barsVisible)
         val coveredBefore = session.covered.size
         viewModel.goToProgress(5_000)
@@ -1223,6 +1229,179 @@ class ReaderViewModelTest {
         )
         advanceUntilIdle()
         assertNull(viewModel.state.value.search, "an old search never comes back")
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun aTapThatHitsNoLinkTurnsThePage() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val viewModel = ReaderViewModel(core, FakePageDecoder(), FakeSharing())
+        val session = open(core, viewModel)
+        advanceUntilIdle()
+        session.tapResult = ReaderTap.None
+
+        viewModel.onTap(0.9f, 320, 240)
+        advanceUntilIdle()
+        assertEquals(listOf(320 to 240), session.tapCalls)
+        val slide = viewModel.state.value.slide
+        assertNotNull(slide)
+        assertEquals(1, slide.to.page.page)
+        viewModel.onSlideFinished(slide.id)
+        advanceUntilIdle()
+        assertEquals(1, viewModel.state.value.page?.page?.page)
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun aQuickSecondTapIsNotLost() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val viewModel = ReaderViewModel(core, FakePageDecoder(), FakeSharing())
+        val session = open(core, viewModel)
+        advanceUntilIdle()
+        session.tapResult = ReaderTap.None
+
+        viewModel.onTap(0.9f, 320, 240)
+        viewModel.onTap(0.9f, 320, 240)
+        advanceUntilIdle()
+        assertEquals(2, session.tapCalls.size, "both taps were decided in order")
+        val slide = viewModel.state.value.slide
+        assertNotNull(slide)
+        assertEquals(2, slide.to.page.page, "the second tap turned the page too")
+        viewModel.onSlideFinished(slide.id)
+        advanceUntilIdle()
+        assertEquals(2, viewModel.state.value.page?.page?.page)
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun backWhileAJumpCanBeUndoneReturnsInsteadOfLeaving() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val viewModel = ReaderViewModel(core, FakePageDecoder(), FakeSharing())
+        val session = open(core, viewModel)
+        advanceUntilIdle()
+        session.backAvailable = true
+        session.emit(ReaderEvent.Back(canGoBack = true))
+        advanceUntilIdle()
+        assertTrue(viewModel.state.value.canGoBack)
+
+        viewModel.onSystemBack()
+        advanceUntilIdle()
+        assertEquals(1, session.goBackCalls)
+        assertFalse(session.closed, "Back returned to the page it left instead of leaving the book")
+        assertTrue(viewModel.state.value.visible)
+        assertFalse(viewModel.state.value.canGoBack)
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun anExternalLinkAsksBeforeOpening() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val opener = FakeLinkOpener()
+        val viewModel = ReaderViewModel(core, FakePageDecoder(), FakeSharing(), opener)
+        val session = open(core, viewModel)
+        advanceUntilIdle()
+
+        session.emit(ReaderEvent.ExternalLink("https://example.com/"))
+        advanceUntilIdle()
+        assertEquals("https://example.com/", viewModel.state.value.externalLink)
+        assertTrue(opener.opened.isEmpty(), "nothing opens before the reader confirms")
+        assertEquals(listOf(true), session.covered)
+
+        viewModel.openExternalLink()
+        advanceUntilIdle()
+        assertNull(viewModel.state.value.externalLink)
+        assertEquals(listOf("https://example.com/"), opener.opened)
+        assertEquals(listOf(true, false), session.covered)
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun aFootnoteOpensOverItsMarkerAndGoToNoteJumps() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val viewModel = ReaderViewModel(core, FakePageDecoder(), FakeSharing())
+        val session = open(core, viewModel)
+        advanceUntilIdle()
+        session.tapResult = ReaderTap.Link
+        viewModel.onTap(0.5f, 150, 250)
+        advanceUntilIdle()
+
+        session.emit(
+            ReaderEvent.Footnote(ReaderFootnote("1", listOf("First note."), "/notes/1")),
+        )
+        advanceUntilIdle()
+        val footnote = viewModel.state.value.footnote
+        assertNotNull(footnote)
+        assertEquals(150, footnote.markerX)
+        assertEquals(250, footnote.markerY)
+        assertEquals("/notes/1", footnote.footnote.targetPosition)
+
+        viewModel.goToFootnote()
+        advanceUntilIdle()
+        assertEquals(listOf("/notes/1"), session.positions)
+        assertNull(viewModel.state.value.footnote)
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun holdingAnImageOpensTheViewerAndClosingFreesIt() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val decoder = FakePageDecoder()
+        val viewModel = ReaderViewModel(core, decoder, FakeSharing())
+        val session = open(core, viewModel)
+        advanceUntilIdle()
+        session.inspectImageResult = true
+
+        viewModel.startSelection(120, 200)
+        advanceUntilIdle()
+        assertEquals(listOf(120 to 200), session.imageInspections)
+        assertTrue(session.selectionStarts.isEmpty(), "a long press on a picture doesn't select text")
+        assertEquals(ReaderImageViewer.Loading, viewModel.state.value.viewer)
+        assertEquals(listOf(true), session.covered)
+
+        session.emit(ReaderEvent.Image(ReaderImage(1, 1, byteArrayOf(0, 0, 0, -1))))
+        advanceUntilIdle()
+        assertEquals(1, decoder.imageDecodes)
+        assertTrue(viewModel.state.value.viewer is ReaderImageViewer.Shown)
+
+        viewModel.closeViewer()
+        advanceUntilIdle()
+        assertNull(viewModel.state.value.viewer)
+        assertEquals(1, decoder.releasedImages)
+        assertEquals(listOf(true, false), session.covered)
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun anExternalLinkWithoutAnAppShowsAMessage() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val opener = FakeLinkOpener(result = false)
+        val viewModel = ReaderViewModel(core, FakePageDecoder(), FakeSharing(), opener)
+        val session = open(core, viewModel)
+        advanceUntilIdle()
+        session.emit(ReaderEvent.ExternalLink("mailto:reader@example.com"))
+        advanceUntilIdle()
+        viewModel.openExternalLink()
+        advanceUntilIdle()
+        assertEquals(listOf("mailto:reader@example.com"), opener.opened)
+        assertEquals(ReaderMessage.ExternalLinkFailed, viewModel.state.value.notice?.message)
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun aFailedImageClosesTheViewerWithAMessage() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val viewModel = ReaderViewModel(core, FakePageDecoder(), FakeSharing())
+        val session = open(core, viewModel)
+        advanceUntilIdle()
+        session.inspectImageResult = true
+        viewModel.startSelection(120, 200)
+        advanceUntilIdle()
+        assertEquals(ReaderImageViewer.Loading, viewModel.state.value.viewer)
+
+        session.emit(ReaderEvent.ImageFailed("bad picture"))
+        advanceUntilIdle()
+        assertNull(viewModel.state.value.viewer)
+        assertEquals(ReaderMessage.ImageFailed, viewModel.state.value.notice?.message)
         viewModel.viewModelScope.cancel()
     }
 }

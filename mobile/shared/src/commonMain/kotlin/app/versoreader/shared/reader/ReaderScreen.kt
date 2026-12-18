@@ -10,12 +10,17 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -87,6 +92,8 @@ data class ReaderActions(
     val onSlideFrame: (Long) -> Unit,
     val onSlideFinished: (Long) -> Unit,
     val onBack: () -> Unit,
+    val onSystemBack: () -> Unit,
+    val onGoBack: () -> Unit,
     val onProgress: (Int) -> Unit,
     val onNoticeShown: (Long) -> Unit,
     val onContents: () -> Unit,
@@ -134,6 +141,11 @@ data class ReaderActions(
     val onNoteChange: (String) -> Unit,
     val onNoteSave: () -> Unit,
     val onNoteCancel: () -> Unit,
+    val onFootnoteDismiss: () -> Unit,
+    val onFootnoteGoTo: () -> Unit,
+    val onExternalLinkOpen: () -> Unit,
+    val onExternalLinkDismiss: () -> Unit,
+    val onViewerClose: () -> Unit,
 )
 
 /** The reading screen: the current page, tap zones, swipes, selection and the bars. */
@@ -171,23 +183,12 @@ private fun ReaderScreenBody(
     viewport: ReaderViewport,
     actions: ReaderActions,
 ) {
-    val onBack = actions.onBack
     val onSlideFrame = actions.onSlideFrame
     val onSlideFinished = actions.onSlideFinished
     val onNoticeShown = actions.onNoticeShown
     val latestActions = rememberUpdatedState(actions)
     val latestAnnotations = rememberUpdatedState(annotations)
-    BackHandler(enabled = true) {
-        when {
-            state.search != null -> actions.onSearchClose()
-            annotations.noteEditor != null -> actions.onNoteCancel()
-            annotations.bookmarkConfirm -> actions.onBookmarkConfirmDismiss()
-            annotations.highlightMenu != null -> actions.onHighlightMenuDismiss()
-            annotations.selection != null || annotations.selectionMenu -> actions.onSelectionDismiss()
-            state.sheet != null -> actions.onDismissSheet()
-            else -> onBack()
-        }
-    }
+    BackHandler(enabled = true) { actions.onSystemBack() }
     val rtl = state.layout?.rtl == true
     val background = state.layout?.let { Color(it.backgroundColor) } ?: MaterialTheme.colorScheme.background
     val bookmarkColor = MaterialTheme.colorScheme.primary
@@ -358,12 +359,10 @@ private fun ReaderScreenBody(
                                 }
                                 if (event == null) {
                                     longPressed = true
-                                    if (latestState.value.layout?.fixed != true) {
-                                        latestActions.value.onSelectionStart(
-                                            downPage.first.roundToInt(),
-                                            downPage.second.roundToInt(),
-                                        )
-                                    }
+                                    latestActions.value.onSelectionStart(
+                                        downPage.first.roundToInt(),
+                                        downPage.second.roundToInt(),
+                                    )
                                     continue
                                 }
                                 val change = event.changes.firstOrNull { it.id == down.id } ?: break
@@ -538,6 +537,24 @@ private fun ReaderScreenBody(
                 actions = actions,
             )
         }
+        val showBack = state.canGoBack && state.footnote == null && state.externalLink == null &&
+            state.viewer == null && state.search == null && state.sheet == null
+        if (showBack) {
+            ReaderBackButton(
+                viewport = viewport,
+                barsVisible = state.barsVisible,
+                onClick = actions.onGoBack,
+            )
+        }
+        val footnote = state.footnote
+        if (footnote != null) {
+            ReaderFootnotePopup(
+                footnote = footnote,
+                viewport = viewport,
+                onGoTo = actions.onFootnoteGoTo,
+                onClose = actions.onFootnoteDismiss,
+            )
+        }
         val sheet = state.sheet
         if (sheet != null) {
             ReaderSheetsHost(
@@ -604,6 +621,66 @@ private fun ReaderScreenBody(
                     }
                 },
             )
+        }
+        val externalLink = state.externalLink
+        if (externalLink != null) {
+            AlertDialog(
+                onDismissRequest = actions.onExternalLinkDismiss,
+                title = { Text(tr("reader-external-link-title")) },
+                text = { Text(externalLink, style = MaterialTheme.typography.bodyMedium) },
+                confirmButton = {
+                    TextButton(onClick = actions.onExternalLinkOpen) {
+                        Text(tr("reader-external-link-open"))
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = actions.onExternalLinkDismiss) {
+                        Text(tr("common-cancel"))
+                    }
+                },
+            )
+        }
+        val viewer = state.viewer
+        if (viewer != null) {
+            ReaderImageViewerOverlay(
+                viewer = viewer,
+                viewport = viewport,
+                onClose = actions.onViewerClose,
+            )
+        }
+    }
+}
+
+@Composable
+private fun BoxScope.ReaderBackButton(
+    viewport: ReaderViewport,
+    barsVisible: Boolean,
+    onClick: () -> Unit,
+) {
+    val density = LocalDensity.current
+    val startInset = with(density) { viewport.left.toDp() }
+    val bottomInset = with(density) { viewport.bottom.toDp() }
+    val bottom = bottomInset + if (barsVisible) 140.dp else 16.dp
+    val label = tr("reader-back")
+    Surface(
+        onClick = onClick,
+        modifier = Modifier
+            .align(Alignment.BottomStart)
+            .padding(start = startInset + 12.dp, bottom = bottom)
+            .blockPointerInput()
+            .semantics { contentDescription = label },
+        shape = RoundedCornerShape(24.dp),
+        color = MaterialTheme.colorScheme.surface,
+        tonalElevation = 3.dp,
+        shadowElevation = 6.dp,
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(VersoIcons.ArrowBack, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(4.dp))
+            Text(label, style = MaterialTheme.typography.labelLarge)
         }
     }
 }

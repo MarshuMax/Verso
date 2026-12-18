@@ -25,4 +25,6 @@ internal fun readerMessageSpec(message: ReaderMessage): MessageSpec = when (mess
     ReaderMessage.NoteNotSaved -> MessageSpec("reader-error-note-not-saved")
     ReaderMessage.StyleNotSaved -> MessageSpec("reader-error-style-not-saved")
     ReaderMessage.ExportFailed -> MessageSpec("reader-error-export-failed")
+    ReaderMessage.ImageFailed -> MessageSpec("reader-error-image-failed")
+    ReaderMessage.ExternalLinkFailed -> MessageSpec("reader-error-external-link-failed")
 }

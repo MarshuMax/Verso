@@ -148,7 +148,9 @@ fn word_selection_drag_highlight_paints_hits_and_reopens() {
     let hit = extended.rects.first().unwrap();
     let (hx, hy) = (hit.x + hit.width / 2, hit.y + hit.height / 2);
     assert_eq!(session.annotation_at(hx, hy).unwrap(), Some(id.clone()));
+    assert_eq!(session.tap(hx, hy).unwrap(), ReaderTap::Highlight { id: id.clone() });
     assert_eq!(session.annotation_at(1, 1).unwrap(), None);
+    assert_eq!(session.tap(1, 1).unwrap(), ReaderTap::None);
 
     // Reopening keeps the highlight at the same text and range.
     session.close_book().unwrap();
