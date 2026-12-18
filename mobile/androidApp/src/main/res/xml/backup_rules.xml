@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Auto Backup on API 26-30: keep settings and data, skip books, packs,
-     user and engine fonts, caches and logs. Cache directories are not backed
+     user and engine fonts, exports, caches and logs. Cache directories are not backed
      up by Auto Backup; cache/ is listed explicitly for clarity. -->
 <full-backup-content>
     <include domain="file" path="verso/" />
@@ -14,5 +14,6 @@
     <exclude domain="file" path="verso/verso.log.old" />
     <exclude domain="file" path="verso/covers/" />
     <exclude domain="file" path="verso/home-covers/" />
+    <exclude domain="file" path="verso/exports/" />
     <exclude domain="root" path="cache/" />
 </full-backup-content>

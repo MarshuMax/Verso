@@ -28,6 +28,8 @@ class FakeReaderSession(
     pages: Int = 10,
     private val onEnded: () -> Unit = {},
 ) : ReaderSession {
+    override val noteLimit: Int = 4000
+
     override val layout = MutableStateFlow<ReaderLayout?>(
         ReaderLayout(
             generation = 1,

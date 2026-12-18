@@ -37,7 +37,7 @@ pub use reader::{
     AnnotationItem, AnnotationKind, AnnotationsSnapshot, BookmarkToggle, ContentsEntry, HighlightColor, HighlightStyle,
     PagePixels, ReaderContents, ReaderEvent, ReaderFailure, ReaderFootnote, ReaderImage, ReaderLayout, ReaderPage,
     ReaderScreen, ReaderSelection, ReaderSession, ReaderTap, SearchHitMark, SearchMatch, SearchSnapshot,
-    SelectionHandle, SelectionHandleGeometry, SelectionRect,
+    SelectionHandle, SelectionHandleGeometry, SelectionRect, note_limit,
 };
 pub use settings::{
     BarItem, BarSettings, PageLayoutSettings, ParagraphsMode, PhoneSettings, ProgressLineMode, TapZone, TextAlignment,

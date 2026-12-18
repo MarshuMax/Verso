@@ -41,6 +41,7 @@ internal class AndroidReaderSession(
     private val pendingFlushes = mutableMapOf<ULong, CompletableDeferred<Boolean>>()
     private val ended = CompletableDeferred<Boolean>()
 
+    override val noteLimit: Int = uniffi.verso_mobile.noteLimit().toInt()
     override val layout: StateFlow<ReaderLayout?> = layoutFlow.asStateFlow()
     override val contents: StateFlow<ReaderContents?> = contentsFlow.asStateFlow()
     override val page: StateFlow<ReaderPage?> = pageFlow.asStateFlow()

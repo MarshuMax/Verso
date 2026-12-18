@@ -51,6 +51,15 @@ class StatsViewModel(private val core: VersoCore) : ViewModel() {
     private var latestBooks = 0L
 
     init {
+        // A book opened over the screen (Open with) flushes its reading when it closes.
+        viewModelScope.launch {
+            var open = core.reader.value != null
+            core.reader.collect { session ->
+                val closed = open && session == null
+                open = session != null
+                if (closed && _state.value.visible) refresh()
+            }
+        }
         viewModelScope.launch {
             core.statsEvents.collect { event ->
                 when (event) {

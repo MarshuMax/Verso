@@ -11,6 +11,8 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -43,6 +45,7 @@ internal fun ReaderImageViewerOverlay(
     viewer: ReaderImageViewer,
     viewport: ReaderViewport,
     onClose: () -> Unit,
+    onImageDisposed: (ImageBitmap) -> Unit,
 ) {
     val density = LocalDensity.current
     val topInset = with(density) { viewport.top.toDp() }
@@ -59,6 +62,11 @@ internal fun ReaderImageViewerOverlay(
             )
         } else {
             ZoomableBookImage(bitmap)
+            // The bitmap is recycled only once nothing draws it any more.
+            val latestDisposed = rememberUpdatedState(onImageDisposed)
+            DisposableEffect(bitmap) {
+                onDispose { latestDisposed.value(bitmap) }
+            }
         }
         IconButton(
             onClick = onClose,

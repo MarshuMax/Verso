@@ -14,7 +14,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -135,13 +137,13 @@ internal fun ReaderLookupCard(
                         }
                     }
                 }
-                Column(
+                // Lazy, so a definition of thousands of blocks only composes what is on screen.
+                LazyColumn(
                     modifier = Modifier
                         .weight(1f, fill = false)
-                        .verticalScroll(rememberScrollState())
                         .padding(end = 8.dp),
                 ) {
-                    LookupBody(lookup, onLookup, onOpenDictionaries)
+                    lookupItems(lookup, onLookup, onOpenDictionaries)
                 }
                 if (lookup.fromSelection) {
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
@@ -156,30 +158,38 @@ internal fun ReaderLookupCard(
     }
 }
 
-@Composable
-private fun LookupBody(lookup: ReaderLookupUi, onLookup: (String) -> Unit, onOpenDictionaries: () -> Unit) {
+private fun LazyListScope.lookupItems(
+    lookup: ReaderLookupUi,
+    onLookup: (String) -> Unit,
+    onOpenDictionaries: () -> Unit,
+) {
     val result = lookup.result
     if (result == null) {
-        LookupProgress(tr("lookup-searching"))
+        item { LookupProgress(tr("lookup-searching")) }
         return
     }
     when (result.state) {
-        LookupState.Found -> result.dictionary?.let { LookupDefinition(it, onLookup) }
-        LookupState.Searching -> LookupProgress(tr("lookup-searching"))
-        LookupState.Indexing -> LookupProgress(
-            result.preparing?.let { tr("lookup-preparing", mapOf("name" to isolateBidi(it.dictionaryName))) }
-                ?: tr("lookup-searching"),
-        )
-        LookupState.NotFound ->
+        LookupState.Found -> result.dictionary?.let { lookupDefinitionItems(it, onLookup) }
+        LookupState.Searching -> item { LookupProgress(tr("lookup-searching")) }
+        LookupState.Indexing -> item {
+            LookupProgress(
+                result.preparing?.let { tr("lookup-preparing", mapOf("name" to isolateBidi(it.dictionaryName))) }
+                    ?: tr("lookup-searching"),
+            )
+        }
+        LookupState.NotFound -> item {
             LookupMessage(tr("lookup-not-found", mapOf("query" to isolateBidi(result.query))))
-        LookupState.NoDictionaries -> LookupMessageWithDictionaries(tr("lookup-missing"), onOpenDictionaries)
-        LookupState.Disabled -> LookupMessageWithDictionaries(tr("lookup-disabled"), onOpenDictionaries)
-        LookupState.Error -> LookupMessage(
-            when (result.error) {
-                is LookupError.QueryTooLong -> tr("lookup-error-too-long")
-                else -> tr("lookup-error-read")
-            },
-        )
+        }
+        LookupState.NoDictionaries -> item { LookupMessageWithDictionaries(tr("lookup-missing"), onOpenDictionaries) }
+        LookupState.Disabled -> item { LookupMessageWithDictionaries(tr("lookup-disabled"), onOpenDictionaries) }
+        LookupState.Error -> item {
+            LookupMessage(
+                when (result.error) {
+                    is LookupError.QueryTooLong -> tr("lookup-error-too-long")
+                    else -> tr("lookup-error-read")
+                },
+            )
+        }
     }
 }
 
@@ -214,36 +224,42 @@ private fun LookupMessage(text: String) {
     )
 }
 
-@Composable
-private fun LookupDefinition(dictionary: LookupDictionary, onLookup: (String) -> Unit) {
+/** One lazy item per block, so only the blocks on screen are composed. */
+private fun LazyListScope.lookupDefinitionItems(dictionary: LookupDictionary, onLookup: (String) -> Unit) {
     val forms = dictionary.baseForms
     if (forms != null) {
-        val id = if (forms.parts) "lookup-parts-of" else "lookup-base-form-of"
-        Text(
-            text = tr(id, mapOf("query" to isolateBidi(forms.query))),
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(bottom = 4.dp),
-        )
-    }
-    dictionary.entries.forEachIndexed { index, entry ->
-        if (index > 0) HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp))
-        if (entry.headword.isNotBlank()) {
+        item {
+            val id = if (forms.parts) "lookup-parts-of" else "lookup-base-form-of"
             Text(
-                text = entry.headword,
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
+                text = tr(id, mapOf("query" to isolateBidi(forms.query))),
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(bottom = 4.dp),
             )
         }
-        entry.blocks.forEach { block -> LookupBlockView(block, onLookup) }
     }
-    Text(
-        text = dictionary.name,
-        style = MaterialTheme.typography.labelSmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(top = 10.dp),
-    )
+    dictionary.entries.forEachIndexed { index, entry ->
+        if (index > 0) item { HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp)) }
+        if (entry.headword.isNotBlank()) {
+            item {
+                Text(
+                    text = entry.headword,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(bottom = 4.dp),
+                )
+            }
+        }
+        items(entry.blocks) { block -> LookupBlockView(block, onLookup) }
+    }
+    item {
+        Text(
+            text = dictionary.name,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(top = 10.dp),
+        )
+    }
 }
 
 @Composable

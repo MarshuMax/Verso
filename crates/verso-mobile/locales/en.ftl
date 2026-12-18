@@ -140,6 +140,7 @@ reader-highlight-edit-note = Edit note
 reader-highlight-delete = Delete
 reader-note-title = Note
 reader-note-placeholder = Add a note
+reader-note-counter = { $count } of { $limit } characters
 reader-back = Back
 reader-page-of = Page { $page } of { $pages }
 reader-progress = Reading progress

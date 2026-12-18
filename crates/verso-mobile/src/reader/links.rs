@@ -154,13 +154,46 @@ impl Session {
     }
 }
 
+/// The longest external URL the phone is asked to open.
+const MAX_URL_BYTES: usize = 2048;
+
+/// Unicode general category Cf (format characters): bidi overrides and
+/// isolates, zero-width marks and the like, which can disguise where a link
+/// goes. Std has no category lookup, so the ranges are listed.
+fn is_format_char(c: char) -> bool {
+    matches!(
+        c,
+        '\u{AD}'
+            | '\u{600}'..='\u{605}'
+            | '\u{61C}'
+            | '\u{6DD}'
+            | '\u{70F}'
+            | '\u{890}'..='\u{891}'
+            | '\u{8E2}'
+            | '\u{180E}'
+            | '\u{200B}'..='\u{200F}'
+            | '\u{202A}'..='\u{202E}'
+            | '\u{2060}'..='\u{2064}'
+            | '\u{2066}'..='\u{206F}'
+            | '\u{FEFF}'
+            | '\u{FFF9}'..='\u{FFFB}'
+            | '\u{110BD}'
+            | '\u{110CD}'
+            | '\u{13430}'..='\u{1343F}'
+            | '\u{1BCA0}'..='\u{1BCA3}'
+            | '\u{1D173}'..='\u{1D17A}'
+            | '\u{E0001}'
+            | '\u{E0020}'..='\u{E007F}'
+    )
+}
+
 /// The URL to open for a link that leaves the book, or None when its scheme
 /// isn't one the phone opens. A book is untrusted input and a platform
 /// intent can launch any app that claims a scheme, so only web and mail
 /// links leave Verso.
 pub(super) fn openable_url(url: &str) -> Option<&str> {
     let url = url.trim();
-    if url.chars().any(char::is_control) {
+    if url.len() > MAX_URL_BYTES || url.chars().any(|c| c.is_control() || is_format_char(c)) {
         return None;
     }
     let (scheme, rest) = url.split_once(':')?;

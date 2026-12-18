@@ -222,6 +222,12 @@ impl ReaderSession {
     }
 }
 
+/// How many characters a note keeps; the note editor caps its input at this.
+#[uniffi::export]
+pub fn note_limit() -> u32 {
+    verso_core::annotations::NOTE_LIMIT as u32
+}
+
 #[uniffi::export]
 impl ReaderSession {
     pub fn book_id(&self) -> String {

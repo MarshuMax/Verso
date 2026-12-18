@@ -187,6 +187,7 @@ fun App(
                                 onLookupHighlight = readerViewModel::highlightLookup,
                                 onLookupNote = readerViewModel::noteLookup,
                                 onOpenDictionaries = {
+                                    readerViewModel.setAppScreenCovered(true)
                                     readerViewModel.dismissLookup()
                                     dictionariesViewModel.open()
                                 },
@@ -195,12 +196,18 @@ fun App(
                                 onExternalLinkOpen = readerViewModel::openExternalLink,
                                 onExternalLinkDismiss = readerViewModel::dismissExternalLink,
                                 onViewerClose = readerViewModel::closeViewer,
+                                onViewerImageDisposed = readerViewModel::onViewerImageDisposed,
                             )
                         }
                         val openBook: (BookItem) -> Unit = { book ->
                             readerViewModel.open(book.id, viewport.screen)
                         }
-                        readerDisplay.immersive(readerState.visible && !readerState.barsVisible)
+                        LaunchedEffect(dictionariesState.visible) {
+                            readerViewModel.setAppScreenCovered(dictionariesState.visible)
+                        }
+                        readerDisplay.immersive(
+                            readerState.visible && !readerState.barsVisible && !dictionariesState.visible,
+                        )
                         LaunchedEffect(readerState.visible, viewport.screen) {
                             if (readerState.visible) readerViewModel.resize(viewport.screen)
                         }

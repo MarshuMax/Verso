@@ -326,9 +326,16 @@ fn only_web_and_mail_links_can_leave_the_book() {
         "mailto:a b@example.com",
         "https://example.com/a b",
         "https://example.com/\nnext",
+        "https://example.com/\u{202E}gpj.exe",
+        "https://example.com/\u{2066}x\u{2069}",
+        "https://exa\u{200B}mple.com",
+        "https://example.com/\u{FEFF}",
     ] {
         assert_eq!(openable_url(refused), None, "{refused:?} must not leave the book");
     }
+    let long = format!("https://example.com/{}", "a".repeat(2048 - "https://example.com/".len()));
+    assert_eq!(openable_url(&long), Some(long.as_str()), "2048 bytes is the longest allowed");
+    assert_eq!(openable_url(&format!("{long}a")), None, "one byte over is refused");
 }
 
 #[test]

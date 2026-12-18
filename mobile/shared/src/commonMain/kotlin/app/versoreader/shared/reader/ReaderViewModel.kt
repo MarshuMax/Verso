@@ -219,7 +219,9 @@ class ReaderViewModel(
     private var pendingLinkTap: Pair<Int, Int>? = null
     private var covered = false
     private var noteEditorCovered = false
+    private var appScreenCovered = false
     private var viewerToken = 0L
+    private val retiredViewerImages = mutableListOf<ImageBitmap>()
 
     /** Bumped by each lookup and by closing the card, so an answer for an older one is ignored. */
     private var lookupToken = 0L
@@ -810,8 +812,28 @@ class ReaderViewModel(
         updateCovered()
     }
 
+    /**
+     * Retires a viewer's bitmap. Compose may still draw it until the next
+     * frame, so it is recycled when the overlay leaves composition
+     * ([onViewerImageDisposed]), or at the latest when the model is cleared.
+     */
     private fun releaseViewer(viewer: ReaderImageViewer?) {
-        if (viewer is ReaderImageViewer.Shown) platform.releaseImage(viewer.bitmap)
+        if (viewer is ReaderImageViewer.Shown) viewer.bitmap?.let { retiredViewerImages += it }
+    }
+
+    /** The overlay stopped drawing [bitmap]: frees it if its viewer was closed. */
+    fun onViewerImageDisposed(bitmap: ImageBitmap) {
+        val index = retiredViewerImages.indexOfFirst { it === bitmap }
+        if (index < 0) return
+        retiredViewerImages.removeAt(index)
+        platform.releaseImage(bitmap)
+    }
+
+    /** An app screen (Dictionaries) is open over the reader, so the page isn't being read. */
+    fun setAppScreenCovered(active: Boolean) {
+        if (appScreenCovered == active) return
+        appScreenCovered = active
+        updateCovered()
     }
 
     private fun onNoteEditorCovered(active: Boolean) {
@@ -825,7 +847,7 @@ class ReaderViewModel(
         val current = _state.value
         val next = current.barsVisible || current.sheet != null || current.search != null ||
             current.footnote != null || current.lookup != null || current.externalLink != null ||
-            current.viewer != null || noteEditorCovered
+            current.viewer != null || noteEditorCovered || appScreenCovered
         if (next == covered) return
         covered = next
         session.setCovered(next)
@@ -1807,6 +1829,9 @@ class ReaderViewModel(
     override fun onCleared() {
         // A cancelled view-model scope must still let the app-scoped book close.
         (bound ?: core.reader.value)?.requestClose()
+        releaseViewer(_state.value.viewer)
+        retiredViewerImages.forEach(platform::releaseImage)
+        retiredViewerImages.clear()
         super.onCleared()
     }
 }

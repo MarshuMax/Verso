@@ -43,6 +43,8 @@ data class ReaderNoteEditor(
     val text: String,
     val saving: Boolean = false,
     val error: ReaderMessage? = null,
+    /** The most characters the note keeps (Rust's limit); the field takes no more. */
+    val limit: Int = Int.MAX_VALUE,
 )
 
 /** A highlight's menu, anchored at the page pixel where it was tapped. */
@@ -290,6 +292,7 @@ internal class ReaderAnnotationsController(
                 startPage = selection.startPage,
             ),
             text = "",
+            limit = session?.noteLimit ?: Int.MAX_VALUE,
         )
         _ui.update { it.copy(noteEditor = editor) }
         onNoteEditorCovered(true)
@@ -420,6 +423,7 @@ internal class ReaderAnnotationsController(
                 endPosition = item.endPosition,
             ),
             text = item.note.orEmpty(),
+            limit = session?.noteLimit ?: Int.MAX_VALUE,
         )
         _ui.update { it.copy(noteEditor = editor) }
         onNoteEditorCovered(true)
@@ -482,11 +486,18 @@ internal class ReaderAnnotationsController(
         }
     }
 
+    /** Cuts [text] to [limit] UTF-16 units (never more characters than Rust counts), not inside a pair. */
+    private fun capNote(text: String, limit: Int): String {
+        if (text.length <= limit) return text
+        val end = if (limit > 0 && text[limit - 1].isHighSurrogate()) limit - 1 else limit
+        return text.substring(0, end)
+    }
+
     fun updateNoteDraft(text: String) {
         _ui.update { current ->
             val editor = current.noteEditor ?: return@update current
             if (editor.saving) return@update current
-            current.copy(noteEditor = editor.copy(text = text, error = null))
+            current.copy(noteEditor = editor.copy(text = capNote(text, editor.limit), error = null))
         }
     }
 

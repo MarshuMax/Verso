@@ -452,6 +452,21 @@ internal fun ReaderNoteEditorDialog(
                         modifier = Modifier.fillMaxWidth(),
                         enabled = !editor.saving,
                         label = { Text(tr("reader-note-placeholder")) },
+                        supportingText = if (editor.text.length * 10 >= editor.limit * 9) {
+                            {
+                                Text(
+                                    tr(
+                                        "reader-note-counter",
+                                        mapOf(
+                                            "count" to editor.text.length.toString(),
+                                            "limit" to editor.limit.toString(),
+                                        ),
+                                    ),
+                                )
+                            }
+                        } else {
+                            null
+                        },
                         minLines = 3,
                         maxLines = 6,
                     )

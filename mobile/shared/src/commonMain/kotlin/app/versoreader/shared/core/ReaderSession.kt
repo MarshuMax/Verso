@@ -12,6 +12,9 @@ import kotlinx.coroutines.flow.StateFlow
 interface ReaderSession {
     val bookId: String
 
+    /** How many characters a note keeps; Rust cuts anything longer. */
+    val noteLimit: Int
+
     /** The latest layout; null until the book is laid out. */
     val layout: StateFlow<ReaderLayout?>
 

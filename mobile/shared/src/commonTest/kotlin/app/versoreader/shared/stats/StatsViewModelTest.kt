@@ -7,6 +7,7 @@ import app.versoreader.shared.core.StatsGoalKind
 import app.versoreader.shared.core.StatsOverview
 import app.versoreader.shared.core.StatsSpan
 import app.versoreader.shared.core.StatsTotals
+import app.versoreader.shared.test.FakeReaderSession
 import app.versoreader.shared.test.FakeVersoCore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -53,6 +54,30 @@ class StatsViewModelTest {
         core.statsEvents.emit(StatsEvent.Overview(3, overview(StatsSpan.Month)))
         advanceUntilIdle()
         assertEquals(StatsSpan.Month, viewModel.state.value.overview?.span)
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun aBookClosingOverTheVisibleScreenRefreshesTheOverview() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val viewModel = StatsViewModel(core)
+        viewModel.open()
+        advanceUntilIdle()
+        assertEquals(1, core.overviewRequests.size)
+
+        val session = FakeReaderSession("book")
+        core.reader.value = session
+        advanceUntilIdle()
+        assertEquals(1, core.overviewRequests.size, "opening a book asks for nothing")
+        core.reader.value = null
+        advanceUntilIdle()
+        assertEquals(2, core.overviewRequests.size)
+
+        viewModel.close()
+        core.reader.value = session
+        core.reader.value = null
+        advanceUntilIdle()
+        assertEquals(2, core.overviewRequests.size, "a hidden screen waits for open()")
         viewModel.viewModelScope.cancel()
     }
 

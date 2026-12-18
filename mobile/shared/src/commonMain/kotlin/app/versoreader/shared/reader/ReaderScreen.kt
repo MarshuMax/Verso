@@ -153,6 +153,7 @@ data class ReaderActions(
     val onExternalLinkOpen: () -> Unit,
     val onExternalLinkDismiss: () -> Unit,
     val onViewerClose: () -> Unit,
+    val onViewerImageDisposed: (ImageBitmap) -> Unit,
 )
 
 /** The reading screen: the current page, tap zones, swipes, selection and the bars. */
@@ -311,22 +312,26 @@ private fun ReaderScreenBody(
                                 val offsetX = geometry.anchorX - downPage.first
                                 val offsetY = geometry.anchorY - downPage.second
                                 latestActions.value.onHandleDragStart(handle)
-                                while (true) {
-                                    val event = awaitPointerEvent()
-                                    val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                                    if (!change.pressed) {
-                                        change.consume()
-                                        latestActions.value.onSelectionEnd()
-                                        break
+                                // Every exit (lift, a lost pointer, cancellation) ends the drag once.
+                                try {
+                                    while (true) {
+                                        val event = awaitPointerEvent()
+                                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                        if (!change.pressed) {
+                                            change.consume()
+                                            break
+                                        }
+                                        if (change.position != change.previousPosition) {
+                                            change.consume()
+                                            val p = pagePoint(change.position, viewport)
+                                            latestActions.value.onSelectionDrag(
+                                                (p.first + offsetX).roundToInt(),
+                                                (p.second + offsetY).roundToInt(),
+                                            )
+                                        }
                                     }
-                                    if (change.position != change.previousPosition) {
-                                        change.consume()
-                                        val p = pagePoint(change.position, viewport)
-                                        latestActions.value.onSelectionDrag(
-                                            (p.first + offsetX).roundToInt(),
-                                            (p.second + offsetY).roundToInt(),
-                                        )
-                                    }
+                                } finally {
+                                    latestActions.value.onSelectionEnd()
                                 }
                             } else {
                                 down.consume()
@@ -667,6 +672,7 @@ private fun ReaderScreenBody(
                 viewer = viewer,
                 viewport = viewport,
                 onClose = actions.onViewerClose,
+                onImageDisposed = actions.onViewerImageDisposed,
             )
         }
     }
