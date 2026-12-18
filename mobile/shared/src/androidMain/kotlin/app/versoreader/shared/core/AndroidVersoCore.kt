@@ -307,6 +307,17 @@ class AndroidVersoCore(
         }
     }
 
+    override suspend fun cancelLookup() {
+        onDispatcher {
+            try {
+                // Only an existing dictionary has a lookup to cancel.
+                dictionary?.cancelLookup()
+            } catch (e: MobileException) {
+                VersoLog.e("VersoCore", "cancel lookup failed: $e")
+            }
+        }
+    }
+
     override suspend fun refreshPacks() {
         onDispatcher {
             try {
@@ -428,6 +439,12 @@ class AndroidVersoCore(
             }
             val session = AndroidReaderSession(bookId, app.openReader(bookId, screen.toRust()), dispatcher) { ended ->
                 if (activeReader.value === ended) activeReader.value = null
+                // Frees Hunspell and the lookup's memory; the next lookup loads them again.
+                try {
+                    dictionary?.readerClosed()
+                } catch (e: MobileException) {
+                    VersoLog.w("VersoCore", "reader_closed failed: $e")
+                }
             }
             activeReader.value = session
             OpenReaderResult.Opened(session)

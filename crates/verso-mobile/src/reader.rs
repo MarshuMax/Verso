@@ -114,7 +114,10 @@ struct Session {
     /// The app's lazy dictionary slot, if the app created a dictionary.
     dictionary: DictionarySlot,
     dictionary_set: Option<String>,
-    prepared_dictionary: Option<(Option<String>, String)>,
+    /// What the dictionary was last prepared for: the book's set and language,
+    /// and which `Dictionary` (a weak handle keeps its address unique, so one
+    /// reopened after a panic is prepared again).
+    prepared_dictionary: Option<(Option<String>, String, std::sync::Weak<crate::dictionary::Dictionary>)>,
     phase: Phase,
     events: Vec<ReaderEvent>,
     writer: Option<Writer>,

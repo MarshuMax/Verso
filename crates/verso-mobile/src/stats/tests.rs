@@ -47,3 +47,17 @@ fn an_empty_history_answers_with_zeros_and_no_older_period() {
     assert_eq!((overview.totals.secs, overview.days_read, overview.current_streak), (0, 0, 0));
     assert_eq!(overview.bars.len(), 7);
 }
+
+#[test]
+fn a_dead_stats_thread_is_replaced_by_a_working_object() {
+    let (_dir, app) = test_app(TestWaker::new());
+    let first = app.stats().unwrap();
+    first.kill_for_test();
+    wait_stats(&first, |event| matches!(event, StatsEvent::WorkerGone));
+    assert!(first.is_closed());
+    assert!(matches!(first.overview(StatsSpan::Week, 0), Err(MobileError::Closed)));
+    let fresh = app.stats().unwrap();
+    assert!(!Arc::ptr_eq(&first, &fresh));
+    fresh.overview(StatsSpan::Week, 0).unwrap();
+    wait_stats(&fresh, |event| matches!(event, StatsEvent::Overview { .. }));
+}

@@ -15,21 +15,30 @@ class AndroidNetworkMonitor(context: Context) {
         val manager = manager ?: return NetworkLink.OFF
         val network = manager.activeNetwork ?: return NetworkLink.OFF
         val capabilities = manager.getNetworkCapabilities(network) ?: return NetworkLink.OFF
-        return if (capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) {
+        return link(capabilities)
+    }
+
+    /** Connected only with a validated internet route, so a captive portal counts as off. */
+    private fun link(capabilities: NetworkCapabilities): NetworkLink =
+        if (capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+            capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+        ) {
             NetworkLink.CONNECTED
         } else {
             NetworkLink.OFF
         }
-    }
 
     /** Starts reporting; [onChange] runs on a system thread. */
     fun start(onChange: (NetworkLink) -> Unit) {
         val manager = manager ?: return
         stop()
         val next = object : ConnectivityManager.NetworkCallback() {
-            override fun onAvailable(network: Network) = onChange(current())
-            override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) = onChange(current())
-            override fun onLost(network: Network) = onChange(current())
+            // onAvailable carries no capabilities; onCapabilitiesChanged follows it at once.
+            override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) =
+                onChange(link(capabilities))
+
+            // current() could still answer with the network that was just lost.
+            override fun onLost(network: Network) = onChange(NetworkLink.OFF)
         }
         callback = next
         manager.registerDefaultNetworkCallback(next)

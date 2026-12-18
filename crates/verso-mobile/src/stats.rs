@@ -37,9 +37,24 @@ pub(crate) const MAX_GOAL_MINS: u32 = 8 * 60;
 pub(crate) const MAX_GOAL_PAGES: u32 = 1000;
 
 enum Job {
-    Overview { request_id: u64, generation: u64, span: StatsSpan, periods_back: u32 },
-    Books { request_id: u64, generation: u64, filter: StatsBookFilter },
-    Book { request_id: u64, generation: u64, book_id: String },
+    #[cfg(test)]
+    Die,
+    Overview {
+        request_id: u64,
+        generation: u64,
+        span: StatsSpan,
+        periods_back: u32,
+    },
+    Books {
+        request_id: u64,
+        generation: u64,
+        filter: StatsBookFilter,
+    },
+    Book {
+        request_id: u64,
+        generation: u64,
+        book_id: String,
+    },
 }
 
 /// The stats object for one [`App`](crate::App).
@@ -64,6 +79,8 @@ impl Stats {
             JobWorker::spawn("verso-mobile-stats", bridge.clone(), StatsEvent::WorkerGone, move |job| {
                 let history = History::load(&data, Day::today());
                 match job {
+                    #[cfg(test)]
+                    Job::Die => panic!("stats thread killed by a test"),
                     Job::Overview { request_id, generation, span, periods_back } => {
                         let overview = overview(&history, span, periods_back, saved_goal(&settings));
                         bridge.post(Lane::Query, generation, StatsEvent::Overview { request_id, overview });
@@ -87,6 +104,11 @@ impl Stats {
         Ok(Arc::new(Self { bridge, jobs, settings, next_request: AtomicU64::new(0), closed: AtomicBool::new(false) }))
     }
 
+    #[cfg(test)]
+    fn kill_for_test(&self) {
+        self.jobs.send(Job::Die).unwrap();
+    }
+
     pub(crate) fn is_closed(&self) -> bool {
         self.closed.load(Ordering::SeqCst)
     }
@@ -96,7 +118,8 @@ impl Stats {
             return Err(MobileError::Closed);
         }
         let result = bridge::call(what, f);
-        if matches!(result, Err(MobileError::Panicked { .. })) {
+        // A dead job thread never recovers, so the app opens a fresh object.
+        if matches!(result, Err(MobileError::Panicked { .. } | MobileError::WorkerGone)) {
             self.closed.store(true, Ordering::SeqCst);
         }
         result
@@ -144,7 +167,13 @@ impl Stats {
 
     /// Takes the ready results.
     pub fn drain(&self) -> Result<Vec<StatsEvent>, MobileError> {
-        self.guarded("Stats::drain", || Ok(self.bridge.drain()))
+        self.guarded("Stats::drain", || {
+            let events = self.bridge.drain();
+            if events.contains(&StatsEvent::WorkerGone) {
+                self.closed.store(true, Ordering::SeqCst);
+            }
+            Ok(events)
+        })
     }
 
     /// The saved daily goal.

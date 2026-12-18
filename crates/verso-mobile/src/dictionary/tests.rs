@@ -473,3 +473,54 @@ fn pack_errors_keep_their_categories() {
         PackError::HttpStatus { status: 503 }
     );
 }
+
+#[test]
+fn show_after_the_dictionaries_changed_looks_the_word_up_again() {
+    let (dir, app) = test_app(TestWaker::new());
+    write_stardict(&dir.path().join("files/verso/dictionaries/a.ifo"), "Alpha", &[("cat", "first definition")]);
+    write_stardict(&dir.path().join("files/verso/dictionaries/b.ifo"), "Beta", &[("cat", "second definition")]);
+    write_stardict(&dir.path().join("files/verso/dictionaries/c.ifo"), "Gamma", &[("dog", "third definition")]);
+    let dictionary = app.dictionary().unwrap();
+
+    let request = dictionary.lookup("cat".into(), Some("en".into())).unwrap();
+    let events = wait_dictionary(
+        &dictionary,
+        |event| matches!(event, DictionaryEvent::Lookup { result } if result.request_id == request && result.complete),
+    );
+    let first = complete_lookup(&events, request).expect("complete lookup");
+    let shown = first.dictionary.as_ref().unwrap().id.clone();
+    let other = first.matches.iter().find(|m| m.dictionary_id != shown).unwrap().dictionary_id.clone();
+
+    dictionary.refresh().unwrap();
+    wait_dictionary(&dictionary, |e| matches!(e, DictionaryEvent::Packs { packs } if packs.dictionaries.len() == 3));
+    let gamma = dictionary.packs().unwrap().dictionaries.iter().find(|d| d.name == "Gamma").unwrap().id.clone();
+    // Turning a dictionary off moves the service revision, ending the session.
+    dictionary.set_dictionary_enabled(gamma, false).unwrap();
+    dictionary.show(other.clone()).unwrap();
+    let events = wait_dictionary(&dictionary, |event| {
+        matches!(event, DictionaryEvent::Lookup { result }
+            if result.request_id == request && result.dictionary.as_ref().is_some_and(|d| d.id == other))
+    });
+    let second = complete_lookup(&events, request).expect("the tapped dictionary's definition");
+    assert_eq!(second.dictionary.as_ref().unwrap().id, other);
+}
+
+#[test]
+fn reader_closed_forgets_the_lookup() {
+    let (dir, app) = test_app(TestWaker::new());
+    write_stardict(&dir.path().join("files/verso/dictionaries/a.ifo"), "Alpha", &[("cat", "first definition")]);
+    let dictionary = app.dictionary().unwrap();
+    let request = dictionary.lookup("cat".into(), Some("en".into())).unwrap();
+    wait_dictionary(
+        &dictionary,
+        |event| matches!(event, DictionaryEvent::Lookup { result } if result.request_id == request && result.complete),
+    );
+    dictionary.reader_closed().unwrap();
+    assert!(dictionary.state.lock_unpoisoned().active_lookup.is_none());
+    // A lookup afterwards still works: Hunspell and the indexes load again.
+    let again = dictionary.lookup("cat".into(), Some("en".into())).unwrap();
+    wait_dictionary(
+        &dictionary,
+        |event| matches!(event, DictionaryEvent::Lookup { result } if result.request_id == again && result.complete),
+    );
+}

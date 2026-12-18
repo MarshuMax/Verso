@@ -1218,12 +1218,20 @@ impl Worker {
         Ok(())
     }
 }
-impl Drop for Worker {
-    fn drop(&mut self) {
+impl Worker {
+    /// The client that looked words up closed (the reader): cancels its
+    /// request and frees the Hunspell dictionary, as dropping the worker
+    /// does, but keeps the worker for the next book.
+    pub fn unload(&self) {
         self.cancel();
-        if self.looked_up.load(Ordering::Relaxed) {
+        if self.looked_up.swap(false, Ordering::Relaxed) {
             self.service.send(Command::Unload);
         }
+    }
+}
+impl Drop for Worker {
+    fn drop(&mut self) {
+        self.unload();
     }
 }
 

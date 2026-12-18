@@ -83,6 +83,9 @@ interface VersoCore {
     /** Shows another matching dictionary's definition for the latest lookup. */
     suspend fun showLookupDictionary(dictionaryId: String)
 
+    /** The lookup card closed: the core forgets the lookup and frees its memory. */
+    suspend fun cancelLookup()
+
     /** The latest pack catalog, installed packs, dictionaries and jobs; null until the dictionaries start. */
     val packs: StateFlow<PacksSnapshot?>
 

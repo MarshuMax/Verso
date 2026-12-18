@@ -111,12 +111,16 @@ impl Session {
         }
         let Some(dictionary) = self.dictionary.lock_unpoisoned().clone() else { return };
         let language = self.language.resolve();
-        let key = (self.dictionary_set.clone(), language.clone());
-        if self.prepared_dictionary.as_ref() == Some(&key) {
+        if let Some((set, prepared, owner)) = &self.prepared_dictionary
+            && *set == self.dictionary_set
+            && *prepared == language
+            && std::ptr::eq(owner.as_ptr(), Arc::as_ptr(&dictionary))
+        {
             return;
         }
-        dictionary.prepare(self.dictionary_set.clone(), language);
-        self.prepared_dictionary = Some(key);
+        let owner = Arc::downgrade(&dictionary);
+        dictionary.prepare(self.dictionary_set.clone(), language.clone());
+        self.prepared_dictionary = Some((self.dictionary_set.clone(), language, owner));
     }
 
     /// Queues the page shown last, when a save of it is owed.

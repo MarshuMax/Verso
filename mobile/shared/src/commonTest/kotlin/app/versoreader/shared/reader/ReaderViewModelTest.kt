@@ -1509,6 +1509,8 @@ class ReaderViewModelTest {
         viewModel.onSystemBack()
         assertNull(viewModel.state.value.lookup)
         assertNull(viewModel.annotations.value.selection, "closing the card clears the selection")
+        advanceUntilIdle()
+        assertEquals(1, core.lookupCancels, "closing the card cancels the core's lookup")
         viewModel.viewModelScope.cancel()
     }
 

@@ -715,6 +715,19 @@ class ReaderViewModel(
 
     private fun resetLookup() {
         lookupToken++
+        val hadLookup = lookupJob != null || lookupId != null
+        if (hadLookup) {
+            // The core frees the lookup's memory; nothing waits on it.
+            viewModelScope.launch {
+                try {
+                    core.cancelLookup()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Throwable) {
+                    platform.logDebug("Reader", "cancelling the lookup failed: $e")
+                }
+            }
+        }
         lookupJob?.cancel()
         lookupJob = null
         lookupId = null

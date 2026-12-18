@@ -47,6 +47,10 @@ struct ActiveLookup {
     request_id: u64,
     core_id: u64,
     query: String,
+    selection: Selection,
+    /// The core worker's revision when it ran; another one means its session
+    /// can no longer open a match.
+    revision: u64,
 }
 
 struct State {
@@ -141,6 +145,11 @@ impl Dictionary {
     }
 
     #[cfg(test)]
+    pub(crate) fn close_for_test(&self) {
+        self.closed.store(true, Ordering::SeqCst);
+    }
+
+    #[cfg(test)]
     pub(crate) fn prepared_language_for_test(&self) -> Option<String> {
         self.state.lock_unpoisoned().prepared_language.clone()
     }
@@ -190,8 +199,9 @@ impl Dictionary {
                 book_set: state.prepared_book_set.clone(),
                 language: book_language.unwrap_or_else(|| state.prepared_language.clone().unwrap_or_default()),
             };
-            let core_id = self.lookup.lookup_context(query.clone(), false, selection, None);
-            state.active_lookup = Some(ActiveLookup { request_id, core_id, query });
+            let core_id = self.lookup.lookup_context(query.clone(), false, selection.clone(), None);
+            let revision = self.lookup.revision();
+            state.active_lookup = Some(ActiveLookup { request_id, core_id, query, selection, revision });
             Ok(request_id)
         })
     }
@@ -199,12 +209,45 @@ impl Dictionary {
     /// Shows another dictionary's definition for the latest lookup. The
     /// answer arrives in `drain` as a lookup result with the same request id.
     /// Does nothing without a lookup, or for a dictionary that didn't match it.
+    /// When a dictionary was toggled or a pack installed since the lookup, its
+    /// session is gone: the same query runs again (keeping the request id) and
+    /// the dictionary opens in the new session.
     pub fn show(&self, dictionary_id: String) -> Result<(), MobileError> {
         self.guarded("Dictionary::show", || {
-            let state = self.state.lock_unpoisoned();
-            if state.active_lookup.is_some() {
+            let mut state = self.state.lock_unpoisoned();
+            let revision = self.lookup.revision();
+            if let Some(active) = state.active_lookup.as_mut() {
+                if active.revision != revision {
+                    active.core_id =
+                        self.lookup.lookup_context(active.query.clone(), false, active.selection.clone(), None);
+                    active.revision = self.lookup.revision();
+                }
                 self.lookup.open(&dictionary_id);
             }
+            Ok(())
+        })
+    }
+
+    /// The lookup card closed: forgets the lookup and releases its memory.
+    pub fn cancel_lookup(&self) -> Result<(), MobileError> {
+        self.guarded("Dictionary::cancel_lookup", || {
+            let mut state = self.state.lock_unpoisoned();
+            state.active_lookup = None;
+            state.pending_lookup = None;
+            self.lookup.cancel();
+            Ok(())
+        })
+    }
+
+    /// The reader session ended: cancels the lookup and frees the Hunspell
+    /// dictionary, as the Kindle does when its reader closes. A later lookup
+    /// loads it again.
+    pub fn reader_closed(&self) -> Result<(), MobileError> {
+        self.guarded("Dictionary::reader_closed", || {
+            let mut state = self.state.lock_unpoisoned();
+            state.active_lookup = None;
+            state.pending_lookup = None;
+            self.lookup.unload();
             Ok(())
         })
     }
@@ -253,11 +296,12 @@ impl Dictionary {
                     events.push(DictionaryEvent::Lookup { result });
                 }
             }
-            let status = self.downloads.status();
-            let signature = packs::installed_signature(&status.installed);
-            let installed_changed = signature != state.installed_signature;
-            if state.last_downloads_revision != Some(status.revision) || installed_changed || state.dictionaries_dirty {
-                if installed_changed {
+            // Every change to the status (installed packs included) moves its
+            // revision, so a quiet wake clones and rebuilds nothing.
+            if state.last_downloads_revision != Some(self.downloads.revision()) || state.dictionaries_dirty {
+                let status = self.downloads.status();
+                let signature = packs::installed_signature(&status.installed);
+                if signature != state.installed_signature {
                     state.installed_signature = signature;
                     state.catalog_wanted = true;
                 }

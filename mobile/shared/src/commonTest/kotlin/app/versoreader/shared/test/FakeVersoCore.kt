@@ -148,6 +148,12 @@ class FakeVersoCore : VersoCore {
         shownDictionaries += dictionaryId
     }
 
+    var lookupCancels = 0
+
+    override suspend fun cancelLookup() {
+        lookupCancels++
+    }
+
     override val packs = MutableStateFlow<PacksSnapshot?>(null)
     override val dictionaryFailures = MutableSharedFlow<DictionaryManageError>(extraBufferCapacity = 16)
     var packRefreshes = 0
