@@ -24,6 +24,7 @@ impl Session {
             }
         }
         if self.phase == Phase::Open {
+            self.receive_annotations();
             self.receive_language();
             self.receive_saves();
         }
@@ -39,6 +40,7 @@ impl Session {
                 generation,
                 metadata,
                 toc,
+                page_map,
                 pages,
                 columns,
                 current: page,
@@ -55,6 +57,7 @@ impl Session {
                 }
                 self.metadata = metadata;
                 self.toc = toc;
+                self.page_map = page_map;
                 self.contents_pending = contents_pending;
                 self.pages = pages.max(1);
                 self.columns = columns;
@@ -69,9 +72,16 @@ impl Session {
                     writer.save_pdf_view(view.clone());
                 }
                 self.rebuild_hidden();
+                self.resolve_annotations();
                 self.target = (page.min(self.pages - 1), part);
                 self.announce_layout();
                 self.announce_contents();
+            }
+            reply @ Reply::Resolved { generation, .. } if generation == current => {
+                self.receive_resolved(reply);
+            }
+            Reply::Opening { request, result } => {
+                self.receive_opening(request, result);
             }
             Reply::Contents { generation, toc } if generation == current => {
                 self.toc = toc;
@@ -80,13 +90,15 @@ impl Session {
                 self.recount();
             }
             Reply::TextMap { generation, map } if generation >= self.opened => {
+                self.annotations.offsets = map.annotations.clone();
                 self.text = Some(map);
                 self.recount();
             }
             Reply::Page(page) if page.generation == current => {
                 if !self.page_current(&page) {
-                    // Drawn before the latest contrast: only the wanted page
-                    // is asked for again.
+                    // Drawn before the latest contrast or annotation paint:
+                    // only the wanted page is asked for again.
+                    self.cache.dropped(page.number, page.part);
                     if shows(&page, self.target.0, self.target.1) {
                         self.request_target();
                     }
@@ -107,6 +119,7 @@ impl Session {
                     self.target = (page.number, page.part);
                 }
                 if !self.page_current(&page) {
+                    self.cache.dropped(page.number, page.part);
                     if shows(&page, self.target.0, self.target.1) {
                         self.request_target();
                     }
@@ -158,9 +171,13 @@ impl Session {
         }
     }
 
-    /// Whether the page was drawn with the settings applied now.
+    /// Whether the page was drawn with the settings and annotation paint applied now.
     fn page_current(&self, page: &Page) -> bool {
-        self.fixed || page.contrast == Typography::CONTRAST.clamp(self.applied.typography.contrast)
+        let contrast_ok = self.fixed || page.contrast == Typography::CONTRAST.clamp(self.applied.typography.contrast);
+        let paint_ok = self.annotations.service.is_none()
+            || self.annotations.resolving
+            || page.annotation_revision == self.annotations.painted;
+        contrast_ok && paint_ok
     }
 
     /// Keeps a page drawn now, with a fresh paint revision.

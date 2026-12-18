@@ -26,8 +26,8 @@ pub use library::{
     LibraryListing, LibraryQuery, LibrarySnapshot, LibrarySort, LibraryStatus,
 };
 pub use reader::{
-    ContentsEntry, PagePixels, ReaderContents, ReaderEvent, ReaderFailure, ReaderLayout, ReaderPage, ReaderScreen,
-    ReaderSession,
+    AnnotationItem, AnnotationKind, AnnotationsSnapshot, BookmarkToggle, ContentsEntry, HighlightColor, HighlightStyle,
+    PagePixels, ReaderContents, ReaderEvent, ReaderFailure, ReaderLayout, ReaderPage, ReaderScreen, ReaderSession,
 };
 pub use settings::{
     BarItem, BarSettings, PageLayoutSettings, ParagraphsMode, PhoneSettings, ProgressLineMode, TapZone, TextAlignment,

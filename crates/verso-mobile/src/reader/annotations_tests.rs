@@ -1,0 +1,247 @@
+//! Reader session annotations: highlights, notes, bookmarks, painting,
+//! Markdown export, `Job::Annotated`, flush/close, and Kindle record-bytes
+//! compatibility.
+
+use std::time::{Duration, Instant};
+
+use verso_core::annotations::mark::{Color, Style};
+use verso_core::annotations::{Annotation, Collection, Kind};
+use verso_core::document::{Position, TextRange};
+use verso_core::sync::clippings::ClippingsState;
+
+use super::tests::{Shelf, closed, flushed, laid_out, present, wait};
+use super::*;
+
+fn wait_annotations_ready(session: &ReaderSession) -> AnnotationsSnapshot {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        let _ = session.drain().unwrap();
+        let snap = session.annotations().unwrap();
+        if snap.ready && !snap.resolving {
+            return snap;
+        }
+        assert!(Instant::now() < deadline, "timed out waiting for annotations ready; got {snap:?}");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// Uses a temporary page bookmark to obtain a real crengine text range and
+/// quotation on `page`, then removes the bookmark so the test starts clean.
+fn opening_range(session: &ReaderSession, page: u32) -> (String, String, String) {
+    assert_eq!(session.toggle_bookmark(Some(page), false).unwrap(), BookmarkToggle::Requested);
+    wait(session, |event| matches!(event, ReaderEvent::AnnotationsSaved));
+    let snap = session.annotations().unwrap();
+    let bm = snap.items.iter().find(|item| item.kind == AnnotationKind::Bookmark && item.page == Some(page)).unwrap();
+    let result = (bm.start_position.clone(), bm.end_position.clone(), bm.quotation.clone());
+    assert!(!result.0.is_empty() && !result.1.is_empty() && !result.2.is_empty());
+    assert_eq!(session.toggle_bookmark(Some(page), false).unwrap(), BookmarkToggle::Removed);
+    wait(session, |event| matches!(event, ReaderEvent::AnnotationsSaved));
+    result
+}
+
+#[test]
+fn highlight_survives_reopen_with_exact_kindle_record_bytes_and_paints_page() {
+    let shelf = Shelf::new(&["reader.epub"]);
+    let book_id = shelf.id("reader.epub");
+    let session = shelf.open("reader.epub");
+    let (_layout, page0) = laid_out(&session);
+    assert!(present(&session, &page0));
+    wait_annotations_ready(&session);
+
+    let before_pixels = session.pixels(page0.generation, page0.page, page0.part).unwrap().unwrap();
+    let (start, end, quotation) = opening_range(&session, page0.page);
+
+    let id = session
+        .add_highlight(
+            start.clone(),
+            end.clone(),
+            quotation.clone(),
+            page0.page,
+            HighlightStyle::Highlight,
+            HighlightColor::Yellow,
+            None,
+        )
+        .unwrap()
+        .expect("highlight created");
+
+    // Wait for durable save AND repainted page with higher revision.
+    let mut saved = false;
+    let mut repainted: Option<ReaderPage> = None;
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while !saved || repainted.is_none() {
+        for event in session.drain().unwrap() {
+            match event {
+                ReaderEvent::AnnotationsSaved => saved = true,
+                ReaderEvent::Page { page } if page.page == page0.page && page.revision > page0.revision => {
+                    repainted = Some(page);
+                }
+                _ => {}
+            }
+        }
+        assert!(Instant::now() < deadline, "timed out waiting for save/repaint: saved={saved} repainted={repainted:?}");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let repainted = repainted.unwrap();
+    let after_pixels = session.pixels(repainted.generation, repainted.page, repainted.part).unwrap().unwrap();
+    assert_ne!(before_pixels.rgba, after_pixels.rgba, "highlight should paint on the page");
+
+    // Verify exact Kindle record bytes (defaults `kind`, `style`, `color` left out).
+    let record_path = shelf.app.store.annotation_dir().join(format!("{id}.json"));
+    let disk_bytes = std::fs::read(&record_path).expect("record file on disk");
+    let disk_str = std::str::from_utf8(&disk_bytes).unwrap();
+    assert!(!disk_str.contains("\"kind\""), "default kind must be omitted: {disk_str}");
+    assert!(!disk_str.contains("\"style\""), "default style must be omitted: {disk_str}");
+    assert!(!disk_str.contains("\"color\""), "default color must be omitted: {disk_str}");
+
+    let parsed: Annotation = serde_json::from_slice(&disk_bytes).unwrap();
+    let kindle_equivalent = Annotation {
+        version: 1,
+        kind: Kind::Highlight,
+        style: Style::Highlight,
+        color: Color::Yellow,
+        id: id.clone(),
+        book: parsed.book.clone(),
+        fingerprint: parsed.fingerprint.clone(),
+        range: TextRange { start: Position(start.clone()), end: Position(end.clone()) },
+        quotation: quotation.clone(),
+        created: parsed.created.clone(),
+        chapter: parsed.chapter.clone(),
+        note: None,
+        provenance: None,
+    };
+    let kindle_bytes = serde_json::to_vec(&kindle_equivalent).unwrap();
+    assert_eq!(disk_bytes, kindle_bytes, "phone record bytes must match Kindle record bytes exactly");
+
+    // Verify Job::Annotated marked the book due in sync-clippings.json.
+    let clippings_path = ClippingsState::path(&shelf.app.paths.data);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        if let Ok(state) = ClippingsState::load(&clippings_path)
+            && state.due.contains(&book_id)
+        {
+            break;
+        }
+        assert!(Instant::now() < deadline, "timed out waiting for Job::Annotated to mark {book_id} due");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+
+    // Close and reopen: the highlight must resolve at the same page and text.
+    session.close_book().unwrap();
+    assert!(closed(&session).contains(&ReaderEvent::Closed { saved: true }));
+
+    let reopened = shelf.open("reader.epub");
+    let (_layout2, _page2) = laid_out(&reopened);
+    let snap = wait_annotations_ready(&reopened);
+    assert_eq!(snap.items.len(), 1);
+    let item = &snap.items[0];
+    assert_eq!(item.id, id);
+    assert_eq!(item.kind, AnnotationKind::Highlight);
+    assert_eq!(item.style, HighlightStyle::Highlight);
+    assert_eq!(item.color, HighlightColor::Yellow);
+    assert_eq!(item.quotation, quotation);
+    assert_eq!(item.start_position, start);
+    assert_eq!(item.end_position, end);
+    assert_eq!(item.page, Some(page0.page));
+
+    reopened.close_book().unwrap();
+    assert!(closed(&reopened).contains(&ReaderEvent::Closed { saved: true }));
+}
+
+#[test]
+fn edit_delete_bookmark_and_markdown_export() {
+    let shelf = Shelf::new(&["reader.epub"]);
+    let session = shelf.open("reader.epub");
+    let (_layout, page0) = laid_out(&session);
+    assert!(present(&session, &page0));
+    wait_annotations_ready(&session);
+
+    let (start, end, quotation) = opening_range(&session, page0.page);
+
+    // 1. Add highlight with note and non-default style/colour.
+    let id = session
+        .add_highlight(
+            start,
+            end,
+            quotation.clone(),
+            page0.page,
+            HighlightStyle::Underline,
+            HighlightColor::Blue,
+            Some("  Initial note  ".into()),
+        )
+        .unwrap()
+        .expect("highlight created");
+    wait(&session, |e| matches!(e, ReaderEvent::AnnotationsSaved));
+    let snap = wait_annotations_ready(&session);
+    assert_eq!(snap.items.len(), 1);
+    assert_eq!(snap.items[0].style, HighlightStyle::Underline);
+    assert_eq!(snap.items[0].color, HighlightColor::Blue);
+    assert_eq!(snap.items[0].note.as_deref(), Some("Initial note"));
+
+    // 2. Edit note -> new record id, list updated immediately without reload.
+    let id2 = session.set_annotation_note(id.clone(), Some("Updated note".into())).unwrap().expect("note updated");
+    assert_ne!(id2, id, "immutable records get a new id on edit");
+    wait(&session, |e| matches!(e, ReaderEvent::AnnotationsSaved));
+    assert_eq!(session.annotations().unwrap().items[0].note.as_deref(), Some("Updated note"));
+
+    // 3. Edit style/colour -> new record id and repaint.
+    let id3 = session
+        .set_highlight_style(id2.clone(), HighlightStyle::Strikethrough, HighlightColor::Green)
+        .unwrap()
+        .expect("style updated");
+    assert_ne!(id3, id2);
+    wait(&session, |e| matches!(e, ReaderEvent::AnnotationsSaved));
+    let snap = wait_annotations_ready(&session);
+    assert_eq!(snap.items[0].style, HighlightStyle::Strikethrough);
+    assert_eq!(snap.items[0].color, HighlightColor::Green);
+
+    // 4. Bookmark toggle on current page, add a note to it, confirm before removing.
+    assert_eq!(session.toggle_bookmark(None, false).unwrap(), BookmarkToggle::Requested);
+    wait(&session, |e| matches!(e, ReaderEvent::AnnotationsSaved));
+    let snap = session.annotations().unwrap();
+    assert_eq!(snap.bookmarked_pages, vec![page0.page]);
+    let bm_id = snap.items.iter().find(|i| i.kind == AnnotationKind::Bookmark).unwrap().id.clone();
+    let bm_id2 = session.set_annotation_note(bm_id, Some("Bookmark note".into())).unwrap().expect("bookmark note");
+    wait(&session, |e| matches!(e, ReaderEvent::AnnotationsSaved));
+    assert_eq!(session.toggle_bookmark(None, false).unwrap(), BookmarkToggle::ConfirmNote);
+
+    // 5. Markdown export contains highlight, updated note, and bookmark.
+    assert!(session.annotations().unwrap().can_export);
+    assert!(session.export_annotations().unwrap());
+    let events = wait(&session, |e| matches!(e, ReaderEvent::AnnotationsExported { .. }));
+    let export_path = events
+        .into_iter()
+        .find_map(|e| match e {
+            ReaderEvent::AnnotationsExported { path } => Some(path),
+            _ => None,
+        })
+        .unwrap();
+    let md = std::fs::read_to_string(&export_path).expect("read exported markdown");
+    for line in quotation.trim().lines().filter(|l| !l.trim().is_empty()) {
+        assert!(md.contains(&format!("> {}", line.trim_end())), "export should include quotation line {line:?}: {md}");
+    }
+    assert!(md.contains("**Note:** Updated note"), "export should include highlight note: {md}");
+    assert!(md.contains("Strikethrough · Green"), "export should include non-default style/colour: {md}");
+    assert!(md.contains("**Bookmark**"), "export should include bookmark: {md}");
+    assert!(md.contains("**Note:** Bookmark note"), "export should include bookmark note: {md}");
+
+    // 6. Confirmed bookmark toggle removes the noted bookmark; delete removes the highlight.
+    assert_eq!(session.toggle_bookmark(None, true).unwrap(), BookmarkToggle::Removed);
+    wait(&session, |e| matches!(e, ReaderEvent::AnnotationsSaved));
+    assert!(session.annotations().unwrap().bookmarked_pages.is_empty());
+    assert!(!session.annotations().unwrap().items.iter().any(|i| i.id == bm_id2));
+
+    assert!(session.delete_annotation(id3).unwrap());
+    wait(&session, |e| matches!(e, ReaderEvent::AnnotationsSaved));
+    assert!(session.annotations().unwrap().items.is_empty());
+
+    // 7. Background flush succeeds cleanly.
+    assert!(flushed(&session));
+
+    session.close_book().unwrap();
+    assert!(closed(&session).contains(&ReaderEvent::Closed { saved: true }));
+
+    // Reopen confirms deletions persisted.
+    let index = shelf.app.library().unwrap().worker().current_nowait().unwrap();
+    let ann_id = index.books.iter().find(|b| b.path.ends_with("reader.epub")).unwrap().annotation_id.clone();
+    assert!(Collection::load(&shelf.app.store, &ann_id).unwrap().records.is_empty());
+}

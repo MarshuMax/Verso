@@ -6,8 +6,10 @@
 //! Dictionary preparation and progress sync's presented hook join here with
 //! their services.
 
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, mpsc};
 
+use verso_core::annotations::worker::Command as AnnotationCommand;
 use verso_core::reader::speed::Turn;
 use verso_core::reader::step_between;
 use verso_core::stats::tracker::{Moment, PageMark};
@@ -18,23 +20,38 @@ use super::{Phase, Session};
 use crate::bridge::{self, Bridge};
 use verso_core::document::thread::Command;
 
-/// Answers a background flush when dropped, so that it is answered even when
-/// the position thread died before it.
-struct FlushAck {
+/// Answers a background flush when every pending writer has dropped its handle,
+/// so that it is answered even when a worker thread died before finishing.
+pub(super) struct FlushAck {
     bridge: Arc<Bridge<Note>>,
     request_id: u64,
-    saved: bool,
+    position_saved: AtomicBool,
+    annotations_saved: AtomicBool,
 }
 
 impl FlushAck {
-    fn written(mut self) {
-        self.saved = true;
+    fn new(bridge: Arc<Bridge<Note>>, request_id: u64, needs_position: bool, needs_annotations: bool) -> Arc<Self> {
+        Arc::new(Self {
+            bridge,
+            request_id,
+            position_saved: AtomicBool::new(!needs_position),
+            annotations_saved: AtomicBool::new(!needs_annotations),
+        })
+    }
+
+    fn position_written(&self) {
+        self.position_saved.store(true, Ordering::SeqCst);
+    }
+
+    pub(super) fn annotations_written(&self) {
+        self.annotations_saved.store(true, Ordering::SeqCst);
     }
 }
 
 impl Drop for FlushAck {
     fn drop(&mut self) {
-        self.bridge.post_always(Note::Flushed { request_id: self.request_id, saved: self.saved });
+        let saved = self.position_saved.load(Ordering::SeqCst) && self.annotations_saved.load(Ordering::SeqCst);
+        self.bridge.post_always(Note::Flushed { request_id: self.request_id, saved });
     }
 }
 
@@ -149,7 +166,9 @@ impl Session {
     pub(super) fn leave(&mut self, request_id: u64, at: Moment) {
         self.background = true;
         self.settle(at);
-        let Some(writer) = &self.writer else {
+        let has_writer = self.writer.is_some();
+        let has_annotations = self.annotations.service.is_some();
+        if !has_writer && !has_annotations {
             if self.phase == Phase::Ended && !self.closed {
                 // The close is still writing: its result answers this too.
                 self.flushes_at_close.push(request_id);
@@ -158,14 +177,23 @@ impl Session {
                 self.events.push(ReaderEvent::Flushed { request_id, saved: true });
             }
             return;
-        };
-        let ack = FlushAck { bridge: self.bridge.clone(), request_id, saved: false };
-        // A dead position thread drops the acknowledgement, which then says
-        // that nothing was saved.
-        let _ = writer.flush_then(move |result| match result {
-            Ok(()) => ack.written(),
-            Err(e) => log::error!("saving in the background: {e:#}"),
-        });
+        }
+        let ack = FlushAck::new(self.bridge.clone(), request_id, has_writer, has_annotations);
+        if let Some(writer) = &self.writer {
+            let pos_ack = ack.clone();
+            // A dead position thread drops the acknowledgement, which then says
+            // that nothing was saved.
+            let _ = writer.flush_then(move |result| match result {
+                Ok(()) => pos_ack.position_written(),
+                Err(e) => log::error!("saving in the background: {e:#}"),
+            });
+        }
+        if let Some(annotations) = &self.annotations.service {
+            let (tx, rx) = mpsc::channel();
+            annotations.send(AnnotationCommand::Flush(tx));
+            let changed = self.annotations.changed || self.annotations.saved;
+            let _ = self.jobs.send(Job::FlushAnnotations { rx, ack: ack.clone(), changed });
+        }
     }
 
     pub(super) fn resume(&mut self, at: Moment) {
@@ -205,10 +233,19 @@ impl Session {
             self.send(Command::Close);
         }
         self.phase = Phase::Ended;
+        // Close can't wait behind the hash of a large book that isn't in the index.
+        self.annotations.stop_loading();
         // The pages go before the book thread trims the heap.
         self.shown = None;
         self.cache.reset(self.cache.generation);
-        let job = Job::Close { writer: self.writer.take(), hold: self.hold.take() };
+        let annotations_changed =
+            std::mem::take(&mut self.annotations.changed) | std::mem::take(&mut self.annotations.saved);
+        let job = Job::Close {
+            writer: self.writer.take(),
+            annotations: self.annotations.service.take().map(Box::new),
+            annotations_changed,
+            hold: self.hold.take(),
+        };
         if self.jobs.send(job).is_err() {
             // The session's thread is gone: dropping the job saved and let go.
             self.closed(false);

@@ -42,14 +42,14 @@ fn engine_root() -> &'static Path {
 }
 
 /// An app with fixtures as its library, holding the shared book thread.
-struct Shelf {
-    app: Arc<App>,
-    dir: tempfile::TempDir,
+pub(super) struct Shelf {
+    pub(super) app: Arc<App>,
+    pub(super) dir: tempfile::TempDir,
     engine: MutexGuard<'static, Option<Arc<BookThread>>>,
 }
 
 impl Shelf {
-    fn new(fixtures: &[&str]) -> Self {
+    pub(super) fn new(fixtures: &[&str]) -> Self {
         let mut engine = ENGINE.lock_unpoisoned();
         let thread = engine.get_or_insert_with(|| {
             let root = engine_root().to_path_buf();
@@ -71,12 +71,12 @@ impl Shelf {
         Self { app, dir, engine }
     }
 
-    fn id(&self, fixture: &str) -> String {
+    pub(super) fn id(&self, fixture: &str) -> String {
         let index = self.app.library().unwrap().worker().current_nowait().unwrap();
         index.books.iter().find(|book| book.path.ends_with(fixture)).unwrap().id.clone()
     }
 
-    fn open(&self, fixture: &str) -> Arc<ReaderSession> {
+    pub(super) fn open(&self, fixture: &str) -> Arc<ReaderSession> {
         self.app.open_reader(self.id(fixture), SCREEN).unwrap()
     }
 
@@ -86,7 +86,7 @@ impl Shelf {
     }
 }
 
-fn wait(session: &ReaderSession, mut found: impl FnMut(&ReaderEvent) -> bool) -> Vec<ReaderEvent> {
+pub(super) fn wait(session: &ReaderSession, mut found: impl FnMut(&ReaderEvent) -> bool) -> Vec<ReaderEvent> {
     let deadline = Instant::now() + Duration::from_secs(20);
     let mut all = Vec::new();
     loop {
@@ -100,7 +100,7 @@ fn wait(session: &ReaderSession, mut found: impl FnMut(&ReaderEvent) -> bool) ->
 }
 
 /// The next layout and its first page.
-fn laid_out(session: &ReaderSession) -> (ReaderLayout, ReaderPage) {
+pub(super) fn laid_out(session: &ReaderSession) -> (ReaderLayout, ReaderPage) {
     let mut generation = None;
     let events = wait(session, |event| match event {
         ReaderEvent::Layout { layout } => {
@@ -131,19 +131,19 @@ fn page_shown(session: &ReaderSession, number: u32) -> ReaderPage {
     page.unwrap()
 }
 
-fn present(session: &ReaderSession, page: &ReaderPage) -> bool {
+pub(super) fn present(session: &ReaderSession, page: &ReaderPage) -> bool {
     session.presented(page.generation, page.page, page.part).unwrap()
 }
 
 /// Sends the session to the background and takes the answer.
-fn flushed(session: &ReaderSession) -> bool {
+pub(super) fn flushed(session: &ReaderSession) -> bool {
     let request = session.background().unwrap();
     let events =
         wait(session, |event| matches!(event, ReaderEvent::Flushed { request_id, .. } if *request_id == request));
     events.contains(&ReaderEvent::Flushed { request_id: request, saved: true })
 }
 
-fn closed(session: &ReaderSession) -> Vec<ReaderEvent> {
+pub(super) fn closed(session: &ReaderSession) -> Vec<ReaderEvent> {
     wait(session, |event| matches!(event, ReaderEvent::Closed { .. }))
 }
 

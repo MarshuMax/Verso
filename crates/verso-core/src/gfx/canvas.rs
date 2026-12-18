@@ -159,6 +159,22 @@ impl Canvas {
         Self { width, height, pixels, dark: false, shape_rgba: Vec::new() }
     }
 
+    /// Wraps an existing RGBA pixel buffer (4 bytes per pixel, no row padding).
+    pub fn from_rgba(width: u32, height: u32, rgba: Vec<u8>) -> Self {
+        assert!(width > 0 && height > 0, "canvas size must be non-zero");
+        let expected =
+            (width as usize).checked_mul(height as usize).and_then(|n| n.checked_mul(4)).expect("canvas size overflow");
+        assert_eq!(rgba.len(), expected, "RGBA buffer length must match width * height * 4");
+        Self { width, height, pixels: Pixels::Rgba(rgba), dark: false, shape_rgba: Vec::new() }
+    }
+
+    /// Consumes the canvas and returns its raw pixel bytes.
+    pub fn into_bytes(self) -> Vec<u8> {
+        match self.pixels {
+            Pixels::Gray(b) | Pixels::Rgba(b) => b,
+        }
+    }
+
     pub fn is_dark(&self) -> bool {
         self.dark
     }

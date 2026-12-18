@@ -2,27 +2,31 @@
 //! own thread reads the saved state, then the book thread gets the book.
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, mpsc};
 
+use verso_core::annotations::worker::Worker as AnnotationWorker;
 use verso_core::device;
 use verso_core::document::background::{BackgroundLayout, Event, Job as LayoutJob};
 use verso_core::document::thread::{Command, Reply, Worker};
 use verso_core::document::typography::TextShaping;
-use verso_core::document::{CreEngine, FontFace, Layout, Metadata, Paths};
+use verso_core::document::{CreEngine, FontFace, Layout, Metadata, PageMap, Paths};
 use verso_core::gfx::ColorMode;
 use verso_core::library::Book;
 use verso_core::library::format::BookFormat;
 use verso_core::lock::MutexExt;
 use verso_core::paths::CorePaths;
 use verso_core::reader::PageCache;
+use verso_core::reader::annotations::Annotations;
 use verso_core::reader::language::BookLanguage;
 use verso_core::reader::speed::{ReadingSpeed, Turn};
 use verso_core::reader::status::ReadStatus;
 use verso_core::stats::Title;
 use verso_core::store::position::Writer;
 use verso_core::store::{BookState, Store};
+use verso_core::sync::service::Job as SyncJob;
 
 use super::layout::TextSettings;
+use super::presented::FlushAck;
 use super::types::{ReaderEvent, ReaderFailure, ReaderScreen, theme_colors};
 use super::{Phase, ReaderSession, Session};
 use crate::bridge::{Bridge, Waker};
@@ -77,6 +81,10 @@ impl BookThread {
 
     pub(super) fn send(&self, command: Command) {
         self.worker.lock_unpoisoned().send(command);
+    }
+
+    pub(super) fn with_worker<T>(&self, f: impl FnOnce(&Worker) -> T) -> T {
+        f(&self.worker.lock_unpoisoned())
     }
 
     /// Hands the thread to a new session, with no reply of the last one left.
@@ -153,8 +161,15 @@ impl Drop for OpenBook {
 pub(super) enum Job {
     /// Reads what the book opens with.
     Load,
+    /// Waits for a background annotation flush and notifies sync if needed.
+    FlushAnnotations { rx: mpsc::Receiver<Result<(), String>>, ack: Arc<FlushAck>, changed: bool },
     /// Writes everything queued, then lets the next book open.
-    Close { writer: Option<Writer>, hold: Option<OpenBook> },
+    Close {
+        writer: Option<Writer>,
+        annotations: Option<Box<AnnotationWorker>>,
+        annotations_changed: bool,
+        hold: Option<OpenBook>,
+    },
 }
 
 /// What the book opens with, read from disk.
@@ -184,8 +199,48 @@ fn load(store: &Store, book: &Book) -> Note {
     }
 }
 
-fn close(writer: Option<Writer>, hold: Option<OpenBook>) -> Note {
-    let saved = writer.is_none_or(|writer| match writer.flush() {
+fn flush_annotations(
+    store: &Store,
+    book_id: &str,
+    rx: mpsc::Receiver<Result<(), String>>,
+    ack: Arc<FlushAck>,
+    changed: bool,
+) {
+    match rx.recv() {
+        Ok(Ok(())) => {
+            if changed {
+                store.sync().send(SyncJob::Annotated { book: book_id.to_owned() });
+            }
+            ack.annotations_written();
+        }
+        Ok(Err(e)) => log::error!("flushing annotations in the background: {e}"),
+        Err(_) => log::error!("flushing annotations in the background: worker gone"),
+    }
+}
+
+fn close(
+    store: &Store,
+    book_id: &str,
+    writer: Option<Writer>,
+    annotations: Option<Box<AnnotationWorker>>,
+    annotations_changed: bool,
+    hold: Option<OpenBook>,
+) -> Note {
+    let annotations_saved = annotations.is_none_or(|worker| {
+        let ok = match worker.flush() {
+            Ok(()) => true,
+            Err(e) => {
+                log::error!("closing annotations: {e:#}");
+                false
+            }
+        };
+        drop(worker);
+        ok
+    });
+    if annotations_saved && annotations_changed {
+        store.sync().send(SyncJob::Annotated { book: book_id.to_owned() });
+    }
+    let position_saved = writer.is_none_or(|writer| match writer.flush() {
         Ok(()) => true,
         Err(e) => {
             log::error!("closing the book: {e:#}");
@@ -199,7 +254,7 @@ fn close(writer: Option<Writer>, hold: Option<OpenBook>) -> Note {
         drop(hold);
         library.reload_home();
     }
-    Note::Closed { saved }
+    Note::Closed { saved: annotations_saved && position_saved }
 }
 
 impl ReaderSession {
@@ -215,11 +270,12 @@ impl ReaderSession {
         let bridge = Arc::new(Bridge::new(waker));
         let jobs = {
             let (store, book, bridge) = (store.clone(), book.clone(), bridge.clone());
-            JobWorker::spawn("verso-mobile-reader", bridge.clone(), Note::WorkerGone, move |job| {
-                bridge.post_always(match job {
-                    Job::Load => load(&store, &book),
-                    Job::Close { writer, hold } => close(writer, hold),
-                });
+            JobWorker::spawn("verso-mobile-reader", bridge.clone(), Note::WorkerGone, move |job| match job {
+                Job::Load => bridge.post_always(load(&store, &book)),
+                Job::FlushAnnotations { rx, ack, changed } => flush_annotations(&store, &book.id, rx, ack, changed),
+                Job::Close { writer, annotations, annotations_changed, hold } => {
+                    bridge.post_always(close(&store, &book.id, writer, annotations, annotations_changed, hold))
+                }
             })
             .map_err(|e| MobileError::Io { message: format!("starting the reader's thread: {e}") })?
         };
@@ -247,7 +303,9 @@ impl ReaderSession {
             reopening: false,
             metadata: Metadata::default(),
             toc: Arc::default(),
+            page_map: PageMap::default(),
             contents_pending: false,
+            annotations: Annotations::default(),
             pages: 0,
             columns: 1,
             flows: Vec::new(),
@@ -317,6 +375,9 @@ impl Session {
         let writer = Writer::new(self.store.clone(), self.book.id.clone(), bridge_waker(&self.bridge));
         writer.stats_title(Title::of(&self.book));
         self.writer = Some(writer);
+        // The phone has no KOReader sidecars, so open without the KOReader check.
+        self.annotations.service =
+            Some(AnnotationWorker::new(self.store.clone(), self.book.clone(), bridge_waker(&self.bridge), None));
         self.status = ReadStatus::opened(&saved);
         self.speed = ReadingSpeed::start(saved.reading_speed, seed);
         self.global_speed = seed.filter(ReadingSpeed::valid).unwrap_or_default();

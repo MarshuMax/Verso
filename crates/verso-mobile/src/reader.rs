@@ -20,9 +20,12 @@
 //!
 //! Children: `types` (what crosses the bridge), `open` (the book thread, one
 //! book at a time, opening), `layout`, `replies` (the book thread's),
-//! `turns` (target, jumps, prefetch) and `presented` (saving, statistics,
-//! background, close).
+//! `turns` (target, jumps, prefetch), `presented` (saving, statistics,
+//! background, close) and `annotations` (highlights, notes, bookmarks, export).
 
+mod annotations;
+#[cfg(test)]
+mod annotations_tests;
 mod layout;
 mod open;
 mod presented;
@@ -37,9 +40,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use verso_core::document::thread::{Command, Page};
-use verso_core::document::{Metadata, Position, TocEntry, pdf::PdfView};
+use verso_core::document::{Metadata, PageMap, Position, TocEntry, pdf::PdfView};
 use verso_core::library::Book;
 use verso_core::lock::MutexExt;
+use verso_core::reader::annotations::Annotations;
 use verso_core::reader::hidden::Hidden;
 use verso_core::reader::language::BookLanguage;
 use verso_core::reader::speed::{ReadingSpeed, Sampler, Turn};
@@ -57,7 +61,8 @@ use layout::TextSettings;
 pub(crate) use open::{BookThread, OpenBook};
 use open::{Job, Note};
 pub use types::{
-    ContentsEntry, PagePixels, ReaderContents, ReaderEvent, ReaderFailure, ReaderLayout, ReaderPage, ReaderScreen,
+    AnnotationItem, AnnotationKind, AnnotationsSnapshot, BookmarkToggle, ContentsEntry, HighlightColor, HighlightStyle,
+    PagePixels, ReaderContents, ReaderEvent, ReaderFailure, ReaderLayout, ReaderPage, ReaderScreen,
 };
 
 /// An open book. Dropping it without `close_book` still saves, but waits for it.
@@ -107,7 +112,9 @@ struct Session {
     reopening: bool,
     metadata: Metadata,
     toc: Arc<[TocEntry]>,
+    page_map: PageMap,
     contents_pending: bool,
+    annotations: Annotations,
     pages: usize,
     columns: u32,
     flows: Vec<u16>,
@@ -280,6 +287,73 @@ impl ReaderSession {
     pub fn resize(&self, screen: ReaderScreen) -> Result<(), MobileError> {
         screen.check()?;
         self.with("ReaderSession::resize", |s| s.resize(screen))
+    }
+
+    /// The open book's highlights and bookmarks in reading order, without blocking.
+    pub fn annotations(&self) -> Result<AnnotationsSnapshot, MobileError> {
+        self.with("ReaderSession::annotations", |s| s.annotations_snapshot())
+    }
+
+    /// Creates a highlight from a resolved range and quotation with `style`,
+    /// `color` and an optional `note`. Returns the new record's id, or `None`
+    /// while annotations aren't ready to save.
+    #[allow(clippy::too_many_arguments)]
+    pub fn add_highlight(
+        &self,
+        start_position: String,
+        end_position: String,
+        quotation: String,
+        start_page: u32,
+        style: HighlightStyle,
+        color: HighlightColor,
+        note: Option<String>,
+    ) -> Result<Option<String>, MobileError> {
+        self.with("ReaderSession::add_highlight", |s| {
+            s.add_highlight(start_position, end_position, quotation, start_page, style, color, note)
+        })
+    }
+
+    /// Sets or removes (`None` / blank) the note on annotation `id`. Returns
+    /// the replacement record's id (or `id` if unchanged), or `None` when not
+    /// ready or `id` is missing.
+    pub fn set_annotation_note(&self, id: String, note: Option<String>) -> Result<Option<String>, MobileError> {
+        self.with("ReaderSession::set_annotation_note", |s| s.set_annotation_note(&id, note))
+    }
+
+    /// Sets the style and colour on highlight `id`, repainting its pages.
+    /// Returns the replacement record's id (or `id` if unchanged), or `None`
+    /// when not ready or `id` is missing / not a highlight.
+    pub fn set_highlight_style(
+        &self,
+        id: String,
+        style: HighlightStyle,
+        color: HighlightColor,
+    ) -> Result<Option<String>, MobileError> {
+        self.with("ReaderSession::set_highlight_style", |s| s.set_highlight_style(&id, style, color))
+    }
+
+    /// Deletes annotation `id` (highlight or bookmark).
+    pub fn delete_annotation(&self, id: String) -> Result<bool, MobileError> {
+        self.with("ReaderSession::delete_annotation", |s| s.delete_annotation(&id))
+    }
+
+    /// Toggles the page bookmark on `page` (or the current page when `None`).
+    /// If a bookmark on the page has a note, returns `ConfirmNote` until
+    /// called again with `confirmed = true`.
+    pub fn toggle_bookmark(&self, page: Option<u32>, confirmed: bool) -> Result<BookmarkToggle, MobileError> {
+        self.with("ReaderSession::toggle_bookmark", |s| s.toggle_bookmark(page, confirmed))
+    }
+
+    /// Exports the open book's annotations to a Markdown file on the
+    /// annotations I/O thread; `AnnotationsExported` or `AnnotationsExportFailed`
+    /// follows. False when there is nothing to export or annotations are busy.
+    pub fn export_annotations(&self) -> Result<bool, MobileError> {
+        self.with("ReaderSession::export_annotations", Session::export_annotations)
+    }
+
+    /// Retries a failed annotation save.
+    pub fn retry_annotation_save(&self) -> Result<bool, MobileError> {
+        self.with("ReaderSession::retry_annotation_save", Session::retry_annotation_save)
     }
 
     /// Saves and closes the book; `Closed` comes once it is written.

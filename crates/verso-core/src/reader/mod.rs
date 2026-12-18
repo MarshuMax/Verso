@@ -1,5 +1,6 @@
 //! Reader logic shared by every Verso app.
 pub mod annotations;
+mod chapter;
 pub mod hidden;
 pub mod language;
 pub mod offer;
@@ -13,6 +14,7 @@ pub mod sync;
 mod tap;
 mod text;
 
+pub use chapter::{ChapterName, chapter, chapter_name, chapter_title, next_chapter};
 pub use pages::{PageCache, Turning, shows, step_between};
 pub use presented::{book_percent, main_progress, presented};
 pub use tap::{BOOKMARK_CORNER_MM, TapZones, Zone, bookmark_corner, bookmark_mark, tap_zone};

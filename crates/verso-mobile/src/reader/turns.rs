@@ -4,7 +4,8 @@
 use std::sync::Arc;
 
 use verso_core::document::Position;
-use verso_core::document::thread::{Command, Page};
+use verso_core::document::thread::{Command, Page, Paint};
+use verso_core::gfx::Canvas;
 use verso_core::reader::offer::page_by_progress;
 use verso_core::reader::{Turning, book_percent, main_progress};
 
@@ -186,7 +187,15 @@ impl Session {
             return None;
         }
         let page = self.cache.get(number, part)?;
-        Some(PagePixels { width: self.screen.width, height: self.screen.height, rgba: page.pixels.to_vec() })
+        let rgba = if page.painted.is_empty() {
+            page.pixels.to_vec()
+        } else {
+            let mut canvas = Canvas::from_rgba(self.screen.width, self.screen.height, page.pixels.to_vec());
+            let line = ((0.2 * self.thread.dpi() as f32 / 25.4).round() as i32).max(1) * 3 / 2;
+            Paint::draw(&page.painted, &mut canvas, line.max(1));
+            canvas.into_bytes()
+        };
+        Some(PagePixels { width: self.screen.width, height: self.screen.height, rgba })
     }
 
     pub(super) fn describe(&self, page: &Page) -> ReaderPage {

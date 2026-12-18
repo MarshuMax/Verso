@@ -1,6 +1,8 @@
 //! What the reader session hands over the bridge: the screen it draws for,
 //! layouts, contents, pages and events.
 
+use verso_core::annotations::Kind as CoreAnnotationKind;
+use verso_core::annotations::mark::{Color as CoreHighlightColor, Style as CoreHighlightStyle};
 use verso_core::document::ThemeColors;
 use verso_core::gfx::Color;
 
@@ -114,6 +116,133 @@ pub enum ReaderFailure {
     Engine,
 }
 
+/// How a highlight marks its text.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, uniffi::Enum)]
+pub enum HighlightStyle {
+    #[default]
+    Highlight,
+    Underline,
+    Strikethrough,
+}
+
+impl From<HighlightStyle> for CoreHighlightStyle {
+    fn from(value: HighlightStyle) -> Self {
+        match value {
+            HighlightStyle::Highlight => Self::Highlight,
+            HighlightStyle::Underline => Self::Underline,
+            HighlightStyle::Strikethrough => Self::Strikethrough,
+        }
+    }
+}
+
+impl From<CoreHighlightStyle> for HighlightStyle {
+    fn from(value: CoreHighlightStyle) -> Self {
+        match value {
+            CoreHighlightStyle::Highlight => Self::Highlight,
+            CoreHighlightStyle::Underline => Self::Underline,
+            CoreHighlightStyle::Strikethrough => Self::Strikethrough,
+        }
+    }
+}
+
+/// A highlight's colour.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, uniffi::Enum)]
+pub enum HighlightColor {
+    #[default]
+    Yellow,
+    Orange,
+    Blue,
+    Pink,
+    Green,
+}
+
+impl From<HighlightColor> for CoreHighlightColor {
+    fn from(value: HighlightColor) -> Self {
+        match value {
+            HighlightColor::Yellow => Self::Yellow,
+            HighlightColor::Orange => Self::Orange,
+            HighlightColor::Blue => Self::Blue,
+            HighlightColor::Pink => Self::Pink,
+            HighlightColor::Green => Self::Green,
+        }
+    }
+}
+
+impl From<CoreHighlightColor> for HighlightColor {
+    fn from(value: CoreHighlightColor) -> Self {
+        match value {
+            CoreHighlightColor::Yellow => Self::Yellow,
+            CoreHighlightColor::Orange => Self::Orange,
+            CoreHighlightColor::Blue => Self::Blue,
+            CoreHighlightColor::Pink => Self::Pink,
+            CoreHighlightColor::Green => Self::Green,
+        }
+    }
+}
+
+/// Whether a saved annotation is a highlight or a page bookmark.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum AnnotationKind {
+    Highlight,
+    Bookmark,
+}
+
+impl From<CoreAnnotationKind> for AnnotationKind {
+    fn from(value: CoreAnnotationKind) -> Self {
+        match value {
+            CoreAnnotationKind::Highlight => Self::Highlight,
+            CoreAnnotationKind::Bookmark => Self::Bookmark,
+        }
+    }
+}
+
+/// One highlight or page bookmark in the open book's list.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct AnnotationItem {
+    pub id: String,
+    pub kind: AnnotationKind,
+    pub style: HighlightStyle,
+    pub color: HighlightColor,
+    /// Highlighted text, or a bookmark's opening words (empty on a textless page).
+    pub quotation: String,
+    pub note: Option<String>,
+    pub chapter: String,
+    /// Creation time converted to local wall-clock time.
+    pub created: String,
+    /// 0-based start page in the current layout, or `None` while resolving / unresolved.
+    pub page: Option<u32>,
+    /// 0-based last page covered by a multi-page highlight, or `None` while resolving / unresolved.
+    pub last_page: Option<u32>,
+    /// Start position for `go_to_position`.
+    pub start_position: String,
+    pub end_position: String,
+}
+
+/// The open book's highlights and bookmarks in reading order (unresolved last).
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct AnnotationsSnapshot {
+    pub generation: u64,
+    pub ready: bool,
+    pub resolving: bool,
+    pub items: Vec<AnnotationItem>,
+    /// Sorted, deduplicated 0-based pages with a bookmark in the current layout.
+    pub bookmarked_pages: Vec<u32>,
+    pub can_export: bool,
+}
+
+/// What toggling the bookmark on a page did or needs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum BookmarkToggle {
+    /// Asked the engine for the page's opening words; the bookmark arrives as an `Annotations` event.
+    Requested,
+    /// Removed every bookmark on the page.
+    Removed,
+    /// A bookmark on the page has a note: ask the reader and call again with `confirmed = true`.
+    ConfirmNote,
+    /// Annotations or the layout aren't ready, or a save is still running.
+    NotReady,
+}
+
 /// Events returned by `ReaderSession::drain`.
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Enum)]
 pub enum ReaderEvent {
@@ -132,6 +261,32 @@ pub enum ReaderEvent {
     /// A page beside the target is drawn (`neighbour`).
     NeighbourReady {
         page: ReaderPage,
+    },
+    /// The book's highlights and bookmarks loaded, resolved, or changed.
+    Annotations {
+        annotations: AnnotationsSnapshot,
+    },
+    /// Loading the book's annotations failed; nothing can be saved.
+    AnnotationsLoadFailed {
+        detail: String,
+    },
+    /// An annotation save (or retry) committed durably to disk.
+    AnnotationsSaved,
+    /// Saving annotations failed; the snapshot stays pending for retry or flush.
+    AnnotationsSaveFailed {
+        detail: String,
+    },
+    /// Reading the page's opening words for a new bookmark failed.
+    BookmarkFailed {
+        detail: String,
+    },
+    /// Markdown export wrote the file at `path`.
+    AnnotationsExported {
+        path: String,
+    },
+    /// Markdown export failed.
+    AnnotationsExportFailed {
+        detail: String,
     },
     /// The book didn't open; `Closed` follows. `detail` is for the log.
     OpenFailed {
