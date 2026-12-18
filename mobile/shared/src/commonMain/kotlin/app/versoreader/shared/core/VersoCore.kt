@@ -107,6 +107,21 @@ interface VersoCore {
     /** Turns one installed dictionary on or off. */
     suspend fun setDictionaryEnabled(dictionaryId: String, enabled: Boolean)
 
+    /** Stats results as they are drained; a newer request of a kind supersedes an older one. */
+    val statsEvents: SharedFlow<StatsEvent>
+
+    /**
+     * Starts loading the overview of the period `periodsBack` before the current one of [span]
+     * (0 is the current one). Returns the request id, or null when stats aren't available.
+     */
+    suspend fun requestStatsOverview(span: StatsSpan, periodsBack: Int): Long?
+
+    /** Starts loading the per-book list; returns the request id, or null when stats aren't available. */
+    suspend fun requestStatsBooks(filter: StatsBookFilter): Long?
+
+    /** Saves the daily goal (the core caps it) and returns it as saved; null when saving failed. */
+    suspend fun setStatsGoal(goal: StatsGoal): StatsGoal?
+
     /** The one open reader session; null until a book opens and once it ended. */
     val reader: StateFlow<ReaderSession?>
 

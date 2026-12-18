@@ -61,6 +61,9 @@ import app.versoreader.shared.reader.ReaderDisplay
 import app.versoreader.shared.reader.ReaderScreen
 import app.versoreader.shared.reader.ReaderViewModel
 import app.versoreader.shared.reader.readerFailureSpec
+import app.versoreader.shared.stats.StatsActions
+import app.versoreader.shared.stats.StatsScreen
+import app.versoreader.shared.stats.StatsViewModel
 import app.versoreader.shared.ui.VersoIcons
 import coil3.ImageLoader
 
@@ -110,7 +113,12 @@ fun App(
                             key = "dictionaries",
                             factory = viewModelFactory { initializer { DictionariesViewModel(core, battery) } },
                         )
+                        val statsViewModel: StatsViewModel = viewModel(
+                            key = "stats",
+                            factory = viewModelFactory { initializer { StatsViewModel(core) } },
+                        )
                         val homeState by homeViewModel.state.collectAsState()
+                        val statsState by statsViewModel.state.collectAsState()
                         val dictionariesState by dictionariesViewModel.state.collectAsState()
                         val libraryState by libraryViewModel.state.collectAsState()
                         val importState by importViewModel.state.collectAsState()
@@ -218,7 +226,36 @@ fun App(
                                 onShowDetails = libraryViewModel::openBook,
                                 onImport = importViewModel::importFromPicker,
                                 onDeleteFailureShown = libraryViewModel::deleteFailureShown,
+                                onOpenStats = statsViewModel::open,
+                                onOpenDictionaries = dictionariesViewModel::open,
                             )
+                            if (statsState.visible) {
+                                val statsActions = remember(statsViewModel) {
+                                    StatsActions(
+                                        onBack = statsViewModel::close,
+                                        onRetry = statsViewModel::refresh,
+                                        onSpan = statsViewModel::setSpan,
+                                        onOlder = statsViewModel::older,
+                                        onNewer = statsViewModel::newer,
+                                        onBookFilter = statsViewModel::setBookFilter,
+                                        onBook = statsViewModel::showBook,
+                                        onBookDismiss = statsViewModel::dismissBook,
+                                        onEditGoal = statsViewModel::editGoal,
+                                        onGoalKind = statsViewModel::setGoalKind,
+                                        onGoalValue = statsViewModel::setGoalValue,
+                                        onGoalSave = statsViewModel::saveGoal,
+                                        onGoalDismiss = statsViewModel::dismissGoal,
+                                        onGoalSaveFailedShown = statsViewModel::goalSaveFailedShown,
+                                    )
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .background(MaterialTheme.colorScheme.background),
+                                ) {
+                                    StatsScreen(state = statsState, actions = statsActions)
+                                }
+                            }
                             val detailsBook = libraryState.detailsBook
                             if (detailsBook != null) {
                                 Box(
@@ -335,6 +372,8 @@ private fun VersoNavHost(
     onShowDetails: (BookItem) -> Unit,
     onImport: () -> Unit,
     onDeleteFailureShown: () -> Unit,
+    onOpenStats: () -> Unit,
+    onOpenDictionaries: () -> Unit,
 ) {
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
@@ -373,6 +412,8 @@ private fun VersoNavHost(
                     imageLoader = imageLoader,
                     onOpenBook = onOpenBook,
                     onShowDetails = onShowDetails,
+                    onOpenStats = onOpenStats,
+                    onOpenDictionaries = onOpenDictionaries,
                 )
             }
             composable(VersoTab.Library.route) {

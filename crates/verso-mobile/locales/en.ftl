@@ -4,6 +4,8 @@ open-failed = Verso couldn't start. Free some space on your device and open it a
 
 nav-home = Home
 nav-library = Library
+home-menu = More options
+home-menu-stats = Stats
 continue-reading = Continue reading
 home-empty = Open a book and it will appear here.
 book-cover = Cover of { $title }
@@ -263,3 +265,108 @@ dictionaries-error-stale = The list of dictionaries has changed. Try again.
 dictionaries-error-failed = Something went wrong. Try again.
 dictionaries-error-unknown = That dictionary is no longer installed.
 dictionaries-error-save = Couldn't save that change. Try again.
+
+stats-title = Reading stats
+stats-span-week = Week
+stats-span-month = Month
+stats-span-year = Year
+stats-span-all-time = All time
+stats-older = Earlier period
+stats-newer = Later period
+stats-load-failed = Couldn't load your reading stats.
+stats-retry = Try again
+stats-empty-title = No reading stats yet
+stats-empty-note = Open a book and read a few pages. Your reading time, streaks and history will appear here.
+stats-time-read = Time read
+stats-pages-read = Pages read
+stats-days-read = Days read
+stats-books-finished = Books finished
+stats-avg-day = Avg / reading day
+stats-pace = Reading pace
+stats-pace-wpm = { $wpm } wpm
+stats-chart-daily = Daily reading
+stats-chart-weekly = Weekly reading
+stats-chart-monthly = Monthly reading
+stats-chart-yearly = Yearly reading
+stats-streak = Streak
+stats-longest = Longest
+stats-days =
+    { $count ->
+        [one] { $count } day
+       *[other] { $count } days
+    }
+stats-pages =
+    { $count ->
+        [one] { $count } page
+       *[other] { $count } pages
+    }
+stats-sessions =
+    { $count ->
+        [one] { $count } session
+       *[other] { $count } sessions
+    }
+stats-duration-min = { $minutes } min
+stats-duration-hours = { $hours } h
+stats-duration-hours-min = { $hours } h { $minutes } min
+stats-date = { $day } { $month } { $year }
+stats-period-week = { $d1 } { $m1 } – { $d2 } { $m2 } { $year }
+stats-period-month = { $month } { $year }
+stats-period-range = { $y1 } – { $y2 }
+stats-today = Today
+stats-today-summary = { $duration } · { $pages }
+stats-goal-none = No daily goal.
+stats-goal-met = Goal met
+stats-goal-progress-time = { $done } of { $goal }
+stats-goal-progress-pages = { $done } of { $goal } pages
+stats-goal-set = Set goal
+stats-goal-change = Change goal
+stats-goal-title = Daily reading goal
+stats-goal-kind-time = Time
+stats-goal-kind-pages = Pages
+stats-goal-value-time = Minutes a day
+stats-goal-value-pages = Pages a day
+stats-goal-hint = Enter 0 for no goal. The most is { $max }.
+stats-goal-save = Save
+stats-goal-save-error = Couldn't save the goal. Try again.
+stats-books = Books
+stats-filter-all = All
+stats-filter-finished = Finished
+stats-books-empty-all = No books read yet.
+stats-books-empty-finished = No books finished yet.
+stats-untitled = Untitled
+stats-book-line = { $duration } · { $pages }
+stats-first-read = First read
+stats-last-read = Last read
+stats-finished = Finished
+stats-finished-unknown = On a day nobody recorded
+stats-month-short-1 = Jan
+stats-month-short-2 = Feb
+stats-month-short-3 = Mar
+stats-month-short-4 = Apr
+stats-month-short-5 = May
+stats-month-short-6 = Jun
+stats-month-short-7 = Jul
+stats-month-short-8 = Aug
+stats-month-short-9 = Sep
+stats-month-short-10 = Oct
+stats-month-short-11 = Nov
+stats-month-short-12 = Dec
+stats-month-long-1 = January
+stats-month-long-2 = February
+stats-month-long-3 = March
+stats-month-long-4 = April
+stats-month-long-5 = May
+stats-month-long-6 = June
+stats-month-long-7 = July
+stats-month-long-8 = August
+stats-month-long-9 = September
+stats-month-long-10 = October
+stats-month-long-11 = November
+stats-month-long-12 = December
+stats-weekday-short-1 = Mon
+stats-weekday-short-2 = Tue
+stats-weekday-short-3 = Wed
+stats-weekday-short-4 = Thu
+stats-weekday-short-5 = Fri
+stats-weekday-short-6 = Sat
+stats-weekday-short-7 = Sun

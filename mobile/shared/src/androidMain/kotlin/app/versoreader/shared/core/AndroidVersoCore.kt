@@ -60,6 +60,16 @@ import uniffi.verso_mobile.ParagraphsMode as RustParagraphsMode
 import uniffi.verso_mobile.PhoneSettings as RustPhoneSettings
 import uniffi.verso_mobile.ProgressLineMode as RustProgressLineMode
 import uniffi.verso_mobile.SizeLimit as RustSizeLimit
+import uniffi.verso_mobile.Stats as RustStats
+import uniffi.verso_mobile.StatsBar as RustStatsBar
+import uniffi.verso_mobile.StatsBook as RustStatsBook
+import uniffi.verso_mobile.StatsBookFilter as RustStatsBookFilter
+import uniffi.verso_mobile.StatsEvent as RustStatsEvent
+import uniffi.verso_mobile.StatsGoal as RustStatsGoal
+import uniffi.verso_mobile.StatsGoalKind as RustStatsGoalKind
+import uniffi.verso_mobile.StatsOverview as RustStatsOverview
+import uniffi.verso_mobile.StatsSpan as RustStatsSpan
+import uniffi.verso_mobile.StatsTotals as RustStatsTotals
 import uniffi.verso_mobile.Strings as RustStrings
 import uniffi.verso_mobile.TapZone as RustTapZone
 import uniffi.verso_mobile.TextAlignment as RustTextAlignment
@@ -97,6 +107,9 @@ class AndroidVersoCore(
     private var app: App? = null
     private var library: LibraryHandle? = null
     private var dictionary: RustDictionary? = null
+    private var stats: RustStats? = null
+    private val statsFlow = MutableSharedFlow<StatsEvent>(extraBufferCapacity = 32)
+    override val statsEvents: SharedFlow<StatsEvent> = statsFlow.asSharedFlow()
     private val lookups = MutableSharedFlow<LookupResult>(extraBufferCapacity = 32)
     private val packsFlow = MutableStateFlow<PacksSnapshot?>(null)
     private val manageFailures = MutableSharedFlow<DictionaryManageError>(extraBufferCapacity = 16)
@@ -347,6 +360,41 @@ class AndroidVersoCore(
         }
     }
 
+    override suspend fun requestStatsOverview(span: StatsSpan, periodsBack: Int): Long? = onDispatcher {
+        try {
+            statsObject()?.overview(span.toRust(), periodsBack.coerceAtLeast(0).toUInt())?.toLong()
+        } catch (e: MobileException) {
+            VersoLog.e("VersoCore", "stats overview failed: $e")
+            null
+        }
+    }
+
+    override suspend fun requestStatsBooks(filter: StatsBookFilter): Long? = onDispatcher {
+        try {
+            statsObject()?.books(filter.toRust())?.toLong()
+        } catch (e: MobileException) {
+            VersoLog.e("VersoCore", "stats books failed: $e")
+            null
+        }
+    }
+
+    override suspend fun setStatsGoal(goal: StatsGoal): StatsGoal? = onDispatcher {
+        try {
+            statsObject()?.setGoal(goal.toRust())?.toModel()
+        } catch (e: MobileException) {
+            VersoLog.e("VersoCore", "set_goal failed: $e")
+            null
+        }
+    }
+
+    /** The app's stats object, started on first use and again after its thread died; only on the dispatcher. */
+    private fun statsObject(): RustStats? {
+        stats?.let { return it }
+        val started = app?.stats() ?: return null
+        stats = started
+        return started
+    }
+
     /** The app's dictionary object, started on first use; only on the dispatcher. */
     private fun dictionaryObject(): RustDictionary? {
         dictionary?.let { return it }
@@ -432,10 +480,12 @@ class AndroidVersoCore(
                 activeReader.value = null
                 library?.close()
                 dictionary?.close()
+                stats?.close()
                 app?.close()
                 rustStrings?.close()
                 library = null
                 dictionary = null
+                stats = null
                 app = null
                 rustStrings = null
                 stringsFlow.value = null
@@ -496,6 +546,10 @@ class AndroidVersoCore(
         } catch (_: Exception) {
         }
         try {
+            stats?.close()
+        } catch (_: Exception) {
+        }
+        try {
             app?.close()
         } catch (_: Exception) {
         }
@@ -505,6 +559,7 @@ class AndroidVersoCore(
         }
         library = null
         dictionary = null
+        stats = null
         app = null
         rustStrings = null
         stringsFlow.value = null
@@ -536,6 +591,35 @@ class AndroidVersoCore(
             drainDictionary()
         } catch (t: Throwable) {
             VersoLog.e("VersoCore", "dictionary drain failed: $t")
+        }
+        try {
+            drainStats()
+        } catch (t: Throwable) {
+            VersoLog.e("VersoCore", "stats drain failed: $t")
+        }
+    }
+
+    private fun drainStats() {
+        val stats = stats ?: return
+        for (event in stats.drain()) {
+            val model = when (event) {
+                is RustStatsEvent.Overview -> StatsEvent.Overview(event.requestId.toLong(), event.overview.toModel())
+                is RustStatsEvent.Books -> StatsEvent.Books(event.requestId.toLong(), event.books.map { it.toModel() })
+                // Single-book requests aren't made: the list already holds a book's whole record.
+                is RustStatsEvent.Book -> null
+                is RustStatsEvent.WorkerGone -> {
+                    // The next request asks the app for a fresh stats object.
+                    this.stats = null
+                    try {
+                        stats.close()
+                    } catch (_: Exception) {
+                    }
+                    StatsEvent.WorkerGone
+                }
+            }
+            if (model != null && !statsFlow.tryEmit(model)) {
+                VersoLog.w("VersoCore", "stats result dropped: a collector is behind")
+            }
         }
     }
 
@@ -760,6 +844,84 @@ private fun RustDictionaryManageError.toModel(): DictionaryManageError = when (t
         DictionaryManageError.UnknownDictionary
     else -> DictionaryManageError.SaveFailed
 }
+
+private fun StatsSpan.toRust() = when (this) {
+    StatsSpan.Week -> RustStatsSpan.WEEK
+    StatsSpan.Month -> RustStatsSpan.MONTH
+    StatsSpan.Year -> RustStatsSpan.YEAR
+    StatsSpan.AllTime -> RustStatsSpan.ALL_TIME
+}
+
+private fun RustStatsSpan.toModel() = when (this) {
+    RustStatsSpan.WEEK -> StatsSpan.Week
+    RustStatsSpan.MONTH -> StatsSpan.Month
+    RustStatsSpan.YEAR -> StatsSpan.Year
+    RustStatsSpan.ALL_TIME -> StatsSpan.AllTime
+}
+
+private fun StatsBookFilter.toRust() = when (this) {
+    StatsBookFilter.All -> RustStatsBookFilter.ALL
+    StatsBookFilter.Finished -> RustStatsBookFilter.FINISHED
+}
+
+private fun StatsGoalKind.toRust() = when (this) {
+    StatsGoalKind.Time -> RustStatsGoalKind.TIME
+    StatsGoalKind.Pages -> RustStatsGoalKind.PAGES
+}
+
+private fun RustStatsGoalKind.toModel() = when (this) {
+    RustStatsGoalKind.TIME -> StatsGoalKind.Time
+    RustStatsGoalKind.PAGES -> StatsGoalKind.Pages
+}
+
+private fun StatsGoal.toRust() = RustStatsGoal(
+    kind = kind.toRust(),
+    minutes = minutes.coerceAtLeast(0).toUInt(),
+    pages = pages.coerceAtLeast(0).toUInt(),
+)
+
+private fun RustStatsGoal.toModel() = StatsGoal(kind.toModel(), minutes.toInt(), pages.toInt())
+
+private fun RustStatsTotals.toModel() = StatsTotals(
+    secs = secs.toLong(),
+    minutes = minutes.toLong(),
+    pages = pages.toLong(),
+    wordsPerMin = wordsPerMin?.toInt(),
+)
+
+private fun RustStatsBar.toModel() = StatsBar(firstDay, lastDay, totals.toModel())
+
+private fun RustStatsOverview.toModel() = StatsOverview(
+    span = span.toModel(),
+    firstDay = firstDay,
+    lastDay = lastDay,
+    hasOlder = hasOlder,
+    hasNewer = hasNewer,
+    totals = totals.toModel(),
+    daysRead = daysRead.toInt(),
+    booksFinished = booksFinished.toInt(),
+    secsPerReadingDay = secsPerReadingDay.toLong(),
+    bars = bars.map { it.toModel() },
+    currentStreak = currentStreak.toInt(),
+    longestStreak = longestStreak.toInt(),
+    today = today.toModel(),
+    goal = goal.toModel(),
+    goalMetToday = goalMetToday,
+    empty = empty,
+)
+
+private fun RustStatsBook.toModel() = StatsBook(
+    bookId = bookId,
+    title = title,
+    authors = authors,
+    totals = totals.toModel(),
+    sessions = sessions.toInt(),
+    daysRead = daysRead.toInt(),
+    firstReadDay = firstReadDay,
+    lastReadDay = lastReadDay,
+    finishedDays = finishedDays,
+    finished = finished,
+)
 
 private class RustStringsAdapter(private val strings: RustStrings) : Strings {
     override val code: String get() = strings.code()

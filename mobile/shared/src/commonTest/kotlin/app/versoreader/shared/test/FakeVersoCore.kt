@@ -6,6 +6,10 @@ import app.versoreader.shared.core.BatteryReading
 import app.versoreader.shared.core.BookDetails
 import app.versoreader.shared.core.DictionaryManageError
 import app.versoreader.shared.core.PacksSnapshot
+import app.versoreader.shared.core.StatsBookFilter
+import app.versoreader.shared.core.StatsEvent
+import app.versoreader.shared.core.StatsGoal
+import app.versoreader.shared.core.StatsSpan
 import app.versoreader.shared.core.BookStatus
 import app.versoreader.shared.core.HomeSnapshot
 import app.versoreader.shared.core.ImportError
@@ -170,6 +174,27 @@ class FakeVersoCore : VersoCore {
 
     override suspend fun setDictionaryEnabled(dictionaryId: String, enabled: Boolean) {
         enabledChanges += dictionaryId to enabled
+    }
+
+    override val statsEvents = MutableSharedFlow<StatsEvent>(extraBufferCapacity = 16)
+    val overviewRequests = mutableListOf<Pair<StatsSpan, Int>>()
+    val bookRequests = mutableListOf<StatsBookFilter>()
+    val savedGoals = mutableListOf<StatsGoal>()
+    private var nextStatsRequest = 0L
+
+    override suspend fun requestStatsOverview(span: StatsSpan, periodsBack: Int): Long {
+        overviewRequests += span to periodsBack
+        return ++nextStatsRequest
+    }
+
+    override suspend fun requestStatsBooks(filter: StatsBookFilter): Long {
+        bookRequests += filter
+        return ++nextStatsRequest
+    }
+
+    override suspend fun setStatsGoal(goal: StatsGoal): StatsGoal {
+        savedGoals += goal
+        return goal
     }
 
     /** The session [openReader] opened last; null once it ended. */
