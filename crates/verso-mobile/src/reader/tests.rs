@@ -512,3 +512,17 @@ fn dark_and_black_themes_override_book_colors_only() {
         assert!(colors.link.is_some(), "{theme:?} sets a readable link colour");
     }
 }
+
+#[test]
+fn presented_prepares_dictionaries_for_the_book_language() {
+    let shelf = Shelf::new(&["reader.epub"]);
+    let dictionary = shelf.app.dictionary().unwrap();
+    assert_eq!(dictionary.prepared_language_for_test(), None);
+    let session = shelf.open("reader.epub");
+    let (_layout, page) = laid_out(&session);
+    assert_eq!(dictionary.prepared_language_for_test(), None);
+    present(&session, &page);
+    assert!(dictionary.prepared_language_for_test().is_some());
+    session.close_book().unwrap();
+    closed(&session);
+}

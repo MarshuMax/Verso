@@ -64,6 +64,7 @@ use verso_core::store::position::Writer;
 use verso_core::store::{HiddenSection, Store};
 
 use crate::bridge::{self, Bridge};
+use crate::dictionary::DictionarySlot;
 use crate::error::MobileError;
 use crate::jobs::JobWorker;
 use crate::settings::SavedSettings;
@@ -110,6 +111,10 @@ struct Session {
     jobs: JobWorker<Job>,
     /// Releases the one-book-at-a-time slot when the book is closed.
     hold: Option<OpenBook>,
+    /// The app's lazy dictionary slot, if the app created a dictionary.
+    dictionary: DictionarySlot,
+    dictionary_set: Option<String>,
+    prepared_dictionary: Option<(Option<String>, String)>,
     phase: Phase,
     events: Vec<ReaderEvent>,
     writer: Option<Writer>,

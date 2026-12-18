@@ -3591,12 +3591,15 @@ name = "verso-mobile"
 version = "0.6.2"
 dependencies = [
  "anyhow",
+ "flate2",
  "fluent-bundle",
  "fluent-syntax",
  "libc",
  "log",
+ "minisign",
  "serde",
  "serde_json",
+ "tar",
  "tempfile",
  "thiserror 2.0.21",
  "unic-langid",

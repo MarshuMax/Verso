@@ -199,6 +199,7 @@ impl Session {
         } else if self.turns_rtl() != before_rtl && !self.laying_out {
             self.announce_layout();
         }
+        self.prepare_dictionary();
     }
 
     /// Lays out for the detected language once no layout is under way.

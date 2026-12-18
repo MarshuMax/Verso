@@ -17,6 +17,7 @@ use verso_core::store::Store;
 use verso_core::sync::config::ReadestLogin;
 
 use crate::bridge::{self, Waker};
+use crate::dictionary::{Dictionary, DictionarySlot};
 use crate::error::MobileError;
 use crate::library::Library;
 use crate::reader::{BookThread, OpenBook, ReaderScreen, ReaderSession};
@@ -176,6 +177,7 @@ pub struct App {
     settings: Arc<SavedSettings>,
     pub(crate) waker: Arc<dyn Waker>,
     library: Mutex<Option<Arc<Library>>>,
+    dictionary: DictionarySlot,
     /// The book thread, started with the first book and kept: crengine is
     /// one per process.
     pub(crate) book_thread: Mutex<Option<Arc<BookThread>>>,
@@ -254,6 +256,25 @@ impl App {
         })
     }
 
+    /// The dictionary object for this app: one per `App`, created lazily and
+    /// reopened only after a panic closed it.
+    pub fn dictionary(&self) -> Result<Arc<Dictionary>, MobileError> {
+        self.guarded("App::dictionary", || {
+            let mut slot = self.dictionary.lock_unpoisoned();
+            if let Some(dictionary) = slot.as_ref().filter(|dictionary| !dictionary.is_closed()) {
+                return Ok(dictionary.clone());
+            }
+            let dictionary = Dictionary::open(
+                self.store.clone(),
+                app_version()?,
+                verso_core::dictionary::downloads::Source::public(),
+                self.waker.clone(),
+            )?;
+            *slot = Some(dictionary.clone());
+            Ok(dictionary)
+        })
+    }
+
     /// Opens a library book for reading; its pages follow as the session's
     /// events. One book is open at a time (`ReaderOpen`): its place and
     /// highlights have one writer each, and the engine holds one book.
@@ -275,6 +296,7 @@ impl App {
                 book,
                 screen,
                 self.waker.clone(),
+                self.dictionary.clone(),
             )
         })
     }
@@ -290,12 +312,6 @@ impl App {
         let host = Arc::new(AppHost { network: network.clone(), settings: settings.clone() });
         let store =
             Store::new(paths.clone(), settings.config(), Some(host)).with_color(verso_core::gfx::ColorMode::Color32);
-        let version = env!("CARGO_PKG_VERSION")
-            .parse()
-            .map_err(|e| MobileError::InvalidInput { message: format!("app version: {e}") })?;
-        // The dictionary catalog service takes its app version and source once,
-        // when it starts. Phone catalogs use the public source only.
-        let _ = store.dictionary_downloads(version, verso_core::dictionary::downloads::Source::public());
         Ok(Arc::new(Self {
             store,
             paths,
@@ -303,6 +319,7 @@ impl App {
             settings,
             waker,
             library: Mutex::new(None),
+            dictionary: Arc::new(Mutex::new(None)),
             book_thread: Mutex::new(None),
             open_book: Arc::default(),
             closed: AtomicBool::new(false),
@@ -334,6 +351,11 @@ impl App {
     pub(crate) fn panic_for_test(&self) -> Result<(), MobileError> {
         self.guarded("App::panic_for_test", || panic!("test panic"))
     }
+}
+
+/// The app version the core's release and pack checks compare against.
+pub(crate) fn app_version() -> Result<verso_update::Version, MobileError> {
+    env!("CARGO_PKG_VERSION").parse().map_err(|e| MobileError::InvalidInput { message: format!("app version: {e}") })
 }
 
 fn create_dirs(paths: &CorePaths) -> Result<(), MobileError> {

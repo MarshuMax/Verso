@@ -1,0 +1,339 @@
+//! The phone dictionary object: lookups over the core's dictionary worker
+//! and packs over the core's downloads thread. One is created lazily per
+//! [`App`](crate::App) so an app that never looks up a word starts no
+//! dictionary work.
+//!
+//! Bridge calls only enqueue work; the core threads call the phone waker and
+//! `drain` turns replies and status revisions into events. A newer lookup
+//! replaces the older one in the core worker's latest-reply mailbox, so an
+//! old reply never reaches `drain`. Pack progress and cancellation stay in
+//! core's `Downloads`; its revision changes are paced by the core's pacer.
+//!
+//! Children: `types` (flat records and enums), `lookup` (lookup replies),
+//! `packs` (catalog, installed packs, download errors and dictionaries).
+
+mod lookup;
+mod packs;
+#[cfg(test)]
+mod tests;
+mod types;
+
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+
+use verso_core::device::Waker as CoreWaker;
+use verso_core::dictionary::downloads::Source;
+use verso_core::dictionary::sets::{DEFAULT, Edit, Selection};
+use verso_core::dictionary::worker::Worker;
+use verso_core::lock::MutexExt;
+use verso_core::store::Store;
+use verso_update::Version;
+
+use crate::bridge::{self, Waker};
+use crate::error::MobileError;
+
+pub use types::{
+    BatteryReading, DictionaryEvent, DictionaryManageError, DictionaryWarning, InstalledDictionary, LookupBaseForms,
+    LookupBlock, LookupBlockKind, LookupDictionary, LookupEntry, LookupError, LookupMatch, LookupPreparing,
+    LookupResult, LookupSpan, LookupState, PackCatalog, PackError, PackFailure, PackInfo, PackKind, PackStep,
+    PackVariant, PackWorking, PacksSnapshot,
+};
+
+/// The app's lazy dictionary slot, shared with the reader session so
+/// `presented` can prepare dictionaries once the object exists.
+pub(crate) type DictionarySlot = Arc<Mutex<Option<Arc<Dictionary>>>>;
+
+struct ActiveLookup {
+    request_id: u64,
+    core_id: u64,
+    query: String,
+}
+
+struct State {
+    next_request: u64,
+    latest_request: u64,
+    active_lookup: Option<ActiveLookup>,
+    /// A lookup refused before it reached the core worker.
+    pending_lookup: Option<LookupResult>,
+    /// The open book's set and language, read from the last presented page.
+    prepared_book_set: Option<String>,
+    prepared_language: Option<String>,
+    dictionaries: Vec<InstalledDictionary>,
+    warnings: Vec<DictionaryWarning>,
+    packs: PacksSnapshot,
+    packs_revision: u64,
+    last_downloads_revision: Option<u64>,
+    installed_signature: Vec<(String, String)>,
+    manage_pending: bool,
+    catalog_wanted: bool,
+    dictionaries_dirty: bool,
+}
+
+/// The dictionary object for one [`App`](crate::App).
+#[derive(uniffi::Object)]
+pub struct Dictionary {
+    waker: Arc<dyn Waker>,
+    core_waker: CoreWaker,
+    lookup: Worker,
+    manage: Worker,
+    downloads: Arc<verso_core::dictionary::downloads::Downloads>,
+    state: Mutex<State>,
+    closed: AtomicBool,
+}
+
+impl Dictionary {
+    pub(crate) fn open(
+        store: Store,
+        app: Version,
+        source: Source,
+        waker: Arc<dyn Waker>,
+    ) -> Result<Arc<Self>, MobileError> {
+        let downloads = store.dictionary_downloads(app, source);
+        let core_waker = bridge::core_waker(waker.clone());
+        let lookup = Worker::new(store.clone(), core_waker.clone());
+        let manage = Worker::new(store.clone(), core_waker.clone());
+        let status = downloads.status();
+        let packs = packs::build_snapshot(&status, &[], &[], 0);
+        let state = State {
+            next_request: 0,
+            latest_request: 0,
+            active_lookup: None,
+            pending_lookup: None,
+            prepared_book_set: None,
+            prepared_language: None,
+            dictionaries: Vec::new(),
+            warnings: Vec::new(),
+            packs,
+            packs_revision: 0,
+            last_downloads_revision: Some(status.revision),
+            installed_signature: packs::installed_signature(&status.installed),
+            manage_pending: false,
+            catalog_wanted: false,
+            dictionaries_dirty: false,
+        };
+        Ok(Arc::new(Self {
+            waker,
+            core_waker,
+            lookup,
+            manage,
+            downloads,
+            state: Mutex::new(state),
+            closed: AtomicBool::new(false),
+        }))
+    }
+
+    pub(crate) fn is_closed(&self) -> bool {
+        self.closed.load(Ordering::SeqCst)
+    }
+
+    /// Warms the indexes and word forms for the open book, called from the
+    /// reader's `presented` on the dispatcher.
+    pub(crate) fn prepare(&self, book_set: Option<String>, language: String) {
+        if self.closed.load(Ordering::SeqCst) {
+            return;
+        }
+        {
+            let mut state = self.state.lock_unpoisoned();
+            state.prepared_book_set = book_set.clone();
+            state.prepared_language = Some(language.clone());
+        }
+        self.lookup.prepare(Selection { book_set, language });
+    }
+
+    #[cfg(test)]
+    pub(crate) fn prepared_language_for_test(&self) -> Option<String> {
+        self.state.lock_unpoisoned().prepared_language.clone()
+    }
+
+    fn guarded<T>(&self, what: &str, f: impl FnOnce() -> Result<T, MobileError>) -> Result<T, MobileError> {
+        if self.closed.load(Ordering::SeqCst) {
+            return Err(MobileError::Closed);
+        }
+        let result = bridge::call(what, f);
+        if matches!(result, Err(MobileError::Panicked { .. })) {
+            self.closed.store(true, Ordering::SeqCst);
+        }
+        result
+    }
+}
+
+#[uniffi::export]
+impl Dictionary {
+    /// Starts a lookup; its result arrives in `drain` with the returned id.
+    /// A newer lookup replaces any earlier one.
+    pub fn lookup(&self, text: String, book_language: Option<String>) -> Result<u64, MobileError> {
+        self.guarded("Dictionary::lookup", || {
+            let query = lookup::clean_query(&text);
+            let mut state = self.state.lock_unpoisoned();
+            state.next_request += 1;
+            let request_id = state.next_request;
+            state.latest_request = request_id;
+            state.pending_lookup = None;
+            if query.is_empty() {
+                state.active_lookup = None;
+                self.lookup.cancel();
+                state.pending_lookup = Some(lookup::refused(request_id, &query, LookupState::NotFound, None));
+                drop(state);
+                self.waker.wake();
+                return Ok(request_id);
+            }
+            if query.chars().count() > lookup::MAX_QUERY_CHARS {
+                state.active_lookup = None;
+                self.lookup.cancel();
+                let error = LookupError::QueryTooLong { max_chars: lookup::MAX_QUERY_CHARS as u32 };
+                state.pending_lookup = Some(lookup::refused(request_id, &query, LookupState::Error, Some(error)));
+                drop(state);
+                self.waker.wake();
+                return Ok(request_id);
+            }
+            let selection = Selection {
+                book_set: state.prepared_book_set.clone(),
+                language: book_language.unwrap_or_else(|| state.prepared_language.clone().unwrap_or_default()),
+            };
+            let core_id = self.lookup.lookup_context(query.clone(), false, selection, None);
+            state.active_lookup = Some(ActiveLookup { request_id, core_id, query });
+            Ok(request_id)
+        })
+    }
+
+    /// Takes every ready lookup result and pack/dictionary snapshot change.
+    pub fn drain(&self) -> Result<Vec<DictionaryEvent>, MobileError> {
+        self.guarded("Dictionary::drain", || {
+            let mut events = Vec::new();
+            let mut state = self.state.lock_unpoisoned();
+            if let Some(result) = state.pending_lookup.take()
+                && result.request_id == state.latest_request
+            {
+                events.push(DictionaryEvent::Lookup { result });
+            }
+            if let Some(reply) = self.manage.receive() {
+                state.manage_pending = false;
+                let (dictionaries, warnings) = packs::dictionaries_from_reply(&reply);
+                state.dictionaries = dictionaries;
+                state.warnings = warnings;
+                state.dictionaries_dirty = true;
+                let error = reply
+                    .change_error
+                    .as_ref()
+                    .map(packs::manage_error_from_change)
+                    .or_else(|| reply.save_error.as_ref().map(packs::manage_error_from_prefs));
+                if let Some(error) = error {
+                    events.push(DictionaryEvent::ManageFailed { error });
+                }
+            }
+            if state.catalog_wanted && !state.manage_pending {
+                state.manage_pending = true;
+                state.catalog_wanted = false;
+                let _ = self.manage.catalog_in(DEFAULT, false);
+            }
+            if let Some(reply) = self.lookup.receive() {
+                let matching = state
+                    .active_lookup
+                    .as_ref()
+                    .filter(|active| active.core_id == reply.id)
+                    .map(|active| (active.request_id, active.query.clone()));
+                if let Some((request_id, query)) = matching {
+                    let complete = reply.complete;
+                    let result = lookup::result_from_reply(request_id, query, &reply);
+                    events.push(DictionaryEvent::Lookup { result });
+                    if complete {
+                        state.active_lookup = None;
+                    }
+                }
+            }
+            let status = self.downloads.status();
+            let signature = packs::installed_signature(&status.installed);
+            let installed_changed = signature != state.installed_signature;
+            if state.last_downloads_revision != Some(status.revision) || installed_changed || state.dictionaries_dirty {
+                if installed_changed {
+                    state.installed_signature = signature;
+                    state.catalog_wanted = true;
+                }
+                state.last_downloads_revision = Some(status.revision);
+                state.dictionaries_dirty = false;
+                state.packs_revision += 1;
+                let snapshot =
+                    packs::build_snapshot(&status, &state.dictionaries, &state.warnings, state.packs_revision);
+                state.packs = snapshot.clone();
+                events.push(DictionaryEvent::Packs { packs: snapshot });
+            }
+            if state.catalog_wanted && !state.manage_pending {
+                state.manage_pending = true;
+                state.catalog_wanted = false;
+                let _ = self.manage.catalog_in(DEFAULT, false);
+            }
+            Ok(events)
+        })
+    }
+
+    /// Fetches the pack catalog (the saved one shows first, then the fresh
+    /// one) and reloads installed dictionaries.
+    pub fn refresh(&self) -> Result<(), MobileError> {
+        self.guarded("Dictionary::refresh", || {
+            self.downloads.fetch_catalog(&self.core_waker);
+            let mut state = self.state.lock_unpoisoned();
+            state.catalog_wanted = true;
+            if !state.manage_pending {
+                state.manage_pending = true;
+                state.catalog_wanted = false;
+                let _ = self.manage.catalog_in(DEFAULT, false);
+            }
+            drop(state);
+            self.waker.wake();
+            Ok(())
+        })
+    }
+
+    /// The latest pack and installed-dictionary snapshot without waiting.
+    pub fn packs(&self) -> Result<PacksSnapshot, MobileError> {
+        self.guarded("Dictionary::packs", || Ok(self.state.lock_unpoisoned().packs.clone()))
+    }
+
+    /// Installs or updates pack `id` with the phone's battery reading.
+    pub fn install_pack(&self, id: String, battery: BatteryReading) -> Result<(), MobileError> {
+        self.guarded("Dictionary::install_pack", || {
+            self.downloads.install(&id, Some(packs::battery(battery)), &self.core_waker);
+            self.waker.wake();
+            Ok(())
+        })
+    }
+
+    /// Stops pack `id`'s queued or running job.
+    pub fn cancel_pack(&self, id: String) -> Result<(), MobileError> {
+        self.guarded("Dictionary::cancel_pack", || {
+            self.downloads.cancel(&id);
+            self.waker.wake();
+            Ok(())
+        })
+    }
+
+    /// Removes installed pack `id`.
+    pub fn remove_pack(&self, id: String) -> Result<(), MobileError> {
+        self.guarded("Dictionary::remove_pack", || {
+            self.downloads.remove(&id, &self.core_waker);
+            self.waker.wake();
+            Ok(())
+        })
+    }
+
+    /// Turns one installed dictionary on or off in the default set.
+    pub fn set_dictionary_enabled(&self, dictionary_id: String, enabled: bool) -> Result<(), MobileError> {
+        self.guarded("Dictionary::set_dictionary_enabled", || {
+            let edit = Edit::Disabled { set: DEFAULT.into(), dictionary: dictionary_id, disabled: !enabled };
+            self.manage.edit(edit);
+            self.state.lock_unpoisoned().manage_pending = true;
+            Ok(())
+        })
+    }
+
+    /// Moves one installed dictionary to `position` in the default set.
+    pub fn move_dictionary(&self, dictionary_id: String, position: u32) -> Result<(), MobileError> {
+        self.guarded("Dictionary::move_dictionary", || {
+            let position = usize::try_from(position).unwrap_or(usize::MAX);
+            let edit = Edit::MoveDictionary { set: DEFAULT.into(), dictionary: dictionary_id, position };
+            self.manage.edit(edit);
+            self.state.lock_unpoisoned().manage_pending = true;
+            Ok(())
+        })
+    }
+}

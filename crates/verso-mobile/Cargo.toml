@@ -21,7 +21,10 @@ verso-core = { path = "../verso-core" }
 verso-update = { path = "../verso-update", default-features = false }
 
 [dev-dependencies]
+flate2 = { workspace = true }
 libc = { workspace = true }
+minisign = "0.11"
+tar = { workspace = true }
 tempfile = { workspace = true }
 verso-core = { path = "../verso-core", features = ["test-support"] }
 

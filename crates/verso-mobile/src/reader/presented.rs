@@ -19,6 +19,7 @@ use super::types::ReaderEvent;
 use super::{Phase, Session};
 use crate::bridge::{self, Bridge};
 use verso_core::document::thread::Command;
+use verso_core::lock::MutexExt;
 
 /// Answers a background flush when every pending writer has dropped its handle,
 /// so that it is answered even when a worker thread died before finishing.
@@ -98,7 +99,24 @@ impl Session {
             writer.status(status);
         }
         self.track(at);
+        self.prepare_dictionary();
         true
+    }
+
+    /// Prepares the indexes and word forms for the open book once the app's
+    /// dictionary object exists; a new language or book prepares again.
+    pub(super) fn prepare_dictionary(&mut self) {
+        if self.fixed {
+            return;
+        }
+        let Some(dictionary) = self.dictionary.lock_unpoisoned().clone() else { return };
+        let language = self.language.resolve();
+        let key = (self.dictionary_set.clone(), language.clone());
+        if self.prepared_dictionary.as_ref() == Some(&key) {
+            return;
+        }
+        dictionary.prepare(self.dictionary_set.clone(), language);
+        self.prepared_dictionary = Some(key);
     }
 
     /// Queues the page shown last, when a save of it is owed.

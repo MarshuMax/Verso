@@ -259,6 +259,7 @@ fn close(
 }
 
 impl ReaderSession {
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn open(
         store: Store,
         settings: Arc<SavedSettings>,
@@ -267,6 +268,7 @@ impl ReaderSession {
         book: Book,
         screen: ReaderScreen,
         waker: Arc<dyn Waker>,
+        dictionary: crate::dictionary::DictionarySlot,
     ) -> Result<Arc<Self>, MobileError> {
         let bridge = Arc::new(Bridge::new(waker));
         let jobs = {
@@ -295,6 +297,9 @@ impl ReaderSession {
             bridge: bridge.clone(),
             jobs,
             hold: Some(hold),
+            dictionary,
+            dictionary_set: None,
+            prepared_dictionary: None,
             phase: Phase::Loading,
             events: Vec::new(),
             writer: None,
@@ -388,6 +393,7 @@ impl Session {
         self.global_speed = seed.filter(ReadingSpeed::valid).unwrap_or_default();
         self.anchor_progress = saved.raw_progress();
         self.anchor = saved.position;
+        self.dictionary_set = saved.dictionary_set.clone();
         self.language.detected = saved.language;
         self.hide_notes = saved.hide_notes.unwrap_or(false);
         self.hidden_sections = saved.hidden_sections;
