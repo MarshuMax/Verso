@@ -77,6 +77,7 @@ impl Session {
         self.clear_back();
         self.cancel_pending_link();
         self.cancel_pending_image();
+        self.cancel_search_hit();
         self.jump = 0;
         self.jump_destination = None;
         self.pending_page = None;
@@ -97,6 +98,7 @@ impl Session {
         self.clear_selection_state();
         self.cancel_pending_link();
         self.cancel_pending_image();
+        self.cancel_search_hit();
         // A position jump is the latest choice, over any pending page jump.
         self.pending_page = None;
         if !self.laid_out() {

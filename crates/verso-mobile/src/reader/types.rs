@@ -207,7 +207,7 @@ pub struct AnnotationItem {
     pub quotation: String,
     pub note: Option<String>,
     pub chapter: String,
-    /// Creation time converted to local wall-clock time.
+    /// Creation time converted to local wall-clock time, to the minute.
     pub created: String,
     /// 0-based start page in the current layout, or `None` while resolving / unresolved.
     pub page: Option<u32>,
@@ -336,6 +336,23 @@ pub struct SearchSnapshot {
     pub error: Option<String>,
 }
 
+/// The opened search hit's line rectangles on its page.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct SearchHitMark {
+    /// The search this mark belongs to.
+    pub search_id: u64,
+    /// The match's index in the search's results.
+    pub index: u32,
+    /// The layout generation the rectangles belong to.
+    pub generation: u64,
+    /// 0-based page the rectangles are on.
+    pub page: u32,
+    /// The part of a PDF page, 0 for books.
+    pub part: u32,
+    /// The matched text's rectangles in page pixels.
+    pub rects: Vec<SelectionRect>,
+}
+
 /// A book footnote to show over the page its marker is on.
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
 pub struct ReaderFootnote {
@@ -386,6 +403,10 @@ pub enum ReaderEvent {
     /// was cleared. Snapshots are cumulative and carry the search `id`.
     Search {
         search: SearchSnapshot,
+    },
+    /// The opened search hit's rectangles on its page are ready to mark.
+    SearchHit {
+        hit: SearchHitMark,
     },
     /// A tapped link points at a footnote; show it over the page.
     Footnote {

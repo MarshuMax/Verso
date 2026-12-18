@@ -40,6 +40,17 @@ fn opening_range(session: &ReaderSession, page: u32) -> (String, String, String)
 }
 
 #[test]
+fn annotation_created_time_is_shown_to_the_minute() {
+    assert_eq!(super::annotations::created_minute("2026-11-20 08:00:00"), "2026-11-20 08:00");
+    assert_eq!(super::annotations::created_minute("2026-11-20"), "2026-11-20");
+    assert_eq!(super::annotations::created_minute("not a date UTC"), "not a date UTC");
+    assert_eq!(super::annotations::created_minute(""), "");
+    // A stored UTC time converts to local wall-clock time without seconds.
+    let local = verso_core::annotations::created_local("2026-11-14 23:08:05 UTC");
+    assert_eq!(super::annotations::created_minute("2026-11-14 23:08:05 UTC"), local[..16].to_owned());
+}
+
+#[test]
 fn highlight_survives_reopen_with_exact_kindle_record_bytes_and_paints_page() {
     let shelf = Shelf::new(&["reader.epub"]);
     let book_id = shelf.id("reader.epub");

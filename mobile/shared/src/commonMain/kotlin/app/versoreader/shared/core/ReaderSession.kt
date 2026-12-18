@@ -104,6 +104,15 @@ interface ReaderSession {
     /** The id of the painted highlight under page pixel (x, y), if any. */
     suspend fun annotationAt(x: Int, y: Int): String?
 
+    /** Starts a new in-book search, replacing any running one; [ReaderEvent.Search] snapshots follow. */
+    fun search(query: String)
+
+    /** Stops any running search and clears its matches and state. */
+    fun clearSearch()
+
+    /** Jumps to match [index] of search [searchId], with its way back; true when it moved. */
+    suspend fun goToSearchHit(searchId: Long, index: Int): Boolean
+
     /** Replaces the note on annotation [id] (blank removes it); returns the replacement id. */
     suspend fun setAnnotationNote(id: String, note: String?): String?
 
@@ -233,6 +242,49 @@ data class ReaderSelection(
     val canSave: Boolean,
 )
 
+/** One match from book search, with the text around it in the same block. */
+data class SearchMatch(
+    /** 0-based page in the search's layout. */
+    val page: Int,
+    /** The chapter the page is in, or empty when the book has no contents entry. */
+    val chapter: String,
+    val before: String,
+    val matched: String,
+    val after: String,
+    val startPosition: String,
+    val endPosition: String,
+)
+
+/** A search's state after the latest batch (or when it started or was cleared). */
+data class SearchSnapshot(
+    /** Grows with each search or clear; replies for an older id are dropped. */
+    val id: Long,
+    /** The layout generation the hits belong to. */
+    val generation: Long,
+    val query: String,
+    /** All matches found so far, in reading order. */
+    val matches: List<SearchMatch>,
+    val searching: Boolean,
+    /** The search ended (finished, hit its limit, failed or was cleared). */
+    val done: Boolean,
+    /** Stopped at the engine's hit limit. */
+    val limited: Boolean,
+    val searchedPages: Int,
+    val pages: Int,
+    val error: String?,
+)
+
+/** The opened search hit's line rectangles on its page. */
+data class SearchHitMark(
+    val searchId: Long,
+    val index: Int,
+    val generation: Long,
+    val page: Int,
+    /** The part of a PDF page, 0 for books. */
+    val part: Int,
+    val rects: List<SelectionRect>,
+)
+
 /** How a highlight marks its text. */
 enum class HighlightStyle { Highlight, Underline, Strikethrough }
 
@@ -252,7 +304,7 @@ data class AnnotationItem(
     val quotation: String,
     val note: String?,
     val chapter: String,
-    /** Creation time converted to local wall-clock time. */
+    /** Creation time converted to local wall-clock time, to the minute. */
     val created: String,
     /** 0-based start page in the current layout, or null while resolving / unresolved. */
     val page: Int?,
@@ -311,6 +363,12 @@ sealed interface ReaderEvent {
 
     /** The temporary selection was made, changed, or cleared. */
     data class Selection(val selection: ReaderSelection?) : ReaderEvent
+
+    /** Search state changed: started, a batch arrived, finished or was cleared. */
+    data class Search(val search: SearchSnapshot) : ReaderEvent
+
+    /** The opened search hit's rectangles on its page are ready to mark. */
+    data class SearchHit(val hit: SearchHitMark) : ReaderEvent
 
     /** Loading the book's annotations failed; nothing can be saved. */
     data class AnnotationsLoadFailed(val detail: String) : ReaderEvent

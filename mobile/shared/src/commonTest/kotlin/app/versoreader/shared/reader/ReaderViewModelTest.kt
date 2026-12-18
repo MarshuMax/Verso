@@ -11,6 +11,9 @@ import app.versoreader.shared.core.ReaderContents
 import app.versoreader.shared.core.ReaderEvent
 import app.versoreader.shared.core.ReaderScreen
 import app.versoreader.shared.core.ReaderSelection
+import app.versoreader.shared.core.SearchHitMark
+import app.versoreader.shared.core.SearchMatch
+import app.versoreader.shared.core.SearchSnapshot
 import app.versoreader.shared.core.SelectionHandle
 import app.versoreader.shared.core.SelectionHandleGeometry
 import app.versoreader.shared.core.SelectionRect
@@ -995,6 +998,231 @@ class ReaderViewModelTest {
         assertNull(viewModel.annotations.value.noteEditor)
         assertEquals("keep me", viewModel.annotations.value.annotations?.items?.single()?.note)
         assertEquals(listOf(true, false), session.covered)
+        viewModel.viewModelScope.cancel()
+    }
+
+    private fun searchMatch(page: Int = 0, matched: String = "Ada", before: String = "", after: String = "") =
+        SearchMatch(
+            page = page,
+            chapter = "Chapter",
+            before = before,
+            matched = matched,
+            after = after,
+            startPosition = "/p/$page",
+            endPosition = "/p/$page/end",
+        )
+
+    private fun searchSnapshot(
+        id: Long,
+        query: String = "Ada",
+        matches: List<SearchMatch> = emptyList(),
+        searching: Boolean = false,
+        done: Boolean = !searching,
+        limited: Boolean = false,
+        searchedPages: Int = 0,
+        pages: Int = 0,
+        error: String? = null,
+    ) = SearchSnapshot(
+        id = id,
+        generation = 1,
+        query = query,
+        matches = matches,
+        searching = searching,
+        done = done,
+        limited = limited,
+        searchedPages = searchedPages,
+        pages = pages,
+        error = error,
+    )
+
+    @Test
+    fun aNewSearchClearsTheOldResults() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val viewModel = ReaderViewModel(core, FakePageDecoder(), FakeSharing())
+        val session = open(core, viewModel)
+        advanceUntilIdle()
+
+        viewModel.openSearch()
+        assertEquals(listOf(true), session.covered, "the search screen covers the page")
+        viewModel.submitSearch("Ada")
+        assertEquals(listOf("Ada"), session.searchQueries)
+        session.emit(
+            ReaderEvent.Search(
+                searchSnapshot(id = 1, query = "Ada", matches = listOf(searchMatch(0), searchMatch(1))),
+            ),
+        )
+        advanceUntilIdle()
+        assertEquals(2, viewModel.state.value.search?.snapshot?.matches?.size)
+
+        viewModel.submitSearch("   ")
+        assertEquals(listOf("Ada"), session.searchQueries, "a blank query does nothing")
+        assertEquals(2, viewModel.state.value.search?.snapshot?.matches?.size)
+
+        viewModel.submitSearch("Lovelace")
+        advanceUntilIdle()
+        assertEquals(listOf("Ada", "Lovelace"), session.searchQueries)
+        val pending = viewModel.state.value.search
+        assertNotNull(pending)
+        assertEquals("Lovelace", pending.query)
+        assertNull(pending.snapshot, "the old results clear before the new snapshot arrives")
+        assertNull(pending.current)
+
+        viewModel.closeSearch()
+        advanceUntilIdle()
+        assertNull(viewModel.state.value.search)
+        assertEquals(1, session.clearSearchCalls)
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun aLateSnapshotOfAnOlderSearchIsIgnored() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val viewModel = ReaderViewModel(core, FakePageDecoder(), FakeSharing())
+        val session = open(core, viewModel)
+        advanceUntilIdle()
+
+        viewModel.openSearch()
+        viewModel.submitSearch("Ada")
+        session.emit(
+            ReaderEvent.Search(searchSnapshot(id = 2, query = "Ada", matches = listOf(searchMatch(0)))),
+        )
+        advanceUntilIdle()
+        assertEquals(2L, viewModel.state.value.search?.snapshot?.id)
+
+        session.emit(
+            ReaderEvent.Search(
+                searchSnapshot(id = 1, query = "Ada", matches = listOf(searchMatch(0), searchMatch(1))),
+            ),
+        )
+        advanceUntilIdle()
+        assertEquals(2L, viewModel.state.value.search?.snapshot?.id)
+        assertEquals(1, viewModel.state.value.search?.snapshot?.matches?.size)
+
+        viewModel.submitSearch("Lovelace")
+        advanceUntilIdle()
+        session.emit(
+            ReaderEvent.Search(
+                searchSnapshot(id = 2, query = "Ada", matches = listOf(searchMatch(0), searchMatch(1))),
+            ),
+        )
+        advanceUntilIdle()
+        assertNull(viewModel.state.value.search?.snapshot, "the old search's snapshot never comes back")
+        session.emit(
+            ReaderEvent.Search(searchSnapshot(id = 3, query = "Lovelace", matches = listOf(searchMatch(2)))),
+        )
+        advanceUntilIdle()
+        assertEquals(3L, viewModel.state.value.search?.snapshot?.id)
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun searchNextAndPreviousStopAtTheEnds() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val viewModel = ReaderViewModel(core, FakePageDecoder(), FakeSharing())
+        val session = open(core, viewModel)
+        advanceUntilIdle()
+
+        viewModel.openSearch()
+        viewModel.submitSearch("Ada")
+        session.emit(
+            ReaderEvent.Search(
+                searchSnapshot(
+                    id = 1,
+                    query = "Ada",
+                    matches = listOf(searchMatch(0), searchMatch(1), searchMatch(2)),
+                ),
+            ),
+        )
+        advanceUntilIdle()
+        viewModel.openSearchResult(0)
+        advanceUntilIdle()
+        assertEquals(ReaderSearchView.Bar, viewModel.state.value.search?.view)
+        assertEquals(0, viewModel.state.value.search?.current)
+        assertEquals(listOf(1L to 0), session.searchJumps)
+        assertEquals(listOf(true), session.covered)
+
+        val mark = SearchHitMark(
+            searchId = 1,
+            index = 0,
+            generation = 1,
+            page = 0,
+            part = 0,
+            rects = listOf(SelectionRect(10, 20, 30, 40)),
+        )
+        session.emit(ReaderEvent.SearchHit(mark))
+        advanceUntilIdle()
+        assertEquals(mark, viewModel.state.value.search?.mark)
+
+        session.searchJumps.clear()
+        viewModel.previousSearchHit()
+        advanceUntilIdle()
+        assertTrue(session.searchJumps.isEmpty(), "previous stops at the first hit")
+        assertEquals(0, viewModel.state.value.search?.current)
+
+        viewModel.nextSearchHit()
+        advanceUntilIdle()
+        assertEquals(listOf(1L to 1), session.searchJumps)
+        assertEquals(1, viewModel.state.value.search?.current)
+        assertNull(viewModel.state.value.search?.mark, "a new hit clears the old mark")
+
+        session.searchJumps.clear()
+        viewModel.previousSearchHit()
+        advanceUntilIdle()
+        assertEquals(listOf(1L to 0), session.searchJumps)
+
+        session.searchJumps.clear()
+        viewModel.nextSearchHit()
+        advanceUntilIdle()
+        viewModel.nextSearchHit()
+        advanceUntilIdle()
+        assertEquals(listOf(1L to 1, 1L to 2), session.searchJumps)
+        assertEquals(2, viewModel.state.value.search?.current)
+
+        session.searchJumps.clear()
+        viewModel.nextSearchHit()
+        advanceUntilIdle()
+        assertTrue(session.searchJumps.isEmpty(), "next stops at the last hit")
+        assertEquals(2, viewModel.state.value.search?.current)
+
+        viewModel.closeSearch()
+        advanceUntilIdle()
+        assertNull(viewModel.state.value.search)
+        assertEquals(1, session.clearSearchCalls)
+        assertEquals(listOf(true, false), session.covered, "closing the slim bar uncovers the page")
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun aRelayoutClearsTheSearchAndItsMark() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val viewModel = ReaderViewModel(core, FakePageDecoder(), FakeSharing())
+        val session = open(core, viewModel)
+        advanceUntilIdle()
+
+        viewModel.openSearch()
+        viewModel.submitSearch("Ada")
+        session.emit(
+            ReaderEvent.Search(searchSnapshot(id = 1, query = "Ada", matches = listOf(searchMatch(0)))),
+        )
+        advanceUntilIdle()
+        viewModel.openSearchResult(0)
+        advanceUntilIdle()
+        session.emit(ReaderEvent.SearchHit(SearchHitMark(1, 0, 1, 0, 0, listOf(SelectionRect(1, 2, 3, 4)))))
+        advanceUntilIdle()
+        assertNotNull(viewModel.state.value.search?.mark)
+
+        val nextGeneration = session.layout.value!!.generation + 1
+        session.layout.value = session.layout.value!!.copy(generation = nextGeneration)
+        session.page.value = session.pageAt(0)
+        advanceUntilIdle()
+        assertNull(viewModel.state.value.search, "a relayout clears the search and its mark")
+        assertEquals(listOf(true, false), session.covered)
+
+        session.emit(
+            ReaderEvent.Search(searchSnapshot(id = 1, query = "Ada", matches = listOf(searchMatch(0)))),
+        )
+        advanceUntilIdle()
+        assertNull(viewModel.state.value.search, "an old search never comes back")
         viewModel.viewModelScope.cancel()
     }
 }

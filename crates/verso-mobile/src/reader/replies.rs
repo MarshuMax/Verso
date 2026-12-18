@@ -81,7 +81,11 @@ impl Session {
                 self.receive_resolved(reply);
             }
             Reply::Selection { request, result } => {
-                self.receive_selection(request, result);
+                if request.id & super::search::HIT_ID != 0 {
+                    self.receive_search_hit(request, result);
+                } else {
+                    self.receive_selection(request, result);
+                }
             }
             Reply::Opening { request, result } => {
                 self.receive_opening(request, result);

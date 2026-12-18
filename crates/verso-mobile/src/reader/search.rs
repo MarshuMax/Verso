@@ -1,19 +1,48 @@
 //! Book search on the phone: the core `Search` state machine, batch
 //! snapshots on `drain`, cancellation and stale-reply drops, and opening a
-//! hit at its text position.
+//! hit at its text position, marked with its rectangles on the page.
 //!
 //! A search asked for while a layout is under way waits for that layout's
 //! first page, so the book thread receives `Layout` before `Search`. A
 //! relayout or close resets the search and advances its id, so replies from
 //! the old search or layout never reach Kotlin.
 
-use verso_core::document::thread::SearchRequest;
-use verso_core::document::{SearchBatch, SearchStatus};
+use verso_core::document::pdf;
+use verso_core::document::thread::{Command, SearchRequest, SelectionRequest};
+use verso_core::document::{Position, SearchBatch, SearchStatus, Selection, SelectionQuery};
+use verso_core::geom::Rect;
 use verso_core::reader::chapter_title;
 use verso_core::reader::search::Search;
 
-use super::types::{ReaderEvent, SearchMatch, SearchSnapshot};
+use super::types::{ReaderEvent, SearchHitMark, SearchMatch, SearchSnapshot, SelectionRect};
 use super::{Phase, Session};
+
+/// Marks a selection request as a search hit's rectangles, not a text
+/// selection; the selection state's own ids start at 1.
+pub(super) const HIT_ID: u64 = 1 << 63;
+
+#[derive(Clone)]
+struct HitRequest {
+    request: SelectionRequest,
+    /// Where the hit sits, for a PDF's part.
+    at: Position,
+    search_id: u64,
+    index: u32,
+}
+
+#[derive(Default)]
+struct HitMark {
+    next_id: u64,
+    pending: Option<HitRequest>,
+    found: Option<(HitRequest, Vec<Rect>)>,
+}
+
+impl HitMark {
+    fn reset(&mut self) {
+        self.pending = None;
+        self.found = None;
+    }
+}
 
 #[derive(Default)]
 pub(super) struct SearchState {
@@ -23,6 +52,7 @@ pub(super) struct SearchState {
     id: u64,
     /// A query waiting for a layout's first page.
     pending: Option<String>,
+    hit: HitMark,
 }
 
 impl SearchState {
@@ -47,6 +77,7 @@ impl Session {
             self.clear_search_state(true);
             return false;
         }
+        self.search.hit.reset();
         self.search.next_id += 1;
         self.search.id = self.search.next_id;
         if !self.laid_out() {
@@ -84,6 +115,7 @@ impl Session {
         self.cancel_core_search();
         self.search.core.clear();
         self.search.pending = None;
+        self.search.hit.reset();
         if active {
             self.search.next_id += 1;
             self.search.id = self.search.next_id;
@@ -143,7 +175,8 @@ impl Session {
         }
     }
 
-    /// Jumps to match `index` of search `search_id`, with the way back.
+    /// Jumps to match `index` of search `search_id`, with the way back, and
+    /// asks the engine for its rectangles to mark on the page.
     pub(super) fn go_to_search_hit(&mut self, search_id: u64, index: u32) -> bool {
         if self.phase != Phase::Open || !self.laid_out() || self.search.id != search_id {
             return false;
@@ -154,8 +187,93 @@ impl Session {
         let Some(hit) = self.search.core.hits.get(index as usize).cloned() else {
             return false;
         };
-        self.jump_away(hit.range.start);
+        let generation = self.cache.generation;
+        let query = if self.pdf.is_some() {
+            SelectionQuery::Boxes { at: hit.range.start.clone(), boxes: hit.boxes.clone() }
+        } else {
+            SelectionQuery::Range(hit.range.clone())
+        };
+        self.jump_away(hit.range.start.clone());
+        self.search.hit.next_id += 1;
+        let request = SelectionRequest { generation, page: hit.page, id: HIT_ID | self.search.hit.next_id };
+        self.search.hit.found = None;
+        self.search.hit.pending = Some(HitRequest { request, at: hit.range.start, search_id, index });
+        self.send(Command::Select { request, query });
         true
+    }
+
+    /// Drops a hit mark request in flight when the page or layout changes.
+    pub(super) fn cancel_search_hit(&mut self) {
+        self.search.hit.reset();
+    }
+
+    /// Handles the book thread's rectangle reply for an opened hit.
+    pub(super) fn receive_search_hit(&mut self, request: SelectionRequest, result: Result<Option<Selection>, String>) {
+        let Some(pending) = self.search.hit.pending.take_if(|p| p.request == request) else {
+            return;
+        };
+        if self.phase != Phase::Open || request.generation != self.cache.generation {
+            return;
+        }
+        match result {
+            Ok(Some(selection)) if !selection.rects.is_empty() => {
+                if let Some(part) = self.search_hit_part(&pending) {
+                    self.emit_search_hit(&pending, part, selection.rects);
+                } else {
+                    self.search.hit.found = Some((pending, selection.rects));
+                }
+            }
+            Ok(_) => {}
+            Err(message) => log::warn!("search hit: {message}"),
+        }
+    }
+
+    /// Marks the opened hit once its page reached the screen.
+    pub(super) fn apply_search_hit_mark(&mut self) {
+        let matched = self
+            .search
+            .hit
+            .found
+            .as_ref()
+            .and_then(|(pending, _)| self.search_hit_part(pending).map(|part| (pending.clone(), part)));
+        let Some((pending, part)) = matched else { return };
+        if let Some((_, rects)) = self.search.hit.found.take() {
+            self.emit_search_hit(&pending, part, rects);
+        }
+    }
+
+    /// The part of the page the opened hit is on, when its page is shown now.
+    fn search_hit_part(&self, pending: &HitRequest) -> Option<usize> {
+        if self.phase != Phase::Open || self.laying_out {
+            return None;
+        }
+        let shown = self.shown.as_ref()?;
+        if shown.generation != pending.request.generation
+            || shown.number != pending.request.page
+            || shown.generation != self.cache.generation
+        {
+            return None;
+        }
+        if self.pdf.is_some() {
+            let (_, part) = pdf::parse_position(&pending.at)?;
+            if part != shown.part {
+                return None;
+            }
+        }
+        Some(shown.part)
+    }
+
+    fn emit_search_hit(&mut self, pending: &HitRequest, part: usize, rects: Vec<Rect>) {
+        let rects = rects.into_iter().map(|r| SelectionRect { x: r.x, y: r.y, width: r.w, height: r.h }).collect();
+        let hit = SearchHitMark {
+            search_id: pending.search_id,
+            index: pending.index,
+            generation: pending.request.generation,
+            page: pending.request.page as u32,
+            part: part as u32,
+            rects,
+        };
+        self.events.push(ReaderEvent::SearchHit { hit });
     }
 
     fn search_snapshot(&self) -> SearchSnapshot {

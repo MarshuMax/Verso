@@ -69,6 +69,7 @@ internal fun ReaderSheetsHost(
     state: ReaderUiState,
     annotations: ReaderAnnotationUi,
     onDismiss: () -> Unit,
+    onGoTo: () -> Unit,
     onContentsEntry: (ContentsEntry) -> Unit,
     onGoToPage: (String) -> Boolean,
     onGoToPercent: (String) -> Boolean,
@@ -93,6 +94,7 @@ internal fun ReaderSheetsHost(
                 contents = state.contents,
                 page = state.page?.page,
                 annotations = annotations,
+                onGoTo = onGoTo,
                 onEntry = onContentsEntry,
                 onAnnotationsExport = onAnnotationsExport,
                 onAnnotationSelect = onAnnotationSelect,
@@ -147,6 +149,7 @@ private fun ContentsSheet(
     contents: ReaderContents?,
     page: ReaderPage?,
     annotations: ReaderAnnotationUi,
+    onGoTo: () -> Unit,
     onEntry: (ContentsEntry) -> Unit,
     onAnnotationsExport: () -> Unit,
     onAnnotationSelect: (AnnotationItem) -> Unit,
@@ -182,6 +185,11 @@ private fun ContentsSheet(
                     onClick = { tab = ContentsTab.Annotations },
                     text = { Text(tr("reader-annotations")) },
                 )
+            }
+            if (tab == ContentsTab.Contents) {
+                IconButton(onClick = onGoTo) {
+                    Icon(VersoIcons.GoTo, contentDescription = tr("reader-go-to"))
+                }
             }
             if (tab == ContentsTab.Annotations) {
                 TextButton(onClick = onAnnotationsExport, enabled = canExport) {

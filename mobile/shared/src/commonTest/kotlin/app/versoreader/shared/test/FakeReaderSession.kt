@@ -75,6 +75,9 @@ class FakeReaderSession(
     val deletedAnnotations = mutableListOf<String>()
     val annotationAtCalls = mutableListOf<Pair<Int, Int>>()
     val bookmarkRequests = mutableListOf<Pair<Int?, Boolean>>()
+    val searchQueries = mutableListOf<String>()
+    var clearSearchCalls = 0
+    val searchJumps = mutableListOf<Pair<Long, Int>>()
     var exportCalls = 0
     var exportResult = true
     var noteFailuresRemaining = 0
@@ -199,6 +202,19 @@ class FakeReaderSession(
     override suspend fun annotationAt(x: Int, y: Int): String? {
         annotationAtCalls += x to y
         return annotationAtResult
+    }
+
+    override fun search(query: String) {
+        searchQueries += query
+    }
+
+    override fun clearSearch() {
+        clearSearchCalls += 1
+    }
+
+    override suspend fun goToSearchHit(searchId: Long, index: Int): Boolean {
+        searchJumps += searchId to index
+        return true
     }
 
     override suspend fun setAnnotationNote(id: String, note: String?): String? {

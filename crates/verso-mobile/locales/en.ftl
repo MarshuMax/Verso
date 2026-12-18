@@ -141,6 +141,23 @@ reader-go-to-percent = Percent (0–100)
 reader-go-to-go = Go
 reader-go-to-invalid-page = Enter a page from 1 to { $pages }.
 reader-go-to-invalid-percent = Enter a percentage from 0 to 100.
+reader-search = Search
+reader-search-placeholder = Search in book
+reader-search-prompt = Type a word or phrase
+reader-search-searching = Searching… { $percent }%
+reader-search-count =
+    { $count ->
+        [one] { $count } match
+       *[other] { $count } matches
+    }
+reader-search-no-matches = No matches
+reader-search-limited = Stopped at the search limit.
+reader-search-error = Couldn't search this book.
+reader-search-result = { $chapter } · page { $page }
+reader-search-counter = { $current } of { $total }
+reader-search-previous-match = Previous match
+reader-search-next-match = Next match
+reader-book-fallback = Book
 reader-settings = Reading settings
 reader-settings-loading = Loading settings…
 reader-settings-fixed = Text settings and themes don't apply to PDFs and comics.

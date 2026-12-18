@@ -18,6 +18,8 @@ import app.versoreader.shared.core.ReaderLayout
 import app.versoreader.shared.core.ReaderPage
 import app.versoreader.shared.core.ReaderScreen
 import app.versoreader.shared.core.ReaderSession
+import app.versoreader.shared.core.SearchHitMark
+import app.versoreader.shared.core.SearchSnapshot
 import app.versoreader.shared.core.SelectionHandle
 import app.versoreader.shared.core.Sharing
 import app.versoreader.shared.core.Theme
@@ -75,6 +77,8 @@ data class ReaderUiState(
     val next: ReaderPageImage? = null,
     val barsVisible: Boolean = false,
     val sheet: ReaderSheet? = null,
+    /** The in-book search over the page: results or the slim bar; null when closed. */
+    val search: ReaderSearchUi? = null,
     /** The bound book's latest table of contents. */
     val contents: ReaderContents? = null,
     /** The saved phone settings; null until read. */
@@ -146,6 +150,10 @@ class ReaderViewModel(
     private var saveFailureReported = false
     private var noticeSequence = 0L
     private val settingsLock = Mutex()
+    /** Highest search snapshot id seen; older snapshots never come back. */
+    private var highestSearchId = 0L
+    /** The search id currently shown in [ReaderUiState.search], or null while awaiting a new one. */
+    private var activeSearchId: Long? = null
 
     private val cache = LinkedHashMap<PageKey, CachedFrame>()
     private var desiredKeys: Set<PageKey> = emptySet()
@@ -260,7 +268,7 @@ class ReaderViewModel(
         turnJob?.cancel()
         turnJob = null
         _state.update {
-            it.copy(visible = false, failure = reason, barsVisible = false, sheet = null, contents = null)
+            it.copy(visible = false, failure = reason, barsVisible = false, sheet = null, search = null, contents = null)
         }
     }
 
@@ -271,7 +279,8 @@ class ReaderViewModel(
         pendingTurns.clear()
         turnJob?.cancel()
         turnJob = null
-        _state.update { it.copy(visible = false, barsVisible = false, sheet = null) }
+        activeSearchId = null
+        _state.update { it.copy(visible = false, barsVisible = false, sheet = null, search = null) }
         if (session == null) return
         viewModelScope.launch {
             try {
@@ -451,6 +460,186 @@ class ReaderViewModel(
         if (current.sheet == null) return
         _state.update { it.copy(sheet = null) }
         if (!current.barsVisible) bound?.setCovered(false)
+    }
+
+    /** Opens the in-book search results screen, covering the page like a sheet. */
+    fun openSearch() {
+        if (leaving) return
+        val current = _state.value
+        if (current.search != null) return
+        annotationController.dismissSelection()
+        annotationController.closeMenus()
+        val wasCovered = current.barsVisible || current.sheet != null
+        activeSearchId = null
+        _state.update {
+            it.copy(search = ReaderSearchUi(), sheet = null, barsVisible = true)
+        }
+        if (!wasCovered) bound?.setCovered(true)
+    }
+
+    /** Starts [query] (a blank one does nothing), clearing the old results at once. */
+    fun submitSearch(query: String) {
+        if (query.isBlank() || leaving) return
+        val session = bound ?: return
+        val current = _state.value
+        val search = current.search ?: return
+        if (search.view != ReaderSearchView.Results) return
+        activeSearchId = null
+        _state.update { state ->
+            val ui = state.search ?: return@update state
+            state.copy(
+                search = ui.copy(
+                    query = query.trim(),
+                    snapshot = null,
+                    current = null,
+                    view = ReaderSearchView.Results,
+                    mark = null,
+                ),
+            )
+        }
+        session.search(query)
+    }
+
+    /** Closes the search screen or slim bar and clears the search in Rust. */
+    fun closeSearch() {
+        val current = _state.value
+        val search = current.search ?: return
+        val fromBar = search.view == ReaderSearchView.Bar
+        activeSearchId = null
+        val bars = if (fromBar) false else current.barsVisible
+        _state.update { it.copy(search = null, barsVisible = bars) }
+        bound?.clearSearch()
+        if (!bars && current.sheet == null) bound?.setCovered(false)
+    }
+
+    /** Opens match [index] of the results, hiding them behind the slim search bar. */
+    fun openSearchResult(index: Int) {
+        val current = _state.value
+        val search = current.search ?: return
+        if (search.view != ReaderSearchView.Results) return
+        val snapshot = search.snapshot ?: return
+        val searchId = activeSearchId ?: return
+        if (snapshot.id != searchId || index !in snapshot.matches.indices) return
+        val session = prepareJump() ?: return
+        _state.update { state ->
+            val ui = state.search ?: return@update state
+            state.copy(
+                search = ui.copy(view = ReaderSearchView.Bar, current = index, mark = null),
+                barsVisible = false,
+                sheet = null,
+            )
+        }
+        viewModelScope.launch {
+            val moved = searchJump(session, searchId, index)
+            if (!moved && bound === session) {
+                val ui = _state.value.search
+                if (ui != null && ui.view == ReaderSearchView.Bar && ui.current == index) closeSearch()
+            }
+        }
+    }
+
+    /** Moves to the previous search hit; stops at the first. */
+    fun previousSearchHit() = stepSearch(-1)
+
+    /** Moves to the next search hit; stops at the last. */
+    fun nextSearchHit() = stepSearch(1)
+
+    private fun stepSearch(delta: Int) {
+        val current = _state.value
+        val search = current.search ?: return
+        if (search.view != ReaderSearchView.Bar) return
+        val snapshot = search.snapshot ?: return
+        val searchId = activeSearchId ?: return
+        if (snapshot.id != searchId) return
+        val from = search.current ?: return
+        val target = from + delta
+        if (target !in snapshot.matches.indices) return
+        val session = prepareJump() ?: return
+        _state.update { state ->
+            val ui = state.search ?: return@update state
+            if (ui.view != ReaderSearchView.Bar) state else state.copy(search = ui.copy(current = target, mark = null))
+        }
+        viewModelScope.launch {
+            val moved = searchJump(session, searchId, target)
+            if (!moved && bound === session) {
+                val ui = _state.value.search
+                if (ui != null && ui.view == ReaderSearchView.Bar && ui.current == target && activeSearchId == searchId) {
+                    _state.update { state ->
+                        val currentUi = state.search ?: return@update state
+                        state.copy(search = currentUi.copy(current = from))
+                    }
+                }
+            }
+        }
+    }
+
+    private suspend fun searchJump(session: ReaderSession, searchId: Long, index: Int): Boolean = try {
+        session.goToSearchHit(searchId, index)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Throwable) {
+        platform.logDebug("Reader", "search hit jump failed: $e")
+        false
+    }
+
+    private fun onSearchSnapshot(snapshot: SearchSnapshot) {
+        if (snapshot.id < highestSearchId) return
+        val active = activeSearchId
+        if (active == snapshot.id) {
+            if (snapshot.query.isEmpty()) {
+                closeSearchFromRust()
+                return
+            }
+            _state.update { state ->
+                val search = state.search ?: return@update state
+                state.copy(search = search.copy(query = snapshot.query, snapshot = snapshot))
+            }
+            return
+        }
+        if (snapshot.id <= highestSearchId) return
+        highestSearchId = snapshot.id
+        if (snapshot.query.isEmpty()) {
+            closeSearchFromRust()
+            return
+        }
+        if (_state.value.search == null) return
+        activeSearchId = snapshot.id
+        _state.update { state ->
+            val search = state.search ?: return@update state
+            state.copy(
+                search = search.copy(
+                    query = snapshot.query,
+                    snapshot = snapshot,
+                    current = null,
+                    view = ReaderSearchView.Results,
+                    mark = null,
+                ),
+            )
+        }
+    }
+
+    private fun onSearchHitMark(mark: SearchHitMark) {
+        val search = _state.value.search ?: return
+        if (mark.searchId != activeSearchId || search.view != ReaderSearchView.Bar) return
+        if (mark.index != search.current) return
+        val snapshot = search.snapshot ?: return
+        if (mark.generation != snapshot.generation) return
+        _state.update { state ->
+            val ui = state.search ?: return@update state
+            if (ui.view != ReaderSearchView.Bar || ui.current != mark.index) state else state.copy(search = ui.copy(mark = mark))
+        }
+    }
+
+    /** Rust cleared the search (a relayout reset it); put the page's reading UI back. */
+    private fun closeSearchFromRust() {
+        val current = _state.value
+        val search = current.search
+        activeSearchId = null
+        if (search == null) return
+        val fromBar = search.view == ReaderSearchView.Bar
+        val bars = if (fromBar) false else current.barsVisible
+        _state.update { it.copy(search = null, barsVisible = bars) }
+        if (!bars && current.sheet == null) bound?.setCovered(false)
     }
 
     private fun openSheet(sheet: ReaderSheet) {
@@ -732,6 +921,8 @@ class ReaderViewModel(
 
     private fun teardownSession() {
         bound = null
+        activeSearchId = null
+        highestSearchId = 0
         annotationController.unbind()
         sessionJobs.forEach { it.cancel() }
         sessionJobs.clear()
@@ -763,6 +954,7 @@ class ReaderViewModel(
                 next = null,
                 barsVisible = false,
                 sheet = null,
+                search = null,
                 contents = null,
                 notice = null,
             )
@@ -784,8 +976,16 @@ class ReaderViewModel(
             }
             is ReaderEvent.OpenFailed -> {
                 platform.logDebug("Reader", "open failed: ${event.reason} (${event.detail})")
+                activeSearchId = null
                 _state.update {
-                    it.copy(visible = false, failure = event.reason, barsVisible = false, sheet = null, contents = null)
+                    it.copy(
+                        visible = false,
+                        failure = event.reason,
+                        barsVisible = false,
+                        sheet = null,
+                        search = null,
+                        contents = null,
+                    )
                 }
                 session.requestClose()
             }
@@ -809,6 +1009,8 @@ class ReaderViewModel(
             ReaderEvent.SaveRecovered -> saveFailureReported = false
             is ReaderEvent.Annotations -> annotationController.onEvent(event)
             is ReaderEvent.Selection -> annotationController.onEvent(event)
+            is ReaderEvent.Search -> onSearchSnapshot(event.search)
+            is ReaderEvent.SearchHit -> onSearchHitMark(event.hit)
             is ReaderEvent.AnnotationsLoadFailed -> {
                 platform.logDebug("Reader", "annotations load failed: ${event.detail}")
                 annotationController.onAnnotationsLoadFailed()
@@ -856,6 +1058,9 @@ class ReaderViewModel(
         val previous = _state.value.layout
         if (previous?.generation != layout.generation) {
             annotationController.onLayoutChanged(layout.generation)
+            // A relayout clears the search in Rust; show nothing from the old pages.
+            activeSearchId = null
+            if (_state.value.search != null) closeSearchFromRust()
             pendingTurns.clear()
             turnJob?.cancel()
             turnJob = null

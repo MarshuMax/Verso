@@ -14,6 +14,20 @@ use verso_core::sync::service::Job as SyncJob;
 use super::types::{AnnotationItem, AnnotationsSnapshot, BookmarkToggle, HighlightColor, HighlightStyle, ReaderEvent};
 use super::{Phase, Session};
 
+/// Local wall-clock time to the minute; the core's Markdown export keeps seconds.
+pub(super) fn created_minute(created: &str) -> String {
+    let local = created_local(created);
+    let bytes = local.as_bytes();
+    let shaped = local.is_ascii()
+        && bytes.len() == 19
+        && bytes[4] == b'-'
+        && bytes[7] == b'-'
+        && bytes[10] == b' '
+        && bytes[13] == b':'
+        && bytes[16] == b':';
+    if shaped { local[..16].to_owned() } else { local }
+}
+
 fn clean_note(text: Option<&str>) -> Option<String> {
     let mut note = verso_core::annotations::clean_note(text?)?;
     if let Some((byte_idx, _)) = note.char_indices().nth(NOTE_LIMIT) {
@@ -59,7 +73,7 @@ impl Session {
                     quotation: a.quotation.clone(),
                     note: a.note.clone(),
                     chapter: a.chapter.clone(),
-                    created: created_local(&a.created),
+                    created: created_minute(&a.created),
                     page,
                     last_page,
                     start_position: a.range.start.0.clone(),

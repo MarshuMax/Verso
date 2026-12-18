@@ -127,6 +127,15 @@ internal class AndroidReaderSession(
     override suspend fun annotationAt(x: Int, y: Int): String? =
         ask("annotation_at", null) { it.annotationAt(x, y) }
 
+    override fun search(query: String) = run("search") { it.search(query) }
+
+    override fun clearSearch() = run("clear_search") { it.clearSearch() }
+
+    override suspend fun goToSearchHit(searchId: Long, index: Int): Boolean =
+        ask("go_to_search_hit", false) {
+            it.goToSearchHit(searchId.coerceAtLeast(0).toULong(), index.coerceAtLeast(0).toUInt())
+        }
+
     override suspend fun setAnnotationNote(id: String, note: String?): String? =
         ask("set_annotation_note", null) { it.setAnnotationNote(id, note) }
 
@@ -163,6 +172,8 @@ internal class AndroidReaderSession(
                 is RustReaderEvent.Closed -> end(event.saved)
                 is RustReaderEvent.Annotations -> emit(ReaderEvent.Annotations(event.annotations.toModel()))
                 is RustReaderEvent.Selection -> emit(ReaderEvent.Selection(event.selection?.toModel()))
+                is RustReaderEvent.Search -> emit(ReaderEvent.Search(event.search.toModel()))
+                is RustReaderEvent.SearchHit -> emit(ReaderEvent.SearchHit(event.hit.toModel()))
                 is RustReaderEvent.AnnotationsLoadFailed ->
                     emit(ReaderEvent.AnnotationsLoadFailed(event.detail))
                 is RustReaderEvent.AnnotationsSaveFailed ->
@@ -173,7 +184,6 @@ internal class AndroidReaderSession(
                     emit(ReaderEvent.AnnotationsExportFailed(event.detail))
                 // Later phases wire these up to the reader UI.
                 RustReaderEvent.AnnotationsSaved,
-                is RustReaderEvent.Search,
                 is RustReaderEvent.Footnote,
                 is RustReaderEvent.ExternalLink,
                 is RustReaderEvent.LinkJump,
@@ -333,6 +343,38 @@ private fun uniffi.verso_mobile.SelectionHandleGeometry.toModel() = SelectionHan
     above = above,
     visible = visible,
     rtl = rtl,
+)
+
+private fun uniffi.verso_mobile.SearchMatch.toModel() = SearchMatch(
+    page = page.toInt(),
+    chapter = chapter,
+    before = before,
+    matched = matched,
+    after = after,
+    startPosition = startPosition,
+    endPosition = endPosition,
+)
+
+private fun uniffi.verso_mobile.SearchSnapshot.toModel() = SearchSnapshot(
+    id = id.toLong(),
+    generation = generation.toLong(),
+    query = query,
+    matches = matches.map { it.toModel() },
+    searching = searching,
+    done = done,
+    limited = limited,
+    searchedPages = searchedPages.toInt(),
+    pages = pages.toInt(),
+    error = error,
+)
+
+private fun uniffi.verso_mobile.SearchHitMark.toModel() = SearchHitMark(
+    searchId = searchId.toLong(),
+    index = index.toInt(),
+    generation = generation.toLong(),
+    page = page.toInt(),
+    part = part.toInt(),
+    rects = rects.map { it.toModel() },
 )
 
 private fun uniffi.verso_mobile.ReaderSelection.toModel() = ReaderSelection(

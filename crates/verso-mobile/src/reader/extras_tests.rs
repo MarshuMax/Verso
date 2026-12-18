@@ -141,6 +141,58 @@ fn search_batches_arrive_and_replace_cancels_stale_results() {
 }
 
 #[test]
+fn an_opened_search_hit_marks_its_text_on_the_page() {
+    let shelf = Shelf::new(&["search.epub"]);
+    let session = shelf.open("search.epub");
+    let (_, page) = laid_out(&session);
+    assert!(present(&session, &page));
+
+    assert!(session.search("Lovelace".into()).unwrap());
+    let events = wait(
+        &session,
+        |event| matches!(event, ReaderEvent::Search { search } if search.query == "Lovelace" && search.done && !search.searching),
+    );
+    let snapshot = events
+        .into_iter()
+        .rev()
+        .find_map(|event| match event {
+            ReaderEvent::Search { search } if search.query == "Lovelace" && search.done && !search.searching => {
+                Some(search)
+            }
+            _ => None,
+        })
+        .expect("a finished search");
+    let hit = snapshot.matches.first().cloned().expect("a match");
+
+    assert!(session.go_to_search_hit(snapshot.id, 0).unwrap());
+    let mut events = wait(&session, |event| matches!(event, ReaderEvent::Page { page } if page.page == hit.page));
+    let shown = events
+        .iter()
+        .rev()
+        .find_map(|event| match event {
+            ReaderEvent::Page { page } if page.page == hit.page => Some(page.clone()),
+            _ => None,
+        })
+        .expect("the hit's page");
+    assert!(present(&session, &shown));
+    if !events.iter().any(|event| matches!(event, ReaderEvent::SearchHit { .. })) {
+        events.extend(wait(&session, |event| matches!(event, ReaderEvent::SearchHit { .. })));
+    }
+    let mark = events
+        .into_iter()
+        .rev()
+        .find_map(|event| match event {
+            ReaderEvent::SearchHit { hit } => Some(hit),
+            _ => None,
+        })
+        .expect("the hit mark");
+    assert_eq!((mark.search_id, mark.index), (snapshot.id, 0));
+    assert_eq!((mark.generation, mark.page, mark.part), (shown.generation, shown.page, shown.part));
+    assert!(!mark.rects.is_empty(), "the match has rectangles on its page");
+    assert!(mark.rects.iter().all(|r| r.width > 0 && r.height > 0 && r.x >= 0 && r.y >= 0), "{:?}", mark.rects);
+}
+
+#[test]
 fn a_footnote_link_returns_its_text() {
     let shelf = Shelf::new(&["footnotes.epub"]);
     let session = shelf.open("footnotes.epub");

@@ -73,8 +73,8 @@ use open::{Job, Note};
 pub use types::{
     AnnotationItem, AnnotationKind, AnnotationsSnapshot, BookmarkToggle, ContentsEntry, HighlightColor, HighlightStyle,
     PagePixels, ReaderContents, ReaderEvent, ReaderFailure, ReaderFootnote, ReaderImage, ReaderLayout, ReaderPage,
-    ReaderScreen, ReaderSelection, SearchMatch, SearchSnapshot, SelectionHandle, SelectionHandleGeometry,
-    SelectionRect,
+    ReaderScreen, ReaderSelection, SearchHitMark, SearchMatch, SearchSnapshot, SelectionHandle,
+    SelectionHandleGeometry, SelectionRect,
 };
 
 /// An open book. Dropping it without `close_book` still saves, but waits for it.

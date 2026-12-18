@@ -49,6 +49,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.input.pointer.PointerEvent
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
@@ -91,6 +92,12 @@ data class ReaderActions(
     val onContents: () -> Unit,
     val onGoTo: () -> Unit,
     val onSettings: () -> Unit,
+    val onSearch: () -> Unit,
+    val onSearchClose: () -> Unit,
+    val onSearchSubmit: (String) -> Unit,
+    val onSearchResult: (Int) -> Unit,
+    val onSearchPrevious: () -> Unit,
+    val onSearchNext: () -> Unit,
     val onBookmark: () -> Unit,
     val onBookmarkConfirm: () -> Unit,
     val onBookmarkConfirmDismiss: () -> Unit,
@@ -172,6 +179,7 @@ private fun ReaderScreenBody(
     val latestAnnotations = rememberUpdatedState(annotations)
     BackHandler(enabled = true) {
         when {
+            state.search != null -> actions.onSearchClose()
             annotations.noteEditor != null -> actions.onNoteCancel()
             annotations.bookmarkConfirm -> actions.onBookmarkConfirmDismiss()
             annotations.highlightMenu != null -> actions.onHighlightMenuDismiss()
@@ -206,6 +214,7 @@ private fun ReaderScreenBody(
     val handleTargetPx = with(density) { 24.dp.toPx() }
     val handleStrokePx = with(density) { 2.dp.toPx() }
     val selectionFill = MaterialTheme.colorScheme.primary.copy(alpha = 0.30f)
+    val searchHitFill = MaterialTheme.colorScheme.primary.copy(alpha = 0.32f)
     val selectionAccent = MaterialTheme.colorScheme.primary
     val selectionRing = MaterialTheme.colorScheme.surface
     val loading = state.page == null
@@ -484,6 +493,20 @@ private fun ReaderScreenBody(
                     strokeWidth = handleStrokePx,
                 )
             }
+            val searchMark = state.search?.mark
+            if (shownSlide == null && drag == 0f && searchMark != null && shownPage != null &&
+                searchMark.generation == shownPage.generation &&
+                searchMark.page == shownPage.page &&
+                searchMark.part == shownPage.part
+            ) {
+                for (rect in searchMark.rects) {
+                    drawRect(
+                        color = searchHitFill,
+                        topLeft = Offset(viewport.left + rect.x.toFloat(), viewport.top + rect.y.toFloat()),
+                        size = Size(rect.width.toFloat(), rect.height.toFloat()),
+                    )
+                }
+            }
             if (showBookmarkMark && shownSlide == null && drag == 0f) {
                 drawBookmarkMark(viewport, bookmarkColor, bookmarkHalo)
             }
@@ -522,6 +545,7 @@ private fun ReaderScreenBody(
                 state = state,
                 annotations = annotations,
                 onDismiss = actions.onDismissSheet,
+                onGoTo = actions.onGoTo,
                 onContentsEntry = actions.onContentsEntry,
                 onGoToPage = actions.onGoToPage,
                 onGoToPercent = actions.onGoToPercent,
@@ -536,6 +560,24 @@ private fun ReaderScreenBody(
                 onAnnotationShare = actions.onAnnotationShare,
                 onAnnotationDelete = actions.onAnnotationDelete,
             )
+        }
+        val search = state.search
+        if (search != null) {
+            when (search.view) {
+                ReaderSearchView.Results -> ReaderSearchScreen(
+                    search = search,
+                    onBack = actions.onSearchClose,
+                    onSubmit = actions.onSearchSubmit,
+                    onOpenResult = actions.onSearchResult,
+                )
+                ReaderSearchView.Bar -> ReaderSearchBar(
+                    search = search,
+                    viewport = viewport,
+                    onPrevious = actions.onSearchPrevious,
+                    onNext = actions.onSearchNext,
+                    onClose = actions.onSearchClose,
+                )
+            }
         }
         val noteEditor = annotations.noteEditor
         if (noteEditor != null) {
@@ -670,8 +712,8 @@ private fun ReaderBars(
                 IconButton(onClick = actions.onContents) {
                     Icon(VersoIcons.Contents, contentDescription = tr("reader-contents"))
                 }
-                IconButton(onClick = actions.onGoTo) {
-                    Icon(VersoIcons.GoTo, contentDescription = tr("reader-go-to"))
+                IconButton(onClick = actions.onSearch) {
+                    Icon(VersoIcons.Search, contentDescription = tr("reader-search"))
                 }
                 IconButton(onClick = actions.onSettings) {
                     Icon(VersoIcons.Settings, contentDescription = tr("reader-settings"))

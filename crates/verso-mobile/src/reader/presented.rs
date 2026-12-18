@@ -89,6 +89,7 @@ impl Session {
             // latest pixels while still counting it as the same reading page.
             self.shown = Some(page);
         }
+        self.apply_search_hit_mark();
         self.save(at);
         let last = self.hidden.last_main_page(self.pages);
         if let Some(status) = self.status.presented(self.shown.as_deref(), last, &self.book.id, at.unix)
