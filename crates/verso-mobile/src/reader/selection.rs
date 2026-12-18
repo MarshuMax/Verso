@@ -89,6 +89,13 @@ fn handle_geometry(selection: &Selection, handle: SelectionHandle) -> SelectionH
 }
 
 impl Session {
+    /// Takes the released passage once the phone's touch handling consumed
+    /// it, for the session tests.
+    #[cfg(test)]
+    pub(super) fn take_released_for_test(&mut self) -> Option<String> {
+        self.selection.selecting.take_released()
+    }
+
     /// The page the selection may run on: the displayed current-generation
     /// page of a reflowable book, and not while a layout is under way.
     pub(super) fn selection_context(&self) -> Option<SelectionRequest> {
@@ -133,7 +140,7 @@ impl Session {
         })
     }
 
-    fn emit_selection(&mut self) {
+    pub(super) fn emit_selection(&mut self) {
         let selection = self.selection_snapshot();
         self.events.push(ReaderEvent::Selection { selection });
     }
@@ -154,25 +161,22 @@ impl Session {
         active
     }
 
-    /// Long-press word select at `(x, y)` on the displayed page.
+    /// Long-press word select at `(x, y)` on the displayed page. The touch
+    /// holds the selection until `end_handle_drag`, so a drag can extend it
+    /// and nothing saves it under the finger.
     pub(super) fn start_selection(&mut self, x: i32, y: i32) -> bool {
         let Some(context) = self.selection_context() else {
             self.clear_selection_state();
             return false;
         };
-        let was_active = self.selection.active();
+        let before = self.selection_snapshot();
         let selecting = &mut self.selection.selecting;
         let thread = &self.thread;
-        thread.with_worker(|worker| {
-            selecting.word(Point::new(x, y), context, worker);
-            // The long press selects its word on its own; a handle drag is a
-            // separate touch starting with `begin_handle_drag`.
-            selecting.release(None, context, worker);
-        });
+        thread.with_worker(|worker| selecting.word(Point::new(x, y), context, worker));
         self.selection.generation = None;
         self.selection.page = None;
         self.selection.held = None;
-        if was_active {
+        if self.selection_snapshot() != before {
             self.emit_selection();
         }
         true
@@ -193,9 +197,13 @@ impl Session {
         if !visible || !has_rects {
             return false;
         }
+        let before = self.selection_snapshot();
         let index = if handle == SelectionHandle::Start { 0 } else { 1 };
         self.selection.selecting.grab(index);
         self.selection.held = Some(handle);
+        if self.selection_snapshot() != before {
+            self.emit_selection();
+        }
         true
     }
 
@@ -223,8 +231,10 @@ impl Session {
         true
     }
 
-    /// Ends the handle drag: `Selecting::release` asks for the final
-    /// quotation once its last reply arrives.
+    /// Ends the touch holding the selection (a handle drag or the long-press
+    /// extension): `Selecting::release` asks for the final quotation once its
+    /// last reply arrives. The release is consumed once here when no reply is
+    /// pending, otherwise when the final reply is received.
     pub(super) fn end_handle_drag(&mut self) -> bool {
         if self.selection.held.is_none() && !self.selection.selecting.dragging() {
             return false;
@@ -233,10 +243,15 @@ impl Session {
             self.clear_selection_state();
             return false;
         };
+        let before = self.selection_snapshot();
         let selecting = &mut self.selection.selecting;
         let thread = &self.thread;
         thread.with_worker(|worker| selecting.release(None, context, worker));
+        let _ = selecting.take_released();
         self.selection.held = None;
+        if self.selection_snapshot() != before {
+            self.emit_selection();
+        }
         true
     }
 

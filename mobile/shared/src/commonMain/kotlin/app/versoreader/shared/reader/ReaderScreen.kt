@@ -44,6 +44,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.pointer.PointerEvent
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.CustomAccessibilityAction
@@ -55,6 +57,9 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import app.versoreader.shared.core.ContentsEntry
+import app.versoreader.shared.core.HighlightColor
+import app.versoreader.shared.core.HighlightStyle
+import app.versoreader.shared.core.SelectionHandle
 import app.versoreader.shared.core.Theme
 import app.versoreader.shared.i18n.tr
 import app.versoreader.shared.ui.VersoIcons
@@ -63,6 +68,7 @@ import kotlin.math.roundToInt
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 private const val SLIDE_MS = 200
 private const val SPRING_BACK_MS = 150
@@ -70,7 +76,7 @@ private const val LOADING_DELAY_MS = 300L
 
 /** The reader's callbacks, grouped to keep the screen signature short. */
 data class ReaderActions(
-    val onTap: (Float) -> Unit,
+    val onTap: (Float, Int, Int) -> Unit,
     val onTurn: (forward: Boolean, initialProgress: Float) -> Unit,
     val onSlideFrame: (Long) -> Unit,
     val onSlideFinished: (Long) -> Unit,
@@ -89,12 +95,32 @@ data class ReaderActions(
     val onFontSizeChange: (Float) -> Unit,
     val onMarginsChange: (Int) -> Unit,
     val onLineSpacingChange: (Int) -> Unit,
+    val onSelectionStart: (Int, Int) -> Unit,
+    val onSelectionDrag: (Int, Int) -> Unit,
+    val onSelectionEnd: () -> Unit,
+    val onHandleDragStart: (SelectionHandle) -> Unit,
+    val onSelectionDismiss: () -> Unit,
+    val onSelectionHighlight: () -> Unit,
+    val onSelectionNote: () -> Unit,
+    val onSelectionCopy: () -> Unit,
+    val onSelectionShare: () -> Unit,
+    val onHighlightMenuDismiss: () -> Unit,
+    val onHighlightStyle: (HighlightStyle) -> Unit,
+    val onHighlightColor: (HighlightColor) -> Unit,
+    val onHighlightNote: () -> Unit,
+    val onHighlightCopy: () -> Unit,
+    val onHighlightShare: () -> Unit,
+    val onHighlightDelete: () -> Unit,
+    val onNoteChange: (String) -> Unit,
+    val onNoteSave: () -> Unit,
+    val onNoteCancel: () -> Unit,
 )
 
-/** The reading screen: the current page, tap zones, swipes and the bars. */
+/** The reading screen: the current page, tap zones, swipes, selection and the bars. */
 @Composable
 fun ReaderScreen(
     state: ReaderUiState,
+    annotations: ReaderAnnotationUi,
     viewport: ReaderViewport,
     actions: ReaderActions,
     display: ReaderDisplay? = null,
@@ -104,8 +130,16 @@ fun ReaderScreen(
     val lightBackground = theme == Theme.Light || theme == Theme.Sepia
     display?.systemBarAppearance(lightBackground)
     val colorScheme = remember(theme) { readerColorScheme(theme) }
+    val density = LocalDensity.current
+    val gapPx = with(density) { HANDLE_GAP.toPx() }
+    val targetRadiusPx = with(density) { 24.dp.toPx() }
+    val currentPage = state.page?.page
+    val gestureRects = remember(annotations.selection, currentPage, viewport, gapPx, targetRadiusPx) {
+        selectionGestureExclusions(annotations.selection, currentPage, viewport, gapPx, targetRadiusPx)
+    }
+    display?.excludeSystemGestures(gestureRects)
     MaterialTheme(colorScheme = colorScheme) {
-        ReaderScreenBody(state, viewport, actions)
+        ReaderScreenBody(state, annotations, viewport, actions)
     }
 }
 
@@ -113,17 +147,24 @@ fun ReaderScreen(
 @Composable
 private fun ReaderScreenBody(
     state: ReaderUiState,
+    annotations: ReaderAnnotationUi,
     viewport: ReaderViewport,
     actions: ReaderActions,
 ) {
-    val onTap = actions.onTap
-    val onTurn = actions.onTurn
+    val onBack = actions.onBack
     val onSlideFrame = actions.onSlideFrame
     val onSlideFinished = actions.onSlideFinished
-    val onBack = actions.onBack
     val onNoticeShown = actions.onNoticeShown
+    val latestActions = rememberUpdatedState(actions)
+    val latestAnnotations = rememberUpdatedState(annotations)
     BackHandler(enabled = true) {
-        if (state.sheet != null) actions.onDismissSheet() else onBack()
+        when {
+            annotations.noteEditor != null -> actions.onNoteCancel()
+            annotations.highlightMenu != null -> actions.onHighlightMenuDismiss()
+            annotations.selection != null || annotations.selectionMenu -> actions.onSelectionDismiss()
+            state.sheet != null -> actions.onDismissSheet()
+            else -> onBack()
+        }
     }
     val rtl = state.layout?.rtl == true
     val background = state.layout?.let { Color(it.backgroundColor) } ?: MaterialTheme.colorScheme.background
@@ -134,8 +175,16 @@ private fun ReaderScreenBody(
     val scope = rememberCoroutineScope()
     val pageWidth = viewport.screen.width.toFloat().coerceAtLeast(1f)
     val latestState = rememberUpdatedState(state)
-    val latestOnTap = rememberUpdatedState(onTap)
-    val latestOnTurn = rememberUpdatedState(onTurn)
+    val latestOnTap = rememberUpdatedState(actions.onTap)
+    val latestOnTurn = rememberUpdatedState(actions.onTurn)
+    val density = LocalDensity.current
+    val handleRadiusPx = with(density) { HANDLE_DOT_RADIUS.toPx() }
+    val handleGapPx = with(density) { HANDLE_GAP.toPx() }
+    val handleTargetPx = with(density) { 24.dp.toPx() }
+    val handleStrokePx = with(density) { 2.dp.toPx() }
+    val selectionFill = MaterialTheme.colorScheme.primary.copy(alpha = 0.30f)
+    val selectionAccent = MaterialTheme.colorScheme.primary
+    val selectionRing = MaterialTheme.colorScheme.surface
     val loading = state.page == null
     var showLoading by remember { mutableStateOf(false) }
     LaunchedEffect(loading) {
@@ -197,85 +246,181 @@ private fun ReaderScreenBody(
             modifier = Modifier
                 .fillMaxSize()
                 .semantics { customActions = pageActions }
-                .pointerInput(rtl, viewport) {
+                .pointerInput(rtl, viewport, handleGapPx, handleTargetPx) {
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false)
                         dragAnimation?.cancel()
                         dragAnimation = null
+                        val downPage = pagePoint(down.position, viewport)
+                        val activeSelection = latestAnnotations.value.selection
+                        if (activeSelection != null) {
+                            val handle = selectionHandleAt(
+                                selection = activeSelection,
+                                position = down.position,
+                                viewport = viewport,
+                                gap = handleGapPx,
+                                targetRadius = handleTargetPx,
+                            )
+                            if (handle != null) {
+                                down.consume()
+                                val geometry = if (handle == SelectionHandle.Start) {
+                                    activeSelection.startHandle
+                                } else {
+                                    activeSelection.endHandle
+                                }
+                                val offsetX = geometry.anchorX - downPage.first
+                                val offsetY = geometry.anchorY - downPage.second
+                                latestActions.value.onHandleDragStart(handle)
+                                while (true) {
+                                    val event = awaitPointerEvent()
+                                    val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                    if (!change.pressed) {
+                                        change.consume()
+                                        latestActions.value.onSelectionEnd()
+                                        break
+                                    }
+                                    if (change.position != change.previousPosition) {
+                                        change.consume()
+                                        val p = pagePoint(change.position, viewport)
+                                        latestActions.value.onSelectionDrag(
+                                            (p.first + offsetX).roundToInt(),
+                                            (p.second + offsetY).roundToInt(),
+                                        )
+                                    }
+                                }
+                            } else {
+                                down.consume()
+                                while (true) {
+                                    val event = awaitPointerEvent()
+                                    val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                    change.consume()
+                                    if (!change.pressed) {
+                                        latestActions.value.onSelectionDismiss()
+                                        break
+                                    }
+                                }
+                            }
+                            return@awaitEachGesture
+                        }
                         val startX = down.position.x
                         var totalDx = 0f
                         var totalDy = 0f
                         var dragging = false
-                        while (true) {
-                            val event = awaitPointerEvent()
-                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                            if (!change.pressed) {
-                                if (!dragging) {
-                                    val slop = viewConfiguration.touchSlop
-                                    if (abs(totalDx) < slop && abs(totalDy) < slop) {
-                                        val fraction = ((startX - viewport.left) / pageWidth).coerceIn(0f, 1f)
-                                        latestOnTap.value(fraction)
+                        var longPressed = false
+                        var movedTooFar = false
+                        var ended = false
+                        val slop = viewConfiguration.touchSlop
+                        val longPressTimeout = viewConfiguration.longPressTimeoutMillis
+                        var lastUptime = down.uptimeMillis
+                        try {
+                            while (true) {
+                                val event: PointerEvent? = if (!dragging && !longPressed && !movedTooFar) {
+                                    val remaining = longPressTimeout - (lastUptime - down.uptimeMillis)
+                                    if (remaining <= 0L) {
+                                        null
+                                    } else {
+                                        withTimeoutOrNull(remaining) { awaitPointerEvent() }
                                     }
                                 } else {
-                                    val elapsed = (change.uptimeMillis - down.uptimeMillis).coerceAtLeast(1)
-                                    val velocity = totalDx * 1000f / elapsed
+                                    awaitPointerEvent()
+                                }
+                                if (event == null) {
+                                    longPressed = true
+                                    if (latestState.value.layout?.fixed != true) {
+                                        latestActions.value.onSelectionStart(
+                                            downPage.first.roundToInt(),
+                                            downPage.second.roundToInt(),
+                                        )
+                                    }
+                                    continue
+                                }
+                                val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                lastUptime = change.uptimeMillis
+                                if (!change.pressed) {
+                                    if (longPressed) {
+                                        change.consume()
+                                        latestActions.value.onSelectionEnd()
+                                    } else if (!dragging) {
+                                        if (abs(totalDx) < slop && abs(totalDy) < slop) {
+                                            val fraction = ((startX - viewport.left) / pageWidth).coerceIn(0f, 1f)
+                                            val p = pagePoint(change.position, viewport)
+                                            latestOnTap.value(fraction, p.first.roundToInt(), p.second.roundToInt())
+                                        }
+                                    } else {
+                                        val elapsed = (change.uptimeMillis - down.uptimeMillis).coerceAtLeast(1)
+                                        val velocity = totalDx * 1000f / elapsed
+                                        val forward = if (rtl) totalDx > 0 else totalDx < 0
+                                        val neighbour = if (forward) {
+                                            latestState.value.next
+                                        } else {
+                                            latestState.value.previous
+                                        }
+                                        val fraction = (abs(totalDx) / pageWidth).coerceIn(0f, 1f)
+                                        val commit = neighbour != null &&
+                                            (fraction > 0.25f || abs(velocity) > pageWidth * 0.8f)
+                                        if (commit) {
+                                            latestOnTurn.value(forward, fraction.coerceAtLeast(0.01f))
+                                            dragAnimation = scope.launch {
+                                                delay(600)
+                                                if (latestState.value.slide == null && dragOffset != 0f) {
+                                                    val from = dragOffset
+                                                    animate(
+                                                        initialValue = from,
+                                                        targetValue = 0f,
+                                                        animationSpec = tween(SPRING_BACK_MS),
+                                                    ) { value, _ -> dragOffset = value }
+                                                }
+                                            }
+                                        } else {
+                                            val from = dragOffset
+                                            dragAnimation = scope.launch {
+                                                animate(
+                                                    initialValue = from,
+                                                    targetValue = 0f,
+                                                    animationSpec = tween(SPRING_BACK_MS, easing = FastOutSlowInEasing),
+                                                ) { value, _ -> dragOffset = value }
+                                            }
+                                        }
+                                    }
+                                    ended = true
+                                    break
+                                }
+                                if (longPressed) {
+                                    change.consume()
+                                    val p = pagePoint(change.position, viewport)
+                                    latestActions.value.onSelectionDrag(p.first.roundToInt(), p.second.roundToInt())
+                                    continue
+                                }
+                                val dx = change.position.x - change.previousPosition.x
+                                val dy = change.position.y - change.previousPosition.y
+                                totalDx += dx
+                                totalDy += dy
+                                if (!longPressed && !dragging &&
+                                    totalDx * totalDx + totalDy * totalDy > slop * slop
+                                ) {
+                                    movedTooFar = true
+                                }
+                                if (!dragging && abs(totalDx) > slop && abs(totalDx) > abs(totalDy)) {
+                                    dragging = true
+                                }
+                                if (dragging) {
+                                    change.consume()
                                     val forward = if (rtl) totalDx > 0 else totalDx < 0
                                     val neighbour = if (forward) {
                                         latestState.value.next
                                     } else {
                                         latestState.value.previous
                                     }
-                                    val fraction = (abs(totalDx) / pageWidth).coerceIn(0f, 1f)
-                                    val commit = neighbour != null &&
-                                        (fraction > 0.25f || abs(velocity) > pageWidth * 0.8f)
-                                    if (commit) {
-                                        latestOnTurn.value(forward, fraction.coerceAtLeast(0.01f))
-                                        dragAnimation = scope.launch {
-                                            delay(600)
-                                            if (latestState.value.slide == null && dragOffset != 0f) {
-                                                val from = dragOffset
-                                                animate(
-                                                    initialValue = from,
-                                                    targetValue = 0f,
-                                                    animationSpec = tween(SPRING_BACK_MS),
-                                                ) { value, _ -> dragOffset = value }
-                                            }
-                                        }
+                                    val hasImage = neighbour?.bitmap != null
+                                    dragOffset = if (hasImage) {
+                                        totalDx.coerceIn(-pageWidth, pageWidth)
                                     } else {
-                                        val from = dragOffset
-                                        dragAnimation = scope.launch {
-                                            animate(
-                                                initialValue = from,
-                                                targetValue = 0f,
-                                                animationSpec = tween(SPRING_BACK_MS, easing = FastOutSlowInEasing),
-                                            ) { value, _ -> dragOffset = value }
-                                        }
+                                        totalDx * 0.2f
                                     }
                                 }
-                                break
                             }
-                            val dx = change.position.x - change.previousPosition.x
-                            val dy = change.position.y - change.previousPosition.y
-                            totalDx += dx
-                            totalDy += dy
-                            if (!dragging && abs(totalDx) > viewConfiguration.touchSlop && abs(totalDx) > abs(totalDy)) {
-                                dragging = true
-                            }
-                            if (dragging) {
-                                change.consume()
-                                val forward = if (rtl) totalDx > 0 else totalDx < 0
-                                val neighbour = if (forward) {
-                                    latestState.value.next
-                                } else {
-                                    latestState.value.previous
-                                }
-                                val hasImage = neighbour?.bitmap != null
-                                dragOffset = if (hasImage) {
-                                    totalDx.coerceIn(-pageWidth, pageWidth)
-                                } else {
-                                    totalDx * 0.2f
-                                }
-                            }
+                        } finally {
+                            if (longPressed && !ended) latestActions.value.onSelectionEnd()
                         }
                     }
                 },
@@ -300,6 +445,22 @@ private fun ReaderScreenBody(
             } else {
                 drawPageFrame(state.page?.bitmap, viewport, 0f)
             }
+            val selection = annotations.selection
+            val shownPage = state.page?.page
+            if (shownSlide == null && drag == 0f && selection != null && shownPage != null &&
+                selection.generation == shownPage.generation && selection.page == shownPage.page
+            ) {
+                drawReaderSelection(
+                    selection = selection,
+                    viewport = viewport,
+                    fill = selectionFill,
+                    accent = selectionAccent,
+                    ring = selectionRing,
+                    dotRadius = handleRadiusPx,
+                    gap = handleGapPx,
+                    strokeWidth = handleStrokePx,
+                )
+            }
         }
         if (showLoading && state.page == null) {
             CircularProgressIndicator(
@@ -313,6 +474,12 @@ private fun ReaderScreenBody(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .padding(bottom = if (state.barsVisible) 140.dp else 16.dp),
+        )
+        ReaderAnnotationOverlays(
+            ui = annotations,
+            viewport = viewport,
+            currentPage = state.page?.page,
+            actions = actions,
         )
         if (state.barsVisible) {
             ReaderBars(
@@ -337,7 +504,24 @@ private fun ReaderScreenBody(
                 onLineSpacingChange = actions.onLineSpacingChange,
             )
         }
+        val noteEditor = annotations.noteEditor
+        if (noteEditor != null) {
+            ReaderNoteEditorDialog(
+                editor = noteEditor,
+                onTextChange = actions.onNoteChange,
+                onSave = actions.onNoteSave,
+                onCancel = actions.onNoteCancel,
+            )
+        }
     }
+}
+
+private fun pagePoint(position: Offset, viewport: ReaderViewport): Pair<Float, Float> {
+    val width = viewport.screen.width.toFloat().coerceAtLeast(1f)
+    val height = viewport.screen.height.toFloat().coerceAtLeast(1f)
+    val x = (position.x - viewport.left).coerceIn(0f, width)
+    val y = (position.y - viewport.top).coerceIn(0f, height)
+    return x to y
 }
 
 private fun DrawScope.drawPageFrame(bitmap: ImageBitmap?, viewport: ReaderViewport, xOffset: Float) {
@@ -460,7 +644,7 @@ private fun ReaderBars(
     }
 }
 
-private fun Modifier.blockPointerInput(): Modifier = pointerInput(Unit) {
+internal fun Modifier.blockPointerInput(): Modifier = pointerInput(Unit) {
     awaitPointerEventScope {
         while (true) {
             val event = awaitPointerEvent()

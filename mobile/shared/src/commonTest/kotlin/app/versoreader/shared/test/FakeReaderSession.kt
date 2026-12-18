@@ -1,12 +1,21 @@
 package app.versoreader.shared.test
 
+import app.versoreader.shared.core.AnnotationItem
+import app.versoreader.shared.core.AnnotationKind
+import app.versoreader.shared.core.AnnotationsSnapshot
+import app.versoreader.shared.core.HighlightColor
+import app.versoreader.shared.core.HighlightStyle
 import app.versoreader.shared.core.PagePixels
 import app.versoreader.shared.core.ReaderContents
 import app.versoreader.shared.core.ReaderEvent
 import app.versoreader.shared.core.ReaderLayout
 import app.versoreader.shared.core.ReaderPage
 import app.versoreader.shared.core.ReaderScreen
+import app.versoreader.shared.core.ReaderSelection
 import app.versoreader.shared.core.ReaderSession
+import app.versoreader.shared.core.SelectionHandle
+import app.versoreader.shared.core.SelectionHandleGeometry
+import app.versoreader.shared.core.SelectionRect
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.receiveAsFlow
@@ -49,8 +58,205 @@ class FakeReaderSession(
     /** When set, the next turn reports this event instead of drawing the next page. */
     var failNextTurn: ReaderEvent? = null
 
+    var annotationsSnapshot: AnnotationsSnapshot? = null
+    var selection: ReaderSelection? = null
+    var selectionAtStart: ReaderSelection? = null
+    var annotationAtResult: String? = null
+    val selectionStarts = mutableListOf<Pair<Int, Int>>()
+    val selectionDrags = mutableListOf<Pair<Int, Int>>()
+    val handleDragStarts = mutableListOf<SelectionHandle>()
+    var endHandleDrags = 0
+    var clearSelectionCalls = 0
+    val highlightSelectionCalls = mutableListOf<HighlightSelectionCall>()
+    val addHighlightCalls = mutableListOf<AddHighlightCall>()
+    val noteUpdates = mutableListOf<Pair<String, String?>>()
+    val styleUpdates = mutableListOf<Triple<String, HighlightStyle, HighlightColor>>()
+    val deletedAnnotations = mutableListOf<String>()
+    val annotationAtCalls = mutableListOf<Pair<Int, Int>>()
+    private var editSequence = 0
+    private var highlightSequence = 0
+
     fun emit(event: ReaderEvent) {
         eventChannel.trySend(event)
+    }
+
+    fun showSelection(selection: ReaderSelection?) {
+        this.selection = selection
+        emit(ReaderEvent.Selection(selection))
+    }
+
+    fun updateAnnotations(snapshot: AnnotationsSnapshot) {
+        annotationsSnapshot = snapshot
+        emit(ReaderEvent.Annotations(snapshot))
+    }
+
+    override fun startSelection(x: Int, y: Int) {
+        selectionStarts += x to y
+        val next = selectionAtStart ?: defaultSelection(x, y)
+        selection = next
+        emit(ReaderEvent.Selection(next))
+    }
+
+    override fun beginHandleDrag(handle: SelectionHandle) {
+        handleDragStarts += handle
+    }
+
+    override fun dragSelection(x: Int, y: Int) {
+        selectionDrags += x to y
+    }
+
+    override fun endHandleDrag() {
+        endHandleDrags += 1
+        selection?.let { emit(ReaderEvent.Selection(it)) }
+    }
+
+    override fun clearSelection() {
+        clearSelectionCalls += 1
+        val had = selection
+        selection = null
+        if (had != null) emit(ReaderEvent.Selection(null))
+    }
+
+    override fun highlightSelection(style: HighlightStyle, color: HighlightColor, note: String?) {
+        val current = selection
+        highlightSelectionCalls += HighlightSelectionCall(style, color, note)
+        selection = null
+        if (current != null) {
+            emit(ReaderEvent.Selection(null))
+            val snapshot = annotationsSnapshot
+            if (snapshot != null) {
+                val id = "highlight-${++highlightSequence}"
+                val item = AnnotationItem(
+                    id = id,
+                    kind = AnnotationKind.Highlight,
+                    style = style,
+                    color = color,
+                    quotation = current.text,
+                    note = note?.trim()?.takeIf { it.isNotEmpty() },
+                    chapter = "",
+                    created = "",
+                    page = current.page,
+                    lastPage = current.page,
+                    startPosition = current.startPosition,
+                    endPosition = current.endPosition,
+                )
+                updateAnnotations(snapshot.copy(items = snapshot.items + item))
+            }
+        }
+    }
+
+    override fun addHighlight(
+        startPosition: String,
+        endPosition: String,
+        quotation: String,
+        startPage: Int,
+        style: HighlightStyle,
+        color: HighlightColor,
+        note: String?,
+    ) {
+        addHighlightCalls += AddHighlightCall(
+            startPosition = startPosition,
+            endPosition = endPosition,
+            quotation = quotation,
+            startPage = startPage,
+            style = style,
+            color = color,
+            note = note,
+        )
+        val snapshot = annotationsSnapshot ?: return
+        val id = "highlight-${++highlightSequence}"
+        val item = AnnotationItem(
+            id = id,
+            kind = AnnotationKind.Highlight,
+            style = style,
+            color = color,
+            quotation = quotation,
+            note = note?.trim()?.takeIf { it.isNotEmpty() },
+            chapter = "",
+            created = "",
+            page = startPage,
+            lastPage = startPage,
+            startPosition = startPosition,
+            endPosition = endPosition,
+        )
+        updateAnnotations(snapshot.copy(items = snapshot.items + item))
+    }
+
+    override suspend fun annotationAt(x: Int, y: Int): String? {
+        annotationAtCalls += x to y
+        return annotationAtResult
+    }
+
+    override suspend fun setAnnotationNote(id: String, note: String?): String? {
+        noteUpdates += id to note
+        val snapshot = annotationsSnapshot ?: return null
+        val index = snapshot.items.indexOfFirst { it.id == id }
+        if (index < 0) return null
+        val cleaned = note?.trim()?.takeIf { it.isNotEmpty() }
+        val old = snapshot.items[index]
+        if (old.note == cleaned) return id
+        val newId = "${old.id}-${++editSequence}"
+        val items = snapshot.items.toMutableList()
+        items[index] = old.copy(id = newId, note = cleaned)
+        updateAnnotations(snapshot.copy(items = items))
+        return newId
+    }
+
+    override suspend fun setHighlightStyle(id: String, style: HighlightStyle, color: HighlightColor): String? {
+        styleUpdates += Triple(id, style, color)
+        val snapshot = annotationsSnapshot ?: return null
+        val index = snapshot.items.indexOfFirst { it.id == id }
+        if (index < 0) return null
+        val old = snapshot.items[index]
+        if (old.style == style && old.color == color) return id
+        val newId = "${old.id}-${++editSequence}"
+        val items = snapshot.items.toMutableList()
+        items[index] = old.copy(id = newId, style = style, color = color)
+        updateAnnotations(snapshot.copy(items = items))
+        return newId
+    }
+
+    override fun deleteAnnotation(id: String) {
+        deletedAnnotations += id
+        val snapshot = annotationsSnapshot ?: return
+        updateAnnotations(snapshot.copy(items = snapshot.items.filterNot { it.id == id }))
+    }
+
+    private fun defaultSelection(x: Int, y: Int): ReaderSelection {
+        val page = page.value
+        val rect = SelectionRect(x = (x - 40).coerceAtLeast(0), y = y.coerceAtLeast(0), width = 80, height = 24)
+        return ReaderSelection(
+            generation = layout.value?.generation ?: 1,
+            page = page?.page ?: 0,
+            text = "word",
+            rects = listOf(rect),
+            startVisible = true,
+            endVisible = true,
+            startRtl = false,
+            endRtl = false,
+            startPosition = "/p/1",
+            endPosition = "/p/5",
+            startPage = page?.page ?: 0,
+            startHandle = SelectionHandleGeometry(
+                anchorX = rect.x + 1,
+                anchorY = rect.y + rect.height / 2,
+                edgeX = rect.x,
+                edgeY = rect.y,
+                above = true,
+                visible = true,
+                rtl = false,
+            ),
+            endHandle = SelectionHandleGeometry(
+                anchorX = rect.x + rect.width - 1,
+                anchorY = rect.y + rect.height / 2,
+                edgeX = rect.x + rect.width,
+                edgeY = rect.y + rect.height,
+                above = false,
+                visible = true,
+                rtl = false,
+            ),
+            canSave = true,
+        )
     }
 
     fun pageAt(number: Int): ReaderPage? {
@@ -147,3 +353,19 @@ class FakeReaderSession(
         onEnded()
     }
 }
+
+data class HighlightSelectionCall(
+    val style: HighlightStyle,
+    val color: HighlightColor,
+    val note: String?,
+)
+
+data class AddHighlightCall(
+    val startPosition: String,
+    val endPosition: String,
+    val quotation: String,
+    val startPage: Int,
+    val style: HighlightStyle,
+    val color: HighlightColor,
+    val note: String?,
+)

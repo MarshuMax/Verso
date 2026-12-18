@@ -9,6 +9,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.suspendCancellableCoroutine
+import uniffi.verso_mobile.HighlightColor as RustHighlightColor
+import uniffi.verso_mobile.HighlightStyle as RustHighlightStyle
 import uniffi.verso_mobile.PagePixels as RustPagePixels
 import uniffi.verso_mobile.ReaderContents as RustReaderContents
 import uniffi.verso_mobile.ReaderEvent as RustReaderEvent
@@ -17,6 +19,7 @@ import uniffi.verso_mobile.ReaderLayout as RustReaderLayout
 import uniffi.verso_mobile.ReaderPage as RustReaderPage
 import uniffi.verso_mobile.ReaderScreen as RustReaderScreen
 import uniffi.verso_mobile.ReaderSession as RustReaderSession
+import uniffi.verso_mobile.SelectionHandle as RustSelectionHandle
 
 /**
  * [ReaderSession] over the UniFFI object, which only the bridge dispatcher
@@ -86,6 +89,51 @@ internal class AndroidReaderSession(
 
     override fun requestClose() = run("close_book") { it.closeBook() }
 
+    override fun startSelection(x: Int, y: Int) = run("start_selection") { it.startSelection(x, y) }
+
+    override fun beginHandleDrag(handle: SelectionHandle) =
+        run("begin_handle_drag") { it.beginHandleDrag(handle.toRust()) }
+
+    override fun dragSelection(x: Int, y: Int) = run("drag_selection") { it.dragSelection(x, y) }
+
+    override fun endHandleDrag() = run("end_handle_drag") { it.endHandleDrag() }
+
+    override fun clearSelection() = run("clear_selection") { it.clearSelection() }
+
+    override fun highlightSelection(style: HighlightStyle, color: HighlightColor, note: String?) =
+        run("highlight_selection") { it.highlightSelection(style.toRust(), color.toRust(), note) }
+
+    override fun addHighlight(
+        startPosition: String,
+        endPosition: String,
+        quotation: String,
+        startPage: Int,
+        style: HighlightStyle,
+        color: HighlightColor,
+        note: String?,
+    ) = run("add_highlight") {
+        it.addHighlight(
+            startPosition = startPosition,
+            endPosition = endPosition,
+            quotation = quotation,
+            startPage = startPage.coerceAtLeast(0).toUInt(),
+            style = style.toRust(),
+            color = color.toRust(),
+            note = note,
+        )
+    }
+
+    override suspend fun annotationAt(x: Int, y: Int): String? =
+        ask("annotation_at", null) { it.annotationAt(x, y) }
+
+    override suspend fun setAnnotationNote(id: String, note: String?): String? =
+        ask("set_annotation_note", null) { it.setAnnotationNote(id, note) }
+
+    override suspend fun setHighlightStyle(id: String, style: HighlightStyle, color: HighlightColor): String? =
+        ask("set_highlight_style", null) { it.setHighlightStyle(id, style.toRust(), color.toRust()) }
+
+    override fun deleteAnnotation(id: String) = run("delete_annotation") { it.deleteAnnotation(id) }
+
     /** Publishes Rust's events; runs on the dispatcher for every wake. */
     fun drain() {
         val handle = handle ?: return
@@ -104,15 +152,17 @@ internal class AndroidReaderSession(
                 RustReaderEvent.SaveRecovered -> emit(ReaderEvent.SaveRecovered)
                 RustReaderEvent.WorkerGone -> emit(ReaderEvent.WorkerGone)
                 is RustReaderEvent.Closed -> end(event.saved)
+                is RustReaderEvent.Annotations -> emit(ReaderEvent.Annotations(event.annotations.toModel()))
+                is RustReaderEvent.Selection -> emit(ReaderEvent.Selection(event.selection?.toModel()))
+                is RustReaderEvent.AnnotationsLoadFailed ->
+                    emit(ReaderEvent.AnnotationsLoadFailed(event.detail))
+                is RustReaderEvent.AnnotationsSaveFailed ->
+                    emit(ReaderEvent.AnnotationsSaveFailed(event.detail))
                 // Phases 22-23 wire these up to the reader UI.
-                is RustReaderEvent.Annotations,
-                is RustReaderEvent.AnnotationsLoadFailed,
                 RustReaderEvent.AnnotationsSaved,
-                is RustReaderEvent.AnnotationsSaveFailed,
                 is RustReaderEvent.BookmarkFailed,
                 is RustReaderEvent.AnnotationsExported,
                 is RustReaderEvent.AnnotationsExportFailed,
-                is RustReaderEvent.Selection,
                 is RustReaderEvent.Search,
                 is RustReaderEvent.Footnote,
                 is RustReaderEvent.ExternalLink,
@@ -216,3 +266,98 @@ private fun RustReaderFailure.toModel() = when (this) {
     RustReaderFailure.STATE_UNREADABLE -> ReaderFailure.StateUnreadable
     RustReaderFailure.ENGINE -> ReaderFailure.Engine
 }
+
+private fun HighlightStyle.toRust() = when (this) {
+    HighlightStyle.Highlight -> RustHighlightStyle.HIGHLIGHT
+    HighlightStyle.Underline -> RustHighlightStyle.UNDERLINE
+    HighlightStyle.Strikethrough -> RustHighlightStyle.STRIKETHROUGH
+}
+
+private fun RustHighlightStyle.toModel() = when (this) {
+    RustHighlightStyle.HIGHLIGHT -> HighlightStyle.Highlight
+    RustHighlightStyle.UNDERLINE -> HighlightStyle.Underline
+    RustHighlightStyle.STRIKETHROUGH -> HighlightStyle.Strikethrough
+}
+
+private fun HighlightColor.toRust() = when (this) {
+    HighlightColor.Yellow -> RustHighlightColor.YELLOW
+    HighlightColor.Orange -> RustHighlightColor.ORANGE
+    HighlightColor.Blue -> RustHighlightColor.BLUE
+    HighlightColor.Pink -> RustHighlightColor.PINK
+    HighlightColor.Green -> RustHighlightColor.GREEN
+}
+
+private fun RustHighlightColor.toModel() = when (this) {
+    RustHighlightColor.YELLOW -> HighlightColor.Yellow
+    RustHighlightColor.ORANGE -> HighlightColor.Orange
+    RustHighlightColor.BLUE -> HighlightColor.Blue
+    RustHighlightColor.PINK -> HighlightColor.Pink
+    RustHighlightColor.GREEN -> HighlightColor.Green
+}
+
+private fun SelectionHandle.toRust() = when (this) {
+    SelectionHandle.Start -> RustSelectionHandle.START
+    SelectionHandle.End -> RustSelectionHandle.END
+}
+
+private fun RustSelectionHandle.toModel() = when (this) {
+    RustSelectionHandle.START -> SelectionHandle.Start
+    RustSelectionHandle.END -> SelectionHandle.End
+}
+
+private fun uniffi.verso_mobile.SelectionRect.toModel() =
+    SelectionRect(x = x, y = y, width = width, height = height)
+
+private fun uniffi.verso_mobile.SelectionHandleGeometry.toModel() = SelectionHandleGeometry(
+    anchorX = anchorX,
+    anchorY = anchorY,
+    edgeX = edgeX,
+    edgeY = edgeY,
+    above = above,
+    visible = visible,
+    rtl = rtl,
+)
+
+private fun uniffi.verso_mobile.ReaderSelection.toModel() = ReaderSelection(
+    generation = generation.toLong(),
+    page = page.toInt(),
+    text = text,
+    rects = rects.map { it.toModel() },
+    startVisible = startVisible,
+    endVisible = endVisible,
+    startRtl = startRtl,
+    endRtl = endRtl,
+    startPosition = startPosition,
+    endPosition = endPosition,
+    startPage = startPage.toInt(),
+    startHandle = startHandle.toModel(),
+    endHandle = endHandle.toModel(),
+    canSave = canSave,
+)
+
+private fun uniffi.verso_mobile.AnnotationItem.toModel() = AnnotationItem(
+    id = id,
+    kind = when (kind) {
+        uniffi.verso_mobile.AnnotationKind.HIGHLIGHT -> AnnotationKind.Highlight
+        uniffi.verso_mobile.AnnotationKind.BOOKMARK -> AnnotationKind.Bookmark
+    },
+    style = style.toModel(),
+    color = color.toModel(),
+    quotation = quotation,
+    note = note,
+    chapter = chapter,
+    created = created,
+    page = page?.toInt(),
+    lastPage = lastPage?.toInt(),
+    startPosition = startPosition,
+    endPosition = endPosition,
+)
+
+private fun uniffi.verso_mobile.AnnotationsSnapshot.toModel() = AnnotationsSnapshot(
+    generation = generation.toLong(),
+    ready = ready,
+    resolving = resolving,
+    items = items.map { it.toModel() },
+    bookmarkedPages = bookmarkedPages.map { it.toInt() },
+    canExport = canExport,
+)

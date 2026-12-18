@@ -92,6 +92,7 @@ impl Session {
     /// saves (`Job::Annotated`), and emits events for load/save/export.
     pub(super) fn receive_annotations(&mut self) {
         let was_ready = self.annotations.ready;
+        let before_selection = self.selection_snapshot();
         let generation = self.cache.generation;
         let Some(notices) = self.thread.with_worker(|worker| self.annotations.drain(generation, worker)) else {
             return;
@@ -118,6 +119,9 @@ impl Session {
         }
         if !was_ready && self.annotations.ready {
             self.emit_annotations();
+        }
+        if self.selection_snapshot() != before_selection {
+            self.emit_selection();
         }
     }
 

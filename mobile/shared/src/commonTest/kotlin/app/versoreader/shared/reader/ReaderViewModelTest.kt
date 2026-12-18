@@ -1,14 +1,26 @@
 package app.versoreader.shared.reader
 
 import androidx.lifecycle.viewModelScope
+import app.versoreader.shared.core.AnnotationItem
+import app.versoreader.shared.core.AnnotationKind
+import app.versoreader.shared.core.AnnotationsSnapshot
 import app.versoreader.shared.core.ContentsEntry
+import app.versoreader.shared.core.HighlightColor
+import app.versoreader.shared.core.HighlightStyle
 import app.versoreader.shared.core.ReaderContents
 import app.versoreader.shared.core.ReaderEvent
 import app.versoreader.shared.core.ReaderScreen
+import app.versoreader.shared.core.ReaderSelection
+import app.versoreader.shared.core.SelectionHandle
+import app.versoreader.shared.core.SelectionHandleGeometry
+import app.versoreader.shared.core.SelectionRect
 import app.versoreader.shared.core.Theme
+import app.versoreader.shared.test.AddHighlightCall
 import app.versoreader.shared.test.FakePageDecoder
 import app.versoreader.shared.test.FakeReaderSession
+import app.versoreader.shared.test.FakeSharing
 import app.versoreader.shared.test.FakeVersoCore
+import app.versoreader.shared.test.HighlightSelectionCall
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -57,7 +69,7 @@ class ReaderViewModelTest {
     @Test
     fun aTurnRequestsThePrefetchedNeighbours() = runTest(dispatcher) {
         val core = FakeVersoCore()
-        val viewModel = ReaderViewModel(core, FakePageDecoder())
+        val viewModel = ReaderViewModel(core, FakePageDecoder(), FakeSharing())
         val session = open(core, viewModel)
         advanceUntilIdle()
         assertEquals(listOf(0), session.presented.map { it.page })
@@ -80,7 +92,7 @@ class ReaderViewModelTest {
     @Test
     fun presentedIsOnlyCalledForTheSettledPage() = runTest(dispatcher) {
         val core = FakeVersoCore()
-        val viewModel = ReaderViewModel(core, FakePageDecoder())
+        val viewModel = ReaderViewModel(core, FakePageDecoder(), FakeSharing())
         val session = open(core, viewModel)
         advanceUntilIdle()
         assertEquals(listOf(0), session.presented.map { it.page })
@@ -114,7 +126,7 @@ class ReaderViewModelTest {
     @Test
     fun aFastSecondTurnIsNotLost() = runTest(dispatcher) {
         val core = FakeVersoCore()
-        val viewModel = ReaderViewModel(core, FakePageDecoder())
+        val viewModel = ReaderViewModel(core, FakePageDecoder(), FakeSharing())
         val session = open(core, viewModel)
         advanceUntilIdle()
 
@@ -142,7 +154,7 @@ class ReaderViewModelTest {
     @Test
     fun openWithAnotherBookClosesTheFirst() = runTest(dispatcher) {
         val core = FakeVersoCore()
-        val viewModel = ReaderViewModel(core, FakePageDecoder())
+        val viewModel = ReaderViewModel(core, FakePageDecoder(), FakeSharing())
         val first = open(core, viewModel, "first")
         advanceUntilIdle()
 
@@ -166,11 +178,11 @@ class ReaderViewModelTest {
     @Test
     fun barsCoverTheReadingTimeAndTurnsHideThemButTheSliderDoesNot() = runTest(dispatcher) {
         val core = FakeVersoCore()
-        val viewModel = ReaderViewModel(core, FakePageDecoder())
+        val viewModel = ReaderViewModel(core, FakePageDecoder(), FakeSharing())
         val session = open(core, viewModel)
         advanceUntilIdle()
 
-        viewModel.onTap(0.5f)
+        viewModel.onTap(0.5f, 200, 300)
         assertEquals(listOf(true), session.covered)
         assertTrue(viewModel.state.value.barsVisible)
 
@@ -183,7 +195,7 @@ class ReaderViewModelTest {
         viewModel.onSlideFinished(slide.id)
         advanceUntilIdle()
 
-        viewModel.onTap(0.5f)
+        viewModel.onTap(0.5f, 200, 300)
         assertTrue(viewModel.state.value.barsVisible)
         val coveredBefore = session.covered.size
         viewModel.goToProgress(5_000)
@@ -196,7 +208,7 @@ class ReaderViewModelTest {
     @Test
     fun aTurnAfterAFailedPageStillTurns() = runTest(dispatcher) {
         val core = FakeVersoCore()
-        val viewModel = ReaderViewModel(core, FakePageDecoder())
+        val viewModel = ReaderViewModel(core, FakePageDecoder(), FakeSharing())
         val session = open(core, viewModel)
         advanceUntilIdle()
 
@@ -226,7 +238,7 @@ class ReaderViewModelTest {
         val core = FakeVersoCore()
         val gate = CompletableDeferred<Unit>()
         core.openGate = gate
-        val viewModel = ReaderViewModel(core, FakePageDecoder())
+        val viewModel = ReaderViewModel(core, FakePageDecoder(), FakeSharing())
         val portrait = ReaderScreen(width = 400, height = 600, dpi = 160)
         val landscape = ReaderScreen(width = 600, height = 400, dpi = 160)
 
@@ -244,7 +256,7 @@ class ReaderViewModelTest {
     @Test
     fun aSettingsChangeSavesAndRelayoutsOnce() = runTest(dispatcher) {
         val core = FakeVersoCore()
-        val viewModel = ReaderViewModel(core, FakePageDecoder())
+        val viewModel = ReaderViewModel(core, FakePageDecoder(), FakeSharing())
         val session = open(core, viewModel)
         advanceUntilIdle()
         assertNotNull(viewModel.state.value.settings)
@@ -294,7 +306,7 @@ class ReaderViewModelTest {
     @Test
     fun fixedBooksIgnoreReadingSettings() = runTest(dispatcher) {
         val core = FakeVersoCore()
-        val viewModel = ReaderViewModel(core, FakePageDecoder())
+        val viewModel = ReaderViewModel(core, FakePageDecoder(), FakeSharing())
         val session = open(core, viewModel)
         advanceUntilIdle()
         session.layout.value = session.layout.value!!.copy(fixed = true)
@@ -312,7 +324,7 @@ class ReaderViewModelTest {
     @Test
     fun contentsNavigateByPositionOrPageAndCloseTheSheet() = runTest(dispatcher) {
         val core = FakeVersoCore()
-        val viewModel = ReaderViewModel(core, FakePageDecoder())
+        val viewModel = ReaderViewModel(core, FakePageDecoder(), FakeSharing())
         val session = open(core, viewModel)
         advanceUntilIdle()
         val generation = session.layout.value!!.generation
@@ -354,7 +366,7 @@ class ReaderViewModelTest {
     @Test
     fun goToValidatesAndDelegatesPageAndPercent() = runTest(dispatcher) {
         val core = FakeVersoCore()
-        val viewModel = ReaderViewModel(core, FakePageDecoder())
+        val viewModel = ReaderViewModel(core, FakePageDecoder(), FakeSharing())
         val session = open(core, viewModel)
         advanceUntilIdle()
 
@@ -391,7 +403,7 @@ class ReaderViewModelTest {
     @Test
     fun aFailedSaveIsSaidOnceUntilItRecovers() = runTest(dispatcher) {
         val core = FakeVersoCore()
-        val viewModel = ReaderViewModel(core, FakePageDecoder())
+        val viewModel = ReaderViewModel(core, FakePageDecoder(), FakeSharing())
         val session = open(core, viewModel)
         advanceUntilIdle()
 
@@ -409,6 +421,323 @@ class ReaderViewModelTest {
         session.emit(ReaderEvent.SaveFailed("denied later"))
         advanceUntilIdle()
         assertEquals(ReaderMessage.SaveFailed, viewModel.state.value.notice?.message)
+        viewModel.viewModelScope.cancel()
+    }
+
+    private fun selection(text: String = "word", canSave: Boolean = true): ReaderSelection {
+        val rect = SelectionRect(x = 40, y = 60, width = 80, height = 24)
+        return ReaderSelection(
+            generation = 1,
+            page = 0,
+            text = text,
+            rects = listOf(rect),
+            startVisible = true,
+            endVisible = true,
+            startRtl = false,
+            endRtl = false,
+            startPosition = "/p/1",
+            endPosition = "/p/5",
+            startPage = 0,
+            startHandle = SelectionHandleGeometry(
+                anchorX = 41,
+                anchorY = 72,
+                edgeX = 40,
+                edgeY = 60,
+                above = true,
+                visible = true,
+                rtl = false,
+            ),
+            endHandle = SelectionHandleGeometry(
+                anchorX = 119,
+                anchorY = 72,
+                edgeX = 120,
+                edgeY = 84,
+                above = false,
+                visible = true,
+                rtl = false,
+            ),
+            canSave = canSave,
+        )
+    }
+
+    private fun highlight(
+        id: String = "h1",
+        note: String? = null,
+        style: HighlightStyle = HighlightStyle.Highlight,
+        color: HighlightColor = HighlightColor.Yellow,
+        quotation: String = "quoted",
+        start: String = "/p/1",
+        end: String = "/p/5",
+    ) = AnnotationItem(
+        id = id,
+        kind = AnnotationKind.Highlight,
+        style = style,
+        color = color,
+        quotation = quotation,
+        note = note,
+        chapter = "",
+        created = "",
+        page = 0,
+        lastPage = 0,
+        startPosition = start,
+        endPosition = end,
+    )
+
+    private fun snapshot(items: List<AnnotationItem>) = AnnotationsSnapshot(
+        generation = 1,
+        ready = true,
+        resolving = false,
+        items = items,
+        bookmarkedPages = emptyList(),
+        canExport = items.isNotEmpty(),
+    )
+
+    @Test
+    fun editingANoteUpdatesTheAnnotationsWithoutAReload() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val viewModel = ReaderViewModel(core, FakePageDecoder(), FakeSharing())
+        val session = open(core, viewModel)
+        advanceUntilIdle()
+        session.updateAnnotations(snapshot(listOf(highlight(note = "old note"))))
+        advanceUntilIdle()
+        session.annotationAtResult = "h1"
+        viewModel.onTap(0.5f, 100, 100)
+        advanceUntilIdle()
+        assertEquals("h1", viewModel.annotations.value.highlightMenu?.id)
+
+        viewModel.openHighlightNote()
+        assertEquals("old note", viewModel.annotations.value.noteEditor?.text)
+        assertEquals(listOf(true), session.covered, "the note editor covers the page")
+        viewModel.updateNoteDraft("new note")
+        viewModel.saveNote()
+        advanceUntilIdle()
+
+        assertEquals(listOf<Pair<String, String?>>("h1" to "new note"), session.noteUpdates)
+        assertNull(viewModel.annotations.value.noteEditor)
+        assertEquals(listOf("new note"), viewModel.annotations.value.annotations?.items?.map { it.note })
+        assertEquals("h1-1", viewModel.annotations.value.highlightMenu?.id, "the menu follows the new record id")
+        assertEquals(1, session.annotationAtCalls.size, "nothing reloaded the annotations")
+        assertEquals(listOf(true, false), session.covered)
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun aTapDuringASelectionClearsItAndDoesNotTurnThePage() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val viewModel = ReaderViewModel(core, FakePageDecoder(), FakeSharing())
+        val session = open(core, viewModel)
+        advanceUntilIdle()
+        session.showSelection(selection())
+        advanceUntilIdle()
+        assertEquals("word", viewModel.annotations.value.selection?.text)
+        session.neighbourCalls.clear()
+
+        viewModel.onTap(0.1f, 100, 200)
+        advanceUntilIdle()
+
+        assertEquals(1, session.clearSelectionCalls)
+        assertNull(viewModel.annotations.value.selection)
+        assertFalse(viewModel.annotations.value.selectionMenu)
+        assertEquals(0, viewModel.state.value.page?.page?.page, "the tap did not turn the page")
+        assertTrue(session.neighbourCalls.isEmpty())
+        assertNull(viewModel.state.value.slide)
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun aFailedHighlightSaveShowsItsMessage() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val viewModel = ReaderViewModel(core, FakePageDecoder(), FakeSharing())
+        val session = open(core, viewModel)
+        advanceUntilIdle()
+
+        session.emit(ReaderEvent.AnnotationsSaveFailed("denied"))
+        advanceUntilIdle()
+        assertEquals(ReaderMessage.AnnotationsSaveFailed, viewModel.state.value.notice?.message)
+
+        session.emit(ReaderEvent.AnnotationsLoadFailed("unreadable"))
+        advanceUntilIdle()
+        assertEquals(ReaderMessage.AnnotationsLoadFailed, viewModel.state.value.notice?.message)
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun longPressDragReleaseShowsTheMenuAndHighlightSavesWithDefaults() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val viewModel = ReaderViewModel(core, FakePageDecoder(), FakeSharing())
+        val session = open(core, viewModel)
+        advanceUntilIdle()
+        session.updateAnnotations(snapshot(emptyList()))
+        advanceUntilIdle()
+
+        viewModel.startSelection(120, 200)
+        advanceUntilIdle()
+        assertEquals(listOf(120 to 200), session.selectionStarts)
+        assertEquals("word", viewModel.annotations.value.selection?.text)
+        assertFalse(viewModel.annotations.value.selectionMenu, "the menu waits for the finger to lift")
+
+        viewModel.dragSelection(160, 210)
+        assertEquals(listOf(160 to 210), session.selectionDrags)
+        viewModel.endSelectionTouch()
+        advanceUntilIdle()
+        assertEquals(1, session.endHandleDrags)
+        assertTrue(viewModel.annotations.value.selectionMenu)
+
+        viewModel.highlightSelection()
+        advanceUntilIdle()
+        assertEquals(
+            listOf(HighlightSelectionCall(HighlightStyle.Highlight, HighlightColor.Yellow, null)),
+            session.highlightSelectionCalls,
+        )
+        assertNull(viewModel.annotations.value.selection)
+        assertFalse(viewModel.annotations.value.selectionMenu)
+        val saved = viewModel.annotations.value.annotations?.items?.single()
+        assertEquals("word", saved?.quotation)
+        assertEquals(HighlightStyle.Highlight, saved?.style)
+        assertEquals(HighlightColor.Yellow, saved?.color)
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun handleDragAndSelectionCopyShareUseThePlatform() = runTest(dispatcher) {
+        val sharing = FakeSharing()
+        val core = FakeVersoCore()
+        val viewModel = ReaderViewModel(core, FakePageDecoder(), sharing)
+        val session = open(core, viewModel)
+        advanceUntilIdle()
+        session.showSelection(selection("passage"))
+        advanceUntilIdle()
+
+        viewModel.beginHandleDrag(SelectionHandle.End)
+        viewModel.dragSelection(180, 220)
+        viewModel.endSelectionTouch()
+        advanceUntilIdle()
+        assertEquals(listOf(SelectionHandle.End), session.handleDragStarts)
+        assertEquals(listOf(180 to 220), session.selectionDrags)
+        assertEquals(1, session.endHandleDrags)
+        assertTrue(viewModel.annotations.value.selectionMenu)
+
+        viewModel.copySelection()
+        assertEquals(listOf("passage"), sharing.copied)
+        assertEquals(1, session.clearSelectionCalls)
+        assertNull(viewModel.annotations.value.selection)
+        assertFalse(viewModel.annotations.value.selectionMenu)
+
+        session.showSelection(selection("more"))
+        advanceUntilIdle()
+        viewModel.shareSelection()
+        assertEquals(listOf("more"), sharing.shared)
+        assertEquals(2, session.clearSelectionCalls)
+        assertNull(viewModel.annotations.value.selection)
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun changingAStyleOrColourUpdatesTheHighlightAndKeepsTheMenuOpen() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val viewModel = ReaderViewModel(core, FakePageDecoder(), FakeSharing())
+        val session = open(core, viewModel)
+        advanceUntilIdle()
+        session.updateAnnotations(snapshot(listOf(highlight())))
+        advanceUntilIdle()
+        session.annotationAtResult = "h1"
+        viewModel.onTap(0.5f, 100, 100)
+        advanceUntilIdle()
+        assertEquals("h1", viewModel.annotations.value.highlightMenu?.id)
+
+        viewModel.changeHighlightStyle(HighlightStyle.Underline)
+        advanceUntilIdle()
+        assertEquals(Triple("h1", HighlightStyle.Underline, HighlightColor.Yellow), session.styleUpdates.last())
+        val afterStyle = viewModel.annotations.value.annotations?.items?.single()
+        assertEquals(HighlightStyle.Underline, afterStyle?.style)
+        assertEquals(HighlightColor.Yellow, afterStyle?.color)
+        assertEquals(afterStyle?.id, viewModel.annotations.value.highlightMenu?.id)
+
+        val styledId = afterStyle!!.id
+        viewModel.changeHighlightColor(HighlightColor.Blue)
+        advanceUntilIdle()
+        assertEquals(Triple(styledId, HighlightStyle.Underline, HighlightColor.Blue), session.styleUpdates.last())
+        val afterColor = viewModel.annotations.value.annotations?.items?.single()
+        assertEquals(HighlightStyle.Underline, afterColor?.style)
+        assertEquals(HighlightColor.Blue, afterColor?.color)
+        assertEquals(afterColor?.id, viewModel.annotations.value.highlightMenu?.id)
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun highlightMenuCopiesSharesAndDeletesPlainText() = runTest(dispatcher) {
+        val sharing = FakeSharing()
+        val core = FakeVersoCore()
+        val viewModel = ReaderViewModel(core, FakePageDecoder(), sharing)
+        val session = open(core, viewModel)
+        advanceUntilIdle()
+        session.updateAnnotations(snapshot(listOf(highlight(quotation = "quoted passage"))))
+        advanceUntilIdle()
+        session.annotationAtResult = "h1"
+
+        viewModel.onTap(0.5f, 100, 100)
+        advanceUntilIdle()
+        viewModel.copyHighlight()
+        assertEquals(listOf("quoted passage"), sharing.copied)
+        assertNull(viewModel.annotations.value.highlightMenu)
+        assertEquals(1, viewModel.annotations.value.annotations?.items?.size)
+
+        viewModel.onTap(0.5f, 100, 100)
+        advanceUntilIdle()
+        viewModel.shareHighlight()
+        assertEquals(listOf("quoted passage"), sharing.shared)
+        assertNull(viewModel.annotations.value.highlightMenu)
+
+        viewModel.onTap(0.5f, 100, 100)
+        advanceUntilIdle()
+        viewModel.deleteHighlight()
+        advanceUntilIdle()
+        assertEquals(listOf("h1"), session.deletedAnnotations)
+        assertNull(viewModel.annotations.value.highlightMenu)
+        assertTrue(viewModel.annotations.value.annotations?.items.isNullOrEmpty())
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun anUnsavedNoteSurvivesRotationAndSavesFromTheSnapshot() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val viewModel = ReaderViewModel(core, FakePageDecoder(), FakeSharing())
+        val session = open(core, viewModel)
+        advanceUntilIdle()
+        session.updateAnnotations(snapshot(emptyList()))
+        advanceUntilIdle()
+        viewModel.startSelection(120, 200)
+        advanceUntilIdle()
+        viewModel.endSelectionTouch()
+        advanceUntilIdle()
+        viewModel.openSelectionNote()
+        assertEquals(listOf(true), session.covered, "the note editor covers the page")
+        viewModel.updateNoteDraft("draft note")
+
+        val landscape = ReaderScreen(width = 600, height = 400, dpi = 160)
+        viewModel.resize(landscape)
+        session.updateAnnotations(snapshot(emptyList()).copy(generation = 2))
+        session.emit(ReaderEvent.Selection(null))
+        advanceUntilIdle()
+        assertEquals(listOf(landscape), session.sizes)
+        assertNull(viewModel.annotations.value.selection)
+        val editor = viewModel.annotations.value.noteEditor
+        assertEquals("draft note", editor?.text)
+        assertEquals(
+            ReaderNoteTarget.NewHighlight("/p/1", "/p/5", "word", 0),
+            editor?.target,
+        )
+
+        viewModel.saveNote()
+        advanceUntilIdle()
+        assertEquals(
+            listOf(AddHighlightCall("/p/1", "/p/5", "word", 0, HighlightStyle.Highlight, HighlightColor.Yellow, "draft note")),
+            session.addHighlightCalls,
+        )
+        assertTrue(session.highlightSelectionCalls.isEmpty())
+        assertNull(viewModel.annotations.value.noteEditor)
+        assertEquals(listOf("draft note"), viewModel.annotations.value.annotations?.items?.map { it.note })
+        assertEquals(listOf(true, false), session.covered)
         viewModel.viewModelScope.cancel()
     }
 }

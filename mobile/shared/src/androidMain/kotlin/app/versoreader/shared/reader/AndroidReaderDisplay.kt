@@ -1,6 +1,7 @@
 package app.versoreader.shared.reader
 
 import android.app.Activity
+import android.graphics.Rect
 import android.os.Build
 import android.util.DisplayMetrics
 import android.view.WindowInsets
@@ -106,6 +107,16 @@ class AndroidReaderDisplay(private val activity: Activity) : ReaderDisplay {
             val controller = WindowCompat.getInsetsController(activity.window, view)
             controller.isAppearanceLightStatusBars = lightBackground
             controller.isAppearanceLightNavigationBars = lightBackground
+        }
+    }
+
+    @Composable
+    override fun excludeSystemGestures(rects: List<ReaderGestureRect>) {
+        val view = LocalView.current
+        SideEffect {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                view.systemGestureExclusionRects = rects.map { Rect(it.left, it.top, it.right, it.bottom) }
+            }
         }
     }
 }

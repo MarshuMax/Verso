@@ -18,4 +18,6 @@ internal fun readerMessageSpec(message: ReaderMessage): MessageSpec = when (mess
     ReaderMessage.PageFailed -> MessageSpec("reader-error-page-failed")
     ReaderMessage.Failed -> MessageSpec("reader-error-failed")
     ReaderMessage.SaveFailed -> MessageSpec("reader-error-save-failed")
+    ReaderMessage.AnnotationsLoadFailed -> MessageSpec("reader-error-annotations-load-failed")
+    ReaderMessage.AnnotationsSaveFailed -> MessageSpec("reader-error-annotations-save-failed")
 }

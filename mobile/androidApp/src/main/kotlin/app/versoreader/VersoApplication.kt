@@ -4,7 +4,9 @@ import android.app.Application
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.ProcessLifecycleOwner
+import app.versoreader.shared.core.AndroidSharing
 import app.versoreader.shared.core.AndroidVersoCore
+import app.versoreader.shared.core.Sharing
 import app.versoreader.shared.core.VersoCore
 import app.versoreader.shared.covers.CoverLoader
 import app.versoreader.shared.covers.versoImageLoader
@@ -23,6 +25,8 @@ class VersoApplication : Application() {
         private set
     lateinit var importer: AndroidImporter
         private set
+    lateinit var sharing: Sharing
+        private set
     lateinit var coverLoader: CoverLoader
         private set
     lateinit var imageLoader: ImageLoader
@@ -34,6 +38,7 @@ class VersoApplication : Application() {
     override fun onCreate() {
         super.onCreate()
         importer = AndroidImporter(this)
+        sharing = AndroidSharing(this)
         core = AndroidVersoCore(
             filesDir = filesDir.absolutePath,
             cacheDir = cacheDir.absolutePath,

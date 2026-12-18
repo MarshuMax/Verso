@@ -1,0 +1,468 @@
+package app.versoreader.shared.reader
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import app.versoreader.shared.core.AnnotationItem
+import app.versoreader.shared.core.HighlightColor
+import app.versoreader.shared.core.HighlightStyle
+import app.versoreader.shared.core.ReaderPage
+import app.versoreader.shared.core.ReaderSelection
+import app.versoreader.shared.core.SelectionHandle
+import app.versoreader.shared.core.SelectionHandleGeometry
+import app.versoreader.shared.i18n.tr
+import kotlin.math.max
+import kotlin.math.roundToInt
+
+/** The dot radius and the gap between its line and the dot, in dp. */
+internal val HANDLE_DOT_RADIUS = 6.dp
+internal val HANDLE_GAP = 12.dp
+
+/** The page-space centre of a handle's dot. */
+internal fun selectionHandleCenter(geometry: SelectionHandleGeometry, viewport: ReaderViewport, gap: Float): Offset {
+    val x = viewport.left + geometry.edgeX + 0.5f
+    val y = viewport.top + geometry.edgeY + if (geometry.above) -gap else gap
+    return Offset(x, y)
+}
+
+/** The visible handle touch targets to keep out of the system's edge back gesture. */
+internal fun selectionGestureExclusions(
+    selection: ReaderSelection?,
+    currentPage: ReaderPage?,
+    viewport: ReaderViewport,
+    gap: Float,
+    targetRadius: Float,
+): List<ReaderGestureRect> {
+    if (selection == null || currentPage == null ||
+        selection.generation != currentPage.generation ||
+        selection.page != currentPage.page
+    ) {
+        return emptyList()
+    }
+    return listOf(selection.startHandle, selection.endHandle)
+        .filter { it.visible }
+        .map { geometry ->
+            val center = selectionHandleCenter(geometry, viewport, gap)
+            ReaderGestureRect(
+                left = (center.x - targetRadius).roundToInt(),
+                top = (center.y - targetRadius).roundToInt(),
+                right = (center.x + targetRadius).roundToInt(),
+                bottom = (center.y + targetRadius).roundToInt(),
+            )
+        }
+}
+
+/** The handle under [position] whose 48dp touch target contains it, if any. */
+internal fun selectionHandleAt(
+    selection: ReaderSelection,
+    position: Offset,
+    viewport: ReaderViewport,
+    gap: Float,
+    targetRadius: Float,
+): SelectionHandle? {
+    var best: SelectionHandle? = null
+    var bestDistance = Float.MAX_VALUE
+    for ((handle, geometry) in listOf(
+        SelectionHandle.Start to selection.startHandle,
+        SelectionHandle.End to selection.endHandle,
+    )) {
+        if (!geometry.visible) continue
+        val center = selectionHandleCenter(geometry, viewport, gap)
+        val distance = (position - center).getDistance()
+        if (distance <= targetRadius && distance < bestDistance) {
+            best = handle
+            bestDistance = distance
+        }
+    }
+    return best
+}
+
+/** Draws the selected line rectangles and its handles over the page. */
+internal fun DrawScope.drawReaderSelection(
+    selection: ReaderSelection,
+    viewport: ReaderViewport,
+    fill: Color,
+    accent: Color,
+    ring: Color,
+    dotRadius: Float,
+    gap: Float,
+    strokeWidth: Float,
+) {
+    for (rect in selection.rects) {
+        drawRect(
+            color = fill,
+            topLeft = Offset(viewport.left + rect.x.toFloat(), viewport.top + rect.y.toFloat()),
+            size = Size(rect.width.toFloat(), rect.height.toFloat()),
+        )
+    }
+    for (geometry in listOf(selection.startHandle, selection.endHandle)) {
+        if (!geometry.visible) continue
+        val center = selectionHandleCenter(geometry, viewport, gap)
+        val anchor = Offset(viewport.left + geometry.anchorX + 0.5f, viewport.top + geometry.anchorY + 0.5f)
+        drawLine(color = accent, start = anchor, end = center, strokeWidth = strokeWidth)
+        drawCircle(color = ring, radius = dotRadius + strokeWidth, center = center)
+        drawCircle(color = accent, radius = dotRadius, center = center)
+    }
+}
+
+private fun styleLabel(style: HighlightStyle): String = when (style) {
+    HighlightStyle.Highlight -> "reader-highlight-style-highlight"
+    HighlightStyle.Underline -> "reader-highlight-style-underline"
+    HighlightStyle.Strikethrough -> "reader-highlight-style-strikethrough"
+}
+
+private fun colorLabel(color: HighlightColor): String = when (color) {
+    HighlightColor.Yellow -> "reader-highlight-color-yellow"
+    HighlightColor.Orange -> "reader-highlight-color-orange"
+    HighlightColor.Blue -> "reader-highlight-color-blue"
+    HighlightColor.Pink -> "reader-highlight-color-pink"
+    HighlightColor.Green -> "reader-highlight-color-green"
+}
+
+internal fun highlightSwatch(color: HighlightColor): Color = when (color) {
+    HighlightColor.Yellow -> Color(0xFFFDD835)
+    HighlightColor.Orange -> Color(0xFFFB8C00)
+    HighlightColor.Blue -> Color(0xFF64B5F6)
+    HighlightColor.Pink -> Color(0xFFF06292)
+    HighlightColor.Green -> Color(0xFF66BB6A)
+}
+
+/** The selection and highlight menus over the page, kept inside the cutout bounds. */
+@Composable
+internal fun ReaderAnnotationOverlays(
+    ui: ReaderAnnotationUi,
+    viewport: ReaderViewport,
+    currentPage: ReaderPage?,
+    actions: ReaderActions,
+) {
+    if (ui.noteEditor != null) return
+    val selection = ui.selection
+    if (ui.selectionMenu && selection != null &&
+        currentPage != null &&
+        selection.generation == currentPage.generation &&
+        selection.page == currentPage.page
+    ) {
+        val density = LocalDensity.current
+        val anchor = selectionAnchor(
+            selection = selection,
+            viewport = viewport,
+            gap = with(density) { HANDLE_GAP.toPx() },
+            dotRadius = with(density) { HANDLE_DOT_RADIUS.toPx() },
+        )
+        PositionedMenu(anchor = anchor, viewport = viewport) {
+            SelectionMenuContent(selection, actions)
+        }
+    }
+    val highlightMenu = ui.highlightMenu
+    if (highlightMenu != null) {
+        val item = ui.annotations?.items?.firstOrNull { it.id == highlightMenu.id } ?: return
+        val density = LocalDensity.current
+        val halfLine = with(density) { 24.dp.toPx() }
+        val x = (viewport.left + highlightMenu.anchorX).toFloat()
+        val y = (viewport.top + highlightMenu.anchorY).toFloat()
+        PositionedMenu(anchor = MenuAnchor(x, y - halfLine, x, y + halfLine), viewport = viewport) {
+            HighlightMenuContent(item, actions)
+        }
+    }
+}
+
+private data class MenuAnchor(val left: Float, val top: Float, val right: Float, val bottom: Float)
+
+private fun selectionAnchor(
+    selection: ReaderSelection,
+    viewport: ReaderViewport,
+    gap: Float,
+    dotRadius: Float,
+): MenuAnchor {
+    if (selection.rects.isEmpty()) {
+        val centerX = viewport.left + viewport.screen.width / 2f
+        val centerY = viewport.top + viewport.screen.height / 2f
+        return MenuAnchor(centerX, centerY, centerX, centerY)
+    }
+    var left = Float.MAX_VALUE
+    var top = Float.MAX_VALUE
+    var right = Float.MIN_VALUE
+    var bottom = Float.MIN_VALUE
+    for (rect in selection.rects) {
+        val x = viewport.left + rect.x.toFloat()
+        val y = viewport.top + rect.y.toFloat()
+        left = minOf(left, x)
+        top = minOf(top, y)
+        right = maxOf(right, x + rect.width)
+        bottom = maxOf(bottom, y + rect.height)
+    }
+    for (handle in listOf(selection.startHandle, selection.endHandle)) {
+        if (!handle.visible) continue
+        val center = selectionHandleCenter(handle, viewport, gap)
+        left = minOf(left, center.x - dotRadius)
+        top = minOf(top, center.y - dotRadius)
+        right = maxOf(right, center.x + dotRadius)
+        bottom = maxOf(bottom, center.y + dotRadius)
+    }
+    return MenuAnchor(left, top, right, bottom)
+}
+
+/** Places [content] near [anchor] without covering it, clamped to the page area. */
+@Composable
+private fun PositionedMenu(
+    anchor: MenuAnchor,
+    viewport: ReaderViewport,
+    content: @Composable () -> Unit,
+) {
+    val gapPx = with(LocalDensity.current) { 8.dp.toPx() }
+    val marginPx = with(LocalDensity.current) { 8.dp.toPx() }
+    Layout(content = content, modifier = Modifier.fillMaxSize()) { measurables, constraints ->
+        val left = viewport.left + marginPx
+        val top = viewport.top + marginPx
+        val right = constraints.maxWidth - viewport.right - marginPx
+        val bottom = constraints.maxHeight - viewport.bottom - marginPx
+        val maxWidth = (right - left).toInt().coerceAtLeast(0)
+        val maxHeight = (bottom - top).toInt().coerceAtLeast(0)
+        val placeable = measurables.first().measure(Constraints(maxWidth = maxWidth, maxHeight = maxHeight))
+        val w = placeable.width.toFloat()
+        val h = placeable.height.toFloat()
+        val centerX = (anchor.left + anchor.right) / 2f
+        val x = (centerX - w / 2f).coerceIn(left, max(left, right - w))
+        val below = anchor.bottom + gapPx
+        val above = anchor.top - gapPx - h
+        val y = when {
+            below + h <= bottom -> below
+            above >= top -> above
+            bottom - anchor.bottom >= anchor.top - top ->
+                (bottom - h).coerceIn(top, max(top, bottom - h))
+            else -> top.coerceIn(top, max(top, bottom - h))
+        }
+        layout(constraints.maxWidth, constraints.maxHeight) {
+            placeable.place(x.roundToInt(), y.roundToInt())
+        }
+    }
+}
+
+@Composable
+private fun SelectionMenuContent(selection: ReaderSelection, actions: ReaderActions) {
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.surface,
+        tonalElevation = 3.dp,
+        shadowElevation = 6.dp,
+    ) {
+        Row(
+            modifier = Modifier.blockPointerInput().padding(horizontal = 4.dp, vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            MenuTextButton(
+                label = tr("reader-selection-highlight"),
+                enabled = selection.canSave,
+                onClick = actions.onSelectionHighlight,
+            )
+            MenuTextButton(
+                label = tr("reader-selection-note"),
+                enabled = selection.canSave,
+                onClick = actions.onSelectionNote,
+            )
+            MenuTextButton(label = tr("reader-action-copy"), onClick = actions.onSelectionCopy)
+            MenuTextButton(label = tr("reader-action-share"), onClick = actions.onSelectionShare)
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun HighlightMenuContent(item: AnnotationItem, actions: ReaderActions) {
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.surface,
+        tonalElevation = 3.dp,
+        shadowElevation = 6.dp,
+    ) {
+        Column(
+            modifier = Modifier.blockPointerInput().padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                HighlightStyle.entries.forEach { style ->
+                    FilterChip(
+                        selected = item.style == style,
+                        onClick = { actions.onHighlightStyle(style) },
+                        label = { Text(tr(styleLabel(style)), maxLines = 1) },
+                    )
+                }
+            }
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                HighlightColor.entries.forEach { color ->
+                    val label = tr(colorLabel(color))
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .clickable { actions.onHighlightColor(color) }
+                            .semantics { contentDescription = label },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(26.dp)
+                                .clip(CircleShape)
+                                .background(highlightSwatch(color))
+                                .border(
+                                    width = if (item.color == color) 3.dp else 1.dp,
+                                    color = if (item.color == color) {
+                                        MaterialTheme.colorScheme.onSurface
+                                    } else {
+                                        MaterialTheme.colorScheme.outline
+                                    },
+                                    shape = CircleShape,
+                                ),
+                        )
+                    }
+                }
+            }
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                MenuTextButton(label = tr("reader-highlight-edit-note"), onClick = actions.onHighlightNote)
+                MenuTextButton(label = tr("reader-action-copy"), onClick = actions.onHighlightCopy)
+                MenuTextButton(label = tr("reader-action-share"), onClick = actions.onHighlightShare)
+                MenuTextButton(
+                    label = tr("reader-highlight-delete"),
+                    color = MaterialTheme.colorScheme.error,
+                    onClick = actions.onHighlightDelete,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun MenuTextButton(
+    label: String,
+    onClick: () -> Unit,
+    enabled: Boolean = true,
+    color: Color = Color.Unspecified,
+) {
+    TextButton(
+        onClick = onClick,
+        enabled = enabled,
+        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+    ) {
+        Text(
+            text = label,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            color = color,
+        )
+    }
+}
+
+/** The note editor over the page; its window keeps the field above the keyboard. */
+@Composable
+internal fun ReaderNoteEditorDialog(
+    editor: ReaderNoteEditor,
+    onTextChange: (String) -> Unit,
+    onSave: () -> Unit,
+    onCancel: () -> Unit,
+) {
+    val excerpt = when (val target = editor.target) {
+        is ReaderNoteTarget.NewHighlight -> target.quotation
+        is ReaderNoteTarget.Existing -> target.quotation
+    }
+    Dialog(
+        onDismissRequest = onCancel,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.32f))
+                .imePadding()
+                .padding(24.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Surface(
+                modifier = Modifier.widthIn(max = 560.dp).fillMaxWidth(),
+                shape = RoundedCornerShape(20.dp),
+                color = MaterialTheme.colorScheme.surface,
+                tonalElevation = 3.dp,
+                shadowElevation = 8.dp,
+            ) {
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(20.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Text(tr("reader-note-title"), style = MaterialTheme.typography.titleLarge)
+                    if (excerpt.isNotBlank()) {
+                        Text(
+                            text = excerpt,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 3,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    OutlinedTextField(
+                        value = editor.text,
+                        onValueChange = onTextChange,
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text(tr("reader-note-placeholder")) },
+                        minLines = 3,
+                        maxLines = 6,
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        TextButton(onClick = onCancel) { Text(tr("common-cancel")) }
+                        Button(onClick = onSave) { Text(tr("common-done")) }
+                    }
+                }
+            }
+        }
+    }
+}

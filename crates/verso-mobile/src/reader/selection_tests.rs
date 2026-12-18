@@ -21,11 +21,13 @@ fn wait_annotations_ready(session: &ReaderSession) -> AnnotationsSnapshot {
     }
 }
 
-/// Starts a word selection at `(x, y)` and waits for the engine reply.
+/// Starts a word selection at `(x, y)`, lifts the finger, and waits for
+/// the engine reply.
 fn try_word(session: &ReaderSession, x: i32, y: i32) -> Option<ReaderSelection> {
     if !session.start_selection(x, y).unwrap() {
         return None;
     }
+    assert!(session.end_handle_drag().unwrap(), "the long-press touch ends");
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
         for event in session.drain().unwrap() {
@@ -233,6 +235,70 @@ fn turning_relayout_resize_and_close_clear_the_selection() {
     session.close_book().unwrap();
     let events = closed(&session);
     assert!(events.iter().any(|e| matches!(e, ReaderEvent::Selection { selection: None })));
+}
+
+#[test]
+fn touch_holds_the_selection_and_release_is_consumed_once() {
+    let shelf = Shelf::new(&["selection.epub"]);
+    let session = shelf.open("selection.epub");
+    let (_layout, page0) = laid_out(&session);
+    assert!(present(&session, &page0));
+    wait_annotations_ready(&session);
+
+    let (x, y, _first) = find_word(&session);
+    // A long press selects its word while the finger still holds it: the
+    // snapshot cannot be saved and saving is refused.
+    assert!(session.start_selection(x, y).unwrap());
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let held = loop {
+        let events = session.drain().unwrap();
+        let event = events.into_iter().find_map(|event| match event {
+            ReaderEvent::Selection { selection: Some(selection) } if !selection.text.is_empty() => Some(selection),
+            _ => None,
+        });
+        if event.is_some() {
+            break event;
+        }
+        let snapshot = session.selection().unwrap();
+        if snapshot.as_ref().is_some_and(|s| !s.text.is_empty()) {
+            break snapshot;
+        }
+        assert!(Instant::now() < deadline, "timed out waiting for the long-press word");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    .expect("long-press selection");
+    assert!(!held.can_save, "touch holds the selection");
+    assert_eq!(
+        session.highlight_selection(HighlightStyle::Highlight, HighlightColor::Yellow, None).unwrap(),
+        None,
+        "no highlight while the touch holds the selection"
+    );
+    assert!(session.drag_selection(x + 30, y).unwrap(), "moving while pressed extends the word");
+    let end_events = {
+        assert!(session.end_handle_drag().unwrap());
+        assert!(!session.end_handle_drag().unwrap(), "one touch has one release");
+        wait(&session, |event| matches!(event, ReaderEvent::Selection { selection: Some(s) } if s.can_save))
+    };
+    let released = end_events
+        .into_iter()
+        .rev()
+        .find_map(|event| match event {
+            ReaderEvent::Selection { selection: Some(s) } if s.can_save => Some(s),
+            _ => None,
+        })
+        .expect("released selection");
+    assert!(!released.text.is_empty());
+    assert!(
+        session.state.lock_unpoisoned().take_released_for_test().is_none(),
+        "the phone's touch handling consumed the release once"
+    );
+    assert!(
+        session.highlight_selection(HighlightStyle::Highlight, HighlightColor::Yellow, None).unwrap().is_some(),
+        "a released selection saves"
+    );
+    assert_eq!(session.selection().unwrap(), None);
+    session.close_book().unwrap();
+    assert!(closed(&session).contains(&ReaderEvent::Closed { saved: true }));
 }
 
 #[test]

@@ -36,6 +36,7 @@ import app.versoreader.shared.core.BookItem
 import app.versoreader.shared.core.LibraryBrowse
 import app.versoreader.shared.core.LibraryGroup
 import app.versoreader.shared.core.LibrarySort
+import app.versoreader.shared.core.Sharing
 import app.versoreader.shared.core.VersoCore
 import app.versoreader.shared.home.HomeScreen
 import app.versoreader.shared.home.HomeUiState
@@ -63,6 +64,7 @@ import coil3.ImageLoader
 fun App(
     core: VersoCore,
     importer: Importer,
+    sharing: Sharing,
     imageLoader: ImageLoader,
     pageDecoder: PageDecoder,
     readerDisplay: ReaderDisplay,
@@ -94,13 +96,14 @@ fun App(
                         val readerViewModel: ReaderViewModel = viewModel(
                             key = "reader",
                             factory = viewModelFactory {
-                                initializer { ReaderViewModel(core, pageDecoder) }
+                                initializer { ReaderViewModel(core, pageDecoder, sharing) }
                             },
                         )
                         val homeState by homeViewModel.state.collectAsState()
                         val libraryState by libraryViewModel.state.collectAsState()
                         val importState by importViewModel.state.collectAsState()
                         val readerState by readerViewModel.state.collectAsState()
+                        val annotationState by readerViewModel.annotations.collectAsState()
                         val readerActions = remember(readerViewModel) {
                             ReaderActions(
                                 onTap = readerViewModel::onTap,
@@ -122,6 +125,25 @@ fun App(
                                 onFontSizeChange = readerViewModel::setFontSize,
                                 onMarginsChange = readerViewModel::setMargins,
                                 onLineSpacingChange = readerViewModel::setLineSpacing,
+                                onSelectionStart = readerViewModel::startSelection,
+                                onSelectionDrag = readerViewModel::dragSelection,
+                                onSelectionEnd = readerViewModel::endSelectionTouch,
+                                onHandleDragStart = readerViewModel::beginHandleDrag,
+                                onSelectionDismiss = readerViewModel::dismissSelection,
+                                onSelectionHighlight = readerViewModel::highlightSelection,
+                                onSelectionNote = readerViewModel::openSelectionNote,
+                                onSelectionCopy = readerViewModel::copySelection,
+                                onSelectionShare = readerViewModel::shareSelection,
+                                onHighlightMenuDismiss = readerViewModel::dismissHighlightMenu,
+                                onHighlightStyle = readerViewModel::changeHighlightStyle,
+                                onHighlightColor = readerViewModel::changeHighlightColor,
+                                onHighlightNote = readerViewModel::openHighlightNote,
+                                onHighlightCopy = readerViewModel::copyHighlight,
+                                onHighlightShare = readerViewModel::shareHighlight,
+                                onHighlightDelete = readerViewModel::deleteHighlight,
+                                onNoteChange = readerViewModel::updateNoteDraft,
+                                onNoteSave = readerViewModel::saveNote,
+                                onNoteCancel = readerViewModel::cancelNote,
                             )
                         }
                         val openBook: (BookItem) -> Unit = { book ->
@@ -191,6 +213,7 @@ fun App(
                                 ) {
                                     ReaderScreen(
                                         state = readerState,
+                                        annotations = annotationState,
                                         viewport = viewport,
                                         actions = readerActions,
                                         display = readerDisplay,

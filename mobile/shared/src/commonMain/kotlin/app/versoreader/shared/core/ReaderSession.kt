@@ -70,6 +70,48 @@ interface ReaderSession {
      * A cancelled view-model scope can still call this.
      */
     fun requestClose()
+
+    /** Starts a word selection at page pixel (x, y); the [ReaderEvent.Selection] event carries it. */
+    fun startSelection(x: Int, y: Int)
+
+    /** Starts dragging [handle] of the active selection. */
+    fun beginHandleDrag(handle: SelectionHandle)
+
+    /** Moves the dragged end to page pixel (x, y); updates coalesce while a request is in flight. */
+    fun dragSelection(x: Int, y: Int)
+
+    /** Ends the touch holding the selection (a handle drag or the long-press extension). */
+    fun endHandleDrag()
+
+    /** Clears the active selection; [ReaderEvent.Selection] follows when one was active. */
+    fun clearSelection()
+
+    /** Saves the active selection as a highlight and clears it on success. */
+    fun highlightSelection(style: HighlightStyle, color: HighlightColor, note: String?)
+
+    /** Creates a highlight from an explicit range and quotation. */
+    @Suppress("LongParameterList")
+    fun addHighlight(
+        startPosition: String,
+        endPosition: String,
+        quotation: String,
+        startPage: Int,
+        style: HighlightStyle,
+        color: HighlightColor,
+        note: String?,
+    )
+
+    /** The id of the painted highlight under page pixel (x, y), if any. */
+    suspend fun annotationAt(x: Int, y: Int): String?
+
+    /** Replaces the note on annotation [id] (blank removes it); returns the replacement id. */
+    suspend fun setAnnotationNote(id: String, note: String?): String?
+
+    /** Sets the style and colour on highlight [id]; returns the replacement id. */
+    suspend fun setHighlightStyle(id: String, style: HighlightStyle, color: HighlightColor): String?
+
+    /** Deletes annotation [id] (a highlight or bookmark). */
+    fun deleteAnnotation(id: String)
 }
 
 /** The page area in pixels and its density. */
@@ -138,6 +180,90 @@ data class ReaderPage(
 /** A page's opaque RGBA pixels, without row padding. */
 class PagePixels(val width: Int, val height: Int, val rgba: ByteArray)
 
+/** A rectangle on the page in page pixels (0, 0 at the page's top-left). */
+data class SelectionRect(val x: Int, val y: Int, val width: Int, val height: Int)
+
+/** Which end of a selection a handle drag moves. */
+enum class SelectionHandle { Start, End }
+
+/** Where a selection handle attaches to its line, in page pixels. */
+data class SelectionHandleGeometry(
+    /** The point on the line a drag adjusts. */
+    val anchorX: Int,
+    val anchorY: Int,
+    /** The logical edge x where the handle's dot sits. */
+    val edgeX: Int,
+    val edgeY: Int,
+    /** True for the start handle above its line; false for the end below it. */
+    val above: Boolean,
+    /** False when the handle's endpoint is on another page. */
+    val visible: Boolean,
+    /** Whether the endpoint was laid out right to left. */
+    val rtl: Boolean,
+)
+
+/** The active temporary selection on the current page, in page pixels. */
+data class ReaderSelection(
+    val generation: Long,
+    /** The page whose coordinates [rects] and handles use. */
+    val page: Int,
+    val text: String,
+    /** The selected line rectangles on [page], in reading order. */
+    val rects: List<SelectionRect>,
+    val startVisible: Boolean,
+    val endVisible: Boolean,
+    val startRtl: Boolean,
+    val endRtl: Boolean,
+    val startPosition: String,
+    val endPosition: String,
+    /** Where the selection starts, which may be an earlier page. */
+    val startPage: Int,
+    val startHandle: SelectionHandleGeometry,
+    val endHandle: SelectionHandleGeometry,
+    /** Whether [ReaderSession.highlightSelection] can save it as a highlight now. */
+    val canSave: Boolean,
+)
+
+/** How a highlight marks its text. */
+enum class HighlightStyle { Highlight, Underline, Strikethrough }
+
+/** A highlight's colour. */
+enum class HighlightColor { Yellow, Orange, Blue, Pink, Green }
+
+/** Whether a saved annotation is a highlight or a page bookmark. */
+enum class AnnotationKind { Highlight, Bookmark }
+
+/** One highlight or page bookmark in the open book's list. */
+data class AnnotationItem(
+    val id: String,
+    val kind: AnnotationKind,
+    val style: HighlightStyle,
+    val color: HighlightColor,
+    /** Highlighted text, or a bookmark's opening words (empty on a textless page). */
+    val quotation: String,
+    val note: String?,
+    val chapter: String,
+    /** Creation time converted to local wall-clock time. */
+    val created: String,
+    /** 0-based start page in the current layout, or null while resolving / unresolved. */
+    val page: Int?,
+    /** 0-based last page covered by a multi-page highlight, or null while resolving / unresolved. */
+    val lastPage: Int?,
+    val startPosition: String,
+    val endPosition: String,
+)
+
+/** The open book's highlights and bookmarks in reading order (unresolved last). */
+data class AnnotationsSnapshot(
+    val generation: Long,
+    val ready: Boolean,
+    val resolving: Boolean,
+    val items: List<AnnotationItem>,
+    /** Sorted, deduplicated 0-based pages with a bookmark in the current layout. */
+    val bookmarkedPages: List<Int>,
+    val canExport: Boolean,
+)
+
 /** Why a book didn't open. */
 enum class ReaderFailure { Drm, Password, Missing, Damaged, StateUnreadable, Engine }
 
@@ -155,6 +281,18 @@ sealed interface ReaderEvent {
     /** The place couldn't be saved; it is tried again. */
     data class SaveFailed(val detail: String) : ReaderEvent
     data object SaveRecovered : ReaderEvent
+
+    /** The book's highlights and bookmarks loaded, resolved, or changed. */
+    data class Annotations(val annotations: AnnotationsSnapshot) : ReaderEvent
+
+    /** The temporary selection was made, changed, or cleared. */
+    data class Selection(val selection: ReaderSelection?) : ReaderEvent
+
+    /** Loading the book's annotations failed; nothing can be saved. */
+    data class AnnotationsLoadFailed(val detail: String) : ReaderEvent
+
+    /** Saving annotations failed; the snapshot stays pending for retry or flush. */
+    data class AnnotationsSaveFailed(val detail: String) : ReaderEvent
 
     /** The session ended and another book can open. */
     data class Closed(val saved: Boolean) : ReaderEvent

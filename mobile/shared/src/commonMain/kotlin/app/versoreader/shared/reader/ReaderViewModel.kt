@@ -3,7 +3,10 @@ package app.versoreader.shared.reader
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import app.versoreader.shared.core.AnnotationKind
 import app.versoreader.shared.core.ContentsEntry
+import app.versoreader.shared.core.HighlightColor
+import app.versoreader.shared.core.HighlightStyle
 import app.versoreader.shared.core.OpenReaderResult
 import app.versoreader.shared.core.PagePixels
 import app.versoreader.shared.core.PhoneSettings
@@ -14,6 +17,8 @@ import app.versoreader.shared.core.ReaderLayout
 import app.versoreader.shared.core.ReaderPage
 import app.versoreader.shared.core.ReaderScreen
 import app.versoreader.shared.core.ReaderSession
+import app.versoreader.shared.core.SelectionHandle
+import app.versoreader.shared.core.Sharing
 import app.versoreader.shared.core.Theme
 import app.versoreader.shared.core.VersoCore
 import kotlin.coroutines.cancellation.CancellationException
@@ -46,8 +51,8 @@ data class ReaderSlide(
     val initialProgress: Float,
 )
 
-/** A short reader message: a failed page or layout, or a failed save. */
-enum class ReaderMessage { PageFailed, Failed, SaveFailed }
+/** A short reader message: a failed page or layout, a failed save, or annotations. */
+enum class ReaderMessage { PageFailed, Failed, SaveFailed, AnnotationsLoadFailed, AnnotationsSaveFailed }
 
 data class ReaderNotice(val id: Long, val message: ReaderMessage)
 
@@ -86,9 +91,19 @@ data class ReaderUiState(
 class ReaderViewModel(
     private val core: VersoCore,
     private val platform: PageDecoder,
+    sharing: Sharing,
 ) : ViewModel() {
     private val _state = MutableStateFlow(ReaderUiState())
     val state: StateFlow<ReaderUiState> = _state.asStateFlow()
+
+    private val annotationController = ReaderAnnotationsController(
+        sharing = sharing,
+        scope = viewModelScope,
+        onNoteEditorCovered = ::onNoteEditorCovered,
+    )
+
+    /** Selection, annotations and their menus over the page. */
+    val annotations: StateFlow<ReaderAnnotationUi> = annotationController.ui
 
     private data class PageKey(val generation: Long, val page: Int, val part: Int)
 
@@ -272,8 +287,48 @@ class ReaderViewModel(
         session.resize(screen)
     }
 
-    /** A tap across the page area: left/right zones turn (mirrored for rtl), the middle toggles bars. */
-    fun onTap(zoneFraction: Float) {
+    /**
+     * A tap across the page area: a selection, its menu or a highlight menu
+     * consumes it; otherwise a painted highlight opens its menu, and the
+     * left/right zones turn (mirrored for rtl) while the middle toggles bars.
+     */
+    fun onTap(zoneFraction: Float, pageX: Int, pageY: Int) {
+        val current = annotationController.ui.value
+        if (current.noteEditor != null) return
+        if (current.selection != null || current.selectionMenu) {
+            annotationController.dismissSelection()
+            return
+        }
+        if (current.highlightMenu != null) {
+            annotationController.closeHighlightMenu()
+            return
+        }
+        val session = bound
+        val hasHighlights = current.annotations?.items?.any { it.kind == AnnotationKind.Highlight } == true
+        if (session == null || !hasHighlights) {
+            performTap(zoneFraction)
+            return
+        }
+        viewModelScope.launch {
+            val hit = try {
+                session.annotationAt(pageX, pageY)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                null
+            }
+            if (bound !== session) return@launch
+            val state = annotationController.ui.value
+            if (state.selection != null || state.selectionMenu || state.highlightMenu != null) return@launch
+            if (hit != null) {
+                annotationController.openHighlightMenu(hit, pageX, pageY)
+            } else {
+                performTap(zoneFraction)
+            }
+        }
+    }
+
+    private fun performTap(zoneFraction: Float) {
         val layout = _state.value.layout
         if (layout == null) {
             if (zoneFraction >= 1f / 3f && zoneFraction <= 2f / 3f) toggleBars()
@@ -284,6 +339,56 @@ class ReaderViewModel(
             zoneFraction > 2f / 3f -> turn(forward = !layout.rtl)
             else -> toggleBars()
         }
+    }
+
+    /** Starts a long-press selection touch at page pixel (x, y). */
+    fun startSelection(x: Int, y: Int) = annotationController.startSelectionTouch(x, y)
+
+    /** Moves the selection's dragged end to page pixel (x, y). */
+    fun dragSelection(x: Int, y: Int) = annotationController.dragSelection(x, y)
+
+    /** Ends the touch holding the selection; its menu shows once released. */
+    fun endSelectionTouch() = annotationController.endSelectionTouch()
+
+    /** Starts dragging [handle] of the active selection. */
+    fun beginHandleDrag(handle: SelectionHandle) = annotationController.beginHandleDrag(handle)
+
+    /** Clears the active selection. */
+    fun dismissSelection() = annotationController.dismissSelection()
+
+    fun highlightSelection() = annotationController.highlightSelection()
+
+    fun copySelection() = annotationController.copySelection()
+
+    fun shareSelection() = annotationController.shareSelection()
+
+    fun openSelectionNote() = annotationController.openSelectionNote()
+
+    fun dismissHighlightMenu() = annotationController.closeHighlightMenu()
+
+    fun changeHighlightStyle(style: HighlightStyle) = annotationController.changeHighlightStyle(style)
+
+    fun changeHighlightColor(color: HighlightColor) = annotationController.changeHighlightColor(color)
+
+    fun copyHighlight() = annotationController.copyHighlight()
+
+    fun shareHighlight() = annotationController.shareHighlight()
+
+    fun deleteHighlight() = annotationController.deleteHighlight()
+
+    fun openHighlightNote() = annotationController.openHighlightNote()
+
+    fun updateNoteDraft(text: String) = annotationController.updateNoteDraft(text)
+
+    fun saveNote() = annotationController.saveNote()
+
+    fun cancelNote() = annotationController.cancelNote()
+
+    private fun onNoteEditorCovered(covered: Boolean) {
+        val session = bound ?: return
+        val current = _state.value
+        if (current.barsVisible || current.sheet != null) return
+        session.setCovered(covered)
     }
 
     fun toggleBars() {
@@ -317,6 +422,7 @@ class ReaderViewModel(
         if (leaving) return
         val current = _state.value
         if (current.sheet == sheet) return
+        annotationController.closeMenus()
         val wasCovered = current.barsVisible || current.sheet != null
         _state.update { it.copy(sheet = sheet, barsVisible = true) }
         if (!wasCovered) bound?.setCovered(true)
@@ -376,6 +482,7 @@ class ReaderViewModel(
     fun turn(forward: Boolean, initialProgress: Float = 0f) {
         val session = bound ?: return
         if (leaving || session.layout.value == null) return
+        annotationController.onTurnStarted()
         if (_state.value.barsVisible) {
             _state.update { it.copy(barsVisible = false) }
             session.setCovered(false)
@@ -547,6 +654,7 @@ class ReaderViewModel(
         }
         teardownSession()
         bound = session
+        annotationController.bind(session)
         leaving = false
         sessionOpenedScreen = openedScreen
         _state.update { it.copy(visible = true, barsVisible = false, sheet = null) }
@@ -589,6 +697,7 @@ class ReaderViewModel(
 
     private fun teardownSession() {
         bound = null
+        annotationController.unbind()
         sessionJobs.forEach { it.cancel() }
         sessionJobs.clear()
         turnJob?.cancel()
@@ -663,6 +772,16 @@ class ReaderViewModel(
                 }
             }
             ReaderEvent.SaveRecovered -> saveFailureReported = false
+            is ReaderEvent.Annotations -> annotationController.onEvent(event)
+            is ReaderEvent.Selection -> annotationController.onEvent(event)
+            is ReaderEvent.AnnotationsLoadFailed -> {
+                platform.logDebug("Reader", "annotations load failed: ${event.detail}")
+                showNotice(ReaderMessage.AnnotationsLoadFailed)
+            }
+            is ReaderEvent.AnnotationsSaveFailed -> {
+                platform.logDebug("Reader", "annotations save failed: ${event.detail}")
+                showNotice(ReaderMessage.AnnotationsSaveFailed)
+            }
             is ReaderEvent.Closed -> {}
             ReaderEvent.WorkerGone -> {
                 platform.logDebug("Reader", "reader worker gone")
@@ -690,6 +809,7 @@ class ReaderViewModel(
     private fun onLayout(session: ReaderSession, layout: ReaderLayout) {
         val previous = _state.value.layout
         if (previous?.generation != layout.generation) {
+            annotationController.onLayoutChanged(layout.generation)
             pendingTurns.clear()
             turnJob?.cancel()
             turnJob = null
