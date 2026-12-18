@@ -276,6 +276,9 @@ impl ReaderSession {
             stats_turn: Turn::Jump,
             covered: false,
             background: false,
+            unsettled: false,
+            closed: false,
+            flushes_at_close: Vec::new(),
             book,
         };
         Ok(Arc::new(Self { book_id, bridge, state: Mutex::new(session), next_request: AtomicU64::new(0) }))
@@ -290,9 +293,9 @@ impl Session {
             // Closed before the state was read.
             Note::Loaded(_) | Note::LoadFailed(..) => {}
             Note::Flushed { request_id, saved } => self.events.push(ReaderEvent::Flushed { request_id, saved }),
-            Note::Closed { saved } => self.events.push(ReaderEvent::Closed { saved }),
+            Note::Closed { saved } => self.closed(saved),
             // It died closing: its `Closed` never comes.
-            Note::WorkerGone if self.phase == Phase::Ended => self.events.push(ReaderEvent::Closed { saved: false }),
+            Note::WorkerGone if self.phase == Phase::Ended => self.closed(false),
             Note::WorkerGone => self.lost(),
         }
     }

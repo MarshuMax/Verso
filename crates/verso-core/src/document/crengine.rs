@@ -307,10 +307,12 @@ impl CreEngine {
         let fonts_started = Instant::now();
         let list = paths.cache.as_ref().map(|dir| dir.join(FONT_LIST));
         let (fonts, listed) = register_fonts(&paths.font_dirs, &paths.font_files, list.as_deref())?;
-        if fonts == 0 {
+        let faces = list_fonts();
+        // crengine keeps its fonts for the process and takes none of them
+        // twice: an engine started after another one died registers 0.
+        if fonts == 0 && faces.is_empty() {
             bail!("no fonts found in {:?}", paths.font_dirs);
         }
-        let faces = list_fonts();
         let available_faces = faces.iter().map(|f| f.name.clone()).collect();
         let engine = Self {
             paths,

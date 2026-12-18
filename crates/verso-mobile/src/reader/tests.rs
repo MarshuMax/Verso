@@ -21,7 +21,7 @@ static ENGINE: Mutex<Option<Arc<BookThread>>> = Mutex::new(None);
 struct Shelf {
     app: Arc<App>,
     dir: tempfile::TempDir,
-    _engine: MutexGuard<'static, Option<Arc<BookThread>>>,
+    engine: MutexGuard<'static, Option<Arc<BookThread>>>,
 }
 
 impl Shelf {
@@ -44,7 +44,7 @@ impl Shelf {
             LibraryEvent::Snapshot { snapshot } => snapshot.books.len() == fixtures.len() && !snapshot.partial,
             _ => false,
         });
-        Self { app, dir, _engine: engine }
+        Self { app, dir, engine }
     }
 
     fn id(&self, fixture: &str) -> String {
@@ -173,7 +173,10 @@ fn one_book_is_open_at_a_time_and_closing_leads_home() {
     let page = page_shown(&session, target);
     assert!(present(&session, &page));
     session.close_book().unwrap();
-    assert!(closed(&session).contains(&ReaderEvent::Closed { saved: true }));
+    // Leaving the app right after: answered by the close's own writes.
+    let request_id = session.background().unwrap();
+    let ends = closed(&session);
+    assert!(ends.ends_with(&[ReaderEvent::Flushed { request_id, saved: true }, ReaderEvent::Closed { saved: true }]));
     assert!(!present(&session, &page), "a closed session saves nothing more");
     wait_event(&shelf.app.library().unwrap(), |event| match event {
         LibraryEvent::Home { home } => {
@@ -259,6 +262,36 @@ fn the_background_and_covers_stop_reading_time() {
 }
 
 #[test]
+fn a_dead_position_thread_still_answers_the_flush_and_the_close() {
+    let shelf = Shelf::new(&["reader.epub"]);
+    let session = shelf.open("reader.epub");
+    laid_out(&session);
+    let dies = |_| panic!("test: the position thread dies");
+    session.state.lock_unpoisoned().writer.as_ref().unwrap().flush_then(dies).unwrap();
+    let request = session.background().unwrap();
+    let events = wait(&session, |event| matches!(event, ReaderEvent::Flushed { .. }));
+    assert!(events.contains(&ReaderEvent::Flushed { request_id: request, saved: false }));
+    session.close_book().unwrap();
+    assert!(closed(&session).contains(&ReaderEvent::Closed { saved: false }));
+    laid_out(&shelf.open("reader.epub"));
+}
+
+#[test]
+fn a_second_book_thread_in_the_process_still_has_fonts() {
+    let mut shelf = Shelf::new(&["reader.epub"]);
+    let session = shelf.open("reader.epub");
+    laid_out(&session);
+    session.close_book().unwrap();
+    closed(&session);
+    drop(session);
+    // The app starts another once this one is gone, as after a panic in it.
+    // crengine keeps its registered fonts, and takes none of them twice.
+    shelf.engine.take();
+    shelf.app.book_thread.lock_unpoisoned().take();
+    laid_out(&shelf.open("reader.epub"));
+}
+
+#[test]
 fn a_book_that_does_not_open_says_why_and_lets_go() {
     let shelf = Shelf::new(&["locked.pdf", "truncated.pdf", "reader.epub"]);
     let open = |fixture: &str| {
@@ -274,6 +307,31 @@ fn a_book_that_does_not_open_says_why_and_lets_go() {
     std::fs::rename(&book, book.with_extension("away")).unwrap();
     assert_eq!(open("reader.epub"), Some(ReaderFailure::Missing));
     std::fs::rename(book.with_extension("away"), &book).unwrap();
+
+    // Settings changed while it opens still end in the reason.
+    let session = shelf.open("truncated.pdf");
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        // Only the loaded state, so the engine's answer isn't read yet.
+        let mut s = session.state.lock_unpoisoned();
+        session.bridge.drain().into_iter().for_each(|note| s.note(note));
+        if s.phase == Phase::Open {
+            let mut settings = shelf.app.settings().unwrap();
+            settings.page_layout.top.on = !settings.page_layout.top.on;
+            shelf.app.update_settings(settings).unwrap();
+            assert!(s.settings_changed());
+            break;
+        }
+        assert!(Instant::now() < deadline);
+        drop(s);
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    let events = closed(&session);
+    assert!(
+        events.iter().any(|e| matches!(e, ReaderEvent::OpenFailed { reason: ReaderFailure::Damaged, .. })),
+        "{events:?}"
+    );
+    drop(session);
 
     // A dead book thread ends the session, and the next book gets a new one.
     let dead = Arc::new(BookThread::over(Worker::stub(), SCREEN.dpi));

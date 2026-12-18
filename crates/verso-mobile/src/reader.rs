@@ -151,6 +151,13 @@ struct Session {
     /// Something covers the page, or the app is in the background.
     covered: bool,
     background: bool,
+
+    /// The last saves couldn't be handed to the writer: the end panicked.
+    unsettled: bool,
+    /// `Closed` was sent.
+    closed: bool,
+    /// Background flushes asked for while the close writes.
+    flushes_at_close: Vec<u64>,
 }
 
 impl ReaderSession {

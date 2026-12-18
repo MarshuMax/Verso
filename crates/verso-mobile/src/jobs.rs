@@ -39,6 +39,9 @@ impl<J: Send + 'static> JobWorker<J> {
         let (tx, rx) = mpsc::channel();
         let join = std::thread::Builder::new().name(name.to_owned()).spawn(move || {
             let mut guard = GoneGuard { bridge, gone: Some(gone) };
+            // Dropped before the guard speaks: a job sent after `gone` came
+            // is refused, never left in a channel nobody reads.
+            let rx = rx;
             while let Ok(job) = rx.recv() {
                 handle(job);
             }

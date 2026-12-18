@@ -9,7 +9,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.suspendCancellableCoroutine
-import uniffi.verso_mobile.MobileException
 import uniffi.verso_mobile.PagePixels as RustPagePixels
 import uniffi.verso_mobile.ReaderContents as RustReaderContents
 import uniffi.verso_mobile.ReaderEvent as RustReaderEvent
@@ -143,9 +142,10 @@ internal class AndroidReaderSession(
             if (!posted && continuation.isActive) continuation.resume(none)
         }
 
+    /** Catches everything, such as no memory for a page's pixels: the caller waits for an answer. */
     private fun <T> attempt(what: String, none: T, block: () -> T): T = try {
         block()
-    } catch (e: MobileException) {
+    } catch (e: Throwable) {
         VersoLog.e("ReaderSession", "$what failed: $e")
         none
     }

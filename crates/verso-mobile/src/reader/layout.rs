@@ -90,9 +90,10 @@ impl Session {
 
     fn relayout(&mut self) {
         self.language.pending_relayout = false;
-        if self.reopening {
-            // The book is still opening at a new size: it opens again with
-            // these settings instead.
+        if self.reopening || self.announced.is_none() {
+            // The book is still opening: it opens again with these settings
+            // instead. A layout says nothing when that open fails, and the
+            // open's own error would be of an older generation.
             return self.send_open();
         }
         self.begin_layout();

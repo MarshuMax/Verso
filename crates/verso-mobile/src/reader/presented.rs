@@ -6,6 +6,8 @@
 //! Dictionary preparation and progress sync's presented hook join here with
 //! their services.
 
+use std::sync::Arc;
+
 use verso_core::reader::speed::Turn;
 use verso_core::reader::step_between;
 use verso_core::stats::tracker::{Moment, PageMark};
@@ -13,7 +15,28 @@ use verso_core::stats::tracker::{Moment, PageMark};
 use super::open::{Job, Note, bridge_waker};
 use super::types::ReaderEvent;
 use super::{Phase, Session};
+use crate::bridge::{self, Bridge};
 use verso_core::document::thread::Command;
+
+/// Answers a background flush when dropped, so that it is answered even when
+/// the position thread died before it.
+struct FlushAck {
+    bridge: Arc<Bridge<Note>>,
+    request_id: u64,
+    saved: bool,
+}
+
+impl FlushAck {
+    fn written(mut self) {
+        self.saved = true;
+    }
+}
+
+impl Drop for FlushAck {
+    fn drop(&mut self) {
+        self.bridge.post_always(Note::Flushed { request_id: self.request_id, saved: self.saved });
+    }
+}
 
 impl Session {
     pub(super) fn presented(&mut self, generation: u64, number: usize, part: usize, at: Moment) -> bool {
@@ -122,21 +145,23 @@ impl Session {
     pub(super) fn leave(&mut self, request_id: u64, at: Moment) {
         self.background = true;
         self.settle(at);
-        let bridge = self.bridge.clone();
-        let flushed = self.writer.as_ref().map(|writer| {
-            writer.flush_then(move |result| {
-                if let Err(e) = &result {
-                    log::error!("saving in the background: {e:#}");
-                }
-                bridge.post_always(Note::Flushed { request_id, saved: result.is_ok() });
-            })
+        let Some(writer) = &self.writer else {
+            if self.phase == Phase::Ended && !self.closed {
+                // The close is still writing: its result answers this too.
+                self.flushes_at_close.push(request_id);
+            } else {
+                // Nothing is open, so nothing waits to be saved.
+                self.events.push(ReaderEvent::Flushed { request_id, saved: true });
+            }
+            return;
+        };
+        let ack = FlushAck { bridge: self.bridge.clone(), request_id, saved: false };
+        // A dead position thread drops the acknowledgement, which then says
+        // that nothing was saved.
+        let _ = writer.flush_then(move |result| match result {
+            Ok(()) => ack.written(),
+            Err(e) => log::error!("saving in the background: {e:#}"),
         });
-        match flushed {
-            Some(Ok(())) => {}
-            // Nothing is open, so nothing waits to be saved.
-            None => self.events.push(ReaderEvent::Flushed { request_id, saved: true }),
-            Some(Err(_)) => self.events.push(ReaderEvent::Flushed { request_id, saved: false }),
-        }
     }
 
     pub(super) fn resume(&mut self, at: Moment) {
@@ -165,7 +190,13 @@ impl Session {
         if self.phase == Phase::Ended {
             return;
         }
-        self.settle(at);
+        // Whatever panics here (the last page again, after a panic brought the
+        // session to its end), the book is let go and `Closed` comes.
+        let settled = bridge::call("saving at the end", || {
+            self.settle(at);
+            Ok(())
+        });
+        self.unsettled = settled.is_err();
         if self.phase == Phase::Open {
             self.send(Command::Close);
         }
@@ -176,7 +207,18 @@ impl Session {
         let job = Job::Close { writer: self.writer.take(), hold: self.hold.take() };
         if self.jobs.send(job).is_err() {
             // The session's thread is gone: dropping the job saved and let go.
-            self.events.push(ReaderEvent::Closed { saved: false });
+            self.closed(false);
         }
+    }
+
+    /// Everything is written, or failed: answers what waited for it, once.
+    pub(super) fn closed(&mut self, saved: bool) {
+        if std::mem::replace(&mut self.closed, true) {
+            return;
+        }
+        let saved = saved && !self.unsettled;
+        let waiting = std::mem::take(&mut self.flushes_at_close);
+        self.events.extend(waiting.into_iter().map(|request_id| ReaderEvent::Flushed { request_id, saved }));
+        self.events.push(ReaderEvent::Closed { saved });
     }
 }
