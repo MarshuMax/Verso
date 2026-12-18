@@ -8,11 +8,13 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import app.versoreader.shared.App
 import app.versoreader.shared.imports.AndroidImporter
+import app.versoreader.shared.reader.AndroidReaderDisplay
 
 class MainActivity : ComponentActivity() {
     private val openDocuments = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         (application as VersoApplication).importer.onPickerResult(uris)
     }
+    private val readerDisplay by lazy { AndroidReaderDisplay(this) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
@@ -24,7 +26,7 @@ class MainActivity : ComponentActivity() {
         if (savedInstanceState == null) {
             app.importer.onIntent(intent)
         }
-        setContent { App(app.core, app.importer, app.imageLoader) }
+        setContent { App(app.core, app.importer, app.imageLoader, app.pageDecoder, readerDisplay) }
     }
 
     override fun onNewIntent(intent: Intent) {

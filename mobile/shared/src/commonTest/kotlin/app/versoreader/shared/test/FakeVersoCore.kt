@@ -18,6 +18,7 @@ import app.versoreader.shared.core.Strings
 import app.versoreader.shared.core.VersoCore
 import kotlin.coroutines.resume
 import kotlinx.coroutines.CancellableContinuation
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -103,7 +104,11 @@ class FakeVersoCore : VersoCore {
     /** The session [openReader] opened last; null once it ended. */
     override val reader = MutableStateFlow<ReaderSession?>(null)
 
+    /** While set, [openReader] waits for it before creating the session. */
+    var openGate: CompletableDeferred<Unit>? = null
+
     override suspend fun openReader(bookId: String, screen: ReaderScreen): OpenReaderResult {
+        openGate?.await()
         (reader.value as? FakeReaderSession)?.takeIf { !it.closed }?.let {
             return OpenReaderResult.AlreadyOpen(it.bookId)
         }

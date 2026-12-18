@@ -12,3 +12,10 @@ internal fun readerFailureSpec(reason: ReaderFailure): MessageSpec = when (reaso
     ReaderFailure.StateUnreadable -> MessageSpec("reader-error-state-unreadable")
     ReaderFailure.Engine -> MessageSpec("reader-error-engine")
 }
+
+/** A short reader notice for a failed page or layout, or a failed save. */
+internal fun readerMessageSpec(message: ReaderMessage): MessageSpec = when (message) {
+    ReaderMessage.PageFailed -> MessageSpec("reader-error-page-failed")
+    ReaderMessage.Failed -> MessageSpec("reader-error-failed")
+    ReaderMessage.SaveFailed -> MessageSpec("reader-error-save-failed")
+}

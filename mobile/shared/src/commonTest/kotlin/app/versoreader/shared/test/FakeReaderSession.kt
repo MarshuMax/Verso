@@ -39,9 +39,13 @@ class FakeReaderSession(
     val positions = mutableListOf<String>()
     val sizes = mutableListOf<ReaderScreen>()
     val covered = mutableListOf<Boolean>()
+    val neighbourCalls = mutableListOf<Boolean>()
+    val pixelRequests = mutableListOf<ReaderPage>()
     var settingsChanges = 0
     var inBackground = false
     var closed = false
+    /** When set, the next turn reports this event instead of drawing the next page. */
+    var failNextTurn: ReaderEvent? = null
 
     fun emit(event: ReaderEvent) {
         eventChannel.trySend(event)
@@ -63,15 +67,29 @@ class FakeReaderSession(
     }
 
     override suspend fun turn(forward: Boolean): Boolean {
+        val failure = failNextTurn
+        if (failure != null) {
+            failNextTurn = null
+            emit(failure)
+            return true
+        }
         page.value = neighbour(forward) ?: return false
         return true
     }
 
-    override suspend fun neighbour(forward: Boolean): ReaderPage? =
-        page.value?.let { pageAt(it.page + if (forward) 1 else -1) }
+    override suspend fun neighbour(forward: Boolean): ReaderPage? {
+        neighbourCalls += forward
+        return page.value?.let { pageAt(it.page + if (forward) 1 else -1) }
+    }
 
-    override suspend fun pixels(page: ReaderPage): PagePixels? =
-        if (page.generation == layout.value?.generation) PagePixels(1, 1, byteArrayOf(0, 0, 0, -1)) else null
+    override suspend fun pixels(page: ReaderPage): PagePixels? {
+        pixelRequests += page
+        return if (page.generation == layout.value?.generation) {
+            PagePixels(1, 1, byteArrayOf(0, 0, 0, -1))
+        } else {
+            null
+        }
+    }
 
     override fun goToPage(page: Int) {
         pageAt(page)?.let { this.page.value = it }

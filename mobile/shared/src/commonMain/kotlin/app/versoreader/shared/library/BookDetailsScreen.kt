@@ -54,6 +54,7 @@ fun BookDetailsScreen(
     loading: Boolean,
     imageLoader: ImageLoader,
     onBack: () -> Unit,
+    onRead: () -> Unit,
     onDelete: () -> Unit,
     onMarkFinished: (Boolean) -> Unit,
 ) {
@@ -145,6 +146,12 @@ fun BookDetailsScreen(
                 CircularProgressIndicator()
             }
             Spacer(Modifier.height(4.dp))
+            Button(
+                onClick = onRead,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text(tr("book-read"))
+            }
             if (details != null) {
                 val finished = details.finished
                 Button(

@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
@@ -12,6 +13,7 @@ import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -46,14 +48,26 @@ import app.versoreader.shared.library.BookDetailsScreen
 import app.versoreader.shared.library.LibraryScreen
 import app.versoreader.shared.library.LibraryUiState
 import app.versoreader.shared.library.LibraryViewModel
+import app.versoreader.shared.reader.PageDecoder
+import app.versoreader.shared.reader.ReaderDisplay
+import app.versoreader.shared.reader.ReaderScreen
+import app.versoreader.shared.reader.ReaderViewModel
+import app.versoreader.shared.reader.readerFailureSpec
 import app.versoreader.shared.ui.VersoIcons
 import coil3.ImageLoader
 
 /** The app's root screen: strings, error state and the navigation shell. */
 @Composable
-fun App(core: VersoCore, importer: Importer, imageLoader: ImageLoader) {
+fun App(
+    core: VersoCore,
+    importer: Importer,
+    imageLoader: ImageLoader,
+    pageDecoder: PageDecoder,
+    readerDisplay: ReaderDisplay,
+) {
     val strings = core.strings.collectAsState().value
     val openError = core.openError.collectAsState().value
+    val viewport = readerDisplay.viewport()
     MaterialTheme {
         Surface(modifier = Modifier.fillMaxSize()) {
             if (strings != null) {
@@ -75,12 +89,26 @@ fun App(core: VersoCore, importer: Importer, imageLoader: ImageLoader) {
                             key = "import",
                             factory = viewModelFactory { initializer { ImportViewModel(core, importer) } },
                         )
+                        val readerViewModel: ReaderViewModel = viewModel(
+                            key = "reader",
+                            factory = viewModelFactory {
+                                initializer { ReaderViewModel(core, pageDecoder) }
+                            },
+                        )
                         val homeState by homeViewModel.state.collectAsState()
                         val libraryState by libraryViewModel.state.collectAsState()
                         val importState by importViewModel.state.collectAsState()
+                        val readerState by readerViewModel.state.collectAsState()
+                        val openBook: (BookItem) -> Unit = { book ->
+                            readerViewModel.open(book.id, viewport.screen)
+                        }
+                        readerDisplay.immersive(readerState.visible && !readerState.barsVisible)
+                        LaunchedEffect(readerState.visible, viewport.screen) {
+                            if (readerState.visible) readerViewModel.resize(viewport.screen)
+                        }
                         LaunchedEffect(importState.openBook?.id) {
                             val book = importState.openBook ?: return@LaunchedEffect
-                            libraryViewModel.openBook(book)
+                            readerViewModel.open(book.id, viewport.screen)
                             importViewModel.openBookHandled()
                         }
                         Box(modifier = Modifier.fillMaxSize()) {
@@ -96,15 +124,10 @@ fun App(core: VersoCore, importer: Importer, imageLoader: ImageLoader) {
                                 onOpenSearch = libraryViewModel::openSearch,
                                 onCloseSearch = libraryViewModel::closeSearch,
                                 onQueryChange = libraryViewModel::setQuery,
-                                onOpenBook = libraryViewModel::openBook,
+                                onOpenBook = openBook,
+                                onShowDetails = libraryViewModel::openBook,
                                 onImport = importViewModel::importFromPicker,
                                 onDeleteFailureShown = libraryViewModel::deleteFailureShown,
-                            )
-                            ImportDialogs(
-                                state = importState,
-                                onDismissSummary = importViewModel::dismissSummary,
-                                onCancelProgress = importViewModel::cancelBatch,
-                                onNoticeShown = importViewModel::noticeShown,
                             )
                             val detailsBook = libraryState.detailsBook
                             if (detailsBook != null) {
@@ -126,11 +149,54 @@ fun App(core: VersoCore, importer: Importer, imageLoader: ImageLoader) {
                                         loading = libraryState.detailsLoading,
                                         imageLoader = imageLoader,
                                         onBack = libraryViewModel::closeDetails,
+                                        onRead = {
+                                            libraryViewModel.closeDetails()
+                                            readerViewModel.open(detailsBook.id, viewport.screen)
+                                        },
                                         onDelete = { libraryViewModel.deleteBook(detailsBook.id) },
                                         onMarkFinished = libraryViewModel::markFinished,
                                     )
                                 }
                             }
+                            if (readerState.visible) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .background(MaterialTheme.colorScheme.background),
+                                ) {
+                                    ReaderScreen(
+                                        state = readerState,
+                                        viewport = viewport,
+                                        onTap = readerViewModel::onTap,
+                                        onTurn = readerViewModel::turn,
+                                        onSlideFrame = readerViewModel::onSlideFrame,
+                                        onSlideFinished = readerViewModel::onSlideFinished,
+                                        onBack = readerViewModel::leave,
+                                        onProgress = readerViewModel::goToProgress,
+                                        onNoticeShown = readerViewModel::noticeShown,
+                                    )
+                                }
+                            }
+                            ImportDialogs(
+                                state = importState,
+                                onDismissSummary = importViewModel::dismissSummary,
+                                onCancelProgress = importViewModel::cancelBatch,
+                                onNoticeShown = importViewModel::noticeShown,
+                            )
+                        }
+                        val failure = readerState.failure
+                        if (failure != null) {
+                            val spec = readerFailureSpec(failure)
+                            val message = if (spec.args.isEmpty()) tr(spec.id) else tr(spec.id, spec.args)
+                            AlertDialog(
+                                onDismissRequest = readerViewModel::dismissFailure,
+                                text = { Text(message) },
+                                confirmButton = {
+                                    TextButton(onClick = readerViewModel::dismissFailure) {
+                                        Text(tr("common-done"))
+                                    }
+                                },
+                            )
                         }
                     }
                 }
@@ -158,6 +224,7 @@ private fun VersoNavHost(
     onCloseSearch: () -> Unit,
     onQueryChange: (String) -> Unit,
     onOpenBook: (BookItem) -> Unit,
+    onShowDetails: (BookItem) -> Unit,
     onImport: () -> Unit,
     onDeleteFailureShown: () -> Unit,
 ) {
@@ -193,7 +260,12 @@ private fun VersoNavHost(
             modifier = Modifier.fillMaxSize().padding(padding),
         ) {
             composable(VersoTab.Home.route) {
-                HomeScreen(state = homeState, imageLoader = imageLoader, onOpenBook = onOpenBook)
+                HomeScreen(
+                    state = homeState,
+                    imageLoader = imageLoader,
+                    onOpenBook = onOpenBook,
+                    onShowDetails = onShowDetails,
+                )
             }
             composable(VersoTab.Library.route) {
                 LibraryScreen(
@@ -208,6 +280,7 @@ private fun VersoNavHost(
                     onCloseSearch = onCloseSearch,
                     onQueryChange = onQueryChange,
                     onOpenBook = onOpenBook,
+                    onShowDetails = onShowDetails,
                     onImport = onImport,
                     onDeleteFailureShown = onDeleteFailureShown,
                 )

@@ -1,6 +1,8 @@
 package app.versoreader.shared.library
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -71,6 +73,7 @@ fun LibraryScreen(
     onCloseSearch: () -> Unit,
     onQueryChange: (String) -> Unit,
     onOpenBook: (BookItem) -> Unit,
+    onShowDetails: (BookItem) -> Unit,
     onImport: () -> Unit,
     onDeleteFailureShown: () -> Unit,
 ) {
@@ -193,6 +196,7 @@ fun LibraryScreen(
                     state = state,
                     imageLoader = imageLoader,
                     onOpenBook = onOpenBook,
+                    onShowDetails = onShowDetails,
                     onImport = onImport,
                 )
             } else {
@@ -211,6 +215,7 @@ private fun BookList(
     state: LibraryUiState,
     imageLoader: ImageLoader,
     onOpenBook: (BookItem) -> Unit,
+    onShowDetails: (BookItem) -> Unit,
     onImport: () -> Unit,
 ) {
     val books = state.books
@@ -256,7 +261,12 @@ private fun BookList(
             verticalArrangement = Arrangement.spacedBy(20.dp),
         ) {
             gridItems(books, key = { it.id }) { book ->
-                BookGridItem(book, imageLoader, onClick = { onOpenBook(book) })
+                BookGridItem(
+                    book = book,
+                    imageLoader = imageLoader,
+                    onClick = { onOpenBook(book) },
+                    onLongClick = { onShowDetails(book) },
+                )
             }
         }
         else -> LazyColumn(
@@ -265,7 +275,12 @@ private fun BookList(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             listItems(books, key = { it.id }) { book ->
-                BookListItem(book, imageLoader, onClick = { onOpenBook(book) })
+                BookListItem(
+                    book = book,
+                    imageLoader = imageLoader,
+                    onClick = { onOpenBook(book) },
+                    onLongClick = { onShowDetails(book) },
+                )
             }
         }
     }
@@ -329,9 +344,21 @@ private fun groupName(group: LibraryGroup, browse: LibraryBrowse): String =
         tr(if (browse == LibraryBrowse.Authors) "library-unknown-author" else "library-standalones")
     }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun BookGridItem(book: BookItem, imageLoader: ImageLoader, onClick: () -> Unit) {
-    Column(modifier = Modifier.clickable(onClick = onClick)) {
+private fun BookGridItem(
+    book: BookItem,
+    imageLoader: ImageLoader,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
+) {
+    Column(
+        modifier = Modifier.combinedClickable(
+            onClick = onClick,
+            onLongClick = onLongClick,
+            onLongClickLabel = tr("book-show-details"),
+        ),
+    ) {
         BookCover(
             coverKey = book.coverKey,
             title = book.title,
@@ -359,10 +386,22 @@ private fun BookGridItem(book: BookItem, imageLoader: ImageLoader, onClick: () -
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun BookListItem(book: BookItem, imageLoader: ImageLoader, onClick: () -> Unit) {
+private fun BookListItem(
+    book: BookItem,
+    imageLoader: ImageLoader,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
+) {
     Row(
-        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick),
+        modifier = Modifier
+            .fillMaxWidth()
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = onLongClick,
+                onLongClickLabel = tr("book-show-details"),
+            ),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         BookCover(

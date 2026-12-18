@@ -1,12 +1,21 @@
 package app.versoreader
 
 import android.app.Application
+import androidx.lifecycle.DefaultLifecycleObserver
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.ProcessLifecycleOwner
 import app.versoreader.shared.core.AndroidVersoCore
 import app.versoreader.shared.core.VersoCore
 import app.versoreader.shared.covers.CoverLoader
 import app.versoreader.shared.covers.versoImageLoader
 import app.versoreader.shared.imports.AndroidImporter
+import app.versoreader.shared.reader.AndroidPageDecoder
+import app.versoreader.shared.reader.PageDecoder
 import coil3.ImageLoader
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 
 /** Holds the bridge objects in app scope, never in an activity. */
 class VersoApplication : Application() {
@@ -18,6 +27,9 @@ class VersoApplication : Application() {
         private set
     lateinit var imageLoader: ImageLoader
         private set
+    lateinit var pageDecoder: PageDecoder
+        private set
+    private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     override fun onCreate() {
         super.onCreate()
@@ -30,6 +42,17 @@ class VersoApplication : Application() {
         )
         coverLoader = CoverLoader(core)
         imageLoader = versoImageLoader(this, coverLoader)
+        pageDecoder = AndroidPageDecoder(this)
+        ProcessLifecycleOwner.get().lifecycle.addObserver(object : DefaultLifecycleObserver {
+            override fun onStart(owner: LifecycleOwner) {
+                core.reader.value?.foreground()
+            }
+
+            override fun onStop(owner: LifecycleOwner) {
+                val session = core.reader.value ?: return
+                appScope.launch { session.background() }
+            }
+        })
     }
 
     /** Version name plus install time, so a reinstalled dev build re-extracts. */

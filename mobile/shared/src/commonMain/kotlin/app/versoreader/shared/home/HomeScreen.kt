@@ -1,6 +1,7 @@
 package app.versoreader.shared.home
 
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -35,12 +36,13 @@ import app.versoreader.shared.covers.BookCover
 import app.versoreader.shared.i18n.tr
 import coil3.ImageLoader
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun HomeScreen(
     state: HomeUiState,
     imageLoader: ImageLoader,
     onOpenBook: (BookItem) -> Unit,
+    onShowDetails: (BookItem) -> Unit,
 ) {
     Scaffold(
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
@@ -67,18 +69,33 @@ fun HomeScreen(
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.SemiBold,
                 )
-                ContinueReadingCard(resume, imageLoader, onClick = { onOpenBook(resume.book) })
+                ContinueReadingCard(
+                    entry = resume,
+                    imageLoader = imageLoader,
+                    onClick = { onOpenBook(resume.book) },
+                    onShowDetails = { onShowDetails(resume.book) },
+                )
             }
         }
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun ContinueReadingCard(entry: HomeBook, imageLoader: ImageLoader, onClick: () -> Unit) {
+private fun ContinueReadingCard(
+    entry: HomeBook,
+    imageLoader: ImageLoader,
+    onClick: () -> Unit,
+    onShowDetails: () -> Unit,
+) {
     Card(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick),
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = onShowDetails,
+                onLongClickLabel = tr("book-show-details"),
+            ),
         shape = RoundedCornerShape(16.dp),
         elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
     ) {
