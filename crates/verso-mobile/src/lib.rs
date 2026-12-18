@@ -17,6 +17,7 @@ mod reader;
 mod settings;
 #[cfg(test)]
 mod settings_tests;
+mod stats;
 mod strings;
 
 pub use app::{App, AppConfig, NetworkLink};
@@ -41,6 +42,10 @@ pub use reader::{
 pub use settings::{
     BarItem, BarSettings, PageLayoutSettings, ParagraphsMode, PhoneSettings, ProgressLineMode, TapZone, TextAlignment,
     Theme, TypographySettings,
+};
+pub use stats::{
+    Stats, StatsBar, StatsBook, StatsBookFilter, StatsEvent, StatsGoal, StatsGoalKind, StatsOverview, StatsSpan,
+    StatsTotals,
 };
 pub use strings::{LocaleInfo, Strings};
 

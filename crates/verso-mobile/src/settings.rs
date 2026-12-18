@@ -14,6 +14,7 @@ use verso_core::library::format::TextFiles;
 use verso_core::lock::MutexExt;
 use verso_core::page_layout::{Bar, BarItem as CoreBarItem, PageLayout, ProgressLine};
 use verso_core::paths::CorePaths;
+use verso_core::stats::goal::GoalKind;
 use verso_core::store::{atomic, read_to_edit};
 use verso_core::sync::config::{Config as SyncConfig, ReadestLogin};
 
@@ -268,6 +269,11 @@ pub(crate) struct SettingsFile {
     pub theme: Theme,
     pub language: String,
     pub progress_sync: SyncConfig,
+    /// What the daily reading goal counts, with the Kindle's key names; the
+    /// other kind's value is kept. Read and written by `Stats`.
+    pub daily_goal_kind: GoalKind,
+    pub daily_reading_goal_mins: u32,
+    pub daily_reading_goal_pages: u32,
     #[serde(flatten)]
     pub extra: Map<String, Value>,
 }
@@ -281,6 +287,9 @@ impl Default for SettingsFile {
             theme: Theme::default(),
             language: crate::strings::DEFAULT_CODE.to_owned(),
             progress_sync: SyncConfig::default(),
+            daily_goal_kind: GoalKind::default(),
+            daily_reading_goal_mins: 0,
+            daily_reading_goal_pages: 0,
             extra: Map::new(),
         }
     }
@@ -291,6 +300,8 @@ impl SettingsFile {
         self.typography.normalize();
         self.page_layout.normalize();
         self.language = crate::strings::normalize_code(&self.language).to_owned();
+        self.daily_reading_goal_mins = self.daily_reading_goal_mins.min(crate::stats::MAX_GOAL_MINS);
+        self.daily_reading_goal_pages = self.daily_reading_goal_pages.min(crate::stats::MAX_GOAL_PAGES);
         self
     }
 }
@@ -376,7 +387,17 @@ impl SettingsFile {
     }
 }
 
-const KNOWN_KEYS: [&str; 6] = ["typography", "page_layout", "tap_zones", "theme", "language", "progress_sync"];
+const KNOWN_KEYS: [&str; 9] = [
+    "typography",
+    "page_layout",
+    "tap_zones",
+    "theme",
+    "language",
+    "progress_sync",
+    "daily_goal_kind",
+    "daily_reading_goal_mins",
+    "daily_reading_goal_pages",
+];
 
 /// Reads settings field by field when the whole file doesn't parse, keeping
 /// unknown top-level keys so a newer phone's settings survive a rollback.
@@ -398,6 +419,15 @@ pub(crate) fn read_settings(path: &std::path::Path) -> anyhow::Result<SettingsFi
                     "tap_zones" => serde_json::from_value(value.clone()).map(|v| settings.tap_zones = v).is_ok(),
                     "theme" => serde_json::from_value(value.clone()).map(|v| settings.theme = v).is_ok(),
                     "language" => serde_json::from_value(value.clone()).map(|v| settings.language = v).is_ok(),
+                    "daily_goal_kind" => {
+                        serde_json::from_value(value.clone()).map(|v| settings.daily_goal_kind = v).is_ok()
+                    }
+                    "daily_reading_goal_mins" => {
+                        serde_json::from_value(value.clone()).map(|v| settings.daily_reading_goal_mins = v).is_ok()
+                    }
+                    "daily_reading_goal_pages" => {
+                        serde_json::from_value(value.clone()).map(|v| settings.daily_reading_goal_pages = v).is_ok()
+                    }
                     "progress_sync" => {
                         serde_json::from_value(value.clone()).map(|v| settings.progress_sync = v).is_ok()
                     }

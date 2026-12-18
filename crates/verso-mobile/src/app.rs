@@ -22,6 +22,7 @@ use crate::error::MobileError;
 use crate::library::Library;
 use crate::reader::{BookThread, OpenBook, ReaderScreen, ReaderSession};
 use crate::settings::{PhoneSettings, SavedSettings, settings_error};
+use crate::stats::Stats;
 use crate::strings::Strings;
 
 /// The folders the Android app hands over on first open.
@@ -178,6 +179,7 @@ pub struct App {
     pub(crate) waker: Arc<dyn Waker>,
     library: Mutex<Option<Arc<Library>>>,
     dictionary: DictionarySlot,
+    stats: Mutex<Option<Arc<Stats>>>,
     /// The book thread, started with the first book and kept: crengine is
     /// one per process.
     pub(crate) book_thread: Mutex<Option<Arc<BookThread>>>,
@@ -275,6 +277,20 @@ impl App {
         })
     }
 
+    /// The stats object for this app: one per `App`, created lazily and
+    /// reopened only after a panic closed it.
+    pub fn stats(&self) -> Result<Arc<Stats>, MobileError> {
+        self.guarded("App::stats", || {
+            let mut slot = self.stats.lock_unpoisoned();
+            if let Some(stats) = slot.as_ref().filter(|stats| !stats.is_closed()) {
+                return Ok(stats.clone());
+            }
+            let stats = Stats::open(self.paths.data.clone(), self.settings.clone(), self.waker.clone())?;
+            *slot = Some(stats.clone());
+            Ok(stats)
+        })
+    }
+
     /// Opens a library book for reading; its pages follow as the session's
     /// events. One book is open at a time (`ReaderOpen`): its place and
     /// highlights have one writer each, and the engine holds one book.
@@ -320,6 +336,7 @@ impl App {
             waker,
             library: Mutex::new(None),
             dictionary: Arc::new(Mutex::new(None)),
+            stats: Mutex::new(None),
             book_thread: Mutex::new(None),
             open_book: Arc::default(),
             closed: AtomicBool::new(false),

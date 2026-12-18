@@ -404,6 +404,44 @@ fn the_background_and_covers_stop_reading_time() {
 }
 
 #[test]
+fn stats_from_a_reading_session_appear_in_the_summary() {
+    let shelf = Shelf::new(&["reader.epub"]);
+    let session = shelf.open("reader.epub");
+    let (_, page) = laid_out(&session);
+    let start = Moment::now();
+    let at = |secs: u64| Moment { mono: start.mono + Duration::from_secs(secs), unix: start.unix + secs };
+    {
+        let mut s = session.state.lock_unpoisoned();
+        assert!(s.presented(page.generation, page.page as usize, page.part as usize, at(0)));
+        s.leave(1, at(40));
+    }
+    wait(&session, |event| matches!(event, ReaderEvent::Flushed { request_id: 1, .. }));
+    let stats = shelf.app.stats().unwrap();
+    let id = stats.overview(crate::StatsSpan::Week, 0).unwrap();
+    let events = crate::stats::tests::wait_stats(&stats, |event| matches!(event, crate::StatsEvent::Overview { .. }));
+    let overview = events
+        .into_iter()
+        .find_map(|event| match event {
+            crate::StatsEvent::Overview { request_id, overview } if request_id == id => Some(overview),
+            _ => None,
+        })
+        .unwrap();
+    assert!(!overview.empty);
+    assert_eq!((overview.totals.secs, overview.days_read), (40, 1));
+    assert_eq!(overview.today.secs, 40);
+    let id = stats.book(session.book_id()).unwrap();
+    let events = crate::stats::tests::wait_stats(&stats, |event| matches!(event, crate::StatsEvent::Book { .. }));
+    let book = events
+        .into_iter()
+        .find_map(|event| match event {
+            crate::StatsEvent::Book { request_id, book } if request_id == id => book,
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!((book.book_id, book.totals.secs, book.sessions), (session.book_id(), 40, 1));
+}
+
+#[test]
 fn a_dead_position_thread_still_answers_the_flush_and_the_close() {
     let shelf = Shelf::new(&["reader.epub"]);
     let session = shelf.open("reader.epub");
