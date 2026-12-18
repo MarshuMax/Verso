@@ -64,6 +64,7 @@ impl Session {
         if !again {
             // Gone from the cache: newer turns have already passed it.
             let Some(page) = self.cache.get(number, part) else { return false };
+            self.clear_selection_state();
             let turn = match self.shown.as_deref() {
                 Some(from) if self.stepping && from.generation == generation => step_between(from, &page),
                 _ => Turn::Jump,
@@ -222,6 +223,7 @@ impl Session {
         if self.phase == Phase::Ended {
             return;
         }
+        self.clear_selection_state();
         // Whatever panics here (the last page again, after a panic brought the
         // session to its end), the book is let go and `Closed` comes.
         let settled = bridge::call("saving at the end", || {

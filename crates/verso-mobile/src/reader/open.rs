@@ -27,6 +27,7 @@ use verso_core::sync::service::Job as SyncJob;
 
 use super::layout::TextSettings;
 use super::presented::FlushAck;
+use super::selection::SelectionState;
 use super::types::{ReaderEvent, ReaderFailure, ReaderScreen, theme_colors};
 use super::{Phase, ReaderSession, Session};
 use crate::bridge::{Bridge, Waker};
@@ -306,6 +307,7 @@ impl ReaderSession {
             page_map: PageMap::default(),
             contents_pending: false,
             annotations: Annotations::default(),
+            selection: SelectionState::default(),
             pages: 0,
             columns: 1,
             flows: Vec::new(),

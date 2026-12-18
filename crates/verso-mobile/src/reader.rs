@@ -21,7 +21,8 @@
 //! Children: `types` (what crosses the bridge), `open` (the book thread, one
 //! book at a time, opening), `layout`, `replies` (the book thread's),
 //! `turns` (target, jumps, prefetch), `presented` (saving, statistics,
-//! background, close) and `annotations` (highlights, notes, bookmarks, export).
+//! background, close), `annotations` (highlights, notes, bookmarks, export)
+//! and `selection` (temporary selection with handles and highlight hit-test).
 
 mod annotations;
 #[cfg(test)]
@@ -30,6 +31,9 @@ mod layout;
 mod open;
 mod presented;
 mod replies;
+mod selection;
+#[cfg(test)]
+mod selection_tests;
 #[cfg(test)]
 mod tests;
 mod turns;
@@ -62,7 +66,8 @@ pub(crate) use open::{BookThread, OpenBook};
 use open::{Job, Note};
 pub use types::{
     AnnotationItem, AnnotationKind, AnnotationsSnapshot, BookmarkToggle, ContentsEntry, HighlightColor, HighlightStyle,
-    PagePixels, ReaderContents, ReaderEvent, ReaderFailure, ReaderLayout, ReaderPage, ReaderScreen,
+    PagePixels, ReaderContents, ReaderEvent, ReaderFailure, ReaderLayout, ReaderPage, ReaderScreen, ReaderSelection,
+    SelectionHandle, SelectionHandleGeometry, SelectionRect,
 };
 
 /// An open book. Dropping it without `close_book` still saves, but waits for it.
@@ -115,6 +120,7 @@ struct Session {
     page_map: PageMap,
     contents_pending: bool,
     annotations: Annotations,
+    selection: selection::SelectionState,
     pages: usize,
     columns: u32,
     flows: Vec<u16>,
@@ -354,6 +360,58 @@ impl ReaderSession {
     /// Retries a failed annotation save.
     pub fn retry_annotation_save(&self) -> Result<bool, MobileError> {
         self.with("ReaderSession::retry_annotation_save", Session::retry_annotation_save)
+    }
+
+    /// The active temporary selection, if any, from memory.
+    pub fn selection(&self) -> Result<Option<ReaderSelection>, MobileError> {
+        self.with("ReaderSession::selection", |s| s.selection_snapshot())
+    }
+
+    /// Starts a word selection at page pixel `(x, y)` on the displayed page.
+    /// The `Selection` event carries the word and its handles. False on fixed
+    /// layouts, during a layout, or before a page is shown.
+    pub fn start_selection(&self, x: i32, y: i32) -> Result<bool, MobileError> {
+        self.with("ReaderSession::start_selection", |s| s.start_selection(x, y))
+    }
+
+    /// Starts dragging `handle` of the active selection.
+    pub fn begin_handle_drag(&self, handle: SelectionHandle) -> Result<bool, MobileError> {
+        self.with("ReaderSession::begin_handle_drag", |s| s.begin_handle_drag(handle))
+    }
+
+    /// Moves the dragged handle to page pixel `(x, y)`; updates are coalesced
+    /// while a selection request is in flight.
+    pub fn drag_selection(&self, x: i32, y: i32) -> Result<bool, MobileError> {
+        self.with("ReaderSession::drag_selection", |s| s.drag_selection(x, y))
+    }
+
+    /// Ends the handle drag and lets the final quotation arrive.
+    pub fn end_handle_drag(&self) -> Result<bool, MobileError> {
+        self.with("ReaderSession::end_handle_drag", |s| s.end_handle_drag())
+    }
+
+    /// Clears the active selection; `Selection { selection: None }` follows
+    /// when one was active.
+    pub fn clear_selection(&self) -> Result<bool, MobileError> {
+        self.with("ReaderSession::clear_selection", Session::clear_selection)
+    }
+
+    /// Saves the active selection as a highlight, clears it on success, and
+    /// returns the new annotation's id. None when there is no selection or
+    /// annotations can't save now.
+    pub fn highlight_selection(
+        &self,
+        style: HighlightStyle,
+        color: HighlightColor,
+        note: Option<String>,
+    ) -> Result<Option<String>, MobileError> {
+        self.with("ReaderSession::highlight_selection", |s| s.highlight_selection(style, color, note))
+    }
+
+    /// The id of the painted highlight under page pixel `(x, y)` on the
+    /// displayed page, if any.
+    pub fn annotation_at(&self, x: i32, y: i32) -> Result<Option<String>, MobileError> {
+        self.with("ReaderSession::annotation_at", |s| s.annotation_at(x, y))
     }
 
     /// Saves and closes the book; `Closed` comes once it is written.

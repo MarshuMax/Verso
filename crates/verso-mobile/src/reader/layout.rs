@@ -79,6 +79,7 @@ impl Session {
     /// Starts a generation: nothing of the layout before it counts any more.
     /// A jump under way is made again once the new pages are known.
     pub(super) fn begin_layout(&mut self) {
+        self.clear_selection_state();
         if self.jump != 0 {
             self.pending_jump = self.jump_destination.take();
             self.jump = 0;

@@ -72,6 +72,7 @@ impl Session {
         if !self.laid_out() {
             return false;
         }
+        self.clear_selection_state();
         self.jump = 0;
         self.jump_destination = None;
         self.pending_page = None;
@@ -89,6 +90,7 @@ impl Session {
         if self.phase == Phase::Ended {
             return;
         }
+        self.clear_selection_state();
         // A position jump is the latest choice, over any pending page jump.
         self.pending_page = None;
         if !self.laid_out() {

@@ -243,6 +243,64 @@ pub enum BookmarkToggle {
     NotReady,
 }
 
+/// A rectangle in page pixels (0, 0 at the page's top-left).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct SelectionRect {
+    pub x: i32,
+    pub y: i32,
+    pub width: i32,
+    pub height: i32,
+}
+
+/// Which end of a selection a handle drag moves.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum SelectionHandle {
+    Start,
+    End,
+}
+
+/// Where a selection handle attaches to its line, derived in Rust so the UI
+/// doesn't duplicate the edge and RTL rules.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct SelectionHandleGeometry {
+    /// The point on the line a drag adjusts (page pixels).
+    pub anchor_x: i32,
+    pub anchor_y: i32,
+    /// The logical edge x where the handle's dot sits (page pixels).
+    pub edge_x: i32,
+    /// The line's top for the start handle, or bottom for the end handle.
+    pub edge_y: i32,
+    /// True for the start handle above its line; false for the end below it.
+    pub above: bool,
+    /// False when the handle's endpoint is on another page.
+    pub visible: bool,
+    /// Whether the endpoint was laid out right to left.
+    pub rtl: bool,
+}
+
+/// The active temporary selection on the current page, in page pixels.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct ReaderSelection {
+    pub generation: u64,
+    /// The page whose coordinates `rects` and handles use.
+    pub page: u32,
+    pub text: String,
+    /// The selected line rectangles on `page`, in reading order.
+    pub rects: Vec<SelectionRect>,
+    pub start_visible: bool,
+    pub end_visible: bool,
+    pub start_rtl: bool,
+    pub end_rtl: bool,
+    pub start_position: String,
+    pub end_position: String,
+    /// Where the selection starts, which may be an earlier page.
+    pub start_page: u32,
+    pub start_handle: SelectionHandleGeometry,
+    pub end_handle: SelectionHandleGeometry,
+    /// Whether `highlight_selection` can save it as a highlight now.
+    pub can_save: bool,
+}
+
 /// Events returned by `ReaderSession::drain`.
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Enum)]
 pub enum ReaderEvent {
@@ -265,6 +323,10 @@ pub enum ReaderEvent {
     /// The book's highlights and bookmarks loaded, resolved, or changed.
     Annotations {
         annotations: AnnotationsSnapshot,
+    },
+    /// The temporary selection was made, changed, or cleared.
+    Selection {
+        selection: Option<ReaderSelection>,
     },
     /// Loading the book's annotations failed; nothing can be saved.
     AnnotationsLoadFailed {
