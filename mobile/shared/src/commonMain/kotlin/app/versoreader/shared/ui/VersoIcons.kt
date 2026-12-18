@@ -318,4 +318,127 @@ object VersoIcons {
             }
         }.build()
     }
+
+    val Contents: ImageVector by lazy {
+        ImageVector.Builder(
+            name = "Contents",
+            defaultWidth = 24.dp,
+            defaultHeight = 24.dp,
+            viewportWidth = 24f,
+            viewportHeight = 24f,
+        ).apply {
+            path(fill = SolidColor(Color.Black)) {
+                // Three bulleted rows.
+                moveTo(3f, 5f)
+                horizontalLineTo(5f)
+                verticalLineTo(7f)
+                horizontalLineTo(3f)
+                close()
+                moveTo(7f, 5f)
+                horizontalLineTo(21f)
+                verticalLineTo(7f)
+                horizontalLineTo(7f)
+                close()
+                moveTo(3f, 11f)
+                horizontalLineTo(5f)
+                verticalLineTo(13f)
+                horizontalLineTo(3f)
+                close()
+                moveTo(7f, 11f)
+                horizontalLineTo(21f)
+                verticalLineTo(13f)
+                horizontalLineTo(7f)
+                close()
+                moveTo(3f, 17f)
+                horizontalLineTo(5f)
+                verticalLineTo(19f)
+                horizontalLineTo(3f)
+                close()
+                moveTo(7f, 17f)
+                horizontalLineTo(21f)
+                verticalLineTo(19f)
+                horizontalLineTo(7f)
+                close()
+            }
+        }.build()
+    }
+
+    val GoTo: ImageVector by lazy {
+        ImageVector.Builder(
+            name = "GoTo",
+            defaultWidth = 24.dp,
+            defaultHeight = 24.dp,
+            viewportWidth = 24f,
+            viewportHeight = 24f,
+        ).apply {
+            path(fill = SolidColor(Color.Black)) {
+                moveTo(12f, 4f)
+                lineTo(10.59f, 5.41f)
+                lineTo(16.17f, 11f)
+                horizontalLineTo(4f)
+                verticalLineTo(13f)
+                horizontalLineTo(16.17f)
+                lineTo(10.59f, 18.59f)
+                lineTo(12f, 20f)
+                lineTo(20f, 12f)
+                close()
+            }
+        }.build()
+    }
+
+    val Settings: ImageVector by lazy {
+        ImageVector.Builder(
+            name = "Settings",
+            defaultWidth = 24.dp,
+            defaultHeight = 24.dp,
+            viewportWidth = 24f,
+            viewportHeight = 24f,
+        ).apply {
+            path(fill = SolidColor(Color.Black)) {
+                // Three tuning sliders.
+                moveTo(3f, 17f)
+                verticalLineTo(19f)
+                horizontalLineTo(9f)
+                verticalLineTo(17f)
+                close()
+                moveTo(3f, 5f)
+                verticalLineTo(7f)
+                horizontalLineTo(13f)
+                verticalLineTo(5f)
+                close()
+                moveTo(13f, 21f)
+                verticalLineTo(19f)
+                horizontalLineTo(21f)
+                verticalLineTo(17f)
+                horizontalLineTo(13f)
+                verticalLineTo(15f)
+                horizontalLineTo(11f)
+                verticalLineTo(21f)
+                close()
+                moveTo(7f, 9f)
+                verticalLineTo(11f)
+                horizontalLineTo(3f)
+                verticalLineTo(13f)
+                horizontalLineTo(7f)
+                verticalLineTo(15f)
+                horizontalLineTo(9f)
+                verticalLineTo(9f)
+                close()
+                moveTo(21f, 13f)
+                verticalLineTo(11f)
+                horizontalLineTo(11f)
+                verticalLineTo(13f)
+                close()
+                moveTo(15f, 9f)
+                horizontalLineTo(17f)
+                verticalLineTo(7f)
+                horizontalLineTo(21f)
+                verticalLineTo(5f)
+                horizontalLineTo(17f)
+                verticalLineTo(3f)
+                horizontalLineTo(15f)
+                close()
+            }
+        }.build()
+    }
 }

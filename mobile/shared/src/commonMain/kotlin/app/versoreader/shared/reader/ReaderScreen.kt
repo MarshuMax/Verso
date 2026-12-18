@@ -54,6 +54,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import app.versoreader.shared.core.ContentsEntry
+import app.versoreader.shared.core.Theme
 import app.versoreader.shared.i18n.tr
 import app.versoreader.shared.ui.VersoIcons
 import kotlin.math.abs
@@ -66,21 +68,60 @@ private const val SLIDE_MS = 200
 private const val SPRING_BACK_MS = 150
 private const val LOADING_DELAY_MS = 300L
 
+/** The reader's callbacks, grouped to keep the screen signature short. */
+data class ReaderActions(
+    val onTap: (Float) -> Unit,
+    val onTurn: (forward: Boolean, initialProgress: Float) -> Unit,
+    val onSlideFrame: (Long) -> Unit,
+    val onSlideFinished: (Long) -> Unit,
+    val onBack: () -> Unit,
+    val onProgress: (Int) -> Unit,
+    val onNoticeShown: (Long) -> Unit,
+    val onContents: () -> Unit,
+    val onGoTo: () -> Unit,
+    val onSettings: () -> Unit,
+    val onDismissSheet: () -> Unit,
+    val onContentsEntry: (ContentsEntry) -> Unit,
+    val onGoToPage: (String) -> Boolean,
+    val onGoToPercent: (String) -> Boolean,
+    val onThemeChange: (Theme) -> Unit,
+    val onFontChange: (String) -> Unit,
+    val onFontSizeChange: (Float) -> Unit,
+    val onMarginsChange: (Int) -> Unit,
+    val onLineSpacingChange: (Int) -> Unit,
+)
+
 /** The reading screen: the current page, tap zones, swipes and the bars. */
-@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 fun ReaderScreen(
     state: ReaderUiState,
     viewport: ReaderViewport,
-    onTap: (Float) -> Unit,
-    onTurn: (forward: Boolean, initialProgress: Float) -> Unit,
-    onSlideFrame: (Long) -> Unit,
-    onSlideFinished: (Long) -> Unit,
-    onBack: () -> Unit,
-    onProgress: (Int) -> Unit,
-    onNoticeShown: (Long) -> Unit,
+    actions: ReaderActions,
 ) {
-    BackHandler(enabled = true) { onBack() }
+    val fixed = state.layout?.fixed == true
+    val theme = if (fixed) Theme.Light else state.settings?.theme ?: Theme.Light
+    val colorScheme = remember(theme) { readerColorScheme(theme) }
+    MaterialTheme(colorScheme = colorScheme) {
+        ReaderScreenBody(state, viewport, actions)
+    }
+}
+
+@OptIn(ExperimentalComposeUiApi::class)
+@Composable
+private fun ReaderScreenBody(
+    state: ReaderUiState,
+    viewport: ReaderViewport,
+    actions: ReaderActions,
+) {
+    val onTap = actions.onTap
+    val onTurn = actions.onTurn
+    val onSlideFrame = actions.onSlideFrame
+    val onSlideFinished = actions.onSlideFinished
+    val onBack = actions.onBack
+    val onNoticeShown = actions.onNoticeShown
+    BackHandler(enabled = true) {
+        if (state.sheet != null) actions.onDismissSheet() else onBack()
+    }
     val rtl = state.layout?.rtl == true
     val background = state.layout?.let { Color(it.backgroundColor) } ?: MaterialTheme.colorScheme.background
     val slide = state.slide
@@ -274,8 +315,23 @@ fun ReaderScreen(
             ReaderBars(
                 state = state,
                 viewport = viewport,
-                onBack = onBack,
-                onProgress = onProgress,
+                actions = actions,
+            )
+        }
+        val sheet = state.sheet
+        if (sheet != null) {
+            ReaderSheetsHost(
+                sheet = sheet,
+                state = state,
+                onDismiss = actions.onDismissSheet,
+                onContentsEntry = actions.onContentsEntry,
+                onGoToPage = actions.onGoToPage,
+                onGoToPercent = actions.onGoToPercent,
+                onThemeChange = actions.onThemeChange,
+                onFontChange = actions.onFontChange,
+                onFontSizeChange = actions.onFontSizeChange,
+                onMarginsChange = actions.onMarginsChange,
+                onLineSpacingChange = actions.onLineSpacingChange,
             )
         }
     }
@@ -297,8 +353,7 @@ private fun DrawScope.drawPageFrame(bitmap: ImageBitmap?, viewport: ReaderViewpo
 private fun ReaderBars(
     state: ReaderUiState,
     viewport: ReaderViewport,
-    onBack: () -> Unit,
-    onProgress: (Int) -> Unit,
+    actions: ReaderActions,
 ) {
     val density = LocalDensity.current
     val startInset = with(density) { viewport.left.toDp() }
@@ -329,7 +384,7 @@ private fun ReaderBars(
                     .padding(horizontal = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                IconButton(onClick = onBack) {
+                IconButton(onClick = actions.onBack) {
                     Icon(VersoIcons.ArrowBack, contentDescription = tr("reader-back"))
                 }
                 Text(
@@ -337,8 +392,17 @@ private fun ReaderBars(
                     style = MaterialTheme.typography.titleMedium,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f).padding(end = 12.dp),
+                    modifier = Modifier.weight(1f).padding(start = 4.dp),
                 )
+                IconButton(onClick = actions.onContents) {
+                    Icon(VersoIcons.Contents, contentDescription = tr("reader-contents"))
+                }
+                IconButton(onClick = actions.onGoTo) {
+                    Icon(VersoIcons.GoTo, contentDescription = tr("reader-go-to"))
+                }
+                IconButton(onClick = actions.onSettings) {
+                    Icon(VersoIcons.Settings, contentDescription = tr("reader-settings"))
+                }
             }
         }
         Surface(
@@ -380,7 +444,7 @@ private fun ReaderBars(
                     },
                     onValueChangeFinished = {
                         sliderDragging = false
-                        onProgress(sliderValue.roundToInt().coerceIn(0, 10_000))
+                        actions.onProgress(sliderValue.roundToInt().coerceIn(0, 10_000))
                     },
                     enabled = layout != null && layout.pages > 1,
                     valueRange = 0f..10_000f,

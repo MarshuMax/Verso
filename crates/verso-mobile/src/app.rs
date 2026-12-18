@@ -210,6 +210,19 @@ impl App {
         self.guarded("App::settings_saves", || Ok(self.settings.saves()))
     }
 
+    /// The registered book font families, sorted. Empty until the book
+    /// engine has started with the first book open.
+    pub fn available_fonts(&self) -> Result<Vec<String>, MobileError> {
+        self.guarded("App::available_fonts", || {
+            let thread = self.book_thread.lock_unpoisoned().clone();
+            let mut names: Vec<String> =
+                thread.map(|thread| thread.fonts().into_iter().map(|face| face.name).collect()).unwrap_or_default();
+            names.sort();
+            names.dedup();
+            Ok(names)
+        })
+    }
+
     /// Android's connectivity changed: the core sees it from the next `link()`.
     pub fn set_network_link(&self, link: NetworkLink) -> Result<(), MobileError> {
         self.guarded("App::set_network_link", || {

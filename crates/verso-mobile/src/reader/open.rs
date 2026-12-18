@@ -8,7 +8,7 @@ use verso_core::device;
 use verso_core::document::background::{BackgroundLayout, Event, Job as LayoutJob};
 use verso_core::document::thread::{Command, Reply, Worker};
 use verso_core::document::typography::TextShaping;
-use verso_core::document::{CreEngine, Layout, Metadata, Paths};
+use verso_core::document::{CreEngine, FontFace, Layout, Metadata, Paths};
 use verso_core::gfx::ColorMode;
 use verso_core::library::Book;
 use verso_core::library::format::BookFormat;
@@ -109,6 +109,11 @@ impl BookThread {
 
     pub(super) fn dpi(&self) -> u32 {
         self.dpi
+    }
+
+    /// The book engine's registered font faces; empty until it starts.
+    pub(crate) fn fonts(&self) -> Vec<FontFace> {
+        self.worker.lock_unpoisoned().fonts()
     }
 }
 

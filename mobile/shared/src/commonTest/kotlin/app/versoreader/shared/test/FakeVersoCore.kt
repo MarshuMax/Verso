@@ -1,5 +1,7 @@
 package app.versoreader.shared.test
 
+import app.versoreader.shared.core.BarItem
+import app.versoreader.shared.core.BarSettings
 import app.versoreader.shared.core.BookDetails
 import app.versoreader.shared.core.BookStatus
 import app.versoreader.shared.core.HomeSnapshot
@@ -12,9 +14,17 @@ import app.versoreader.shared.core.LibraryQuery
 import app.versoreader.shared.core.LibrarySnapshot
 import app.versoreader.shared.core.LibraryStatus
 import app.versoreader.shared.core.OpenReaderResult
+import app.versoreader.shared.core.PageLayoutSettings
+import app.versoreader.shared.core.ParagraphsMode
+import app.versoreader.shared.core.PhoneSettings
+import app.versoreader.shared.core.ProgressLineMode
 import app.versoreader.shared.core.ReaderScreen
 import app.versoreader.shared.core.ReaderSession
 import app.versoreader.shared.core.Strings
+import app.versoreader.shared.core.TapZone
+import app.versoreader.shared.core.TextAlignment
+import app.versoreader.shared.core.Theme
+import app.versoreader.shared.core.TypographySettings
 import app.versoreader.shared.core.VersoCore
 import kotlin.coroutines.resume
 import kotlinx.coroutines.CancellableContinuation
@@ -31,6 +41,11 @@ class FakeVersoCore : VersoCore {
     override val libraryStatus = MutableStateFlow<LibraryStatus?>(null)
     override val homeSnapshot = MutableStateFlow<HomeSnapshot?>(null)
     override val libraryEvents = MutableSharedFlow<LibraryEvent>(extraBufferCapacity = 64)
+
+    /** The current settings returned by [settings] and replaced by [updateSettings]. */
+    var phoneSettings: PhoneSettings = defaultPhoneSettings()
+    val settingsUpdates = mutableListOf<PhoneSettings>()
+    var fonts: List<String> = listOf("Literata", "Noto Serif")
 
     val rescans = MutableStateFlow(0)
     var nextCoverRequest = 0L
@@ -63,6 +78,16 @@ class FakeVersoCore : VersoCore {
             groups = groups,
         )
     }
+
+    override suspend fun settings(): PhoneSettings? = phoneSettings
+
+    override suspend fun updateSettings(settings: PhoneSettings): PhoneSettings? {
+        settingsUpdates += settings
+        phoneSettings = settings
+        return settings
+    }
+
+    override suspend fun availableFonts(): List<String> = fonts
 
     override suspend fun bookDetails(id: String): BookDetails? =
         detailsById[id] ?: librarySnapshot.value?.books?.firstOrNull { it.id == id }?.let { book ->
@@ -131,4 +156,35 @@ data class ImportCall(
     val displayName: String,
     val mimeType: String?,
     val requestId: Long,
+)
+
+private fun defaultPhoneSettings() = PhoneSettings(
+    typography = TypographySettings(
+        font = "Literata",
+        sizePt = 10f,
+        weight = 400,
+        contrast = 0,
+        lineSpacing = 120,
+        wordSpacing = 100,
+        paragraphs = ParagraphsMode.Book,
+        spacedIndent = false,
+        paragraphSpacing = 60,
+        alignment = TextAlignment.Book,
+        hyphenate = true,
+        bookStyles = true,
+        bookMargins = true,
+    ),
+    pageLayout = PageLayoutSettings(
+        top = BarSettings(on = false, left = BarItem.BookTitle, center = null, right = BarItem.Clock24h),
+        bottom = BarSettings(on = true, left = BarItem.ChapterTitle, center = BarItem.PageTotal, right = BarItem.Percent),
+        progress = ProgressLineMode.Bottom,
+        chapterMarks = true,
+        twoPages = false,
+        marginsSides = 3,
+        marginsTop = 2,
+        marginsBottom = 2,
+    ),
+    tapZones = TapZone.Standard,
+    theme = Theme.Light,
+    language = "en",
 )

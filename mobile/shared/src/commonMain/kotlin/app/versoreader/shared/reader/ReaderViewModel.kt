@@ -3,14 +3,18 @@ package app.versoreader.shared.reader
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import app.versoreader.shared.core.ContentsEntry
 import app.versoreader.shared.core.OpenReaderResult
 import app.versoreader.shared.core.PagePixels
+import app.versoreader.shared.core.PhoneSettings
+import app.versoreader.shared.core.ReaderContents
 import app.versoreader.shared.core.ReaderEvent
 import app.versoreader.shared.core.ReaderFailure
 import app.versoreader.shared.core.ReaderLayout
 import app.versoreader.shared.core.ReaderPage
 import app.versoreader.shared.core.ReaderScreen
 import app.versoreader.shared.core.ReaderSession
+import app.versoreader.shared.core.Theme
 import app.versoreader.shared.core.VersoCore
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.coroutines.coroutineContext
@@ -25,6 +29,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 /** A page with its decoded bitmap. */
 data class ReaderPageImage(val page: ReaderPage, val bitmap: ImageBitmap?)
@@ -45,6 +51,9 @@ enum class ReaderMessage { PageFailed, Failed, SaveFailed }
 
 data class ReaderNotice(val id: Long, val message: ReaderMessage)
 
+/** A bottom sheet over the reader page. */
+enum class ReaderSheet { Contents, GoTo, Settings }
+
 data class ReaderUiState(
     /** The reader screen should cover the library. */
     val visible: Boolean = false,
@@ -56,6 +65,13 @@ data class ReaderUiState(
     val previous: ReaderPageImage? = null,
     val next: ReaderPageImage? = null,
     val barsVisible: Boolean = false,
+    val sheet: ReaderSheet? = null,
+    /** The bound book's latest table of contents. */
+    val contents: ReaderContents? = null,
+    /** The saved phone settings; null until read. */
+    val settings: PhoneSettings? = null,
+    /** The book font families the engine registered, sorted. */
+    val availableFonts: List<String> = emptyList(),
     val failure: ReaderFailure? = null,
     val notice: ReaderNotice? = null,
 )
@@ -109,6 +125,7 @@ class ReaderViewModel(
     private var leaving = false
     private var saveFailureReported = false
     private var noticeSequence = 0L
+    private val settingsLock = Mutex()
 
     private val cache = LinkedHashMap<PageKey, CachedFrame>()
     private var desiredKeys: Set<PageKey> = emptySet()
@@ -142,6 +159,7 @@ class ReaderViewModel(
                 }
             }
         }
+        viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) { loadSettings() }
     }
 
     /** Opens [bookId], closing a different open book first. */
@@ -221,7 +239,9 @@ class ReaderViewModel(
         pendingTurns.clear()
         turnJob?.cancel()
         turnJob = null
-        _state.update { it.copy(visible = false, failure = reason, barsVisible = false) }
+        _state.update {
+            it.copy(visible = false, failure = reason, barsVisible = false, sheet = null, contents = null)
+        }
     }
 
     /** The book is closing for good or for a switch; the app leaves the reader. */
@@ -231,7 +251,7 @@ class ReaderViewModel(
         pendingTurns.clear()
         turnJob?.cancel()
         turnJob = null
-        _state.update { it.copy(visible = false, barsVisible = false) }
+        _state.update { it.copy(visible = false, barsVisible = false, sheet = null) }
         if (session == null) return
         viewModelScope.launch {
             try {
@@ -267,9 +287,83 @@ class ReaderViewModel(
     }
 
     fun toggleBars() {
-        val visible = !_state.value.barsVisible
+        val current = _state.value
+        if (current.sheet != null) {
+            dismissSheet()
+            return
+        }
+        val visible = !current.barsVisible
         _state.update { it.copy(barsVisible = visible) }
         bound?.setCovered(visible)
+    }
+
+    fun openContents() = openSheet(ReaderSheet.Contents)
+
+    fun openGoTo() = openSheet(ReaderSheet.GoTo)
+
+    fun openSettingsSheet() {
+        openSheet(ReaderSheet.Settings)
+        refreshFonts()
+    }
+
+    fun dismissSheet() {
+        val current = _state.value
+        if (current.sheet == null) return
+        _state.update { it.copy(sheet = null) }
+        if (!current.barsVisible) bound?.setCovered(false)
+    }
+
+    private fun openSheet(sheet: ReaderSheet) {
+        if (leaving) return
+        val current = _state.value
+        if (current.sheet == sheet) return
+        val wasCovered = current.barsVisible || current.sheet != null
+        _state.update { it.copy(sheet = sheet, barsVisible = true) }
+        if (!wasCovered) bound?.setCovered(true)
+    }
+
+    private fun refreshFonts() {
+        viewModelScope.launch {
+            val fonts = core.availableFonts()
+            _state.update { it.copy(availableFonts = fonts) }
+        }
+    }
+
+    /** Changes the reading theme, saves it and lays the book out again once. */
+    fun setTheme(theme: Theme) = editSettings { it.copy(theme = theme) }
+
+    fun setFont(font: String) = editSettings { it.copy(typography = it.typography.copy(font = font)) }
+
+    fun setFontSize(sizePt: Float) = editSettings {
+        it.copy(typography = it.typography.copy(sizePt = sizePt.coerceIn(6f, 48f)))
+    }
+
+    fun setLineSpacing(lineSpacing: Int) = editSettings {
+        it.copy(typography = it.typography.copy(lineSpacing = lineSpacing.coerceIn(90, 200)))
+    }
+
+    fun setMargins(mm: Int) = editSettings {
+        it.copy(pageLayout = it.pageLayout.copy(marginsSides = mm.coerceIn(2, 20)))
+    }
+
+    private fun editSettings(transform: (PhoneSettings) -> PhoneSettings) {
+        if (_state.value.layout?.fixed == true) return
+        viewModelScope.launch {
+            settingsLock.withLock {
+                if (_state.value.layout?.fixed == true) return@withLock
+                val current = _state.value.settings ?: core.settings() ?: return@withLock
+                val updated = transform(current)
+                if (updated == current) return@withLock
+                val saved = core.updateSettings(updated) ?: return@withLock
+                _state.update { it.copy(settings = saved) }
+                bound?.settingsChanged()
+            }
+        }
+    }
+
+    private suspend fun loadSettings() {
+        val loaded = core.settings() ?: return
+        _state.update { it.copy(settings = loaded) }
     }
 
     fun dismissFailure() {
@@ -336,8 +430,49 @@ class ReaderViewModel(
     }
 
     fun goToProgress(progress: Int) {
-        val session = bound ?: return
-        if (leaving) return
+        val session = prepareJump() ?: return
+        session.goToProgress(progress.coerceIn(0, 10_000))
+    }
+
+    /** Moves to the 1-based [page]; false when it isn't a page of the current layout. */
+    fun goToPage(page: Int): Boolean {
+        val layout = _state.value.layout ?: return false
+        if (page !in 1..layout.pages) return false
+        val session = prepareJump() ?: return false
+        session.goToPage(page - 1)
+        finishJump()
+        return true
+    }
+
+    /** Moves to a 1-based page typed by the user; false when it isn't valid. */
+    fun goToPage(input: String): Boolean = input.trim().toIntOrNull()?.let(::goToPage) ?: false
+
+    /** Moves to [percent] (0..100) of the book; false outside that range. */
+    fun goToPercent(percent: Int): Boolean {
+        if (percent !in 0..100) return false
+        val session = prepareJump() ?: return false
+        session.goToProgress(percent * 100)
+        finishJump()
+        return true
+    }
+
+    /** Moves to a percentage typed by the user; false when it isn't valid. */
+    fun goToPercent(input: String): Boolean = input.trim().toIntOrNull()?.let(::goToPercent) ?: false
+
+    /** Jumps to a contents entry by position, or by page when it has none, and closes the sheet. */
+    fun selectContentsEntry(entry: ContentsEntry) {
+        val session = prepareJump() ?: return
+        if (entry.position.isNotEmpty()) {
+            session.goToPosition(entry.position)
+        } else {
+            session.goToPage(entry.page.coerceAtLeast(0))
+        }
+        finishJump()
+    }
+
+    private fun prepareJump(): ReaderSession? {
+        val session = bound ?: return null
+        if (leaving) return null
         pendingTurns.clear()
         turnJob?.cancel()
         turnJob = null
@@ -346,7 +481,15 @@ class ReaderViewModel(
         activeTurn = null
         if (slide != null) snapshotSlide()
         presented = null
-        session.goToProgress(progress.coerceIn(0, 10_000))
+        return session
+    }
+
+    /** Returns to the page with the bars and any sheet hidden. */
+    private fun finishJump() {
+        val current = _state.value
+        val wasCovered = current.barsVisible || current.sheet != null
+        _state.update { it.copy(sheet = null, barsVisible = false) }
+        if (wasCovered) bound?.setCovered(false)
     }
 
     fun onSlideFrame(id: Long) {
@@ -402,7 +545,8 @@ class ReaderViewModel(
         bound = session
         leaving = false
         sessionOpenedScreen = openedScreen
-        _state.update { it.copy(visible = true, barsVisible = false) }
+        _state.update { it.copy(visible = true, barsVisible = false, sheet = null) }
+        if (_state.value.settings == null) viewModelScope.launch { loadSettings() }
         resizeBoundToLatest(session)
         sessionJobs += viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
             session.layout.collect { layout ->
@@ -418,6 +562,11 @@ class ReaderViewModel(
         sessionJobs += viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
             session.page.collect { page ->
                 if (page != null && bound === session) pages.trySend(page)
+            }
+        }
+        sessionJobs += viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
+            session.contents.collect { contents ->
+                if (bound === session) _state.update { it.copy(contents = contents) }
             }
         }
         sessionJobs += viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
@@ -465,6 +614,8 @@ class ReaderViewModel(
                 previous = null,
                 next = null,
                 barsVisible = false,
+                sheet = null,
+                contents = null,
                 notice = null,
             )
         }
@@ -485,7 +636,9 @@ class ReaderViewModel(
             }
             is ReaderEvent.OpenFailed -> {
                 platform.logDebug("Reader", "open failed: ${event.reason} (${event.detail})")
-                _state.update { it.copy(visible = false, failure = event.reason, barsVisible = false) }
+                _state.update {
+                    it.copy(visible = false, failure = event.reason, barsVisible = false, sheet = null, contents = null)
+                }
                 session.requestClose()
             }
             is ReaderEvent.Failed -> {

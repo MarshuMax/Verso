@@ -1,0 +1,80 @@
+package app.versoreader.shared.core
+
+/** A phone reader's colour theme. */
+enum class Theme { Light, Sepia, Dark, Black }
+
+/** Which reading direction a tap in the page does. */
+enum class TapZone { Standard, Mirrored, Halves }
+
+/** How paragraphs are set apart. */
+enum class ParagraphsMode { Book, Indented, Spaced }
+
+/** Text alignment. */
+enum class TextAlignment { Book, Left, Justify }
+
+/** Which bar edge shows the reading progress line. */
+enum class ProgressLineMode { Off, Top, Bottom }
+
+/** What one of a bar's three slots can show. */
+enum class BarItem {
+    ChapterTitle,
+    ChapterPagesLeft,
+    BookTitle,
+    Author,
+    PagesLeft,
+    PageInChapter,
+    TimeLeftChapter,
+    Percent,
+    PageTotal,
+    BookPage,
+    TimeLeftBook,
+    Clock24h,
+    Clock12h,
+    Battery,
+}
+
+/** One bar's settings. */
+data class BarSettings(
+    val on: Boolean,
+    val left: BarItem?,
+    val center: BarItem?,
+    val right: BarItem?,
+)
+
+/** Typography settings as the UI edits them. */
+data class TypographySettings(
+    val font: String,
+    val sizePt: Float,
+    val weight: Int,
+    val contrast: Int,
+    val lineSpacing: Int,
+    val wordSpacing: Int,
+    val paragraphs: ParagraphsMode,
+    val spacedIndent: Boolean,
+    val paragraphSpacing: Int,
+    val alignment: TextAlignment,
+    val hyphenate: Boolean,
+    val bookStyles: Boolean,
+    val bookMargins: Boolean,
+)
+
+/** Page layout settings as the UI edits them. */
+data class PageLayoutSettings(
+    val top: BarSettings,
+    val bottom: BarSettings,
+    val progress: ProgressLineMode,
+    val chapterMarks: Boolean,
+    val twoPages: Boolean,
+    val marginsSides: Int,
+    val marginsTop: Int,
+    val marginsBottom: Int,
+)
+
+/** The phone settings crossing the bridge. */
+data class PhoneSettings(
+    val typography: TypographySettings,
+    val pageLayout: PageLayoutSettings,
+    val tapZones: TapZone,
+    val theme: Theme,
+    val language: String,
+)

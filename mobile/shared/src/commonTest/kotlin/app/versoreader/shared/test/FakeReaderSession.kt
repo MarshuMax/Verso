@@ -37,6 +37,8 @@ class FakeReaderSession(
 
     val presented = mutableListOf<ReaderPage>()
     val positions = mutableListOf<String>()
+    val pageJumps = mutableListOf<Int>()
+    val progressJumps = mutableListOf<Int>()
     val sizes = mutableListOf<ReaderScreen>()
     val covered = mutableListOf<Boolean>()
     val neighbourCalls = mutableListOf<Boolean>()
@@ -92,10 +94,12 @@ class FakeReaderSession(
     }
 
     override fun goToPage(page: Int) {
+        pageJumps += page
         pageAt(page)?.let { this.page.value = it }
     }
 
     override fun goToProgress(progress: Int) {
+        progressJumps += progress
         layout.value?.let { goToPage((progress * it.pages / 10_000).coerceAtMost(it.pages - 1)) }
     }
 

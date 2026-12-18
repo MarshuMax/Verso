@@ -19,6 +19,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -49,6 +50,7 @@ import app.versoreader.shared.library.LibraryScreen
 import app.versoreader.shared.library.LibraryUiState
 import app.versoreader.shared.library.LibraryViewModel
 import app.versoreader.shared.reader.PageDecoder
+import app.versoreader.shared.reader.ReaderActions
 import app.versoreader.shared.reader.ReaderDisplay
 import app.versoreader.shared.reader.ReaderScreen
 import app.versoreader.shared.reader.ReaderViewModel
@@ -99,6 +101,29 @@ fun App(
                         val libraryState by libraryViewModel.state.collectAsState()
                         val importState by importViewModel.state.collectAsState()
                         val readerState by readerViewModel.state.collectAsState()
+                        val readerActions = remember(readerViewModel) {
+                            ReaderActions(
+                                onTap = readerViewModel::onTap,
+                                onTurn = readerViewModel::turn,
+                                onSlideFrame = readerViewModel::onSlideFrame,
+                                onSlideFinished = readerViewModel::onSlideFinished,
+                                onBack = readerViewModel::leave,
+                                onProgress = readerViewModel::goToProgress,
+                                onNoticeShown = readerViewModel::noticeShown,
+                                onContents = readerViewModel::openContents,
+                                onGoTo = readerViewModel::openGoTo,
+                                onSettings = readerViewModel::openSettingsSheet,
+                                onDismissSheet = readerViewModel::dismissSheet,
+                                onContentsEntry = readerViewModel::selectContentsEntry,
+                                onGoToPage = { readerViewModel.goToPage(it) },
+                                onGoToPercent = { readerViewModel.goToPercent(it) },
+                                onThemeChange = readerViewModel::setTheme,
+                                onFontChange = readerViewModel::setFont,
+                                onFontSizeChange = readerViewModel::setFontSize,
+                                onMarginsChange = readerViewModel::setMargins,
+                                onLineSpacingChange = readerViewModel::setLineSpacing,
+                            )
+                        }
                         val openBook: (BookItem) -> Unit = { book ->
                             readerViewModel.open(book.id, viewport.screen)
                         }
@@ -167,13 +192,7 @@ fun App(
                                     ReaderScreen(
                                         state = readerState,
                                         viewport = viewport,
-                                        onTap = readerViewModel::onTap,
-                                        onTurn = readerViewModel::turn,
-                                        onSlideFrame = readerViewModel::onSlideFrame,
-                                        onSlideFinished = readerViewModel::onSlideFinished,
-                                        onBack = readerViewModel::leave,
-                                        onProgress = readerViewModel::goToProgress,
-                                        onNoticeShown = readerViewModel::noticeShown,
+                                        actions = readerActions,
                                     )
                                 }
                             }

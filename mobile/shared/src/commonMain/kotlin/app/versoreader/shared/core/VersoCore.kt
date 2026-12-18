@@ -60,6 +60,15 @@ interface VersoCore {
      */
     suspend fun importBook(fd: Int, displayName: String, mimeType: String?): ImportResult
 
+    /** The saved phone settings, resolved and normalized; null if unavailable. */
+    suspend fun settings(): PhoneSettings?
+
+    /** Saves phone settings and returns the normalized result; null when it failed. */
+    suspend fun updateSettings(settings: PhoneSettings): PhoneSettings?
+
+    /** The registered book font family names, sorted; empty before the engine starts. */
+    suspend fun availableFonts(): List<String>
+
     /** The one open reader session; null until a book opens and once it ended. */
     val reader: StateFlow<ReaderSession?>
 

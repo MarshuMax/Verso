@@ -1,8 +1,11 @@
 package app.versoreader.shared.reader
 
 import androidx.lifecycle.viewModelScope
+import app.versoreader.shared.core.ContentsEntry
+import app.versoreader.shared.core.ReaderContents
 import app.versoreader.shared.core.ReaderEvent
 import app.versoreader.shared.core.ReaderScreen
+import app.versoreader.shared.core.Theme
 import app.versoreader.shared.test.FakePageDecoder
 import app.versoreader.shared.test.FakeReaderSession
 import app.versoreader.shared.test.FakeVersoCore
@@ -235,6 +238,153 @@ class ReaderViewModelTest {
 
         val session = core.reader.value as FakeReaderSession
         assertEquals(listOf(landscape), session.sizes)
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun aSettingsChangeSavesAndRelayoutsOnce() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val viewModel = ReaderViewModel(core, FakePageDecoder())
+        val session = open(core, viewModel)
+        advanceUntilIdle()
+        assertNotNull(viewModel.state.value.settings)
+
+        var expected = 0
+        viewModel.setTheme(Theme.Dark)
+        advanceUntilIdle()
+        expected += 1
+        assertEquals(Theme.Dark, core.phoneSettings.theme)
+        assertEquals(Theme.Dark, viewModel.state.value.settings?.theme)
+        assertEquals(expected, session.settingsChanges)
+
+        viewModel.setFont("Noto Serif")
+        advanceUntilIdle()
+        expected += 1
+        assertEquals("Noto Serif", core.phoneSettings.typography.font)
+        assertEquals(expected, session.settingsChanges)
+
+        viewModel.setFontSize(14f)
+        advanceUntilIdle()
+        expected += 1
+        assertEquals(14f, core.phoneSettings.typography.sizePt)
+        assertEquals(expected, session.settingsChanges)
+
+        viewModel.setMargins(6)
+        advanceUntilIdle()
+        expected += 1
+        assertEquals(6, core.phoneSettings.pageLayout.marginsSides)
+        assertEquals(expected, session.settingsChanges)
+
+        viewModel.setLineSpacing(140)
+        advanceUntilIdle()
+        expected += 1
+        assertEquals(140, core.phoneSettings.typography.lineSpacing)
+        assertEquals(expected, session.settingsChanges)
+        assertEquals(expected, core.settingsUpdates.size)
+        assertEquals("en", core.phoneSettings.language, "other settings stay as they were")
+
+        // A setting already at that value saves nothing and lays out nothing.
+        viewModel.setTheme(Theme.Dark)
+        advanceUntilIdle()
+        assertEquals(expected, session.settingsChanges)
+        assertEquals(expected, core.settingsUpdates.size)
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun fixedBooksIgnoreReadingSettings() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val viewModel = ReaderViewModel(core, FakePageDecoder())
+        val session = open(core, viewModel)
+        advanceUntilIdle()
+        session.layout.value = session.layout.value!!.copy(fixed = true)
+        advanceUntilIdle()
+
+        viewModel.setTheme(Theme.Dark)
+        viewModel.setFontSize(18f)
+        advanceUntilIdle()
+        assertEquals(0, session.settingsChanges)
+        assertTrue(core.settingsUpdates.isEmpty())
+        assertEquals(Theme.Light, viewModel.state.value.settings?.theme)
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun contentsNavigateByPositionOrPageAndCloseTheSheet() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val viewModel = ReaderViewModel(core, FakePageDecoder())
+        val session = open(core, viewModel)
+        advanceUntilIdle()
+        val generation = session.layout.value!!.generation
+        val contents = ReaderContents(
+            generation = generation,
+            pending = false,
+            entries = listOf(
+                ContentsEntry("Chapter 1", 1, 0, "/body/DocFragment[1]"),
+                ContentsEntry("Chapter 2", 2, 4, ""),
+            ),
+        )
+        session.contents.value = contents
+        advanceUntilIdle()
+        assertEquals(contents, viewModel.state.value.contents)
+
+        viewModel.openContents()
+        assertEquals(ReaderSheet.Contents, viewModel.state.value.sheet)
+        assertTrue(viewModel.state.value.barsVisible)
+        assertEquals(listOf(true), session.covered)
+
+        viewModel.selectContentsEntry(contents.entries[0])
+        advanceUntilIdle()
+        assertEquals(listOf("/body/DocFragment[1]"), session.positions)
+        assertTrue(session.pageJumps.isEmpty())
+        assertNull(viewModel.state.value.sheet)
+        assertFalse(viewModel.state.value.barsVisible)
+        assertEquals(listOf(true, false), session.covered)
+
+        viewModel.openContents()
+        viewModel.selectContentsEntry(contents.entries[1])
+        advanceUntilIdle()
+        assertEquals(listOf(4), session.pageJumps, "an entry without a position jumps to its page")
+        assertEquals(4, session.page.value?.page)
+        assertNull(viewModel.state.value.sheet)
+        assertFalse(viewModel.state.value.barsVisible)
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun goToValidatesAndDelegatesPageAndPercent() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val viewModel = ReaderViewModel(core, FakePageDecoder())
+        val session = open(core, viewModel)
+        advanceUntilIdle()
+
+        viewModel.openGoTo()
+        assertEquals(ReaderSheet.GoTo, viewModel.state.value.sheet)
+        assertFalse(viewModel.goToPage("0"))
+        assertFalse(viewModel.goToPage("11"))
+        assertFalse(viewModel.goToPage("abc"))
+        assertFalse(viewModel.goToPage(" "))
+        assertFalse(viewModel.goToPercent("-1"))
+        assertFalse(viewModel.goToPercent("101"))
+        assertFalse(viewModel.goToPercent("abc"))
+        assertTrue(session.pageJumps.isEmpty())
+        assertTrue(session.progressJumps.isEmpty())
+        assertEquals(ReaderSheet.GoTo, viewModel.state.value.sheet, "invalid input keeps the sheet open")
+
+        assertTrue(viewModel.goToPage("3"))
+        advanceUntilIdle()
+        assertEquals(listOf(2), session.pageJumps, "1-based page 3 becomes 0-based page 2")
+        assertEquals(2, session.page.value?.page)
+        assertNull(viewModel.state.value.sheet)
+        assertFalse(viewModel.state.value.barsVisible)
+
+        viewModel.openGoTo()
+        assertTrue(viewModel.goToPercent("50"))
+        advanceUntilIdle()
+        assertEquals(listOf(5000), session.progressJumps)
+        assertEquals(5, session.page.value?.page)
+        assertNull(viewModel.state.value.sheet)
+        assertFalse(viewModel.state.value.barsVisible)
         viewModel.viewModelScope.cancel()
     }
 

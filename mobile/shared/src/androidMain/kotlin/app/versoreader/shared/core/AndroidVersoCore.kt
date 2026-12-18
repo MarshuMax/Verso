@@ -17,6 +17,8 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlin.coroutines.resume
 import uniffi.verso_mobile.App
 import uniffi.verso_mobile.AppConfig
+import uniffi.verso_mobile.BarItem as RustBarItem
+import uniffi.verso_mobile.BarSettings as RustBarSettings
 import uniffi.verso_mobile.BookDetails as RustBookDetails
 import uniffi.verso_mobile.BookItem as RustBookItem
 import uniffi.verso_mobile.BookStatus as RustBookStatus
@@ -33,8 +35,16 @@ import uniffi.verso_mobile.LibrarySnapshot as RustLibrarySnapshot
 import uniffi.verso_mobile.LibrarySort as RustLibrarySort
 import uniffi.verso_mobile.LibraryStatus as RustLibraryStatus
 import uniffi.verso_mobile.MobileException
+import uniffi.verso_mobile.PageLayoutSettings as RustPageLayoutSettings
+import uniffi.verso_mobile.ParagraphsMode as RustParagraphsMode
+import uniffi.verso_mobile.PhoneSettings as RustPhoneSettings
+import uniffi.verso_mobile.ProgressLineMode as RustProgressLineMode
 import uniffi.verso_mobile.SizeLimit as RustSizeLimit
 import uniffi.verso_mobile.Strings as RustStrings
+import uniffi.verso_mobile.TapZone as RustTapZone
+import uniffi.verso_mobile.TextAlignment as RustTextAlignment
+import uniffi.verso_mobile.Theme as RustTheme
+import uniffi.verso_mobile.TypographySettings as RustTypographySettings
 import uniffi.verso_mobile.Waker
 
 /**
@@ -174,6 +184,33 @@ class AndroidVersoCore(
             null
         }
     }
+
+    override suspend fun settings(): PhoneSettings? = onDispatcher {
+        try {
+            app?.settings()?.toModel()
+        } catch (e: MobileException) {
+            VersoLog.e("VersoCore", "settings failed: $e")
+            null
+        }
+    }
+
+    override suspend fun updateSettings(settings: PhoneSettings): PhoneSettings? = onDispatcher {
+        try {
+            app?.updateSettings(settings.toRust())?.toModel()
+        } catch (e: MobileException) {
+            VersoLog.e("VersoCore", "update_settings failed: $e")
+            null
+        }
+    }
+
+    override suspend fun availableFonts(): List<String> = onDispatcher {
+        try {
+            app?.availableFonts().orEmpty()
+        } catch (e: MobileException) {
+            VersoLog.e("VersoCore", "available_fonts failed: $e")
+            emptyList()
+        }
+    } ?: emptyList()
 
     override suspend fun importBook(fd: Int, displayName: String, mimeType: String?): ImportResult =
         suspendCancellableCoroutine { continuation ->
@@ -569,4 +606,184 @@ private fun RustLibraryEvent.toModel(): LibraryEvent = when (this) {
         error = error,
     )
     RustLibraryEvent.WorkerGone -> LibraryEvent.WorkerGone
+}
+
+private fun RustPhoneSettings.toModel() = PhoneSettings(
+    typography = typography.toModel(),
+    pageLayout = pageLayout.toModel(),
+    tapZones = tapZones.toModel(),
+    theme = theme.toModel(),
+    language = language,
+)
+
+private fun PhoneSettings.toRust() = RustPhoneSettings(
+    typography = typography.toRust(),
+    pageLayout = pageLayout.toRust(),
+    tapZones = tapZones.toRust(),
+    theme = theme.toRust(),
+    language = language,
+)
+
+private fun RustTypographySettings.toModel() = TypographySettings(
+    font = font,
+    sizePt = sizePt,
+    weight = weight,
+    contrast = contrast,
+    lineSpacing = lineSpacing,
+    wordSpacing = wordSpacing,
+    paragraphs = paragraphs.toModel(),
+    spacedIndent = spacedIndent,
+    paragraphSpacing = paragraphSpacing,
+    alignment = alignment.toModel(),
+    hyphenate = hyphenate,
+    bookStyles = bookStyles,
+    bookMargins = bookMargins,
+)
+
+private fun TypographySettings.toRust() = RustTypographySettings(
+    font = font,
+    sizePt = sizePt,
+    weight = weight,
+    contrast = contrast,
+    lineSpacing = lineSpacing,
+    wordSpacing = wordSpacing,
+    paragraphs = paragraphs.toRust(),
+    spacedIndent = spacedIndent,
+    paragraphSpacing = paragraphSpacing,
+    alignment = alignment.toRust(),
+    hyphenate = hyphenate,
+    bookStyles = bookStyles,
+    bookMargins = bookMargins,
+)
+
+private fun RustPageLayoutSettings.toModel() = PageLayoutSettings(
+    top = top.toModel(),
+    bottom = bottom.toModel(),
+    progress = progress.toModel(),
+    chapterMarks = chapterMarks,
+    twoPages = twoPages,
+    marginsSides = marginsSides.toInt(),
+    marginsTop = marginsTop.toInt(),
+    marginsBottom = marginsBottom.toInt(),
+)
+
+private fun PageLayoutSettings.toRust() = RustPageLayoutSettings(
+    top = top.toRust(),
+    bottom = bottom.toRust(),
+    progress = progress.toRust(),
+    chapterMarks = chapterMarks,
+    twoPages = twoPages,
+    marginsSides = marginsSides.coerceAtLeast(0).toUInt(),
+    marginsTop = marginsTop.coerceAtLeast(0).toUInt(),
+    marginsBottom = marginsBottom.coerceAtLeast(0).toUInt(),
+)
+
+private fun RustBarSettings.toModel() = BarSettings(
+    on = on,
+    left = left?.toModel(),
+    center = center?.toModel(),
+    right = right?.toModel(),
+)
+
+private fun BarSettings.toRust() = RustBarSettings(
+    on = on,
+    left = left?.toRust(),
+    center = center?.toRust(),
+    right = right?.toRust(),
+)
+
+private fun RustBarItem.toModel(): BarItem = when (this) {
+    RustBarItem.CHAPTER_TITLE -> BarItem.ChapterTitle
+    RustBarItem.CHAPTER_PAGES_LEFT -> BarItem.ChapterPagesLeft
+    RustBarItem.BOOK_TITLE -> BarItem.BookTitle
+    RustBarItem.AUTHOR -> BarItem.Author
+    RustBarItem.PAGES_LEFT -> BarItem.PagesLeft
+    RustBarItem.PAGE_IN_CHAPTER -> BarItem.PageInChapter
+    RustBarItem.TIME_LEFT_CHAPTER -> BarItem.TimeLeftChapter
+    RustBarItem.PERCENT -> BarItem.Percent
+    RustBarItem.PAGE_TOTAL -> BarItem.PageTotal
+    RustBarItem.BOOK_PAGE -> BarItem.BookPage
+    RustBarItem.TIME_LEFT_BOOK -> BarItem.TimeLeftBook
+    RustBarItem.CLOCK24H -> BarItem.Clock24h
+    RustBarItem.CLOCK12H -> BarItem.Clock12h
+    RustBarItem.BATTERY -> BarItem.Battery
+}
+
+private fun BarItem.toRust(): RustBarItem = when (this) {
+    BarItem.ChapterTitle -> RustBarItem.CHAPTER_TITLE
+    BarItem.ChapterPagesLeft -> RustBarItem.CHAPTER_PAGES_LEFT
+    BarItem.BookTitle -> RustBarItem.BOOK_TITLE
+    BarItem.Author -> RustBarItem.AUTHOR
+    BarItem.PagesLeft -> RustBarItem.PAGES_LEFT
+    BarItem.PageInChapter -> RustBarItem.PAGE_IN_CHAPTER
+    BarItem.TimeLeftChapter -> RustBarItem.TIME_LEFT_CHAPTER
+    BarItem.Percent -> RustBarItem.PERCENT
+    BarItem.PageTotal -> RustBarItem.PAGE_TOTAL
+    BarItem.BookPage -> RustBarItem.BOOK_PAGE
+    BarItem.TimeLeftBook -> RustBarItem.TIME_LEFT_BOOK
+    BarItem.Clock24h -> RustBarItem.CLOCK24H
+    BarItem.Clock12h -> RustBarItem.CLOCK12H
+    BarItem.Battery -> RustBarItem.BATTERY
+}
+
+private fun RustTheme.toModel(): Theme = when (this) {
+    RustTheme.LIGHT -> Theme.Light
+    RustTheme.SEPIA -> Theme.Sepia
+    RustTheme.DARK -> Theme.Dark
+    RustTheme.BLACK -> Theme.Black
+}
+
+private fun Theme.toRust(): RustTheme = when (this) {
+    Theme.Light -> RustTheme.LIGHT
+    Theme.Sepia -> RustTheme.SEPIA
+    Theme.Dark -> RustTheme.DARK
+    Theme.Black -> RustTheme.BLACK
+}
+
+private fun RustTapZone.toModel(): TapZone = when (this) {
+    RustTapZone.STANDARD -> TapZone.Standard
+    RustTapZone.MIRRORED -> TapZone.Mirrored
+    RustTapZone.HALVES -> TapZone.Halves
+}
+
+private fun TapZone.toRust(): RustTapZone = when (this) {
+    TapZone.Standard -> RustTapZone.STANDARD
+    TapZone.Mirrored -> RustTapZone.MIRRORED
+    TapZone.Halves -> RustTapZone.HALVES
+}
+
+private fun RustParagraphsMode.toModel(): ParagraphsMode = when (this) {
+    RustParagraphsMode.BOOK -> ParagraphsMode.Book
+    RustParagraphsMode.INDENTED -> ParagraphsMode.Indented
+    RustParagraphsMode.SPACED -> ParagraphsMode.Spaced
+}
+
+private fun ParagraphsMode.toRust(): RustParagraphsMode = when (this) {
+    ParagraphsMode.Book -> RustParagraphsMode.BOOK
+    ParagraphsMode.Indented -> RustParagraphsMode.INDENTED
+    ParagraphsMode.Spaced -> RustParagraphsMode.SPACED
+}
+
+private fun RustTextAlignment.toModel(): TextAlignment = when (this) {
+    RustTextAlignment.BOOK -> TextAlignment.Book
+    RustTextAlignment.LEFT -> TextAlignment.Left
+    RustTextAlignment.JUSTIFY -> TextAlignment.Justify
+}
+
+private fun TextAlignment.toRust(): RustTextAlignment = when (this) {
+    TextAlignment.Book -> RustTextAlignment.BOOK
+    TextAlignment.Left -> RustTextAlignment.LEFT
+    TextAlignment.Justify -> RustTextAlignment.JUSTIFY
+}
+
+private fun RustProgressLineMode.toModel(): ProgressLineMode = when (this) {
+    RustProgressLineMode.OFF -> ProgressLineMode.Off
+    RustProgressLineMode.TOP -> ProgressLineMode.Top
+    RustProgressLineMode.BOTTOM -> ProgressLineMode.Bottom
+}
+
+private fun ProgressLineMode.toRust(): RustProgressLineMode = when (this) {
+    ProgressLineMode.Off -> RustProgressLineMode.OFF
+    ProgressLineMode.Top -> RustProgressLineMode.TOP
+    ProgressLineMode.Bottom -> RustProgressLineMode.BOTTOM
 }
