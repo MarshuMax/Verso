@@ -46,7 +46,12 @@ fn search_preserves_scope_query_result_page_and_underlying_navigation() -> anyho
         books.open(id, cx);
         let reader = books.reader.as_mut().unwrap();
         reader.receive(
-            Reply::Error { generation: books.generation, message: "fixture open failure".into(), refused: None },
+            Reply::Error {
+                generation: books.generation,
+                message: "fixture open failure".into(),
+                refused: None,
+                jump: None,
+            },
             cx,
         );
         assert!(reader.open_error().is_some());

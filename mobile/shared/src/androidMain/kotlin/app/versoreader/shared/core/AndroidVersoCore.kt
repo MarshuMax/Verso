@@ -65,8 +65,9 @@ class AndroidVersoCore(
 
     private var app: App? = null
     private var library: LibraryHandle? = null
-    private var reader: AndroidReaderSession? = null
+    private val activeReader = MutableStateFlow<AndroidReaderSession?>(null)
     private var rustStrings: RustStrings? = null
+    override val reader: StateFlow<ReaderSession?> = activeReader.asStateFlow()
     private val closed = AtomicBoolean(false)
     private val pendingListings = mutableMapOf<Long, CancellableContinuation<LibraryListing?>>()
     private val pendingDetails = mutableMapOf<Long, CancellableContinuation<BookDetails?>>()
@@ -227,9 +228,9 @@ class AndroidVersoCore(
         val app = app ?: return OpenReaderResult.NotReady
         return try {
             val session = AndroidReaderSession(bookId, app.openReader(bookId, screen.toRust()), dispatcher) { ended ->
-                if (reader === ended) reader = null
+                if (activeReader.value === ended) activeReader.value = null
             }
-            reader = session
+            activeReader.value = session
             OpenReaderResult.Opened(session)
         } catch (e: MobileException) {
             VersoLog.w("VersoCore", "open_reader failed: $e")
@@ -275,7 +276,8 @@ class AndroidVersoCore(
             pendingImports.clear()
             try {
                 // Saves the open book, if any.
-                reader?.end(saved = true)
+                activeReader.value?.end(saved = true)
+                activeReader.value = null
                 library?.close()
                 app?.close()
                 rustStrings?.close()
@@ -356,8 +358,16 @@ class AndroidVersoCore(
 
     /** A wake may be for any open object, so it drains them all. */
     private fun drain() {
-        drainLibrary()
-        reader?.drain()
+        try {
+            drainLibrary()
+        } catch (t: Throwable) {
+            VersoLog.e("VersoCore", "library drain failed: $t")
+        }
+        try {
+            activeReader.value?.drain()
+        } catch (t: Throwable) {
+            VersoLog.e("VersoCore", "reader drain failed: $t")
+        }
     }
 
     private fun drainLibrary() {

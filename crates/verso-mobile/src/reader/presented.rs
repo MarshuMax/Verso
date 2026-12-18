@@ -66,6 +66,10 @@ impl Session {
             }
             self.shown = Some(page);
             self.save_pending = true;
+        } else if let Some(page) = self.cache.get(number, part) {
+            // The same page drawn again (contrast or annotations): keep the
+            // latest pixels while still counting it as the same reading page.
+            self.shown = Some(page);
         }
         self.save(at);
         let last = self.hidden.last_main_page(self.pages);

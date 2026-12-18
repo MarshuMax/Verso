@@ -18,7 +18,7 @@ interface ReaderSession {
     /** The latest table of contents. */
     val contents: StateFlow<ReaderContents?>
 
-    /** The page to show: turns and jumps set it once it is drawn. */
+    /** The page to show: turns and jumps set it once it is drawn; `revision` changes when it is redrawn. */
     val page: StateFlow<ReaderPage?>
 
     /** Everything else, kept in order for one collector; ends after [ReaderEvent.Closed]. */
@@ -64,6 +64,12 @@ interface ReaderSession {
 
     /** Saves and closes the book, even if the caller is cancelled; true once its place is written. */
     suspend fun close(): Boolean
+
+    /**
+     * Closes the book now without waiting; [close] waits for that close.
+     * A cancelled view-model scope can still call this.
+     */
+    fun requestClose()
 }
 
 /** The page area in pixels and its density. */
@@ -117,6 +123,8 @@ data class ReaderContents(
 /** A drawn page, without its pixels. */
 data class ReaderPage(
     val generation: Long,
+    /** Grows whenever this page's pixels are drawn again, such as a new contrast or annotation paint. */
+    val revision: Long,
     val page: Int,
     /** The part of a PDF page, of [parts]; books have one. */
     val part: Int,

@@ -3593,6 +3593,7 @@ dependencies = [
  "anyhow",
  "fluent-bundle",
  "fluent-syntax",
+ "libc",
  "log",
  "serde",
  "serde_json",

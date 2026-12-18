@@ -81,11 +81,22 @@ impl Session {
         if self.jump != 0 {
             self.pending_jump = self.jump_destination.take();
             self.jump = 0;
+            self.pending_page = None;
+        } else if self.pending_page.is_none()
+            && self.pages > 0
+            && self.announced.as_ref().is_some_and(|(generation, page, part)| {
+                *generation == self.cache.generation && (*page, *part) != self.target
+            })
+        {
+            // A page jump whose page wasn't drawn yet: keep where it is as a
+            // share of the book and land there after the new layout.
+            self.pending_page = Some(self.target_share);
         }
         self.stepping = false;
         self.laying_out = true;
         self.cache = PageCache::with_max_bytes(CACHED_PAGES * self.screen.page_bytes());
         self.cache.reset(self.thread.next_generation());
+        self.revisions.clear();
     }
 
     fn relayout(&mut self) {
@@ -118,19 +129,39 @@ impl Session {
         }
         let before = std::mem::replace(&mut self.applied, TextSettings::of(&self.settings.get()));
         let now = &self.applied;
+        let contrast_changed = !self.fixed && now.typography.contrast != before.typography.contrast;
         let moves = if self.fixed {
             now.page_layout.moves_fixed(&before.page_layout)
         } else {
             let font_px = now.typography.font_px(self.thread.dpi() as f32);
             let (width, height) = (self.screen.width as i32, self.screen.height as i32);
-            now.typography != before.typography
+            let rest = Typography { contrast: before.typography.contrast, ..now.typography.clone() };
+            rest != before.typography
                 || now.theme != before.theme
                 || now.page_layout.moves_text(&before.page_layout, width, height, font_px, self.book_rtl())
         };
         if moves {
             self.relayout();
+            true
+        } else if contrast_changed {
+            self.contrast_changed();
+            true
+        } else {
+            false
         }
-        moves
+    }
+
+    /// Contrast only changes how pages draw: pages are redrawn in the same
+    /// layout and generation.
+    fn contrast_changed(&mut self) {
+        self.send(Command::Contrast(Typography::CONTRAST.clamp(self.applied.typography.contrast)));
+        // Pages drawn at the old contrast must leave the cache; the target is
+        // asked for again once no layout is under way.
+        self.cache.reset(self.cache.generation);
+        self.revisions.clear();
+        if !self.laying_out && self.pages > 0 {
+            self.request_target();
+        }
     }
 
     pub(super) fn resize(&mut self, screen: ReaderScreen) {

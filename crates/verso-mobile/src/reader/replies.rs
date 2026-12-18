@@ -1,8 +1,11 @@
 //! The book thread's replies. One of an older generation is dropped, so what
 //! reaches Kotlin always belongs to the layout announced last.
 
+use std::sync::Arc;
+
 use verso_core::document::Refused;
-use verso_core::document::thread::Reply;
+use verso_core::document::thread::{Page, Reply};
+use verso_core::document::typography::Typography;
 use verso_core::reader::hidden::{Laid, left_out};
 use verso_core::reader::shows;
 
@@ -81,7 +84,15 @@ impl Session {
                 self.recount();
             }
             Reply::Page(page) if page.generation == current => {
-                self.cache.insert(page.clone(), self.target);
+                if !self.page_current(&page) {
+                    // Drawn before the latest contrast: only the wanted page
+                    // is asked for again.
+                    if shows(&page, self.target.0, self.target.1) {
+                        self.request_target();
+                    }
+                    return;
+                }
+                self.cache_page(&page);
                 if shows(&page, self.target.0, self.target.1) {
                     self.announce(&page);
                 } else if self.cache.get(page.number, page.part).is_some() {
@@ -95,7 +106,13 @@ impl Session {
                     self.jump_destination = None;
                     self.target = (page.number, page.part);
                 }
-                self.cache.insert(page.clone(), self.target);
+                if !self.page_current(&page) {
+                    if shows(&page, self.target.0, self.target.1) {
+                        self.request_target();
+                    }
+                    return;
+                }
+                self.cache_page(&page);
                 if shows(&page, self.target.0, self.target.1) {
                     self.announce(&page);
                 }
@@ -124,10 +141,10 @@ impl Session {
                     self.events.push(ReaderEvent::PageFailed { page: number as u32, detail: message });
                 }
             }
-            Reply::Error { generation, message, refused } if generation == 0 || generation == current => {
+            Reply::Error { generation, message, refused, jump } if generation == 0 || generation == current => {
                 log::error!("{message}");
                 if self.announced.is_some() && !self.reopening && generation != 0 {
-                    return self.failed(message);
+                    return self.failed(message, jump);
                 }
                 let reason = match refused {
                     Some(Refused::Drm) => ReaderFailure::Drm,
@@ -141,16 +158,39 @@ impl Session {
         }
     }
 
+    /// Whether the page was drawn with the settings applied now.
+    fn page_current(&self, page: &Page) -> bool {
+        self.fixed || page.contrast == Typography::CONTRAST.clamp(self.applied.typography.contrast)
+    }
+
+    /// Keeps a page drawn now, with a fresh paint revision.
+    fn cache_page(&mut self, page: &Arc<Page>) {
+        self.next_revision += 1;
+        self.revisions.insert((page.generation, page.number, page.part), self.next_revision);
+        self.cache.insert(page.clone(), self.target);
+    }
+
     /// A layout or jump failed with a page already shown: reading goes on
-    /// there, in whatever layout the engine has.
-    fn failed(&mut self, detail: String) {
+    /// there, in whatever layout the engine has. A failed older jump leaves a
+    /// newer jump, turn or layout alone.
+    fn failed(&mut self, detail: String, jump: Option<u64>) {
+        if let Some(jump) = jump {
+            if jump != self.jump {
+                self.events.push(ReaderEvent::Failed { detail });
+                return;
+            }
+            self.jump = 0;
+            self.jump_destination = None;
+        } else {
+            self.jump = 0;
+            self.jump_destination = None;
+            self.pending_jump = None;
+            self.pending_page = None;
+        }
         if std::mem::take(&mut self.laying_out) {
             // Its page numbers come with the new generation.
             self.announce_layout();
         }
-        self.jump = 0;
-        self.jump_destination = None;
-        self.pending_jump = None;
         self.target_announced();
         self.events.push(ReaderEvent::Failed { detail });
         if self.cache.get(self.target.0, self.target.1).is_none() {

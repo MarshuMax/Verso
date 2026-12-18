@@ -340,7 +340,12 @@ fn failed_open_from_home_returns_home_and_leaves_history_unchanged() -> anyhow::
         books.open("0".into(), cx);
         let reader = books.reader.as_mut().unwrap();
         reader.receive(
-            Reply::Error { generation: books.generation, message: "fixture open failure".into(), refused: None },
+            Reply::Error {
+                generation: books.generation,
+                message: "fixture open failure".into(),
+                refused: None,
+                jump: None,
+            },
             cx,
         );
         assert!(reader.open_error().is_some());

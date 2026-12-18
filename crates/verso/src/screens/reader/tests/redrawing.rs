@@ -889,7 +889,9 @@ fn slow_book_open_animates_dots_after_five_seconds_and_stops_on_page_or_error() 
 
     // An open error also stops the dot timer.
     let (mut r_err, _) = test_reader("opening-dots-err");
-    test_cx(&theme, |cx| r_err.receive(Reply::Error { generation: 1, message: "broken".into(), refused: None }, cx));
+    test_cx(&theme, |cx| {
+        r_err.receive(Reply::Error { generation: 1, message: "broken".into(), refused: None, jump: None }, cx)
+    });
     assert_eq!(r_err.deadline(), None);
 
     remove_store("opening-dots");

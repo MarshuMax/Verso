@@ -36,8 +36,9 @@ impl Session {
         if !self.laid_out() {
             return false;
         }
+        let progress = progress.min(10_000);
         let (index, _) = page_by_progress(f64::from(progress) / 10_000.0, self.hidden.main_total(self.pages));
-        self.go_to(self.hidden.main_page(index, self.pages), 0, false)
+        self.go_to_with_share(self.hidden.main_page(index, self.pages), 0, false, progress)
     }
 
     /// Moves the target; `stepping`: by a turn rather than a jump.
@@ -45,9 +46,36 @@ impl Session {
         if !self.laid_out() {
             return false;
         }
+        let page = page.min(self.pages - 1);
+        let share = self.share_of_page(page);
+        self.go_to_with_share(page, part, stepping, share)
+    }
+
+    /// Where `page` falls in the book, in basis points of its main pages.
+    fn share_of_page(&self, page: usize) -> u32 {
+        let total = self.hidden.main_total(self.pages);
+        if total <= 1 {
+            return 0;
+        }
+        let index = self.hidden.main_index(page, self.pages);
+        if index == 0 {
+            0
+        } else if index + 1 >= total {
+            10_000
+        } else {
+            (((index as f64 + 0.5) * 10_000.0 / total as f64).round() as u32).min(10_000)
+        }
+    }
+
+    fn go_to_with_share(&mut self, page: usize, part: usize, stepping: bool, share: u32) -> bool {
+        if !self.laid_out() {
+            return false;
+        }
         self.jump = 0;
         self.jump_destination = None;
+        self.pending_page = None;
         self.target = (page.min(self.pages - 1), part);
+        self.target_share = share.min(10_000);
         self.stepping = stepping;
         match self.cache.get(self.target.0, self.target.1) {
             Some(page) => self.announce(&page),
@@ -60,6 +88,8 @@ impl Session {
         if self.phase == Phase::Ended {
             return;
         }
+        // A position jump is the latest choice, over any pending page jump.
+        self.pending_page = None;
         if !self.laid_out() {
             // Page numbers are about to change; the latest choice wins.
             self.pending_jump = Some(position);
@@ -86,8 +116,27 @@ impl Session {
         if let Some(position) = self.pending_jump.take() {
             return self.jump_to(position);
         }
+        if let Some(share) = self.pending_page.take()
+            && self.apply_share(share, page.number, page.part)
+        {
+            return;
+        }
         self.prefetch();
         self.relayout_for_language();
+    }
+
+    /// Lands on the page `share` names in the new layout; true when it moved
+    /// away from the page just announced.
+    fn apply_share(&mut self, share: u32, page: usize, part: usize) -> bool {
+        let progress = share.min(10_000);
+        let (index, _) = page_by_progress(f64::from(progress) / 10_000.0, self.hidden.main_total(self.pages));
+        let target = self.hidden.main_page(index, self.pages);
+        if (target, 0) == (page, part) {
+            self.target_share = progress;
+            return false;
+        }
+        self.go_to_with_share(target, 0, false, progress);
+        true
     }
 
     /// The target goes back to the page announced last.
@@ -143,6 +192,7 @@ impl Session {
     pub(super) fn describe(&self, page: &Page) -> ReaderPage {
         let progress = main_progress(&self.hidden, self.text.as_deref(), page.progress, page.offset);
         ReaderPage {
+            revision: self.revisions.get(&(page.generation, page.number, page.part)).copied().unwrap_or(0),
             generation: page.generation,
             page: page.number as u32,
             part: page.part as u32,

@@ -6,12 +6,15 @@
 //! - **Pages.** The session holds the target page. `turn` and the `go_to`
 //!   calls move it, and a `Page` event says it is drawn; `neighbour` names the
 //!   page a turn would land on once it is (`NeighbourReady`), and `pixels`
-//!   copies one out. Page numbers belong to a layout generation.
+//!   copies one out. Page numbers belong to a layout generation, and a page's
+//!   `revision` grows whenever its pixels are drawn again.
 //! - **Positions.** Only `presented` gives a page to the position writer, and
 //!   only one of the current generation. The rest of the Kindle's
 //!   `after_present` runs there too: status, statistics, language detection.
 //! - **Layouts.** A settings or theme change and a new screen size are
-//!   relayouts at the same place, under a new generation.
+//!   relayouts at the same place, under a new generation; a contrast-only
+//!   change redraws pages in the same generation. A page jump whose page
+//!   wasn't drawn yet keeps its share of the book across the layout.
 //! - **Ends.** `background` and `close_book` flush, and the event saying so comes
 //!   after the write. `Closed` comes once, however the session ended.
 //!
@@ -29,6 +32,7 @@ mod tests;
 mod turns;
 mod types;
 
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -120,8 +124,17 @@ struct Session {
     language: BookLanguage,
 
     cache: PageCache,
+    /// Paint revisions of the pages in `cache`, and the last one handed out.
+    revisions: HashMap<(u64, usize, usize), u64>,
+    next_revision: u64,
     /// The page and part wanted on screen.
     target: (usize, usize),
+    /// Where `target` is in the book (basis points of its main pages), so a
+    /// page jump whose page isn't drawn yet survives a layout.
+    target_share: u32,
+    /// The target page a layout under way promised to land on, applied once
+    /// its first page is drawn.
+    pending_page: Option<u32>,
     /// The generation, page and part of the last `Page` event.
     announced: Option<(u64, usize, usize)>,
     /// Where layouts keep the place (the page announced last), and the raw
@@ -256,8 +269,9 @@ impl ReaderSession {
         self.with("ReaderSession::foreground", |s| s.resume(Moment::now()))
     }
 
-    /// The phone settings changed: lays the book out again when they move its
-    /// text or colour it. True when they do.
+    /// The phone settings changed: redraws the page for a contrast-only
+    /// change, or lays the book out again when they move its text or colour
+    /// it. True when they do either.
     pub fn settings_changed(&self) -> Result<bool, MobileError> {
         self.with("ReaderSession::settings_changed", Session::settings_changed)
     }

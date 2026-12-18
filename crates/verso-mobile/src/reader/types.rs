@@ -76,6 +76,9 @@ pub struct ReaderContents {
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
 pub struct ReaderPage {
     pub generation: u64,
+    /// Grows whenever this page's pixels are drawn again (a new contrast or
+    /// annotation paint), so the same page can be told apart.
+    pub revision: u64,
     pub page: u32,
     /// The part of a PDF page, of `parts`; books have one.
     pub part: u32,
@@ -121,7 +124,8 @@ pub enum ReaderEvent {
     Contents {
         contents: ReaderContents,
     },
-    /// The target page is drawn. It comes again when its progress changed.
+    /// The target page is drawn. It comes again when its progress changed or
+    /// its pixels were drawn again under a higher `revision`.
     Page {
         page: ReaderPage,
     },

@@ -84,6 +84,8 @@ internal class AndroidReaderSession(
         return (posted || ended.isCompleted) && ended.await()
     }
 
+    override fun requestClose() = run("close_book") { it.closeBook() }
+
     /** Publishes Rust's events; runs on the dispatcher for every wake. */
     fun drain() {
         val handle = handle ?: return
@@ -179,6 +181,7 @@ private fun RustReaderContents.toModel() = ReaderContents(
 
 private fun RustReaderPage.toModel() = ReaderPage(
     generation = generation.toLong(),
+    revision = revision.toLong(),
     page = page.toInt(),
     part = part.toInt(),
     parts = parts.toInt(),

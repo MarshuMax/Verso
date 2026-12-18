@@ -13,6 +13,7 @@ import app.versoreader.shared.core.LibrarySnapshot
 import app.versoreader.shared.core.LibraryStatus
 import app.versoreader.shared.core.OpenReaderResult
 import app.versoreader.shared.core.ReaderScreen
+import app.versoreader.shared.core.ReaderSession
 import app.versoreader.shared.core.Strings
 import app.versoreader.shared.core.VersoCore
 import kotlin.coroutines.resume
@@ -99,12 +100,20 @@ class FakeVersoCore : VersoCore {
         }
     }
 
-    /** The session [openReader] opened last. */
-    var reader: FakeReaderSession? = null
+    /** The session [openReader] opened last; null once it ended. */
+    override val reader = MutableStateFlow<ReaderSession?>(null)
 
     override suspend fun openReader(bookId: String, screen: ReaderScreen): OpenReaderResult {
-        reader?.takeIf { !it.closed }?.let { return OpenReaderResult.AlreadyOpen(it.bookId) }
-        return OpenReaderResult.Opened(FakeReaderSession(bookId).also { reader = it })
+        (reader.value as? FakeReaderSession)?.takeIf { !it.closed }?.let {
+            return OpenReaderResult.AlreadyOpen(it.bookId)
+        }
+        var opened: FakeReaderSession? = null
+        val session = FakeReaderSession(bookId) {
+            if (reader.value === opened) reader.value = null
+        }
+        opened = session
+        reader.value = session
+        return OpenReaderResult.Opened(session)
     }
 
     fun completeImport(requestId: Long, result: ImportResult) {

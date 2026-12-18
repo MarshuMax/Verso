@@ -21,6 +21,7 @@ verso-core = { path = "../verso-core" }
 verso-update = { path = "../verso-update", default-features = false }
 
 [dev-dependencies]
+libc = { workspace = true }
 tempfile = { workspace = true }
 verso-core = { path = "../verso-core", features = ["test-support"] }
 

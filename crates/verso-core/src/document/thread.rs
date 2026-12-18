@@ -358,6 +358,9 @@ pub enum Reply {
         message: String,
         /// The book itself can't be opened, for an app that words it.
         refused: Option<Refused>,
+        /// The `Command::Position` jump that failed, when the error came
+        /// from one; other commands' errors carry None.
+        jump: Option<u64>,
     },
 }
 pub struct Worker {
@@ -428,7 +431,12 @@ impl Worker {
                     Ok(e) => e,
                     Err(e) => {
                         *worker_fonts.lock_unpoisoned() = Some(Vec::new());
-                        out.send(Reply::Error { generation: 0, message: format!("Book engine: {e:#}"), refused: None });
+                        out.send(Reply::Error {
+                            generation: 0,
+                            message: format!("Book engine: {e:#}"),
+                            refused: None,
+                            jump: None,
+                        });
                         return;
                     }
                 };
@@ -681,9 +689,13 @@ impl EngineLoop {
                     self.checked_fingerprint.clear();
                 }
             }
+            let jump = match &command {
+                Command::Position { jump, .. } => Some(*jump),
+                _ => None,
+            };
             if let Err(e) = self.handle(command) {
                 let refused = Refused::of(&e);
-                self.out.send(Reply::Error { generation: self.generation, message: format!("{e:#}"), refused });
+                self.out.send(Reply::Error { generation: self.generation, message: format!("{e:#}"), refused, jump });
             }
         }
         if let Some(old) = self.pool.take() {

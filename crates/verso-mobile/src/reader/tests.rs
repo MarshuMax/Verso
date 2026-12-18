@@ -2,10 +2,11 @@
 //! crengine is one per process. Books are fixtures in the app's books folder.
 
 use std::path::Path;
-use std::sync::{Arc, MutexGuard};
+use std::sync::{Arc, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
 use verso_core::document::thread::Worker;
+use verso_core::reader::offer::page_by_progress;
 
 use super::*;
 use crate::app::App;
@@ -16,6 +17,29 @@ use crate::settings::Theme;
 const SCREEN: ReaderScreen = ReaderScreen { width: 400, height: 600, dpi: 160 };
 
 static ENGINE: Mutex<Option<Arc<BookThread>>> = Mutex::new(None);
+static ENGINE_ROOT: OnceLock<std::path::PathBuf> = OnceLock::new();
+
+extern "C" fn remove_engine_root() {
+    if let Some(root) = ENGINE_ROOT.get() {
+        let _ = std::fs::remove_dir_all(root);
+    }
+}
+
+/// One engine folder per test process, removed when the process exits.
+fn engine_root() -> &'static Path {
+    ENGINE_ROOT.get_or_init(|| {
+        let dir =
+            tempfile::Builder::new().prefix(&format!("verso-mobile-engine-{}-", std::process::id())).tempdir().unwrap();
+        let path = dir.path().to_path_buf();
+        std::mem::forget(dir);
+        // SAFETY: the handler only reads the static path, which is set before
+        // the process can exit.
+        unsafe {
+            libc::atexit(remove_engine_root);
+        }
+        path
+    })
+}
 
 /// An app with fixtures as its library, holding the shared book thread.
 struct Shelf {
@@ -28,7 +52,7 @@ impl Shelf {
     fn new(fixtures: &[&str]) -> Self {
         let mut engine = ENGINE.lock_unpoisoned();
         let thread = engine.get_or_insert_with(|| {
-            let root = std::env::temp_dir().join("verso-mobile-engine");
+            let root = engine_root().to_path_buf();
             let _ = std::fs::remove_dir_all(&root);
             let paths = Arc::new(verso_core::store::test_paths(root));
             std::fs::create_dir_all(&paths.cache).unwrap();
@@ -153,6 +177,124 @@ fn a_theme_colours_the_page_and_only_its_layout_saves_a_place() {
     // No waiting here: the answer comes after the write.
     let saved = shelf.saved(&session).expect("the place is on disk");
     assert!(!saved.position.0.is_empty() && saved.last_opened > 0);
+}
+
+#[test]
+fn contrast_redraws_the_page_in_the_same_layout() {
+    let shelf = Shelf::new(&["reader.epub"]);
+    let session = shelf.open("reader.epub");
+    let (layout, first) = laid_out(&session);
+    let before = session.pixels(first.generation, first.page, first.part).unwrap().expect("a drawn page");
+    assert!(present(&session, &first));
+
+    let mut settings = shelf.app.settings().unwrap();
+    settings.typography.contrast += 8;
+    shelf.app.update_settings(settings).unwrap();
+    assert!(session.settings_changed().unwrap());
+    assert!(
+        session.pixels(first.generation, first.page, first.part).unwrap().is_none(),
+        "pages drawn at the old contrast are dropped"
+    );
+    assert_eq!(session.state.lock_unpoisoned().cache.generation, layout.generation);
+    let events = wait(&session, |event| match event {
+        ReaderEvent::Page { page } => {
+            page.page == first.page && page.generation == layout.generation && page.revision > first.revision
+        }
+        ReaderEvent::Layout { .. } => true,
+        _ => false,
+    });
+    assert!(!events.iter().any(|event| matches!(event, ReaderEvent::Layout { .. })), "contrast keeps the layout");
+    let page = events
+        .iter()
+        .rev()
+        .find_map(|event| match event {
+            ReaderEvent::Page { page } if page.page == first.page && page.generation == layout.generation => {
+                Some(page.clone())
+            }
+            _ => None,
+        })
+        .expect("the page is redrawn");
+    assert!(page.revision > first.revision);
+    let after = session.pixels(page.generation, page.page, page.part).unwrap().expect("redrawn page pixels");
+    assert_ne!(after.rgba, before.rgba, "the redrawn page has new pixels");
+    assert!(present(&session, &page), "presented still works after a redraw");
+    assert!(flushed(&session));
+    assert!(shelf.saved(&session).is_some());
+}
+
+#[test]
+fn a_page_jump_survives_a_layout_before_its_page_is_drawn() {
+    let shelf = Shelf::new(&["reader.epub"]);
+    let session = shelf.open("reader.epub");
+    let (layout, _) = laid_out(&session);
+    assert!(layout.pages > 4);
+    let target = layout.pages / 4;
+
+    // A go_to_page whose page isn't drawn yet.
+    assert!(session.go_to_page(target).unwrap());
+    let mut settings = shelf.app.settings().unwrap();
+    settings.theme = Theme::Sepia;
+    shelf.app.update_settings(settings).unwrap();
+    assert!(session.settings_changed().unwrap());
+    let (sepia, first) = laid_out(&session);
+    assert!(sepia.generation > layout.generation);
+    let jumped = if first.page == target { first } else { page_shown(&session, target) };
+    assert_eq!(jumped.page, target, "the page jump survived the relayout");
+    assert!(present(&session, &jumped));
+
+    // A go_to_progress whose page isn't drawn yet.
+    assert!(session.go_to_progress(5_000).unwrap());
+    session.resize(ReaderScreen { width: 600, height: 400, dpi: 160 }).unwrap();
+    let (landscape, first) = laid_out(&session);
+    let expected = {
+        let s = session.state.lock_unpoisoned();
+        let (index, _) = page_by_progress(0.5, s.hidden.main_total(s.pages));
+        s.hidden.main_page(index, s.pages) as u32
+    };
+    let halfway = if first.page == expected { first } else { page_shown(&session, expected) };
+    assert_eq!(halfway.page, expected, "the progress jump survived the relayout");
+    assert!(present(&session, &halfway));
+
+    // A turn whose page isn't drawn yet.
+    let next = halfway.page + 1;
+    assert!(next < landscape.pages);
+    assert!(session.state.lock_unpoisoned().cache.get(next as usize, 0).is_none());
+    assert!(session.turn(true).unwrap());
+    let mut settings = shelf.app.settings().unwrap();
+    settings.theme = Theme::Light;
+    shelf.app.update_settings(settings).unwrap();
+    assert!(session.settings_changed().unwrap());
+    let (light, first) = laid_out(&session);
+    assert_eq!(light.pages, landscape.pages, "a theme change keeps the page count");
+    let turned = if first.page == next { first } else { page_shown(&session, next) };
+    assert_eq!(turned.page, next, "the turn survived the relayout");
+}
+
+#[test]
+fn a_failed_jump_does_not_cancel_a_newer_one() {
+    let shelf = Shelf::new(&["reader.epub"]);
+    let session = shelf.open("reader.epub");
+    let (layout, _) = laid_out(&session);
+    let target = layout.pages / 2;
+    assert!(target > 0 && target < layout.pages);
+    assert!(session.go_to_page(target).unwrap());
+    page_shown(&session, target);
+    let destination = session.state.lock_unpoisoned().anchor.0.clone();
+    assert!(!destination.is_empty());
+    assert!(session.go_to_page(0).unwrap());
+    page_shown(&session, 0);
+
+    // The first jump fails; the newer one still decides where the reader lands.
+    session.go_to_position("/no-such-element[999]".into()).unwrap();
+    session.go_to_position(destination).unwrap();
+    let events = wait(&session, |event| matches!(event, ReaderEvent::Page { page } if page.page == target));
+    assert!(
+        events.iter().any(|event| matches!(event, ReaderEvent::Page { page } if page.page == target)),
+        "the newer jump reaches its page: {events:?}"
+    );
+    let s = session.state.lock_unpoisoned();
+    assert_eq!(s.target.0 as u32, target);
+    assert_eq!(s.jump, 0);
 }
 
 #[test]

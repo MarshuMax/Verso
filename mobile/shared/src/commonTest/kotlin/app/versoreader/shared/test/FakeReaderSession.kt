@@ -15,6 +15,7 @@ import kotlinx.coroutines.flow.receiveAsFlow
 class FakeReaderSession(
     override val bookId: String,
     pages: Int = 10,
+    private val onEnded: () -> Unit = {},
 ) : ReaderSession {
     override val layout = MutableStateFlow<ReaderLayout?>(
         ReaderLayout(
@@ -50,7 +51,15 @@ class FakeReaderSession(
         val layout = layout.value ?: return null
         if (number !in 0 until layout.pages) return null
         val progress = number * 10_000 / layout.pages
-        return ReaderPage(layout.generation, number, 0, 1, progress, progress / 100)
+        return ReaderPage(
+            generation = layout.generation,
+            revision = 0,
+            page = number,
+            part = 0,
+            parts = 1,
+            progress = progress,
+            percent = progress / 100,
+        )
     }
 
     override suspend fun turn(forward: Boolean): Boolean {
@@ -102,11 +111,17 @@ class FakeReaderSession(
     }
 
     override suspend fun close(): Boolean {
-        if (!closed) {
-            closed = true
-            emit(ReaderEvent.Closed(saved = true))
-            eventChannel.close()
-        }
+        finishClose()
         return true
+    }
+
+    override fun requestClose() = finishClose()
+
+    private fun finishClose() {
+        if (closed) return
+        closed = true
+        emit(ReaderEvent.Closed(saved = true))
+        eventChannel.close()
+        onEnded()
     }
 }
