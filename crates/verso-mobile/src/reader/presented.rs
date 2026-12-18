@@ -1,0 +1,182 @@
+//! Saving as the reader goes and when it stops, as the Kindle's
+//! `Reader::after_present` and its sleep and close do. A page enters the
+//! position writer only through `presented`; a save owed again for the page
+//! it took last (`save_pending`) goes out with the next flush.
+//!
+//! Dictionary preparation and progress sync's presented hook join here with
+//! their services.
+
+use verso_core::reader::speed::Turn;
+use verso_core::reader::step_between;
+use verso_core::stats::tracker::{Moment, PageMark};
+
+use super::open::{Job, Note, bridge_waker};
+use super::types::ReaderEvent;
+use super::{Phase, Session};
+use verso_core::document::thread::Command;
+
+impl Session {
+    pub(super) fn presented(&mut self, generation: u64, number: usize, part: usize, at: Moment) -> bool {
+        if self.phase != Phase::Open || generation != self.cache.generation {
+            return false;
+        }
+        let again = self.shown.as_ref().is_some_and(|p| (p.generation, p.number, p.part) == (generation, number, part));
+        if !again {
+            // Gone from the cache: newer turns have already passed it.
+            let Some(page) = self.cache.get(number, part) else { return false };
+            let turn = match self.shown.as_deref() {
+                Some(from) if self.stepping && from.generation == generation => step_between(from, &page),
+                _ => Turn::Jump,
+            };
+            if self.target == (page.number, page.part) {
+                self.stepping = false;
+            }
+            self.stats_turn = turn;
+            self.status.turned(turn == Turn::Forward);
+            if let Some(sample) = self.sampler.shown(at.mono, page.offset, turn) {
+                self.speed.add(sample);
+                self.global_speed.add(sample);
+                self.unsaved_seed = true;
+            }
+            if self.shown.is_none() && self.language.needs_detection() {
+                self.language.start(self.book.path.clone(), bridge_waker(&self.bridge));
+            }
+            self.shown = Some(page);
+            self.save_pending = true;
+        }
+        self.save(at);
+        let last = self.hidden.last_main_page(self.pages);
+        if let Some(status) = self.status.presented(self.shown.as_deref(), last, &self.book.id, at.unix)
+            && let Some(writer) = &self.writer
+        {
+            writer.status(status);
+        }
+        self.track(at);
+        true
+    }
+
+    /// Queues the page shown last, when a save of it is owed.
+    fn save(&mut self, at: Moment) {
+        let (Some(page), Some(writer)) = (&self.shown, &self.writer) else { return };
+        // Its progress can only be worked out in its own layout.
+        if !self.save_pending || page.generation != self.cache.generation {
+            return;
+        }
+        let pruned = self.sections_pruned.then(|| self.hidden_sections.clone());
+        let text = self.text.as_deref();
+        let place = verso_core::reader::presented(page, &self.hidden, text, pruned, self.speed, at.unix);
+        match writer.save(place) {
+            Ok(()) => {
+                self.save_pending = false;
+                self.sections_pruned = false;
+            }
+            Err(e) => self.events.push(ReaderEvent::SaveFailed { detail: format!("{e:#}") }),
+        }
+    }
+
+    /// Times the page for the statistics: the bare page reads on, anything
+    /// over it pauses. Writes a checkpoint when one is due.
+    fn track(&mut self, at: Moment) {
+        match &self.shown {
+            Some(page) if !self.covered && !self.background => {
+                let mark = PageMark {
+                    generation: page.generation,
+                    number: page.number,
+                    offset: page.offset,
+                    pages: u64::from(self.columns),
+                };
+                self.stats.show(at, mark, self.stats_turn);
+            }
+            _ => self.stats.pause(at),
+        }
+        if self.stats.checkpoint_due(at.mono)
+            && let Some(writer) = &self.writer
+        {
+            writer.stats(self.stats.take(at.mono));
+        }
+    }
+
+    pub(super) fn set_covered(&mut self, covered: bool, at: Moment) {
+        self.covered = covered;
+        // The page's time is no longer one whole reading of it.
+        self.sampler.reset();
+        self.track(at);
+    }
+
+    /// Everything still owed goes to the writer: background and close.
+    fn settle(&mut self, at: Moment) {
+        self.sampler.reset();
+        self.stats.stop(at);
+        let sittings = self.stats.take(at.mono);
+        self.save(at);
+        let Some(writer) = &self.writer else { return };
+        if !sittings.is_empty() {
+            writer.stats(sittings);
+        }
+        if self.unsaved_seed && self.global_speed.value().is_some() {
+            writer.seed(self.global_speed);
+            self.unsaved_seed = false;
+        }
+    }
+
+    pub(super) fn leave(&mut self, request_id: u64, at: Moment) {
+        self.background = true;
+        self.settle(at);
+        let bridge = self.bridge.clone();
+        let flushed = self.writer.as_ref().map(|writer| {
+            writer.flush_then(move |result| {
+                if let Err(e) = &result {
+                    log::error!("saving in the background: {e:#}");
+                }
+                bridge.post_always(Note::Flushed { request_id, saved: result.is_ok() });
+            })
+        });
+        match flushed {
+            Some(Ok(())) => {}
+            // Nothing is open, so nothing waits to be saved.
+            None => self.events.push(ReaderEvent::Flushed { request_id, saved: true }),
+            Some(Err(_)) => self.events.push(ReaderEvent::Flushed { request_id, saved: false }),
+        }
+    }
+
+    pub(super) fn resume(&mut self, at: Moment) {
+        self.background = false;
+        // After a rotation the new layout's page is presented itself.
+        if self.shown.as_ref().is_some_and(|page| page.generation == self.cache.generation) {
+            self.track(at);
+        }
+    }
+
+    /// Failed and recovered saves since the last drain.
+    pub(super) fn receive_saves(&mut self) {
+        let Some(writer) = &self.writer else { return };
+        for result in writer.drain() {
+            self.events.push(match result {
+                Ok(()) => ReaderEvent::SaveRecovered,
+                Err(e) => ReaderEvent::SaveFailed { detail: format!("{e:#}") },
+            });
+        }
+    }
+
+    /// Closes the book, however the session ends; `Closed` follows from the
+    /// session's thread once everything is written. Only the first call does
+    /// anything.
+    pub(super) fn end(&mut self, at: Moment) {
+        if self.phase == Phase::Ended {
+            return;
+        }
+        self.settle(at);
+        if self.phase == Phase::Open {
+            self.send(Command::Close);
+        }
+        self.phase = Phase::Ended;
+        // The pages go before the book thread trims the heap.
+        self.shown = None;
+        self.cache.reset(self.cache.generation);
+        let job = Job::Close { writer: self.writer.take(), hold: self.hold.take() };
+        if self.jobs.send(job).is_err() {
+            // The session's thread is gone: dropping the job saved and let go.
+            self.events.push(ReaderEvent::Closed { saved: false });
+        }
+    }
+}

@@ -8,9 +8,7 @@ use std::fs::File;
 use std::os::fd::FromRawFd;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Mutex};
-use std::thread::JoinHandle;
 
 use verso_core::library::collections::Collections;
 use verso_core::library::files::DeleteItem;
@@ -31,6 +29,7 @@ use verso_core::store::Store;
 use crate::bridge::{self, Bridge, Waker};
 use crate::error::{ImportError, MobileError};
 use crate::import;
+use crate::jobs::JobWorker;
 
 /// A book in a library snapshot.
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
@@ -257,6 +256,8 @@ enum LibraryJob {
     },
     LoadHome {
         epoch: u64,
+        /// The worker rebuilds Home when the saved one isn't complete.
+        rebuild: bool,
     },
     LoadOpened,
     Listing {
@@ -272,60 +273,6 @@ enum LibraryJob {
         generation: u64,
         book: BookItem,
     },
-}
-
-/// A single background thread taking jobs through a channel. If the thread
-/// dies (for example on a panic), its guard sends `WorkerGone` so nothing
-/// waits forever on a closed channel.
-struct JobWorker<J> {
-    tx: Mutex<Option<Sender<J>>>,
-    join: Mutex<Option<JoinHandle<()>>>,
-}
-
-impl<J: Send + 'static> JobWorker<J> {
-    fn spawn(
-        name: &str,
-        bridge: Arc<Bridge<LibraryEvent>>,
-        mut handle: impl FnMut(J) + Send + 'static,
-    ) -> std::io::Result<Self> {
-        struct GoneGuard {
-            bridge: Arc<Bridge<LibraryEvent>>,
-            armed: bool,
-        }
-        impl Drop for GoneGuard {
-            fn drop(&mut self) {
-                if self.armed {
-                    self.bridge.post_always(LibraryEvent::WorkerGone);
-                }
-            }
-        }
-        let (tx, rx) = mpsc::channel();
-        let join = std::thread::Builder::new().name(name.to_owned()).spawn(move || {
-            let mut guard = GoneGuard { bridge, armed: true };
-            while let Ok(job) = rx.recv() {
-                handle(job);
-            }
-            guard.armed = false;
-        })?;
-        Ok(Self { tx: Mutex::new(Some(tx)), join: Mutex::new(Some(join)) })
-    }
-
-    fn send(&self, job: J) -> Result<(), MobileError> {
-        let tx = self.tx.lock_unpoisoned();
-        let Some(tx) = tx.as_ref() else {
-            return Err(MobileError::WorkerGone);
-        };
-        tx.send(job).map_err(|_| MobileError::WorkerGone)
-    }
-}
-
-impl<J> Drop for JobWorker<J> {
-    fn drop(&mut self) {
-        drop(self.tx.lock_unpoisoned().take());
-        if let Some(join) = self.join.lock_unpoisoned().take() {
-            let _ = join.join();
-        }
-    }
 }
 
 struct LibraryState {
@@ -371,15 +318,20 @@ impl Library {
             let mut ranks: Ranks = HashMap::new();
             let mut search = SearchCache::default();
             let mut search_index: Option<Arc<LibraryIndex>> = None;
-            JobWorker::spawn("verso-mobile-library", bridge.clone(), move |job| match job {
+            let worker = worker.clone();
+            JobWorker::spawn("verso-mobile-library", bridge.clone(), LibraryEvent::WorkerGone, move |job| match job {
                 LibraryJob::Cover { request_id, key, small } => {
                     let path = if small { store.small_cover_path(&key) } else { store.cover_path(&key) };
                     let png = std::fs::read(path).ok();
                     bridge.post_always(LibraryEvent::Cover { request_id, key, png, small });
                 }
-                LibraryJob::LoadHome { epoch } => {
+                LibraryJob::LoadHome { epoch, rebuild } => {
                     ranks = store.opened().map(|opened| opened.ranks()).unwrap_or_default();
-                    let home = store.home_summary().map(|summary| HomeSnapshot::from_summary(&summary));
+                    let summary = store.home_summary();
+                    if rebuild && summary.as_ref().is_none_or(|summary| !summary.complete) {
+                        worker.refresh_home();
+                    }
+                    let home = summary.map(|summary| HomeSnapshot::from_summary(&summary));
                     if let Some(home) = home
                         && home_epoch.load(Ordering::SeqCst) == epoch
                     {
@@ -418,7 +370,7 @@ impl Library {
         };
         let import_worker = {
             let (store, worker, bridge, books_dir) = (store.clone(), worker.clone(), bridge.clone(), books_dir.clone());
-            JobWorker::spawn("verso-mobile-import", bridge.clone(), move |job| match job {
+            JobWorker::spawn("verso-mobile-import", bridge.clone(), LibraryEvent::WorkerGone, move |job| match job {
                 ImportJob::Import { request_id, file, display_name, mime_type } => {
                     let event = match import::import_book(
                         file,
@@ -437,7 +389,7 @@ impl Library {
             .map_err(|e| MobileError::Io { message: format!("starting the import worker: {e}") })?
         };
         job_worker
-            .send(LibraryJob::LoadHome { epoch: 0 })
+            .send(LibraryJob::LoadHome { epoch: 0, rebuild: false })
             .map_err(|e| MobileError::Io { message: format!("loading Home: {e}") })?;
         Ok(Arc::new(Self {
             worker,
@@ -461,6 +413,18 @@ impl Library {
 
     pub(crate) fn is_closed(&self) -> bool {
         self.closed.load(Ordering::SeqCst)
+    }
+
+    /// The core worker, for the reader: it pauses it while a book is open.
+    pub(crate) fn worker(&self) -> &Worker {
+        &self.worker
+    }
+
+    /// A book closed: reads Home and the opened order again, which its
+    /// position writer updated.
+    pub(crate) fn reload_home(&self) {
+        let epoch = self.home_epoch.fetch_add(1, Ordering::SeqCst) + 1;
+        let _ = self.jobs.send(LibraryJob::LoadHome { epoch, rebuild: true });
     }
 
     fn guarded<T>(&self, what: &str, f: impl FnOnce() -> Result<T, MobileError>) -> Result<T, MobileError> {
@@ -785,7 +749,7 @@ fn apply_delete(worker: &Worker, result: DeleteResult) -> Option<LibraryEvent> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::error::SizeLimit;
     use std::sync::atomic::AtomicUsize;
@@ -807,7 +771,7 @@ mod tests {
         }
     }
 
-    fn wait_event(library: &Library, mut found: impl FnMut(&LibraryEvent) -> bool) -> Vec<LibraryEvent> {
+    pub(crate) fn wait_event(library: &Library, mut found: impl FnMut(&LibraryEvent) -> bool) -> Vec<LibraryEvent> {
         let deadline = Instant::now() + Duration::from_secs(10);
         let mut all = Vec::new();
         loop {
@@ -820,7 +784,7 @@ mod tests {
         }
     }
 
-    fn test_app(waker: Arc<TestWaker>) -> (tempfile::TempDir, Arc<crate::app::App>) {
+    pub(crate) fn test_app(waker: Arc<TestWaker>) -> (tempfile::TempDir, Arc<crate::app::App>) {
         let dir = tempfile::tempdir().unwrap();
         let config = crate::app::AppConfig {
             files_dir: dir.path().join("files").display().to_string(),
@@ -834,12 +798,17 @@ mod tests {
         fixture("reader.epub")
     }
 
-    fn fixture(name: &str) -> File {
+    pub(crate) fn fixture(name: &str) -> File {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../verso/tests/fixtures").join(name);
         File::open(path).unwrap()
     }
 
-    fn import_file(library: &Library, file: File, name: &str, mime: Option<&str>) -> (u64, Vec<LibraryEvent>) {
+    pub(crate) fn import_file(
+        library: &Library,
+        file: File,
+        name: &str,
+        mime: Option<&str>,
+    ) -> (u64, Vec<LibraryEvent>) {
         use std::os::fd::IntoRawFd;
         let request = library.import(file.into_raw_fd(), name.to_owned(), mime.map(str::to_owned)).unwrap();
         let events = wait_event(library, |event| match event {
@@ -1300,7 +1269,10 @@ mod tests {
         enum TestJob {
             Panic,
         }
-        let worker = JobWorker::spawn("verso-mobile-test-panic", bridge.clone(), |_job| panic!("worker died")).unwrap();
+        let worker = JobWorker::spawn("verso-mobile-test-panic", bridge.clone(), LibraryEvent::WorkerGone, |_job| {
+            panic!("worker died")
+        })
+        .unwrap();
         worker.send(TestJob::Panic).unwrap();
         let deadline = Instant::now() + Duration::from_secs(5);
         loop {

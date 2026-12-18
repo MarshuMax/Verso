@@ -355,7 +355,7 @@ impl Reader {
             Reply::Preview(page) if page.generation == self.cache.generation && self.layout.trying() => {
                 self.show_preview(page, cx);
             }
-            Reply::Error { generation, message } if generation == 0 || generation == self.cache.generation => {
+            Reply::Error { generation, message, .. } if generation == 0 || generation == self.cache.generation => {
                 log::error!("{message}");
                 let dropped = self.offer.abandon();
                 self.offer_dropped(dropped);
@@ -456,20 +456,7 @@ impl Reader {
         // The page on screen before this one, for the refresh below.
         let shown_page = self.shown.as_ref().map(|p| p.number);
         let turn = match self.shown.as_deref() {
-            Some(p) if std::mem::take(&mut self.bars.stepping) && !layout_changed => {
-                let last = p.part + 1 >= p.parts;
-                if (page.number, page.part) == (p.number, p.part + 1)
-                    || page.number == p.number + 1 && page.part == 0 && last
-                {
-                    Turn::Forward
-                } else if page.number == p.number && page.part + 1 == p.part
-                    || page.number + 1 == p.number && page.part + 1 >= page.parts && p.part == 0
-                {
-                    Turn::Back
-                } else {
-                    Turn::Jump
-                }
-            }
+            Some(p) if std::mem::take(&mut self.bars.stepping) && !layout_changed => reader::step_between(p, &page),
             _ => Turn::Jump,
         };
         self.stats_turn = turn;

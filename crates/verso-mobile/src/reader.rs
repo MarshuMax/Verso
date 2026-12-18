@@ -1,0 +1,288 @@
+//! The reader session: one open book over the book thread, on the rules every
+//! Verso reader shares (`verso_core::reader`). Kotlin's calls and `drain` all
+//! come from its one bridge dispatcher; nothing here waits for the disk or
+//! the engine.
+//!
+//! - **Pages.** The session holds the target page. `turn` and the `go_to`
+//!   calls move it, and a `Page` event says it is drawn; `neighbour` names the
+//!   page a turn would land on once it is (`NeighbourReady`), and `pixels`
+//!   copies one out. Page numbers belong to a layout generation.
+//! - **Positions.** Only `presented` gives a page to the position writer, and
+//!   only one of the current generation. The rest of the Kindle's
+//!   `after_present` runs there too: status, statistics, language detection.
+//! - **Layouts.** A settings or theme change and a new screen size are
+//!   relayouts at the same place, under a new generation.
+//! - **Ends.** `background` and `close_book` flush, and the event saying so comes
+//!   after the write. `Closed` comes once, however the session ended.
+//!
+//! Children: `types` (what crosses the bridge), `open` (the book thread, one
+//! book at a time, opening), `layout`, `replies` (the book thread's),
+//! `turns` (target, jumps, prefetch) and `presented` (saving, statistics,
+//! background, close).
+
+mod layout;
+mod open;
+mod presented;
+mod replies;
+#[cfg(test)]
+mod tests;
+mod turns;
+mod types;
+
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+
+use verso_core::document::thread::{Command, Page};
+use verso_core::document::{Metadata, Position, TocEntry, pdf::PdfView};
+use verso_core::library::Book;
+use verso_core::lock::MutexExt;
+use verso_core::reader::hidden::Hidden;
+use verso_core::reader::language::BookLanguage;
+use verso_core::reader::speed::{ReadingSpeed, Sampler, Turn};
+use verso_core::reader::status::ReadStatus;
+use verso_core::reader::{PageCache, TextMap};
+use verso_core::stats::tracker::{Moment, ReadingTracker};
+use verso_core::store::position::Writer;
+use verso_core::store::{HiddenSection, Store};
+
+use crate::bridge::{self, Bridge};
+use crate::error::MobileError;
+use crate::jobs::JobWorker;
+use crate::settings::SavedSettings;
+use layout::TextSettings;
+pub(crate) use open::{BookThread, OpenBook};
+use open::{Job, Note};
+pub use types::{
+    ContentsEntry, PagePixels, ReaderContents, ReaderEvent, ReaderFailure, ReaderLayout, ReaderPage, ReaderScreen,
+};
+
+/// An open book. Dropping it without `close_book` still saves, but waits for it.
+#[derive(uniffi::Object)]
+pub struct ReaderSession {
+    book_id: String,
+    bridge: Arc<Bridge<Note>>,
+    state: Mutex<Session>,
+    next_request: AtomicU64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Phase {
+    /// The saved state is being read.
+    Loading,
+    /// The book thread has the book, or is opening it.
+    Open,
+    /// Closed or failed: nothing more is shown or saved.
+    Ended,
+}
+
+struct Session {
+    book: Book,
+    /// A PDF or comic: pages of their own, so text settings and theme
+    /// colours don't apply.
+    fixed: bool,
+    store: Store,
+    settings: Arc<SavedSettings>,
+    thread: Arc<BookThread>,
+    /// This session's number on the book thread.
+    lease: u64,
+    bridge: Arc<Bridge<Note>>,
+    jobs: JobWorker<Job>,
+    /// Releases the one-book-at-a-time slot when the book is closed.
+    hold: Option<OpenBook>,
+    phase: Phase,
+    events: Vec<ReaderEvent>,
+    writer: Option<Writer>,
+
+    screen: ReaderScreen,
+    applied: TextSettings,
+    /// The generation the book opened with; its text map carries it or a later one.
+    opened: u64,
+    /// A layout's first page is awaited.
+    laying_out: bool,
+    /// That layout opens the book again (a new screen size).
+    reopening: bool,
+    metadata: Metadata,
+    toc: Arc<[TocEntry]>,
+    contents_pending: bool,
+    pages: usize,
+    columns: u32,
+    flows: Vec<u16>,
+    starts: Vec<u16>,
+    text: Option<Arc<TextMap>>,
+    pdf: Option<PdfView>,
+    /// The PDF view in `books/<id>.json`, or queued for it.
+    saved_pdf: Option<PdfView>,
+    /// The book's own leave-notes-out-of-progress switch, set on a Kindle.
+    hide_notes: bool,
+    hidden_sections: Vec<HiddenSection>,
+    sections_pruned: bool,
+    hidden: Hidden,
+    language: BookLanguage,
+
+    cache: PageCache,
+    /// The page and part wanted on screen.
+    target: (usize, usize),
+    /// The generation, page and part of the last `Page` event.
+    announced: Option<(u64, usize, usize)>,
+    /// Where layouts keep the place (the page announced last), and the raw
+    /// progress there.
+    anchor: Position,
+    anchor_progress: u32,
+    /// The target moved by a turn, not a jump.
+    stepping: bool,
+    /// A `Command::Position` whose reply decides the target; 0 = none.
+    jump: u64,
+    next_jump: u64,
+    jump_destination: Option<Position>,
+    /// A jump that waits for the layout under way.
+    pending_jump: Option<Position>,
+
+    /// The page that reached the screen last.
+    shown: Option<Arc<Page>>,
+    save_pending: bool,
+    status: ReadStatus,
+    speed: ReadingSpeed,
+    global_speed: ReadingSpeed,
+    unsaved_seed: bool,
+    sampler: Sampler,
+    stats: ReadingTracker,
+    /// How the page shown last came, for the statistics.
+    stats_turn: Turn,
+    /// Something covers the page, or the app is in the background.
+    covered: bool,
+    background: bool,
+}
+
+impl ReaderSession {
+    /// Runs `f` on the session, waking the dispatcher for events it left.
+    /// A panic ends the session: what was presented is still saved, and the
+    /// next drains bring `WorkerGone` and `Closed`. After the end, calls do
+    /// nothing.
+    fn with<T>(&self, what: &str, f: impl FnOnce(&mut Session) -> T) -> Result<T, MobileError> {
+        let mut state = self.state.lock_unpoisoned();
+        let result = bridge::call(what, || Ok(f(&mut state)));
+        if result.is_err() {
+            let _ = bridge::call("ending the reader session", || {
+                state.lost();
+                Ok(())
+            });
+        }
+        if !state.events.is_empty() {
+            self.bridge.wake();
+        }
+        result
+    }
+}
+
+#[uniffi::export]
+impl ReaderSession {
+    pub fn book_id(&self) -> String {
+        self.book_id.clone()
+    }
+
+    /// Takes every ready reply and returns the events they make.
+    pub fn drain(&self) -> Result<Vec<ReaderEvent>, MobileError> {
+        self.with("ReaderSession::drain", |s| {
+            for note in self.bridge.drain() {
+                s.note(note);
+            }
+            s.receive();
+            std::mem::take(&mut s.events)
+        })
+    }
+
+    /// Turns one page, or one part of a PDF page. False at either end of the
+    /// book and while it is laid out.
+    pub fn turn(&self, forward: bool) -> Result<bool, MobileError> {
+        self.with("ReaderSession::turn", |s| s.turn(forward))
+    }
+
+    /// The page a turn from the target would land on, once it is drawn.
+    pub fn neighbour(&self, forward: bool) -> Result<Option<ReaderPage>, MobileError> {
+        self.with("ReaderSession::neighbour", |s| s.neighbour(forward))
+    }
+
+    /// Copies a drawn page's pixels; `None` when it isn't kept any more.
+    pub fn pixels(&self, generation: u64, page: u32, part: u32) -> Result<Option<PagePixels>, MobileError> {
+        self.with("ReaderSession::pixels", |s| s.pixels(generation, page as usize, part as usize))
+    }
+
+    /// Jumps to a page of the current layout. False while there is none.
+    pub fn go_to_page(&self, page: u32) -> Result<bool, MobileError> {
+        self.with("ReaderSession::go_to_page", |s| s.go_to(page as usize, 0, false))
+    }
+
+    /// Jumps to a share of the book, in basis points (`0..=10_000`) of its
+    /// main pages.
+    pub fn go_to_progress(&self, progress: u32) -> Result<bool, MobileError> {
+        self.with("ReaderSession::go_to_progress", |s| s.go_to_progress(progress))
+    }
+
+    /// Jumps to a position, such as a Contents entry's. During a layout the
+    /// jump waits for it.
+    pub fn go_to_position(&self, position: String) -> Result<(), MobileError> {
+        self.with("ReaderSession::go_to_position", |s| s.jump_to(Position(position)))
+    }
+
+    /// The page reached the screen and settled there: the one way a place is
+    /// saved. False, with nothing written, for a page of an old layout.
+    /// Calling it again for the same page is harmless.
+    pub fn presented(&self, generation: u64, page: u32, part: u32) -> Result<bool, MobileError> {
+        self.with("ReaderSession::presented", |s| s.presented(generation, page as usize, part as usize, Moment::now()))
+    }
+
+    /// Bars, a sheet or a dialog cover the page: reading time stops.
+    pub fn set_covered(&self, covered: bool) -> Result<(), MobileError> {
+        self.with("ReaderSession::set_covered", |s| s.set_covered(covered, Moment::now()))
+    }
+
+    /// The app left the screen: ends the reading time and saves everything.
+    /// `Flushed` with the returned id comes once it is written.
+    pub fn background(&self) -> Result<u64, MobileError> {
+        let request_id = self.next_request.fetch_add(1, Ordering::Relaxed) + 1;
+        self.with("ReaderSession::background", |s| s.leave(request_id, Moment::now()))?;
+        Ok(request_id)
+    }
+
+    /// The app is back: the page on screen is being read again.
+    pub fn foreground(&self) -> Result<(), MobileError> {
+        self.with("ReaderSession::foreground", |s| s.resume(Moment::now()))
+    }
+
+    /// The phone settings changed: lays the book out again when they move its
+    /// text or colour it. True when they do.
+    pub fn settings_changed(&self) -> Result<bool, MobileError> {
+        self.with("ReaderSession::settings_changed", Session::settings_changed)
+    }
+
+    /// The page area has a new size (rotation, split screen).
+    pub fn resize(&self, screen: ReaderScreen) -> Result<(), MobileError> {
+        screen.check()?;
+        self.with("ReaderSession::resize", |s| s.resize(screen))
+    }
+
+    /// Saves and closes the book; `Closed` comes once it is written.
+    pub fn close_book(&self) -> Result<(), MobileError> {
+        self.with("ReaderSession::close_book", |s| s.end(Moment::now()))
+    }
+}
+
+impl Session {
+    fn send(&self, command: Command) {
+        self.thread.send(command);
+    }
+
+    /// Something the session needs died: says so once, and ends.
+    fn lost(&mut self) {
+        if self.phase != Phase::Ended {
+            self.events.push(ReaderEvent::WorkerGone);
+            self.end(Moment::now());
+        }
+    }
+}
+
+impl Drop for Session {
+    fn drop(&mut self) {
+        self.end(Moment::now());
+    }
+}

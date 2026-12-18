@@ -1,0 +1,363 @@
+//! The book thread, the one-book-at-a-time hold, and opening: the session's
+//! own thread reads the saved state, then the book thread gets the book.
+
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+
+use verso_core::device;
+use verso_core::document::background::{BackgroundLayout, Event, Job as LayoutJob};
+use verso_core::document::thread::{Command, Reply, Worker};
+use verso_core::document::typography::TextShaping;
+use verso_core::document::{CreEngine, Layout, Metadata, Paths};
+use verso_core::gfx::ColorMode;
+use verso_core::library::Book;
+use verso_core::library::format::BookFormat;
+use verso_core::lock::MutexExt;
+use verso_core::paths::CorePaths;
+use verso_core::reader::PageCache;
+use verso_core::reader::language::BookLanguage;
+use verso_core::reader::speed::{ReadingSpeed, Turn};
+use verso_core::reader::status::ReadStatus;
+use verso_core::stats::Title;
+use verso_core::store::position::Writer;
+use verso_core::store::{BookState, Store};
+
+use super::layout::TextSettings;
+use super::types::{ReaderEvent, ReaderFailure, ReaderScreen, theme_colors};
+use super::{Phase, ReaderSession, Session};
+use crate::bridge::{Bridge, Waker};
+use crate::error::MobileError;
+use crate::jobs::JobWorker;
+use crate::library::Library;
+use crate::settings::SavedSettings;
+
+/// The phone lays nothing out ahead of opening.
+struct NoPrelayout;
+
+impl BackgroundLayout for NoPrelayout {
+    fn before_open(&mut self, _: &CreEngine) {}
+    fn laid_out(&mut self, _: &str, _: &std::path::Path, _: u32) {}
+    fn start(&mut self, _: &LayoutJob, _: Box<dyn Fn(Event) + Send>) {}
+    fn stop(&mut self, _: &str) {}
+    fn on_event(&mut self, _: Event) {}
+    fn shutdown(&mut self) {}
+}
+
+/// The app's book thread, which every session uses in turn. Generations
+/// grow across sessions, so one never takes an earlier one's late replies,
+/// and only the latest session drains it.
+pub(crate) struct BookThread {
+    worker: Mutex<Worker>,
+    generation: AtomicU64,
+    /// The latest session's number.
+    lease: AtomicU64,
+    gone: AtomicBool,
+    dpi: u32,
+}
+
+impl BookThread {
+    pub(crate) fn start(paths: Arc<CorePaths>, screen: ReaderScreen, waker: device::Waker) -> Self {
+        let setup =
+            move || -> (Paths, Box<dyn BackgroundLayout>) { (Paths::for_device(&paths), Box::new(NoPrelayout)) };
+        // The pool keeps buffers no page holds: one, since a turn drops a
+        // page and draws one. The page cache has its own budget.
+        let worker = Worker::new(setup, screen.dpi, ColorMode::Color32, screen.page_bytes(), waker);
+        Self::over(worker, screen.dpi)
+    }
+
+    pub(super) fn over(worker: Worker, dpi: u32) -> Self {
+        Self {
+            worker: Mutex::new(worker),
+            generation: AtomicU64::new(0),
+            lease: AtomicU64::new(0),
+            gone: AtomicBool::new(false),
+            dpi,
+        }
+    }
+
+    pub(super) fn send(&self, command: Command) {
+        self.worker.lock_unpoisoned().send(command);
+    }
+
+    /// Hands the thread to a new session, with no reply of the last one left.
+    pub(super) fn lease(&self) -> u64 {
+        let lease = self.lease.fetch_add(1, Ordering::SeqCst) + 1;
+        self.drain(lease);
+        lease
+    }
+
+    pub(super) fn drain(&self, lease: u64) -> Vec<Reply> {
+        if lease != self.lease.load(Ordering::SeqCst) {
+            return Vec::new();
+        }
+        let worker = self.worker.lock_unpoisoned();
+        let replies = worker.drain();
+        if worker.is_gone() {
+            self.gone.store(true, Ordering::SeqCst);
+        }
+        replies
+    }
+
+    /// The thread ended, as a session's drain found it.
+    pub(crate) fn is_gone(&self) -> bool {
+        self.gone.load(Ordering::SeqCst)
+    }
+
+    pub(super) fn next_generation(&self) -> u64 {
+        self.generation.fetch_add(1, Ordering::SeqCst) + 1
+    }
+
+    pub(super) fn dpi(&self) -> u32 {
+        self.dpi
+    }
+}
+
+/// Holds the app's one open book, with the library's background work paused
+/// as behind the Kindle's reader; dropping it lets both go.
+pub(crate) struct OpenBook {
+    open: Arc<Mutex<Option<String>>>,
+    pub(super) library: Arc<Library>,
+}
+
+impl OpenBook {
+    pub(crate) fn take(
+        open: &Arc<Mutex<Option<String>>>,
+        library: Arc<Library>,
+        id: &str,
+    ) -> Result<Self, MobileError> {
+        let mut slot = open.lock_unpoisoned();
+        if let Some(id) = slot.as_ref() {
+            return Err(MobileError::ReaderOpen { id: id.clone() });
+        }
+        *slot = Some(id.to_owned());
+        library.worker().pause(true);
+        Ok(Self { open: open.clone(), library })
+    }
+}
+
+impl Drop for OpenBook {
+    fn drop(&mut self) {
+        // Under the lock, so it can't undo the next book's pause.
+        let mut slot = self.open.lock_unpoisoned();
+        self.library.worker().pause(false);
+        *slot = None;
+    }
+}
+
+/// Work for the session's own thread.
+pub(super) enum Job {
+    /// Reads what the book opens with.
+    Load,
+    /// Writes everything queued, then lets the next book open.
+    Close { writer: Option<Writer>, hold: Option<OpenBook> },
+}
+
+/// What the book opens with, read from disk.
+pub(super) struct Loaded {
+    saved: BookState,
+    seed: Option<ReadingSpeed>,
+}
+
+/// What the session's threads tell it.
+pub(super) enum Note {
+    Loaded(Box<Loaded>),
+    LoadFailed(ReaderFailure, String),
+    Flushed { request_id: u64, saved: bool },
+    Closed { saved: bool },
+    WorkerGone,
+}
+
+fn load(store: &Store, book: &Book) -> Note {
+    if !book.path.is_file() {
+        return Note::LoadFailed(ReaderFailure::Missing, format!("{} isn't there", book.path.display()));
+    }
+    // Only an unreadable record is an error; one that doesn't parse is set
+    // aside and the book opens fresh, as on the Kindle.
+    match store.book_state_to_edit(&book.id) {
+        Ok(saved) => Note::Loaded(Box::new(Loaded { saved: saved.unwrap_or_default(), seed: store.reading_speed() })),
+        Err(e) => Note::LoadFailed(ReaderFailure::StateUnreadable, format!("{e:#}")),
+    }
+}
+
+fn close(writer: Option<Writer>, hold: Option<OpenBook>) -> Note {
+    let saved = writer.is_none_or(|writer| match writer.flush() {
+        Ok(()) => true,
+        Err(e) => {
+            log::error!("closing the book: {e:#}");
+            false
+        }
+    });
+    // Home changed only with a place saved for this open, but reading it
+    // again is one small file.
+    if let Some(hold) = hold {
+        let library = hold.library.clone();
+        drop(hold);
+        library.reload_home();
+    }
+    Note::Closed { saved }
+}
+
+impl ReaderSession {
+    pub(crate) fn open(
+        store: Store,
+        settings: Arc<SavedSettings>,
+        thread: Arc<BookThread>,
+        hold: OpenBook,
+        book: Book,
+        screen: ReaderScreen,
+        waker: Arc<dyn Waker>,
+    ) -> Result<Arc<Self>, MobileError> {
+        let bridge = Arc::new(Bridge::new(waker));
+        let jobs = {
+            let (store, book, bridge) = (store.clone(), book.clone(), bridge.clone());
+            JobWorker::spawn("verso-mobile-reader", bridge.clone(), Note::WorkerGone, move |job| {
+                bridge.post_always(match job {
+                    Job::Load => load(&store, &book),
+                    Job::Close { writer, hold } => close(writer, hold),
+                });
+            })
+            .map_err(|e| MobileError::Io { message: format!("starting the reader's thread: {e}") })?
+        };
+        jobs.send(Job::Load)?;
+        let book_id = book.id.clone();
+        let fixed = matches!(BookFormat::from_path(&book.path), Some(BookFormat::Pdf | BookFormat::Comic));
+        let language = BookLanguage::new(book.metadata.language.clone(), book.metadata.title.clone());
+        let lease = thread.lease();
+        let session = Session {
+            lease,
+            fixed,
+            store,
+            applied: TextSettings::of(&settings.get()),
+            settings,
+            thread,
+            bridge: bridge.clone(),
+            jobs,
+            hold: Some(hold),
+            phase: Phase::Loading,
+            events: Vec::new(),
+            writer: None,
+            screen,
+            opened: 0,
+            laying_out: false,
+            reopening: false,
+            metadata: Metadata::default(),
+            toc: Arc::default(),
+            contents_pending: false,
+            pages: 0,
+            columns: 1,
+            flows: Vec::new(),
+            starts: Vec::new(),
+            text: None,
+            pdf: None,
+            saved_pdf: None,
+            hide_notes: false,
+            hidden_sections: Vec::new(),
+            sections_pruned: false,
+            hidden: Default::default(),
+            language,
+            cache: PageCache::with_max_bytes(0),
+            target: (0, 0),
+            announced: None,
+            anchor: Default::default(),
+            anchor_progress: 0,
+            stepping: false,
+            jump: 0,
+            next_jump: 0,
+            jump_destination: None,
+            pending_jump: None,
+            shown: None,
+            save_pending: false,
+            status: ReadStatus::default(),
+            speed: ReadingSpeed::default(),
+            global_speed: ReadingSpeed::default(),
+            unsaved_seed: false,
+            sampler: Default::default(),
+            stats: Default::default(),
+            stats_turn: Turn::Jump,
+            covered: false,
+            background: false,
+            book,
+        };
+        Ok(Arc::new(Self { book_id, bridge, state: Mutex::new(session), next_request: AtomicU64::new(0) }))
+    }
+}
+
+impl Session {
+    pub(super) fn note(&mut self, note: Note) {
+        match note {
+            Note::Loaded(loaded) if self.phase == Phase::Loading => self.open(*loaded),
+            Note::LoadFailed(reason, detail) if self.phase == Phase::Loading => self.open_failed(reason, detail),
+            // Closed before the state was read.
+            Note::Loaded(_) | Note::LoadFailed(..) => {}
+            Note::Flushed { request_id, saved } => self.events.push(ReaderEvent::Flushed { request_id, saved }),
+            Note::Closed { saved } => self.events.push(ReaderEvent::Closed { saved }),
+            // It died closing: its `Closed` never comes.
+            Note::WorkerGone if self.phase == Phase::Ended => self.events.push(ReaderEvent::Closed { saved: false }),
+            Note::WorkerGone => self.lost(),
+        }
+    }
+
+    /// Gives the book to the book thread, at its saved place.
+    fn open(&mut self, Loaded { saved, seed }: Loaded) {
+        self.phase = Phase::Open;
+        // Continue reading takes the book with its first saved place.
+        self.store.select_home_book(&self.book);
+        let writer = Writer::new(self.store.clone(), self.book.id.clone(), bridge_waker(&self.bridge));
+        writer.stats_title(Title::of(&self.book));
+        self.writer = Some(writer);
+        self.status = ReadStatus::opened(&saved);
+        self.speed = ReadingSpeed::start(saved.reading_speed, seed);
+        self.global_speed = seed.filter(ReadingSpeed::valid).unwrap_or_default();
+        self.anchor_progress = saved.raw_progress();
+        self.anchor = saved.position;
+        self.language.detected = saved.language;
+        self.hide_notes = saved.hide_notes.unwrap_or(false);
+        self.hidden_sections = saved.hidden_sections;
+        self.saved_pdf = saved.pdf.clone();
+        self.pdf = saved.pdf;
+        self.applied = TextSettings::of(&self.settings.get());
+        self.send_open();
+        self.opened = self.cache.generation;
+    }
+
+    /// Opens the book at the anchor, for the first time or at a new size.
+    pub(super) fn send_open(&mut self) {
+        self.begin_layout();
+        let dpi = self.thread.dpi() as f32;
+        let margin = (7.0 * dpi / 25.4).round() as u32;
+        let typography = self.applied.typography.clone();
+        self.send(Command::Open {
+            generation: self.cache.generation,
+            path: self.book.path.clone(),
+            language: self.language.resolve(),
+            layout: Layout {
+                width: self.screen.width,
+                height: self.screen.height,
+                margins: [margin; 4],
+                font_size: typography.font_px(dpi) as u32,
+                shaping: self.language.shaping(TextShaping::default()),
+                rtl: self.book_rtl(),
+                hanging_punctuation: true,
+            },
+            typography,
+            page: self.applied.page_layout.clone(),
+            colors: theme_colors(self.applied.theme),
+            position: self.anchor.clone(),
+            progress: self.anchor_progress,
+            pdf: self.pdf.clone(),
+        });
+    }
+
+    /// The book can't be shown: says why and ends the session.
+    pub(super) fn open_failed(&mut self, reason: ReaderFailure, detail: String) {
+        log::warn!("not opening {}: {detail}", self.book.id);
+        self.events.push(ReaderEvent::OpenFailed { reason, detail });
+        self.end(verso_core::stats::tracker::Moment::now());
+    }
+}
+
+/// Wakes the dispatcher for something the session reads in `receive`.
+pub(super) fn bridge_waker(bridge: &Arc<Bridge<Note>>) -> device::Waker {
+    let bridge = bridge.clone();
+    device::Waker::new(move || bridge.wake())
+}

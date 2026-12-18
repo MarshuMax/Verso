@@ -1,0 +1,212 @@
+//! The book thread's replies. One of an older generation is dropped, so what
+//! reaches Kotlin always belongs to the layout announced last.
+
+use verso_core::document::Refused;
+use verso_core::document::thread::Reply;
+use verso_core::reader::hidden::{Laid, left_out};
+use verso_core::reader::shows;
+
+use super::types::{ContentsEntry, ReaderContents, ReaderEvent, ReaderFailure};
+use super::{Phase, Session};
+
+impl Session {
+    /// Takes what the book thread, the position writer and the language
+    /// detection have ready.
+    pub(super) fn receive(&mut self) {
+        for reply in self.thread.drain(self.lease) {
+            // The engine's own failure (generation 0) can come while loading.
+            let engine = matches!(reply, Reply::Error { generation: 0, .. });
+            if self.phase == Phase::Open || self.phase == Phase::Loading && engine {
+                self.reply(reply);
+            }
+        }
+        if self.phase == Phase::Open {
+            self.receive_language();
+            self.receive_saves();
+        }
+        if self.thread.is_gone() {
+            self.lost();
+        }
+    }
+
+    fn reply(&mut self, reply: Reply) {
+        let current = self.cache.generation;
+        match reply {
+            Reply::Opened {
+                generation,
+                metadata,
+                toc,
+                pages,
+                columns,
+                current: page,
+                part,
+                lost,
+                pdf,
+                contents_pending,
+                flows,
+                starts,
+                ..
+            } if generation == current => {
+                if lost {
+                    log::warn!("the saved place isn't in {}: it opens at the start", self.book.id);
+                }
+                self.metadata = metadata;
+                self.toc = toc;
+                self.contents_pending = contents_pending;
+                self.pages = pages.max(1);
+                self.columns = columns;
+                self.flows = flows;
+                self.starts = starts;
+                self.pdf = pdf;
+                // The crop computed on the first open, or a corrected view.
+                if let (Some(view), Some(writer)) = (&self.pdf, &self.writer)
+                    && self.saved_pdf.as_ref() != Some(view)
+                {
+                    self.saved_pdf = Some(view.clone());
+                    writer.save_pdf_view(view.clone());
+                }
+                self.rebuild_hidden();
+                self.target = (page.min(self.pages - 1), part);
+                self.announce_layout();
+                self.announce_contents();
+            }
+            Reply::Contents { generation, toc } if generation == current => {
+                self.toc = toc;
+                self.contents_pending = false;
+                self.announce_contents();
+                self.recount();
+            }
+            Reply::TextMap { generation, map } if generation >= self.opened => {
+                self.text = Some(map);
+                self.recount();
+            }
+            Reply::Page(page) if page.generation == current => {
+                self.cache.insert(page.clone(), self.target);
+                if shows(&page, self.target.0, self.target.1) {
+                    self.announce(&page);
+                } else if self.cache.get(page.number, page.part).is_some() {
+                    let page = self.describe(&page);
+                    self.events.push(ReaderEvent::NeighbourReady { page });
+                }
+            }
+            Reply::Jumped { jump, page } if page.generation == current => {
+                if jump == self.jump {
+                    self.jump = 0;
+                    self.jump_destination = None;
+                    self.target = (page.number, page.part);
+                }
+                self.cache.insert(page.clone(), self.target);
+                if shows(&page, self.target.0, self.target.1) {
+                    self.announce(&page);
+                }
+            }
+            // Dropped for a newer turn or a jump: asked for again if it is
+            // wanted now; otherwise the next prefetch does.
+            Reply::PrefetchDropped { generation, number, part } if generation == current => {
+                self.cache.dropped(number, part);
+                if number == self.target.0 {
+                    self.request_target();
+                } else {
+                    self.prefetch_settled();
+                }
+            }
+            Reply::PageFailed { generation, number, part, message } if generation == current => {
+                self.cache.dropped(number, part);
+                log::error!("page {}: {message}", number + 1);
+                // A failed prefetch must not abandon a turn under way.
+                if number == self.target.0
+                    && self.cache.resolve(number, part) == self.cache.resolve(number, self.target.1)
+                {
+                    if self.announced.is_none() {
+                        return self.open_failed(ReaderFailure::Damaged, message);
+                    }
+                    self.target_announced();
+                    self.events.push(ReaderEvent::PageFailed { page: number as u32, detail: message });
+                }
+            }
+            Reply::Error { generation, message, refused } if generation == 0 || generation == current => {
+                log::error!("{message}");
+                if self.announced.is_some() && !self.reopening && generation != 0 {
+                    return self.failed(message);
+                }
+                let reason = match refused {
+                    Some(Refused::Drm) => ReaderFailure::Drm,
+                    Some(Refused::Password) => ReaderFailure::Password,
+                    None if generation == 0 => ReaderFailure::Engine,
+                    None => ReaderFailure::Damaged,
+                };
+                self.open_failed(reason, message);
+            }
+            _ => {}
+        }
+    }
+
+    /// A layout or jump failed with a page already shown: reading goes on
+    /// there, in whatever layout the engine has.
+    fn failed(&mut self, detail: String) {
+        if std::mem::take(&mut self.laying_out) {
+            // Its page numbers come with the new generation.
+            self.announce_layout();
+        }
+        self.jump = 0;
+        self.jump_destination = None;
+        self.pending_jump = None;
+        self.target_announced();
+        self.events.push(ReaderEvent::Failed { detail });
+        if self.cache.get(self.target.0, self.target.1).is_none() {
+            self.request_target();
+        }
+    }
+
+    fn announce_contents(&mut self) {
+        let entries = self.toc.iter().map(|entry| ContentsEntry {
+            title: entry.title.clone(),
+            level: entry.level as u32,
+            page: entry.page as u32,
+            position: entry.position.0.clone(),
+        });
+        let contents = ReaderContents {
+            generation: self.cache.generation,
+            pending: self.contents_pending,
+            entries: entries.collect(),
+        };
+        self.events.push(ReaderEvent::Contents { contents });
+    }
+
+    /// Works out again what progress leaves out; true when it changed.
+    fn rebuild_hidden(&mut self) -> bool {
+        let laid = Laid {
+            toc: &self.toc,
+            text: self.text.as_deref(),
+            flows: &self.flows,
+            starts: &self.starts,
+            pages: self.pages,
+            columns: self.columns as usize,
+            fixed: self.fixed,
+        };
+        let (hidden, pruned) = left_out(self.hide_notes, &self.hidden_sections, &laid);
+        if let Some(kept) = pruned {
+            self.hidden_sections = kept;
+            self.sections_pruned = true;
+        }
+        let changed = self.hidden != hidden;
+        self.hidden = hidden;
+        changed
+    }
+
+    /// The contents or text offsets arrived: with something left out, main
+    /// progress changes for the page already shown, so its save is owed again.
+    fn recount(&mut self) {
+        let changed = self.rebuild_hidden();
+        if changed || self.sections_pruned {
+            self.save_pending |= self.shown.is_some();
+        }
+        if changed
+            && !self.laying_out
+            && let Some(page) = self.cache.get(self.target.0, self.target.1)
+        {
+            let page = self.describe(&page);
+            self.events.push(ReaderEvent::Page { page });
+        }
+    }
+}

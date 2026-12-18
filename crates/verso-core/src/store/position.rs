@@ -81,7 +81,7 @@ enum Command {
     HiddenSections(Vec<HiddenSection>),
     /// The temporary mid-page reading mark, in order with positions.
     ReadingMark(Option<ReadingMark>),
-    Flush(mpsc::Sender<Result<()>>),
+    Flush(Box<dyn FnOnce(Result<()>) + Send + Sync>),
     Stop,
 }
 trait Backend: Send + 'static {
@@ -456,7 +456,7 @@ impl Writer {
                             if let Err(e) = &result {
                                 report(Err(anyhow::anyhow!("{e:#}")), &mut was_error, false);
                             }
-                            let _ = done.send(result);
+                            done(result);
                         }
                         // Best effort: a missing seed only delays time left for a new book.
                         Command::Seed(speed) => best_effort("reading speed", backend.seed(&speed)),
@@ -565,8 +565,15 @@ impl Writer {
     }
     pub fn flush(&self) -> Result<()> {
         let (done, result) = mpsc::channel();
-        self.tx.send(Command::Flush(done)).context("position worker stopped")?;
+        self.flush_then(move |r| {
+            let _ = done.send(r);
+        })?;
         result.recv().context("position worker stopped before completing saves")?
+    }
+    /// `flush` without waiting: `done` gets the result on the position thread,
+    /// once everything queued before it is written.
+    pub fn flush_then(&self, done: impl FnOnce(Result<()>) + Send + Sync + 'static) -> Result<()> {
+        self.tx.send(Command::Flush(Box::new(done))).context("position worker stopped")
     }
 }
 impl Drop for Writer {
@@ -1562,7 +1569,7 @@ mod tests {
             }
             Shape::Flush => {
                 let (done, rx) = mpsc::channel();
-                writer.tx.send(Command::Flush(done)).unwrap();
+                writer.flush_then(move |r| done.send(r).unwrap()).unwrap();
                 ack_rx.push((idx, rx));
             }
             Shape::Stop => {

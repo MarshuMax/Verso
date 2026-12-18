@@ -66,6 +66,26 @@ pub enum ViewerPixels {
     Rgb8(Vec<u8>),
 }
 
+/// Why a book can't be opened although its file may be whole.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Refused {
+    /// A DRM-protected EPUB.
+    Drm,
+    /// A PDF that needs a password.
+    Password,
+}
+
+impl Refused {
+    /// The reason in `error`, when it is one of these.
+    pub fn of(error: &anyhow::Error) -> Option<Self> {
+        if error.is::<crate::library::epub::DrmProtected>() {
+            Some(Self::Drm)
+        } else {
+            error.is::<pdf::PasswordProtected>().then_some(Self::Password)
+        }
+    }
+}
+
 /// Text and background colours a colour screen draws a book page in. The
 /// book thread applies them only to `ColorMode::Color32`; Gray8 keeps the
 /// engine's default black on white.

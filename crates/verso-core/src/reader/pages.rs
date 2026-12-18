@@ -2,6 +2,7 @@
 //! that prefetch reads ahead to (`Turning`). Pages belong to a layout
 //! generation: one from another never enters the cache.
 use super::hidden::Hidden;
+use super::speed::Turn;
 use crate::document::thread::{LAST_PART, Page};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
@@ -24,6 +25,20 @@ pub struct PageCache {
 /// Whether `p` is part `part` of page `number` (`LAST_PART`: its last).
 pub fn shows(p: &Page, number: usize, part: usize) -> bool {
     p.number == number && (p.part == part || part == LAST_PART && p.part + 1 == p.parts)
+}
+/// How a step went from page `from` to page `to`: a turn when they follow
+/// each other in one layout, else a jump (a quick run of turns skipped pages).
+pub fn step_between(from: &Page, to: &Page) -> Turn {
+    let follows = |a: &Page, b: &Page| {
+        (b.number, b.part) == (a.number, a.part + 1) || b.number == a.number + 1 && b.part == 0 && a.part + 1 >= a.parts
+    };
+    if follows(from, to) {
+        Turn::Forward
+    } else if follows(to, from) {
+        Turn::Back
+    } else {
+        Turn::Jump
+    }
 }
 impl PageCache {
     /// Keeps at most `max_bytes` of page pixels, the device's budget.

@@ -11,6 +11,8 @@ import app.versoreader.shared.core.LibraryListing
 import app.versoreader.shared.core.LibraryQuery
 import app.versoreader.shared.core.LibrarySnapshot
 import app.versoreader.shared.core.LibraryStatus
+import app.versoreader.shared.core.OpenReaderResult
+import app.versoreader.shared.core.ReaderScreen
 import app.versoreader.shared.core.Strings
 import app.versoreader.shared.core.VersoCore
 import kotlin.coroutines.resume
@@ -95,6 +97,14 @@ class FakeVersoCore : VersoCore {
                 if (pendingImports[requestId] === continuation) pendingImports.remove(requestId)
             }
         }
+    }
+
+    /** The session [openReader] opened last. */
+    var reader: FakeReaderSession? = null
+
+    override suspend fun openReader(bookId: String, screen: ReaderScreen): OpenReaderResult {
+        reader?.takeIf { !it.closed }?.let { return OpenReaderResult.AlreadyOpen(it.bookId) }
+        return OpenReaderResult.Opened(FakeReaderSession(bookId).also { reader = it })
     }
 
     fun completeImport(requestId: Long, result: ImportResult) {

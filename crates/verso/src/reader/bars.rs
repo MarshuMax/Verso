@@ -1,6 +1,7 @@
 //! What the reader's top and bottom bars show, and how three items share a
 //! bar's width. Drawing lives in `screens::reader::bars`.
 use super::TextMap;
+use super::book_percent;
 use super::hidden::{Hidden, PageNumber};
 use crate::i18n::L10n;
 use crate::screens::format;
@@ -293,13 +294,6 @@ pub fn fit(slots: [Option<Need>; 3], width: i32, gap: i32) -> [i32; 3] {
             [take(left, avail - keeps(right)), 0, take(right, avail - keeps(left))]
         }
     }
-}
-
-/// The book percentage of zero-based `page` at `progress` (basis points
-/// of the main text); from `last_main`, the last main page, on it always
-/// reads 100%. The bars, the Reader Menu and Home show this same number.
-pub fn book_percent(page: usize, last_main: usize, progress: u32) -> u32 {
-    if page >= last_main { 100 } else { (progress / 100).min(100) }
 }
 
 #[cfg(test)]

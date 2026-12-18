@@ -97,3 +97,10 @@ import-error-no-space = There isn't enough free space on your device to import t
 import-error-io = Verso couldn't read this file.
 import-error-worker-gone = The library stopped. Reopen Verso and try importing the book again.
 import-error-unreadable = Verso couldn't open this file. Try importing it again.
+
+reader-error-drm = This book is DRM-protected, so Verso can't open it. Verso opens DRM-free books only.
+reader-error-password = This PDF needs a password, so Verso can't open it.
+reader-error-missing = This book's file is missing. Import the book again to read it.
+reader-error-damaged = Verso couldn't open this book. Its file may be damaged.
+reader-error-state-unreadable = Verso couldn't read your place in this book. Close Verso and try again.
+reader-error-engine = The reader couldn't start. Close Verso and try again.

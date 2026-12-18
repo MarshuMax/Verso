@@ -18,6 +18,10 @@ pub enum MobileError {
     WorkerGone,
     #[error("object closed")]
     Closed,
+    /// A book is open in the reader: close it first. `id` is that book's,
+    /// which may be the one asked for.
+    #[error("a book is already open: {id}")]
+    ReaderOpen { id: String },
     #[error("panic: {message}")]
     Panicked { message: String },
 }

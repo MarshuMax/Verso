@@ -6,7 +6,8 @@ use std::time::{Duration, Instant};
 use verso_core::document::TocEntry;
 pub use verso_core::reader::hidden;
 pub use verso_core::reader::{
-    BOOKMARK_CORNER_MM, PageCache, TapZones, TextMap, Turning, Zone, bookmark_corner, bookmark_mark, shows, tap_zone,
+    BOOKMARK_CORNER_MM, PageCache, TapZones, TextMap, Turning, Zone, book_percent, bookmark_corner, bookmark_mark,
+    shows, step_between, tap_zone,
 };
 
 /// The chapter around `page`: the last contents entry that starts on or before

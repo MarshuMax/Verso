@@ -21,6 +21,13 @@ pub fn main_progress(hidden: &Hidden, text: Option<&TextMap>, progress: u32, off
     hidden.main_progress(raw_offset, text.length)
 }
 
+/// The book percentage of zero-based `page` at `progress` (basis points
+/// of the main text); from `last_main`, the last main page, on it always
+/// reads 100%. The bars, the Reader Menu and Home show this same number.
+pub fn book_percent(page: usize, last_main: usize, progress: u32) -> u32 {
+    if page >= last_main { 100 } else { (progress / 100).min(100) }
+}
+
 /// The save for `page`, shown at `at` (Unix seconds). It carries the raw
 /// progress only when it differs from the main one, the hidden sections
 /// only when some were dropped (`pruned`), and the book's reading speed

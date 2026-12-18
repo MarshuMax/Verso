@@ -65,6 +65,7 @@ class AndroidVersoCore(
 
     private var app: App? = null
     private var library: LibraryHandle? = null
+    private var reader: AndroidReaderSession? = null
     private var rustStrings: RustStrings? = null
     private val closed = AtomicBoolean(false)
     private val pendingListings = mutableMapOf<Long, CancellableContinuation<LibraryListing?>>()
@@ -208,6 +209,39 @@ class AndroidVersoCore(
             }
         }
 
+    override suspend fun openReader(bookId: String, screen: ReaderScreen): OpenReaderResult =
+        suspendCancellableCoroutine { continuation ->
+            val posted = dispatcher.post {
+                if (!continuation.isActive) return@post
+                val result = openReaderNow(bookId, screen)
+                continuation.resume(result) { _, _, _ ->
+                    // Nobody took the session: the next book must be able to open.
+                    val session = (result as? OpenReaderResult.Opened)?.session as? AndroidReaderSession
+                    if (session != null) dispatcher.post { session.end(saved = true) }
+                }
+            }
+            if (!posted && continuation.isActive) continuation.resume(OpenReaderResult.NotReady)
+        }
+
+    private fun openReaderNow(bookId: String, screen: ReaderScreen): OpenReaderResult {
+        val app = app ?: return OpenReaderResult.NotReady
+        return try {
+            val session = AndroidReaderSession(bookId, app.openReader(bookId, screen.toRust()), dispatcher) { ended ->
+                if (reader === ended) reader = null
+            }
+            reader = session
+            OpenReaderResult.Opened(session)
+        } catch (e: MobileException) {
+            VersoLog.w("VersoCore", "open_reader failed: $e")
+            when (e) {
+                is MobileException.ReaderOpen -> OpenReaderResult.AlreadyOpen(e.id)
+                is MobileException.UnknownBook -> OpenReaderResult.UnknownBook
+                is MobileException.NotReady, is MobileException.Closed -> OpenReaderResult.NotReady
+                else -> OpenReaderResult.Failed(e.toString())
+            }
+        }
+    }
+
     private fun closeFd(fd: Int) {
         if (fd < 0) return
         try {
@@ -240,6 +274,8 @@ class AndroidVersoCore(
             }
             pendingImports.clear()
             try {
+                // Saves the open book, if any.
+                reader?.end(saved = true)
                 library?.close()
                 app?.close()
                 rustStrings?.close()
@@ -318,7 +354,13 @@ class AndroidVersoCore(
         }
     }
 
+    /** A wake may be for any open object, so it drains them all. */
     private fun drain() {
+        drainLibrary()
+        reader?.drain()
+    }
+
+    private fun drainLibrary() {
         val library = library ?: return
         val ready = try {
             library.drain()

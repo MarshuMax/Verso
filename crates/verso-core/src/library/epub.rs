@@ -192,6 +192,18 @@ fn cover_page<R: Read + Seek>(zip: &mut ZipArchive<R>, path: &str) -> Option<Str
 /// reads; any other algorithm in `META-INF/encryption.xml` is DRM.
 const FONT_OBFUSCATION: [&str; 2] = ["http://www.idpf.org/2008/embedding", "http://ns.adobe.com/pdf/enc#RC"];
 
+/// The error of a DRM-protected EPUB.
+#[derive(Debug)]
+pub struct DrmProtected;
+
+impl std::fmt::Display for DrmProtected {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(DRM_MESSAGE)
+    }
+}
+
+impl std::error::Error for DrmProtected {}
+
 pub const DRM_MESSAGE: &str = "This book is DRM-protected, so Verso can't open it. Verso opens DRM-free books only.";
 
 /// Whether the book's content is DRM-encrypted: an `EncryptionMethod` in
@@ -228,7 +240,7 @@ fn encrypted<R: Read + Seek>(zip: &mut ZipArchive<R>) -> Result<bool> {
 /// engine to judge.
 pub fn refuse_drm(path: &Path) -> Result<()> {
     let drm = open(path).and_then(|mut zip| encrypted(&mut zip)).unwrap_or(false);
-    ensure!(!drm, DRM_MESSAGE);
+    ensure!(!drm, DrmProtected);
     Ok(())
 }
 
@@ -934,6 +946,7 @@ pub mod tests {
             assert_eq!(result.is_err(), drm, "{xml:?}");
             if let Err(e) = result {
                 assert_eq!(format!("{e:#}"), DRM_MESSAGE);
+                assert_eq!(crate::document::Refused::of(&e), Some(crate::document::Refused::Drm));
             }
         }
         std::fs::remove_file(path)?;

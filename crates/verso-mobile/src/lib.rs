@@ -1,5 +1,5 @@
 //! Verso's phone apps: the UniFFI API, phone settings, interface strings and
-//! library orchestration over `verso-core`.
+//! library and reader orchestration over `verso-core`.
 //!
 //! Kotlin and Swift see flat records and enums; core types never cross the
 //! bridge. Every object that does work takes a [`Waker`] callback and exposes
@@ -9,8 +9,10 @@ mod app;
 mod bridge;
 mod error;
 mod import;
+mod jobs;
 mod library;
 mod logging;
+mod reader;
 mod settings;
 #[cfg(test)]
 mod settings_tests;
@@ -22,6 +24,10 @@ pub use error::{ImportError, MobileError, SizeLimit};
 pub use library::{
     BookDetails, BookItem, BookStatus, HomeBook, HomeSnapshot, Library, LibraryBrowse, LibraryEvent, LibraryGroup,
     LibraryListing, LibraryQuery, LibrarySnapshot, LibrarySort, LibraryStatus,
+};
+pub use reader::{
+    ContentsEntry, PagePixels, ReaderContents, ReaderEvent, ReaderFailure, ReaderLayout, ReaderPage, ReaderScreen,
+    ReaderSession,
 };
 pub use settings::{
     BarItem, BarSettings, PageLayoutSettings, ParagraphsMode, PhoneSettings, ProgressLineMode, TapZone, TextAlignment,

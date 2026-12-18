@@ -821,7 +821,7 @@ impl Screen for Books {
                         r.fonts = fonts;
                     }
                 }
-                Reply::Error { generation: 0, message } => {
+                Reply::Error { generation: 0, message, .. } => {
                     self.engine_error = Some(message.clone());
                     cx.toast(message, None);
                     if self.reader.is_some() {

@@ -216,7 +216,7 @@ fn failed_opens_keep_state_successful_presentation_unhides_keeps_finished_and_sa
         dark: false,
         l10n: L10n::default(),
     };
-    r.receive(Reply::Error { generation: 1, message: "failed open".into() }, &mut cx);
+    r.receive(Reply::Error { generation: 1, message: "failed open".into(), refused: None }, &mut cx);
     assert!(cx.toast.is_none(), "without a page, the error is shown once, by the screen itself");
     r.after_present();
     assert!(r.open_error().is_some());

@@ -49,8 +49,8 @@ mod render;
 use super::background::{self, BackgroundLayout, Job};
 use super::pdf::{self, PdfDocument, PdfView};
 use super::{
-    CreDocument, CreEngine, Document, FontFace, Layout, Link, Metadata, Opening, PageMap, Paths, Position, SearchBatch,
-    SearchStatus, Selection, SelectionQuery, ThemeColors, TocEntry, ViewerImage,
+    CreDocument, CreEngine, Document, FontFace, Layout, Link, Metadata, Opening, PageMap, Paths, Position, Refused,
+    SearchBatch, SearchStatus, Selection, SelectionQuery, ThemeColors, TocEntry, ViewerImage,
 };
 use crate::annotations::mark::{Color as MarkColor, Style};
 use crate::annotations::{Annotation, Kind};
@@ -73,7 +73,7 @@ pub(in crate::document) use placement::{holds, place};
 use pool::{PixelPool, pixel_bytes};
 pub(in crate::document) use render::image_reply;
 use render::{Book, render};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::ops::Deref;
 use std::path::PathBuf;
@@ -356,6 +356,8 @@ pub enum Reply {
     Error {
         generation: u64,
         message: String,
+        /// The book itself can't be opened, for an app that words it.
+        refused: Option<Refused>,
     },
 }
 pub struct Worker {
@@ -366,6 +368,8 @@ pub struct Worker {
     fonts: RefCell<Vec<FontFace>>,
     shared_fonts: SharedFonts,
     dark: Arc<AtomicBool>,
+    /// The book thread ended: `drain` found its reply channel closed.
+    gone: Cell<bool>,
 }
 impl Worker {
     /// `setup` gives the engine's folders and the app's background layout;
@@ -401,7 +405,7 @@ impl Worker {
     ) -> Self {
         let (tx, commands) = mpsc::channel();
         let (results, rx) = mpsc::channel();
-        let out = Replies { results, waker: waker.clone() };
+        let out = Replies { results: Some(results), waker: waker.clone() };
         // For the background layout's report reader.
         let own = tx.clone();
         let dark = Arc::new(AtomicBool::new(false));
@@ -424,7 +428,7 @@ impl Worker {
                     Ok(e) => e,
                     Err(e) => {
                         *worker_fonts.lock_unpoisoned() = Some(Vec::new());
-                        out.send(Reply::Error { generation: 0, message: format!("Book engine: {e:#}") });
+                        out.send(Reply::Error { generation: 0, message: format!("Book engine: {e:#}"), refused: None });
                         return;
                     }
                 };
@@ -463,7 +467,16 @@ impl Worker {
                 .run();
             })
             .expect("start book thread");
-        Self { waker, tx, rx: RefCell::new(rx), join: Some(join), fonts: RefCell::new(Vec::new()), shared_fonts, dark }
+        Self {
+            waker,
+            tx,
+            rx: RefCell::new(rx),
+            join: Some(join),
+            fonts: RefCell::new(Vec::new()),
+            shared_fonts,
+            dark,
+            gone: Cell::new(false),
+        }
     }
     #[cfg(any(test, feature = "test-support"))]
     pub fn stub() -> Self {
@@ -482,6 +495,7 @@ impl Worker {
                 fonts: RefCell::new(Vec::new()),
                 shared_fonts: Arc::new(Mutex::new(Some(Vec::new()))),
                 dark: Arc::new(AtomicBool::new(false)),
+                gone: Cell::new(false),
             },
             commands,
         )
@@ -512,13 +526,29 @@ impl Worker {
         self.shared_fonts.lock_unpoisoned().clone().unwrap_or_default()
     }
     pub fn drain(&self) -> Vec<Reply> {
-        let replies: Vec<_> = self.rx.borrow_mut().try_iter().collect();
+        let mut replies = Vec::new();
+        let rx = self.rx.borrow_mut();
+        loop {
+            match rx.try_recv() {
+                Ok(reply) => replies.push(reply),
+                Err(mpsc::TryRecvError::Empty) => break,
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    self.gone.set(true);
+                    break;
+                }
+            }
+        }
         for reply in &replies {
             if let Reply::Fonts(fonts) = reply {
                 *self.fonts.borrow_mut() = fonts.clone();
             }
         }
         replies
+    }
+    /// The book thread ended, as the last `drain` found it: the engine didn't
+    /// start, or the thread panicked in an app that unwinds. Its end wakes the app.
+    pub fn is_gone(&self) -> bool {
+        self.gone.get()
     }
 }
 impl Drop for Worker {
@@ -531,12 +561,22 @@ impl Drop for Worker {
 }
 /// Where the book thread sends replies; each wakes the UI.
 struct Replies {
-    results: mpsc::Sender<Reply>,
+    /// None only while dropping.
+    results: Option<mpsc::Sender<Reply>>,
     waker: Waker,
 }
 impl Replies {
     fn send(&self, reply: Reply) {
-        let _ = self.results.send(reply);
+        if let Some(results) = &self.results {
+            let _ = results.send(reply);
+        }
+        self.waker.wake();
+    }
+}
+impl Drop for Replies {
+    /// The thread ends: the app wakes to a closed channel (`Worker::is_gone`).
+    fn drop(&mut self) {
+        self.results = None;
         self.waker.wake();
     }
 }
@@ -642,7 +682,8 @@ impl EngineLoop {
                 }
             }
             if let Err(e) = self.handle(command) {
-                self.out.send(Reply::Error { generation: self.generation, message: format!("{e:#}") });
+                let refused = Refused::of(&e);
+                self.out.send(Reply::Error { generation: self.generation, message: format!("{e:#}"), refused });
             }
         }
         if let Some(old) = self.pool.take() {

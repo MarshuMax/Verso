@@ -48,7 +48,6 @@ use crate::ui::gesture::{Direction, Gesture};
 use crate::ui::theme::{INK, Theme};
 use crate::ui::widget::DrawCx;
 use crate::ui::widgets::{BusyDots, Toast};
-use book_language::BookLanguage;
 use end::{EndEvent, EndSheet};
 use image_viewer::ImageViewer;
 use layout::{LayoutEvent, LayoutView};
@@ -66,6 +65,7 @@ use verso_core::document::{
 };
 use verso_core::geom::Rect;
 use verso_core::page_layout::PageLayout;
+use verso_core::reader::language::BookLanguage;
 use verso_core::reader::speed::{ReadingSpeed, Sampler, Turn};
 use verso_core::reader::status::ReadStatus;
 use verso_core::stats::tracker::{Moment, ReadingTracker};
@@ -612,38 +612,20 @@ impl Reader {
     /// open Contents, updates the menu slider bounds, and asks for the pages
     /// turns now land on. Returns whether `bars.hidden` changed.
     pub(super) fn rebuild_hidden(&mut self) -> bool {
-        use reader::hidden::{manual_sections, marked_pages};
-        // A book with no text gets a length-0 map; it resolves nothing, like
-        // a map that hasn't arrived.
-        let text = self.bars.text.as_deref().filter(|t| t.length > 0);
-        // A PDF has no text offsets to leave an entry out by.
-        let manual = if self.pdf.is_none() {
-            manual_sections(
-                &self.hidden_sections,
-                &self.toc,
-                text,
-                &self.bars.starts,
-                self.pages,
-                self.columns as usize,
-            )
-        } else {
-            Default::default()
+        let laid = reader::hidden::Laid {
+            toc: &self.toc,
+            text: self.bars.text.as_deref(),
+            flows: &self.bars.flows,
+            starts: &self.bars.starts,
+            pages: self.pages,
+            columns: self.columns as usize,
+            fixed: self.pdf.is_some(),
         };
-        let any_manual = !manual.kept.is_empty();
-        // Only once the text map came, after this open's Contents.
-        if self.pdf.is_none() && text.is_some() && !self.toc.is_empty() && manual.kept != self.hidden_sections {
-            self.hidden_sections = manual.kept;
+        let (hidden, pruned) = reader::hidden::left_out(self.effective_hide_notes(), &self.hidden_sections, &laid);
+        if let Some(kept) = pruned {
+            self.hidden_sections = kept;
             self.sections_pruned = true;
         }
-        let marked = self.effective_hide_notes();
-        let hidden = if marked || any_manual {
-            let marked_ranges = text.filter(|_| marked).map(|t| t.marked_hidden.iter().copied());
-            let marked_runs = if marked { marked_pages(&self.bars.flows) } else { Vec::new() };
-            Hidden::new(marked_ranges.into_iter().flatten().chain(manual.ranges))
-                .with_pages(self.pages, marked_runs.into_iter().chain(manual.pages))
-        } else {
-            Hidden::default()
-        };
         let changed = self.bars.hidden != hidden;
         if changed {
             self.bars.hidden = hidden;

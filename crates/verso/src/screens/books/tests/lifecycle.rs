@@ -339,7 +339,10 @@ fn failed_open_from_home_returns_home_and_leaves_history_unchanged() -> anyhow::
         // Open the oldest recent book, then fail before any page is shown.
         books.open("0".into(), cx);
         let reader = books.reader.as_mut().unwrap();
-        reader.receive(Reply::Error { generation: books.generation, message: "fixture open failure".into() }, cx);
+        reader.receive(
+            Reply::Error { generation: books.generation, message: "fixture open failure".into(), refused: None },
+            cx,
+        );
         assert!(reader.open_error().is_some());
         books.returned(cx);
         assert!(books.is_home() && books.reader.is_none());

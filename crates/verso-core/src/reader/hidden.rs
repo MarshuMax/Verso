@@ -415,6 +415,47 @@ impl<'a> PageTops<'a> {
     }
 }
 
+/// The open book in its current layout, as `left_out` reads it.
+pub struct Laid<'a> {
+    pub toc: &'a [TocEntry],
+    /// The book's text offsets, once they arrived.
+    pub text: Option<&'a TextMap>,
+    /// `PageList::flows` and `PageList::starts`.
+    pub flows: &'a [u16],
+    pub starts: &'a [u16],
+    pub pages: usize,
+    pub columns: usize,
+    /// A PDF or comic: no text offsets to leave an entry out by.
+    pub fixed: bool,
+}
+
+/// What progress leaves out of a book: its marked notes when `marked`, and
+/// the Contents entries in `sections`. Also `sections` without the entries
+/// that no longer resolve, when there were any (`None`: keep the list); that
+/// is known only once the Contents and the text map came.
+pub fn left_out(marked: bool, sections: &[HiddenSection], laid: &Laid) -> (Hidden, Option<Vec<HiddenSection>>) {
+    // A book with no text gets a length-0 map; it resolves nothing, like a
+    // map that hasn't arrived.
+    let text = laid.text.filter(|t| t.length > 0);
+    let manual = if laid.fixed {
+        Manual::default()
+    } else {
+        manual_sections(sections, laid.toc, text, laid.starts, laid.pages, laid.columns)
+    };
+    let any_manual = !manual.kept.is_empty();
+    let known = !laid.fixed && text.is_some() && !laid.toc.is_empty();
+    let pruned = (known && manual.kept != sections).then_some(manual.kept);
+    let hidden = if marked || any_manual {
+        let marked_ranges = text.filter(|_| marked).map(|t| t.marked_hidden.iter().copied());
+        let marked_runs = if marked { marked_pages(laid.flows) } else { Vec::new() };
+        Hidden::new(marked_ranges.into_iter().flatten().chain(manual.ranges))
+            .with_pages(laid.pages, marked_runs.into_iter().chain(manual.pages))
+    } else {
+        Hidden::default()
+    };
+    (hidden, pruned)
+}
+
 /// The runs of pages in a non-linear flow (`flows[page] > 0`), for
 /// `Hidden::with_pages`.
 pub fn marked_pages(flows: &[u16]) -> Vec<Range<usize>> {

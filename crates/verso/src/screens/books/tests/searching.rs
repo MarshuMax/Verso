@@ -45,7 +45,10 @@ fn search_preserves_scope_query_result_page_and_underlying_navigation() -> anyho
         assert_eq!(store.navigation(), before, "search paging never overwrites library navigation");
         books.open(id, cx);
         let reader = books.reader.as_mut().unwrap();
-        reader.receive(Reply::Error { generation: books.generation, message: "fixture open failure".into() }, cx);
+        reader.receive(
+            Reply::Error { generation: books.generation, message: "fixture open failure".into(), refused: None },
+            cx,
+        );
         assert!(reader.open_error().is_some());
         books.returned(cx);
         assert_eq!(books.pager.page, 1, "failed opens preserve the search too");

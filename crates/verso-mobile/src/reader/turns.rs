@@ -1,0 +1,154 @@
+//! Moving through the book: the target page, turns, jumps, and the pages
+//! drawn ahead.
+
+use std::sync::Arc;
+
+use verso_core::document::Position;
+use verso_core::document::thread::{Command, Page};
+use verso_core::reader::offer::page_by_progress;
+use verso_core::reader::{Turning, book_percent, main_progress};
+
+use super::types::{PagePixels, ReaderEvent, ReaderPage};
+use super::{Phase, Session};
+
+impl Session {
+    /// Pages are known and none of the layout is under way.
+    fn laid_out(&self) -> bool {
+        self.phase == Phase::Open && !self.laying_out && self.pages > 0
+    }
+
+    fn turning(&self) -> Turning<'_> {
+        // Skipping left-out sections is a Kindle setting, off by default.
+        Turning { hidden: &self.hidden, pages: self.pages, skip_hidden: false, parts: self.fixed }
+    }
+
+    pub(super) fn turn(&mut self, forward: bool) -> bool {
+        if !self.laid_out() {
+            return false;
+        }
+        match self.cache.neighbour(self.target, forward, &self.turning()) {
+            Some((page, part)) => self.go_to(page, part, true),
+            None => false,
+        }
+    }
+
+    pub(super) fn go_to_progress(&mut self, progress: u32) -> bool {
+        if !self.laid_out() {
+            return false;
+        }
+        let (index, _) = page_by_progress(f64::from(progress) / 10_000.0, self.hidden.main_total(self.pages));
+        self.go_to(self.hidden.main_page(index, self.pages), 0, false)
+    }
+
+    /// Moves the target; `stepping`: by a turn rather than a jump.
+    pub(super) fn go_to(&mut self, page: usize, part: usize, stepping: bool) -> bool {
+        if !self.laid_out() {
+            return false;
+        }
+        self.jump = 0;
+        self.jump_destination = None;
+        self.target = (page.min(self.pages - 1), part);
+        self.stepping = stepping;
+        match self.cache.get(self.target.0, self.target.1) {
+            Some(page) => self.announce(&page),
+            None => self.request_target(),
+        }
+        true
+    }
+
+    pub(super) fn jump_to(&mut self, position: Position) {
+        if self.phase == Phase::Ended {
+            return;
+        }
+        if !self.laid_out() {
+            // Page numbers are about to change; the latest choice wins.
+            self.pending_jump = Some(position);
+            return;
+        }
+        self.stepping = false;
+        self.next_jump += 1;
+        self.jump = self.next_jump;
+        self.jump_destination = Some(position.clone());
+        self.send(Command::Position { generation: self.cache.generation, position, jump: self.jump });
+    }
+
+    /// The target is drawn: tells Kotlin, and draws the pages beside it.
+    pub(super) fn announce(&mut self, page: &Arc<Page>) {
+        self.laying_out = false;
+        self.reopening = false;
+        // A last part asked for is now known.
+        self.target = (page.number, page.part);
+        self.announced = Some((page.generation, page.number, page.part));
+        self.anchor = page.position.clone();
+        self.anchor_progress = page.progress;
+        let described = self.describe(page);
+        self.events.push(ReaderEvent::Page { page: described });
+        if let Some(position) = self.pending_jump.take() {
+            return self.jump_to(position);
+        }
+        self.prefetch();
+        self.relayout_for_language();
+    }
+
+    /// The target goes back to the page announced last.
+    pub(super) fn target_announced(&mut self) {
+        self.stepping = false;
+        if let Some((_, page, part)) = self.announced.filter(|(generation, ..)| *generation == self.cache.generation) {
+            self.target = (page, part);
+        }
+    }
+
+    pub(super) fn request_target(&mut self) {
+        let (number, part) = self.target;
+        if self.cache.request(number, part) {
+            self.ask(number, part, false);
+        }
+    }
+
+    fn prefetch(&mut self) {
+        let turning = Turning { hidden: &self.hidden, pages: self.pages, skip_hidden: false, parts: self.fixed };
+        for (number, part) in self.cache.prefetch(self.target, &turning) {
+            self.ask(number, part, true);
+        }
+    }
+
+    /// Prefetches again once the target is drawn with nothing under way.
+    pub(super) fn prefetch_settled(&mut self) {
+        if self.laid_out() && self.jump == 0 && self.cache.get(self.target.0, self.target.1).is_some() {
+            self.prefetch();
+        }
+    }
+
+    fn ask(&self, number: usize, part: usize, prefetch: bool) {
+        // Themes colour the page in its layout: the Kindle's dark mode stays off.
+        self.send(Command::Page { generation: self.cache.generation, number, part, dark: false, prefetch });
+    }
+
+    pub(super) fn neighbour(&self, forward: bool) -> Option<ReaderPage> {
+        if !self.laid_out() {
+            return None;
+        }
+        let (number, part) = self.cache.neighbour(self.target, forward, &self.turning())?;
+        self.cache.get(number, part).map(|page| self.describe(&page))
+    }
+
+    pub(super) fn pixels(&self, generation: u64, number: usize, part: usize) -> Option<PagePixels> {
+        if generation != self.cache.generation {
+            return None;
+        }
+        let page = self.cache.get(number, part)?;
+        Some(PagePixels { width: self.screen.width, height: self.screen.height, rgba: page.pixels.to_vec() })
+    }
+
+    pub(super) fn describe(&self, page: &Page) -> ReaderPage {
+        let progress = main_progress(&self.hidden, self.text.as_deref(), page.progress, page.offset);
+        ReaderPage {
+            generation: page.generation,
+            page: page.number as u32,
+            part: page.part as u32,
+            parts: page.parts as u32,
+            progress,
+            percent: book_percent(page.number, self.hidden.last_main_page(self.pages), progress),
+        }
+    }
+}

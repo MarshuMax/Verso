@@ -59,6 +59,12 @@ interface VersoCore {
      * called, even on failure.
      */
     suspend fun importBook(fd: Int, displayName: String, mimeType: String?): ImportResult
+
+    /**
+     * Opens a book for reading. One book is open at a time; the next can open
+     * once [ReaderSession.close] has answered.
+     */
+    suspend fun openReader(bookId: String, screen: ReaderScreen): OpenReaderResult
 }
 
 /** A book in a library snapshot. */

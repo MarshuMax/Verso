@@ -1,0 +1,173 @@
+//! Layouts of the open book: the settings that shape it, and the relayouts a
+//! changed setting, a new screen size or the detected language ask for.
+
+use verso_core::document::thread::Command;
+use verso_core::document::typography::{TextShaping, Typography};
+use verso_core::document::{ThemeColors, book_is_rtl};
+use verso_core::gfx::Color;
+use verso_core::library::PageProgression;
+use verso_core::library::format::BookFormat;
+use verso_core::page_layout::PageLayout;
+use verso_core::reader::PageCache;
+
+use super::types::{ReaderEvent, ReaderLayout, ReaderScreen, argb, theme_colors};
+use super::{Phase, Session};
+use crate::settings::{SettingsFile, Theme};
+
+/// Pages the cache has room for: the target and the ones beside it.
+const CACHED_PAGES: usize = 3;
+
+/// The phone settings a layout depends on.
+#[derive(Clone, PartialEq)]
+pub(super) struct TextSettings {
+    pub(super) typography: Typography,
+    pub(super) page_layout: PageLayout,
+    pub(super) theme: Theme,
+}
+
+impl TextSettings {
+    pub(super) fn of(settings: &SettingsFile) -> Self {
+        Self {
+            typography: settings.typography.clone(),
+            page_layout: settings.page_layout.clone(),
+            theme: settings.theme,
+        }
+    }
+}
+
+impl Session {
+    /// The book's direction, for the two-page decision.
+    pub(super) fn book_rtl(&self) -> bool {
+        book_is_rtl(self.book.metadata.page_progression, &self.language.resolve())
+    }
+
+    /// Whether pages turn right to left: a comic's own direction, or the book's.
+    fn turns_rtl(&self) -> bool {
+        if BookFormat::from_path(&self.book.path) != Some(BookFormat::Comic) {
+            return self.book_rtl();
+        }
+        let chosen = self.pdf.as_ref().and_then(|view| view.direction);
+        let declared = self.metadata.page_progression.or(self.book.metadata.page_progression);
+        chosen.or(declared) == Some(PageProgression::Rtl)
+    }
+
+    fn two_pages(&self) -> bool {
+        let font_px = self.applied.typography.font_px(self.thread.dpi() as f32);
+        let (width, height) = (self.screen.width as i32, self.screen.height as i32);
+        !self.fixed && self.applied.page_layout.effective_two_pages(width, height, font_px, self.book_rtl())
+    }
+
+    pub(super) fn announce_layout(&mut self) {
+        let title = self.metadata.title.trim();
+        let black_on_white = ThemeColors { text: Color::gray(0), background: Color::gray(255) };
+        let colors = theme_colors(self.applied.theme).filter(|_| !self.fixed).unwrap_or(black_on_white);
+        let layout = ReaderLayout {
+            generation: self.cache.generation,
+            title: if title.is_empty() { self.book.title() } else { title.to_owned() },
+            authors: self.metadata.authors.clone(),
+            pages: self.pages as u32,
+            columns: self.columns,
+            fixed: self.fixed,
+            rtl: self.turns_rtl(),
+            text_color: argb(colors.text),
+            background_color: argb(colors.background),
+        };
+        self.events.push(ReaderEvent::Layout { layout });
+    }
+
+    /// Starts a generation: nothing of the layout before it counts any more.
+    /// A jump under way is made again once the new pages are known.
+    pub(super) fn begin_layout(&mut self) {
+        if self.jump != 0 {
+            self.pending_jump = self.jump_destination.take();
+            self.jump = 0;
+        }
+        self.stepping = false;
+        self.laying_out = true;
+        self.cache = PageCache::with_max_bytes(CACHED_PAGES * self.screen.page_bytes());
+        self.cache.reset(self.thread.next_generation());
+    }
+
+    fn relayout(&mut self) {
+        self.language.pending_relayout = false;
+        if self.reopening {
+            // The book is still opening at a new size: it opens again with
+            // these settings instead.
+            return self.send_open();
+        }
+        self.begin_layout();
+        self.send(Command::Layout {
+            generation: self.cache.generation,
+            typography: self.applied.typography.clone(),
+            page: self.applied.page_layout.clone(),
+            colors: theme_colors(self.applied.theme),
+            position: self.anchor.clone(),
+            pdf: self.pdf.clone(),
+            preview: false,
+            shaping: Some(self.language.shaping(TextShaping::default())),
+            language: Some(self.language.resolve()),
+            rtl: Some(self.book_rtl()),
+        });
+    }
+
+    pub(super) fn settings_changed(&mut self) -> bool {
+        // While loading, the open reads them itself.
+        if self.phase != Phase::Open {
+            return false;
+        }
+        let before = std::mem::replace(&mut self.applied, TextSettings::of(&self.settings.get()));
+        let now = &self.applied;
+        let moves = if self.fixed {
+            now.page_layout.moves_fixed(&before.page_layout)
+        } else {
+            let font_px = now.typography.font_px(self.thread.dpi() as f32);
+            let (width, height) = (self.screen.width as i32, self.screen.height as i32);
+            now.typography != before.typography
+                || now.theme != before.theme
+                || now.page_layout.moves_text(&before.page_layout, width, height, font_px, self.book_rtl())
+        };
+        if moves {
+            self.relayout();
+        }
+        moves
+    }
+
+    pub(super) fn resize(&mut self, screen: ReaderScreen) {
+        if screen.dpi != self.thread.dpi() {
+            log::warn!("the engine keeps {} dpi, not {}", self.thread.dpi(), screen.dpi);
+        }
+        if (screen.width, screen.height) == (self.screen.width, self.screen.height) {
+            return;
+        }
+        self.screen = screen;
+        if self.phase == Phase::Open {
+            // The engine takes a page size only with an open, as the Kindle's
+            // rotation does; crengine's cache makes it quick.
+            self.reopening = true;
+            self.send_open();
+        }
+    }
+
+    /// The language detected from the text, saved and applied.
+    pub(super) fn receive_language(&mut self) {
+        let Some(detected) = self.language.receive() else { return };
+        let Some(writer) = &self.writer else { return };
+        writer.save_language(detected.clone());
+        let look = |s: &Self| (s.language.shaping(TextShaping::default()), s.two_pages());
+        let (before, before_rtl) = (look(self), self.turns_rtl());
+        self.language.detected = Some(detected);
+        if !self.fixed && look(self) != before {
+            self.language.pending_relayout = true;
+            self.relayout_for_language();
+        } else if self.turns_rtl() != before_rtl && !self.laying_out {
+            self.announce_layout();
+        }
+    }
+
+    /// Lays out for the detected language once no layout is under way.
+    pub(super) fn relayout_for_language(&mut self) {
+        if self.language.pending_relayout && !self.laying_out {
+            self.relayout();
+        }
+    }
+}

@@ -19,6 +19,7 @@ use verso_core::sync::config::ReadestLogin;
 use crate::bridge::{self, Waker};
 use crate::error::MobileError;
 use crate::library::Library;
+use crate::reader::{BookThread, OpenBook, ReaderScreen, ReaderSession};
 use crate::settings::{PhoneSettings, SavedSettings, settings_error};
 use crate::strings::Strings;
 
@@ -175,6 +176,11 @@ pub struct App {
     settings: Arc<SavedSettings>,
     pub(crate) waker: Arc<dyn Waker>,
     library: Mutex<Option<Arc<Library>>>,
+    /// The book thread, started with the first book and kept: crengine is
+    /// one per process.
+    pub(crate) book_thread: Mutex<Option<Arc<BookThread>>>,
+    /// The id of the book open in a reader session.
+    open_book: Arc<Mutex<Option<String>>>,
     closed: AtomicBool,
 }
 
@@ -234,6 +240,31 @@ impl App {
             Ok(library)
         })
     }
+
+    /// Opens a library book for reading; its pages follow as the session's
+    /// events. One book is open at a time (`ReaderOpen`): its place and
+    /// highlights have one writer each, and the engine holds one book.
+    /// After `close_book`, the next book can open once `Closed` arrived.
+    pub fn open_reader(&self, book_id: String, screen: ReaderScreen) -> Result<Arc<ReaderSession>, MobileError> {
+        self.guarded("App::open_reader", || {
+            screen.check()?;
+            let library = self.library.lock_unpoisoned().clone().ok_or(MobileError::NotReady)?;
+            let index = library.worker().current_nowait().ok_or(MobileError::NotReady)?;
+            let book = index.books.iter().find(|book| book.id == book_id && book.available).cloned();
+            let book = book.ok_or(MobileError::UnknownBook { id: book_id })?;
+            let hold = OpenBook::take(&self.open_book, library, &book.id)?;
+            let thread = self.book_thread(screen);
+            ReaderSession::open(
+                self.store.clone(),
+                self.settings.clone(),
+                thread,
+                hold,
+                book,
+                screen,
+                self.waker.clone(),
+            )
+        })
+    }
 }
 
 impl App {
@@ -259,8 +290,20 @@ impl App {
             settings,
             waker,
             library: Mutex::new(None),
+            book_thread: Mutex::new(None),
+            open_book: Arc::default(),
             closed: AtomicBool::new(false),
         }))
+    }
+
+    /// The running book thread, or a new one when there is none or it died.
+    fn book_thread(&self, screen: ReaderScreen) -> Arc<BookThread> {
+        let mut slot = self.book_thread.lock_unpoisoned();
+        if let Some(thread) = slot.as_ref().filter(|thread| !thread.is_gone()) {
+            return thread.clone();
+        }
+        let thread = Arc::new(BookThread::start(self.paths.clone(), screen, bridge::core_waker(self.waker.clone())));
+        slot.insert(thread).clone()
     }
 
     fn guarded<T>(&self, what: &str, f: impl FnOnce() -> Result<T, MobileError>) -> Result<T, MobileError> {

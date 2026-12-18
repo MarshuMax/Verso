@@ -234,7 +234,7 @@ impl Reader {
                 // Main progress and page numbers, as the bars would show there.
                 let hidden = &self.bars.hidden;
                 let main = self.bars.main_progress(page_progress, None);
-                let percent = reader::bars::book_percent(page, hidden.last_main_page(self.pages), main);
+                let percent = reader::book_percent(page, hidden.last_main_page(self.pages), main);
                 let label = hidden.point_label(page);
                 let now = SystemTime::now()
                     .duration_since(UNIX_EPOCH)

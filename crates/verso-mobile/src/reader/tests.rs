@@ -1,0 +1,286 @@
+//! The session over the real engine, on one book thread for all the tests:
+//! crengine is one per process. Books are fixtures in the app's books folder.
+
+use std::path::Path;
+use std::sync::{Arc, MutexGuard};
+use std::time::{Duration, Instant};
+
+use verso_core::document::thread::Worker;
+
+use super::*;
+use crate::app::App;
+use crate::library::LibraryEvent;
+use crate::library::tests::{TestWaker, test_app, wait_event};
+use crate::settings::Theme;
+
+const SCREEN: ReaderScreen = ReaderScreen { width: 400, height: 600, dpi: 160 };
+
+static ENGINE: Mutex<Option<Arc<BookThread>>> = Mutex::new(None);
+
+/// An app with fixtures as its library, holding the shared book thread.
+struct Shelf {
+    app: Arc<App>,
+    dir: tempfile::TempDir,
+    _engine: MutexGuard<'static, Option<Arc<BookThread>>>,
+}
+
+impl Shelf {
+    fn new(fixtures: &[&str]) -> Self {
+        let mut engine = ENGINE.lock_unpoisoned();
+        let thread = engine.get_or_insert_with(|| {
+            let root = std::env::temp_dir().join("verso-mobile-engine");
+            let _ = std::fs::remove_dir_all(&root);
+            let paths = Arc::new(verso_core::store::test_paths(root));
+            std::fs::create_dir_all(&paths.cache).unwrap();
+            Arc::new(BookThread::start(paths, SCREEN, verso_core::device::Waker::new(|| {})))
+        });
+        let (dir, app) = test_app(TestWaker::new());
+        *app.book_thread.lock_unpoisoned() = Some(thread.clone());
+        let from = Path::new(env!("CARGO_MANIFEST_DIR")).join("../verso/tests/fixtures");
+        for name in fixtures {
+            std::fs::copy(from.join(name), dir.path().join("files/books").join(name)).unwrap();
+        }
+        wait_event(&app.library().unwrap(), |event| match event {
+            LibraryEvent::Snapshot { snapshot } => snapshot.books.len() == fixtures.len() && !snapshot.partial,
+            _ => false,
+        });
+        Self { app, dir, _engine: engine }
+    }
+
+    fn id(&self, fixture: &str) -> String {
+        let index = self.app.library().unwrap().worker().current_nowait().unwrap();
+        index.books.iter().find(|book| book.path.ends_with(fixture)).unwrap().id.clone()
+    }
+
+    fn open(&self, fixture: &str) -> Arc<ReaderSession> {
+        self.app.open_reader(self.id(fixture), SCREEN).unwrap()
+    }
+
+    /// Where `books/<id>.json` says the book is.
+    fn saved(&self, session: &ReaderSession) -> Option<verso_core::store::BookState> {
+        self.app.store.book_state_to_edit(&session.book_id()).unwrap()
+    }
+}
+
+fn wait(session: &ReaderSession, mut found: impl FnMut(&ReaderEvent) -> bool) -> Vec<ReaderEvent> {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let mut all = Vec::new();
+    loop {
+        all.extend(session.drain().unwrap());
+        if all.iter().any(&mut found) {
+            return all;
+        }
+        assert!(Instant::now() < deadline, "timed out waiting for an event; got {all:?}");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// The next layout and its first page.
+fn laid_out(session: &ReaderSession) -> (ReaderLayout, ReaderPage) {
+    let mut generation = None;
+    let events = wait(session, |event| match event {
+        ReaderEvent::Layout { layout } => {
+            generation = Some(layout.generation);
+            false
+        }
+        ReaderEvent::Page { page } => Some(page.generation) == generation,
+        _ => false,
+    });
+    let layout = events.iter().rev().find_map(|event| match event {
+        ReaderEvent::Layout { layout } => Some(layout.clone()),
+        _ => None,
+    });
+    let page = events.iter().rev().find_map(|event| match event {
+        ReaderEvent::Page { page } => Some(page.clone()),
+        _ => None,
+    });
+    (layout.unwrap(), page.unwrap())
+}
+
+/// The page events bring for page number `number`.
+fn page_shown(session: &ReaderSession, number: u32) -> ReaderPage {
+    let events = wait(session, |event| matches!(event, ReaderEvent::Page { page } if page.page == number));
+    let page = events.into_iter().rev().find_map(|event| match event {
+        ReaderEvent::Page { page } if page.page == number => Some(page),
+        _ => None,
+    });
+    page.unwrap()
+}
+
+fn present(session: &ReaderSession, page: &ReaderPage) -> bool {
+    session.presented(page.generation, page.page, page.part).unwrap()
+}
+
+/// Sends the session to the background and takes the answer.
+fn flushed(session: &ReaderSession) -> bool {
+    let request = session.background().unwrap();
+    let events =
+        wait(session, |event| matches!(event, ReaderEvent::Flushed { request_id, .. } if *request_id == request));
+    events.contains(&ReaderEvent::Flushed { request_id: request, saved: true })
+}
+
+fn closed(session: &ReaderSession) -> Vec<ReaderEvent> {
+    wait(session, |event| matches!(event, ReaderEvent::Closed { .. }))
+}
+
+#[test]
+fn a_theme_colours_the_page_and_only_its_layout_saves_a_place() {
+    let shelf = Shelf::new(&["reader.epub"]);
+    let session = shelf.open("reader.epub");
+    let (light, old) = laid_out(&session);
+    let corner = |page: &ReaderPage| {
+        let pixels = session.pixels(page.generation, page.page, page.part).unwrap().expect("a drawn page");
+        assert_eq!(pixels.rgba.len(), (pixels.width * pixels.height * 4) as usize);
+        u32::from_be_bytes([pixels.rgba[3], pixels.rgba[0], pixels.rgba[1], pixels.rgba[2]])
+    };
+    assert_eq!((light.background_color, corner(&old)), (0xFFFF_FFFF, 0xFFFF_FFFF));
+
+    let mut settings = shelf.app.settings().unwrap();
+    settings.theme = Theme::Sepia;
+    shelf.app.update_settings(settings).unwrap();
+    assert!(session.settings_changed().unwrap());
+    let (sepia, page) = laid_out(&session);
+    assert!(sepia.generation > light.generation);
+    assert_ne!(sepia.background_color, light.background_color);
+    assert_eq!(corner(&page), sepia.background_color);
+
+    assert!(!present(&session, &old), "a page of the old layout");
+    assert!(flushed(&session));
+    assert!(shelf.saved(&session).is_none(), "nothing was written");
+    session.foreground().unwrap();
+    assert!(present(&session, &page));
+    assert!(flushed(&session));
+    // No waiting here: the answer comes after the write.
+    let saved = shelf.saved(&session).expect("the place is on disk");
+    assert!(!saved.position.0.is_empty() && saved.last_opened > 0);
+}
+
+#[test]
+fn one_book_is_open_at_a_time_and_closing_leads_home() {
+    let shelf = Shelf::new(&["reader.epub", "library2.epub"]);
+    let session = shelf.open("reader.epub");
+    let refused = |fixture: &str| match shelf.app.open_reader(shelf.id(fixture), SCREEN) {
+        Err(MobileError::ReaderOpen { id }) => id,
+        other => panic!("{:?}", other.map(|_| "opened")),
+    };
+    assert_eq!(refused("reader.epub"), session.book_id());
+    assert_eq!(refused("library2.epub"), session.book_id());
+
+    laid_out(&session);
+    assert!(session.go_to_progress(5_000).unwrap());
+    let target = session.state.lock_unpoisoned().target.0 as u32;
+    assert!(target > 0);
+    let page = page_shown(&session, target);
+    assert!(present(&session, &page));
+    session.close_book().unwrap();
+    assert!(closed(&session).contains(&ReaderEvent::Closed { saved: true }));
+    assert!(!present(&session, &page), "a closed session saves nothing more");
+    wait_event(&shelf.app.library().unwrap(), |event| match event {
+        LibraryEvent::Home { home } => {
+            home.continue_reading.as_ref().is_some_and(|book| book.book.id == session.book_id())
+        }
+        _ => false,
+    });
+
+    let again = shelf.open("reader.epub");
+    assert_eq!(laid_out(&again).1.page, target, "it opens where it was left");
+    // Dropped without `close_book`, it lets go too.
+    drop(again);
+    let other = shelf.open("library2.epub");
+    laid_out(&other);
+}
+
+#[test]
+fn turns_follow_the_pages_and_a_new_size_keeps_the_place() {
+    let shelf = Shelf::new(&["reader.epub"]);
+    let session = shelf.open("reader.epub");
+    let (layout, first) = laid_out(&session);
+    assert!(present(&session, &first));
+    assert_eq!(session.neighbour(false).unwrap(), None);
+    assert!(!session.turn(false).unwrap(), "nothing before the first page");
+    wait(&session, |event| matches!(event, ReaderEvent::NeighbourReady { page } if page.page == 1));
+    let next = session.neighbour(true).unwrap().expect("the next page is drawn ahead");
+    assert!(session.pixels(next.generation, next.page, next.part).unwrap().is_some());
+    assert!(session.turn(true).unwrap());
+    assert_eq!(page_shown(&session, 1), next);
+    assert!(present(&session, &next));
+
+    assert!(session.go_to_page(layout.pages + 5).unwrap());
+    let last = page_shown(&session, layout.pages - 1);
+    assert_eq!(last.percent, 100);
+    assert!(!session.turn(true).unwrap(), "nothing after the last page");
+    // A jump to the end finishes nothing; a turn onto it does.
+    assert!(present(&session, &last));
+    assert!(flushed(&session));
+    assert!(!shelf.saved(&session).unwrap().finished);
+    assert!(session.turn(false).unwrap());
+    assert!(present(&session, &page_shown(&session, layout.pages - 2)));
+    assert!(session.turn(true).unwrap());
+    assert!(present(&session, &page_shown(&session, layout.pages - 1)));
+    assert!(flushed(&session));
+    assert!(shelf.saved(&session).unwrap().finished);
+
+    let place = session.state.lock_unpoisoned().anchor.clone();
+    session.resize(ReaderScreen { width: 600, height: 400, dpi: 160 }).unwrap();
+    let (turned, page) = laid_out(&session);
+    assert!(turned.generation > layout.generation && page.page > 0);
+    let pixels = session.pixels(page.generation, page.page, page.part).unwrap().unwrap();
+    assert_eq!((pixels.width, pixels.height, pixels.rgba.len()), (600, 400, 600 * 400 * 4));
+    session.go_to_page(0).unwrap();
+    page_shown(&session, 0);
+    // A jump made while the book is laid out waits for the new pages.
+    session.resize(SCREEN).unwrap();
+    session.go_to_position(place.0).unwrap();
+    laid_out(&session);
+    assert!(page_shown(&session, layout.pages - 1).percent == 100);
+}
+
+#[test]
+fn the_background_and_covers_stop_reading_time() {
+    let shelf = Shelf::new(&["reader.epub"]);
+    let session = shelf.open("reader.epub");
+    let (_, page) = laid_out(&session);
+    let start = Moment::now();
+    let at = |secs: u64| Moment { mono: start.mono + Duration::from_secs(secs), unix: start.unix + secs };
+    {
+        let mut s = session.state.lock_unpoisoned();
+        assert!(s.presented(page.generation, page.page as usize, page.part as usize, at(0)));
+        s.leave(1, at(20));
+        // A late settle of the same page isn't reading either.
+        s.presented(page.generation, page.page as usize, page.part as usize, at(30));
+        s.resume(at(60));
+        s.set_covered(true, at(75));
+        s.set_covered(false, at(100));
+        s.leave(2, at(110));
+    }
+    wait(&session, |event| matches!(event, ReaderEvent::Flushed { request_id: 2, .. }));
+    let read: u64 = shelf.saved(&session).unwrap().stats.unwrap().totals().secs;
+    assert_eq!(read, 20 + 15 + 10);
+}
+
+#[test]
+fn a_book_that_does_not_open_says_why_and_lets_go() {
+    let shelf = Shelf::new(&["locked.pdf", "truncated.pdf", "reader.epub"]);
+    let open = |fixture: &str| {
+        let events = closed(&shelf.open(fixture));
+        events.into_iter().find_map(|event| match event {
+            ReaderEvent::OpenFailed { reason, .. } => Some(reason),
+            _ => None,
+        })
+    };
+    assert_eq!(open("locked.pdf"), Some(ReaderFailure::Password));
+    assert_eq!(open("truncated.pdf"), Some(ReaderFailure::Damaged));
+    let book = shelf.dir.path().join("files/books/reader.epub");
+    std::fs::rename(&book, book.with_extension("away")).unwrap();
+    assert_eq!(open("reader.epub"), Some(ReaderFailure::Missing));
+    std::fs::rename(book.with_extension("away"), &book).unwrap();
+
+    // A dead book thread ends the session, and the next book gets a new one.
+    let dead = Arc::new(BookThread::over(Worker::stub(), SCREEN.dpi));
+    let running = shelf.app.book_thread.lock_unpoisoned().replace(dead.clone());
+    let events = closed(&shelf.open("reader.epub"));
+    assert!(events.contains(&ReaderEvent::WorkerGone), "{events:?}");
+    assert!(dead.is_gone());
+    *shelf.app.book_thread.lock_unpoisoned() = running;
+    laid_out(&shelf.open("reader.epub"));
+}

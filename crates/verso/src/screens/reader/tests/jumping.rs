@@ -351,7 +351,7 @@ fn failed_page_requests_retry_without_releasing_other_inflight_pages() {
         // An engine error stays until the shown page draws again (after a
         // polarity change, say), and ends a resolution it dropped.
         r.annotations.resolving = true;
-        r.receive(Reply::Error { generation: 1, message: "engine".into() }, cx);
+        r.receive(Reply::Error { generation: 1, message: "engine".into(), refused: None }, cx);
         assert!(r.error.is_some() && !r.annotations.resolving);
         r.receive(Reply::Page(test_page(1, 6)), cx);
         assert!(r.error.is_none());
@@ -653,7 +653,7 @@ fn showing_or_failing_the_target_page_ends_a_pending_repaint() {
     let generation = r.cache.generation;
     for failed in [
         Reply::PageFailed { generation, number: 6, part: 0, message: "boom".into() },
-        Reply::Error { generation, message: "boom".into() },
+        Reply::Error { generation, message: "boom".into(), refused: None },
     ] {
         r.annotations.paint_pending = true;
         test_cx(&Theme::for_dpi(150), |cx| r.receive(failed, cx));

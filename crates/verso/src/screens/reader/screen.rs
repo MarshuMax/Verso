@@ -169,7 +169,7 @@ impl Screen for Reader {
                 let title = reader::chapter_title(&self.toc, page).unwrap_or(book_fallback);
                 // The same percentage as the bars and Home, for the page on screen.
                 let last_main = hidden.last_main_page(self.pages);
-                let percent = here.map(|p| reader::bars::book_percent(p.number, last_main, self.bars.progress(p)));
+                let percent = here.map(|p| reader::book_percent(p.number, last_main, self.bars.progress(p)));
                 let laid_out = !self.layout.busy();
                 let on = self.shown.as_ref().is_some_and(|p| self.annotations.bookmarked(p.number));
                 menu.set_bookmark(on, laid_out && !self.annotations.checking());
