@@ -58,7 +58,10 @@ import app.versoreader.shared.reader.ReaderScreen
 import app.versoreader.shared.reader.ReaderViewModel
 import app.versoreader.shared.reader.readerFailureSpec
 import app.versoreader.shared.settings.SettingsActions
+import app.versoreader.shared.settings.SettingsPage
 import app.versoreader.shared.settings.SettingsScreen
+import app.versoreader.shared.settings.SettingsSearchScreen
+import app.versoreader.shared.settings.SettingsTarget
 import app.versoreader.shared.settings.SettingsViewModel
 import app.versoreader.shared.stats.StatsActions
 import app.versoreader.shared.stats.StatsScreen
@@ -158,7 +161,9 @@ fun App(
                                 onSettings = readerViewModel::openSettingsSheet,
                                 onAllReadingSettings = {
                                     readerViewModel.dismissSheet()
-                                    settingsViewModel.openReading()
+                                    settingsViewModel.openReading(
+                                        fixed = readerViewModel.state.value.layout?.fixed == true,
+                                    )
                                 },
                                 onSearch = readerViewModel::openSearch,
                                 onSearchClose = readerViewModel::closeSearch,
@@ -365,15 +370,42 @@ fun App(
                                             onChoice = settingsViewModel::onChoice,
                                             onRange = settingsViewModel::onRange,
                                             onStep = settingsViewModel::onStep,
+                                            onOpenSearch = { settingsViewModel.openSearch() },
+                                            onSearchChange = settingsViewModel::setSearchQuery,
+                                            onSearchClear = settingsViewModel::clearSearch,
+                                            onOpenResult = { entry ->
+                                                when (entry.target) {
+                                                    is SettingsTarget.Page ->
+                                                        settingsViewModel.openResult(entry.target, entry.rowId)
+                                                    SettingsTarget.Dictionaries -> dictionariesViewModel.open()
+                                                }
+                                            },
+                                            onToggle = settingsViewModel::onToggle,
+                                            onMarkFinished = settingsViewModel::finishMark,
                                         )
                                     }
                                     pages.SaveableStateProvider(settingsScrollKey(page, depth)) {
-                                        SettingsScreen(
-                                            page = page,
-                                            settings = phoneSettings,
-                                            fonts = availableFonts,
-                                            actions = settingsActions,
-                                        )
+                                        if (page == SettingsPage.Search) {
+                                            SettingsSearchScreen(
+                                                query = settingsState.searchQuery,
+                                                focusToken = settingsState.searchFocusToken,
+                                                settings = phoneSettings,
+                                                fonts = availableFonts,
+                                                origin = settingsState.origin,
+                                                actions = settingsActions,
+                                            )
+                                        } else {
+                                            SettingsScreen(
+                                                page = page,
+                                                settings = phoneSettings,
+                                                fonts = availableFonts,
+                                                actions = settingsActions,
+                                                origin = settingsState.origin,
+                                                mark = settingsState.mark?.takeIf {
+                                                    it.page == page && it.depth == depth
+                                                },
+                                            )
+                                        }
                                     }
                                 }
                                 else -> Scaffold(

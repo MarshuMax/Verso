@@ -10,8 +10,22 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 
+/** A row to scroll to and tint briefly after opening it from search. */
+data class SettingsMark(
+    val page: SettingsPage,
+    val depth: Int,
+    val rowId: String,
+    val token: Long,
+)
+
 /** The open settings path; empty when Settings is closed. */
-data class SettingsUiState(val path: List<SettingsPage> = emptyList()) {
+data class SettingsUiState(
+    val path: List<SettingsPage> = emptyList(),
+    val searchQuery: String = "",
+    val searchFocusToken: Long = 0L,
+    val mark: SettingsMark? = null,
+    val origin: SettingsOrigin = SettingsOrigin(),
+) {
     val page: SettingsPage? get() = path.lastOrNull()
     val depth: Int get() = path.size
 }
@@ -19,7 +33,9 @@ data class SettingsUiState(val path: List<SettingsPage> = emptyList()) {
 /**
  * Owns the Settings navigation path and edits the shared [SettingsStore].
  * Opening from the reader starts at Reading so Back returns to the book,
- * while opening from Home starts at the root.
+ * while opening from Home starts at the root. Search sits in the same path,
+ * so Back from a result returns to Search with its query and scroll, and
+ * Back from Search returns to the page it was opened from.
  */
 class SettingsViewModel(
     core: VersoCore,
@@ -32,28 +48,74 @@ class SettingsViewModel(
     val fonts: StateFlow<List<String>> get() = store.fonts
 
     private val stack = mutableListOf<SettingsPage>()
+    private var origin = SettingsOrigin()
+    private var markCounter = 0L
+    private var focusCounter = 0L
 
     init {
         viewModelScope.launch { store.load() }
     }
 
-    fun openRoot() = show(SettingsPage.Root)
+    fun openRoot() = show(SettingsPage.Root, SettingsOrigin())
 
     /** Opens Reading directly, used by the reader's Aa sheet. */
-    fun openReading() = show(SettingsPage.Reading)
+    fun openReading(fixed: Boolean = false) =
+        show(SettingsPage.Reading, SettingsOrigin(fromReader = true, fixedPage = fixed))
 
     fun openPage(page: SettingsPage) {
         if (page == SettingsPage.Root) return openRoot()
-        if (_state.value.page == null) return show(page)
+        if (page == SettingsPage.Search) return
+        if (_state.value.page == null) return show(page, origin)
         if (stack.lastOrNull() == page) return
         stack += page
-        setPage(page)
+        publish(page)
+    }
+
+    /** Opens search over the current settings page with a fresh query and focused field. */
+    fun openSearch(query: String = "") {
+        if (stack.isEmpty()) return
+        if (stack.lastOrNull() != SettingsPage.Search) stack += SettingsPage.Search
+        focusCounter += 1
+        publish(SettingsPage.Search, query = query, focusToken = focusCounter)
+        viewModelScope.launch { store.refreshFonts() }
+    }
+
+    fun setSearchQuery(query: String) {
+        if (_state.value.page != SettingsPage.Search) return
+        _state.value = _state.value.copy(searchQuery = query)
+    }
+
+    fun clearSearch() {
+        if (_state.value.page != SettingsPage.Search) return
+        focusCounter += 1
+        _state.value = _state.value.copy(searchQuery = "", searchFocusToken = focusCounter)
+    }
+
+    /** Opens a search result's page over Search, marking its row when it has one. */
+    fun openResult(target: SettingsTarget, rowId: String = "") {
+        if (_state.value.page == null) return
+        val page = (target as? SettingsTarget.Page)?.page ?: return
+        if (page == SettingsPage.Root) return openRoot()
+        if (page == SettingsPage.Search) return
+        stack += page
+        val depth = stack.size
+        val mark = rowId.takeIf { it.isNotBlank() }?.let {
+            markCounter += 1
+            SettingsMark(page, depth, it, markCounter)
+        }
+        publish(page, mark = mark)
+    }
+
+    /** Clears a finished tint so it doesn't replay. */
+    fun finishMark(mark: SettingsMark) {
+        if (_state.value.mark == mark) _state.value = _state.value.copy(mark = null)
     }
 
     fun back() {
         if (stack.size > 1) {
-            stack.removeAt(stack.lastIndex)
-            setPage(stack.last())
+            val popped = stack.removeAt(stack.lastIndex)
+            val query = if (popped == SettingsPage.Search) "" else _state.value.searchQuery
+            publish(stack.last(), query = query)
         } else {
             close()
         }
@@ -61,6 +123,7 @@ class SettingsViewModel(
 
     fun close() {
         stack.clear()
+        origin = SettingsOrigin()
         _state.value = SettingsUiState()
     }
 
@@ -97,18 +160,35 @@ class SettingsViewModel(
         }
     }
 
+    /** Inline switches in search results; no switch settings exist until later phases add them. */
+    fun onToggle(rowId: String, value: Boolean) {
+        // Phases that add a SettingSwitch handle its id here.
+    }
+
     private fun edit(transform: (PhoneSettings) -> PhoneSettings) {
         viewModelScope.launch { store.edit(transform) }
     }
 
-    private fun show(page: SettingsPage) {
+    private fun show(page: SettingsPage, settingsOrigin: SettingsOrigin) {
         stack.clear()
         stack += page
-        setPage(page)
+        origin = settingsOrigin
+        publish(page, query = "", focusToken = 0L)
     }
 
-    private fun setPage(page: SettingsPage) {
-        _state.value = SettingsUiState(stack.toList())
+    private fun publish(
+        page: SettingsPage,
+        query: String = _state.value.searchQuery,
+        focusToken: Long = _state.value.searchFocusToken,
+        mark: SettingsMark? = null,
+    ) {
+        _state.value = SettingsUiState(
+            path = stack.toList(),
+            searchQuery = query,
+            searchFocusToken = focusToken,
+            mark = mark,
+            origin = origin,
+        )
         if (page == SettingsPage.Text) viewModelScope.launch { store.refreshFonts() }
     }
 }

@@ -7,6 +7,7 @@ import app.versoreader.shared.core.ReaderScreen
 import app.versoreader.shared.core.Theme
 import app.versoreader.shared.destination
 import app.versoreader.shared.reader.ReaderSheet
+import app.versoreader.shared.settingsScrollKey
 import app.versoreader.shared.reader.ReaderViewModel
 import app.versoreader.shared.test.FakePageDecoder
 import app.versoreader.shared.test.FakeReaderSession
@@ -183,6 +184,99 @@ class SettingsViewModelTest {
 
         reader.viewModelScope.cancel()
         settings.viewModelScope.cancel()
+    }
+
+    @Test
+    fun searchStaysInPathAndBackRestoresQueryScrollKeyAndOrigin() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val settings = SettingsViewModel(core)
+        settings.openRoot()
+        advanceUntilIdle()
+
+        // Search pushes over the root page and takes a focus request.
+        settings.openSearch()
+        assertEquals(listOf(SettingsPage.Root, SettingsPage.Search), settings.state.value.path)
+        assertEquals(SettingsPage.Search, settings.state.value.page)
+        assertTrue(settings.state.value.searchFocusToken > 0L)
+        val searchKey = settingsScrollKey(SettingsPage.Search, 2)
+        val rootScrollKey = settingsScrollKey(SettingsPage.Root, 1)
+        assertEquals(listOf(rootScrollKey, searchKey), settings.state.value.path.mapIndexed { index, page ->
+            settingsScrollKey(page, index + 1)
+        })
+        settings.setSearchQuery("night")
+        assertEquals("night", settings.state.value.searchQuery)
+
+        // Opening a result pushes its page, keeping Search and its scroll key beneath it.
+        settings.openResult(SettingsTarget.Page(SettingsPage.Text), SettingIds.Paper)
+        assertEquals(
+            listOf(SettingsPage.Root, SettingsPage.Search, SettingsPage.Text),
+            settings.state.value.path,
+        )
+        assertEquals("night", settings.state.value.searchQuery, "the query stays while a result is open")
+        val mark = assertNotNull(settings.state.value.mark)
+        assertEquals(SettingsMark(SettingsPage.Text, 3, SettingIds.Paper, mark.token), mark)
+        val resultKeys = settings.state.value.path.mapIndexed { index, page -> settingsScrollKey(page, index + 1) }
+        assertTrue(searchKey in resultKeys, "Search keeps its saved scroll under the result page")
+
+        // Back from the result returns to Search with the same query and scroll key.
+        settings.back()
+        assertEquals(listOf(SettingsPage.Root, SettingsPage.Search), settings.state.value.path)
+        assertEquals("night", settings.state.value.searchQuery)
+        assertNull(settings.state.value.mark, "the tint doesn't replay on Back")
+        assertEquals(searchKey, settings.state.value.path.mapIndexed { index, page ->
+            settingsScrollKey(page, index + 1)
+        }.last())
+
+        // Back from Search returns to the page it was opened from and clears the query.
+        settings.back()
+        assertEquals(listOf(SettingsPage.Root), settings.state.value.path)
+        assertEquals("", settings.state.value.searchQuery)
+        assertEquals(listOf(rootScrollKey), settings.state.value.path.mapIndexed { index, page ->
+            settingsScrollKey(page, index + 1)
+        })
+
+        // A new search starts empty with a fresh focus request; closing it returns to its origin.
+        settings.openSearch()
+        val firstFocus = settings.state.value.searchFocusToken
+        settings.setSearchQuery("paper")
+        settings.openResult(SettingsTarget.Page(SettingsPage.Text), SettingIds.TextSize)
+        val firstMark = assertNotNull(settings.state.value.mark)
+        settings.back()
+        assertEquals("paper", settings.state.value.searchQuery)
+        settings.openResult(SettingsTarget.Dictionaries)
+        assertEquals(
+            listOf(SettingsPage.Root, SettingsPage.Search),
+            settings.state.value.path,
+            "Dictionaries is opened by its screen, not pushed into the Settings path",
+        )
+        settings.back()
+        assertEquals(listOf(SettingsPage.Root), settings.state.value.path)
+
+        // Opened from the reader: origin keeps reader and fixed-page facts, retained across pages.
+        settings.openReading(fixed = true)
+        assertEquals(SettingsOrigin(fromReader = true, fixedPage = true), settings.state.value.origin)
+        settings.openSearch()
+        assertTrue(settings.state.value.searchFocusToken > firstFocus)
+        settings.setSearchQuery("lora")
+        settings.openResult(SettingsTarget.Page(SettingsPage.Text), SettingIds.Typeface)
+        val secondMark = assertNotNull(settings.state.value.mark)
+        assertTrue(secondMark.token > firstMark.token)
+        settings.finishMark(secondMark)
+        assertNull(settings.state.value.mark)
+        settings.back()
+        assertEquals(listOf(SettingsPage.Reading, SettingsPage.Search), settings.state.value.path)
+        assertEquals("lora", settings.state.value.searchQuery)
+        settings.back()
+        assertEquals(listOf(SettingsPage.Reading), settings.state.value.path)
+        assertEquals(SettingsOrigin(fromReader = true, fixedPage = true), settings.state.value.origin)
+        settings.back()
+        assertNull(settings.state.value.page)
+        assertEquals(SettingsOrigin(), settings.state.value.origin)
+
+        // Opened from the app resets reader context.
+        settings.openReading(fixed = true)
+        settings.openRoot()
+        assertEquals(SettingsOrigin(), settings.state.value.origin)
     }
 
     @Test

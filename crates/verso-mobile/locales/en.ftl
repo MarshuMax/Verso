@@ -222,6 +222,18 @@ settings-words-paper = background, color, theme, paper, dark, night
 settings-words-typeface = font, typeface, serif, sans, letters
 settings-words-line-spacing = leading, line height, spacing, lines
 settings-words-margins = sides, borders, width, edges, margins
+settings-search = Search settings
+settings-search-often = Often changed
+settings-search-clear = Clear search
+settings-search-empty = No settings match “{ $query }”.
+settings-search-try = Try another word.
+settings-search-results =
+    { $count ->
+        [one] { $count } result
+       *[other] { $count } results
+    }
+settings-switch-on = On
+settings-switch-off = Off
 book-read = Read
 book-show-details = Show details
 

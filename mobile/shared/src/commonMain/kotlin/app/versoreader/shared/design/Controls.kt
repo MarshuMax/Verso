@@ -27,8 +27,10 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
@@ -74,14 +76,25 @@ class RowAction(val label: String, val invoke: () -> Unit)
 fun VersoRow(
     title: String, hint: String? = null, icon: ImageVector? = null, enabled: Boolean = true,
     action: RowAction? = null, onClick: () -> Unit,
+) = VersoRow(
+    title = AnnotatedString(title), hint = hint, icon = icon, enabled = enabled,
+    action = action, onClick = onClick,
+)
+
+@Composable
+fun VersoRow(
+    title: AnnotatedString, hint: String? = null, icon: ImageVector? = null, enabled: Boolean = true,
+    action: RowAction? = null, modifier: Modifier = Modifier, minHeight: Dp = 76.dp, onClick: () -> Unit,
 ) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
+    Row(modifier, verticalAlignment = Alignment.CenterVertically) {
         val click = if (action == null) Modifier.clickable(enabled, role = Role.Button, onClick = onClick)
         else Modifier.combinedClickable(
             enabled = enabled, role = Role.Button, onClick = onClick,
             onLongClickLabel = action.label, onLongClick = action.invoke,
         )
-        RowContent(title, hint, icon, enabled, Modifier.weight(1f).heightIn(min = 76.dp).then(click)) {
+        RowContent(
+            title, hint, icon, enabled, Modifier.weight(1f).heightIn(min = minHeight).then(click), minHeight,
+        ) {
             if (action == null) DirectionIcon(VersoIcons.Next, null, MaterialTheme.colorScheme.primary)
         }
         if (action != null) {
@@ -94,10 +107,20 @@ fun VersoRow(
 fun VersoToggle(
     title: String, checked: Boolean, hint: String? = null, icon: ImageVector? = null,
     enabled: Boolean = true, onChange: (Boolean) -> Unit,
+) = VersoToggle(
+    title = AnnotatedString(title), checked = checked, hint = hint, icon = icon,
+    enabled = enabled, onChange = onChange,
+)
+
+@Composable
+fun VersoToggle(
+    title: AnnotatedString, checked: Boolean, hint: String? = null, icon: ImageVector? = null,
+    enabled: Boolean = true, modifier: Modifier = Modifier, onChange: (Boolean) -> Unit,
 ) {
     RowContent(
         title, hint, icon, enabled,
-        Modifier.fillMaxWidth().toggleable(checked, enabled, Role.Switch, onValueChange = onChange),
+        modifier.fillMaxWidth().toggleable(checked, enabled, Role.Switch, onValueChange = onChange),
+        62.dp,
     ) {
         Switch(checked, onCheckedChange = null, enabled = enabled)
     }
@@ -105,11 +128,11 @@ fun VersoToggle(
 
 @Composable
 private fun RowContent(
-    title: String, hint: String?, icon: ImageVector?, enabled: Boolean, modifier: Modifier,
-    trailing: @Composable () -> Unit,
+    title: AnnotatedString, hint: String?, icon: ImageVector?, enabled: Boolean, modifier: Modifier,
+    minHeight: Dp, trailing: @Composable () -> Unit,
 ) {
     Row(
-        modifier.heightIn(min = 62.dp).padding(vertical = 6.dp).alpha(if (enabled) 1f else .5f),
+        modifier.heightIn(min = minHeight).padding(vertical = 6.dp).alpha(if (enabled) 1f else .5f),
         horizontalArrangement = Arrangement.spacedBy(Layout.gap), verticalAlignment = Alignment.CenterVertically,
     ) {
         if (icon != null) Icon(icon, null, tint = MaterialTheme.colorScheme.primary)

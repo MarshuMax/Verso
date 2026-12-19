@@ -1,0 +1,224 @@
+package app.versoreader.shared.settings
+
+import app.versoreader.shared.core.Strings
+import app.versoreader.shared.test.FakeVersoCore
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
+import kotlin.test.AfterTest
+import kotlin.test.BeforeTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class SettingsSearchTest {
+    private val dispatcher = StandardTestDispatcher()
+
+    @BeforeTest
+    fun setUp() {
+        Dispatchers.setMain(dispatcher)
+    }
+
+    @AfterTest
+    fun tearDown() {
+        Dispatchers.resetMain()
+    }
+
+    private class TestStrings : Strings {
+        private val messages = mapOf(
+            "settings-title" to "Settings",
+            "settings-reading" to "Reading",
+            "settings-reading-hint" to "Text and page layout",
+            "settings-dictionaries-hint" to "Download and manage dictionaries",
+            "settings-text" to "Text",
+            "settings-page-layout" to "Page layout",
+            "settings-reading-text-value" to "{ \$font } · { \$size }",
+            "settings-reading-layout-value" to "Side margins · { \$mm } mm",
+            "settings-section-page" to "Page",
+            "settings-section-letters" to "Letters",
+            "settings-section-lines" to "Lines",
+            "settings-section-margins" to "Margins",
+            "settings-text-note" to "These settings apply to every book except PDFs and comics.",
+            "settings-layout-note" to "PDFs and comics have their own margins.",
+            "dictionaries-title" to "Dictionaries",
+            "reader-settings-size" to "Text size",
+            "reader-settings-size-value" to "{ \$size } pt",
+            "reader-settings-theme" to "Paper",
+            "reader-theme-light" to "Light",
+            "reader-theme-sepia" to "Sepia",
+            "reader-theme-dark" to "Dark",
+            "reader-theme-black" to "Black",
+            "reader-settings-font" to "Typeface",
+            "reader-settings-line-spacing" to "Line spacing",
+            "reader-settings-line-spacing-value" to "{ \$percent }%",
+            "reader-settings-margins" to "Side margins",
+            "reader-settings-margins-value" to "{ \$mm } mm",
+            "settings-words-reading" to "book, text, layout, font, paper, spacing, reading",
+            "settings-words-dictionaries" to "lookup, dictionary, dictionaries, definitions, language",
+            "settings-words-text" to "font, size, paper, spacing, theme, typography, book styles",
+            "settings-words-layout" to "margins, header, footer, page layout, spacing",
+            "settings-words-size" to "font size, bigger, smaller, text",
+            "settings-words-paper" to "background, color, theme, paper, dark, night",
+            "settings-words-typeface" to "font, typeface, serif, sans, letters",
+            "settings-words-line-spacing" to "leading, line height, spacing, lines",
+            "settings-words-margins" to "sides, borders, width, edges, margins",
+            "settings-switch-on" to "On",
+            "settings-switch-off" to "Off",
+        )
+
+        override val code: String = "en"
+        override val name: String = "English"
+        override fun t(id: String): String = messages[id] ?: id
+        override fun fmt(id: String, args: Map<String, String>): String {
+            var text = t(id)
+            for ((key, value) in args) {
+                text = text.replace("{ \$" + key + " }", value)
+                text = text.replace("\$" + key, value)
+            }
+            return text
+        }
+        override fun count(id: String, count: Long): String = t(id).replace("\$count", count.toString())
+    }
+
+    @Test
+    fun searchableEntriesFollowShownRowsAndLocalizeNamesValuesAndWords() {
+        val core = FakeVersoCore()
+        val settings = core.phoneSettings
+        val entries = settingsSearchEntries(TestStrings(), settings, fonts = listOf("Literata", "Noto Serif"))
+        assertEquals(
+            listOf(
+                "reading|", "text|", "text|text-size", "text|paper", "text|typeface",
+                "text|line-spacing", "layout|", "layout|margins", "dictionaries|",
+            ),
+            entries.map { it.key },
+        )
+
+        val size = entries.first { it.key == "text|text-size" }
+        assertEquals("Text size", size.name)
+        assertEquals("10 pt", size.value)
+        assertEquals("Reading › Text · 10 pt", size.subtitle)
+        val paper = entries.first { it.key == "text|paper" }
+        assertEquals("Paper", paper.name)
+        assertEquals("Light", paper.value)
+        assertTrue(paper.keywords.contains("Dark"), "choice names are searchable")
+        assertTrue(paper.keywords.any { it.contains("night") }, "the words message is resolved")
+        assertEquals("Literata · 10", entries.first { it.key == "text|" }.value)
+        assertEquals("Reading · Literata · 10", entries.first { it.key == "text|" }.subtitle)
+        assertEquals("3 mm", entries.first { it.key == "layout|margins" }.value)
+        assertEquals(SettingsTarget.Dictionaries, entries.first { it.key == "dictionaries|" }.target)
+        assertEquals(SettingIcon.BookOpen, entries.first { it.key == "text|text-size" }.icon)
+        assertEquals(SettingIcon.BookA, entries.first { it.key == "dictionaries|" }.icon)
+
+        // Switch rows have a model and search value ready for later pages; none exist yet.
+        assertEquals("On", SettingSwitch("toggle", SettingText.Raw("Test"), checked = true).searchValue(TestStrings()))
+        assertEquals("Off", SettingSwitch("toggle", SettingText.Raw("Test"), checked = false).searchValue(TestStrings()))
+
+        // Rows of a page that isn't built yet (settings still loading) aren't found.
+        val loading = settingsSearchEntries(TestStrings(), settings = null)
+        assertEquals(listOf("reading|", "dictionaries|"), loading.map { it.key })
+        assertTrue(searchSettings(loading, "size").isEmpty())
+    }
+
+    @Test
+    fun contextOriginIsKeptForLaterBookRowsWithoutInventingRowsToday() {
+        val settings = FakeVersoCore().phoneSettings
+        val app = settingsSearchEntries(TestStrings(), settings, origin = SettingsOrigin())
+        val reader = settingsSearchEntries(
+            TestStrings(), settings, origin = SettingsOrigin(fromReader = true, fixedPage = true),
+        )
+        assertEquals(app.map { it.key }, reader.map { it.key })
+    }
+
+    @Test
+    fun foldingIgnoresCaseAccentsAndMatchesWholeHyphenatedWords() {
+        assertEquals("cafe strasse aesir lodz елка istanbul oeuvre naive", searchFold("Café Straße Æsir Łódź Ёлка İstanbul Œuvre naïve"))
+        assertEquals("e", searchFold("e\u0301"))
+        assertEquals(listOf("cafe", "au", "lait"), searchTokens("Café au lait!"))
+        assertEquals(listOf("lineheight", "line", "height"), searchWords("line-height"))
+        assertEquals(listOf("line", "height"), searchWords("line height"))
+    }
+
+    @Test
+    fun matchingRanksNameStartsBeforeKeywordMatchesAndFindsOptions() {
+        val settings = FakeVersoCore().phoneSettings
+        val entries = settingsSearchEntries(TestStrings(), settings, fonts = listOf("Literata", "Noto Serif"))
+
+        val text = searchSettings(entries, "TEXT").map { it.key }
+        assertEquals(listOf("text|", "text|text-size"), text.take(2))
+        assertTrue("reading|" in text, "a keyword match comes after name matches")
+
+        assertEquals(listOf("text|typeface"), searchSettings(entries, "typ").take(1).map { it.key })
+        assertEquals("text|paper", searchSettings(entries, "night").first().key)
+        assertEquals("text|paper", searchSettings(entries, "dark").first().key)
+        assertEquals("text|typeface", searchSettings(entries, "noto").first().key)
+
+        val custom = listOf(
+            SettingsSearchEntry(
+                target = SettingsTarget.Page(SettingsPage.Text), rowId = "cafe",
+                name = "Café", keywords = listOf("naïve crème"),
+            ),
+            SettingsSearchEntry(
+                target = SettingsTarget.Page(SettingsPage.Text), rowId = "plain",
+                name = "Plain", keywords = listOf("cafe"),
+            ),
+        )
+        assertEquals(
+            listOf("cafe", "plain"),
+            searchSettings(custom, "CAFÉ").map { it.rowId },
+        )
+        assertEquals(listOf("cafe"), searchSettings(custom, "naive").map { it.rowId })
+    }
+
+    @Test
+    fun emptyQueryShowsOnlyExistingPopularChoicesAndUnknownQueriesHaveNoResults() {
+        val entries = settingsSearchEntries(TestStrings(), FakeVersoCore().phoneSettings)
+        assertEquals(listOf("text|text-size"), popularSettings(entries).map { it.key })
+        assertTrue(searchSettings(entries, "").isEmpty())
+        assertTrue(searchSettings(entries, "   ").isEmpty())
+        assertTrue(searchSettings(entries, "!!!").isEmpty())
+        assertTrue(searchSettings(entries, "xyz").isEmpty())
+        assertEquals("text|text-size", searchSettings(entries, "size").first().key)
+    }
+
+    @Test
+    fun highlightMarksTheLongestTokenPrefixOfEachWord() {
+        val parts = searchHighlight("Text size", searchTokens("te si"))
+        assertEquals(
+            listOf("Te" to true, "xt" to false, " " to false, "si" to true, "ze" to false),
+            parts.map { it.text to it.matched },
+        )
+        assertEquals(
+            listOf("Pap" to true, "er" to false),
+            searchHighlight("Paper", listOf("pa", "pap")).map { it.text to it.matched },
+        )
+        assertEquals(
+            listOf("Caf" to true, "é" to false),
+            searchHighlight("Café", searchTokens("caf")).map { it.text to it.matched },
+        )
+    }
+
+    @Test
+    fun resultsShowLiveValuesAfterAChange() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val viewModel = SettingsViewModel(core)
+        viewModel.openRoot()
+        advanceUntilIdle()
+        fun valueOf(query: String, key: String): String {
+            val entries = settingsSearchEntries(TestStrings(), viewModel.settings.value, viewModel.fonts.value)
+            return searchSettings(entries, query).first { it.key == key }.value
+        }
+        assertEquals("10 pt", valueOf("size", "text|text-size"))
+        assertEquals("Light", valueOf("paper", "text|paper"))
+
+        viewModel.onRange(SettingIds.TextSize, 14)
+        viewModel.onChoice(SettingIds.Paper, "dark")
+        advanceUntilIdle()
+        assertEquals("14 pt", valueOf("size", "text|text-size"))
+        assertEquals("Dark", valueOf("paper", "text|paper"))
+    }
+}

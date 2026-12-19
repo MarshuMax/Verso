@@ -131,8 +131,8 @@ mod tests {
         }
     }
 
-    /// Literal message ids in `tr(...)` and `MessageSpec(...)`, including
-    /// the `if`/`when` forms that pick between literals.
+    /// Literal message ids in `tr(...)`, `MessageSpec(...)` and the settings
+    /// rows' `key(...)`, including the `if`/`when` forms that pick between literals.
     fn scan_message_ids(src: &str, out: &mut std::collections::BTreeSet<String>) {
         let bytes = src.as_bytes();
         let mut i = 0;
@@ -162,8 +162,8 @@ mod tests {
                 i = (i + 1).min(bytes.len());
                 continue;
             }
-            let matched = ["tr", "MessageSpec"].into_iter().find(|name| {
-                src[i..].starts_with(*name)
+            let matched = ["tr", "MessageSpec", "key"].into_iter().find(|name| {
+                bytes[i..].starts_with(name.as_bytes())
                     && !(i > 0
                         && (bytes[i - 1].is_ascii_alphanumeric() || bytes[i - 1] == b'_' || bytes[i - 1] == b'.'))
             });
@@ -238,6 +238,8 @@ mod tests {
         for path in &files {
             let content = std::fs::read_to_string(path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
             scan_message_ids(&content, &mut referenced);
+            // Settings rows hold these ids without a call around them.
+            referenced.extend(content.split('"').filter(|text| text.starts_with("settings-words-")).map(str::to_owned));
         }
         assert!(!referenced.is_empty(), "expected literal message ids in mobile/shared/src");
         let en = english_message_ids();

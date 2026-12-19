@@ -12,6 +12,7 @@ import androidx.compose.ui.unit.dp
 object VersoIcons {
     val Back = outline("Back", "M19 12H5m7 7-7-7 7-7")
     val Next = outline("Next", "m9 18 6-6-6-6")
+    val Search = outline("Search", "m21 21-4.34-4.34", "M19 11a8 8 0 1 1-16 0 8 8 0 1 1 16 0")
     val Close = outline("Close", "M6 6l12 12M6 18 18 6")
     val Chart = outline("Chart", "M3 3v16a2 2 0 0 0 2 2h16M8 17v-3m5 3V5m5 12V9")
     val Goal = outline("Goal", "M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M8 12l3 3 5-6")

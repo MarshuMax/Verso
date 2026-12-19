@@ -1,6 +1,7 @@
 package app.versoreader.shared.settings
 
 import app.versoreader.shared.core.PhoneSettings
+import app.versoreader.shared.core.Strings
 import app.versoreader.shared.core.Theme
 import kotlin.math.roundToInt
 
@@ -10,9 +11,10 @@ enum class SettingsPage(val id: String) {
     Reading("reading"),
     Text("text"),
     PageLayout("layout"),
+    Search("search"),
 }
 
-enum class SettingKind { Page, Choice, Range, Stepper, Heading, Note }
+enum class SettingKind { Page, Switch, Choice, Range, Stepper, Heading, Note }
 
 enum class SettingIcon { BookOpen, Typeface, BookText, BookA }
 
@@ -21,6 +23,14 @@ sealed interface SettingText {
     data class Key(val id: String, val args: Map<String, String> = emptyMap()) : SettingText
     data class Raw(val value: String) : SettingText
 }
+
+internal fun SettingText.resolve(strings: Strings): String = when (this) {
+    is SettingText.Key -> if (args.isEmpty()) strings.t(id) else strings.fmt(id, args)
+    is SettingText.Raw -> value
+}
+
+/** Where Settings was opened from; later phases add rows for an open book when it came from the reader. */
+data class SettingsOrigin(val fromReader: Boolean = false, val fixedPage: Boolean = false)
 
 sealed interface SettingsTarget {
     data class Page(val page: SettingsPage) : SettingsTarget
@@ -46,6 +56,16 @@ data class SettingPageRow(
     override val words: String? = null,
 ) : SettingRow {
     override val kind: SettingKind = SettingKind.Page
+}
+
+data class SettingSwitch(
+    override val id: String,
+    override val name: SettingText,
+    val checked: Boolean,
+    override val hint: SettingText? = null,
+    override val words: String? = null,
+) : SettingRow {
+    override val kind: SettingKind = SettingKind.Switch
 }
 
 data class SettingChoiceOption(val value: String, val name: SettingText)
@@ -158,7 +178,12 @@ private fun key(id: String, vararg args: Pair<String, String>): SettingText.Key 
     SettingText.Key(id, if (args.isEmpty()) emptyMap() else mapOf(*args))
 
 /** Builds a page's rows from the current settings; null settings leaves data pages empty. */
-fun settingsPage(page: SettingsPage, settings: PhoneSettings?, fonts: List<String> = emptyList()): SettingsPageData =
+fun settingsPage(
+    page: SettingsPage,
+    settings: PhoneSettings?,
+    fonts: List<String> = emptyList(),
+    origin: SettingsOrigin = SettingsOrigin(),
+): SettingsPageData =
     when (page) {
         SettingsPage.Root -> SettingsPageData(page, key("settings-title"), rootRows())
         SettingsPage.Reading -> SettingsPageData(
@@ -170,6 +195,7 @@ fun settingsPage(page: SettingsPage, settings: PhoneSettings?, fonts: List<Strin
         SettingsPage.PageLayout -> SettingsPageData(
             page, key("settings-page-layout"), settings?.let(::layoutRows).orEmpty(),
         )
+        SettingsPage.Search -> SettingsPageData(page, key("settings-search"), emptyList())
     }
 
 private fun rootRows(): List<SettingRow> = listOf(
