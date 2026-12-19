@@ -255,6 +255,7 @@ pub fn core_paths() -> CorePaths {
         font_dirs,
         font_files: Vec::new(),
         font_face,
+        fallback_face: None,
         font_packs,
         koreader,
         space_margin,

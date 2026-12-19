@@ -222,7 +222,7 @@ fn hinting_mode(hinting: FontHinting) -> c_int {
 /// Pipe-separated fallback faces for `language`, keeping only faces registered
 /// in `available`. Han picks by book language: Japanese → TBMincho, traditional
 /// Chinese → STSongTC, else STBShusong (with simulator Noto CJK fallbacks).
-pub(crate) fn fallback_faces_for(available: &HashSet<String>, language: &str) -> String {
+pub(crate) fn fallback_faces_for(available: &HashSet<String>, language: &str, preferred: Option<&str>) -> String {
     let lang = language.trim().to_ascii_lowercase().replace('_', "-");
     // Declared tags may be ISO 639-2 ("jpn", "zho"): compare the normalized primary subtag.
     let primary = crate::dictionary::languages::normalize_language(&lang);
@@ -238,6 +238,7 @@ pub(crate) fn fallback_faces_for(available: &HashSet<String>, language: &str) ->
 
     // Other scripts in preference order (first available face per group).
     let groups: &[&[&str]] = &[
+        preferred.as_slice(),
         han,
         // Remaining CJK (e.g. Kana in a non-Japanese book, or other Han if primary absent).
         &["TBMincho", "TBGothic", "Noto Serif CJK JP", "Noto Sans CJK JP"],
@@ -344,7 +345,7 @@ impl CreEngine {
     }
 
     fn apply_fallback(&self, language: &str) {
-        let next = fallback_faces_for(&self.available_faces, language);
+        let next = fallback_faces_for(&self.available_faces, language, self.paths.fallback_face);
         if next.is_empty() || *self.fallback.borrow() == next {
             return;
         }
@@ -1556,7 +1557,7 @@ mod tests {
         .map(String::from)
         .collect();
 
-        let first = |lang: &str| fallback_faces_for(&kindle, lang).split('|').next().unwrap_or("").to_string();
+        let first = |lang: &str| fallback_faces_for(&kindle, lang, None).split('|').next().unwrap_or("").to_string();
         assert_eq!(first("ja"), "TBMincho");
         assert_eq!(first("ja-JP"), "TBMincho");
         assert_eq!(first("jpn"), "TBMincho");
@@ -1577,7 +1578,7 @@ mod tests {
         assert_eq!(first(""), "STBShusong");
 
         // Unregistered faces are omitted; registered ones appear once.
-        let joined = fallback_faces_for(&kindle, "ja");
+        let joined = fallback_faces_for(&kindle, "ja", None);
         let list: Vec<_> = joined.split('|').collect();
         assert!(list.contains(&"Noto Naskh Arabic"));
         assert!(list.contains(&"Noto Serif Thai"));
@@ -1590,8 +1591,8 @@ mod tests {
         // Simulator Noto CJK faces follow the same language rules.
         let sim: HashSet<String> =
             ["Noto Sans CJK SC", "Noto Sans CJK TC", "Noto Sans CJK JP"].into_iter().map(String::from).collect();
-        assert_eq!(fallback_faces_for(&sim, "ja").split('|').next(), Some("Noto Sans CJK JP"));
-        assert_eq!(fallback_faces_for(&sim, "zh-Hant").split('|').next(), Some("Noto Sans CJK TC"));
-        assert_eq!(fallback_faces_for(&sim, "en").split('|').next(), Some("Noto Sans CJK SC"));
+        assert_eq!(fallback_faces_for(&sim, "ja", None).split('|').next(), Some("Noto Sans CJK JP"));
+        assert_eq!(fallback_faces_for(&sim, "zh-Hant", None).split('|').next(), Some("Noto Sans CJK TC"));
+        assert_eq!(fallback_faces_for(&sim, "en", None).split('|').next(), Some("Noto Sans CJK SC"));
     }
 }

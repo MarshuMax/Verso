@@ -41,6 +41,8 @@ pub struct CorePaths {
     pub font_files: Vec<PathBuf>,
     /// The default reading font family.
     pub font_face: String,
+    /// Optional bundled face to try before script-specific fallbacks.
+    pub fallback_face: Option<&'static str>,
     /// The folder in `font_dirs` whose subfolders are font packs.
     pub font_packs: Option<PathBuf>,
     /// KOReader's folder, where it would be installed; None where there is no

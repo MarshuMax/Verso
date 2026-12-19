@@ -999,6 +999,7 @@ pub fn test_paths(root: PathBuf) -> CorePaths {
         ],
         font_files: Vec::new(),
         font_face: "Literata".into(),
+        fallback_face: None,
         font_packs: None,
         koreader: None,
         space_margin: crate::download::SPACE_MARGIN,

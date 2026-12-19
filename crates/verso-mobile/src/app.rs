@@ -133,6 +133,8 @@ pub(crate) fn phone_paths(config: &AppConfig) -> Result<Arc<CorePaths>, MobileEr
         font_dirs: vec![fonts.clone(), user_fonts],
         font_files,
         font_face: crate::settings::DEFAULT_BOOK_FONT.into(),
+        // Lora lacks most Greek letters. Try Literata before the CJK fonts.
+        fallback_face: Some("Literata"),
         font_packs: Some(fonts),
         koreader: None,
         space_margin: SPACE_MARGIN,

@@ -50,22 +50,34 @@ pub(super) struct Shelf {
 
 impl Shelf {
     pub(super) fn new(fixtures: &[&str]) -> Self {
+        Self::with_books(fixtures.len(), |books| {
+            let from = Path::new(env!("CARGO_MANIFEST_DIR")).join("../verso/tests/fixtures");
+            for name in fixtures {
+                std::fs::copy(from.join(name), books.join(name)).unwrap();
+            }
+        })
+    }
+
+    fn with_books(count: usize, populate: impl FnOnce(&Path)) -> Self {
         let mut engine = ENGINE.lock_unpoisoned();
+        let (dir, app) = test_app(TestWaker::new());
         let thread = engine.get_or_insert_with(|| {
             let root = engine_root().to_path_buf();
             let _ = std::fs::remove_dir_all(&root);
-            let paths = Arc::new(verso_core::store::test_paths(root));
+            let mut paths = verso_core::store::test_paths(root);
+            let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+            paths.font_dirs =
+                vec![repo.join("assets/fonts"), repo.join("mobile/androidApp/src/main/assets/engine/fonts")];
+            paths.font_face.clone_from(&app.paths.font_face);
+            paths.fallback_face = app.paths.fallback_face;
+            let paths = Arc::new(paths);
             std::fs::create_dir_all(&paths.cache).unwrap();
             Arc::new(BookThread::start(paths, SCREEN, verso_core::device::Waker::new(|| {})))
         });
-        let (dir, app) = test_app(TestWaker::new());
         *app.book_thread.lock_unpoisoned() = Some(thread.clone());
-        let from = Path::new(env!("CARGO_MANIFEST_DIR")).join("../verso/tests/fixtures");
-        for name in fixtures {
-            std::fs::copy(from.join(name), dir.path().join("files/books").join(name)).unwrap();
-        }
+        populate(&dir.path().join("files/books"));
         wait_event(&app.library().unwrap(), |event| match event {
-            LibraryEvent::Snapshot { snapshot } => snapshot.books.len() == fixtures.len() && !snapshot.partial,
+            LibraryEvent::Snapshot { snapshot } => snapshot.books.len() == count && !snapshot.partial,
             _ => false,
         });
         Self { app, dir, engine }
@@ -457,11 +469,31 @@ fn a_dead_position_thread_still_answers_the_flush_and_the_close() {
 }
 
 #[test]
+fn lora_renders_distinct_greek_letters_through_fallback() {
+    // Neither letter is in Lora. Without fallback both pages show the same missing glyph.
+    let shelf = Shelf::with_books(2, |books| {
+        std::fs::write(books.join("a.txt"), "α".repeat(8)).unwrap();
+        std::fs::write(books.join("b.txt"), "ε".repeat(8)).unwrap();
+    });
+    assert_eq!(shelf.app.settings().unwrap().typography.font, "Lora");
+    let render = |name| {
+        let session = shelf.open(name);
+        let (_, page) = laid_out(&session);
+        let pixels = session.pixels(page.generation, page.page, page.part).unwrap().unwrap();
+        session.close_book().unwrap();
+        closed(&session);
+        pixels.rgba
+    };
+    assert!(render("a.txt") != render("b.txt"));
+}
+
+#[test]
 fn available_fonts_lists_the_registered_book_fonts() {
     let shelf = Shelf::new(&["reader.epub"]);
     let session = shelf.open("reader.epub");
     laid_out(&session);
     let fonts = shelf.app.available_fonts().unwrap();
+    assert!(fonts.iter().any(|font| font == "Lora"), "{fonts:?}");
     assert!(fonts.iter().any(|font| font == "Literata"), "{fonts:?}");
     assert!(fonts.windows(2).all(|pair| pair[0] <= pair[1]), "sorted: {fonts:?}");
     let mut unique = fonts.clone();

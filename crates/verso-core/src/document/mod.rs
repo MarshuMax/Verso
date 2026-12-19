@@ -683,6 +683,8 @@ pub struct Paths {
     pub font_files: Vec<PathBuf>,
     /// Default reading font family.
     pub font_face: String,
+    /// Optional bundled face to try before script-specific fallbacks.
+    pub fallback_face: Option<&'static str>,
     /// Sizes the cache.
     pub free_space: crate::paths::FreeSpace,
 }
@@ -696,6 +698,7 @@ impl Paths {
             font_dirs: with_font_packs(&device.font_dirs, device.font_packs.as_deref()),
             font_files: device.font_files.clone(),
             font_face: device.font_face.clone(),
+            fallback_face: device.fallback_face,
             free_space: device.free_space,
         }
     }
