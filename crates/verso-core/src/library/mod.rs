@@ -403,12 +403,18 @@ impl LibraryIndex {
             // Added by name before, and now read.
             if let Some(&i) = old_paths.get(&book.path)
                 && self.books[i].available
+                && (book.id.is_empty() || book.id == self.books[i].id)
                 && (self.books[i].fingerprint.is_empty() || self.books[i].fingerprint == book.fingerprint)
             {
                 next.id = self.books[i].id.clone();
                 next.annotation_id = self.books[i].annotation_id.clone();
                 ids.push(next.id.clone());
                 self.books[i] = next;
+                continue;
+            }
+            // A reader finishing a pending entry can race a new listing.
+            // Its result is only for the existing entry, never a new book.
+            if !book.id.is_empty() {
                 continue;
             }
             let same = old.as_ref().and_then(|path| old_paths.get(path)).copied().or_else(|| {
@@ -464,6 +470,7 @@ pub enum PathChange {
     /// A batch from an external provider. The old path, when known, is a
     /// provider identity hint. Only matching content may keep its state. A
     /// book already at its path (added by name) takes what was read of it.
+    /// A nonempty incoming id restricts the update to that entry.
     Linked {
         incoming: Vec<(Option<PathBuf>, Book)>,
         missing: Vec<PathBuf>,

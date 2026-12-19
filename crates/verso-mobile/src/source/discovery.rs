@@ -5,6 +5,7 @@
 //! between other jobs ([`Discovery::read_next`]). One that could be a known
 //! book's (its old document, or content of the same size) is read first,
 //! because only its content tells whether it may keep that book's identity.
+//! A stream stays by name until the reader opens and checks its staged copy.
 //!
 //! Whatever fails is reported by itself. A known book leaves only when a
 //! complete listing doesn't have its document.
@@ -287,6 +288,19 @@ impl Discovery {
             timeouts = if late { timeouts + 1 } else { 0 };
             let book = match result {
                 Ok(book) => book,
+                Err(Unread::Stream) => {
+                    // Listing a stream must never copy it. Keep its route across
+                    // repeated listings, even when it has no size or date.
+                    if let Some(old) = &prior
+                        && directory.routes[old].document == route.document
+                        && books.get(old.as_path()).is_some_and(|b| b.available)
+                        && !links.stale.lock_unpoisoned().contains(old)
+                    {
+                        accepted.push((order, old.clone()));
+                        continue;
+                    }
+                    intake::unread_book(&path, route.stamp())
+                }
                 Err(Unread::Stopped) => {
                     halted = true;
                     break;
@@ -418,17 +432,20 @@ impl Discovery {
             Err(_) => None,
         };
         let index = self.worker.current();
-        let wanted = index.books.iter().any(|b| b.path == item.path && b.available && unread(b));
-        if let Some(route) = route.filter(|_| wanted) {
+        let wanted = index.books.iter().find(|b| b.path == item.path && b.available && unread(b));
+        if let (Some(route), Some(pending)) = (route, wanted) {
             let (links, stops) = (self.links.clone(), self.stops);
             let key = route_key(&route);
             let result = import::linked_book(&item.path, &self.text, &|| links.stops() != stops);
             let late = matches!(&result, Err(Unread::Provider(e)) if e.kind() == io::ErrorKind::TimedOut);
             self.timeouts = if late { self.timeouts + 1 } else { 0 };
             match result {
-                Ok(book) => self.read.push(book),
+                Ok(mut book) => {
+                    book.id.clone_from(&pending.id);
+                    self.read.push(book);
+                }
                 // It stays by name, for the next listing or start.
-                Err(Unread::Stopped) => {}
+                Err(Unread::Stopped | Unread::Stream) => {}
                 Err(Unread::Provider(error)) if late => {
                     self.queue.push_back(Unfinished { late: true, ..item });
                     if self.timeouts >= PROVIDER_TIMEOUTS {
@@ -517,8 +534,12 @@ impl Discovery {
             links.stale.lock_unpoisoned().retain(|path| directory.routes.contains_key(path));
             *live.lock_unpoisoned() = directory.clone();
         }
+        Self::save_books(&self.worker, incoming, missing)
+    }
+
+    pub(crate) fn save_books(worker: &Worker, incoming: Incoming, missing: Vec<PathBuf>) -> Result<(), ImportError> {
         let saved = Arc::new(std::sync::atomic::AtomicBool::new(false));
-        self.worker.apply_sync(vec![PathChange::Linked { incoming, missing, saved: saved.clone() }]);
+        worker.apply_sync(vec![PathChange::Linked { incoming, missing, saved: saved.clone() }]);
         if !saved.load(std::sync::atomic::Ordering::Acquire) {
             return Err(invalid("library index was not saved"));
         }

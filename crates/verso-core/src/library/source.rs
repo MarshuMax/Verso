@@ -54,8 +54,9 @@ pub trait Opener: Send + Sync {
     /// runs on a thread that can be left behind.
     fn open(&self, path: &Path) -> io::Result<File>;
     /// Fails with [`stale`] when what `open` gave, `size` bytes long, isn't
-    /// the book that was added at `path`. May block, as `open`.
-    fn check(&self, path: &Path, size: u64) -> io::Result<()>;
+    /// the book that was added at `path`. A staged stream may have no
+    /// listed size. May block, as `open`.
+    fn check(&self, path: &Path, size: u64, staged: bool) -> io::Result<()>;
     /// Remember a change detected on a held descriptor, without provider I/O.
     fn changed(&self, _path: &Path) {}
     /// The stamp the book was added with, without asking the provider.
@@ -215,7 +216,7 @@ impl Provider {
         self.ask(caller, move |opener| {
             let file = opener.open(&path)?;
             if is_seekable(&file) {
-                opener.check(&path, file.metadata()?.len())?;
+                opener.check(&path, file.metadata()?.len(), false)?;
             }
             Ok(file)
         })
@@ -304,6 +305,8 @@ impl Seek for Reader {
 pub struct Held {
     sources: &'static Sources,
     id: u64,
+    /// A stream's content can only be verified while the copy is held.
+    pub staged: bool,
 }
 
 impl Drop for Held {
@@ -384,10 +387,11 @@ impl Sources {
     fn hold(&'static self, path: &Path, staging: &Staging, stop: &AtomicBool) -> io::Result<Held> {
         let provider = self.provider(path)?;
         let mut file = provider.open(path, Caller::Reader(stop))?;
-        if !is_seekable(&file) {
+        let staged = !is_seekable(&file);
+        if staged {
             file = stage(file, staging, stop)?;
             let (path, size) = (path.to_owned(), file.metadata()?.len());
-            provider.ask(Caller::Reader(stop), move |opener| opener.check(&path, size))?;
+            provider.ask(Caller::Reader(stop), move |opener| opener.check(&path, size, true))?;
         }
         let id = self.next.fetch_add(1, Ordering::Relaxed);
         let seen = seen(&file);
@@ -398,7 +402,7 @@ impl Sources {
             seen,
             opener: provider.opener,
         });
-        Ok(Held { sources: self, id })
+        Ok(Held { sources: self, id, staged })
     }
 }
 

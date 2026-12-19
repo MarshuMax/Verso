@@ -214,7 +214,7 @@ impl Opener for PhoneOpener {
         Err(error.unwrap_or_else(|| io::ErrorKind::PermissionDenied.into()))
     }
 
-    fn check(&self, path: &Path, size: u64) -> io::Result<()> {
+    fn check(&self, path: &Path, size: u64, staged: bool) -> io::Result<()> {
         let links = self.links()?;
         // Being added: what is read now becomes what is expected.
         if links.pending(path).is_some() {
@@ -228,7 +228,10 @@ impl Opener for PhoneOpener {
         };
         // A provider can stop reporting a date after it revealed a change.
         // Only a new listing can establish the identity of those bytes.
-        if links.stale.lock_unpoisoned().contains(path) || size != route.size || moved_on() == Some(true) {
+        if links.stale.lock_unpoisoned().contains(path)
+            || (size != route.size && !(staged && route.size == 0))
+            || moved_on() == Some(true)
+        {
             self.changed(path);
             return Err(source::stale("the document changed since it was listed"));
         }
@@ -237,7 +240,7 @@ impl Opener for PhoneOpener {
 
     fn changed(&self, path: &Path) {
         if let Some(links) = self.0.upgrade() {
-            links.stale.lock_unpoisoned().insert(path.to_owned());
+            links.mark_changed(path);
         }
     }
 
@@ -321,6 +324,10 @@ impl Links {
         let directory = directory.lock_unpoisoned().clone();
         let Some(route) = directory.routes.get(path) else { return Vec::new() };
         directory.folders.iter().filter(|folder| route.grants.contains(&folder.uri)).cloned().collect()
+    }
+
+    pub(crate) fn mark_changed(&self, path: &Path) {
+        self.stale.lock_unpoisoned().insert(path.to_owned());
     }
 
     /// Ends the reading of documents' contents that was asked for until now.

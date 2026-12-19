@@ -16,6 +16,7 @@ struct Folder {
     dir: PathBuf,
     asked: AtomicU64,
     revoked: AtomicBool,
+    stream: bool,
     /// Hangs opens until it is cleared.
     slow: AtomicBool,
 }
@@ -35,7 +36,15 @@ impl BookSource for Folder {
         if self.revoked.load(Ordering::SeqCst) {
             return -libc::EACCES;
         }
-        File::open(self.original(&path)).map_or(-libc::ENOENT, IntoRawFd::into_raw_fd)
+        let Ok(mut file) = File::open(self.original(&path)) else { return -libc::ENOENT };
+        if self.stream {
+            let (reader, mut writer) = std::os::unix::net::UnixStream::pair().unwrap();
+            std::thread::spawn(move || {
+                let _ = std::io::copy(&mut file, &mut writer);
+            });
+            return reader.into_raw_fd();
+        }
+        file.into_raw_fd()
     }
 
     fn modified_ms(&self, _uri: String, _path: String) -> Option<u64> {
@@ -78,6 +87,93 @@ fn link(library: &crate::Library, id: &str, name: &str, mime: Option<&str>) -> S
         _ => None,
     });
     book.unwrap()
+}
+
+fn list_dated(library: &crate::Library, folder: &Folder, date: u64, background: bool) -> Book {
+    let document = LinkedDocument {
+        id: "reader.epub".into(),
+        name: "reader.epub".into(),
+        folders: vec![],
+        size: Some(folder.original("reader.epub").metadata().unwrap().len()),
+        modified_ms: Some(date),
+        mime_type: None,
+    };
+    let listing = LinkedListing {
+        folder: LinkedFolder {
+            uri: "content://test/tree/root".into(),
+            authority: "test".into(),
+            label: "Shelf".into(),
+        },
+        documents: vec![document],
+        complete: true,
+    };
+    let request = library.reconcile_links(vec![listing], false).unwrap();
+    if background {
+        wait_event(library, |e| matches!(e, LibraryEvent::LinkedRead { remaining: 0, .. }));
+    } else {
+        wait_event(library, |e| matches!(e, LibraryEvent::Linked { request_id, .. } if *request_id == request));
+    }
+    library.worker().current().books.iter().find(|b| b.available).unwrap().clone()
+}
+
+#[test]
+fn discovery_leaves_streams_for_the_reader_and_reopens_check_their_content() {
+    let shelf = Shelf::new(&[]);
+    let dir = tempfile::tempdir().unwrap();
+    let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../verso/tests/fixtures");
+    let original = dir.path().join("book.epub");
+    std::fs::copy(fixtures.join("reader.epub"), &original).unwrap();
+    let folder = Arc::new(Folder { dir: dir.path().to_owned(), stream: true, ..Default::default() });
+    shelf.app.set_book_source(Some(folder.clone())).unwrap();
+    let library = shelf.app.library().unwrap();
+    // A known size and date send the book through the background queue.
+    std::fs::copy(fixtures.join("reader.epub"), dir.path().join("reader.epub")).unwrap();
+    let named = list_dated(&library, &folder, 100, true);
+    assert!(named.metadata_pending);
+    // Without them, discovery tries to read it in the listing itself.
+    let list = || link(&library, "book.epub", "book.epub", None);
+    let id = list();
+    assert_eq!(list(), id);
+    let staging = shelf.app.paths.cache.join("staging");
+    assert!(!staging.exists());
+    for _ in 0..2 {
+        let session = shelf.app.open_reader(id.clone(), tests::SCREEN).unwrap();
+        laid_out(&session);
+        assert!(staging.exists());
+        session.close_book().unwrap();
+        closed(&session);
+        released(&staging);
+        assert_eq!(list(), id);
+    }
+    std::fs::copy(fixtures.join("images.epub"), &original).unwrap();
+    let session = shelf.app.open_reader(id.clone(), tests::SCREEN).unwrap();
+    wait(&session, |event| matches!(event, ReaderEvent::OpenFailed { reason: ReaderFailure::LinkedChanged, .. }));
+    closed(&session);
+    assert_ne!(list(), id);
+}
+
+#[test]
+fn a_first_open_before_background_reading_saves_identity_before_a_date_change() {
+    let shelf = Shelf::new(&[]);
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../verso/tests/fixtures");
+    let folder = Arc::new(Folder { dir, ..Default::default() });
+    shelf.app.set_book_source(Some(folder.clone())).unwrap();
+    let library = shelf.app.library().unwrap();
+    folder.revoked.store(true, Ordering::SeqCst);
+    let first = list_dated(&library, &folder, 100, true);
+    folder.revoked.store(false, Ordering::SeqCst);
+    assert!(first.metadata_pending);
+    let session = shelf.app.open_reader(first.id.clone(), tests::SCREEN).unwrap();
+    laid_out(&session);
+    session.close_book().unwrap();
+    closed(&session);
+    let touched = list_dated(&library, &folder, 200, false);
+    assert_eq!((&first.id, &first.annotation_id), (&touched.id, &touched.annotation_id));
+
+    // An open that began before the new listing cannot put the old path back.
+    let late = Book { path: first.path.clone(), ..touched };
+    assert!(library.confirm_link(&first, late).unwrap().is_none());
+    assert_eq!(library.worker().current().books.len(), 1);
 }
 
 #[test]

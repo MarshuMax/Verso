@@ -509,6 +509,25 @@ impl Library {
         &self.worker
     }
 
+    /// Called by the reader worker with the original descriptor still held.
+    /// A rescan may have retired this path while the book was being read.
+    pub(crate) fn confirm_link(&self, book: &Book, mut read: Book) -> Result<Option<Book>, ImportError> {
+        let fingerprint = read.fingerprint.clone();
+        if book.metadata_pending {
+            read.id.clone_from(&book.id);
+            Discovery::save_books(&self.worker, vec![(None, read)], Vec::new())?;
+        }
+        let index = self.worker.current();
+        let verified = index
+            .books
+            .iter()
+            .find(|b| b.available && b.id == book.id && b.path == book.path && b.fingerprint == fingerprint);
+        if verified.is_none() {
+            self.links.mark_changed(&book.path);
+        }
+        Ok(verified.cloned())
+    }
+
     /// A book closed: reads Home and the opened order again, which its
     /// position writer updated.
     pub(crate) fn reload_home(&self) {

@@ -181,6 +181,7 @@ pub(super) enum Job {
 
 /// What the book opens with, read from disk.
 pub(super) struct Loaded {
+    verified: Option<Book>,
     saved: BookState,
     seed: Option<ReadingSpeed>,
     source: Option<Held>,
@@ -209,15 +210,43 @@ fn linked_failure(error: &io::Error) -> ReaderFailure {
     }
 }
 
-fn load(store: &Store, book: &Book, stop: &AtomicBool) -> Note {
+/// Verify a pending book before using its reading state. For a stream
+/// this is the only time discovery can read the bytes, on the held copy.
+fn verify_link(store: &Store, library: &Library, book: &Book, stop: &AtomicBool) -> Result<Book, Note> {
+    use crate::import::{Unread, linked_book};
+    let read =
+        linked_book(&book.path, &store.config().text_files, &|| stop.load(Ordering::Relaxed)).map_err(|error| {
+            match error {
+                Unread::Provider(e) => Note::LoadFailed(linked_failure(&e), e.to_string()),
+                Unread::Refused(e) => Note::LoadFailed(ReaderFailure::Damaged, e.to_string()),
+                Unread::Stopped | Unread::Stream => {
+                    Note::LoadFailed(ReaderFailure::LinkedUnavailable, "reading interrupted".into())
+                }
+            }
+        })?;
+    library
+        .confirm_link(book, read)
+        .map_err(|e| Note::LoadFailed(ReaderFailure::StateUnreadable, e.to_string()))?
+        .ok_or_else(|| Note::LoadFailed(ReaderFailure::LinkedChanged, "linked book changed during open".into()))
+}
+
+fn load(store: &Store, library: &Library, book: &Book, stop: &AtomicBool) -> Note {
     let mut held = None;
+    let mut verified = None;
     if source::is_linked(&book.path) {
         let dir = store.paths().cache.join("staging");
         let staging = Staging { dir: &dir, space: store.space(), limit: STAGING_LIMIT };
-        match source::hold(&book.path, &staging, stop) {
-            Ok(source) => held = Some(source),
+        let source = match source::hold(&book.path, &staging, stop) {
+            Ok(source) => source,
             Err(e) => return Note::LoadFailed(linked_failure(&e), format!("{}: {e}", book.path.display())),
+        };
+        if book.metadata_pending || source.staged {
+            match verify_link(store, library, book, stop) {
+                Ok(read) => verified = Some(read),
+                Err(failed) => return failed,
+            }
         }
+        held = Some(source);
     } else if !book.path.is_file() {
         return Note::LoadFailed(ReaderFailure::Missing, format!("{} isn't there", book.path.display()));
     }
@@ -225,6 +254,7 @@ fn load(store: &Store, book: &Book, stop: &AtomicBool) -> Note {
     // aside and the book opens fresh, as on the Kindle.
     match store.book_state_to_edit(&book.id) {
         Ok(saved) => Note::Loaded(Box::new(Loaded {
+            verified,
             saved: saved.unwrap_or_default(),
             seed: store.reading_speed(),
             source: held,
@@ -306,9 +336,10 @@ impl ReaderSession {
         let bridge = Arc::new(Bridge::new(waker));
         let stop = Arc::new(AtomicBool::new(false));
         let jobs = {
+            let library = hold.library.clone();
             let (store, book, bridge, stop) = (store.clone(), book.clone(), bridge.clone(), stop.clone());
             JobWorker::spawn("verso-mobile-reader", bridge.clone(), Note::WorkerGone, move |job| match job {
-                Job::Load => bridge.post_always(load(&store, &book, &stop)),
+                Job::Load => bridge.post_always(load(&store, &library, &book, &stop)),
                 Job::FlushAnnotations { rx, ack, changed } => flush_annotations(&store, &book.id, rx, ack, changed),
                 Job::Close { writer, annotations, annotations_changed, hold } => {
                     bridge.post_always(close(&store, &book.id, writer, annotations, annotations_changed, hold))
@@ -413,7 +444,11 @@ impl Session {
     }
 
     /// Gives the book to the book thread, at its saved place.
-    fn open(&mut self, Loaded { saved, seed, source }: Loaded) {
+    fn open(&mut self, Loaded { verified, saved, seed, source }: Loaded) {
+        if let Some(book) = verified {
+            self.language = BookLanguage::new(book.metadata.language.clone(), book.metadata.title.clone());
+            self.book = book;
+        }
         self.phase = Phase::Open;
         if let Some(hold) = &mut self.hold {
             hold.source = source;

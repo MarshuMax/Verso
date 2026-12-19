@@ -135,6 +135,8 @@ fn duplicate(worker: &Worker, fingerprint: &str, size: u64) -> Option<String> {
 
 /// Why a linked document wasn't read.
 pub(crate) enum Unread {
+    /// Only the reader may stage a stream, on demand.
+    Stream,
     /// It was told to stop.
     Stopped,
     /// The provider or its storage failed: reading it again may work.
@@ -146,7 +148,7 @@ pub(crate) enum Unread {
 /// A failed read of a provider's file. A file only streamed can't be indexed.
 fn unread(error: std::io::Error) -> Unread {
     match error.kind() {
-        std::io::ErrorKind::NotSeekable => Unread::Refused(io_error(error)),
+        std::io::ErrorKind::NotSeekable => Unread::Stream,
         _ => Unread::Provider(error),
     }
 }
