@@ -10,6 +10,12 @@ import androidx.compose.ui.unit.dp
 
 /** Lucide outlines, tinted by the enclosing Icon. See assets/licenses/icons-LICENSE. */
 object VersoIcons {
+    val Back = outline("Back", "M19 12H5m7 7-7-7 7-7")
+    val Next = outline("Next", "m9 18 6-6-6-6")
+    val Close = outline("Close", "M6 6l12 12M6 18 18 6")
+    val Chart = outline("Chart", "M3 3v16a2 2 0 0 0 2 2h16M8 17v-3m5 3V5m5 12V9")
+    val Goal = outline("Goal", "M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M8 12l3 3 5-6")
+    val More = outline("More", "M5 12h.1M12 12h.1M19 12h.1")
     val Home = outline(
         "House",
         "M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8",

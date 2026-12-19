@@ -1,0 +1,80 @@
+package app.versoreader.shared.design
+
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.*
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
+
+/** Leave the close button reachable while the body scrolls above the keyboard. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun VersoSheet(
+    title: String, closeLabel: String, onDismiss: () -> Unit,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        sheetMaxWidth = 540.dp, containerColor = MaterialTheme.colorScheme.surface,
+        scrimColor = MaterialTheme.colorScheme.scrim.copy(alpha = .3f),
+        dragHandle = {
+            Surface(
+                Modifier.padding(top = 8.dp).size(36.dp, 4.dp), shape = Layout.pill,
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = .45f),
+            ) {}
+        },
+    ) {
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(horizontal = Layout.sheetGutter(maxWidth))) {
+                Row(
+                    Modifier.heightIn(min = 54.dp), verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(title, Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.titleLarge)
+                    IconButton(onClick = onDismiss) { Icon(VersoIcons.Close, closeLabel) }
+                }
+                Column(
+                    Modifier.verticalScroll(rememberScrollState()).padding(bottom = 22.dp),
+                    verticalArrangement = Arrangement.spacedBy(Layout.gap), content = content,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun VersoConfirmation(
+    title: String, message: String, confirmLabel: String, cancelLabel: String,
+    onDismiss: () -> Unit, onConfirm: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss, containerColor = MaterialTheme.colorScheme.surface,
+        title = { Text(title, style = MaterialTheme.typography.titleLarge) },
+        text = { Text(message, Modifier.verticalScroll(rememberScrollState())) },
+        confirmButton = { TextButton(onClick = onConfirm, modifier = controlTarget) { Text(confirmLabel) } },
+        dismissButton = { TextButton(onClick = onDismiss, modifier = controlTarget) { Text(cancelLabel) } },
+    )
+}
+
+/** Overlay the viewport. Let SnackbarHost handle announcements and accessibility timeouts. */
+@Composable
+fun VersoNoticeHost(state: SnackbarHostState, modifier: Modifier = Modifier) {
+    SnackbarHost(state, modifier.widthIn(max = 540.dp)) { data ->
+        Snackbar(
+            data, shape = MaterialTheme.shapes.large,
+            actionColor = MaterialTheme.colorScheme.surface,
+            actionOnNewLine = LocalDensity.current.fontScale > 1.3f,
+        )
+    }
+}
+
+suspend fun SnackbarHostState.showUndo(message: String, undoLabel: String): Boolean {
+    currentSnackbarData?.dismiss()
+    return showSnackbar(message, undoLabel, duration = SnackbarDuration.Long) == SnackbarResult.ActionPerformed
+}

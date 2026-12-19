@@ -9,12 +9,13 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.Font
@@ -22,11 +23,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import app.versoreader.shared.design.InterfaceMode
-import app.versoreader.shared.design.Layout
-import app.versoreader.shared.design.Palette
-import app.versoreader.shared.design.VersoIcons
-import app.versoreader.shared.design.VersoTheme
+import app.versoreader.shared.design.*
 
 /** adb shell am start -n app.versoreader/.GalleryActivity */
 class GalleryActivity : ComponentActivity() {
@@ -35,29 +32,98 @@ class GalleryActivity : ComponentActivity() {
         enableEdgeToEdge()
         setContent {
             val reading = remember { FontFamily(Font("engine/fonts/Lora-Regular.ttf", assets)) }
-            VersoTheme {
+            var mode by rememberSaveable { mutableStateOf(InterfaceMode.System) }
+            VersoTheme(mode = mode) {
                 Surface(Modifier.fillMaxSize()) {
-                    Gallery(reading)
+                    Gallery(reading, mode, { mode = it }, ::finish)
                 }
             }
         }
     }
 }
 
+private enum class Panel { Goal, Rename, Remove }
+
+/** English specimens only. Gallery edits never reach the reader's store. */
 @Composable
-private fun Gallery(reading: FontFamily) {
-    BoxWithConstraints(Modifier.safeDrawingPadding()) {
-        Column(
-            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(Layout.gutter(maxWidth)),
-            verticalArrangement = Arrangement.spacedBy(Layout.gap),
-        ) {
-            val modes = listOf(InterfaceMode.Light, InterfaceMode.Dark, InterfaceMode.Black, InterfaceMode.System)
-            for (palette in Palette.entries) {
-                for (mode in modes) {
-                    VersoTheme(palette, mode) { Specimen(palette, mode, reading) }
+private fun Gallery(reading: FontFamily, mode: InterfaceMode, setMode: (InterfaceMode) -> Unit, back: () -> Unit) {
+    var panel by rememberSaveable { mutableStateOf<Panel?>(null) }
+    var stats by rememberSaveable { mutableStateOf(true) }
+    var goal by rememberSaveable { mutableStateOf("Off") }
+    var name by rememberSaveable { mutableStateOf("Favorites") }
+    var removed by rememberSaveable { mutableStateOf(false) }
+    val notices = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
+    val dismiss = { panel = null }
+
+    BoxWithConstraints(Modifier.safeDrawingPadding(), contentAlignment = Alignment.TopCenter) {
+        val gutter = Layout.gutter(maxWidth.coerceAtMost(640.dp))
+        Column(Modifier.widthIn(max = 640.dp)) {
+            VersoHeader("Home and Library", "Back", back)
+            Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = gutter)) {
+                VersoSection("Statistics")
+                VersoToggle(
+                    "Show reading statistics", stats, "Hiding the card keeps your history and goal.", VersoIcons.Chart,
+                ) { stats = it }
+                HorizontalDivider()
+                VersoRow("Daily goal", goal, VersoIcons.Goal) { panel = Panel.Goal }
+                HorizontalDivider()
+                VersoSection("Collections")
+                if (!removed) {
+                    VersoRow(
+                        name, "Rename collection", VersoIcons.Library,
+                        action = RowAction("Remove collection") { panel = Panel.Remove },
+                    ) { panel = Panel.Rename }
+                } else {
+                    VersoButton("Restore collection", secondary = true) {
+                        notices.currentSnackbarData?.dismiss()
+                        removed = false
+                    }
+                }
+                VersoSection("Appearance")
+                VersoChoices(InterfaceMode.entries, mode, { it.name }, setMode)
+                VersoSection("Visual foundations")
+                for (palette in Palette.entries) {
+                    for (sample in InterfaceMode.entries) {
+                        VersoTheme(palette, sample) { Specimen(palette, sample, reading) }
+                        Spacer(Modifier.height(Layout.gap))
+                    }
                 }
             }
         }
+        VersoNoticeHost(notices, Modifier.align(Alignment.BottomCenter))
+    }
+    when (panel) {
+        Panel.Goal -> VersoSheet("Daily goal", "Close", dismiss) {
+            VersoChoices(listOf("Off", "Time", "Pages"), goal, { it }) { goal = it }
+            Text(
+                "Streaks update with your goal. Home shows today’s progress after you start reading.",
+                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            VersoButton("Done", onClick = dismiss)
+        }
+        Panel.Rename -> VersoSheet("Rename collection", "Close", dismiss) {
+            var draft by rememberSaveable { mutableStateOf(name) }
+            val focus = remember { FocusRequester() }
+            VersoField(
+                "Collection name", draft, Modifier.focusRequester(focus),
+                error = if (draft.isBlank()) "Enter a name" else null,
+            ) { if (it.length <= 50) draft = it }
+            LaunchedEffect(Unit) { focus.requestFocus() }
+            VersoButton("Save", enabled = draft.isNotBlank() && draft.trim() != name) {
+                name = draft.trim()
+                dismiss()
+            }
+            VersoButton("Cancel", secondary = true, onClick = dismiss)
+        }
+        Panel.Remove -> VersoConfirmation(
+            "Remove collection?", "Remove “$name”? Books stay in your library.", "Remove", "Cancel", dismiss,
+        ) {
+            dismiss()
+            removed = true
+            scope.launch { if (notices.showUndo("Collection removed", "Undo")) removed = false }
+        }
+        null -> Unit
     }
 }
 
