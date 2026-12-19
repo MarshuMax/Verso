@@ -56,6 +56,8 @@ pub trait Opener: Send + Sync {
     /// Fails with [`stale`] when what `open` gave, `size` bytes long, isn't
     /// the book that was added at `path`. May block, as `open`.
     fn check(&self, path: &Path, size: u64) -> io::Result<()>;
+    /// Remember a change detected on a held descriptor, without provider I/O.
+    fn changed(&self, _path: &Path) {}
     /// The stamp the book was added with, without asking the provider.
     fn stamp(&self, path: &Path) -> io::Result<Stamp>;
 }
@@ -111,6 +113,7 @@ struct HeldFile {
     path: PathBuf,
     file: Arc<File>,
     seen: Option<(u64, SystemTime)>,
+    opener: Arc<dyn Opener>,
 }
 
 /// Who waits for the provider.
@@ -356,7 +359,10 @@ impl Sources {
         let Some(held) = held.iter().find(|held| held.path == path) else { return Ok(None) };
         // A file that can't say (its storage went) fails in the reading.
         match (held.seen, seen(&held.file)) {
-            (Some(then), Some(now)) if then != now => Err(stale("the open book was written over")),
+            (Some(then), Some(now)) if then != now => {
+                held.opener.changed(path);
+                Err(stale("the open book was written over"))
+            }
             _ => Ok(Some(held.file.clone())),
         }
     }
@@ -385,7 +391,13 @@ impl Sources {
         }
         let id = self.next.fetch_add(1, Ordering::Relaxed);
         let seen = seen(&file);
-        self.held.lock_unpoisoned().push(HeldFile { id, path: path.to_owned(), file: Arc::new(file), seen });
+        self.held.lock_unpoisoned().push(HeldFile {
+            id,
+            path: path.to_owned(),
+            file: Arc::new(file),
+            seen,
+            opener: provider.opener,
+        });
         Ok(Held { sources: self, id })
     }
 }

@@ -226,11 +226,19 @@ impl Opener for PhoneOpener {
             let now = route.grants.iter().find_map(|uri| self.1.modified_ms(uri.clone(), route.document.id.clone()))?;
             Some(now != listed)
         };
-        if size != route.size || moved_on() == Some(true) {
-            links.stale.lock_unpoisoned().insert(path.to_owned());
+        // A provider can stop reporting a date after it revealed a change.
+        // Only a new listing can establish the identity of those bytes.
+        if links.stale.lock_unpoisoned().contains(path) || size != route.size || moved_on() == Some(true) {
+            self.changed(path);
             return Err(source::stale("the document changed since it was listed"));
         }
         Ok(())
+    }
+
+    fn changed(&self, path: &Path) {
+        if let Some(links) = self.0.upgrade() {
+            links.stale.lock_unpoisoned().insert(path.to_owned());
+        }
     }
 
     fn stamp(&self, path: &Path) -> io::Result<Stamp> {

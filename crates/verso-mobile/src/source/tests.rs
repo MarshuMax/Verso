@@ -237,6 +237,10 @@ fn a_document_that_changed_since_its_listing_is_refused_until_it_is_read_again()
     assert_eq!(kind(&first), None);
     provider.touched.lock_unpoisoned().insert("moved".into(), Some(900));
     assert_eq!(kind(&first), changed);
+    // Losing the date on the next open cannot undo a known mismatch.
+    provider.touched.lock_unpoisoned().insert("moved".into(), None);
+    assert_eq!(kind(&first), changed);
+    provider.touched.lock_unpoisoned().insert("moved".into(), Some(900));
     root.documents[0].modified_ms = Some(900);
     let touched = update(&library, vec![root.clone()]).remove(0);
     assert_eq!(touched.id, first.id, "the same bytes keep their identity");
@@ -297,6 +301,27 @@ impl Files {
     fn opens(&self, id: &str) -> usize {
         self.opens.lock_unpoisoned().iter().filter(|open| *open == id).count()
     }
+}
+
+#[test]
+fn a_write_detected_on_relayout_forces_a_read_even_when_the_listing_is_unchanged() {
+    let (dir, app) = test_app(TestWaker::new());
+    let files = Files::new();
+    app.set_book_source(Some(files.clone())).unwrap();
+    let library = app.library().unwrap();
+    let root = listing("a", vec![files.book("book.epub", "reader.epub")]);
+    let first = update(&library, vec![root.clone()]).remove(0);
+    let staging = source::Staging { dir: dir.path(), space: app.store.space(), limit: u64::MAX };
+    let held = source::hold(&first.path, &staging, &std::sync::atomic::AtomicBool::new(false)).unwrap();
+    files.put("book.epub", b"interrupted write", 500);
+    assert!(source::is_stale(&source::descriptor(&first.path).unwrap_err().into()));
+    drop(held);
+
+    files.book("book.epub", "reader.epub");
+    assert!(source::is_stale(&source::open(&first.path).err().unwrap().into()));
+    let restored = update(&library, vec![root]).remove(0);
+    assert_eq!(restored.id, first.id);
+    assert!(source::open(&restored.path).is_ok());
 }
 
 struct Batch {
