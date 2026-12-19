@@ -46,6 +46,9 @@ class LibraryViewModel(private val core: VersoCore) : ViewModel() {
     private var queryJob: Job? = null
     private var listingSequence = 0L
     private var detailsSequence = 0L
+
+    /** The library changed under an open book. */
+    private var listingStale = false
     private val pendingDeletes = mutableMapOf<String, PendingDelete>()
     private val pendingFinishes = mutableMapOf<Long, String>()
 
@@ -60,8 +63,11 @@ class LibraryViewModel(private val core: VersoCore) : ViewModel() {
                 if (snapshot == null) return@collect
                 val present = snapshot.books.mapTo(HashSet()) { it.id }
                 pendingDeletes.keys.filter { it !in present }.forEach { pendingDeletes.remove(it) }
-                refreshListing()
+                libraryChanged()
             }
+        }
+        viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
+            core.reader.collect { reader -> if (reader == null && listingStale) refreshListing() }
         }
     }
 
@@ -77,7 +83,16 @@ class LibraryViewModel(private val core: VersoCore) : ViewModel() {
             )
         }
 
+    /**
+     * Lists the library again, but under an open book only once it closes: a large listing holds up
+     * page turns, and a scan changes the library all the time.
+     */
+    private fun libraryChanged() {
+        if (core.reader.value != null && _state.value.books != null) listingStale = true else refreshListing()
+    }
+
     private fun refreshListing() {
+        listingStale = false
         queryJob?.cancel()
         queryJob = null
         val query = queryFor(_state.value)
@@ -258,7 +273,7 @@ class LibraryViewModel(private val core: VersoCore) : ViewModel() {
                 }
             }
             is LibraryEvent.Home -> {
-                refreshListing()
+                libraryChanged()
                 // Reading moves the progress shown by the details under the reader.
                 _state.value.details?.let { reloadDetails(it.book.id) }
             }

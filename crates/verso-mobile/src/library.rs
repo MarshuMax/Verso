@@ -570,7 +570,8 @@ impl Library {
     pub fn snapshot(&self) -> Result<Option<LibrarySnapshot>, MobileError> {
         self.guarded("Library::snapshot", || {
             let mut state = self.state.lock_unpoisoned();
-            if let Some((revision, partial, cached)) = state.deferred_snapshot.take()
+            // It stays held back: the next ordinary drain still has to send its event.
+            if let Some((revision, partial, cached)) = state.deferred_snapshot
                 && let Some(index) = &state.index
             {
                 state.snapshot = Some(LibrarySnapshot::from_index(index, revision, partial, cached));
@@ -1311,7 +1312,7 @@ pub(crate) mod tests {
             "ordinary drain catches up: {events:?}"
         );
 
-        // Asking for the snapshot directly also catches up.
+        // Asking for the snapshot directly also catches up, and the event still follows.
         let _ = library.import(fixture("library2.epub").into_raw_fd(), "reading2.epub".into(), None).unwrap();
         let deadline = Instant::now() + Duration::from_secs(10);
         let second = loop {
@@ -1328,6 +1329,11 @@ pub(crate) mod tests {
         };
         let snapshot = library.snapshot().unwrap().unwrap();
         assert!(snapshot.books.iter().any(|book| book.id == second));
+        let events = library.drain().unwrap();
+        assert!(
+            events.iter().any(|event| matches!(event, LibraryEvent::Snapshot { snapshot } if snapshot.books.iter().any(|book| book.id == second))),
+            "{events:?}"
+        );
     }
 
     #[test]

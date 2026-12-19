@@ -10,6 +10,7 @@ import app.versoreader.shared.core.LibraryBrowse
 import app.versoreader.shared.core.LibraryGroup
 import app.versoreader.shared.core.LibrarySnapshot
 import app.versoreader.shared.core.LibrarySort
+import app.versoreader.shared.test.FakeReaderSession
 import app.versoreader.shared.test.FakeVersoCore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -163,6 +164,29 @@ class LibraryViewModelTest {
         core.libraryEvents.tryEmit(LibraryEvent.Home(HomeSnapshot(null)))
         advanceUntilIdle()
         assertEquals(4200, model.state.value.details?.progress)
+        model.viewModelScope.cancel()
+    }
+
+    @Test
+    fun aLibraryChangedUnderAnOpenBookIsListedOnceItCloses() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        fun library(vararg ids: String) = LibrarySnapshot(1, partial = false, cached = false, books = ids.map { book(it, it) })
+        core.reader.value = FakeReaderSession("a")
+        core.librarySnapshot.value = library("a")
+        val model = LibraryViewModel(core)
+        advanceUntilIdle()
+        assertEquals(listOf("a"), model.state.value.books?.map { it.id }, "nothing was listed before")
+
+        val listed = core.listingQueries.size
+        core.librarySnapshot.value = library("a", "b")
+        repeat(3) { core.libraryEvents.tryEmit(LibraryEvent.Home(HomeSnapshot(null))) }
+        advanceUntilIdle()
+        assertEquals(listed, core.listingQueries.size)
+
+        core.reader.value = null
+        advanceUntilIdle()
+        assertEquals(listed + 1, core.listingQueries.size)
+        assertEquals(listOf("a", "b"), model.state.value.books?.map { it.id })
         model.viewModelScope.cancel()
     }
 

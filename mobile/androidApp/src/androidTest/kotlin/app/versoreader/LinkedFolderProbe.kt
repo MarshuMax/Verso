@@ -23,6 +23,9 @@ import app.versoreader.shared.core.LinkedScan
 import app.versoreader.shared.core.LinkedStep
 import app.versoreader.shared.core.OpenReaderResult
 import app.versoreader.shared.core.VersoCore
+import app.versoreader.shared.library.LibraryViewModel
+import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
@@ -398,7 +401,8 @@ class LinkedFolderProbe {
 
     /**
      * The app's own scanner on a fresh library: once alone, again with nothing changed, and once
-     * while a book from the folder (`-e book`, a part of its title) is read.
+     * while a book from the folder (`-e book`, a part of its title) is read. The Library screen's
+     * model runs then too: the app keeps it under the reader, and it lists the library again.
      */
     @Test
     fun scanWhileReading() {
@@ -410,7 +414,7 @@ class LinkedFolderProbe {
         val root = File(context.noBackupFilesDir, "probe-scan")
         root.deleteRecursively()
         val alone = openCore(root)
-        runBlocking {
+        val count = runBlocking {
             alone.librarySnapshot.filterNotNull().first()
             val from = SystemClock.elapsedRealtime()
             fun at() = SystemClock.elapsedRealtime() - from
@@ -432,12 +436,15 @@ class LinkedFolderProbe {
             val session = open(alone, book)
             say("turns idle [${turns(session).summary()}]")
             session.close()
+            alone.librarySnapshot.value!!.books.size
         }
         alone.close()
         say("disk books=${bytesIn(File(root, "files/books"))} cache=${bytesIn(File(root, "cache"))} staging=${File(root, "cache/staging").exists()}")
 
         root.deleteRecursively()
         val busy = openCore(root)
+        lateinit var screen: LibraryViewModel
+        instrumentation.runOnMainSync { screen = LibraryViewModel(busy) }
         runBlocking {
             busy.librarySnapshot.filterNotNull().first()
             val from = SystemClock.elapsedRealtime()
@@ -447,8 +454,15 @@ class LinkedFolderProbe {
             val times = turns(session) { busy.linkedScan.value.let { it.running || it.unread > 0 } }
             say("turns scanning [${times.summary()}] over ${SystemClock.elapsedRealtime() - from} ms")
             session.close()
+            withTimeout(60_000) { busy.linkedScan.first { !it.running } }
+            val complete = SystemClock.elapsedRealtime()
+            withTimeout(10_000) {
+                screen.state.first { it.books?.size == count && busy.librarySnapshot.value!!.books.size == count }
+            }
+            say("library screen shows all $count books ${SystemClock.elapsedRealtime() - complete} ms after the listing")
             busy.stopLinkedScan()
         }
+        instrumentation.runOnMainSync { screen.viewModelScope.cancel() }
         busy.close()
         root.deleteRecursively()
     }

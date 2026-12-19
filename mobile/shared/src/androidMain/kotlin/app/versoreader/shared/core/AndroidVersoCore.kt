@@ -134,7 +134,9 @@ class AndroidVersoCore(
     private val pendingCovers = mutableMapOf<Long, CancellableContinuation<ByteArray?>>()
     private val pendingImports = mutableMapOf<Long, CancellableContinuation<ImportResult>>()
 
-    private val pendingLinks = mutableMapOf<Long, CancellableContinuation<LinkedReply>>()
+    private val linkReplies = LinkReplies<LinkedReply>(LinkedReply.Failed(ImportError.WorkerGone))
+
+    /** Held while a listing is handed over, so that the library isn't closed under it. */
     private val linkLock = Any()
     private var deferringSnapshot = false
 
@@ -154,26 +156,17 @@ class AndroidVersoCore(
             // thread-safe Library; the reply is still received and resumed on the dispatcher.
             val records = listings.map { it.toRust() }
             return suspendCancellableCoroutine { continuation ->
-                val gone = LinkedReply.Failed(ImportError.WorkerGone)
                 val request = synchronized(linkLock) {
-                    if (closed.get()) {
-                        null
-                    } else {
+                    linkReplies.send({
                         try {
-                            library?.reconcileLinks(records, retry)?.toLong()?.also { pendingLinks[it] = continuation }
+                            if (closed.get()) null else library?.reconcileLinks(records, retry)?.toLong()
                         } catch (e: MobileException) {
                             VersoLog.e("VersoCore", "reconcile_links failed: $e")
                             null
                         }
-                    }
+                    }) { if (continuation.isActive) continuation.resume(it) }
                 }
-                if (request == null) {
-                    if (continuation.isActive) continuation.resume(gone)
-                } else {
-                    continuation.invokeOnCancellation {
-                        synchronized(linkLock) { if (pendingLinks[request] === continuation) pendingLinks.remove(request) }
-                    }
-                }
+                if (request != null) continuation.invokeOnCancellation { linkReplies.forget(request) }
             }
         }
 
@@ -609,7 +602,7 @@ class AndroidVersoCore(
                 if (it.isActive) it.resume(ImportResult.Failed(ImportError.WorkerGone))
             }
             pendingImports.clear()
-            failLinks()
+            linkReplies.failAll()
             try {
                 // Saves the open book, if any.
                 activeReader.value?.end(saved = true)
@@ -801,9 +794,10 @@ class AndroidVersoCore(
                     pendingCovers.remove(event.requestId.toLong())?.let { if (it.isActive) it.resume(event.png) }
                 }
                 // The snapshot carries the resulting books.
-                is RustLibraryEvent.Linked -> answerLink(event.requestId) {
-                    LinkedReply.Saved(event.failures.map { it.toModel() }, event.waiting.toInt())
-                }
+                is RustLibraryEvent.Linked -> linkReplies.answer(
+                    event.requestId.toLong(),
+                    LinkedReply.Saved(event.failures.map { it.toModel() }, event.waiting.toInt()),
+                )
                 is RustLibraryEvent.LinkedRead ->
                     scanner?.onRead(event.remaining.toLong(), event.failures.map { it.toModel() }, event.error?.toModel())
                 is RustLibraryEvent.Imported -> {
@@ -815,21 +809,11 @@ class AndroidVersoCore(
                     pendingImports.remove(event.requestId.toLong())?.let {
                         if (it.isActive) it.resume(ImportResult.Failed(event.error.toModel()))
                     }
-                    answerLink(event.requestId) { LinkedReply.Failed(event.error.toModel()) }
+                    linkReplies.answer(event.requestId.toLong(), LinkedReply.Failed(event.error.toModel()))
                 }
                 else -> publish(event.toModel())
             }
         }
-    }
-
-    private fun answerLink(request: ULong, reply: () -> LinkedReply) {
-        val continuation = synchronized(linkLock) { pendingLinks.remove(request.toLong()) }
-        if (continuation != null && continuation.isActive) continuation.resume(reply())
-    }
-
-    private fun failLinks() {
-        val pending = synchronized(linkLock) { pendingLinks.values.toList().also { pendingLinks.clear() } }
-        pending.forEach { if (it.isActive) it.resume(LinkedReply.Failed(ImportError.WorkerGone)) }
     }
 
     private fun publish(event: LibraryEvent) {
@@ -854,7 +838,7 @@ class AndroidVersoCore(
                     if (it.isActive) it.resume(ImportResult.Failed(ImportError.WorkerGone))
                 }
                 pendingImports.clear()
-                failLinks()
+                linkReplies.failAll()
             }
             else -> {}
         }
