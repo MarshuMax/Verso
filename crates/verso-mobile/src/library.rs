@@ -170,12 +170,11 @@ pub struct LibrarySnapshot {
 
 impl LibrarySnapshot {
     fn from_snapshot(snapshot: &Snapshot) -> Self {
-        Self {
-            revision: snapshot.revision,
-            partial: snapshot.partial,
-            cached: snapshot.cached,
-            books: snapshot.index.books.iter().map(BookItem::from).collect(),
-        }
+        Self::from_index(&snapshot.index, snapshot.revision, snapshot.partial, snapshot.cached)
+    }
+
+    fn from_index(index: &LibraryIndex, revision: u64, partial: bool, cached: bool) -> Self {
+        Self { revision, partial, cached, books: index.books.iter().map(BookItem::from).collect() }
     }
 }
 
@@ -342,6 +341,8 @@ struct LibraryState {
     index: Option<Arc<LibraryIndex>>,
     collections: Option<Arc<Collections>>,
     groups: Option<Arc<Groups>>,
+    /// Revision, partial and cached of an index whose full Snapshot was held back.
+    deferred_snapshot: Option<(u64, bool, bool)>,
 }
 
 /// The library over the core worker, with a [`Bridge`] for wake-and-drain.
@@ -491,6 +492,7 @@ impl Library {
                 index: None,
                 collections: None,
                 groups: None,
+                deferred_snapshot: None,
             }),
             initial_home,
             home_epoch,
@@ -566,7 +568,15 @@ impl Drop for Library {
 impl Library {
     /// The latest snapshot, without blocking. Drained replies update it.
     pub fn snapshot(&self) -> Result<Option<LibrarySnapshot>, MobileError> {
-        self.guarded("Library::snapshot", || Ok(self.state.lock_unpoisoned().snapshot.clone()))
+        self.guarded("Library::snapshot", || {
+            let mut state = self.state.lock_unpoisoned();
+            if let Some((revision, partial, cached)) = state.deferred_snapshot.take()
+                && let Some(index) = &state.index
+            {
+                state.snapshot = Some(LibrarySnapshot::from_index(index, revision, partial, cached));
+            }
+            Ok(state.snapshot.clone())
+        })
     }
 
     /// The latest scan/cover status, without blocking.
@@ -576,15 +586,39 @@ impl Library {
 
     /// Takes every ready reply and event, applying delete/finished side effects.
     pub fn drain(&self) -> Result<Vec<LibraryEvent>, MobileError> {
+        self.drain_inner(false)
+    }
+
+    /// Takes replies while a book is open without lowering the full [LibraryEvent::Snapshot]
+    /// or the book lists of [LibraryEvent::Linked]; a later [Self::drain] sends the latest
+    /// snapshot. Listings and the other events still go on.
+    pub fn drain_while_reading(&self) -> Result<Vec<LibraryEvent>, MobileError> {
+        self.drain_inner(true)
+    }
+
+    fn drain_inner(&self, while_reading: bool) -> Result<Vec<LibraryEvent>, MobileError> {
         self.guarded("Library::drain", || {
             let mut events = Vec::new();
             {
                 let mut state = self.state.lock_unpoisoned();
                 if let Some(snapshot) = self.worker.take() {
-                    let record = LibrarySnapshot::from_snapshot(&snapshot);
+                    let record = (!while_reading).then(|| LibrarySnapshot::from_snapshot(&snapshot));
                     state.index = Some(snapshot.index);
                     state.collections = snapshot.collections.map(|(_, collections)| collections);
                     state.groups = snapshot.groups;
+                    if let Some(record) = record {
+                        state.snapshot = Some(record.clone());
+                        state.deferred_snapshot = None;
+                        events.push(LibraryEvent::Snapshot { snapshot: record });
+                    } else {
+                        state.deferred_snapshot = Some((snapshot.revision, snapshot.partial, snapshot.cached));
+                    }
+                }
+                if !while_reading
+                    && let Some((revision, partial, cached)) = state.deferred_snapshot.take()
+                    && let Some(index) = &state.index
+                {
+                    let record = LibrarySnapshot::from_index(index, revision, partial, cached);
                     state.snapshot = Some(record.clone());
                     events.push(LibraryEvent::Snapshot { snapshot: record });
                 }
@@ -625,6 +659,13 @@ impl Library {
                 events.push(LibraryEvent::Home { home });
             }
             events.extend(self.bridge.drain());
+            if while_reading {
+                for event in &mut events {
+                    if let LibraryEvent::Linked { books, .. } = event {
+                        books.clear();
+                    }
+                }
+            }
             if self.worker.is_stopped() && !self.core_worker_gone.swap(true, Ordering::SeqCst) {
                 events.push(LibraryEvent::WorkerGone);
             }
@@ -1238,6 +1279,55 @@ pub(crate) mod tests {
             !events.iter().any(|event| matches!(event, LibraryEvent::Cover { request_id, .. } if *request_id != 5)),
             "{events:?}"
         );
+    }
+
+    #[test]
+    fn reading_defers_library_snapshots_until_an_ordinary_drain() {
+        use std::os::fd::IntoRawFd;
+
+        let waker = TestWaker::new();
+        let (_dir, app) = test_app(waker);
+        let library = app.library().unwrap();
+        wait_event(&library, |event| matches!(event, LibraryEvent::Snapshot { .. }));
+
+        let request = library.import(fixture_book().into_raw_fd(), "reading.epub".into(), None).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let imported = loop {
+            let events = library.drain_while_reading().unwrap();
+            assert!(!events.iter().any(|event| matches!(event, LibraryEvent::Snapshot { .. })), "{events:?}");
+            if let Some(book) = events.into_iter().find_map(|event| match event {
+                LibraryEvent::Imported { request_id, book } if request_id == request => Some(book),
+                LibraryEvent::ImportFailed { error, .. } => panic!("{error}"),
+                _ => None,
+            }) {
+                break book;
+            }
+            assert!(Instant::now() < deadline, "the import finished");
+            std::thread::sleep(Duration::from_millis(5));
+        };
+        let events = library.drain().unwrap();
+        assert!(
+            events.iter().any(|event| matches!(event, LibraryEvent::Snapshot { snapshot } if snapshot.books.iter().any(|book| book.id == imported.id))),
+            "ordinary drain catches up: {events:?}"
+        );
+
+        // Asking for the snapshot directly also catches up.
+        let _ = library.import(fixture("library2.epub").into_raw_fd(), "reading2.epub".into(), None).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let second = loop {
+            let events = library.drain_while_reading().unwrap();
+            assert!(!events.iter().any(|event| matches!(event, LibraryEvent::Snapshot { .. })), "{events:?}");
+            if let Some(id) = events.into_iter().find_map(|event| match event {
+                LibraryEvent::Imported { book, .. } => Some(book.id),
+                _ => None,
+            }) {
+                break id;
+            }
+            assert!(Instant::now() < deadline, "the second import finished");
+            std::thread::sleep(Duration::from_millis(5));
+        };
+        let snapshot = library.snapshot().unwrap().unwrap();
+        assert!(snapshot.books.iter().any(|book| book.id == second));
     }
 
     #[test]

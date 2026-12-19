@@ -368,6 +368,29 @@ impl Batch {
     }
 }
 
+#[test]
+fn reading_omits_batch_books_until_an_ordinary_drain() {
+    let (_dir, app) = test_app(TestWaker::new());
+    let files = Files::new();
+    app.set_book_source(Some(files.clone())).unwrap();
+    let library = app.library().unwrap();
+    wait_event(&library, |event| matches!(event, LibraryEvent::Snapshot { .. }));
+    let request = library.reconcile_links(vec![part("a", vec![files.book("a.epub", "reader.epub")])], false).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let events = library.drain_while_reading().unwrap();
+        assert!(!events.iter().any(|event| matches!(event, LibraryEvent::Snapshot { .. })), "{events:?}");
+        if events.iter().any(|event| {
+            matches!(event, LibraryEvent::Linked { request_id, books, .. } if *request_id == request && books.is_empty())
+        }) {
+            break;
+        }
+        assert!(Instant::now() < deadline, "the batch joined");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    wait_event(&library, |event| matches!(event, LibraryEvent::Snapshot { snapshot } if !snapshot.books.is_empty()));
+}
+
 /// Sends a batch and waits for it to join, not for its books to be read.
 fn join(library: &Library, listings: Vec<LinkedListing>, retry: bool) -> Batch {
     let request = library.reconcile_links(listings, retry).unwrap();

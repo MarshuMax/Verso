@@ -113,6 +113,7 @@ class AndroidVersoCore(
     override val libraryEvents: SharedFlow<LibraryEvent> = events.asSharedFlow()
 
     private var app: App? = null
+    @Volatile
     private var library: LibraryHandle? = null
     private var dictionary: RustDictionary? = null
     private var stats: RustStats? = null
@@ -134,6 +135,8 @@ class AndroidVersoCore(
     private val pendingImports = mutableMapOf<Long, CancellableContinuation<ImportResult>>()
 
     private val pendingLinks = mutableMapOf<Long, CancellableContinuation<LinkedReply>>()
+    private val linkLock = Any()
+    private var deferringSnapshot = false
 
     private val linkedLibrary = object : LinkedLibrary {
         override suspend fun folders(): List<LinkedFolder> = onDispatcher {
@@ -146,25 +149,31 @@ class AndroidVersoCore(
         }.orEmpty()
 
         override suspend fun reconcile(listings: List<LinkedListing>, retry: Boolean): LinkedReply {
+            // Lowering a full listing (the complete one has every document) would hold up the
+            // bridge dispatcher for hundreds of ms. This call only queues the job on the
+            // thread-safe Library; the reply is still received and resumed on the dispatcher.
             val records = listings.map { it.toRust() }
             return suspendCancellableCoroutine { continuation ->
                 val gone = LinkedReply.Failed(ImportError.WorkerGone)
-                val posted = dispatcher.post {
-                    if (!continuation.isActive) return@post
-                    val request = try {
-                        library?.reconcileLinks(records, retry)?.toLong()
-                    } catch (e: MobileException) {
-                        VersoLog.e("VersoCore", "reconcile_links failed: $e")
+                val request = synchronized(linkLock) {
+                    if (closed.get()) {
                         null
-                    }
-                    if (request == null) {
-                        if (continuation.isActive) continuation.resume(gone)
                     } else {
-                        pendingLinks[request] = continuation
-                        continuation.invokeOnCancellation { dispatcher.post { pendingLinks.remove(request) } }
+                        try {
+                            library?.reconcileLinks(records, retry)?.toLong()?.also { pendingLinks[it] = continuation }
+                        } catch (e: MobileException) {
+                            VersoLog.e("VersoCore", "reconcile_links failed: $e")
+                            null
+                        }
                     }
                 }
-                if (!posted && continuation.isActive) continuation.resume(gone)
+                if (request == null) {
+                    if (continuation.isActive) continuation.resume(gone)
+                } else {
+                    continuation.invokeOnCancellation {
+                        synchronized(linkLock) { if (pendingLinks[request] === continuation) pendingLinks.remove(request) }
+                    }
+                }
             }
         }
 
@@ -524,6 +533,7 @@ class AndroidVersoCore(
                 } catch (e: MobileException) {
                     VersoLog.w("VersoCore", "reader_closed failed: $e")
                 }
+                if (deferringSnapshot) dispatcher.post { drainLibrary() }
             }
             activeReader.value = session
             OpenReaderResult.Opened(session)
@@ -604,12 +614,14 @@ class AndroidVersoCore(
                 // Saves the open book, if any.
                 activeReader.value?.end(saved = true)
                 activeReader.value = null
-                library?.close()
+                synchronized(linkLock) {
+                    library?.close()
+                    library = null
+                }
                 dictionary?.close()
                 stats?.close()
                 app?.close()
                 rustStrings?.close()
-                library = null
                 dictionary = null
                 stats = null
                 app = null
@@ -715,6 +727,13 @@ class AndroidVersoCore(
         } catch (t: Throwable) {
             VersoLog.e("VersoCore", "reader drain failed: $t")
         }
+        if (activeReader.value == null && deferringSnapshot) {
+            try {
+                drainLibrary()
+            } catch (t: Throwable) {
+                VersoLog.e("VersoCore", "deferred snapshot drain failed: $t")
+            }
+        }
         try {
             drainDictionary()
         } catch (t: Throwable) {
@@ -768,8 +787,10 @@ class AndroidVersoCore(
 
     private fun drainLibrary() {
         val library = library ?: return
+        val defer = activeReader.value != null
+        deferringSnapshot = defer
         val ready = try {
-            library.drain()
+            if (defer) library.drainWhileReading() else library.drain()
         } catch (e: MobileException) {
             VersoLog.e("VersoCore", "drain failed: $e")
             return
@@ -802,12 +823,13 @@ class AndroidVersoCore(
     }
 
     private fun answerLink(request: ULong, reply: () -> LinkedReply) {
-        pendingLinks.remove(request.toLong())?.let { if (it.isActive) it.resume(reply()) }
+        val continuation = synchronized(linkLock) { pendingLinks.remove(request.toLong()) }
+        if (continuation != null && continuation.isActive) continuation.resume(reply())
     }
 
     private fun failLinks() {
-        pendingLinks.values.forEach { if (it.isActive) it.resume(LinkedReply.Failed(ImportError.WorkerGone)) }
-        pendingLinks.clear()
+        val pending = synchronized(linkLock) { pendingLinks.values.toList().also { pendingLinks.clear() } }
+        pending.forEach { if (it.isActive) it.resume(LinkedReply.Failed(ImportError.WorkerGone)) }
     }
 
     private fun publish(event: LibraryEvent) {
