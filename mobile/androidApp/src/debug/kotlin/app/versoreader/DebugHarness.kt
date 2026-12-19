@@ -244,7 +244,10 @@ internal class DebugScenarioSeeder(
             val id = bookIdWithSize(dest.name, dest.length())
             ids += id
             if (spec.lastOpenedEpochSec > 0 || spec.progressBp > 0) {
-                val json = """{"progress":${spec.progressBp},"last_opened":${spec.lastOpenedEpochSec}}"""
+                // Continue reading requires a position. Each fixture has two chapters of 18 paragraphs.
+                val paragraph = (spec.progressBp * 36 / 10_000).coerceIn(0, 35)
+                val position = "/body[1]/DocFragment[${paragraph / 18 + 1}]/body[1]/p[${paragraph % 18 + 1}]/text()[1].0"
+                val json = """{"position":"$position","progress":${spec.progressBp},"last_opened":${spec.lastOpenedEpochSec}}"""
                 File(bookStatesDir, "$id.json").writeText(json)
             }
         }
