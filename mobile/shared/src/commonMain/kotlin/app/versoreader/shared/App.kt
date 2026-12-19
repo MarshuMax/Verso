@@ -1,7 +1,6 @@
 package app.versoreader.shared
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
@@ -15,8 +14,6 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -43,6 +40,8 @@ import app.versoreader.shared.core.LibraryGroup
 import app.versoreader.shared.core.LibrarySort
 import app.versoreader.shared.core.Sharing
 import app.versoreader.shared.core.VersoCore
+import app.versoreader.shared.design.InterfaceMode
+import app.versoreader.shared.design.VersoTheme
 import app.versoreader.shared.dictionaries.DictionariesActions
 import app.versoreader.shared.dictionaries.DictionariesScreen
 import app.versoreader.shared.dictionaries.DictionariesViewModel
@@ -85,14 +84,13 @@ fun App(
     linkOpener: LinkOpener,
     readerDisplay: ReaderDisplay,
     battery: BatteryMonitor,
-    darkTheme: Boolean = isSystemInDarkTheme(),
+    mode: InterfaceMode = InterfaceMode.System,
     reducedMotion: Boolean = false,
 ) {
     val strings = core.strings.collectAsState().value
     val openError = core.openError.collectAsState().value
     val viewport = readerDisplay.viewport()
-    val colorScheme = if (darkTheme) darkColorScheme() else lightColorScheme()
-    MaterialTheme(colorScheme = colorScheme) {
+    VersoTheme(mode = mode) {
         Surface(modifier = Modifier.fillMaxSize()) {
             if (strings != null) {
                 CompositionLocalProvider(

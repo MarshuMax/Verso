@@ -52,7 +52,7 @@ class EngineFilesTest {
             val sameVersion = EngineFiles(context.assets, data, "2.0")
             assertTrue("missing engine CSS extracts again", sameVersion.extractIfNeeded())
             assertTrue(epub.isFile)
-            val font = File(data, "fonts/Literata-Regular.ttf")
+            val font = File(data, "fonts/Lora-Regular.ttf")
             assertTrue("delete test file", font.delete())
             assertTrue("missing engine font extracts again", sameVersion.extractIfNeeded())
             assertTrue(font.isFile)

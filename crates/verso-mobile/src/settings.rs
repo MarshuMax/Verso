@@ -278,10 +278,12 @@ pub(crate) struct SettingsFile {
     pub extra: Map<String, Value>,
 }
 
+pub(crate) const DEFAULT_BOOK_FONT: &str = "Lora";
+
 impl Default for SettingsFile {
     fn default() -> Self {
         Self {
-            typography: Typography::default(),
+            typography: Typography { font: DEFAULT_BOOK_FONT.into(), ..Typography::default() },
             page_layout: PageLayout::default(),
             tap_zones: verso_core::reader::TapZones::default(),
             theme: Theme::default(),

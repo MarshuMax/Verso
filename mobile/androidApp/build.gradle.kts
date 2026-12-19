@@ -24,6 +24,9 @@ val stageEngineAssets = tasks.register<Sync>("stageEngineAssets") {
         include("Literata-*.ttf")
         into("engine/fonts")
     }
+    from(repoRoot.resolve("assets/fonts/Literata-LICENSE.txt")) {
+        into("licenses")
+    }
     into(engineAssetsDir)
 }
 
@@ -86,6 +89,8 @@ tasks.named("preBuild") {
 dependencies {
     implementation(project(":shared"))
     implementation(libs.androidx.activity.compose)
+    debugImplementation(libs.compose.material3)
+    debugImplementation(libs.compose.foundation)
     implementation(libs.lifecycle.process)
     testImplementation(libs.junit)
     androidTestImplementation(libs.junit)
@@ -104,6 +109,7 @@ tasks.register("verifyReleaseHygiene") {
             ?: error("no release APK found in $apkDir")
         val forbiddenDexTokens = listOf(
             "DebugScenario",
+            "GalleryActivity",
             "DebugScenarioSeeder",
             "verso.debug.scenario",
             "debug-fixtures",

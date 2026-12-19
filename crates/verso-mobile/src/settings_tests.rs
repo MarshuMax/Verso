@@ -19,6 +19,7 @@ fn phone_settings_round_trip_and_unknown_key_survives() {
     for path in [&paths.data, &paths.cache] {
         std::fs::create_dir_all(path).unwrap();
     }
+    assert_eq!(SavedSettings::load(paths.clone()).get().typography.font, "Lora");
     let path = paths.data.join("settings.json");
     std::fs::write(
         &path,
@@ -36,6 +37,7 @@ fn phone_settings_round_trip_and_unknown_key_survives() {
     let saved = SavedSettings::load(paths.clone());
     let loaded = saved.get();
     assert_eq!(loaded.theme, Theme::Sepia);
+    assert_eq!(loaded.typography.font, "Literata");
     assert_eq!(loaded.tap_zones, verso_core::reader::TapZones::Mirrored);
     assert_eq!(loaded.language, "en");
     assert_eq!(loaded.typography.size_pt, 13.0);

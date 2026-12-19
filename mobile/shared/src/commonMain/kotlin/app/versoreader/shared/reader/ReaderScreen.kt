@@ -169,7 +169,6 @@ fun ReaderScreen(
     val theme = if (fixed) Theme.Light else state.settings?.theme ?: Theme.Light
     val lightBackground = theme == Theme.Light || theme == Theme.Sepia
     display?.systemBarAppearance(lightBackground)
-    val colorScheme = remember(theme) { readerColorScheme(theme) }
     val density = LocalDensity.current
     val gapPx = with(density) { HANDLE_GAP.toPx() }
     val targetRadiusPx = with(density) { 24.dp.toPx() }
@@ -178,7 +177,7 @@ fun ReaderScreen(
         selectionGestureExclusions(annotations.selection, currentPage, viewport, gapPx, targetRadiusPx)
     }
     display?.excludeSystemGestures(gestureRects)
-    MaterialTheme(colorScheme = colorScheme) {
+    ReadingPaper(theme) {
         ReaderScreenBody(state, annotations, viewport, actions)
     }
 }

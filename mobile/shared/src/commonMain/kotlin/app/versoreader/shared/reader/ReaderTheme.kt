@@ -1,6 +1,9 @@
 package app.versoreader.shared.reader
 
 import androidx.compose.material3.ColorScheme
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.ui.graphics.Color
@@ -48,4 +51,10 @@ internal fun readerColorScheme(theme: Theme): ColorScheme = when (theme) {
         onSurfaceVariant = Color(0xFFB8B8B8),
         outline = Color(0xFF888888),
     )
+}
+
+/** Book colors are scoped to the reader and never inherit the interface palette. */
+@Composable
+fun ReadingPaper(theme: Theme, content: @Composable () -> Unit) {
+    MaterialTheme(colorScheme = remember(theme) { readerColorScheme(theme) }, content = content)
 }

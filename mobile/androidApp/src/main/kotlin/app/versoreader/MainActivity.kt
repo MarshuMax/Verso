@@ -8,11 +8,11 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import app.versoreader.shared.App
+import app.versoreader.shared.design.InterfaceMode
 import app.versoreader.shared.imports.AndroidImporter
 import app.versoreader.shared.reader.AndroidReaderDisplay
 import java.util.Locale
@@ -45,11 +45,10 @@ class MainActivity : ComponentActivity() {
         setContent {
             val generation by app.coreGeneration.collectAsState()
             val overrides by app.displayOverrides.collectAsState()
-            val systemDark = isSystemInDarkTheme()
-            val darkTheme = when (overrides.theme) {
-                "dark" -> true
-                "light" -> false
-                else -> systemDark
+            val mode = when (overrides.theme) {
+                "dark" -> InterfaceMode.Dark
+                "light" -> InterfaceMode.Light
+                else -> InterfaceMode.System
             }
             val reducedMotion = overrides.reducedMotion ?: isSystemReducedMotion()
             key(generation) {
@@ -62,7 +61,7 @@ class MainActivity : ComponentActivity() {
                     linkOpener = app.linkOpener,
                     readerDisplay = readerDisplay,
                     battery = app.battery,
-                    darkTheme = darkTheme,
+                    mode = mode,
                     reducedMotion = reducedMotion,
                 )
             }

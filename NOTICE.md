@@ -48,6 +48,8 @@ time (see `crates/crengine-sys/build.rs` and `crates/mupdf-sys/build.rs`).
 | Font | Where | License |
 | --- | --- | --- |
 | Inter (the interface) | `assets/fonts/Inter-*`, `Inter-LICENSE.txt` | SIL Open Font License 1.1 |
+| DM Sans and Lora (Android interface and books) | `mobile/androidApp/src/main/assets/licenses/`, dm-sans-LICENSE and lora-LICENSE | SIL Open Font License 1.1 |
+| Lucide (Android icons) | `mobile/androidApp/src/main/assets/licenses/icons-LICENSE` | ISC and MIT |
 | Literata (books) | `assets/fonts/Literata-*`, `Literata-LICENSE.txt` | SIL Open Font License 1.1 |
 | URW base 14 fonts (built into MuPDF for PDFs that don't embed theirs) | `third_party/mupdf/resources/fonts/urw/` (`OFL.txt`) | SIL Open Font License 1.1 |
 | Noto Sans (a subset, for phonetic letters and marks) | `assets/fonts/NotoSans-IPA.ttf`, `NotoSans-LICENSE.txt` | SIL Open Font License 1.1 |

@@ -24,7 +24,9 @@ class EngineFiles(
         val wanted = version.trim()
         val marked = marker.isFile && runCatching { marker.readText().trim() }.getOrNull() == wanted
         // A restored backup can bring the marker without the extracted files.
-        if (marked && File(dataDir, "cre/epub.css").isFile && File(dataDir, "fonts/Literata-Regular.ttf").isFile) {
+        if (marked && File(dataDir, "cre/epub.css").isFile &&
+            assets.list("engine/fonts")?.all { File(dataDir, "fonts/$it").isFile } == true
+        ) {
             return false
         }
         val creDir = File(dataDir, "cre")

@@ -132,7 +132,7 @@ pub(crate) fn phone_paths(config: &AppConfig) -> Result<Arc<CorePaths>, MobileEr
         cache,
         font_dirs: vec![fonts.clone(), user_fonts],
         font_files,
-        font_face: "Literata".into(),
+        font_face: crate::settings::DEFAULT_BOOK_FONT.into(),
         font_packs: Some(fonts),
         koreader: None,
         space_margin: SPACE_MARGIN,
