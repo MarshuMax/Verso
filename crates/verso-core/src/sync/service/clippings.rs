@@ -513,7 +513,7 @@ impl Worker {
     fn pushed_key(&mut self, config: &Config, id: &str, path: &Path) -> Option<Key> {
         let key = match self.state.known_key(id, config.matching) {
             Some(key) => Some(key),
-            None if path.is_file() => {
+            None if crate::library::source::stamp(path).is_ok() => {
                 let (key, changed) = self.ensure_key(config, id, path)?;
                 if changed {
                     self.save();

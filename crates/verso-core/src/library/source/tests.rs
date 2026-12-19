@@ -182,7 +182,14 @@ fn every_format_reads_the_same_through_a_descriptor() {
         both(|path| crate::library::language::sample(path).unwrap());
         both(|path| crate::library::worker::fingerprint_for_test(path).unwrap());
         both(|path| crate::sync::kosync::partial_md5(path).unwrap().0);
-        both(|path| crate::sync::kosync::filename_md5(path).unwrap().0);
+        both(|path| {
+            let mut state = crate::sync::state::State::default();
+            let matching = crate::sync::config::Matching::Filename;
+            state
+                .key("book", path, &stamp(path).unwrap(), matching, || crate::sync::kosync::filename_md5(path))
+                .unwrap();
+            state.known_key("book", matching).unwrap().0
+        });
         both(|path| format!("{:?}", stamp(path).unwrap()));
     }
     for name in ["text.pdf", "comic.cbz"] {

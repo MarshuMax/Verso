@@ -113,7 +113,10 @@ impl State {
         self.keys
             .get(id)
             .filter(|c| c.matching == matching)
-            .filter(|c| matching == Matching::Contents || c.path.as_deref().is_some_and(Path::is_file))
+            .filter(|c| {
+                matching == Matching::Contents
+                    || c.path.as_deref().is_some_and(|path| crate::library::source::stamp(path).is_ok())
+            })
             .map(|c| c.key.clone())
     }
     /// The book's last key under `matching`, held or not: a pending position
