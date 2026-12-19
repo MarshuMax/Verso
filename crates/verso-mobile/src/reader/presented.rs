@@ -261,6 +261,7 @@ impl Session {
             self.send(Command::Close);
         }
         self.phase = Phase::Ended;
+        self.stop.store(true, Ordering::Relaxed);
         // Close can't wait behind the hash of a large book that isn't in the index.
         self.annotations.stop_loading();
         // The pages go before the book thread trims the heap.

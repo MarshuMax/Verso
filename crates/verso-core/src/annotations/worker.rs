@@ -50,14 +50,13 @@ fn cached_fingerprint(book: &Book) -> Option<String> {
     if book.fingerprint.is_empty() {
         return None;
     }
-    let meta = std::fs::metadata(&book.path).ok()?;
-    let stamp = crate::library::worker::stamp(&meta).ok()?;
+    let stamp = crate::library::source::stamp(&book.path).ok()?;
     (stamp == book.stamp).then(|| book.fingerprint.clone())
 }
 /// Hashes `path` in 64 KiB chunks, returning `Ok(None)` if `stop` is set.
 fn hash_file(path: &std::path::Path, stop: &AtomicBool) -> Result<Option<String>> {
     use std::io::Read;
-    let mut file = std::fs::File::open(path)?;
+    let mut file = crate::library::source::open(path)?;
     let mut hash = Sha256::new();
     let mut buffer = [0; 64 * 1024];
     loop {

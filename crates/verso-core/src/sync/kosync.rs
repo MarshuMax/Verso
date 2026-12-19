@@ -294,7 +294,7 @@ fn fetch_error(e: FetchError) -> SyncError {
 /// masked shift makes 0: checked against 50 real sidecars'
 /// `partial_md5_checksum`.
 pub fn partial_md5(path: &Path) -> io::Result<Key> {
-    let mut file = std::fs::File::open(path)?;
+    let mut file = crate::library::source::open(path)?;
     let mut hash = Md5::new();
     let mut sample = Vec::with_capacity(1024);
     for offset in std::iter::once(0).chain((0..=10).map(|i| 1024u64 << (2 * i))) {

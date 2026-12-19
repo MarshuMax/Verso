@@ -22,6 +22,7 @@ use crate::error::MobileError;
 use crate::library::Library;
 use crate::reader::{BookThread, OpenBook, ReaderScreen, ReaderSession};
 use crate::settings::{PhoneSettings, SavedSettings, settings_error};
+use crate::source::{BookSource, PhoneOpener};
 use crate::stats::Stats;
 use crate::strings::Strings;
 
@@ -237,6 +238,14 @@ impl App {
 
     pub fn network_link(&self) -> Result<NetworkLink, MobileError> {
         self.guarded("App::network_link", || Ok(self.network.get()))
+    }
+
+    /// Where linked books are opened from, or `None` to let go of it.
+    pub fn set_book_source(&self, source: Option<Arc<dyn BookSource>>) -> Result<(), MobileError> {
+        self.guarded("App::set_book_source", || {
+            verso_core::library::source::set_opener(source.map(|source| Arc::new(PhoneOpener(source)) as _));
+            Ok(())
+        })
     }
 
     /// Interface strings in the saved language.

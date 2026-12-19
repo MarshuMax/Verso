@@ -17,6 +17,7 @@ mod reader;
 mod settings;
 #[cfg(test)]
 mod settings_tests;
+mod source;
 mod stats;
 mod strings;
 
@@ -43,6 +44,7 @@ pub use settings::{
     BarItem, BarSettings, PageLayoutSettings, ParagraphsMode, PhoneSettings, ProgressLineMode, TapZone, TextAlignment,
     Theme, TypographySettings,
 };
+pub use source::{BookSource, SourceStamp};
 pub use stats::{
     Stats, StatsBar, StatsBook, StatsBookFilter, StatsEvent, StatsGoal, StatsGoalKind, StatsOverview, StatsSpan,
     StatsTotals,

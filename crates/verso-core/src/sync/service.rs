@@ -1286,13 +1286,7 @@ impl Worker {
     /// The book's key, computed from the file when its stamp changed. Does not
     /// save `state`; returns `(key, changed)`, whether `state` needs saving.
     fn ensure_key(&mut self, config: &Config, id: &str, path: &Path) -> Option<(Key, bool)> {
-        let stamp = std::fs::metadata(path).and_then(|m| {
-            if !m.is_file() {
-                return Err(std::io::Error::other("not a regular file"));
-            }
-            crate::library::worker::stamp(&m).map_err(std::io::Error::other)
-        });
-        let stamp = match stamp {
+        let stamp = match crate::library::source::stamp(path) {
             Ok(stamp) => stamp,
             Err(e) => {
                 log::warn!("sync: reading book {id}: {e}");

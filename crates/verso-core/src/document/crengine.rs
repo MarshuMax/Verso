@@ -3,6 +3,7 @@
 use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
 use std::ffi::{CStr, CString};
+use std::os::fd::IntoRawFd;
 use std::os::raw::{c_char, c_int};
 use std::path::Path;
 use std::time::Instant;
@@ -500,7 +501,15 @@ impl CreEngine {
             }
         } else {
             let c_lang = CString::new(language)?;
-            unsafe { sys::verso_cre_load(raw, cstr(path)?.as_ptr(), c_lang.as_ptr()) }
+            match crate::library::source::descriptor(path)? {
+                None => unsafe { sys::verso_cre_load(raw, cstr(path)?.as_ptr(), c_lang.as_ptr()) },
+                Some(fd) => {
+                    let name = path.file_name().context("the book has no file name")?;
+                    let name = CString::new(name.as_encoded_bytes())?;
+                    // The engine owns the descriptor from here on.
+                    unsafe { sys::verso_cre_load_fd(raw, fd.into_raw_fd(), name.as_ptr(), c_lang.as_ptr()) }
+                }
+            }
         };
         if loaded != 0 {
             bail!("could not open {}", path.display());

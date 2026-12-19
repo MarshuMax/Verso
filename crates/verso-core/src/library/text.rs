@@ -44,7 +44,7 @@ fn encoding(head: &[u8], whole: bool) -> Result<&'static Encoding> {
 
 /// Streams the file's decoded text to `visit` until it returns false.
 fn decode(path: &Path, mut visit: impl FnMut(&str) -> bool) -> Result<()> {
-    let mut file = std::fs::File::open(path)?;
+    let mut file = crate::library::source::open(path)?;
     let mut chunk = Vec::with_capacity(PROBE);
     (&mut file).take(PROBE as u64).read_to_end(&mut chunk)?;
     let mut last = chunk.len() < PROBE;

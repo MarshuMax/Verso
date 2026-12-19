@@ -34,7 +34,7 @@ pub fn fingerprint_for_test(path: &Path) -> Result<String> {
 }
 
 pub(super) fn fingerprint(path: &Path, cancelled: &impl Fn() -> bool) -> Result<String> {
-    let mut file = std::fs::File::open(path)?;
+    let mut file = crate::library::source::open(path)?;
     let mut hash = Sha256::new();
     let mut buffer = [0; 64 * 1024];
     loop {

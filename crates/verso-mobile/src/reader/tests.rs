@@ -14,7 +14,7 @@ use crate::library::LibraryEvent;
 use crate::library::tests::{TestWaker, test_app, wait_event};
 use crate::settings::Theme;
 
-const SCREEN: ReaderScreen = ReaderScreen { width: 400, height: 600, dpi: 160 };
+pub(super) const SCREEN: ReaderScreen = ReaderScreen { width: 400, height: 600, dpi: 160 };
 
 static ENGINE: Mutex<Option<Arc<BookThread>>> = Mutex::new(None);
 static ENGINE_ROOT: OnceLock<std::path::PathBuf> = OnceLock::new();

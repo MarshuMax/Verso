@@ -13,6 +13,7 @@ use verso_core::document::{CreEngine, FontFace, Layout, Metadata, PageMap, Paths
 use verso_core::gfx::ColorMode;
 use verso_core::library::Book;
 use verso_core::library::format::BookFormat;
+use verso_core::library::source::{self, Held, Staging};
 use verso_core::lock::MutexExt;
 use verso_core::paths::CorePaths;
 use verso_core::reader::PageCache;
@@ -131,6 +132,8 @@ impl BookThread {
 pub(crate) struct OpenBook {
     open: Arc<Mutex<Option<String>>>,
     pub(super) library: Arc<Library>,
+    /// A linked book's descriptor.
+    source: Option<Held>,
 }
 
 impl OpenBook {
@@ -145,7 +148,7 @@ impl OpenBook {
         }
         *slot = Some(id.to_owned());
         library.worker().pause(true);
-        Ok(Self { open: open.clone(), library })
+        Ok(Self { open: open.clone(), library, source: None })
     }
 }
 
@@ -177,6 +180,7 @@ pub(super) enum Job {
 pub(super) struct Loaded {
     saved: BookState,
     seed: Option<ReadingSpeed>,
+    source: Option<Held>,
 }
 
 /// What the session's threads tell it.
@@ -188,14 +192,29 @@ pub(super) enum Note {
     WorkerGone,
 }
 
-fn load(store: &Store, book: &Book) -> Note {
-    if !book.path.is_file() {
+/// The most a streaming provider's book may take in the cache while open.
+const STAGING_LIMIT: u64 = 512 * 1024 * 1024;
+
+fn load(store: &Store, book: &Book, stop: &AtomicBool) -> Note {
+    let mut held = None;
+    if source::is_linked(&book.path) {
+        let dir = store.paths().cache.join("staging");
+        let staging = Staging { dir: &dir, space: store.space(), limit: STAGING_LIMIT };
+        match source::hold(&book.path, &staging, stop) {
+            Ok(source) => held = Some(source),
+            Err(e) => return Note::LoadFailed(ReaderFailure::Missing, format!("{}: {e}", book.path.display())),
+        }
+    } else if !book.path.is_file() {
         return Note::LoadFailed(ReaderFailure::Missing, format!("{} isn't there", book.path.display()));
     }
     // Only an unreadable record is an error; one that doesn't parse is set
     // aside and the book opens fresh, as on the Kindle.
     match store.book_state_to_edit(&book.id) {
-        Ok(saved) => Note::Loaded(Box::new(Loaded { saved: saved.unwrap_or_default(), seed: store.reading_speed() })),
+        Ok(saved) => Note::Loaded(Box::new(Loaded {
+            saved: saved.unwrap_or_default(),
+            seed: store.reading_speed(),
+            source: held,
+        })),
         Err(e) => Note::LoadFailed(ReaderFailure::StateUnreadable, format!("{e:#}")),
     }
 }
@@ -271,10 +290,11 @@ impl ReaderSession {
         dictionary: crate::dictionary::DictionarySlot,
     ) -> Result<Arc<Self>, MobileError> {
         let bridge = Arc::new(Bridge::new(waker));
+        let stop = Arc::new(AtomicBool::new(false));
         let jobs = {
-            let (store, book, bridge) = (store.clone(), book.clone(), bridge.clone());
+            let (store, book, bridge, stop) = (store.clone(), book.clone(), bridge.clone(), stop.clone());
             JobWorker::spawn("verso-mobile-reader", bridge.clone(), Note::WorkerGone, move |job| match job {
-                Job::Load => bridge.post_always(load(&store, &book)),
+                Job::Load => bridge.post_always(load(&store, &book, &stop)),
                 Job::FlushAnnotations { rx, ack, changed } => flush_annotations(&store, &book.id, rx, ack, changed),
                 Job::Close { writer, annotations, annotations_changed, hold } => {
                     bridge.post_always(close(&store, &book.id, writer, annotations, annotations_changed, hold))
@@ -297,6 +317,7 @@ impl ReaderSession {
             bridge: bridge.clone(),
             jobs,
             hold: Some(hold),
+            stop,
             dictionary,
             dictionary_set: None,
             prepared_dictionary: None,
@@ -378,8 +399,11 @@ impl Session {
     }
 
     /// Gives the book to the book thread, at its saved place.
-    fn open(&mut self, Loaded { saved, seed }: Loaded) {
+    fn open(&mut self, Loaded { saved, seed, source }: Loaded) {
         self.phase = Phase::Open;
+        if let Some(hold) = &mut self.hold {
+            hold.source = source;
+        }
         // Continue reading takes the book with its first saved place.
         self.store.select_home_book(&self.book);
         let writer = Writer::new(self.store.clone(), self.book.id.clone(), bridge_waker(&self.bridge));

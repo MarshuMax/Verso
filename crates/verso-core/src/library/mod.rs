@@ -27,6 +27,7 @@ pub mod preview;
 pub mod previews;
 pub mod search;
 pub mod sort;
+pub mod source;
 pub mod text;
 pub mod worker;
 

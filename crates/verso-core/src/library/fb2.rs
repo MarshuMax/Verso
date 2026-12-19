@@ -43,7 +43,7 @@ const CREATOR_LIMIT: usize = 100;
 /// [`XML_LIMIT`] bytes of it.
 fn with_xml<T>(path: &Path, read: impl FnOnce(&mut dyn BufRead) -> Result<T>) -> Result<T> {
     // Told by content, not by name: an upload's `.part` file has neither.
-    let mut file = BufReader::with_capacity(BUFFER, std::fs::File::open(path)?);
+    let mut file = BufReader::with_capacity(BUFFER, super::source::open(path)?);
     if !file.fill_buf()?.starts_with(b"PK\x03\x04") {
         return read(&mut file.take(XML_LIMIT));
     }

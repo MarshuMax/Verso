@@ -10,6 +10,7 @@ use std::path::Path;
 use verso_core::library::Book;
 use verso_core::library::format::BookFormat;
 use verso_core::library::intake::{self, Error as IntakeError, Hasher, InvalidFormat, NameProblem};
+use verso_core::library::source;
 use verso_core::library::worker::Worker;
 use verso_core::store::Store;
 
@@ -130,6 +131,27 @@ fn duplicate(worker: &Worker, fingerprint: &str, size: u64) -> Option<String> {
             }
         })
         .map(|book| book.id.clone())
+}
+
+/// Adds the linked book at display path `path` to the library without
+/// copying it.
+pub(crate) fn link_book(path: &Path, store: &Store) -> Result<Book, ImportError> {
+    let format = BookFormat::from_path(path).ok_or(ImportError::UnsupportedFormat)?;
+    let stamp = source::stamp(path).map_err(io_error)?;
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    check_size(format, &name, stamp.size)?;
+    let mut reader = source::open(path).map_err(io_error)?;
+    let mut hasher = Hasher::new();
+    let mut buf = [0u8; CHUNK];
+    loop {
+        match reader.read(&mut buf).map_err(io_error)? {
+            0 => break,
+            n => hasher.update(&buf[..n]),
+        }
+    }
+    let metadata = intake::read_book_metadata(path, format).map_err(map_intake)?;
+    let book = intake::library_book(path, metadata, hasher.finish()).map_err(map_intake)?;
+    intake::add_book(store, book).map_err(map_intake)
 }
 
 /// Copies `source` (owned, so its descriptor closes with it) into the books

@@ -40,6 +40,7 @@
 
 use std::collections::HashMap;
 use std::ffi::{CStr, CString, c_char, c_int, c_void};
+use std::os::fd::IntoRawFd;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -690,12 +691,17 @@ impl Pdf {
     fn open_as(path: &Path, max_store: usize, noun: &str) -> Result<Self> {
         use std::os::unix::ffi::OsStrExt;
         let c_path = CString::new(path.as_os_str().as_bytes()).context("the file name has a NUL byte")?;
+        let fd = crate::library::source::descriptor(path)?;
         // SAFETY: a new context, owned by the returned value or dropped here.
         let ctx = unsafe { sys::vm_ctx_new(max_store) };
         ensure!(!ctx.is_null(), "out of memory opening the {noun}");
         let mut doc = std::ptr::null_mut();
-        // SAFETY: ctx is valid; doc is written only on success.
-        let code = unsafe { sys::vm_open(ctx, c_path.as_ptr(), &mut doc) };
+        // SAFETY: ctx is valid; doc is written only on success. The engine
+        // owns the descriptor, and takes the display path as the file's name.
+        let code = match fd {
+            None => unsafe { sys::vm_open(ctx, c_path.as_ptr(), &mut doc) },
+            Some(fd) => unsafe { sys::vm_open_fd(ctx, fd.into_raw_fd(), c_path.as_ptr(), &mut doc) },
+        };
         if code != sys::VM_OK {
             // SAFETY: the message is copied before the context is dropped.
             let message = unsafe { CStr::from_ptr(sys::vm_error(ctx)) }.to_string_lossy().into_owned();
@@ -906,12 +912,18 @@ pub fn archive_entry(path: &Path, name: &str, limit: usize) -> Result<Option<Vec
     use std::os::unix::ffi::OsStrExt;
     let c_path = CString::new(path.as_os_str().as_bytes()).context("the file name has a NUL byte")?;
     let c_name = CString::new(name).context("the entry name has a NUL byte")?;
+    let fd = crate::library::source::descriptor(path)?;
     // SAFETY: a new context, dropped before returning.
     let ctx = unsafe { sys::vm_ctx_new(LIBRARY_STORE_BYTES) };
     ensure!(!ctx.is_null(), "out of memory opening the archive");
     let (mut data, mut len) = (std::ptr::null_mut(), 0usize);
     // SAFETY: ctx is valid; on success data is null or holds len bytes, freed below.
-    let code = unsafe { sys::vm_archive_entry(ctx, c_path.as_ptr(), c_name.as_ptr(), limit, &mut data, &mut len) };
+    let code = match fd {
+        None => unsafe { sys::vm_archive_entry(ctx, c_path.as_ptr(), c_name.as_ptr(), limit, &mut data, &mut len) },
+        Some(fd) => unsafe {
+            sys::vm_archive_entry_fd(ctx, fd.into_raw_fd(), c_name.as_ptr(), limit, &mut data, &mut len)
+        },
+    };
     let result = if code == sys::VM_OK {
         // SAFETY: as above; the bytes are copied before they are freed.
         Ok((!data.is_null()).then(|| unsafe { std::slice::from_raw_parts(data, len) }.to_vec()))

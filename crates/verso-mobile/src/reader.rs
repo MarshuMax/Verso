@@ -32,6 +32,8 @@ mod annotations_tests;
 mod extras_tests;
 mod images;
 mod layout;
+#[cfg(test)]
+mod linked_tests;
 mod links;
 mod open;
 mod presented;
@@ -46,7 +48,7 @@ mod turns;
 mod types;
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use verso_core::document::thread::{Command, Page};
@@ -111,6 +113,8 @@ struct Session {
     jobs: JobWorker<Job>,
     /// Releases the one-book-at-a-time slot when the book is closed.
     hold: Option<OpenBook>,
+    /// Set at the end: a slow provider isn't waited for.
+    stop: Arc<AtomicBool>,
     /// The app's lazy dictionary slot, if the app created a dictionary.
     dictionary: DictionarySlot,
     dictionary_set: Option<String>,

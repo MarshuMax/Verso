@@ -61,10 +61,10 @@ pub fn normalize_bytes(bytes: &[u8]) -> Result<&str> {
 /// Reads a bounded UTF-8 Markdown file, stripping a leading UTF-8 BOM and
 /// rejecting embedded NUL bytes or files over [`MAX_BYTES`].
 pub fn read_file(path: &Path) -> Result<String> {
-    let file = std::fs::File::open(path)?;
-    let meta = file.metadata()?;
-    ensure!(meta.len() <= MAX_BYTES as u64, "Markdown file exceeds {MAX_BYTES} bytes");
-    let mut bytes = Vec::with_capacity(meta.len().min(MAX_BYTES as u64) as usize);
+    let file = crate::library::source::open(path)?;
+    let size = file.size()?;
+    ensure!(size <= MAX_BYTES as u64, "Markdown file exceeds {MAX_BYTES} bytes");
+    let mut bytes = Vec::with_capacity(size.min(MAX_BYTES as u64) as usize);
     file.take(MAX_BYTES as u64 + 1).read_to_end(&mut bytes)?;
     let had_bom = bytes.starts_with(&[0xEF, 0xBB, 0xBF]);
     normalize_bytes(&bytes)?;
@@ -80,10 +80,10 @@ pub fn read_file(path: &Path) -> Result<String> {
 /// character cut by the truncation point is dropped whole.
 fn read_prefix(path: &Path, prefix_limit: usize) -> Result<String> {
     let prefix_limit = prefix_limit.min(MAX_BYTES);
-    let file = std::fs::File::open(path)?;
-    let meta = file.metadata()?;
-    ensure!(meta.len() <= MAX_BYTES as u64, "Markdown file exceeds {MAX_BYTES} bytes");
-    let mut bytes = Vec::with_capacity(meta.len().min(prefix_limit as u64) as usize);
+    let file = crate::library::source::open(path)?;
+    let size = file.size()?;
+    ensure!(size <= MAX_BYTES as u64, "Markdown file exceeds {MAX_BYTES} bytes");
+    let mut bytes = Vec::with_capacity(size.min(prefix_limit as u64) as usize);
     file.take(prefix_limit.saturating_add(1) as u64).read_to_end(&mut bytes)?;
     let truncated = bytes.len() > prefix_limit;
     if truncated {

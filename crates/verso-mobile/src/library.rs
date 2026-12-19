@@ -246,6 +246,7 @@ pub enum LibraryEvent {
 
 enum ImportJob {
     Import { request_id: u64, file: File, display_name: String, mime_type: Option<String> },
+    Link { request_id: u64, path: PathBuf },
 }
 
 enum LibraryJob {
@@ -384,6 +385,12 @@ impl Library {
                         Err(error) => LibraryEvent::ImportFailed { request_id, error },
                     };
                     bridge.post_always(event);
+                }
+                ImportJob::Link { request_id, path } => {
+                    bridge.post_always(match import::link_book(&path, &store) {
+                        Ok(book) => LibraryEvent::Imported { request_id, book: BookItem::from(&book) },
+                        Err(error) => LibraryEvent::ImportFailed { request_id, error },
+                    });
                 }
             })
             .map_err(|e| MobileError::Io { message: format!("starting the import worker: {e}") })?
@@ -537,6 +544,16 @@ impl Library {
             };
             let request_id = self.next_request();
             self.import_jobs.send(ImportJob::Import { request_id, file, display_name, mime_type })?;
+            Ok(request_id)
+        })
+    }
+
+    /// Adds a linked book by its display path, reading it where it is.
+    /// `Imported` or `ImportFailed` follows.
+    pub fn link(&self, path: String) -> Result<u64, MobileError> {
+        self.guarded("Library::link", || {
+            let request_id = self.next_request();
+            self.import_jobs.send(ImportJob::Link { request_id, path: PathBuf::from(path) })?;
             Ok(request_id)
         })
     }

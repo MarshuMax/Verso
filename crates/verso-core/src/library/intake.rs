@@ -19,7 +19,6 @@ use std::time::{Duration, SystemTime};
 use sha2::{Digest, Sha256};
 
 use super::collections::{self, Collections};
-use super::worker;
 use super::{Book, Cover, LibraryIndex, Metadata};
 use crate::library::format::{BookFormat, TextFiles};
 use crate::lock::MutexExt;
@@ -812,10 +811,7 @@ pub fn library_book(target: &Path, mut metadata: Metadata, fingerprint: String) 
         let name = target.file_name().unwrap_or_default().to_string_lossy();
         metadata.title = crate::library::format::split_name(&name).0.to_owned();
     }
-    let stamp =
-        std::fs::metadata(target).map_err(|e| Error::Io { context: IoContext::SavedBook, error: e }).and_then(|m| {
-            worker::stamp(&m).map_err(|e| Error::Io { context: IoContext::SavedBook, error: io::Error::other(e) })
-        })?;
+    let stamp = super::source::stamp(target).map_err(|error| Error::Io { context: IoContext::SavedBook, error })?;
     Ok(Book {
         path: collections::normalize(target),
         id: String::new(),

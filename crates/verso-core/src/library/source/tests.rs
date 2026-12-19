@@ -1,0 +1,189 @@
+use super::*;
+use std::collections::HashMap;
+use std::os::unix::net::UnixStream;
+use std::sync::atomic::AtomicUsize;
+use std::time::Instant;
+
+const FREE: fn(&Path) -> io::Result<u64> = |_| Ok(u64::MAX / 2);
+
+/// A provider over a function, counting how often it is asked.
+struct Fake<F> {
+    give: F,
+    asked: AtomicUsize,
+}
+
+impl<F: Fn() -> io::Result<File> + Send + Sync> Opener for Fake<F> {
+    fn open(&self, _: &Path) -> io::Result<File> {
+        self.asked.fetch_add(1, Ordering::SeqCst);
+        (self.give)()
+    }
+    fn stamp(&self, _: &Path) -> io::Result<Stamp> {
+        Ok(Stamp::default())
+    }
+}
+
+/// Sources of their own, so tests don't share the process's provider.
+fn sources<F: Fn() -> io::Result<File> + Send + Sync + 'static>(give: F) -> (&'static Sources, Arc<Fake<F>>) {
+    let fake = Arc::new(Fake { give, asked: AtomicUsize::new(0) });
+    let sources = Sources { opener: RwLock::new(Some(fake.clone())), held: Mutex::default(), next: AtomicU64::new(0) };
+    (Box::leak(Box::new(sources)), fake)
+}
+
+fn book() -> PathBuf {
+    Path::new(ROOT).join("0/Novels/Book.epub")
+}
+
+/// How many of this process's descriptors are open on `file`.
+fn descriptors_on(file: &Path) -> usize {
+    let open = std::fs::read_dir("/proc/self/fd").unwrap().flatten();
+    open.filter(|entry| std::fs::read_link(entry.path()).is_ok_and(|to| to == file)).count()
+}
+
+#[test]
+fn an_open_book_keeps_one_descriptor_and_lets_it_go() {
+    let dir = tempfile::tempdir().unwrap();
+    let real = dir.path().canonicalize().unwrap().join("original");
+    let bytes: Vec<u8> = (0..300_000u32).map(|i| (i % 251) as u8).collect();
+    std::fs::write(&real, &bytes).unwrap();
+    let denied = Arc::new(AtomicBool::new(false));
+    let (sources, fake) = sources({
+        let (real, denied) = (real.clone(), denied.clone());
+        move || {
+            if denied.load(Ordering::SeqCst) { Err(io::ErrorKind::PermissionDenied.into()) } else { File::open(&real) }
+        }
+    });
+    let space = Space::with_free(Arc::new(FREE));
+    let staging = Staging { dir: &dir.path().join("staging"), space: &space, limit: u64::MAX };
+    let stop = AtomicBool::new(false);
+
+    let held = sources.hold(&book(), &staging, &stop).unwrap();
+    // Access lost while reading: the open book goes on, asking nothing.
+    denied.store(true, Ordering::SeqCst);
+    std::thread::scope(|scope| {
+        for _ in 0..4 {
+            scope.spawn(|| {
+                let mut read = Vec::new();
+                sources.open(&book()).unwrap().read_to_end(&mut read).unwrap();
+                assert!(read == bytes, "readers don't move each other");
+            });
+        }
+    });
+    let mut reader = sources.open(&book()).unwrap();
+    assert_eq!(reader.seek(SeekFrom::End(-1)).unwrap(), bytes.len() as u64 - 1);
+    assert!(reader.seek(SeekFrom::Current(-400_000)).is_err());
+    let engine = sources.descriptor(&book()).unwrap();
+    assert_eq!(fake.asked.load(Ordering::SeqCst), 1);
+    assert!(!staging.dir.exists(), "a seekable book isn't copied");
+
+    drop((held, reader));
+    assert_eq!(descriptors_on(&real), 1, "the engine's own");
+    drop(engine);
+    assert_eq!(descriptors_on(&real), 0);
+    // Opening it again asks again, and says access is gone.
+    assert_eq!(sources.open(&book()).err().unwrap().kind(), io::ErrorKind::PermissionDenied);
+    assert_eq!(sources.hold(&book(), &staging, &stop).err().unwrap().kind(), io::ErrorKind::PermissionDenied);
+}
+
+#[test]
+fn a_provider_that_hangs_can_be_left() {
+    let (release, wait) = mpsc::channel::<()>();
+    let wait = Mutex::new(wait);
+    let (sources, _) = sources(move || {
+        let _ = wait.lock_unpoisoned().recv();
+        File::open("/dev/null")
+    });
+    let space = Space::with_free(Arc::new(FREE));
+    let staging = Staging { dir: Path::new("/nonexistent"), space: &space, limit: 0 };
+    let stop = AtomicBool::new(false);
+    std::thread::scope(|scope| {
+        let hold = scope.spawn(|| sources.hold(&book(), &staging, &stop).err().map(|e| e.kind()));
+        std::thread::sleep(PATIENCE);
+        let asked = Instant::now();
+        stop.store(true, Ordering::Relaxed);
+        assert_eq!(hold.join().unwrap(), Some(io::ErrorKind::Interrupted));
+        assert!(asked.elapsed() < Duration::from_secs(2));
+    });
+    drop(release);
+}
+
+#[test]
+fn a_streamed_book_is_staged_within_its_limits() {
+    let sent: Vec<u8> = (0..200_000u32).map(|i| (i % 253) as u8).collect();
+    // A stream that ends, and one that stalls with its writer open.
+    let stalled: Arc<Mutex<HashMap<usize, UnixStream>>> = Arc::default();
+    let stall = Arc::new(AtomicBool::new(false));
+    let (sources, _) = sources({
+        let (sent, stalled, stall) = (sent.clone(), stalled.clone(), stall.clone());
+        move || {
+            let (from, mut to) = UnixStream::pair()?;
+            let sent = sent.clone();
+            if stall.load(Ordering::SeqCst) {
+                stalled.lock_unpoisoned().insert(0, to);
+            } else {
+                std::thread::spawn(move || to.write_all(&sent));
+            }
+            Ok(File::from(OwnedFd::from(from)))
+        }
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let staging_dir = dir.path().join("staging");
+    let hold = |free: u64, limit: u64, stop: &AtomicBool| {
+        let space = Space::with_free(Arc::new(move |_| Ok(free)));
+        sources.hold(&book(), &Staging { dir: &staging_dir, space: &space, limit }, stop)
+    };
+    let go = AtomicBool::new(false);
+    // Discovery never copies: only an open book does.
+    assert_eq!(sources.open(&book()).err().unwrap().kind(), io::ErrorKind::NotSeekable);
+    {
+        let _held = hold(u64::MAX / 2, sent.len() as u64, &go).unwrap();
+        let mut read = Vec::new();
+        sources.open(&book()).unwrap().read_to_end(&mut read).unwrap();
+        assert!(read == sent);
+        assert_eq!(std::fs::read_dir(&staging_dir).unwrap().count(), 0, "nothing to clean up after a crash");
+    }
+    assert_eq!(hold(u64::MAX / 2, 100_000, &go).err().unwrap().kind(), io::ErrorKind::FileTooLarge);
+    assert_eq!(hold(0, u64::MAX, &go).err().unwrap().kind(), io::ErrorKind::StorageFull);
+    stall.store(true, Ordering::SeqCst);
+    let stop = AtomicBool::new(false);
+    std::thread::scope(|scope| {
+        let held = scope.spawn(|| hold(u64::MAX / 2, u64::MAX, &stop).err().map(|e| e.kind()));
+        std::thread::sleep(PATIENCE * 2);
+        stop.store(true, Ordering::Relaxed);
+        assert_eq!(held.join().unwrap(), Some(io::ErrorKind::Interrupted));
+    });
+    assert_eq!(std::fs::read_dir(&staging_dir).unwrap().count(), 0);
+}
+
+/// The one test that uses the process's provider.
+#[test]
+fn every_format_reads_the_same_through_a_descriptor() {
+    struct Fixtures(PathBuf);
+    impl Opener for Fixtures {
+        fn open(&self, path: &Path) -> io::Result<File> {
+            File::open(self.0.join(path.file_name().unwrap()))
+        }
+        fn stamp(&self, path: &Path) -> io::Result<Stamp> {
+            super::stamp(&self.0.join(path.file_name().unwrap()))
+        }
+    }
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../verso/tests/fixtures");
+    set_opener(Some(Arc::new(Fixtures(fixtures.clone()))));
+    for name in
+        ["images.epub", "text.pdf", "comic.cbz", "comic.cbt", "tale.fb2", "tale.fbz", "russian.txt", "prose.markdown"]
+    {
+        let (real, linked) = (fixtures.join(name), Path::new(ROOT).join("0").join(name));
+        let both = |read: fn(&Path) -> String| assert_eq!(read(&linked), read(&real), "{name}");
+        both(|path| format!("{:?}", crate::library::read_metadata(path).unwrap()));
+        both(|path| format!("{:?}", crate::library::read_synopsis(path).unwrap()));
+        both(|path| crate::library::language::sample(path).unwrap());
+        both(|path| crate::library::worker::fingerprint_for_test(path).unwrap());
+        both(|path| crate::sync::kosync::partial_md5(path).unwrap().0);
+        both(|path| crate::sync::kosync::filename_md5(path).unwrap().0);
+        both(|path| format!("{:?}", stamp(path).unwrap()));
+    }
+    for name in ["text.pdf", "comic.cbz"] {
+        let draw = |path: &Path| crate::document::pdf::cover(path, 120, 180, false).unwrap();
+        assert!(draw(&Path::new(ROOT).join(name)) == draw(&fixtures.join(name)), "{name}");
+    }
+    set_opener(None);
+}

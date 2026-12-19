@@ -5,11 +5,10 @@
 //! `TextCounter`: text characters, because file sizes mostly measure images,
 //! fonts and markup, and page counts need the book opened. It is most of a
 //! metadata read's time, on the library worker only.
-use super::{Metadata, squash};
+use super::{Metadata, source, squash};
 use anyhow::{Context, Result, ensure};
 use quick_xml::{Reader, events::Event};
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::fs::File;
 use std::io::{BufReader, Read, Seek};
 use std::path::Path;
 use zip::ZipArchive;
@@ -248,8 +247,8 @@ pub fn refuse_drm(path: &Path) -> Result<()> {
 /// Buffered: the central directory is many tiny reads, each a syscall (and a
 /// FUSE round trip on the Kindle) unbuffered. A seek drops the buffer, so
 /// each entry read refills it.
-pub(super) fn open(path: &Path) -> Result<ZipArchive<BufReader<File>>> {
-    let zip = ZipArchive::new(BufReader::with_capacity(BUFFER, File::open(path)?))?;
+pub(super) fn open(path: &Path) -> Result<ZipArchive<BufReader<source::Reader>>> {
+    let zip = ZipArchive::new(BufReader::with_capacity(BUFFER, source::open(path)?))?;
     ensure!(zip.len() <= 50_000, "too many EPUB entries");
     Ok(zip)
 }

@@ -12,6 +12,9 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cerrno>
+#include <sys/stat.h>
+#include <unistd.h>
 
 #include "lvdocview.h"
 #include "lvdrawbuf.h"
@@ -2178,20 +2181,95 @@ void verso_cre_set_size(VersoCreDoc *doc, int width, int height) {
     }
 }
 
+// Default hyphenation language: the book's own (e.g. "ru", "en-GB"),
+// else the caller's (a TXT declares none), else English.
+static void use_main_language(VersoCreDoc *doc, const char *fallback_lang) {
+    lString32 lang = doc->view->getLanguage();
+    if (lang.empty() && fallback_lang && *fallback_lang)
+        lang = Utf8ToUnicode(fallback_lang);
+    if (lang.empty())
+        lang = U"en";
+    TextLangMan::setMainLang(lang);
+    set_str(doc->view, PROP_TEXTLANG_MAIN_LANG, UnicodeToUtf8(lang).c_str());
+}
+
 int verso_cre_load(VersoCreDoc *doc, const char *path, const char *fallback_lang) {
     GUARD(-1, {
         forget_page(doc);
         if (!doc->view->LoadDocument(path) || !doc->view->getDocument())
             return -1;
-        // Default hyphenation language: the book's own (e.g. "ru", "en-GB"),
-        // else the caller's (a TXT declares none), else English.
-        lString32 lang = doc->view->getLanguage();
-        if (lang.empty() && fallback_lang && *fallback_lang)
-            lang = Utf8ToUnicode(fallback_lang);
-        if (lang.empty())
-            lang = U"en";
-        TextLangMan::setMainLang(lang);
-        set_str(doc->view, PROP_TEXTLANG_MAIN_LANG, UnicodeToUtf8(lang).c_str());
+        use_main_language(doc, fallback_lang);
+        return 0;
+    })
+}
+
+// A read-only file known by its descriptor, which it owns. It keeps its own
+// position and reads with pread: duplicated descriptors share one offset, and
+// other threads read the same book.
+class FdStream : public LVNamedStream {
+    int fd;
+    lvsize_t size;
+    lvpos_t pos = 0;
+
+public:
+    FdStream(int fd, lvsize_t size) : fd(fd), size(size) { m_mode = LVOM_READ; }
+    ~FdStream() override { close(fd); }
+    lverror_t Seek(lvoffset_t offset, lvseek_origin_t origin, lvpos_t *out) override {
+        int64_t base = origin == LVSEEK_SET ? 0 : origin == LVSEEK_CUR ? (int64_t)pos : (int64_t)size;
+        int64_t next = base + (int64_t)offset;
+        if (next < 0)
+            return LVERR_FAIL;
+        pos = (lvpos_t)next;
+        if (out)
+            *out = pos;
+        return LVERR_OK;
+    }
+    lverror_t SetSize(lvsize_t) override { return LVERR_NOTIMPL; }
+    lverror_t Read(void *buf, lvsize_t count, lvsize_t *out) override {
+        lvsize_t got = 0;
+        while (got < count) {
+            ssize_t n = pread(fd, (char *)buf + got, count - got, (off_t)(pos + got));
+            if (n < 0 && errno == EINTR)
+                continue;
+            if (n < 0) {
+                if (out)
+                    *out = 0;
+                return LVERR_FAIL;
+            }
+            if (n == 0)
+                break;
+            got += (lvsize_t)n;
+        }
+        pos += got;
+        if (out)
+            *out = got;
+        return LVERR_OK;
+    }
+    lverror_t Write(const void *, lvsize_t, lvsize_t *) override { return LVERR_NOTIMPL; }
+    bool Eof() override { return pos >= size; }
+};
+
+int verso_cre_load_fd(VersoCreDoc *doc, int fd, const char *file_name, const char *fallback_lang) {
+    struct stat st;
+    if (fd < 0)
+        return -1;
+    if (!doc || !file_name || !*file_name || fstat(fd, &st) != 0 || !S_ISREG(st.st_mode)) {
+        close(fd);
+        return -1;
+    }
+    GUARD(-1, {
+        LVStreamRef stream(new FdStream(fd, (lvsize_t)st.st_size));
+        forget_page(doc);
+        doc->view->Clear();
+        // What LoadDocument(path) notes: the name and checksum find the
+        // book's .cr3 cache.
+        CRPropRef props = doc->view->getDocProps();
+        props->setString(DOC_PROP_FILE_NAME, Utf8ToUnicode(file_name));
+        props->setString(DOC_PROP_FILE_SIZE, lString32::itoa((int)stream->GetSize()));
+        props->setHex(DOC_PROP_FILE_CRC32, stream->getcrc32());
+        if (!doc->view->LoadDocument(stream, false) || !doc->view->getDocument())
+            return -1;
+        use_main_language(doc, fallback_lang);
         return 0;
     })
 }
