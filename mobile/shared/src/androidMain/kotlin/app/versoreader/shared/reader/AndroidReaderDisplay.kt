@@ -1,6 +1,7 @@
 package app.versoreader.shared.reader
 
 import android.app.Activity
+import android.graphics.Color
 import android.graphics.Rect
 import android.os.Build
 import android.util.DisplayMetrics
@@ -15,6 +16,10 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import app.versoreader.shared.core.ReaderScreen
+
+// The scrims enableEdgeToEdge uses.
+private val LIGHT_SCRIM = Color.argb(0xe6, 0xff, 0xff, 0xff)
+private val DARK_SCRIM = Color.argb(0x80, 0x1b, 0x1b, 0x1b)
 
 /** The composition-side reader platform pieces; holds the activity it is shown in. */
 class AndroidReaderDisplay(private val activity: Activity) : ReaderDisplay {
@@ -94,19 +99,15 @@ class AndroidReaderDisplay(private val activity: Activity) : ReaderDisplay {
     @Composable
     override fun systemBarAppearance(lightBackground: Boolean) {
         val view = LocalView.current
-        DisposableEffect(view) {
-            val controller = WindowCompat.getInsetsController(activity.window, view)
-            val previousStatus = controller.isAppearanceLightStatusBars
-            val previousNav = controller.isAppearanceLightNavigationBars
-            onDispose {
-                controller.isAppearanceLightStatusBars = previousStatus
-                controller.isAppearanceLightNavigationBars = previousNav
-            }
-        }
         SideEffect {
             val controller = WindowCompat.getInsetsController(activity.window, view)
             controller.isAppearanceLightStatusBars = lightBackground
             controller.isAppearanceLightNavigationBars = lightBackground
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+                // Older phones draw a fixed scrim behind the buttons, which otherwise follows the phone's mode.
+                @Suppress("DEPRECATION")
+                activity.window.navigationBarColor = if (lightBackground) LIGHT_SCRIM else DARK_SCRIM
+            }
         }
     }
 

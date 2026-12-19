@@ -5,7 +5,7 @@ use std::path::Path;
 use std::sync::{Arc, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
-use verso_core::document::thread::Worker;
+use verso_core::document::thread::{Command, Worker};
 use verso_core::reader::offer::page_by_progress;
 
 use super::*;
@@ -559,7 +559,7 @@ fn a_book_that_does_not_open_says_why_and_lets_go() {
     drop(session);
 
     // A dead book thread ends the session, and the next book gets a new one.
-    let dead = Arc::new(BookThread::over(Worker::stub(), SCREEN));
+    let dead = Arc::new(BookThread::over(Worker::stub(), SCREEN).used_for_test());
     let running = shelf.app.book_thread.lock_unpoisoned().replace(dead.clone());
     let events = closed(&shelf.open("reader.epub"));
     assert!(events.contains(&ReaderEvent::WorkerGone), "{events:?}");
@@ -602,4 +602,23 @@ fn presented_prepares_dictionaries_for_the_book_language() {
     assert!(fresh.prepared_language_for_test().is_some());
     session.close_book().unwrap();
     closed(&session);
+}
+
+#[test]
+fn a_thread_started_for_fonts_gets_the_real_screen_once() {
+    let (worker, commands) = Worker::recording_stub();
+    let thread = BookThread::over(worker, ReaderScreen { width: 1, height: 1, dpi: 160 });
+    let phone = ReaderScreen { width: 1080, height: 2400, dpi: 420 };
+    thread.configure(phone);
+    thread.configure(phone);
+    let sent: Vec<_> = commands.try_iter().collect();
+    assert!(
+        matches!(sent[..], [Command::Configure { dpi: 420, page_budget }] if page_budget == phone.page_bytes()),
+        "one Configure with the phone's density and budget"
+    );
+}
+
+#[test]
+fn a_thread_that_died_before_any_session_is_replaced() {
+    assert!(BookThread::over(Worker::stub(), SCREEN).is_gone());
 }

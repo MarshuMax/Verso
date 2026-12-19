@@ -230,6 +230,12 @@ class SettingsViewModelTest {
         assertEquals(listOf(SettingsPage.Root, SettingsPage.Search), settings.state.value.path)
         assertEquals("night", settings.state.value.searchQuery)
         assertNull(settings.state.value.mark, "the tint doesn't replay on Back")
+
+        // Searching again from a result goes back to the same search instead of stacking another.
+        settings.openResult(SettingsTarget.Page(SettingsPage.Text), SettingIds.Paper)
+        settings.openSearch()
+        assertEquals(listOf(SettingsPage.Root, SettingsPage.Search), settings.state.value.path)
+        assertEquals("night", settings.state.value.searchQuery)
         assertEquals(searchKey, settings.state.value.path.mapIndexed { index, page ->
             settingsScrollKey(page, index + 1)
         }.last())

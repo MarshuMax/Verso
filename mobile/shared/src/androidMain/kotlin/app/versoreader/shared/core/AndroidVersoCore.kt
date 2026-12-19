@@ -647,7 +647,16 @@ class AndroidVersoCore(
 
     private suspend fun <T> onDispatcher(block: () -> T): T? = suspendCancellableCoroutine { continuation ->
         val posted = dispatcher.post {
-            if (continuation.isActive) continuation.resume(block())
+            if (continuation.isActive) {
+                // A caller left waiting would hang its screen.
+                val result = try {
+                    block()
+                } catch (t: Throwable) {
+                    VersoLog.e("VersoCore", "bridge call failed: $t")
+                    null
+                }
+                continuation.resume(result)
+            }
         }
         if (!posted && continuation.isActive) continuation.resume(null)
     }

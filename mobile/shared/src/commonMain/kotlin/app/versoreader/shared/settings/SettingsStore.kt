@@ -17,8 +17,8 @@ import kotlinx.coroutines.sync.withLock
  * The reader's quick sheet and the Settings pages share it, so a change in either
  * shows in both and rapid edits serialize instead of overwriting one another.
  */
-class SettingsStore(private val core: VersoCore, initial: PhoneSettings? = null) {
-    private val _settings = MutableStateFlow(initial)
+class SettingsStore(private val core: VersoCore) {
+    private val _settings = MutableStateFlow<PhoneSettings?>(null)
     val settings: StateFlow<PhoneSettings?> = _settings.asStateFlow()
 
     private val _fonts = MutableStateFlow<List<String>>(emptyList())

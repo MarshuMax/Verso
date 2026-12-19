@@ -155,6 +155,12 @@ data class ReaderActions(
     val onViewerImageDisposed: (ImageBitmap) -> Unit,
 )
 
+/** The paper the open book is drawn on; fixed pages keep their own white. */
+internal val ReaderUiState.paper: Theme
+    get() = if (layout?.fixed == true) Theme.Light else settings?.theme ?: Theme.Light
+
+internal val Theme.isLight: Boolean get() = this == Theme.Light || this == Theme.Sepia
+
 /** The reading screen: the current page, tap zones, swipes, selection and the bars. */
 @Composable
 fun ReaderScreen(
@@ -164,10 +170,7 @@ fun ReaderScreen(
     actions: ReaderActions,
     display: ReaderDisplay? = null,
 ) {
-    val fixed = state.layout?.fixed == true
-    val theme = if (fixed) Theme.Light else state.settings?.theme ?: Theme.Light
-    val lightBackground = theme == Theme.Light || theme == Theme.Sepia
-    display?.systemBarAppearance(lightBackground)
+    val theme = state.paper
     val density = LocalDensity.current
     val gapPx = with(density) { HANDLE_GAP.toPx() }
     val targetRadiusPx = with(density) { 24.dp.toPx() }

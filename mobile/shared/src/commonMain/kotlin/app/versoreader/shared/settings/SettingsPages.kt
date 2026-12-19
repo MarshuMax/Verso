@@ -523,6 +523,7 @@ private fun licenseRows(): List<SettingRow> = listOf(
     SettingParagraph("license-icons", key("settings-license-icons")),
     SettingParagraph("license-engines", key("settings-license-engines")),
     SettingParagraph("license-libraries", key("settings-license-libraries")),
+    SettingParagraph("license-data", key("settings-license-data")),
     SettingParagraph("license-deps", key("settings-license-deps")),
 )
 

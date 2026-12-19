@@ -20,6 +20,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
@@ -32,14 +33,12 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
-import app.versoreader.shared.core.AppLanguageState
 import app.versoreader.shared.core.AppearanceMode
 import app.versoreader.shared.core.AppearancePalette
 import app.versoreader.shared.core.BatteryMonitor
 import app.versoreader.shared.core.BookItem
 import app.versoreader.shared.core.EnglishLanguagePlatform
 import app.versoreader.shared.core.LanguagePlatform
-import app.versoreader.shared.core.PhoneSettings
 import app.versoreader.shared.core.Sharing
 import app.versoreader.shared.core.VersoCore
 import app.versoreader.shared.design.InterfaceMode
@@ -66,6 +65,8 @@ import app.versoreader.shared.reader.ReaderActions
 import app.versoreader.shared.reader.ReaderDisplay
 import app.versoreader.shared.reader.ReaderScreen
 import app.versoreader.shared.reader.ReaderViewModel
+import app.versoreader.shared.reader.isLight
+import app.versoreader.shared.reader.paper
 import app.versoreader.shared.reader.readerFailureSpec
 import app.versoreader.shared.settings.SettingsActions
 import app.versoreader.shared.settings.SettingsPage
@@ -95,9 +96,10 @@ fun App(
     mode: InterfaceMode? = null,
     reducedMotion: Boolean = false,
     languagePlatform: LanguagePlatform = EnglishLanguagePlatform,
-    initialSettings: PhoneSettings? = null,
-    initialLanguage: AppLanguageState? = null,
     appVersion: String = "",
+    /** A layout direction to use instead of the app language's. */
+    rightToLeft: Boolean? = null,
+    onReady: () -> Unit = {},
 ) {
     val strings = core.strings.collectAsState().value
     val openError = core.openError.collectAsState().value
@@ -107,7 +109,7 @@ fun App(
         key = "settings:$coreKey",
         factory = viewModelFactory {
             initializer {
-                SettingsViewModel(core, languagePlatform, initialSettings, initialLanguage)
+                SettingsViewModel(core, languagePlatform)
             }
         },
     )
@@ -116,7 +118,9 @@ fun App(
     val currentStrings = strings
     // Draw nothing until settings and language are ready, so the first frame already
     // has the saved palette, mode and strings instead of flashing defaults.
-    if (currentStrings == null || (openError == null && (phoneSettings == null || !language.ready))) return
+    // Settings that can't be read still leave a usable app with the default look.
+    if (currentStrings == null || (openError == null && !language.ready)) return
+    SideEffect(onReady)
     val palette = when (phoneSettings?.appPalette ?: AppearancePalette.Modern) {
         AppearancePalette.Modern -> Palette.Modern
         AppearancePalette.Warm -> Palette.Warm
@@ -132,8 +136,7 @@ fun App(
         InterfaceMode.Light -> false
         InterfaceMode.Dark, InterfaceMode.Black -> true
     }
-    readerDisplay.systemBarAppearance(lightBackground = !dark)
-    val direction = if (isRtlLanguage(currentStrings.code)) LayoutDirection.Rtl else LayoutDirection.Ltr
+    val direction = if (rightToLeft ?: isRtlLanguage(currentStrings.code)) LayoutDirection.Rtl else LayoutDirection.Ltr
     VersoTheme(palette = palette, mode = resolvedMode) {
         Surface(modifier = Modifier.fillMaxSize()) {
             CompositionLocalProvider(
@@ -142,6 +145,7 @@ fun App(
                 LocalLayoutDirection provides direction,
             ) {
                 if (openError != null) {
+                    readerDisplay.systemBarAppearance(lightBackground = !dark)
                     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         Text(text = tr("open-failed"))
                     }
@@ -292,10 +296,16 @@ fun App(
                     val covered = modal || target.destination == Destination.Dictionaries ||
                         target.destination.isSettings
                     SideEffect { readerViewModel.setAppScreenCovered(covered) }
+                    readerDisplay.systemBarAppearance(
+                        if (target.destination == Destination.Reader) readerState.paper.isLight else !dark,
+                    )
                     readerDisplay.immersive(
                         target.destination == Destination.Reader && !covered && !readerState.barsVisible,
                     )
-                    val settingsScrollKeys = remember { mutableSetOf<String>() }
+                    var linkFailed by remember { mutableStateOf(false) }
+                    val settingsScrollKeys = rememberSaveable(
+                        saver = listSaver<MutableSet<String>, String>({ it.toList() }, { it.toMutableSet() }),
+                    ) { mutableSetOf() }
                     LaunchedEffect(settingsState.path) {
                         val keys = settingsState.path.mapIndexed { index, page ->
                             settingsScrollKey(page, index + 1)
@@ -422,7 +432,7 @@ fun App(
                                             }
                                         },
                                         onToggle = settingsViewModel::onToggle,
-                                        onOpenLink = { url -> linkOpener.open(url) },
+                                        onOpenLink = { url -> linkFailed = !linkOpener.open(url) },
                                         onMarkFinished = settingsViewModel::finishMark,
                                     )
                                 }
@@ -477,6 +487,15 @@ fun App(
                             onDismissSummary = importViewModel::dismissSummary,
                             onCancelProgress = importViewModel::cancelBatch,
                             onNoticeShown = importViewModel::noticeShown,
+                        )
+                    }
+                    if (linkFailed) {
+                        AlertDialog(
+                            onDismissRequest = { linkFailed = false },
+                            text = { Text(tr("reader-error-external-link-failed")) },
+                            confirmButton = {
+                                TextButton(onClick = { linkFailed = false }) { Text(tr("common-done")) }
+                            },
                         )
                     }
                     val failure = readerState.failure

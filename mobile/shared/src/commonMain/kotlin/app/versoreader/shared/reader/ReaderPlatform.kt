@@ -46,7 +46,7 @@ interface ReaderDisplay {
     @Composable
     fun immersive(active: Boolean)
 
-    /** Matches system bar icon contrast to a light or dark reader background, restoring on dispose. */
+    /** Matches the system bars to a light or dark background; called once, for the screen on top. */
     @Composable
     fun systemBarAppearance(lightBackground: Boolean) {}
 

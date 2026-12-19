@@ -242,8 +242,8 @@ private fun SearchTopBar(
                 BasicTextField(
                     value = text,
                     onValueChange = {
-                        text = it
-                        onQueryChange(it)
+                        text = it.take(SEARCH_QUERY_MAX)
+                        onQueryChange(text)
                     },
                     modifier = Modifier.weight(1f).heightIn(min = Layout.touchTarget)
                         .focusRequester(focusRequester)

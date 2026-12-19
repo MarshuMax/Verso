@@ -97,6 +97,13 @@ impl BookThread {
         }
     }
 
+    /// As if a session had used the thread, so only a session finds it gone.
+    #[cfg(test)]
+    pub(super) fn used_for_test(self) -> Self {
+        self.lease.store(1, Ordering::SeqCst);
+        self
+    }
+
     pub(super) fn send(&self, command: Command) {
         self.worker.lock_unpoisoned().send(command);
     }
@@ -113,10 +120,11 @@ impl BookThread {
     }
 
     pub(super) fn drain(&self, lease: u64) -> Vec<Reply> {
+        // Checked under the lock, so a newer session's replies can't be taken.
+        let worker = self.worker.lock_unpoisoned();
         if lease != self.lease.load(Ordering::SeqCst) {
             return Vec::new();
         }
-        let worker = self.worker.lock_unpoisoned();
         let replies = worker.drain();
         if worker.is_gone() {
             self.gone.store(true, Ordering::SeqCst);
@@ -124,8 +132,12 @@ impl BookThread {
         replies
     }
 
-    /// The thread ended, as a session's drain found it.
+    /// The thread ended, as a session's drain found it. Before the first
+    /// session nobody drains it, so this does.
     pub(crate) fn is_gone(&self) -> bool {
+        if self.lease.load(Ordering::SeqCst) == 0 {
+            self.drain(0);
+        }
         self.gone.load(Ordering::SeqCst)
     }
 

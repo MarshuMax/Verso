@@ -20,6 +20,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
+internal const val SEARCH_QUERY_MAX = 100
+
 /** A row to scroll to and tint briefly after opening it from search. */
 data class SettingsMark(
     val page: SettingsPage,
@@ -50,14 +52,12 @@ data class SettingsUiState(
 class SettingsViewModel(
     private val core: VersoCore,
     private val languagePlatform: LanguagePlatform = EnglishLanguagePlatform,
-    initialSettings: PhoneSettings? = null,
-    initialLanguage: AppLanguageState? = null,
-    val store: SettingsStore = SettingsStore(core, initialSettings),
+    val store: SettingsStore = SettingsStore(core),
 ) : ViewModel() {
     private val _state = MutableStateFlow(SettingsUiState())
     val state: StateFlow<SettingsUiState> = _state.asStateFlow()
 
-    private val _language = MutableStateFlow(initialLanguage ?: AppLanguageState())
+    private val _language = MutableStateFlow(AppLanguageState())
     val language: StateFlow<AppLanguageState> = _language.asStateFlow()
 
     val settings: StateFlow<PhoneSettings?> get() = store.settings
@@ -70,10 +70,7 @@ class SettingsViewModel(
     private var focusCounter = 0L
 
     init {
-        viewModelScope.launch {
-            store.load()
-            refreshLanguage()
-        }
+        viewModelScope.launch { refreshLanguage() }
         viewModelScope.launch {
             languagePlatform.changes.drop(1).collect { refreshLanguage() }
         }
@@ -84,8 +81,7 @@ class SettingsViewModel(
     }
 
     private suspend fun resolveLanguage() {
-        val current = store.load() ?: return
-        _language.value = resolveAppLanguage(core, languagePlatform, current.language)
+        _language.value = resolveAppLanguage(core, languagePlatform, store.load()?.language)
     }
 
     /** Switches the interface language live, without touching reading or book settings. */
@@ -122,10 +118,12 @@ class SettingsViewModel(
         publish(page)
     }
 
-    /** Opens search over the current settings page with a fresh query and focused field. */
-    fun openSearch(query: String = "") {
+    /** Opens search over the current page with a focused field, or goes back to the search this page came from. */
+    fun openSearch() {
         if (stack.isEmpty()) return
-        if (stack.lastOrNull() != SettingsPage.Search) stack += SettingsPage.Search
+        val open = stack.indexOf(SettingsPage.Search)
+        val query = if (open >= 0) _state.value.searchQuery else ""
+        if (open >= 0) stack.subList(open + 1, stack.size).clear() else stack += SettingsPage.Search
         focusCounter += 1
         publish(SettingsPage.Search, query = query, focusToken = focusCounter)
         viewModelScope.launch { store.refreshFonts() }
@@ -133,7 +131,7 @@ class SettingsViewModel(
 
     fun setSearchQuery(query: String) {
         if (_state.value.page != SettingsPage.Search) return
-        _state.value = _state.value.copy(searchQuery = query)
+        _state.value = _state.value.copy(searchQuery = query.take(SEARCH_QUERY_MAX))
     }
 
     fun clearSearch() {

@@ -52,6 +52,7 @@ val stageEngineAssets = tasks.register<Sync>("stageEngineAssets") {
         "third_party/hunspell/COPYING.MPL" to "Hunspell-MPL-1.1.txt",
         "third_party/hunspell/license.hunspell" to "Hunspell-license.txt",
         "third_party/hunspell/license.myspell" to "MySpell-license.txt",
+        "assets/wordforms/WordNet-LICENSE.txt" to "WordNet-LICENSE.txt",
         "crates/crengine-sys/lunasvg/LICENSE" to "LunaSVG-LICENSE.txt",
         "crates/crengine-sys/lunasvg/3rdparty/plutovg/FTL.TXT" to "plutovg-FTL.txt",
     )
@@ -160,6 +161,11 @@ tasks.register("verifyReleaseHygiene") {
             val fixtureAssets = entries.map { it.name }.filter { it.startsWith("assets/debug-fixtures/") }
             if (fixtureAssets.isNotEmpty()) {
                 error("release APK must not contain debug fixtures: $fixtureAssets")
+            }
+            for (entry in entries.filter { it.name.endsWith("/libverso_mobile.so") }) {
+                val text = zip.getInputStream(entry).use { String(it.readBytes(), Charsets.ISO_8859_1) }
+                // "Continue reading" in the Spanish test locale.
+                if (text.contains("Seguir leyendo")) error("release ${entry.name} must not contain the fixture locale")
             }
             for (entry in entries.filter { it.name.endsWith(".dex") }) {
                 val bytes = zip.getInputStream(entry).use { it.readBytes() }
