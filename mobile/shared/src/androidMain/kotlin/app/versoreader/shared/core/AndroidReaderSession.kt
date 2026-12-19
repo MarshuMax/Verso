@@ -290,6 +290,11 @@ private fun RustReaderFailure.toModel() = when (this) {
     RustReaderFailure.DAMAGED -> ReaderFailure.Damaged
     RustReaderFailure.STATE_UNREADABLE -> ReaderFailure.StateUnreadable
     RustReaderFailure.ENGINE -> ReaderFailure.Engine
+    RustReaderFailure.LINKED_MISSING -> ReaderFailure.LinkedMissing
+    RustReaderFailure.LINKED_ACCESS -> ReaderFailure.LinkedAccess
+    RustReaderFailure.LINKED_CHANGED -> ReaderFailure.LinkedChanged
+    RustReaderFailure.LINKED_UNAVAILABLE -> ReaderFailure.LinkedUnavailable
+    RustReaderFailure.LINKED_NO_SPACE -> ReaderFailure.LinkedNoSpace
 }
 
 private fun HighlightStyle.toRust() = when (this) {

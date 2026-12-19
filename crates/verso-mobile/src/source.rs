@@ -13,6 +13,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use serde::{Deserialize, Serialize};
+use verso_core::library::format::BookFormat;
 use verso_core::library::intake::Hasher;
 use verso_core::library::source::{self, Opener};
 use verso_core::library::worker::Worker;
@@ -22,11 +23,15 @@ use verso_core::store::{atomic, read_checked};
 
 use crate::{ImportError, import};
 
-/// The only provider call. The tree URI and document ID are opaque to Rust.
+/// The only provider calls. The tree URI and document ID are opaque to Rust.
+/// Both may block and come from threads that may be left behind.
 #[uniffi::export(rust, foreign)]
 pub trait BookSource: Send + Sync {
     /// A detached read-only descriptor that Rust owns and closes, or a negative errno.
     fn open_book(&self, tree_uri: String, document_id: String) -> i32;
+    /// The document's modification time now, read as for a listing. None when
+    /// the provider doesn't know it or doesn't say.
+    fn modified_ms(&self, tree_uri: String, document_id: String) -> Option<u64>;
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
@@ -36,6 +41,22 @@ pub struct LinkedDocument {
     pub name: String,
     pub size: Option<u64>,
     pub modified_ms: Option<u64>,
+    /// The provider's MIME type. It only names the format of a file whose
+    /// name doesn't, and is dropped for every other: providers get it wrong.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[uniffi(default = None)]
+    pub mime_type: Option<String>,
+}
+
+impl LinkedDocument {
+    /// The file name in the display path: the document's own, with the
+    /// extension of its type when it has none, as an import names it.
+    fn file_name(&self) -> String {
+        match self.mime_type.as_deref().and_then(import::mime_extension) {
+            Some(extension) => format!("{}.{extension}", self.name),
+            None => self.name.clone(),
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
@@ -77,15 +98,22 @@ pub(crate) struct Links {
     prefix: PathBuf,
     directory: OnceLock<Result<Mutex<Arc<Directory>>, String>>,
     pending: Mutex<Option<(PathBuf, Route)>>,
+    /// Paths whose document was found changed: the next listing reads them
+    /// again, even one with the old size and date.
+    stale: Mutex<HashSet<PathBuf>>,
     registration: Mutex<Option<source::Registration>>,
 }
 
 struct PhoneOpener(std::sync::Weak<Links>, Arc<dyn BookSource>);
 impl PhoneOpener {
+    fn links(&self) -> io::Result<Arc<Links>> {
+        self.0.upgrade().ok_or(io::ErrorKind::NotConnected.into())
+    }
+
     fn route(&self, path: &Path) -> io::Result<Route> {
-        let links = self.0.upgrade().ok_or(io::ErrorKind::NotFound)?;
-        if let Some((_, route)) = links.pending.lock_unpoisoned().as_ref().filter(|(p, _)| p == path) {
-            return Ok(route.clone());
+        let links = self.links()?;
+        if let Some(route) = links.pending(path) {
+            return Ok(route);
         }
         links
             .directory()
@@ -94,22 +122,48 @@ impl PhoneOpener {
             .routes
             .get(path)
             .cloned()
-            .ok_or(io::ErrorKind::NotFound.into())
+            // The library names it, so a newer listing replaced the route.
+            .ok_or_else(|| source::stale("the document was listed again"))
     }
 }
 
 impl Opener for PhoneOpener {
     fn open(&self, path: &Path) -> io::Result<File> {
         let route = self.route(path)?;
-        let mut error = io::Error::from(io::ErrorKind::NotFound);
+        let mut error: Option<io::Error> = None;
         for uri in route.grants {
             match self.1.open_book(uri, route.document.id.clone()) {
                 // SAFETY: Kotlin detached the descriptor for us.
                 fd if fd >= 0 => return Ok(unsafe { File::from_raw_fd(fd) }),
-                errno => error = io::Error::from_raw_os_error(errno.saturating_neg()),
+                errno => {
+                    let failed = io::Error::from_raw_os_error(errno.saturating_neg());
+                    // A grant that still works and finds nothing says the most.
+                    if error.is_none() || failed.kind() == io::ErrorKind::NotFound {
+                        error = Some(failed);
+                    }
+                }
             }
         }
-        Err(error)
+        Err(error.unwrap_or_else(|| io::ErrorKind::PermissionDenied.into()))
+    }
+
+    fn check(&self, path: &Path, size: u64) -> io::Result<()> {
+        let links = self.links()?;
+        // Being added: what is read now becomes what is expected.
+        if links.pending(path).is_some() {
+            return Ok(());
+        }
+        let route = self.route(path)?;
+        let moved_on = || {
+            let listed = route.document.modified_ms?;
+            let now = route.grants.iter().find_map(|uri| self.1.modified_ms(uri.clone(), route.document.id.clone()))?;
+            Some(now != listed)
+        };
+        if size != route.size || moved_on() == Some(true) {
+            links.stale.lock_unpoisoned().insert(path.to_owned());
+            return Err(source::stale("the document changed since it was listed"));
+        }
+        Ok(())
     }
 
     fn stamp(&self, path: &Path) -> io::Result<Stamp> {
@@ -137,9 +191,14 @@ impl Links {
             file,
             prefix,
             pending: Mutex::default(),
+            stale: Mutex::default(),
             directory: OnceLock::new(),
             registration: Mutex::new(None),
         })
+    }
+
+    fn pending(&self, path: &Path) -> Option<Route> {
+        self.pending.lock_unpoisoned().as_ref().filter(|(p, _)| p == path).map(|(_, route)| route.clone())
     }
 
     /// Called only on workers. A reader racing initial restoration can also
@@ -209,7 +268,10 @@ impl Links {
             } else {
                 directory.folders.push(folder.clone());
             }
-            for document in listing.documents {
+            for mut document in listing.documents {
+                if BookFormat::is_book(Path::new(&document.name)) {
+                    document.mime_type = None;
+                }
                 let valid = |name: &str| !matches!(name, "" | "." | "..") && !name.contains(['/', '\\', '\0']);
                 if document.id.is_empty() || !valid(&document.name) || !document.folders.iter().all(|f| valid(f)) {
                     return Err(ImportError::InvalidName);
@@ -252,6 +314,7 @@ impl Links {
                 if doc.size.is_some()
                     && doc.modified_ms.is_some()
                     && *doc == last.document
+                    && !self.stale.lock_unpoisoned().contains(path)
                     && previous.get(path).is_some_and(|b| b.available)
                 {
                     route.previous = None;
@@ -266,7 +329,7 @@ impl Links {
                 directory.next = directory.next.checked_add(1).ok_or_else(|| invalid("linked path limit"))?;
                 let mut path = self.prefix.join(directory.next.to_string());
                 path.extend(&route.document.folders);
-                path.push(&route.document.name);
+                path.push(route.document.file_name());
                 if !previous.contains_key(&path) && !directory.routes.contains_key(&path) {
                     break path;
                 }
@@ -286,6 +349,7 @@ impl Links {
             .map(|(path, _)| path.clone())
             .collect::<Vec<_>>();
         atomic(&self.file, &directory).map_err(invalid)?;
+        self.stale.lock_unpoisoned().retain(|path| directory.routes.contains_key(path));
         *live.lock_unpoisoned() = Arc::new(directory);
         let saved = Arc::new(std::sync::atomic::AtomicBool::new(false));
         worker.apply_sync(vec![PathChange::Linked { incoming, missing, saved: saved.clone() }]);

@@ -11,6 +11,11 @@ internal fun readerFailureSpec(reason: ReaderFailure): MessageSpec = when (reaso
     ReaderFailure.Damaged -> MessageSpec("reader-error-damaged")
     ReaderFailure.StateUnreadable -> MessageSpec("reader-error-state-unreadable")
     ReaderFailure.Engine -> MessageSpec("reader-error-engine")
+    ReaderFailure.LinkedMissing -> MessageSpec("reader-error-linked-missing")
+    ReaderFailure.LinkedAccess -> MessageSpec("reader-error-linked-access")
+    ReaderFailure.LinkedChanged -> MessageSpec("reader-error-linked-changed")
+    ReaderFailure.LinkedUnavailable -> MessageSpec("reader-error-linked-unavailable")
+    ReaderFailure.LinkedNoSpace -> MessageSpec("reader-error-linked-no-space")
 }
 
 /** A short reader notice for a failed page or layout, or a failed save. */

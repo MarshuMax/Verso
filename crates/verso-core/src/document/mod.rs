@@ -83,6 +83,8 @@ pub enum Refused {
     Drm,
     /// A PDF that needs a password.
     Password,
+    /// A linked book that changed since it was added.
+    Changed,
 }
 
 impl Refused {
@@ -90,6 +92,8 @@ impl Refused {
     pub fn of(error: &anyhow::Error) -> Option<Self> {
         if error.is::<crate::library::epub::DrmProtected>() {
             Some(Self::Drm)
+        } else if crate::library::source::is_stale(error) {
+            Some(Self::Changed)
         } else {
             error.is::<pdf::PasswordProtected>().then_some(Self::Password)
         }

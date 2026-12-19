@@ -13,6 +13,11 @@
 //! descriptors share one offset. A provider that only streams is copied once
 //! to a file with no name ([`Staging`]), which the system frees on close or
 //! when the process dies.
+//!
+//! What the provider gives is checked against what was added
+//! ([`Opener::check`]), so a place or highlight never lands in other bytes.
+//! Its calls can hang and can't be interrupted, only left behind: [`Calls`]
+//! limits how many do, and keeps some for the reader.
 
 use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom, Write};
@@ -20,22 +25,36 @@ use std::os::fd::{AsRawFd, OwnedFd};
 use std::os::unix::fs::FileExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, RwLock, mpsc};
-use std::time::Duration;
+use std::sync::{Arc, Condvar, Mutex, RwLock, mpsc};
+use std::time::{Duration, Instant, SystemTime};
 
 use super::Stamp;
-use super::intake::{Space, StrideReservation};
+use super::intake::{self, Space, StrideReservation};
 use crate::lock::MutexExt;
 
 /// Where linked books' display paths start.
 pub const ROOT: &str = "/verso-linked";
 /// How often a wait on a slow provider looks at its stop flag.
 const PATIENCE: Duration = Duration::from_millis(50);
+/// How long background work waits for an answer, and a new staged copy for
+/// the last one to go. A reader waits for its answer until it is closed.
+const ANSWER: Duration = Duration::from_secs(30);
+/// How long anyone waits while hung calls hold every place.
+const PLACE: Duration = if cfg!(test) { Duration::from_millis(300) } else { Duration::from_secs(5) };
+/// Calls a provider may have outstanding, hung ones included.
+const CALLS: usize = 4;
+/// Of those, how many background work may hold: the rest are the reader's.
+const BACKGROUND_CALLS: usize = 2;
 
-/// The app's provider. Calls may block; both come from worker threads.
+/// The app's provider.
 pub trait Opener: Send + Sync {
-    /// A new read-only descriptor with an offset of its own.
+    /// A new read-only descriptor with an offset of its own. May block; it
+    /// runs on a thread that can be left behind.
     fn open(&self, path: &Path) -> io::Result<File>;
+    /// Fails with [`stale`] when what `open` gave, `size` bytes long, isn't
+    /// the book that was added at `path`. May block, as `open`.
+    fn check(&self, path: &Path, size: u64) -> io::Result<()>;
+    /// The stamp the book was added with, without asking the provider.
     fn stamp(&self, path: &Path) -> io::Result<Stamp>;
 }
 
@@ -46,14 +65,135 @@ pub struct Staging<'a> {
     pub limit: u64,
 }
 
+/// The book changed since it was added. It must be added again before it is
+/// read, or its saved state would be applied to other content.
+pub fn stale(why: &str) -> io::Error {
+    io::Error::new(io::ErrorKind::StaleNetworkFileHandle, why)
+}
+
+/// Whether `error` comes from [`stale`].
+pub fn is_stale(error: &anyhow::Error) -> bool {
+    error
+        .chain()
+        .filter_map(|e| e.downcast_ref::<io::Error>())
+        .any(|e| e.kind() == io::ErrorKind::StaleNetworkFileHandle)
+}
+
 struct HeldFile {
     id: u64,
     path: PathBuf,
     file: Arc<File>,
+    seen: Option<(u64, SystemTime)>,
+}
+
+/// Who waits for the provider.
+#[derive(Clone, Copy)]
+enum Caller<'a> {
+    /// A book being opened, until this is set.
+    Reader(&'a AtomicBool),
+    Background,
+}
+
+/// The provider calls that haven't returned.
+#[derive(Default)]
+struct Calls {
+    out: Mutex<usize>,
+    returned: Condvar,
+}
+
+/// One outstanding call's place, given back when the call returns.
+struct Place(Arc<Calls>);
+
+impl Calls {
+    fn place(self: &Arc<Self>, caller: Caller) -> io::Result<Place> {
+        let limit = if matches!(caller, Caller::Background) { BACKGROUND_CALLS } else { CALLS };
+        let asked = Instant::now();
+        let mut out = self.out.lock_unpoisoned();
+        while *out >= limit {
+            if caller.stopped() {
+                return Err(io::ErrorKind::Interrupted.into());
+            }
+            if asked.elapsed() >= PLACE {
+                return Err(io::Error::new(io::ErrorKind::TimedOut, "the provider isn't answering earlier calls"));
+            }
+            out = self.returned.wait_timeout(out, PATIENCE).unwrap_or_else(|e| e.into_inner()).0;
+        }
+        *out += 1;
+        Ok(Place(self.clone()))
+    }
+}
+
+impl Drop for Place {
+    fn drop(&mut self) {
+        *self.0.out.lock_unpoisoned() -= 1;
+        self.0.returned.notify_all();
+    }
+}
+
+impl Caller<'_> {
+    fn stopped(self) -> bool {
+        matches!(self, Self::Reader(stop) if stop.load(Ordering::Relaxed))
+    }
+}
+
+#[derive(Clone)]
+struct Provider {
+    prefix: PathBuf,
+    opener: Arc<dyn Opener>,
+    calls: Arc<Calls>,
+}
+
+impl Provider {
+    fn new(prefix: PathBuf, opener: Arc<dyn Opener>) -> Self {
+        Self { prefix, opener, calls: Arc::default() }
+    }
+
+    /// Runs `call` on a thread of its own. What a call left behind returns
+    /// too late is dropped with its reply, which closes a descriptor.
+    fn ask<T: Send + 'static>(
+        &self,
+        caller: Caller,
+        call: impl FnOnce(&dyn Opener) -> io::Result<T> + Send + 'static,
+    ) -> io::Result<T> {
+        let place = self.calls.place(caller)?;
+        let opener = self.opener.clone();
+        let (tx, rx) = mpsc::channel();
+        std::thread::Builder::new().name("verso-source".into()).spawn(move || {
+            let _place = place;
+            let _ = tx.send(call(&*opener));
+        })?;
+        let asked = Instant::now();
+        loop {
+            if caller.stopped() {
+                return Err(io::ErrorKind::Interrupted.into());
+            }
+            if matches!(caller, Caller::Background) && asked.elapsed() >= ANSWER {
+                return Err(io::Error::new(io::ErrorKind::TimedOut, "the provider didn't answer"));
+            }
+            match rx.recv_timeout(PATIENCE) {
+                Ok(answer) => return answer,
+                Err(mpsc::RecvTimeoutError::Timeout) => {}
+                Err(mpsc::RecvTimeoutError::Disconnected) => return Err(io::Error::other("the provider failed")),
+            }
+        }
+    }
+
+    /// The book's descriptor, checked unless it is a stream, whose length
+    /// isn't known yet.
+    fn open(&self, path: &Path, caller: Caller) -> io::Result<File> {
+        let path = path.to_owned();
+        self.ask(caller, move |opener| {
+            let file = opener.open(&path)?;
+            if is_seekable(&file) {
+                opener.check(&path, file.metadata()?.len())?;
+            }
+            Ok(file)
+        })
+    }
 }
 
 struct Sources {
-    openers: RwLock<Vec<(PathBuf, Arc<dyn Opener>)>>,
+    openers: RwLock<Vec<Provider>>,
     held: Mutex<Vec<HeldFile>>,
     next: AtomicU64,
 }
@@ -67,16 +207,16 @@ pub struct Registration(PathBuf);
 
 pub fn register(prefix: PathBuf, opener: Arc<dyn Opener>) -> io::Result<Registration> {
     let mut openers = SOURCES.openers.write().unwrap_or_else(|e| e.into_inner());
-    if !is_linked(&prefix) || openers.iter().any(|(p, _)| prefix.starts_with(p) || p.starts_with(&prefix)) {
+    if !is_linked(&prefix) || openers.iter().any(|p| prefix.starts_with(&p.prefix) || p.prefix.starts_with(&prefix)) {
         return Err(io::ErrorKind::AlreadyExists.into());
     }
-    openers.push((prefix.clone(), opener));
+    openers.push(Provider::new(prefix.clone(), opener));
     Ok(Registration(prefix))
 }
 
 impl Drop for Registration {
     fn drop(&mut self) {
-        SOURCES.openers.write().unwrap_or_else(|e| e.into_inner()).retain(|(p, _)| p != &self.0);
+        SOURCES.openers.write().unwrap_or_else(|e| e.into_inner()).retain(|p| p.prefix != self.0);
     }
 }
 
@@ -156,7 +296,7 @@ pub fn descriptor(path: &Path) -> io::Result<Option<OwnedFd>> {
 /// The book's size and modified time.
 pub fn stamp(path: &Path) -> io::Result<Stamp> {
     if is_linked(path) {
-        return SOURCES.opener(path)?.stamp(path);
+        return SOURCES.provider(path)?.opener.stamp(path);
     }
     let meta = std::fs::metadata(path)?;
     if !meta.is_file() {
@@ -172,61 +312,61 @@ pub fn hold(path: &Path, staging: &Staging, stop: &AtomicBool) -> io::Result<Hel
 }
 
 impl Sources {
-    fn opener(&self, path: &Path) -> io::Result<Arc<dyn Opener>> {
+    fn provider(&self, path: &Path) -> io::Result<Provider> {
         self.openers
             .read()
             .unwrap_or_else(|e| e.into_inner())
             .iter()
-            .find(|(prefix, _)| path.starts_with(prefix))
-            .map(|(_, o)| o.clone())
-            .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no document provider"))
+            .find(|p| path.starts_with(&p.prefix))
+            .cloned()
+            .ok_or_else(|| io::Error::new(io::ErrorKind::NotConnected, "no document provider"))
     }
 
-    fn held(&self, path: &Path) -> Option<Arc<File>> {
-        self.held.lock_unpoisoned().iter().find(|held| held.path == path).map(|held| held.file.clone())
+    /// The open book's file, unless it was written over since it was opened:
+    /// laying that out would put the saved place in other content.
+    fn held(&self, path: &Path) -> io::Result<Option<Arc<File>>> {
+        let held = self.held.lock_unpoisoned();
+        let Some(held) = held.iter().find(|held| held.path == path) else { return Ok(None) };
+        // A file that can't say (its storage went) fails in the reading.
+        match (held.seen, seen(&held.file)) {
+            (Some(then), Some(now)) if then != now => Err(stale("the open book was written over")),
+            _ => Ok(Some(held.file.clone())),
+        }
     }
 
     fn open(&self, path: &Path) -> io::Result<Reader> {
-        if let Some(file) = self.held(path) {
+        if let Some(file) = self.held(path)? {
             return Ok(Reader::Held { file, at: 0 });
         }
-        seekable(self.opener(path)?.open(path)?).map(Reader::File)
+        seekable(self.provider(path)?.open(path, Caller::Background)?).map(Reader::File)
     }
 
     fn descriptor(&self, path: &Path) -> io::Result<OwnedFd> {
-        match self.held(path) {
+        match self.held(path)? {
             Some(file) => Ok(file.try_clone()?.into()),
-            None => Ok(seekable(self.opener(path)?.open(path)?)?.into()),
+            None => Ok(seekable(self.provider(path)?.open(path, Caller::Background)?)?.into()),
         }
     }
 
     fn hold(&'static self, path: &Path, staging: &Staging, stop: &AtomicBool) -> io::Result<Held> {
-        let file = open_within(self.opener(path)?, path, stop)?;
-        let file = if is_seekable(&file) { file } else { stage(file, staging, stop)? };
+        let provider = self.provider(path)?;
+        let mut file = provider.open(path, Caller::Reader(stop))?;
+        if !is_seekable(&file) {
+            file = stage(file, staging, stop)?;
+            let (path, size) = (path.to_owned(), file.metadata()?.len());
+            provider.ask(Caller::Reader(stop), move |opener| opener.check(&path, size))?;
+        }
         let id = self.next.fetch_add(1, Ordering::Relaxed);
-        self.held.lock_unpoisoned().push(HeldFile { id, path: path.to_owned(), file: Arc::new(file) });
+        let seen = seen(&file);
+        self.held.lock_unpoisoned().push(HeldFile { id, path: path.to_owned(), file: Arc::new(file), seen });
         Ok(Held { sources: self, id })
     }
 }
 
-/// Opens on a thread of its own: a provider that hangs can't be interrupted,
-/// only left behind. A descriptor that comes too late is closed with its reply.
-fn open_within(opener: Arc<dyn Opener>, path: &Path, stop: &AtomicBool) -> io::Result<File> {
-    let (tx, rx) = mpsc::channel();
-    let path = path.to_owned();
-    std::thread::Builder::new().name("verso-source".into()).spawn(move || {
-        let _ = tx.send(opener.open(&path));
-    })?;
-    loop {
-        if stop.load(Ordering::Relaxed) {
-            return Err(io::ErrorKind::Interrupted.into());
-        }
-        match rx.recv_timeout(PATIENCE) {
-            Ok(opened) => return opened,
-            Err(mpsc::RecvTimeoutError::Timeout) => {}
-            Err(mpsc::RecvTimeoutError::Disconnected) => return Err(io::Error::other("the provider failed")),
-        }
-    }
+/// What changes when a file is written over.
+fn seen(file: &File) -> Option<(u64, SystemTime)> {
+    let meta = file.metadata().ok()?;
+    Some((meta.len(), meta.modified().ok()?))
 }
 
 fn is_seekable(file: &File) -> bool {
@@ -237,10 +377,35 @@ fn seekable(file: File) -> io::Result<File> {
     if is_seekable(&file) { Ok(file) } else { Err(io::ErrorKind::NotSeekable.into()) }
 }
 
+/// Whether a staged copy is still open here. The engine may hold the last
+/// book's for a moment after it closed, on a descriptor only the system knows.
+fn staged(dir: &Path) -> bool {
+    let (Ok(dir), Ok(open)) = (dir.canonicalize(), std::fs::read_dir("/proc/self/fd")) else { return false };
+    open.flatten().any(|fd| std::fs::read_link(fd.path()).is_ok_and(|to| to != dir && to.starts_with(&dir)))
+}
+
+/// Copies a stream into `staging`, one book at a time.
 fn stage(mut from: File, staging: &Staging, stop: &AtomicBool) -> io::Result<File> {
-    let full = |_| io::Error::from(io::ErrorKind::StorageFull);
-    let mut room = StrideReservation::new(staging.space, staging.dir, 0).map_err(full)?;
+    let full = |error| match error {
+        intake::Error::SpaceFull => io::ErrorKind::StorageFull.into(),
+        error => io::Error::other(error.to_string()),
+    };
     std::fs::create_dir_all(staging.dir)?;
+    let asked = Instant::now();
+    while staged(staging.dir) {
+        if stop.load(Ordering::Relaxed) {
+            return Err(io::ErrorKind::Interrupted.into());
+        }
+        if asked.elapsed() >= ANSWER {
+            return Err(io::Error::new(io::ErrorKind::TimedOut, "the last staged copy is still open"));
+        }
+        std::thread::sleep(PATIENCE);
+    }
+    // Only a process that died between the next two steps leaves a name.
+    for left in std::fs::read_dir(staging.dir)?.flatten() {
+        std::fs::remove_file(left.path())?;
+    }
+    let mut room = StrideReservation::new(staging.space, staging.dir, 0).map_err(full)?;
     let name = staging.dir.join(format!("{}-{}", std::process::id(), SOURCES.next.fetch_add(1, Ordering::Relaxed)));
     let mut to = File::options().read(true).write(true).create_new(true).open(&name)?;
     std::fs::remove_file(&name)?;

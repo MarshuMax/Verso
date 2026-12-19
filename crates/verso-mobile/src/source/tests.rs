@@ -10,6 +10,8 @@ struct Provider {
     revoked: Mutex<HashSet<String>>,
     opens: AtomicUsize,
     replacement: std::sync::atomic::AtomicBool,
+    /// Dates that differ from the listed ones.
+    touched: Mutex<HashMap<String, Option<u64>>>,
 }
 
 fn fixture(name: &str) -> PathBuf {
@@ -24,6 +26,9 @@ impl BookSource for Provider {
         let name = if id == "moved" && self.replacement.load(Ordering::SeqCst) { "images.epub" } else { "reader.epub" };
         File::open(fixture(name)).unwrap().into_raw_fd()
     }
+    fn modified_ms(&self, _: String, id: String) -> Option<u64> {
+        self.touched.lock_unpoisoned().get(&id).copied().unwrap_or(Some(500))
+    }
 }
 
 fn doc(id: &str, name: &str) -> LinkedDocument {
@@ -33,6 +38,7 @@ fn doc(id: &str, name: &str) -> LinkedDocument {
         name: name.into(),
         size: Some(fixture("reader.epub").metadata().unwrap().len()),
         modified_ms: Some(500),
+        mime_type: None,
     }
 }
 fn listing(root: &str, documents: Vec<LinkedDocument>) -> LinkedListing {
@@ -192,4 +198,36 @@ fn interrupted_rename_with_a_duplicate_recovers_from_the_older_library_index() {
         assert_eq!((&old.id, &old.annotation_id), (&new.id, &new.annotation_id));
     }
     assert_eq!(library.worker().current().books.len(), 2);
+}
+
+#[test]
+fn a_document_that_changed_since_its_listing_is_refused_until_it_is_read_again() {
+    let (_dir, app) = test_app(TestWaker::new());
+    let provider = Arc::new(Provider::default());
+    app.set_book_source(Some(provider.clone())).unwrap();
+    let library = app.library().unwrap();
+    let kind = |book: &Book| source::open(&book.path).err().map(|e| e.kind());
+    let changed = Some(io::ErrorKind::StaleNetworkFileHandle);
+    let mut root = listing("a", vec![doc("moved", "book.epub")]);
+    let first = update(&library, vec![root.clone()]).remove(0);
+    assert_eq!(kind(&first), None);
+
+    // A new date alone is enough; a provider that stopped giving one isn't.
+    provider.touched.lock_unpoisoned().insert("moved".into(), None);
+    assert_eq!(kind(&first), None);
+    provider.touched.lock_unpoisoned().insert("moved".into(), Some(900));
+    assert_eq!(kind(&first), changed);
+    root.documents[0].modified_ms = Some(900);
+    let touched = update(&library, vec![root.clone()]).remove(0);
+    assert_eq!(touched.id, first.id, "the same bytes keep their identity");
+    assert_eq!(kind(&touched), None);
+    // The path the library had before: a newer listing replaced its route.
+    assert_eq!(kind(&first), changed);
+
+    // Other bytes under the old date, which the listing can't show.
+    provider.replacement.store(true, Ordering::SeqCst);
+    assert_eq!(kind(&touched), changed);
+    let replaced = update(&library, vec![root]).remove(0);
+    assert_ne!(replaced.id, first.id);
+    assert_eq!(kind(&replaced), None);
 }

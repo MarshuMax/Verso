@@ -378,7 +378,10 @@ enum class BookmarkToggle {
 }
 
 /** Why a book didn't open. */
-enum class ReaderFailure { Drm, Password, Missing, Damaged, StateUnreadable, Engine }
+enum class ReaderFailure {
+    Drm, Password, Missing, Damaged, StateUnreadable, Engine,
+    LinkedMissing, LinkedAccess, LinkedChanged, LinkedUnavailable, LinkedNoSpace,
+}
 
 sealed interface ReaderEvent {
     /** A page beside the shown one is drawn. */

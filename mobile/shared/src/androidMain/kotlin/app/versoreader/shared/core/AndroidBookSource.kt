@@ -10,7 +10,7 @@ import uniffi.verso_mobile.BookSource
 import uniffi.verso_mobile.LinkedFolder
 
 /** Android owns permission persistence. App storage holds only the routes for
- * reusing these grants. Both calls run on workers, away from the dispatcher. */
+ * reusing these grants. The calls run on workers, away from the dispatcher. */
 class AndroidBookSource(private val resolver: ContentResolver) : BookSource {
     fun persist(tree: Uri, label: String): LinkedFolder {
         require(tree.scheme == ContentResolver.SCHEME_CONTENT && DocumentsContract.isTreeUri(tree))
@@ -19,16 +19,36 @@ class AndroidBookSource(private val resolver: ContentResolver) : BookSource {
         return LinkedFolder(tree.toString(), authority, label)
     }
 
-    override fun openBook(treeUri: String, documentId: String): Int = try {
+    private fun document(treeUri: String, documentId: String): Uri {
         val tree = Uri.parse(treeUri)
         require(tree.scheme == ContentResolver.SCHEME_CONTENT && DocumentsContract.isTreeUri(tree))
-        val uri = DocumentsContract.buildDocumentUriUsingTree(tree, documentId)
-        resolver.openFileDescriptor(uri, "r")?.use { it.detachFd() } ?: -OsConstants.EIO
+        return DocumentsContract.buildDocumentUriUsingTree(tree, documentId)
+    }
+
+    override fun openBook(treeUri: String, documentId: String): Int = try {
+        resolver.openFileDescriptor(document(treeUri, documentId), "r")?.use { it.detachFd() } ?: -OsConstants.EIO
     } catch (_: SecurityException) {
         -OsConstants.EACCES
     } catch (_: FileNotFoundException) {
-        -OsConstants.ENOENT
+        // Android says the same when the provider itself can't be reached.
+        if (reachable(treeUri)) -OsConstants.ENOENT else -OsConstants.ENODEV
     } catch (_: Exception) {
         -OsConstants.EIO
+    }
+
+    private fun reachable(treeUri: String): Boolean = try {
+        resolver.acquireUnstableContentProviderClient(Uri.parse(treeUri))?.use { true } ?: false
+    } catch (_: Exception) {
+        false
+    }
+
+    /** Providers write an unknown date as null, and Java's file API as zero. */
+    override fun modifiedMs(treeUri: String, documentId: String): ULong? = try {
+        val columns = arrayOf(DocumentsContract.Document.COLUMN_LAST_MODIFIED)
+        resolver.query(document(treeUri, documentId), columns, null, null, null)?.use {
+            if (it.moveToFirst() && !it.isNull(0)) it.getLong(0).takeIf { ms -> ms > 0 }?.toULong() else null
+        }
+    } catch (_: Exception) {
+        null
     }
 }

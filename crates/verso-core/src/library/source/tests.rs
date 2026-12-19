@@ -10,12 +10,17 @@ const FREE: fn(&Path) -> io::Result<u64> = |_| Ok(u64::MAX / 2);
 struct Fake<F> {
     give: F,
     asked: AtomicUsize,
+    /// How long the book was when it was added, if that is checked.
+    added: Mutex<Option<u64>>,
 }
 
 impl<F: Fn() -> io::Result<File> + Send + Sync> Opener for Fake<F> {
     fn open(&self, _: &Path) -> io::Result<File> {
         self.asked.fetch_add(1, Ordering::SeqCst);
         (self.give)()
+    }
+    fn check(&self, _: &Path, size: u64) -> io::Result<()> {
+        if self.added.lock_unpoisoned().is_some_and(|added| added != size) { Err(stale("changed")) } else { Ok(()) }
     }
     fn stamp(&self, _: &Path) -> io::Result<Stamp> {
         Ok(Stamp::default())
@@ -24,9 +29,9 @@ impl<F: Fn() -> io::Result<File> + Send + Sync> Opener for Fake<F> {
 
 /// Sources of their own, so tests don't share the process's provider.
 fn sources<F: Fn() -> io::Result<File> + Send + Sync + 'static>(give: F) -> (&'static Sources, Arc<Fake<F>>) {
-    let fake = Arc::new(Fake { give, asked: AtomicUsize::new(0) });
+    let fake = Arc::new(Fake { give, asked: AtomicUsize::new(0), added: Mutex::default() });
     let sources = Sources {
-        openers: RwLock::new(vec![(ROOT.into(), fake.clone())]),
+        openers: RwLock::new(vec![Provider::new(ROOT.into(), fake.clone())]),
         held: Mutex::default(),
         next: AtomicU64::new(0),
     };
@@ -86,28 +91,70 @@ fn an_open_book_keeps_one_descriptor_and_lets_it_go() {
     // Opening it again asks again, and says access is gone.
     assert_eq!(sources.open(&book()).err().unwrap().kind(), io::ErrorKind::PermissionDenied);
     assert_eq!(sources.hold(&book(), &staging, &stop).err().unwrap().kind(), io::ErrorKind::PermissionDenied);
+
+    // Written over while it is open: a relayout must not read the new bytes.
+    denied.store(false, Ordering::SeqCst);
+    let held = sources.hold(&book(), &staging, &stop).unwrap();
+    std::fs::write(&real, b"another book").unwrap();
+    assert_eq!(sources.descriptor(&book()).err().unwrap().kind(), io::ErrorKind::StaleNetworkFileHandle);
+    drop(held);
+    // Changed before it is opened: neither the reader nor discovery gets it.
+    *fake.added.lock_unpoisoned() = Some(bytes.len() as u64);
+    assert!(is_stale(&sources.open(&book()).err().unwrap().into()));
+    assert!(is_stale(&sources.hold(&book(), &staging, &stop).err().unwrap().into()));
+    assert_eq!(descriptors_on(&real), 0);
 }
 
 #[test]
-fn a_provider_that_hangs_can_be_left() {
-    let (release, wait) = mpsc::channel::<()>();
-    let wait = Mutex::new(wait);
-    let (sources, _) = sources(move || {
-        let _ = wait.lock_unpoisoned().recv();
-        File::open("/dev/null")
+fn a_provider_that_hangs_can_be_left_and_leaves_room_for_the_reader() {
+    let dir = tempfile::tempdir().unwrap();
+    let real = dir.path().canonicalize().unwrap().join("late");
+    std::fs::write(&real, b"late").unwrap();
+    let hung = Arc::new(AtomicBool::new(true));
+    let (sources, fake) = sources({
+        let (real, hung) = (real.clone(), hung.clone());
+        move || {
+            while hung.load(Ordering::SeqCst) {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            File::open(&real)
+        }
     });
+    let outstanding = || *sources.openers.read().unwrap()[0].calls.out.lock_unpoisoned();
+    let settle = |count: usize| {
+        let asked = Instant::now();
+        while outstanding() != count {
+            assert!(asked.elapsed() < Duration::from_secs(10), "{} calls, not {count}", outstanding());
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
     let space = Space::with_free(Arc::new(FREE));
     let staging = Staging { dir: Path::new("/nonexistent"), space: &space, limit: 0 };
     let stop = AtomicBool::new(false);
     std::thread::scope(|scope| {
-        let hold = scope.spawn(|| sources.hold(&book(), &staging, &stop).err().map(|e| e.kind()));
-        std::thread::sleep(PATIENCE);
-        let asked = Instant::now();
-        stop.store(true, Ordering::Relaxed);
-        assert_eq!(hold.join().unwrap(), Some(io::ErrorKind::Interrupted));
-        assert!(asked.elapsed() < Duration::from_secs(2));
+        // Background work fills its share of the calls, and no more.
+        for _ in 0..BACKGROUND_CALLS {
+            scope.spawn(|| sources.open(&book()).unwrap());
+        }
+        settle(BACKGROUND_CALLS);
+        assert_eq!(sources.open(&book()).err().unwrap().kind(), io::ErrorKind::TimedOut);
+        // Each book opened and left meanwhile keeps its call until it returns.
+        for left in BACKGROUND_CALLS..CALLS {
+            let hold = scope.spawn(|| sources.hold(&book(), &staging, &stop).err().map(|e| e.kind()));
+            settle(left + 1);
+            let asked = Instant::now();
+            stop.store(true, Ordering::Relaxed);
+            assert_eq!(hold.join().unwrap(), Some(io::ErrorKind::Interrupted));
+            assert!(asked.elapsed() < Duration::from_secs(2));
+            stop.store(false, Ordering::Relaxed);
+        }
+        assert_eq!(sources.hold(&book(), &staging, &stop).err().unwrap().kind(), io::ErrorKind::TimedOut);
+        assert_eq!(fake.asked.load(Ordering::SeqCst), CALLS);
+        hung.store(false, Ordering::SeqCst);
     });
-    drop(release);
+    settle(0);
+    assert_eq!(descriptors_on(&real), 0, "descriptors that came too late are closed");
+    assert!(sources.hold(&book(), &staging, &stop).is_ok());
 }
 
 #[test]
@@ -116,7 +163,7 @@ fn a_streamed_book_is_staged_within_its_limits() {
     // A stream that ends, and one that stalls with its writer open.
     let stalled: Arc<Mutex<HashMap<usize, UnixStream>>> = Arc::default();
     let stall = Arc::new(AtomicBool::new(false));
-    let (sources, _) = sources({
+    let (sources, fake) = sources({
         let (sent, stalled, stall) = (sent.clone(), stalled.clone(), stall.clone());
         move || {
             let (from, mut to) = UnixStream::pair()?;
@@ -132,19 +179,37 @@ fn a_streamed_book_is_staged_within_its_limits() {
     let dir = tempfile::tempdir().unwrap();
     let staging_dir = dir.path().join("staging");
     let hold = |free: u64, limit: u64, stop: &AtomicBool| {
-        let space = Space::with_free(Arc::new(move |_| Ok(free)));
+        // As statvfs, which needs the folder to be there.
+        let space = Space::with_free(Arc::new(move |dir: &Path| dir.metadata().map(|_| free)));
         sources.hold(&book(), &Staging { dir: &staging_dir, space: &space, limit }, stop)
     };
     let go = AtomicBool::new(false);
     // Discovery never copies: only an open book does.
     assert_eq!(sources.open(&book()).err().unwrap().kind(), io::ErrorKind::NotSeekable);
     {
-        let _held = hold(u64::MAX / 2, sent.len() as u64, &go).unwrap();
+        let held = hold(u64::MAX / 2, sent.len() as u64, &go).unwrap();
         let mut read = Vec::new();
         sources.open(&book()).unwrap().read_to_end(&mut read).unwrap();
         assert!(read == sent);
         assert_eq!(std::fs::read_dir(&staging_dir).unwrap().count(), 0, "nothing to clean up after a crash");
+        // One copy at a time: the next waits for the engine to let go of it.
+        let engine = sources.descriptor(&book()).unwrap();
+        drop(held);
+        let left = AtomicBool::new(false);
+        std::thread::scope(|scope| {
+            let next = scope.spawn(|| hold(u64::MAX / 2, u64::MAX, &left).err().map(|e| e.kind()));
+            std::thread::sleep(PATIENCE * 2);
+            left.store(true, Ordering::Relaxed);
+            assert_eq!(next.join().unwrap(), Some(io::ErrorKind::Interrupted));
+        });
+        drop(engine);
     }
+    // Died while naming its copy: the next one removes it.
+    std::fs::write(staging_dir.join("1-1"), b"left").unwrap();
+    *fake.added.lock_unpoisoned() = Some(1);
+    assert!(is_stale(&hold(u64::MAX / 2, u64::MAX, &go).err().unwrap().into()), "its length is checked too");
+    assert_eq!(std::fs::read_dir(&staging_dir).unwrap().count(), 0);
+    *fake.added.lock_unpoisoned() = None;
     assert_eq!(hold(u64::MAX / 2, 100_000, &go).err().unwrap().kind(), io::ErrorKind::FileTooLarge);
     assert_eq!(hold(0, u64::MAX, &go).err().unwrap().kind(), io::ErrorKind::StorageFull);
     stall.store(true, Ordering::SeqCst);
@@ -165,6 +230,10 @@ fn every_format_reads_the_same_through_a_descriptor() {
     impl Opener for Fixtures {
         fn open(&self, path: &Path) -> io::Result<File> {
             File::open(self.0.join(path.file_name().unwrap()))
+        }
+        fn check(&self, path: &Path, size: u64) -> io::Result<()> {
+            assert_eq!(size, self.stamp(path)?.size);
+            Ok(())
         }
         fn stamp(&self, path: &Path) -> io::Result<Stamp> {
             super::stamp(&self.0.join(path.file_name().unwrap()))

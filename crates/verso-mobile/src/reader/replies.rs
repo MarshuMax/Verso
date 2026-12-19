@@ -172,6 +172,7 @@ impl Session {
                 let reason = match refused {
                     Some(Refused::Drm) => ReaderFailure::Drm,
                     Some(Refused::Password) => ReaderFailure::Password,
+                    Some(Refused::Changed) => ReaderFailure::LinkedChanged,
                     None if generation == 0 => ReaderFailure::Engine,
                     None => ReaderFailure::Damaged,
                 };

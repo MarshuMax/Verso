@@ -1,6 +1,7 @@
 //! The book thread, the one-book-at-a-time hold, and opening: the session's
 //! own thread reads the saved state, then the book thread gets the book.
 
+use std::io;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 
@@ -154,6 +155,8 @@ impl OpenBook {
 
 impl Drop for OpenBook {
     fn drop(&mut self) {
+        // First, so the next book never finds this one's file.
+        self.source = None;
         // Under the lock, so it can't undo the next book's pause.
         let mut slot = self.open.lock_unpoisoned();
         self.library.worker().pause(false);
@@ -195,6 +198,17 @@ pub(super) enum Note {
 /// The most a streaming provider's book may take in the cache while open.
 const STAGING_LIMIT: u64 = 512 * 1024 * 1024;
 
+/// Why a linked book's descriptor didn't come.
+fn linked_failure(error: &io::Error) -> ReaderFailure {
+    match error.kind() {
+        io::ErrorKind::NotFound => ReaderFailure::LinkedMissing,
+        io::ErrorKind::PermissionDenied => ReaderFailure::LinkedAccess,
+        io::ErrorKind::StaleNetworkFileHandle => ReaderFailure::LinkedChanged,
+        io::ErrorKind::StorageFull | io::ErrorKind::FileTooLarge => ReaderFailure::LinkedNoSpace,
+        _ => ReaderFailure::LinkedUnavailable,
+    }
+}
+
 fn load(store: &Store, book: &Book, stop: &AtomicBool) -> Note {
     let mut held = None;
     if source::is_linked(&book.path) {
@@ -202,7 +216,7 @@ fn load(store: &Store, book: &Book, stop: &AtomicBool) -> Note {
         let staging = Staging { dir: &dir, space: store.space(), limit: STAGING_LIMIT };
         match source::hold(&book.path, &staging, stop) {
             Ok(source) => held = Some(source),
-            Err(e) => return Note::LoadFailed(ReaderFailure::Missing, format!("{}: {e}", book.path.display())),
+            Err(e) => return Note::LoadFailed(linked_failure(&e), format!("{}: {e}", book.path.display())),
         }
     } else if !book.path.is_file() {
         return Note::LoadFailed(ReaderFailure::Missing, format!("{} isn't there", book.path.display()));

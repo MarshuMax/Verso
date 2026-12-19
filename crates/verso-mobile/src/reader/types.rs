@@ -114,6 +114,16 @@ pub enum ReaderFailure {
     StateUnreadable,
     /// The book engine didn't start.
     Engine,
+    /// A linked book's file isn't in its folder any more.
+    LinkedMissing,
+    /// Android no longer lets Verso read the linked folder.
+    LinkedAccess,
+    /// A linked book's file changed since it was listed: list its folder again.
+    LinkedChanged,
+    /// The linked folder's storage or provider failed or doesn't answer.
+    LinkedUnavailable,
+    /// A linked book that must be copied while open doesn't fit.
+    LinkedNoSpace,
 }
 
 /// How a highlight marks its text.

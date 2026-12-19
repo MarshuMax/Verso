@@ -33,6 +33,7 @@ import uniffi.verso_mobile.BookSource
 import uniffi.verso_mobile.LibraryEvent
 import uniffi.verso_mobile.LibraryHandle
 import uniffi.verso_mobile.ReaderEvent
+import uniffi.verso_mobile.ReaderFailure
 import uniffi.verso_mobile.ReaderPage
 import uniffi.verso_mobile.ReaderScreen
 import uniffi.verso_mobile.ReaderSession
@@ -133,7 +134,7 @@ class LinkedFolderProbe {
         }
     }
 
-    private class Entry(val uri: Uri, val size: Long, val modified: Long)
+    private class Entry(val uri: Uri, val size: Long, val modified: Long, val mime: String)
 
     /** Every file below the tree by display path, and how many folders were listed. */
     private fun walk(tree: Uri, under: String?, found: MutableMap<String, Entry>): Int {
@@ -145,7 +146,7 @@ class LinkedFolderProbe {
                 if (doc.mime == DocumentsContract.Document.MIME_TYPE_DIR) {
                     if (under == null || at.startsWith("$ROOT/$under")) visit(doc.id, at)
                 } else {
-                    found[at] = Entry(DocumentsContract.buildDocumentUriUsingTree(tree, doc.id), doc.size, doc.modified)
+                    found[at] = Entry(DocumentsContract.buildDocumentUriUsingTree(tree, doc.id), doc.size, doc.modified, doc.mime)
                 }
             }
         }
@@ -163,12 +164,14 @@ class LinkedFolderProbe {
             return source.openBook(treeUri, documentId)
         }
 
+        override fun modifiedMs(treeUri: String, documentId: String) = source.modifiedMs(treeUri, documentId)
+
         fun link(library: LibraryHandle, path: String): ULong {
             val entry = entries.getValue(path)
             val parts = path.removePrefix("$ROOT/").split('/')
             val document = LinkedDocument(
                 DocumentsContract.getDocumentId(entry.uri), parts.dropLast(1), parts.last(),
-                entry.size.toULong(), entry.modified.toULong(),
+                entry.size.toULong(), entry.modified.toULong(), entry.mime,
             )
             return library.reconcileLinks(listOf(LinkedListing(folder, false, listOf(document))))
         }
@@ -251,29 +254,27 @@ class LinkedFolderProbe {
 
     /**
      * The same books linked or copied (`-e mode linked|managed`): adding,
-     * first open, reopen, turns, a bookmark, and what it takes on disk. With
-     * `-e again true`, what an earlier process saved.
+     * first open, reopen, turns, a bookmark, and what it takes on disk.
      */
     @Test
     fun linkedVersusManaged() {
         val args = InstrumentationRegistry.getArguments()
         assumeTrue(args.getString("linkedProbe") == "true")
         val linked = args.getString("mode") != "managed"
-        val again = args.getString("again") == "true"
         val entries = LinkedHashMap<String, Entry>()
         val tree = tree()
         walk(tree, "none", entries)
         val provider = Provider(tree, entries)
         val root = File(context.noBackupFilesDir, if (linked) "probe-linked" else "probe-managed")
-        if (!again) root.deleteRecursively()
+        root.deleteRecursively()
         val app = openApp(root)
         app.setBookSource(provider)
         val library = app.library()
         until("library") { library.drain().firstOrNull { it is LibraryEvent.Snapshot } }
-        if (linked && again) check(library.linkedFolders().any { it.uri == tree.toString() })
         val before = bytesIn(root)
         val screen = ReaderScreen(1080u, 2200u, 440u)
         val names = entries.keys.filter { !it.endsWith(".png") }
+        val read = StringBuilder()
         for (path in names) {
             val entry = entries.getValue(path)
             val name = path.substringAfterLast('/')
@@ -281,32 +282,29 @@ class LinkedFolderProbe {
                 if (linked) {
                     added(library, provider.link(library, path))
                 } else {
-                    val request = if (again) null else resolver.openFileDescriptor(entry.uri, "r")!!.detachFd().let { library.import(it, name, null) }
-                    if (request == null) return@ms null
-                    added(library, request)
+                    added(library, library.import(resolver.openFileDescriptor(entry.uri, "r")!!.detachFd(), name, entry.mime))
                 }
             }
-            if (book == null) continue
             provider.opens.set(0)
             val bound = ms { app.openReader(book.id, screen).let { it to firstPage(it) } }
             val (session, first) = bound.second
-            val (times, last) = turns(session, first, if (again) 0 else 12, 60)
+            val (times, last) = turns(session, first, 12, 60)
             until("annotations") { session.drain(); session.annotations().takeIf { it.ready && !it.resolving } }
             val marks = session.annotations().items.size
-            if (!again) {
-                session.toggleBookmark(null, false)
-                until("bookmark") { session.drain(); session.annotations().takeIf { it.items.isNotEmpty() } }
-            }
+            session.toggleBookmark(null, false)
+            until("bookmark") { session.drain(); session.annotations().takeIf { it.items.isNotEmpty() } }
             close(session)
             val reopened = ms { app.openReader(book.id, screen).let { it to firstPage(it) } }
             val kept = reopened.second.second.page
             close(reopened.second.first)
+            read.append("$name\t${book.id}\t$kept\n")
             say(
                 "${if (linked) "linked" else "managed"} $name size=${entry.size} add=%.0f open=%.0f reopen=%.0f turns[${times.summary()}] "
                     .format(addMs, bound.first, reopened.first) +
                     "startPage=${first.page} marksAtOpen=$marks lastPage=${last.page} reopenedAt=$kept providerOpens=${provider.opens.get()}",
             )
         }
+        File(root, "read.tsv").writeText(read.toString())
         val cover = until("covers", 60) {
             library.drain()
             library.snapshot()?.books?.takeIf { books -> books.isEmpty() || books.size >= names.size }
@@ -316,6 +314,40 @@ class LinkedFolderProbe {
             "disk before=$before after=${bytesIn(root)} books=${bytesIn(File(root, "files/books"))} cache=${bytesIn(File(root, "cache"))} " +
                 "staging=${File(root, "cache/staging").exists()}",
         )
+        app.setBookSource(null)
+    }
+
+    /**
+     * What linkedVersusManaged saved, opened by a later process that lists
+     * nothing. With `-e changed NAME`, that file was written over since.
+     */
+    @Test
+    fun linkedAfterRestart() {
+        val args = InstrumentationRegistry.getArguments()
+        assumeTrue(args.getString("linkedProbe") == "true")
+        val root = File(context.noBackupFilesDir, "probe-linked")
+        val app = openApp(root)
+        app.setBookSource(AndroidBookSource(resolver))
+        val library = app.library()
+        until("library") { library.drain().firstOrNull { it is LibraryEvent.Snapshot && !it.snapshot.partial } }
+        for (line in File(root, "read.tsv").readLines()) {
+            val (name, id, page) = line.split('\t')
+            val session = app.openReader(id, ReaderScreen(1080u, 2200u, 440u))
+            if (name == args.getString("changed")) {
+                val failed = until("refusal") { session.drain().firstNotNullOfOrNull { it as? ReaderEvent.OpenFailed } }
+                check(failed.reason == ReaderFailure.LINKED_CHANGED) { "$name: $failed" }
+                say("restarted $name refused")
+                session.close()
+                continue
+            }
+            val first = firstPage(session)
+            check(first.page.toString() == page) { "$name: at ${first.page}, not $page" }
+            until("annotations") { session.drain(); session.annotations().takeIf { it.ready && !it.resolving } }
+            check(session.annotations().items.size == 1) { "$name: ${session.annotations().items.size} bookmarks" }
+            close(session)
+            say("restarted $name page=$page")
+        }
+        check(bytesIn(File(root, "files/books")) == 0L && !File(root, "cache/staging").exists())
         app.setBookSource(null)
     }
 
