@@ -115,10 +115,10 @@ internal class LinkedScanner(
     }
 
     /** Books that had joined by name were read, or couldn't be. */
-    fun onRead(remaining: Long, failed: List<LinkedFailure>) {
+    fun onRead(remaining: Long, failed: List<LinkedFailure>, error: ImportError? = null) {
         scope.launch {
             failed.forEach(::add)
-            stateFlow.update { it.copy(unread = remaining) }
+            stateFlow.update { it.copy(unread = remaining, error = error ?: it.error) }
             showFailures()
         }
     }

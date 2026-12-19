@@ -207,6 +207,29 @@ class LinkedScannerTest {
     }
 
     @Test
+    fun aSaveErrorFromReadingIsKeptUntilTheNextScan() = runTest {
+        library.known += a
+        tree.put("a", file("1"))
+        val scanner = scanner()
+        scanner.scan(null, retry = false)
+        advanceUntilIdle()
+
+        scanner.onRead(2, emptyList(), ImportError.NoSpace)
+        advanceUntilIdle()
+        assertEquals(ImportError.NoSpace, scanner.state.value.error)
+        assertEquals(2, scanner.state.value.unread)
+
+        scanner.onRead(0, emptyList())
+        advanceUntilIdle()
+        assertEquals(ImportError.NoSpace, scanner.state.value.error)
+        assertEquals(0, scanner.state.value.unread)
+
+        scanner.scan(null, retry = false)
+        advanceUntilIdle()
+        assertEquals(null, scanner.state.value.error)
+    }
+
+    @Test
     fun failuresOfBooksAreKeptUntilTheNextScanAndOtherFilesAreNot() = runTest {
         library.known += a
         tree.put("a", file("bad"), file("late"), file("photo", "photo.jpg"), file("dot", ".nomedia"))

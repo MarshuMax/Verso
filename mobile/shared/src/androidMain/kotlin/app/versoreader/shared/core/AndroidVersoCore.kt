@@ -784,7 +784,7 @@ class AndroidVersoCore(
                     LinkedReply.Saved(event.failures.map { it.toModel() }, event.waiting.toInt())
                 }
                 is RustLibraryEvent.LinkedRead ->
-                    scanner?.onRead(event.remaining.toLong(), event.failures.map { it.toModel() })
+                    scanner?.onRead(event.remaining.toLong(), event.failures.map { it.toModel() }, event.error?.toModel())
                 is RustLibraryEvent.Imported -> {
                     pendingImports.remove(event.requestId.toLong())?.let {
                         if (it.isActive) it.resume(ImportResult.Imported(event.book.toModel()))

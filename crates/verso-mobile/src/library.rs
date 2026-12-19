@@ -260,6 +260,8 @@ pub enum LibraryEvent {
     LinkedRead {
         remaining: u64,
         failures: Vec<LinkFailure>,
+        /// Why the books that were read couldn't be saved.
+        error: Option<ImportError>,
     },
     ImportFailed {
         request_id: u64,

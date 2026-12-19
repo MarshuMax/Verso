@@ -557,6 +557,28 @@ fn a_moved_book_waits_for_the_whole_listing_and_overlapping_folders_show_it_in_o
 }
 
 #[test]
+fn a_failed_background_save_reaches_the_scanner() {
+    let (_dir, app) = test_app(TestWaker::new());
+    let files = Files::new();
+    app.set_book_source(Some(files.clone())).unwrap();
+    let library = app.library().unwrap();
+    *files.hung.lock_unpoisoned() = "a.epub".into();
+    let document = files.book("a.epub", "reader.epub");
+    join(&library, vec![part("a", vec![document])], false);
+    until("the background read", || files.opens("a.epub") > 0);
+    let index = app.paths.data.join("library.json");
+    std::fs::rename(&index, index.with_extension("bak")).unwrap();
+    std::fs::create_dir(&index).unwrap();
+    files.hung.lock_unpoisoned().clear();
+    let events = wait_event(&library, |event| matches!(event, LibraryEvent::LinkedRead { remaining: 0, .. }));
+    assert!(
+        events
+            .iter()
+            .any(|event| matches!(event, LibraryEvent::LinkedRead { error: Some(ImportError::Io { .. }), .. }))
+    );
+}
+
+#[test]
 fn reading_is_tried_again_after_timeouts_and_goes_on_after_a_stop_or_a_restart() {
     let (dir, app) = test_app(TestWaker::new());
     let files = Files::new();

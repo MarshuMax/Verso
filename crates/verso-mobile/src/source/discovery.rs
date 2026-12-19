@@ -489,6 +489,7 @@ impl Discovery {
         if nothing && failures.is_empty() && !ended {
             return;
         }
+        let mut error = None;
         if !nothing && let Ok(directory) = self.links.directory() {
             let mut directory = directory.lock_unpoisoned().clone();
             read.retain(|book| directory.routes.contains_key(&book.path));
@@ -496,14 +497,15 @@ impl Discovery {
             for path in &gone {
                 routes_mut(&mut directory).remove(path);
             }
-            if let Err(error) = self.save(&directory, read.into_iter().map(|book| (None, book)).collect(), gone) {
+            if let Err(failure) = self.save(&directory, read.into_iter().map(|book| (None, book)).collect(), gone) {
                 // They are still unread in the index.
-                log::warn!("saving linked books: {error}");
+                log::warn!("saving linked books: {failure}");
                 self.queue.clear();
+                error = Some(failure);
             }
         }
         self.saved = (!self.queue.is_empty()).then(Instant::now);
-        (self.post)(LibraryEvent::LinkedRead { remaining: self.queue.len() as u64, failures });
+        (self.post)(LibraryEvent::LinkedRead { remaining: self.queue.len() as u64, failures, error });
     }
 
     /// Saves the routes, then the books that need them.
