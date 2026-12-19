@@ -20,6 +20,8 @@ import app.versoreader.shared.core.LibraryListing
 import app.versoreader.shared.core.LibraryQuery
 import app.versoreader.shared.core.LibrarySnapshot
 import app.versoreader.shared.core.LibraryStatus
+import app.versoreader.shared.core.LinkedFolder
+import app.versoreader.shared.core.LinkedScan
 import app.versoreader.shared.core.LookupResult
 import app.versoreader.shared.core.OpenReaderResult
 import app.versoreader.shared.core.PageLayoutSettings
@@ -73,6 +75,14 @@ class FakeVersoCore : VersoCore {
     override fun rescan() {
         rescans.value += 1
     }
+
+    override val linkedScan = MutableStateFlow(LinkedScan())
+
+    override suspend fun linkedFolders(): List<LinkedFolder> = emptyList()
+
+    override fun scanLinkedFolders(folders: List<LinkedFolder>?, retry: Boolean) = Unit
+
+    override fun stopLinkedScan() = Unit
 
     override suspend fun requestCover(key: String, small: Boolean): ByteArray? {
         nextCoverRequest += 1

@@ -17,7 +17,22 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
 import androidx.test.runner.lifecycle.Stage
+import app.versoreader.shared.core.AndroidVersoCore
 import app.versoreader.shared.core.EngineFiles
+import app.versoreader.shared.core.LinkedScan
+import app.versoreader.shared.core.LinkedStep
+import app.versoreader.shared.core.OpenReaderResult
+import app.versoreader.shared.core.VersoCore
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import app.versoreader.shared.core.LinkedFolder as SharedFolder
+import app.versoreader.shared.core.ReaderEvent as SharedEvent
+import app.versoreader.shared.core.ReaderFailure as SharedFailure
+import app.versoreader.shared.core.ReaderScreen as SharedScreen
+import app.versoreader.shared.core.ReaderSession as SharedSession
 import java.io.File
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -351,68 +366,141 @@ class LinkedFolderProbe {
         app.setBookSource(null)
     }
 
-    /** Listing 2,000 books, adding some, and turning pages meanwhile. */
+    private fun openCore(root: File) = AndroidVersoCore(
+        File(root, "files").path, File(root, "cache").path, context.assets, "probe",
+        bookSource = AndroidBookSource(resolver),
+    )
+
+    private suspend fun open(core: VersoCore, book: String): SharedSession {
+        val id = core.librarySnapshot.first { it?.books.orEmpty().any { b -> b.title.contains(book, true) } }!!
+            .books.first { it.title.contains(book, true) }.id
+        val result = core.openReader(id, SharedScreen(1080, 2200, 440))
+        val session = (result as? OpenReaderResult.Opened)?.session ?: error("$result")
+        withTimeout(60_000) { session.page.filterNotNull().first() }
+        return session
+    }
+
+    private suspend fun turns(session: SharedSession, going: () -> Boolean = { true }): List<Double> {
+        val times = ArrayList<Double>()
+        repeat(150) {
+            if (!going()) return@repeat
+            val page = session.page.value!!
+            session.presented(page)
+            delay(150)
+            val from = SystemClock.elapsedRealtimeNanos()
+            if (session.turn(true)) {
+                withTimeout(60_000) { session.page.first { it != page } }
+                times.add((SystemClock.elapsedRealtimeNanos() - from) / 1e6)
+            }
+        }
+        return times.sorted()
+    }
+
+    /**
+     * The app's own scanner on a fresh library: once alone, again with nothing changed, and once
+     * while a book from the folder (`-e book`, a part of its title) is read.
+     */
     @Test
     fun scanWhileReading() {
         val args = InstrumentationRegistry.getArguments()
         assumeTrue(args.getString("linkedProbe") == "true")
-        val tree = tree()
-        val entries = LinkedHashMap<String, Entry>()
-        repeat(2) {
-            entries.clear()
-            val (took, folders) = ms { walk(tree, null, entries) }
-            say("walk files=${entries.size} folders=$folders ms=%.0f".format(took))
+        val uri = tree()
+        val folder = SharedFolder(uri.toString(), uri.authority!!, "VersoProbe")
+        val book = args.getString("book") ?: "hobbit"
+        val root = File(context.noBackupFilesDir, "probe-scan")
+        root.deleteRecursively()
+        val alone = openCore(root)
+        runBlocking {
+            alone.librarySnapshot.filterNotNull().first()
+            val from = SystemClock.elapsedRealtime()
+            fun at() = SystemClock.elapsedRealtime() - from
+            alone.scanLinkedFolders(listOf(folder))
+            alone.librarySnapshot.first { it!!.books.isNotEmpty() }
+            say("scan first book after ${at()} ms")
+            alone.linkedScan.first { state -> state.folders.any { it.step == LinkedStep.Done } }
+            say("scan listed after ${at()} ms: ${alone.linkedScan.value.folders}")
+            alone.linkedScan.first { !it.running }
+            say("scan complete after ${at()} ms, ${alone.librarySnapshot.value!!.books.size} books")
+            withTimeout(1_200_000) { alone.linkedScan.first { it.unread == 0L } }
+            val state = alone.linkedScan.value
+            say("scan all read after ${at()} ms, failed=${state.failed} ${state.failures.take(3)} error=${state.error}")
+            val again = SystemClock.elapsedRealtime()
+            alone.scanLinkedFolders()
+            alone.linkedScan.first { it.running }
+            alone.linkedScan.first { !it.running }
+            say("scan again, unchanged: ${SystemClock.elapsedRealtime() - again} ms, unread=${alone.linkedScan.value.unread}")
+            val session = open(alone, book)
+            say("turns idle [${turns(session).summary()}]")
+            session.close()
         }
-        val many = entries.keys.filter { "/Many/" in it }
-        val copy = File(context.noBackupFilesDir, "probe-scan/copy")
-        copy.parentFile!!.deleteRecursively()
-        val (copyMs, _) = ms {
-            for (path in many) {
-                val to = File(copy, path.substringAfter("/Many/"))
-                to.parentFile!!.mkdirs()
-                resolver.openInputStream(entries.getValue(path).uri)!!.use { from -> to.outputStream().use { from.copyTo(it) } }
-            }
-        }
-        val (listMs, listed) = ms { copy.walkTopDown().filter { it.isFile }.sumOf { it.length(); it.lastModified(); 1L } }
-        say("managed copy files=$listed copyMs=%.0f listMs=%.0f bytes=${bytesIn(copy)}".format(copyMs, listMs))
+        alone.close()
+        say("disk books=${bytesIn(File(root, "files/books"))} cache=${bytesIn(File(root, "cache"))} staging=${File(root, "cache/staging").exists()}")
 
-        val provider = Provider(tree, entries)
-        val app = openApp(copy.parentFile!!)
-        app.setBookSource(provider)
-        val library = app.library()
-        until("library") { library.drain().firstOrNull { it is LibraryEvent.Snapshot } }
-        val book = added(library, provider.link(library, "$ROOT/hobbit-illustrated.epub"))
-        val session = app.openReader(book.id, ReaderScreen(1080u, 2200u, 440u))
-        var page = firstPage(session)
-        SystemClock.sleep(1500)
-        val (quiet, after) = turns(session, page, 150, 150)
-        page = after
-        val requests = many.take(400).map { provider.link(library, it) }
-        val from = SystemClock.elapsedRealtime()
-        val relisting = Thread { walk(tree, null, LinkedHashMap()) }.apply { start() }
-        val (busy, _) = turns(session, page, 150, 150)
-        // Books join by name first; done counts when the last of them is read.
-        var joined = 0
-        var unread = true
-        fun count() = library.drain().forEach {
-            if (it is LibraryEvent.Linked) {
-                joined++
-                unread = true
-            }
-            if (it is LibraryEvent.LinkedRead) unread = it.remaining > 0uL
+        root.deleteRecursively()
+        val busy = openCore(root)
+        runBlocking {
+            busy.librarySnapshot.filterNotNull().first()
+            val from = SystemClock.elapsedRealtime()
+            busy.scanLinkedFolders(listOf(folder))
+            val session = open(busy, book)
+            say("first page ${SystemClock.elapsedRealtime() - from} ms after the scan began")
+            val times = turns(session) { busy.linkedScan.value.let { it.running || it.unread > 0 } }
+            say("turns scanning [${times.summary()}] over ${SystemClock.elapsedRealtime() - from} ms")
+            session.close()
+            busy.stopLinkedScan()
         }
-        count()
-        val during = joined
-        until("linking", 300) {
-            count()
-            joined.takeIf { it >= requests.size && !unread }
+        busy.close()
+        root.deleteRecursively()
+    }
+
+    private fun shell(command: String) = instrumentation.uiAutomation.executeShellCommand(command).let {
+        ParcelFileDescriptor.AutoCloseInputStream(it).use { out -> out.readBytes() }
+    }
+
+    /** The scans nobody asks for: at start, and for a book that changed. A folder that is gone takes no book along. */
+    @Test
+    fun scansByItself() = runBlocking {
+        val args = InstrumentationRegistry.getArguments()
+        assumeTrue(args.getString("linkedProbe") == "true")
+        val uri = tree()
+        val book = args.getString("book") ?: "hobbit"
+        val root = File(context.noBackupFilesDir, "probe-scan").apply { deleteRecursively() }
+        val first = openCore(root)
+        first.librarySnapshot.filterNotNull().first()
+        check(first.linkedScan.value == LinkedScan()) { "scanned without folders" }
+        first.scanLinkedFolders(listOf(SharedFolder(uri.toString(), uri.authority!!, "VersoProbe")))
+        val count = scanned(first).let { first.librarySnapshot.value!!.books.size }
+        first.close()
+
+        val core = openCore(root)
+        check(scanned(core).folders.single().problem == null)
+        shell("touch /sdcard/Download/VersoProbe/hobbit-illustrated.epub")
+        val id = core.librarySnapshot.value!!.books.first { it.title.contains(book, true) }.id
+        val refused = (core.openReader(id, SharedScreen(1080, 2200, 440)) as OpenReaderResult.Opened).session
+        val failure = withTimeout(60_000) { refused.events.first { it is SharedEvent.OpenFailed } }
+        check((failure as SharedEvent.OpenFailed).reason == SharedFailure.LinkedChanged) { "$failure" }
+        refused.close()
+        scanned(core)
+        open(core, book).close()
+        say("changed book opens after its folder was scanned again")
+
+        shell("mv /sdcard/Download/VersoProbe /sdcard/Download/VersoGone")
+        try {
+            core.scanLinkedFolders()
+            val gone = scanned(core).folders.single()
+            say("folder gone: ${gone.problem}, ${core.librarySnapshot.value!!.books.count { it.available }} of $count books")
+            check(gone.problem != null && core.librarySnapshot.value!!.books.count { it.available } == count)
+        } finally {
+            shell("mv /sdcard/Download/VersoGone /sdcard/Download/VersoProbe")
         }
-        relisting.join()
-        say("turns idle [${quiet.summary()}] scanning [${busy.summary()}] linkedDuringTurns=$during")
-        say("linked ${requests.size} books in ${SystemClock.elapsedRealtime() - from} ms, opens=${provider.opens.get()}")
-        close(session)
-        app.setBookSource(null)
-        copy.parentFile!!.deleteRecursively()
+        core.close()
+        root.deleteRecursively()
+        Unit
+    }
+
+    private suspend fun scanned(core: VersoCore): LinkedScan = withTimeout(60_000) {
+        core.linkedScan.first { it.running }
+        core.linkedScan.first { !it.running }
     }
 
     private fun attempt(what: () -> Any?): String = try {

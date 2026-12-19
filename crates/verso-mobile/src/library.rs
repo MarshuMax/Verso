@@ -639,6 +639,16 @@ impl Library {
         self.guarded("Library::linked_folders", || self.links.folders())
     }
 
+    /// The chosen folders book `id` is in, to list them again when it changed.
+    /// None for a book that isn't linked.
+    pub fn linked_folders_of(&self, id: String) -> Result<Vec<LinkedFolder>, MobileError> {
+        self.guarded("Library::linked_folders_of", || {
+            let index = self.current_index().ok_or(MobileError::NotReady)?;
+            let book = index.books.iter().find(|book| book.id == id);
+            Ok(book.map(|book| self.links.folders_of(&book.path)).unwrap_or_default())
+        })
+    }
+
     /// Adds the documents seen through one or more chosen folders, in batches
     /// as they are listed. `Linked` follows once they are saved, or
     /// `ImportFailed` when nothing could be. New books join by name and are

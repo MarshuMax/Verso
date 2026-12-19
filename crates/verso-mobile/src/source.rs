@@ -307,6 +307,14 @@ impl Links {
         Ok(directory.lock_unpoisoned().folders.clone())
     }
 
+    /// The chosen folders that reach the document shown at `path`.
+    pub(crate) fn folders_of(&self, path: &Path) -> Vec<LinkedFolder> {
+        let Some(Ok(directory)) = self.directory.get() else { return Vec::new() };
+        let directory = directory.lock_unpoisoned().clone();
+        let Some(route) = directory.routes.get(path) else { return Vec::new() };
+        directory.folders.iter().filter(|folder| route.grants.contains(&folder.uri)).cloned().collect()
+    }
+
     /// Ends the reading of documents' contents that was asked for until now.
     pub(crate) fn stop(&self) {
         self.stops.fetch_add(1, Ordering::SeqCst);

@@ -104,6 +104,9 @@ fn overlapping_grants_reconnect_and_legacy_deletes_leave_managed_and_linked_book
     assert_eq!(added.len(), 1);
     let linked = &added[0];
     assert_ne!(linked.id, original);
+    let both: Vec<_> = roots.iter().map(|listing| listing.folder.clone()).collect();
+    assert_eq!(library.linked_folders_of(linked.id.clone()).unwrap(), both);
+    assert!(library.linked_folders_of(original.clone()).unwrap().is_empty());
     assert!(matches!(library.delete(vec![original.clone(), linked.id.clone()]), Err(MobileError::InvalidInput { .. })));
     assert!(matches!(
         library.delete_folder(linked.path.parent().unwrap().display().to_string()),

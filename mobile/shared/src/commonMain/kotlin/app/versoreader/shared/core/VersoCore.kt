@@ -38,6 +38,23 @@ interface VersoCore {
     /** Asks the library worker to scan the library roots again. */
     fun rescan()
 
+    /** The running or last scan of the chosen folders. */
+    val linkedScan: StateFlow<LinkedScan>
+
+    /** The folders books were linked from; empty until the library is ready. */
+    suspend fun linkedFolders(): List<LinkedFolder>
+
+    /**
+     * Scans [folders] for books, or every known one for null; a folder not known yet is added.
+     * Its platform permission must be held already. Scans also start by themselves with the app,
+     * and for the folder of a book that changed since it was listed. With [retry], files refused
+     * before are read again.
+     */
+    fun scanLinkedFolders(folders: List<LinkedFolder>? = null, retry: Boolean = false)
+
+    /** Stops scanning and reading what was found. The next scan or app start goes on. */
+    fun stopLinkedScan()
+
     /** Reads a cached cover PNG off the bridge thread; null when unavailable. */
     suspend fun requestCover(key: String, small: Boolean): ByteArray?
 

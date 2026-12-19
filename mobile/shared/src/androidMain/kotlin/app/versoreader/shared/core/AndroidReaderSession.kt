@@ -24,12 +24,14 @@ import uniffi.verso_mobile.SelectionHandle as RustSelectionHandle
 
 /**
  * [ReaderSession] over the UniFFI object, which only the bridge dispatcher
- * touches. [onEnded] runs there once the Rust session is gone.
+ * touches. [onEnded] runs there once the Rust session is gone, and
+ * [onChanged] when the book's file isn't the one that was listed.
  */
 internal class AndroidReaderSession(
     override val bookId: String,
     handle: RustReaderSession,
     private val dispatcher: BridgeDispatcher,
+    private val onChanged: () -> Unit,
     private val onEnded: (AndroidReaderSession) -> Unit,
 ) : ReaderSession {
     private var handle: RustReaderSession? = handle
@@ -168,8 +170,10 @@ internal class AndroidReaderSession(
                 is RustReaderEvent.Page -> pageFlow.value = event.page.toModel()
                 is RustReaderEvent.Flushed -> pendingFlushes.remove(event.requestId)?.complete(event.saved)
                 is RustReaderEvent.NeighbourReady -> emit(ReaderEvent.NeighbourReady(event.page.toModel()))
-                is RustReaderEvent.OpenFailed ->
+                is RustReaderEvent.OpenFailed -> {
+                    if (event.reason == RustReaderFailure.LINKED_CHANGED) onChanged()
                     emit(ReaderEvent.OpenFailed(event.reason.toModel(), event.detail))
+                }
                 is RustReaderEvent.Failed -> emit(ReaderEvent.Failed(event.detail))
                 is RustReaderEvent.PageFailed -> emit(ReaderEvent.PageFailed(event.page.toInt(), event.detail))
                 is RustReaderEvent.SaveFailed -> emit(ReaderEvent.SaveFailed(event.detail))

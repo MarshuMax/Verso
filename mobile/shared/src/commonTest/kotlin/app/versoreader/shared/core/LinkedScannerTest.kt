@@ -1,0 +1,301 @@
+package app.versoreader.shared.core
+
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.currentTime
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class LinkedScannerTest {
+    private val a = folder("a")
+    private val b = folder("b")
+    private val tree = FakeTree()
+    private val library = FakeLinkedLibrary()
+
+    private fun folder(name: String) = LinkedFolder("content://books/tree/$name", "books", name)
+    private fun file(id: String, name: String = "$id.epub") = TreeEntry(id, name, folder = false, size = 5, modifiedMs = 7)
+    private fun dir(id: String, name: String = id) = TreeEntry(id, name, folder = true)
+
+    private fun TestScope.scanner() =
+        LinkedScanner(tree, library, CoroutineScope(StandardTestDispatcher(testScheduler) + Job()))
+
+    @Test
+    fun filesArriveWhileTheWalkGoesOnAndTheWholeFolderFollowsOnce() = runTest {
+        library.known += a
+        val gate = CompletableDeferred<Unit>()
+        tree.put("a", dir("slow"), dir("h", ".hidden"), dir("s", "Book.SDR"), file("1").copy(size = null, modifiedMs = 0))
+        tree.put("slow", file("2"))
+        tree.gates["slow"] = gate
+        val scanner = scanner()
+        scanner.scan(null, retry = false)
+        runCurrent()
+
+        val first = library.calls.single().single()
+        assertFalse(first.complete)
+        assertEquals(LinkedDocument("1", emptyList(), "1.epub", null, null, null), first.documents.single())
+        assertTrue(scanner.state.value.running)
+
+        gate.complete(Unit)
+        advanceUntilIdle()
+        assertEquals(listOf(listOf("1"), listOf("2"), listOf("1", "2")), library.calls.map { it.ids() })
+        assertEquals(listOf(false, false, true), library.calls.map { it.single().complete })
+        assertEquals(listOf("slow"), library.calls.last().single().documents.last().folders)
+        assertEquals(listOf("a", "slow"), tree.asked)
+        val state = scanner.state.value
+        assertFalse(state.running)
+        assertEquals(LinkedFolderScan(a, LinkedStep.Done, files = 2), state.folders.single())
+    }
+
+    @Test
+    fun cyclesAndDuplicatesAreTakenOnceAndAnEndlessTreeEnds() = runTest {
+        library.known += listOf(a, b)
+        tree.put("a", dir("x"), dir("y"), file("1"))
+        tree.put("x", dir("a"), dir("y"), file("2"))
+        tree.put("y", dir("x"), file("2"))
+        tree.put("b", dir("deep"))
+        tree.endless = "deep"
+        val scanner = scanner()
+        scanner.scan(null, retry = false)
+        advanceUntilIdle()
+
+        assertEquals(listOf(a), library.completed())
+        val documents = library.calls.last().single().documents
+        assertEquals(listOf("1" to emptyList(), "2" to listOf("x")), documents.map { it.id to it.folders })
+        assertEquals(LinkedProblem.Partial, scanner.state.value.folders.last().problem)
+    }
+
+    @Test
+    fun onlyAFolderReadToTheEndIsSentAsComplete() = runTest {
+        library.known += listOf(a, b)
+        tree.put("a", file("1"))
+        val broken = mapOf<LinkedProblem, () -> Unit>(
+            LinkedProblem.Loading to { tree.put("b", file("2")).also { tree.problems["b"] = LinkedProblem.Loading } },
+            LinkedProblem.Partial to { tree.put("b", file("2"), dir("closed")) },
+            LinkedProblem.Access to { tree.throws["b"] = LinkedProblem.Access },
+            LinkedProblem.TimedOut to { tree.gates["b"] = CompletableDeferred() },
+        )
+        tree.throws["closed"] = LinkedProblem.Access
+        for ((problem, break_) in broken) {
+            tree.problems.clear()
+            library.calls.clear()
+            break_()
+            val scanner = scanner()
+            scanner.scan(null, retry = false)
+            runCurrent()
+            // The other folder's files never wait for it.
+            assertEquals(listOf("1"), library.calls.first().ids(), "$problem")
+            val from = currentTime
+            advanceUntilIdle()
+            assertTrue(currentTime - from <= TreeWalk.ANSWER_MS, "$problem")
+            assertEquals(listOf(a), library.completed(), "$problem")
+            assertEquals(listOf(null, problem), scanner.state.value.folders.map { it.problem })
+            assertFalse(scanner.state.value.running)
+        }
+    }
+
+    @Test
+    fun aLargeFolderGoesInBoundedBatches() = runTest {
+        library.known += a
+        tree.put("a", *Array(250) { file("$it") })
+        scanner().scan(null, retry = true)
+        advanceUntilIdle()
+        assertEquals(listOf(100, 100, 50, 250), library.calls.map { it.ids().size })
+        // Refused files are read again once, not for the complete listing too.
+        assertEquals(listOf(true, true, true, false), library.retries)
+    }
+
+    @Test
+    fun aFileThatMayHaveMovedIsDecidedWithEveryFolderListed() = runTest {
+        library.known += listOf(a, b)
+        tree.put("a", file("new"))
+        tree.put("b", file("other"))
+        val scanner = scanner()
+        scanner.scan(listOf(a), retry = false)
+        advanceUntilIdle()
+        assertEquals(listOf(a), library.completed())
+
+        library.calls.clear()
+        library.waits += "new"
+        scanner.scan(listOf(a), retry = false)
+        advanceUntilIdle()
+        assertEquals(listOf(a, b), library.completed())
+        assertEquals(0, scanner.state.value.waiting)
+
+        // The other folder can't tell now: deciding would detach the reading state.
+        library.calls.clear()
+        tree.problems["b"] = LinkedProblem.Loading
+        scanner.scan(null, retry = false)
+        advanceUntilIdle()
+        assertEquals(emptyList(), library.completed())
+        assertEquals(1, scanner.state.value.waiting)
+
+        // Gone for good, it would hold the file back for ever.
+        tree.throws["b"] = LinkedProblem.Access
+        scanner.scan(null, retry = false)
+        advanceUntilIdle()
+        assertEquals(listOf(a), library.completed())
+    }
+
+    @Test
+    fun aStopSendsNothingMoreAndTheNextScanWorks() = runTest {
+        library.known += a
+        tree.put("a", dir("slow"), file("1"))
+        tree.put("slow", file("2"))
+        tree.gates["slow"] = CompletableDeferred()
+        val scanner = scanner()
+        scanner.scan(null, retry = false)
+        scanner.scan(null, retry = false)
+        runCurrent()
+        scanner.stop()
+        advanceUntilIdle()
+        assertEquals(1, library.calls.size)
+        assertEquals(1, library.stops)
+        assertEquals(LinkedStep.Stopped, scanner.state.value.folders.single().step)
+        assertFalse(scanner.state.value.running)
+
+        tree.gates.clear()
+        scanner.scan(null, retry = false)
+        advanceUntilIdle()
+        assertEquals(listOf("1", "2"), library.calls.last().ids())
+        assertTrue(library.calls.last().single().complete)
+    }
+
+    @Test
+    fun requestsDuringAScanBecomeOneMore() = runTest {
+        val c = folder("c")
+        library.known += listOf(a, b, c)
+        listOf("a", "b", "c").forEach { tree.put(it, file("in-$it")) }
+        val gate = CompletableDeferred<Unit>()
+        tree.gates["a"] = gate
+        tree.gates["b"] = gate
+        val scanner = scanner()
+        scanner.scan(null, retry = false)
+        runCurrent()
+        // c's turn is still to come; a was begun and may have passed the change.
+        scanner.scan(listOf(c), retry = false)
+        repeat(3) { scanner.scan(listOf(a), retry = false) }
+        runCurrent()
+        gate.complete(Unit)
+        advanceUntilIdle()
+        assertEquals(listOf("a", "b", "c", "a"), tree.asked)
+    }
+
+    @Test
+    fun withoutFoldersNothingHappensAndANewOneIsRemembered() = runTest {
+        val scanner = scanner()
+        scanner.scan(null, retry = false)
+        advanceUntilIdle()
+        assertEquals(LinkedScan(), scanner.state.value)
+        assertTrue(library.calls.isEmpty())
+
+        tree.throws["a"] = LinkedProblem.Unavailable
+        scanner.scan(listOf(a), retry = false)
+        advanceUntilIdle()
+        assertEquals(a, library.calls.single().single().folder)
+        assertFalse(library.calls.single().single().complete)
+    }
+
+    @Test
+    fun failuresOfBooksAreKeptUntilTheNextScanAndOtherFilesAreNot() = runTest {
+        library.known += a
+        tree.put("a", file("bad"), file("late"), file("photo", "photo.jpg"), file("dot", ".nomedia"))
+        library.refuses["bad"] = ImportError.InvalidBook("zip")
+        library.refuses["photo"] = ImportError.UnsupportedFormat
+        library.refuses["dot"] = ImportError.InvalidName
+        val scanner = scanner()
+        scanner.scan(null, retry = false)
+        advanceUntilIdle()
+        scanner.onRead(3, listOf(LinkedFailure("books", "late", "late.epub", ImportError.Io("gone"))))
+        advanceUntilIdle()
+        var state = scanner.state.value
+        assertEquals(listOf("bad", "late"), state.failures.map { it.id })
+        assertEquals(2, state.failed)
+        assertEquals(3, state.unread)
+
+        library.refuses.clear()
+        scanner.scan(null, retry = true)
+        advanceUntilIdle()
+        assertEquals(0, scanner.state.value.failed)
+
+        library.fails = ImportError.Io("disk")
+        scanner.scan(null, retry = false)
+        advanceUntilIdle()
+        state = scanner.state.value
+        assertEquals(ImportError.Io("disk"), state.error)
+        assertEquals(LinkedProblem.NotSaved, state.folders.single().problem)
+        assertFalse(state.running)
+        assertFalse(library.calls.last().single().complete)
+    }
+}
+
+private fun List<LinkedListing>.ids() = flatMap { listing -> listing.documents.map { it.id } }
+
+/** Folders by document ID; a chosen folder's own is its label. */
+private class FakeTree : LinkedTree {
+    private val folders = mutableMapOf<String, List<TreeEntry>>()
+    val problems = mutableMapOf<String, LinkedProblem>()
+    val throws = mutableMapOf<String, LinkedProblem>()
+
+    /** Folders that answer once theirs completes. */
+    val gates = mutableMapOf<String, CompletableDeferred<Unit>>()
+    val asked = mutableListOf<String>()
+
+    /** A folder that always holds another one. */
+    var endless: String? = null
+
+    fun put(id: String, vararg entries: TreeEntry) {
+        folders[id] = entries.toList()
+    }
+
+    override fun root(folder: LinkedFolder) = folder.label
+
+    override suspend fun children(folder: LinkedFolder, id: String): TreeListing {
+        asked += id
+        gates[id]?.await()
+        throws[id]?.let { throw TreeException(it) }
+        endless?.takeIf { id.startsWith(it) }?.let { return TreeListing(listOf(TreeEntry("$id+", "more", true))) }
+        return TreeListing(folders[id] ?: awaitCancellation(), problems[id])
+    }
+}
+
+private class FakeLinkedLibrary : LinkedLibrary {
+    val known = mutableListOf<LinkedFolder>()
+    val calls = mutableListOf<List<LinkedListing>>()
+    val retries = mutableListOf<Boolean>()
+    val refuses = mutableMapOf<String, ImportError>()
+
+    /** Documents that only a complete listing decides. */
+    val waits = mutableSetOf<String>()
+    var fails: ImportError? = null
+    var stops = 0
+
+    fun completed() = calls.filter { it.first().complete }.flatMap { call -> call.map { it.folder } }
+
+    override suspend fun folders() = known.toList()
+
+    override suspend fun reconcile(listings: List<LinkedListing>, retry: Boolean): LinkedReply {
+        calls += listings
+        retries += retry
+        fails?.let { return LinkedReply.Failed(it) }
+        val failures = listings.flatMap { it.documents }.mapNotNull { document ->
+            refuses[document.id]?.let { LinkedFailure("books", document.id, document.name, it) }
+        }
+        val waiting = listings.filter { !it.complete }.flatMap { it.documents }.count { it.id in waits }
+        return LinkedReply.Saved(failures, waiting)
+    }
+
+    override fun stopReading() {
+        stops++
+    }
+}

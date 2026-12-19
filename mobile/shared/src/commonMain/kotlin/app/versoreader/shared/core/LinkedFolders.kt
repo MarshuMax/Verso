@@ -1,0 +1,80 @@
+package app.versoreader.shared.core
+
+/** A folder the user chose, whose books are read where they are. */
+data class LinkedFolder(
+    /** The platform's address of the folder, opaque to shared code. */
+    val uri: String,
+    /** The app that provides it. */
+    val authority: String,
+    val label: String,
+)
+
+/** Looking through the chosen folders for books: the running scan, or the last one. */
+data class LinkedScan(
+    val running: Boolean = false,
+    val folders: List<LinkedFolderScan> = emptyList(),
+    /** Books already in the library by file name whose contents are still to be read. */
+    val unread: Long = 0,
+    /**
+     * Files left out for now: they hold a known book's content, and a folder that couldn't be
+     * listed may tell whether that book moved. The next scan decides.
+     */
+    val waiting: Int = 0,
+    /** Books that couldn't be added or read, at most [MAX_FAILURES]. Other kinds of files aren't listed. */
+    val failures: List<LinkedFailure> = emptyList(),
+    /** How many failed in all. */
+    val failed: Int = 0,
+    /** Why the result couldn't be saved. */
+    val error: ImportError? = null,
+) {
+    companion object {
+        const val MAX_FAILURES = 200
+    }
+}
+
+data class LinkedFolderScan(
+    val folder: LinkedFolder,
+    val step: LinkedStep = LinkedStep.Waiting,
+    /** Files seen so far, books or not. */
+    val files: Int = 0,
+    /** Why the list may lack files. Known books stay. */
+    val problem: LinkedProblem? = null,
+)
+
+enum class LinkedStep { Waiting, Listing, Done, Stopped }
+
+/** Why a chosen folder wasn't listed completely. */
+enum class LinkedProblem {
+    /** The permission to read it is gone. */
+    Access,
+
+    /** It isn't there any more, or its storage isn't. */
+    Missing,
+
+    /** The app that provides it failed. */
+    Unavailable,
+
+    /** The app that provides it didn't answer. */
+    TimedOut,
+
+    /** It is still being loaded by the app that provides it. */
+    Loading,
+
+    /** Some folders in it couldn't be read. */
+    Partial,
+
+    /** The library couldn't save what was found. */
+    NotSaved,
+    ;
+
+    /** Whether scanning again may well work, without the user doing anything. */
+    internal val passing: Boolean get() = this != Access && this != Missing
+}
+
+/** A file in a chosen folder that couldn't be added, or a known book that can't be read now. */
+data class LinkedFailure(
+    val authority: String,
+    val id: String,
+    val name: String,
+    val error: ImportError,
+)
