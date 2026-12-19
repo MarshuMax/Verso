@@ -46,22 +46,25 @@ impl BookSource for Folder {
 /// Lists the file `id` under `name`, and returns its book's id.
 fn link(library: &crate::Library, id: &str, name: &str, mime: Option<&str>) -> String {
     let request = library
-        .reconcile_links(vec![LinkedListing {
-            folder: LinkedFolder {
-                uri: "content://test/tree/root".into(),
-                authority: "test".into(),
-                label: "Shelf".into(),
-            },
-            complete: false,
-            documents: vec![LinkedDocument {
-                id: id.into(),
-                folders: vec!["Novels".into()],
-                name: name.into(),
-                size: None,
-                modified_ms: None,
-                mime_type: mime.map(str::to_owned),
+        .reconcile_links(
+            vec![LinkedListing {
+                folder: LinkedFolder {
+                    uri: "content://test/tree/root".into(),
+                    authority: "test".into(),
+                    label: "Shelf".into(),
+                },
+                complete: false,
+                documents: vec![LinkedDocument {
+                    id: id.into(),
+                    folders: vec!["Novels".into()],
+                    name: name.into(),
+                    size: None,
+                    modified_ms: None,
+                    mime_type: mime.map(str::to_owned),
+                }],
             }],
-        }])
+            false,
+        )
         .unwrap();
     let events = wait_event(library, |event| match event {
         LibraryEvent::Linked { request_id, .. } | LibraryEvent::ImportFailed { request_id, .. } => {

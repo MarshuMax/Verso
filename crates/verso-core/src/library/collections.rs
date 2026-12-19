@@ -105,8 +105,16 @@ impl Collections {
         let mut seen: HashSet<Cow<'_, Path>> = HashSet::new();
         for (i, book) in index.books.iter().enumerate().filter(|(_, b)| b.available) {
             let path = normalize_cow(&book.path);
-            let Some(root) = roots.iter().find(|r| beneath(&path, r)) else { continue };
-            let Some(folder) = path.parent() else { continue };
+            let linked;
+            let (root, folder) = if let Some(root) = roots.iter().find(|r| beneath(&path, r)) {
+                let Some(folder) = path.parent() else { continue };
+                (root.as_path(), folder)
+            } else {
+                // A linked book's folders are its provider's, not roots of ours.
+                linked = super::source::folder(&path);
+                let Some((root, folder)) = &linked else { continue };
+                (root.as_path(), folder.as_path())
+            };
             // A misconfigured root may name the EPUB itself, rather than a
             // directory. Never walk above the selected root in cached data.
             if !beneath(folder, root) {
@@ -350,6 +358,31 @@ mod tests {
         };
         let tree = Collections::from_index(&numbered, &["/n".into()]);
         assert_eq!(tree.children(Some(Path::new("/n"))), ["/n/Vol 1", "/n/vol 2", "/n/Vol 10"].map(PathBuf::from));
+    }
+
+    #[test]
+    fn linked_books_are_shown_in_their_chosen_folders_without_slots() {
+        let paths = [
+            "/books/own.epub",
+            "/verso-linked/s/1-home/Fiction/one.epub",
+            "/verso-linked/s/2-home/Fiction/SF/one.epub",
+            "/verso-linked/s/3-card/Fiction/two.epub",
+            "/verso-linked/s/4-card/loose.epub",
+        ];
+        let books = paths.iter().enumerate().map(|(i, p)| crate::library::Book { path: p.into(), ..book(i) });
+        let index = LibraryIndex { books: books.collect(), ..Default::default() };
+        let tree = Collections::from_index(&index, &["/books".into()]);
+        let (home, card) = (PathBuf::from("/verso-linked/s/home"), PathBuf::from("/verso-linked/s/card"));
+        assert_eq!(tree.children(None), [PathBuf::from("/books"), card.clone(), home.clone()]);
+        assert_eq!(tree.children(Some(&home)), [home.join("Fiction")]);
+        assert_eq!(tree.folders[&home.join("Fiction")].indices, [1]);
+        assert_eq!((tree.book_count(Some(&home)), tree.book_count(Some(&card))), (2, 2));
+        assert_eq!(crate::library::groups::members(&tree), [0, 1, 2, 3, 4]);
+        let mut search = crate::library::search::SearchCache::default();
+        search.sync(&index);
+        let scope = crate::library::search::Scope::Collection(home.join("Fiction"));
+        let found = index.books.iter().filter(|b| search.matches(b, "", &scope)).map(|b| &*b.id).collect::<Vec<_>>();
+        assert_eq!(found, ["1", "2"]);
     }
 
     #[test]

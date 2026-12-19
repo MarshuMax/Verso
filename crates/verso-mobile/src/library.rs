@@ -30,7 +30,7 @@ use crate::bridge::{self, Bridge, Waker};
 use crate::error::{ImportError, MobileError};
 use crate::import;
 use crate::jobs::JobWorker;
-use crate::source::{LinkedFolder, LinkedListing, Links};
+use crate::source::{Discovery, LinkFailure, LinkedFolder, LinkedListing, Links};
 
 /// A book in a library snapshot.
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
@@ -231,25 +231,80 @@ impl From<&Status> for LibraryStatus {
 /// Events returned by [`Library::drain`].
 #[derive(Clone, Debug, PartialEq, uniffi::Enum)]
 pub enum LibraryEvent {
-    Snapshot { snapshot: LibrarySnapshot },
-    Status { status: LibraryStatus },
-    Home { home: HomeSnapshot },
-    Imported { request_id: u64, book: BookItem },
-    Linked { request_id: u64, books: Vec<BookItem> },
-    ImportFailed { request_id: u64, error: ImportError },
-    Listing { request_id: u64, listing: LibraryListing },
-    Details { request_id: u64, details: BookDetails },
-    Cover { request_id: u64, key: String, png: Option<Vec<u8>>, small: bool },
-    Deleted { request_id: u64, deleted: u64, removed_books: Vec<String>, errors: Vec<String> },
-    Finished { request_id: u64, finished: bool, changed: Vec<String>, error: Option<String> },
-    Contents { request_id: u64, books: u64, folders: u64, other_files: u64, error: Option<String> },
+    Snapshot {
+        snapshot: LibrarySnapshot,
+    },
+    Status {
+        status: LibraryStatus,
+    },
+    Home {
+        home: HomeSnapshot,
+    },
+    Imported {
+        request_id: u64,
+        book: BookItem,
+    },
+    /// A batch of linked documents is in the library: the books of those that
+    /// are, some by name only, and the documents that aren't. `waiting` more
+    /// hold content the library already has, and join with a complete listing.
+    /// `stopped` when [`Library::stop_linking`] cut it short.
+    Linked {
+        request_id: u64,
+        books: Vec<BookItem>,
+        failures: Vec<LinkFailure>,
+        waiting: u32,
+        stopped: bool,
+    },
+    /// Some books added by name were read, or couldn't be. One with 0
+    /// `remaining` always ends it, also after a stop or a hanging provider.
+    LinkedRead {
+        remaining: u64,
+        failures: Vec<LinkFailure>,
+    },
+    ImportFailed {
+        request_id: u64,
+        error: ImportError,
+    },
+    Listing {
+        request_id: u64,
+        listing: LibraryListing,
+    },
+    Details {
+        request_id: u64,
+        details: BookDetails,
+    },
+    Cover {
+        request_id: u64,
+        key: String,
+        png: Option<Vec<u8>>,
+        small: bool,
+    },
+    Deleted {
+        request_id: u64,
+        deleted: u64,
+        removed_books: Vec<String>,
+        errors: Vec<String>,
+    },
+    Finished {
+        request_id: u64,
+        finished: bool,
+        changed: Vec<String>,
+        error: Option<String>,
+    },
+    Contents {
+        request_id: u64,
+        books: u64,
+        folders: u64,
+        other_files: u64,
+        error: Option<String>,
+    },
     WorkerGone,
 }
 
 enum ImportJob {
     Restore,
     Import { request_id: u64, file: File, display_name: String, mime_type: Option<String> },
-    Link { request_id: u64, listings: Vec<LinkedListing> },
+    Link { request_id: u64, listings: Vec<LinkedListing>, retry: bool, stops: u64 },
 }
 
 enum LibraryJob {
@@ -382,8 +437,14 @@ impl Library {
         let import_worker = {
             let links = links.clone();
             let (store, worker, bridge, books_dir) = (store.clone(), worker.clone(), bridge.clone(), books_dir.clone());
-            JobWorker::spawn("verso-mobile-import", bridge.clone(), LibraryEvent::WorkerGone, move |job| match job {
-                ImportJob::Import { request_id, file, display_name, mime_type } => {
+            let gone = LibraryEvent::WorkerGone;
+            let posts = bridge.clone();
+            let text_files = store.config().text_files;
+            let mut discovery =
+                Discovery::new(links.clone(), worker.clone(), text_files, move |event| posts.post_always(event));
+            JobWorker::spawn_with_idle("verso-mobile-import", bridge.clone(), gone, move |job| match job {
+                None => discovery.read_next(),
+                Some(ImportJob::Import { request_id, file, display_name, mime_type }) => {
                     let event = match import::import_book(
                         file,
                         &display_name,
@@ -396,18 +457,17 @@ impl Library {
                         Err(error) => LibraryEvent::ImportFailed { request_id, error },
                     };
                     bridge.post_always(event);
+                    true
                 }
-                ImportJob::Restore => {
+                Some(ImportJob::Restore) => {
                     links.restore();
                     bridge.wake();
+                    discovery.resume();
+                    true
                 }
-                ImportJob::Link { request_id, listings } => {
-                    bridge.post_always(match links.reconcile(&worker, listings) {
-                        Ok(books) => {
-                            LibraryEvent::Linked { request_id, books: books.iter().map(BookItem::from).collect() }
-                        }
-                        Err(error) => LibraryEvent::ImportFailed { request_id, error },
-                    });
+                Some(ImportJob::Link { request_id, listings, retry, stops }) => {
+                    discovery.reconcile(request_id, listings, retry, stops);
+                    true
                 }
             })
             .map_err(|e| MobileError::Io { message: format!("starting the import worker: {e}") })?
@@ -471,6 +531,13 @@ impl Library {
 
     fn current_index(&self) -> Option<Arc<LibraryIndex>> {
         self.state.lock_unpoisoned().index.clone().or_else(|| self.worker.current_nowait())
+    }
+}
+
+impl Drop for Library {
+    /// Its import thread is joined next and must not read a whole book first.
+    fn drop(&mut self) {
+        self.links.stop();
     }
 }
 
@@ -572,13 +639,26 @@ impl Library {
         self.guarded("Library::linked_folders", || self.links.folders())
     }
 
-    /// Apply the documents seen through one or more persisted grants.
-    /// Linked or ImportFailed follows, after the index is saved.
-    pub fn reconcile_links(&self, listings: Vec<LinkedListing>) -> Result<u64, MobileError> {
+    /// Adds the documents seen through one or more chosen folders, in batches
+    /// as they are listed. `Linked` follows once they are saved, or
+    /// `ImportFailed` when nothing could be. New books join by name and are
+    /// read afterwards (`LinkedRead`). Documents refused before are only read
+    /// again when they change, or with `retry`.
+    pub fn reconcile_links(&self, listings: Vec<LinkedListing>, retry: bool) -> Result<u64, MobileError> {
         self.guarded("Library::reconcile_links", || {
             let request_id = self.next_request();
-            self.import_jobs.send(ImportJob::Link { request_id, listings })?;
+            let stops = self.links.stops();
+            self.import_jobs.send(ImportJob::Link { request_id, listings, retry, stops })?;
             Ok(request_id)
+        })
+    }
+
+    /// Stops reading linked documents, also those of batches still waiting.
+    /// What has joined stays, and the next listing or start goes on.
+    pub fn stop_linking(&self) -> Result<(), MobileError> {
+        self.guarded("Library::stop_linking", || {
+            self.links.stop();
+            Ok(())
         })
     }
 

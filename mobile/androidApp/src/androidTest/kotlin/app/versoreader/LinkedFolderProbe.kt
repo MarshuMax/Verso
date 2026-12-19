@@ -173,7 +173,7 @@ class LinkedFolderProbe {
                 DocumentsContract.getDocumentId(entry.uri), parts.dropLast(1), parts.last(),
                 entry.size.toULong(), entry.modified.toULong(), entry.mime,
             )
-            return library.reconcileLinks(listOf(LinkedListing(folder, false, listOf(document))))
+            return library.reconcileLinks(listOf(LinkedListing(folder, false, listOf(document))), false)
         }
     }
 
@@ -391,11 +391,21 @@ class LinkedFolderProbe {
         val from = SystemClock.elapsedRealtime()
         val relisting = Thread { walk(tree, null, LinkedHashMap()) }.apply { start() }
         val (busy, _) = turns(session, page, 150, 150)
-        val during = library.drain().count { it is LibraryEvent.Linked }
-        var done = during
+        // Books join by name first; done counts when the last of them is read.
+        var joined = 0
+        var unread = true
+        fun count() = library.drain().forEach {
+            if (it is LibraryEvent.Linked) {
+                joined++
+                unread = true
+            }
+            if (it is LibraryEvent.LinkedRead) unread = it.remaining > 0uL
+        }
+        count()
+        val during = joined
         until("linking", 300) {
-            done += library.drain().count { it is LibraryEvent.Linked }
-            done.takeIf { it >= requests.size }
+            count()
+            joined.takeIf { it >= requests.size && !unread }
         }
         relisting.join()
         say("turns idle [${quiet.summary()}] scanning [${busy.summary()}] linkedDuringTurns=$during")

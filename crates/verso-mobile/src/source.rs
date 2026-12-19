@@ -4,24 +4,29 @@
 //! If the process dies between the writes, the next listing can retry missing
 //! additions and retire orphan paths without ever opening a replacement as the
 //! old book. Only library.json assigns reading and annotation identities.
+//!
+//! `discovery` takes the listings: it adds documents by name, then reads them.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashSet};
 use std::fs::File;
 use std::io;
 use std::os::fd::FromRawFd;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use serde::{Deserialize, Serialize};
 use verso_core::library::format::BookFormat;
 use verso_core::library::intake::Hasher;
 use verso_core::library::source::{self, Opener};
-use verso_core::library::worker::Worker;
-use verso_core::library::{Book, PathChange, Stamp};
+use verso_core::library::{Stamp, format};
 use verso_core::lock::MutexExt;
-use verso_core::store::{atomic, read_checked};
+use verso_core::store::read_checked;
 
 use crate::{ImportError, import};
+
+mod discovery;
+pub(crate) use discovery::Discovery;
 
 /// The only provider calls. The tree URI and document ID are opaque to Rust.
 /// Both may block and come from threads that may be left behind.
@@ -36,9 +41,13 @@ pub trait BookSource: Send + Sync {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
 pub struct LinkedDocument {
+    /// The provider's document ID.
     pub id: String,
+    /// The names of the folders it is in, from the chosen folder down.
     pub folders: Vec<String>,
     pub name: String,
+    /// None when the provider doesn't know: a wrong one, 0 included, can keep
+    /// the book from opening or a change from being noticed.
     pub size: Option<u64>,
     pub modified_ms: Option<u64>,
     /// The provider's MIME type. It only names the format of a file whose
@@ -57,6 +66,33 @@ impl LinkedDocument {
             None => self.name.clone(),
         }
     }
+
+    /// Without what providers write for "unknown", and without a MIME type
+    /// that names nothing, so that neither makes a document look changed.
+    fn normalized(mut self) -> Self {
+        self.size = self.size.filter(|&size| size > 0);
+        self.modified_ms = self.modified_ms.filter(|&ms| ms > 0);
+        let extension = self.mime_type.as_deref().and_then(import::mime_extension);
+        // Logs and source code are plain text too, and no books.
+        let other = || {
+            let own = format::split_name(&self.name).1.unwrap_or_default();
+            own.chars().all(|c| c.is_ascii_alphanumeric()) && own.contains(|c: char| c.is_ascii_alphabetic())
+        };
+        if BookFormat::is_book(Path::new(&self.name)) || extension.is_none() || (extension == Some("txt") && other()) {
+            self.mime_type = None;
+        }
+        self
+    }
+
+    /// Whether the provider says enough to notice that it changed.
+    fn dated(&self) -> bool {
+        self.size.is_some() && self.modified_ms.is_some()
+    }
+
+    /// Whether the provider still shows the same content.
+    fn same_content(&self, other: &Self) -> bool {
+        self.dated() && (self.size, self.modified_ms) == (other.size, other.modified_ms)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
@@ -66,8 +102,10 @@ pub struct LinkedFolder {
     pub label: String,
 }
 
-/// Only a complete successful listing can retire a route. Submit overlapping
-/// folders together so a move is independent of enumeration order.
+/// Documents seen in one chosen folder. An incomplete listing only adds and
+/// updates. Only a complete successful one, with every document of the folder,
+/// can retire what it doesn't have. Submit overlapping folders' complete
+/// listings together, so a move is independent of enumeration order.
 #[derive(Clone, Debug, uniffi::Record)]
 pub struct LinkedListing {
     pub folder: LinkedFolder,
@@ -75,17 +113,44 @@ pub struct LinkedListing {
     pub documents: Vec<LinkedDocument>,
 }
 
-#[derive(Clone, Serialize, Deserialize)]
+/// A listed document that didn't get into the library, or a known book whose
+/// document can't be read now (it stays as it was). [`ImportError::Io`] comes
+/// from the provider or its storage and may pass; every other reason lasts
+/// until the document changes.
+#[derive(Clone, Debug, PartialEq, uniffi::Record)]
+pub struct LinkFailure {
+    /// The provider's authority and the document's ID in it.
+    pub authority: String,
+    pub id: String,
+    pub name: String,
+    pub error: ImportError,
+}
+
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 struct Route {
     authority: String,
     document: LinkedDocument,
+    /// The chosen folders that reach it. The first shows it, and
+    /// `document.folders` are below that one.
     grants: Vec<String>,
     size: u64,
     // During recovery a duplicate fingerprint alone cannot identify a rename.
     previous: Option<PathBuf>,
 }
 
-#[derive(Clone, Serialize, Deserialize)]
+impl Route {
+    /// The stamp the book was added with.
+    fn stamp(&self) -> Stamp {
+        let modified_ms = self.document.modified_ms.unwrap_or_default();
+        Stamp {
+            size: self.size,
+            modified_secs: modified_ms / 1000,
+            modified_nanos: (modified_ms % 1000) as u32 * 1_000_000,
+        }
+    }
+}
+
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 struct Directory {
     version: u32,
     next: u64,
@@ -102,6 +167,8 @@ pub(crate) struct Links {
     /// again, even one with the old size and date.
     stale: Mutex<HashSet<PathBuf>>,
     registration: Mutex<Option<source::Registration>>,
+    /// Counts [`Links::stop`].
+    stops: AtomicU64,
 }
 
 struct PhoneOpener(std::sync::Weak<Links>, Arc<dyn BookSource>);
@@ -167,13 +234,7 @@ impl Opener for PhoneOpener {
     }
 
     fn stamp(&self, path: &Path) -> io::Result<Stamp> {
-        let route = self.route(path)?;
-        let modified_ms = route.document.modified_ms.unwrap_or_default();
-        Ok(Stamp {
-            size: route.size,
-            modified_secs: modified_ms / 1000,
-            modified_nanos: (modified_ms % 1000) as u32 * 1_000_000,
-        })
+        Ok(self.route(path)?.stamp())
     }
 }
 
@@ -194,6 +255,7 @@ impl Links {
             stale: Mutex::default(),
             directory: OnceLock::new(),
             registration: Mutex::new(None),
+            stops: AtomicU64::new(0),
         })
     }
 
@@ -245,120 +307,13 @@ impl Links {
         Ok(directory.lock_unpoisoned().folders.clone())
     }
 
-    pub(crate) fn reconcile(&self, worker: &Worker, listings: Vec<LinkedListing>) -> Result<Vec<Book>, ImportError> {
-        let live = self.directory().map_err(invalid)?;
-        let snapshot = live.lock_unpoisoned().clone();
-        let mut directory = (*snapshot).clone();
-        let index = worker.current_for_edit().map_err(invalid)?;
-        let previous: HashMap<_, _> =
-            index.books.iter().filter(|b| b.path.starts_with(&self.prefix)).map(|b| (b.path.clone(), b)).collect();
-        let mut complete = HashSet::new();
-        let mut found = BTreeMap::new();
-        for listing in listings {
-            let folder = listing.folder;
-            if folder.authority.is_empty() || !folder.uri.starts_with(&format!("content://{}/tree/", folder.authority))
-            {
-                return Err(ImportError::InvalidName);
-            }
-            if listing.complete {
-                complete.insert(folder.uri.clone());
-            }
-            if let Some(saved) = directory.folders.iter_mut().find(|f| f.uri == folder.uri) {
-                *saved = folder.clone();
-            } else {
-                directory.folders.push(folder.clone());
-            }
-            for mut document in listing.documents {
-                if BookFormat::is_book(Path::new(&document.name)) {
-                    document.mime_type = None;
-                }
-                let valid = |name: &str| !matches!(name, "" | "." | "..") && !name.contains(['/', '\\', '\0']);
-                if document.id.is_empty() || !valid(&document.name) || !document.folders.iter().all(|f| valid(f)) {
-                    return Err(ImportError::InvalidName);
-                }
-                let key = (folder.authority.clone(), document.id.clone());
-                let route = found.entry(key).or_insert_with(|| Route {
-                    authority: folder.authority.clone(),
-                    size: document.size.unwrap_or_default(),
-                    document,
-                    grants: vec![],
-                    previous: None,
-                });
-                if !route.grants.contains(&folder.uri) {
-                    route.grants.push(folder.uri.clone());
-                }
-            }
-        }
-        let mut old = HashMap::new();
-        directory.routes.retain(|path, route| {
-            let key = (route.authority.clone(), route.document.id.clone());
-            if found.contains_key(&key) {
-                old.insert(key, (path.clone(), route.clone()));
-                return false;
-            }
-            route.grants.retain(|uri| !complete.contains(uri));
-            !route.grants.is_empty()
-        });
-        let mut incoming = Vec::new();
-        let mut paths = Vec::new();
-        for (key, mut route) in found {
-            let prior = old.remove(&key);
-            if let Some((path, last)) = &prior {
-                for uri in &last.grants {
-                    if !complete.contains(uri) && !route.grants.contains(uri) {
-                        route.grants.push(uri.clone());
-                    }
-                }
-                route.previous = if previous.contains_key(path) { Some(path.clone()) } else { last.previous.clone() };
-                let doc = &route.document;
-                if doc.size.is_some()
-                    && doc.modified_ms.is_some()
-                    && *doc == last.document
-                    && !self.stale.lock_unpoisoned().contains(path)
-                    && previous.get(path).is_some_and(|b| b.available)
-                {
-                    route.previous = None;
-                    paths.push(path.clone());
-                    directory.routes.insert(path.clone(), route);
-                    continue;
-                }
-            }
-            // A unique parent disambiguates duplicate names without changing
-            // the basename used by the engine, title fallback and sync key.
-            let path = loop {
-                directory.next = directory.next.checked_add(1).ok_or_else(|| invalid("linked path limit"))?;
-                let mut path = self.prefix.join(directory.next.to_string());
-                path.extend(&route.document.folders);
-                path.push(route.document.file_name());
-                if !previous.contains_key(&path) && !directory.routes.contains_key(&path) {
-                    break path;
-                }
-            };
-            *self.pending.lock_unpoisoned() = Some((path.clone(), route.clone()));
-            let result = import::linked_book(&path);
-            *self.pending.lock_unpoisoned() = None;
-            let book = result?;
-            route.size = book.stamp.size;
-            paths.push(path.clone());
-            incoming.push((route.previous.clone(), book));
-            directory.routes.insert(path, route);
-        }
-        let missing = previous
-            .iter()
-            .filter(|(path, b)| b.available && !directory.routes.contains_key(*path))
-            .map(|(path, _)| path.clone())
-            .collect::<Vec<_>>();
-        atomic(&self.file, &directory).map_err(invalid)?;
-        self.stale.lock_unpoisoned().retain(|path| directory.routes.contains_key(path));
-        *live.lock_unpoisoned() = Arc::new(directory);
-        let saved = Arc::new(std::sync::atomic::AtomicBool::new(false));
-        worker.apply_sync(vec![PathChange::Linked { incoming, missing, saved: saved.clone() }]);
-        if !saved.load(std::sync::atomic::Ordering::Acquire) {
-            return Err(invalid("library index was not saved"));
-        }
-        let current = worker.current();
-        let books: HashMap<_, _> = current.books.iter().filter(|b| b.available).map(|b| (&b.path, b)).collect();
-        paths.into_iter().map(|p| books.get(&p).copied().cloned().ok_or(ImportError::WorkerGone)).collect()
+    /// Ends the reading of documents' contents that was asked for until now.
+    pub(crate) fn stop(&self) {
+        self.stops.fetch_add(1, Ordering::SeqCst);
+    }
+
+    pub(crate) fn stops(&self) -> u64 {
+        self.stops.load(Ordering::SeqCst)
     }
 }
 

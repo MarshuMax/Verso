@@ -110,7 +110,21 @@ impl Background {
     }
 
     fn generate_one_cover(&mut self, index: usize, listed: &covers::Listing, errors: &mut Vec<String>) -> Option<bool> {
-        match covers::generate(&self.index.books[index], &self.store, &self.tile_sizes, listed, self.stretch_covers) {
+        let linked = source::is_linked(&self.index.books[index].path);
+        if linked && self.provider_timeouts >= PROVIDER_TIMEOUTS {
+            return None;
+        }
+        let made =
+            covers::generate(&self.index.books[index], &self.store, &self.tile_sizes, listed, self.stretch_covers);
+        if linked {
+            let late = made.as_ref().is_err_and(source::timed_out);
+            self.provider_timeouts = if late { self.provider_timeouts + 1 } else { 0 };
+            if late {
+                self.late_covers.push(self.index.books[index].id.clone());
+                return None;
+            }
+        }
+        match made {
             Ok(cover) if cover != self.index.books[index].cover => {
                 let next_key = match &cover {
                     Cover::Ready(k) | Cover::Unavailable(k) => Some(k.as_str()),
@@ -162,7 +176,8 @@ impl Background {
             let Some(id) = self.pending_covers.pop_front() else {
                 break;
             };
-            let Some(index) = self.index.books.iter().position(|b| b.id == id && b.available) else {
+            let Some(index) = self.index.books.iter().position(|b| b.id == id && b.available && !b.metadata_pending)
+            else {
                 continue;
             };
             let key = covers::key(&self.index.books[index], self.store.color_mode(), self.stretch_covers);
@@ -175,6 +190,7 @@ impl Background {
                 Some(false) => confirmed += 1,
                 None => {}
             }
+            self.pending_covers.extend(self.late_covers.drain(..));
             if unsaved >= SAVE_EVERY {
                 self.save(errors, "covers");
                 unsaved = 0;
@@ -196,8 +212,10 @@ impl Background {
     /// interrupted it.
     pub(super) fn covers(&mut self, errors: &mut Vec<String>) -> bool {
         let (covers_started, waited) = (Instant::now(), self.channel.waited.get());
+        // One whose metadata isn't read yet would be remembered as having no art.
+        let books = self.index.books.iter().enumerate();
         let mut pending: BTreeSet<_> =
-            self.index.books.iter().enumerate().filter(|(_, b)| b.available).map(|(i, _)| i).collect();
+            books.filter(|(_, b)| b.available && !b.metadata_pending).map(|(i, _)| i).collect();
         let id_indices: HashMap<_, _> = self.index.books.iter().enumerate().map(|(i, b)| (b.id.clone(), i)).collect();
         let home_books = |store: &Store| -> Vec<usize> {
             let books = store.home_summary().unwrap_or_default().books;

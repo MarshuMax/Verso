@@ -158,7 +158,9 @@ impl SearchCache {
                 (match scope {
                     Scope::All => true,
                     Scope::Collection(folder) => {
-                        entry.normalized_path.as_deref().unwrap_or(&book.path).starts_with(folder)
+                        let path = entry.normalized_path.as_deref().unwrap_or(&book.path);
+                        path.starts_with(folder)
+                            || super::source::folder(path).is_some_and(|(_, shown)| shown.starts_with(folder))
                     }
                     Scope::Group(_, paths) => paths.contains(&book.path),
                 }) && (query.is_empty() || entry.contains(query))

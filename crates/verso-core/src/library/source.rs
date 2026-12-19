@@ -1,10 +1,12 @@
 //! Books read where they are through an app's document provider, which gives
 //! descriptors instead of paths (Android's chosen folders).
 //!
-//! A linked book has a display path below [`ROOT`] (`/verso-linked/<root>/
-//! Novels/Dune.epub`). It names the book for folders, formats, titles and
-//! filename sync keys, and no file is ever there. The app's [`Opener`] turns
-//! it into a descriptor. Everything that reads a book goes through [`open`],
+//! A linked book has a display path below [`ROOT`] (`/verso-linked/<store>/
+//! <slot>/Novels/Dune.epub`). It names the book for formats, titles and
+//! filename sync keys, and no file is ever there. The slot tells versions and
+//! equal names apart and ends in the chosen folder's key; [`folder`] gives the
+//! place people browse, without it. The app's [`Opener`] turns the path into
+//! a descriptor. Everything that reads a book goes through [`open`],
 //! [`descriptor`] and [`stamp`]; an ordinary path costs one prefix check.
 //!
 //! An open book is [`hold`]: its one descriptor serves every reader until it
@@ -73,10 +75,35 @@ pub fn stale(why: &str) -> io::Error {
 
 /// Whether `error` comes from [`stale`].
 pub fn is_stale(error: &anyhow::Error) -> bool {
-    error
-        .chain()
-        .filter_map(|e| e.downcast_ref::<io::Error>())
-        .any(|e| e.kind() == io::ErrorKind::StaleNetworkFileHandle)
+    has_kind(error, io::ErrorKind::StaleNetworkFileHandle)
+}
+
+/// Whether the provider didn't answer in time: the book may be fine.
+pub fn timed_out(error: &anyhow::Error) -> bool {
+    has_kind(error, io::ErrorKind::TimedOut)
+}
+
+fn has_kind(error: &anyhow::Error, kind: io::ErrorKind) -> bool {
+    error.chain().filter_map(|e| e.downcast_ref::<io::Error>()).any(|e| e.kind() == kind)
+}
+
+/// The slot part of a display path: `number` is never used twice, `tree` (no
+/// `/`) is the key of the chosen folder the book is shown in.
+pub fn slot(number: u64, tree: &str) -> String {
+    format!("{number}-{tree}")
+}
+
+/// Where a linked book is browsed: the chosen folder's place and the book's
+/// folder in it, without the slot. They name no real folders either, and only
+/// the app knows the chosen folder's label.
+pub fn folder(path: &Path) -> Option<(PathBuf, PathBuf)> {
+    let mut parts = path.parent()?.strip_prefix(ROOT).ok()?.components();
+    let mut root = Path::new(ROOT).join(parts.next()?);
+    if let Some((_, tree)) = parts.next()?.as_os_str().to_str()?.split_once('-') {
+        root.push(tree);
+    }
+    let folder = root.join(parts.as_path());
+    Some((root, folder))
 }
 
 struct HeldFile {

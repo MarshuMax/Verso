@@ -365,10 +365,13 @@ impl LibraryIndex {
     /// External sources own availability. Keep missing entries as tombstones,
     /// so even a move across grants can recover the state. Never route through
     /// Remove, which means a deliberate deletion of the book and its state.
-    fn reconcile_links(&mut self, incoming: &[(Option<PathBuf>, Book)], missing: &[PathBuf]) {
+    /// Returns the incoming books' ids.
+    fn reconcile_links(&mut self, incoming: &[(Option<PathBuf>, Book)], missing: &[PathBuf]) -> Vec<String> {
         use std::collections::{HashMap, HashSet};
         let mut retired: HashSet<_> = missing.iter().collect();
         retired.extend(incoming.iter().filter_map(|(old, _)| old.as_ref()));
+        // Never read, so no content could ever bring it back.
+        self.books.retain(|b| !(b.metadata_pending && b.fingerprint.is_empty() && retired.contains(&b.path)));
         let mut old_paths = HashMap::new();
         let mut by_content = HashMap::new();
         let mut used = HashSet::new();
@@ -394,8 +397,20 @@ impl LibraryIndex {
                 multiple.insert(&book.fingerprint);
             }
         }
+        let mut ids = Vec::with_capacity(incoming.len());
         for (old, book) in incoming {
             let mut next = book.clone();
+            // Added by name before, and now read.
+            if let Some(&i) = old_paths.get(&book.path)
+                && self.books[i].available
+                && (self.books[i].fingerprint.is_empty() || self.books[i].fingerprint == book.fingerprint)
+            {
+                next.id = self.books[i].id.clone();
+                next.annotation_id = self.books[i].annotation_id.clone();
+                ids.push(next.id.clone());
+                self.books[i] = next;
+                continue;
+            }
             let same = old.as_ref().and_then(|path| old_paths.get(path)).copied().or_else(|| {
                 if multiple.contains(&book.fingerprint) {
                     return None;
@@ -409,6 +424,7 @@ impl LibraryIndex {
             {
                 next.id = self.books[i].id.clone();
                 next.annotation_id = self.books[i].annotation_id.clone();
+                ids.push(next.id.clone());
                 self.books[i] = next;
             } else {
                 // A replacement gets its own display path and both new ids,
@@ -416,10 +432,12 @@ impl LibraryIndex {
                 let id = fresh_id(&next, &used);
                 used.insert(id.clone());
                 next.annotation_id = id.clone();
-                next.id = id;
+                next.id = id.clone();
+                ids.push(id);
                 self.books.push(next);
             }
         }
+        ids
     }
 }
 
@@ -444,7 +462,8 @@ pub enum PathChange {
     /// A newly added book with its metadata and fingerprint already read.
     Add(Box<Book>),
     /// A batch from an external provider. The old path, when known, is a
-    /// provider identity hint. Only matching content may keep its state.
+    /// provider identity hint. Only matching content may keep its state. A
+    /// book already at its path (added by name) takes what was read of it.
     Linked {
         incoming: Vec<(Option<PathBuf>, Book)>,
         missing: Vec<PathBuf>,
@@ -454,7 +473,9 @@ pub enum PathChange {
 impl PathChange {
     pub fn apply(&self, index: &mut LibraryIndex) {
         match self {
-            Self::Linked { incoming, missing, .. } => index.reconcile_links(incoming, missing),
+            Self::Linked { incoming, missing, .. } => {
+                index.reconcile_links(incoming, missing);
+            }
             Self::Move(from, to) => index.move_path(from, to),
             Self::Remove(path) => index.remove_path(path),
             Self::AddEmpty(path) => index.add_empty_folder(path.clone()),

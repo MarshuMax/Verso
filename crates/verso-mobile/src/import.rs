@@ -8,7 +8,7 @@ use std::io::{Read, Write};
 use std::path::Path;
 
 use verso_core::library::Book;
-use verso_core::library::format::BookFormat;
+use verso_core::library::format::{BookFormat, TextFiles};
 use verso_core::library::intake::{self, Error as IntakeError, Hasher, InvalidFormat, NameProblem};
 use verso_core::library::source;
 use verso_core::library::worker::Worker;
@@ -133,30 +133,85 @@ fn duplicate(worker: &Worker, fingerprint: &str, size: u64) -> Option<String> {
         .map(|book| book.id.clone())
 }
 
-/// Prepares a linked entry for the library worker without making a copy.
-pub(crate) fn linked_book(path: &Path) -> Result<Book, ImportError> {
-    let format = BookFormat::from_path(path).ok_or(ImportError::UnsupportedFormat)?;
-    let stamp = source::stamp(path).map_err(io_error)?;
+/// Why a linked document wasn't read.
+pub(crate) enum Unread {
+    /// It was told to stop.
+    Stopped,
+    /// The provider or its storage failed: reading it again may work.
+    Provider(std::io::Error),
+    /// It isn't a book the library takes, until it changes.
+    Refused(ImportError),
+}
+
+/// A failed read of a provider's file. A file only streamed can't be indexed.
+fn unread(error: std::io::Error) -> Unread {
+    match error.kind() {
+        std::io::ErrorKind::NotSeekable => Unread::Refused(io_error(error)),
+        _ => Unread::Provider(error),
+    }
+}
+
+/// A metadata reader's failure: the provider's, or the book's own.
+fn unparsed(format: BookFormat, error: anyhow::Error) -> Unread {
+    use std::io::ErrorKind::{InvalidInput, NotConnected, StaleNetworkFileHandle, TimedOut};
+    let provider = error.chain().filter_map(|e| e.downcast_ref::<std::io::Error>()).find(|e| {
+        matches!(e.kind(), NotConnected | StaleNetworkFileHandle | TimedOut)
+            || (e.raw_os_error().is_some() && e.kind() != InvalidInput)
+    });
+    match provider {
+        Some(e) => Unread::Provider(std::io::Error::new(e.kind(), format!("{error:#}"))),
+        None => Unread::Refused(map_intake(IntakeError::Metadata { format, detail: format!("{error:#}") })),
+    }
+}
+
+/// What can be told of a linked document before reading it. Nothing is
+/// written under its name, so it isn't changed, only checked.
+pub(crate) fn linked_name(name: &str, size: Option<u64>, text: &TextFiles) -> Result<(), ImportError> {
+    intake::check_book_name(name).map_err(map_intake)?;
+    let format = BookFormat::from_path(Path::new(name)).ok_or(ImportError::UnsupportedFormat)?;
+    if let Some(size) = size {
+        check_size(format, name, size)?;
+    }
+    if format == BookFormat::Text {
+        // Without a size only the name counts, as when a folder is scanned.
+        intake::text_shown(&TextFiles { min_kb: size.map_or(0, |_| text.min_kb), ..*text }, name, size.unwrap_or(0))
+            .map_err(map_intake)?;
+    }
+    Ok(())
+}
+
+/// Reads a linked book's entry for the library worker without making a copy:
+/// first what refuses it cheaply, then its metadata and its fingerprint.
+pub(crate) fn linked_book(path: &Path, text: &TextFiles, stopped: &dyn Fn() -> bool) -> Result<Book, Unread> {
+    let refused = Unread::Refused;
     let name = path.file_name().unwrap_or_default().to_string_lossy();
-    check_size(format, &name, stamp.size)?;
-    let mut reader = source::open(path).map_err(io_error)?;
+    let format = BookFormat::from_path(path).ok_or(refused(ImportError::UnsupportedFormat))?;
+    let mut reader = source::open(path).map_err(unread)?;
+    // The file's own size, whatever the provider listed.
+    linked_name(&name, Some(reader.size().map_err(unread)?), text).map_err(refused)?;
+    let mut buf = Vec::with_capacity(CHUNK);
+    let mut next = |buf: &mut Vec<u8>| {
+        buf.clear();
+        reader.by_ref().take(CHUNK as u64).read_to_end(buf).map_err(unread)
+    };
+    next(&mut buf)?;
+    intake::sniff(format, &name, &buf).map_err(|e| refused(map_intake(e)))?;
+    let metadata = intake::metadata(path, format).map_err(|e| unparsed(format, e))?;
     let mut size = 0;
     let mut hasher = Hasher::new();
-    let mut buf = [0u8; CHUNK];
-    loop {
-        match reader.read(&mut buf).map_err(io_error)? {
-            0 => break,
-            n => {
-                size += n as u64;
-                check_size(format, &name, size)?;
-                hasher.update(&buf[..n]);
-            }
+    while !buf.is_empty() {
+        if stopped() {
+            return Err(Unread::Stopped);
         }
+        size += buf.len() as u64;
+        // It may still be growing.
+        check_size(format, &name, size).map_err(refused)?;
+        hasher.update(&buf);
+        next(&mut buf)?;
     }
-    let metadata = intake::read_book_metadata(path, format).map_err(map_intake)?;
-    let mut book = intake::library_book(path, metadata, hasher.finish()).map_err(map_intake)?;
+    let mut book = intake::library_book(path, metadata, hasher.finish()).map_err(|e| refused(map_intake(e)))?;
     book.stamp.size = size;
-    book.legacy_id = verso_core::store::book_id_with_size(path, size).map_err(|_| ImportError::InvalidName)?;
+    book.legacy_id = verso_core::store::book_id_with_size(path, size).map_err(|_| refused(ImportError::InvalidName))?;
     Ok(book)
 }
 

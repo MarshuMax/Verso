@@ -1,0 +1,587 @@
+//! Puts listed documents into the library, on the import thread.
+//!
+//! [`Discovery::reconcile`] takes a batch. A new document whose size and date
+//! are known joins by name at once and is read later, one book at a time
+//! between other jobs ([`Discovery::read_next`]). One that could be a known
+//! book's (its old document, or content of the same size) is read first,
+//! because only its content tells whether it may keep that book's identity.
+//!
+//! Whatever fails is reported by itself. A known book leaves only when a
+//! complete listing doesn't have its document.
+
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::io;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use verso_core::library::format::TextFiles;
+use verso_core::library::intake::{self, Hasher};
+use verso_core::library::source;
+use verso_core::library::worker::{PROVIDER_TIMEOUTS, Worker};
+use verso_core::library::{Book, Cover, PathChange};
+use verso_core::lock::MutexExt;
+use verso_core::store::atomic;
+
+use super::{Directory, LinkFailure, LinkedDocument, LinkedListing, Links, Route, invalid};
+use crate::import::{self, Unread};
+use crate::{ImportError, LibraryEvent};
+
+/// Books read since the last save are saved together this often, the first at
+/// once: every save writes the whole index.
+const SAVE_EVERY: Duration = Duration::from_secs(1);
+
+/// A provider's authority and a document's ID in it.
+type Key = (String, String);
+
+pub(crate) struct Discovery {
+    links: Arc<Links>,
+    worker: Worker,
+    text: TextFiles,
+    post: Box<dyn Fn(LibraryEvent) + Send>,
+    /// Documents refused since the app started, so a listing that still has
+    /// them doesn't read or show them again.
+    refused: HashMap<Key, (LinkedDocument, ImportError)>,
+    /// Books added by name, still to be read.
+    queue: VecDeque<Unfinished>,
+    /// Books read, and ones that turned out not to be books, not yet saved.
+    read: Vec<Book>,
+    gone: Vec<PathBuf>,
+    failures: Vec<LinkFailure>,
+    saved: Option<Instant>,
+    timeouts: usize,
+    /// Books were queued and nobody was told yet that none is left.
+    reading: bool,
+    stops: u64,
+}
+
+struct Unfinished {
+    path: PathBuf,
+    /// The provider already timed out on it.
+    late: bool,
+}
+
+/// One document of a batch, however many of the folders list it.
+struct Found {
+    document: LinkedDocument,
+    /// The folders that list it, with its place in each.
+    places: Vec<(String, Vec<String>)>,
+    complete: bool,
+}
+
+/// A document to read before it can join.
+struct Candidate {
+    key: Key,
+    route: Route,
+    /// Where its known book is.
+    prior: Option<PathBuf>,
+    complete: bool,
+    order: usize,
+}
+
+type Incoming = Vec<(Option<PathBuf>, Book)>;
+
+impl Discovery {
+    pub(crate) fn new(
+        links: Arc<Links>,
+        worker: Worker,
+        text: TextFiles,
+        post: impl Fn(LibraryEvent) + Send + 'static,
+    ) -> Self {
+        let stops = links.stops();
+        Self {
+            links,
+            worker,
+            text,
+            post: Box::new(post),
+            refused: HashMap::new(),
+            queue: VecDeque::new(),
+            read: Vec::new(),
+            gone: Vec::new(),
+            failures: Vec::new(),
+            saved: None,
+            timeouts: 0,
+            reading: false,
+            stops,
+        }
+    }
+
+    /// Goes on reading what the last run only added by name.
+    pub(crate) fn resume(&mut self) {
+        if !self.links.directory().is_ok_and(|d| !d.lock_unpoisoned().routes.is_empty()) {
+            return;
+        }
+        let Ok(index) = self.worker.current_for_edit() else { return };
+        for book in index.books.iter().filter(|b| unread(b)) {
+            if book.path.starts_with(&self.links.prefix) {
+                self.read_later(book.path.clone());
+            }
+        }
+    }
+
+    fn read_later(&mut self, path: PathBuf) {
+        self.reading = true;
+        if !self.queue.iter().any(|item| item.path == path) {
+            self.queue.push_back(Unfinished { path, late: false });
+        }
+    }
+
+    /// Takes the batch `request_id`. `stops` is [`Links::stops`] when it was
+    /// sent. With `retry`, documents refused before are read again.
+    pub(crate) fn reconcile(&mut self, request_id: u64, listings: Vec<LinkedListing>, retry: bool, stops: u64) {
+        self.save_read();
+        self.forget_stopped();
+        self.timeouts = 0;
+        let taken = self.take(listings, retry, stops);
+        // Stopped after this batch was sent: its books stay by name.
+        if self.links.stops() != stops {
+            self.queue.clear();
+        }
+        let event = match taken {
+            Ok((books, failures, waiting)) => {
+                let stopped = self.links.stops() != stops;
+                let books = books.iter().map(Into::into).collect();
+                LibraryEvent::Linked { request_id, books, failures, waiting, stopped }
+            }
+            Err(error) => LibraryEvent::ImportFailed { request_id, error },
+        };
+        (self.post)(event);
+    }
+
+    fn take(
+        &mut self,
+        listings: Vec<LinkedListing>,
+        retry: bool,
+        stops: u64,
+    ) -> Result<(Vec<Book>, Vec<LinkFailure>, u32), ImportError> {
+        let links = self.links.clone();
+        let stopped = || links.stops() != stops;
+        let mut directory = links.directory().map_err(invalid)?.lock_unpoisoned().clone();
+        let index = self.worker.current_for_edit().map_err(invalid)?;
+        let linked = index.books.iter().filter(|b| b.path.starts_with(&links.prefix));
+        let books: HashMap<&Path, &Book> = linked.map(|b| (b.path.as_path(), b)).collect();
+        // Content that could be a known book's is recognized by its size first.
+        let sizes: HashSet<u64> = books.values().filter(|b| !b.fingerprint.is_empty()).map(|b| b.stamp.size).collect();
+
+        let mut failures = Vec::new();
+        let (found, complete) = gather(listings, &mut directory, &mut failures)?;
+        let routed: HashSet<PathBuf> = directory.routes.keys().cloned().collect();
+        let routes: HashMap<Key, PathBuf> = directory.routes.iter().map(|(p, r)| (route_key(r), p.clone())).collect();
+
+        let mut accepted = Vec::new();
+        let mut named: Incoming = Vec::new();
+        let mut candidates = Vec::new();
+        for (order, (key, found)) in found.iter().enumerate() {
+            let prior = routes.get(key).map(|path| (path.clone(), directory.routes[path].clone()));
+            let mut grants = prior.as_ref().map(|(_, route)| route.grants.clone()).unwrap_or_default();
+            grants.retain(|uri| !complete.contains(uri) || found.places.iter().any(|(at, _)| at == uri));
+            for (uri, _) in &found.places {
+                if !grants.contains(uri) {
+                    grants.push(uri.clone());
+                }
+            }
+            // One folder shows it for as long as it has it, so overlapping
+            // ones don't move it back and forth.
+            let mut document = found.document.clone();
+            match found.places.iter().find(|(uri, _)| *uri == grants[0]) {
+                Some((_, folders)) => document.folders.clone_from(folders),
+                None => document.folders = prior.as_ref().map(|(_, r)| r.document.folders.clone()).unwrap_or_default(),
+            }
+            let tree = tree_key(&grants[0]);
+            let book = prior.as_ref().and_then(|(path, _)| books.get(path.as_path()).copied());
+            if let Some((path, route)) = &prior {
+                if route.grants != grants {
+                    routes_mut(&mut directory).get_mut(path).expect("its route").grants.clone_from(&grants);
+                }
+                let current = book.is_some_and(|b| b.available) && !links.stale.lock_unpoisoned().contains(path);
+                // One still to be read takes a new name or place after that.
+                if current && book.is_some_and(unread) && document.same_content(&route.document) {
+                    self.read_later(path.clone());
+                    accepted.push((order, path.clone()));
+                    continue;
+                }
+                if current
+                    && document.dated()
+                    && document == route.document
+                    && source::folder(path).is_some_and(|(root, _)| root == links.tree_root(&tree))
+                {
+                    if route.previous.is_some() {
+                        routes_mut(&mut directory).get_mut(path).expect("its route").previous = None;
+                    }
+                    accepted.push((order, path.clone()));
+                    continue;
+                }
+            }
+            let mut fail = |error| failures.push(failure(key, &document, error));
+            if !document.folders.iter().all(|name| intake::is_book_folder(name)) {
+                fail(ImportError::InvalidName);
+                continue;
+            }
+            if let Err(error) = import::linked_name(&document.file_name(), document.size, &self.text) {
+                fail(error);
+                continue;
+            }
+            if let Some((_, error)) = self.refused.get(key).filter(|(refused, _)| !retry && *refused == document) {
+                fail(error.clone());
+                continue;
+            }
+            let previous = match (&prior, book) {
+                (Some((path, _)), Some(_)) => Some(path.clone()),
+                // The index was never saved with this route: the one before.
+                (Some((_, route)), None) => route.previous.clone(),
+                (None, _) => None,
+            };
+            let size = document.size.unwrap_or_default();
+            let by_name = previous.is_none() && document.dated() && !sizes.contains(&size);
+            let route = Route { authority: key.0.clone(), document, grants, size, previous };
+            let prior = prior.map(|(path, _)| path);
+            if by_name {
+                let path = links.new_path(&mut directory, &route, &tree)?;
+                if let Some(prior) = prior {
+                    routes_mut(&mut directory).remove(&prior);
+                }
+                named.push((None, intake::unread_book(&path, route.stamp())));
+                routes_mut(&mut directory).insert(path.clone(), route);
+                accepted.push((order, path));
+            } else {
+                candidates.push(Candidate { key: key.clone(), route, prior, complete: found.complete, order });
+            }
+        }
+        if !named.is_empty() {
+            let paths: Vec<_> = named.iter().map(|(_, book)| book.path.clone()).collect();
+            self.save(&directory, named, Vec::new())?;
+            paths.into_iter().for_each(|path| self.read_later(path));
+        }
+
+        // Books no listing has any more. They go last and together with what
+        // may replace them, or a stop in between would lose them.
+        let retired: HashSet<PathBuf> = {
+            let lost = |route: &Route| {
+                !found.contains_key(&route_key(route)) && route.grants.iter().all(|uri| complete.contains(uri))
+            };
+            let unlisted = directory.routes.iter().filter(|(_, route)| lost(route)).map(|(path, _)| path.clone());
+            // Left by an update that was cut short.
+            let unrouted = books.values().filter(|b| b.available && !routed.contains(&b.path));
+            unlisted.chain(unrouted.map(|b| b.path.clone())).collect()
+        };
+        let (mut waiting, mut halted, mut timeouts) = (0, false, 0);
+        let (mut ready, mut last): (Incoming, Incoming) = (Vec::new(), Vec::new());
+        let mut saved: Option<Instant> = None;
+        let mut dropped = Vec::new();
+        for Candidate { key, mut route, prior, complete, order } in candidates {
+            if stopped() {
+                halted = true;
+                break;
+            }
+            let tree = tree_key(&route.grants[0]);
+            let path = links.new_path(&mut directory, &route, &tree)?;
+            let result = if timeouts >= PROVIDER_TIMEOUTS {
+                Err(Unread::Provider(io::ErrorKind::TimedOut.into()))
+            } else {
+                *links.pending.lock_unpoisoned() = Some((path.clone(), route.clone()));
+                let result = import::linked_book(&path, &self.text, &stopped);
+                *links.pending.lock_unpoisoned() = None;
+                result
+            };
+            let late = matches!(&result, Err(Unread::Provider(e)) if e.kind() == io::ErrorKind::TimedOut);
+            timeouts = if late { timeouts + 1 } else { 0 };
+            let book = match result {
+                Ok(book) => book,
+                Err(Unread::Stopped) => {
+                    halted = true;
+                    break;
+                }
+                Err(Unread::Provider(error)) => {
+                    failures.push(failure(&key, &route.document, invalid(error)));
+                    continue;
+                }
+                Err(Unread::Refused(error)) => {
+                    failures.push(self.refuse(key, &route.document, error));
+                    // Only a name until now, so there is no known book to keep.
+                    if let Some(prior) = prior.filter(|p| books.get(p.as_path()).is_some_and(|b| unread(b))) {
+                        routes_mut(&mut directory).remove(&prior);
+                        dropped.push(prior);
+                    }
+                    continue;
+                }
+            };
+            route.size = book.stamp.size;
+            let mut undecided = false;
+            if route.previous.is_none() {
+                let same: Vec<&Book> = books
+                    .values()
+                    .copied()
+                    .filter(|b| b.fingerprint == book.fingerprint && !b.fingerprint.is_empty())
+                    .collect();
+                let left = |b: &&&Book| !b.available || retired.contains(&b.path);
+                let place = |path: &Path| (source::folder(path), path.file_name().map(ToOwned::to_owned));
+                if let Some(back) = same.iter().filter(left).find(|b| place(&b.path) == place(&path)) {
+                    route.previous = Some(back.path.clone());
+                } else if !same.is_empty() && !complete {
+                    // A copy, or a known book that moved: the rest tells.
+                    waiting += 1;
+                    continue;
+                } else {
+                    undecided = same.iter().any(|b| left(&b));
+                }
+            }
+            accepted.push((order, path.clone()));
+            let entry = (route.previous.clone(), book);
+            if let Some(prior) = &prior {
+                routes_mut(&mut directory).remove(prior);
+            }
+            if undecided {
+                // Its route goes with it: nothing may open it before.
+                last.push(entry);
+                routes_mut(&mut directory).insert(path, route);
+                continue;
+            }
+            ready.push(entry);
+            routes_mut(&mut directory).insert(path, route);
+            if last.is_empty() && saved.is_none_or(|at| at.elapsed() >= SAVE_EVERY) {
+                self.save(&directory, std::mem::take(&mut ready), Vec::new())?;
+                saved = Some(Instant::now());
+            }
+        }
+        if halted {
+            for (_, book) in &last {
+                routes_mut(&mut directory).remove(&book.path);
+                accepted.retain(|(_, path)| *path != book.path);
+            }
+            last.clear();
+        }
+        let mut missing = Vec::new();
+        if !halted {
+            let unlisted: Vec<PathBuf> = directory
+                .routes
+                .iter()
+                .filter(|(_, r)| {
+                    !found.contains_key(&route_key(r)) && r.grants.iter().any(|uri| complete.contains(uri))
+                })
+                .map(|(path, _)| path.clone())
+                .collect();
+            for path in unlisted {
+                let routes = routes_mut(&mut directory);
+                let grants = &mut routes.get_mut(&path).expect("listed above").grants;
+                grants.retain(|uri| !complete.contains(uri));
+                if grants.is_empty() {
+                    routes.remove(&path);
+                }
+            }
+            // One whose new document couldn't be read is still that book.
+            let kept: HashSet<&PathBuf> = directory.routes.values().filter_map(|r| r.previous.as_ref()).collect();
+            let gone = |p: &PathBuf| !kept.contains(p) && books.get(p.as_path()).is_some_and(|b| b.available);
+            missing = retired.into_iter().filter(gone).collect();
+        }
+        missing.append(&mut dropped);
+        ready.append(&mut last);
+        // Covers that failed are tried again with the next change.
+        let coverless = books.values().any(|b| b.available && !unread(b) && b.cover == Cover::Pending);
+        let changed = **links.directory().map_err(invalid)?.lock_unpoisoned() != *directory;
+        if changed || coverless || !ready.is_empty() || !missing.is_empty() {
+            self.save(&directory, ready, missing)?;
+        }
+
+        let current = self.worker.current();
+        let books: HashMap<_, _> = current.books.iter().filter(|b| b.available).map(|b| (&b.path, b)).collect();
+        accepted.sort_by_key(|(order, _)| *order);
+        Ok((accepted.iter().filter_map(|(_, p)| books.get(p).copied().cloned()).collect(), failures, waiting))
+    }
+
+    /// Reads one book added by name. Whether there is more to do.
+    pub(crate) fn read_next(&mut self) -> bool {
+        self.forget_stopped();
+        let Some(item) = self.queue.pop_front() else {
+            self.save_read();
+            return false;
+        };
+        let route = match self.links.directory() {
+            Ok(directory) => directory.lock_unpoisoned().routes.get(&item.path).cloned(),
+            Err(_) => None,
+        };
+        let index = self.worker.current();
+        let wanted = index.books.iter().any(|b| b.path == item.path && b.available && unread(b));
+        if let Some(route) = route.filter(|_| wanted) {
+            let (links, stops) = (self.links.clone(), self.stops);
+            let key = route_key(&route);
+            let result = import::linked_book(&item.path, &self.text, &|| links.stops() != stops);
+            let late = matches!(&result, Err(Unread::Provider(e)) if e.kind() == io::ErrorKind::TimedOut);
+            self.timeouts = if late { self.timeouts + 1 } else { 0 };
+            match result {
+                Ok(book) => self.read.push(book),
+                // It stays by name, for the next listing or start.
+                Err(Unread::Stopped) => {}
+                Err(Unread::Provider(error)) if late => {
+                    self.queue.push_back(Unfinished { late: true, ..item });
+                    if self.timeouts >= PROVIDER_TIMEOUTS {
+                        self.give_up(&error);
+                    }
+                }
+                Err(Unread::Provider(error)) if error.kind() == io::ErrorKind::NotConnected => self.queue.clear(),
+                Err(Unread::Provider(error)) => {
+                    self.failures.push(failure(&key, &route.document, invalid(error)));
+                }
+                Err(Unread::Refused(error)) => {
+                    let failure = self.refuse(key, &route.document, error);
+                    self.failures.push(failure);
+                    self.gone.push(item.path);
+                }
+            }
+        }
+        if self.queue.is_empty() || self.saved.is_none_or(|at| at.elapsed() >= SAVE_EVERY) {
+            self.save_read();
+        }
+        !self.queue.is_empty()
+    }
+
+    /// The provider hangs: what is left stays by name, for the next listing
+    /// or start.
+    fn give_up(&mut self, error: &io::Error) {
+        log::warn!("linked books: {} left unread: {error}", self.queue.len());
+        let Ok(directory) = self.links.directory() else { return };
+        let directory = directory.lock_unpoisoned().clone();
+        for item in self.queue.drain(..).filter(|item| item.late) {
+            if let Some(route) = directory.routes.get(&item.path) {
+                self.failures.push(failure(&route_key(route), &route.document, invalid(error)));
+            }
+        }
+    }
+
+    fn refuse(&mut self, key: Key, document: &LinkedDocument, error: ImportError) -> LinkFailure {
+        let failure = failure(&key, document, error.clone());
+        if document.dated() {
+            self.refused.insert(key, (document.clone(), error));
+        }
+        failure
+    }
+
+    fn forget_stopped(&mut self) {
+        let stops = self.links.stops();
+        if std::mem::replace(&mut self.stops, stops) != stops {
+            self.queue.clear();
+        }
+    }
+
+    /// Saves what [`Self::read_next`] read and says how much is left.
+    fn save_read(&mut self) {
+        let (mut read, mut gone) = (std::mem::take(&mut self.read), std::mem::take(&mut self.gone));
+        let failures = std::mem::take(&mut self.failures);
+        let ended = self.queue.is_empty() && std::mem::take(&mut self.reading);
+        let nothing = read.is_empty() && gone.is_empty();
+        if nothing && failures.is_empty() && !ended {
+            return;
+        }
+        if !nothing && let Ok(directory) = self.links.directory() {
+            let mut directory = directory.lock_unpoisoned().clone();
+            read.retain(|book| directory.routes.contains_key(&book.path));
+            gone.retain(|path| directory.routes.contains_key(path));
+            for path in &gone {
+                routes_mut(&mut directory).remove(path);
+            }
+            if let Err(error) = self.save(&directory, read.into_iter().map(|book| (None, book)).collect(), gone) {
+                // They are still unread in the index.
+                log::warn!("saving linked books: {error}");
+                self.queue.clear();
+            }
+        }
+        self.saved = (!self.queue.is_empty()).then(Instant::now);
+        (self.post)(LibraryEvent::LinkedRead { remaining: self.queue.len() as u64, failures });
+    }
+
+    /// Saves the routes, then the books that need them.
+    fn save(&self, directory: &Arc<Directory>, incoming: Incoming, missing: Vec<PathBuf>) -> Result<(), ImportError> {
+        let links = &self.links;
+        let live = links.directory().map_err(invalid)?;
+        if **live.lock_unpoisoned() != **directory {
+            atomic(&links.file, &**directory).map_err(invalid)?;
+            links.stale.lock_unpoisoned().retain(|path| directory.routes.contains_key(path));
+            *live.lock_unpoisoned() = directory.clone();
+        }
+        let saved = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        self.worker.apply_sync(vec![PathChange::Linked { incoming, missing, saved: saved.clone() }]);
+        if !saved.load(std::sync::atomic::Ordering::Acquire) {
+            return Err(invalid("library index was not saved"));
+        }
+        Ok(())
+    }
+}
+
+impl Links {
+    fn tree_root(&self, tree: &str) -> PathBuf {
+        self.prefix.join(tree)
+    }
+
+    /// A path of its own for a version of a document. It keeps the name the
+    /// engine, the title fallback and the sync key use.
+    fn new_path(&self, directory: &mut Arc<Directory>, route: &Route, tree: &str) -> Result<PathBuf, ImportError> {
+        let directory = Arc::make_mut(directory);
+        directory.next = directory.next.checked_add(1).ok_or_else(|| invalid("linked path limit"))?;
+        let mut path = self.prefix.join(source::slot(directory.next, tree));
+        path.extend(&route.document.folders);
+        path.push(route.document.file_name());
+        Ok(path)
+    }
+}
+
+/// The listed documents, each once, and the folders listed completely.
+/// Records the folders in `directory`.
+fn gather(
+    listings: Vec<LinkedListing>,
+    directory: &mut Arc<Directory>,
+    failures: &mut Vec<LinkFailure>,
+) -> Result<(BTreeMap<Key, Found>, HashSet<String>), ImportError> {
+    let mut complete = HashSet::new();
+    let mut found: BTreeMap<Key, Found> = BTreeMap::new();
+    for LinkedListing { folder, complete: whole, documents } in listings {
+        if folder.authority.is_empty() || !folder.uri.starts_with(&format!("content://{}/tree/", folder.authority)) {
+            return Err(ImportError::InvalidName);
+        }
+        if whole {
+            complete.insert(folder.uri.clone());
+        }
+        if !directory.folders.contains(&folder) {
+            let folders = &mut Arc::make_mut(directory).folders;
+            folders.retain(|f| f.uri != folder.uri);
+            folders.push(folder.clone());
+        }
+        for document in documents {
+            let document = document.normalized();
+            let key = (folder.authority.clone(), document.id.clone());
+            if document.id.is_empty() {
+                failures.push(failure(&key, &document, ImportError::InvalidName));
+                continue;
+            }
+            let place = (folder.uri.clone(), document.folders.clone());
+            let found = found.entry(key).or_insert_with(|| Found { document, places: Vec::new(), complete: false });
+            if !found.places.iter().any(|(uri, _)| *uri == place.0) {
+                found.places.push(place);
+            }
+            found.complete |= whole;
+        }
+    }
+    Ok((found, complete))
+}
+
+fn routes_mut(directory: &mut Arc<Directory>) -> &mut BTreeMap<PathBuf, Route> {
+    &mut Arc::make_mut(directory).routes
+}
+
+fn route_key(route: &Route) -> Key {
+    (route.authority.clone(), route.document.id.clone())
+}
+
+/// The chosen folder's part of a display path.
+fn tree_key(uri: &str) -> String {
+    let mut hash = Hasher::new();
+    hash.update(uri.as_bytes());
+    hash.finish()[..8].to_owned()
+}
+
+/// Added by name and not read yet.
+fn unread(book: &Book) -> bool {
+    book.metadata_pending
+}
+
+fn failure(key: &Key, document: &LinkedDocument, error: ImportError) -> LinkFailure {
+    LinkFailure { authority: key.0.clone(), id: key.1.clone(), name: document.name.clone(), error }
+}

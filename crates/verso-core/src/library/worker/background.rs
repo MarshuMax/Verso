@@ -166,7 +166,7 @@ impl Background {
                 let mut interrupted = self.covers(&mut errors);
                 let mut identities = None;
                 if !interrupted {
-                    self.pending_covers.clear();
+                    self.pending_covers = std::mem::take(&mut self.late_covers).into();
                     // Identity work a scan-free edit interrupted resumes here.
                     let identity_started = (Instant::now(), self.channel.waited.get());
                     let (stopped, fingerprinted) = self.fingerprint_books(&mut errors);
@@ -287,6 +287,7 @@ impl Background {
 
     /// One scan, cover and identity pass. Returns false on shutdown.
     fn pass(&mut self, retry: bool) -> bool {
+        self.provider_timeouts = 0;
         let mut errors = Vec::new();
         if self.index_unread.is_some() {
             self.read_index();
@@ -377,7 +378,7 @@ impl Background {
             self.covers_needed = true;
         } else if !interrupted {
             self.covers_needed = false;
-            self.pending_covers.clear();
+            self.pending_covers = std::mem::take(&mut self.late_covers).into();
         }
 
         // Before identities: those aren't displayed, and new pictures are few.
@@ -511,8 +512,14 @@ impl Background {
         let stretch = self.stretch_covers;
         // Ids Home must look at again when the batch only adds (see
         // `Store::add_to_home`); `None` rebuilds Home in full.
-        let mut touched =
-            changes.iter().all(|(_, c, _)| matches!(c, PathChange::Add(_) | PathChange::AddEmpty(_))).then(Vec::new);
+        let only_adds = changes.iter().all(|(_, c, _)| match c {
+            PathChange::Add(_) | PathChange::AddEmpty(_) => true,
+            PathChange::Linked { incoming, missing, .. } => {
+                missing.is_empty() && incoming.iter().all(|(old, _)| old.is_none())
+            }
+            PathChange::Move(..) | PathChange::Remove(_) => false,
+        });
+        let mut touched = only_adds.then(Vec::new);
         for (revision, change, _) in changes {
             match change {
                 PathChange::Remove(path) => {
@@ -543,9 +550,21 @@ impl Background {
                         self.pending_covers.push_back(added.id);
                     }
                 }
-                PathChange::Linked { .. } | PathChange::Move(_, _) | PathChange::AddEmpty(_) => {
-                    change.apply(&mut self.index);
+                PathChange::Linked { incoming, missing, .. } => {
+                    let ids = self.index.reconcile_links(incoming, missing);
+                    if let Some(touched) = &mut touched {
+                        touched.extend(ids);
+                    }
+                    // With the covers an earlier timeout or failure left out.
+                    self.provider_timeouts = 0;
+                    let queued: HashSet<String> = self.pending_covers.drain(..).collect();
+                    let wants = |b: &&Book| {
+                        let linked = source::is_linked(&b.path) && b.available && !b.metadata_pending;
+                        queued.contains(&b.id) || (linked && b.cover == Cover::Pending)
+                    };
+                    self.pending_covers = self.index.books.iter().filter(wants).map(|b| b.id.clone()).collect();
                 }
+                PathChange::Move(_, _) | PathChange::AddEmpty(_) => change.apply(&mut self.index),
             }
             self.revision = *revision;
         }

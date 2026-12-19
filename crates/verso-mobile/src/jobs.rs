@@ -1,7 +1,7 @@
 //! A background thread for one object's slow work (files, decoding), so no
 //! bridge call blocks.
 
-use std::sync::mpsc::{self, Sender};
+use std::sync::mpsc::{self, Sender, TryRecvError};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 
@@ -25,6 +25,23 @@ impl<J: Send + 'static> JobWorker<J> {
         gone: E,
         mut handle: impl FnMut(J) + Send + 'static,
     ) -> std::io::Result<Self> {
+        Self::spawn_with_idle(name, bridge, gone, move |job| {
+            if let Some(job) = job {
+                handle(job);
+            }
+            false
+        })
+    }
+
+    /// Like [`Self::spawn`], for a thread with work of its own: while
+    /// `handle` returns true it is called with no job whenever none waits, so
+    /// each such call must be short.
+    pub(crate) fn spawn_with_idle<E: Send + 'static>(
+        name: &str,
+        bridge: Arc<Bridge<E>>,
+        gone: E,
+        mut handle: impl FnMut(Option<J>) -> bool + Send + 'static,
+    ) -> std::io::Result<Self> {
         struct GoneGuard<E> {
             bridge: Arc<Bridge<E>>,
             gone: Option<E>,
@@ -42,8 +59,14 @@ impl<J: Send + 'static> JobWorker<J> {
             // Dropped before the guard speaks: a job sent after `gone` came
             // is refused, never left in a channel nobody reads.
             let rx = rx;
-            while let Ok(job) = rx.recv() {
-                handle(job);
+            let mut more = false;
+            loop {
+                let job = match if more { rx.try_recv() } else { rx.recv().map_err(|_| TryRecvError::Disconnected) } {
+                    Ok(job) => Some(job),
+                    Err(TryRecvError::Empty) => None,
+                    Err(TryRecvError::Disconnected) => break,
+                };
+                more = handle(job);
             }
             guard.gone = None;
         })?;

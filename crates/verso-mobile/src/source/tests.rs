@@ -1,9 +1,14 @@
 //! Persisted grants and identity across app and library worker lifetimes.
 use super::*;
 use crate::library::tests::{TestWaker, test_app, wait_event};
-use crate::{App, AppConfig, Library, LibraryEvent, MobileError};
+use crate::{
+    App, AppConfig, BookItem, Library, LibraryBrowse, LibraryEvent, LibraryQuery, LibrarySort, MobileError, SizeLimit,
+};
+use std::collections::{HashMap, VecDeque};
 use std::os::fd::IntoRawFd;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::AtomicUsize;
+use std::time::{Duration, Instant};
+use verso_core::library::{Book, Cover};
 
 #[derive(Default)]
 struct Provider {
@@ -52,17 +57,29 @@ fn listing(root: &str, documents: Vec<LinkedDocument>) -> LinkedListing {
         documents,
     }
 }
+/// Waits until no linked book is left by name only.
+fn read(library: &Library) {
+    until("every book read", || !library.worker().current().books.iter().any(|b| b.available && b.metadata_pending));
+}
+fn until(what: &str, done: impl Fn() -> bool) {
+    let asked = Instant::now();
+    while !done() {
+        assert!(asked.elapsed() < Duration::from_secs(10), "never: {what}");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
 fn update(library: &Library, listings: Vec<LinkedListing>) -> Vec<Book> {
-    let request = library.reconcile_links(listings).unwrap();
+    let request = library.reconcile_links(listings, false).unwrap();
     let events = wait_event(
         library,
         |event| matches!(event, LibraryEvent::Linked { request_id, .. } | LibraryEvent::ImportFailed { request_id, .. } if *request_id == request),
     );
+    read(library);
     let index = library.worker().current();
     events
         .into_iter()
         .find_map(|event| match event {
-            LibraryEvent::Linked { request_id, books } if request_id == request => Some(
+            LibraryEvent::Linked { request_id, books, .. } if request_id == request => Some(
                 books.into_iter().map(|item| index.books.iter().find(|b| b.id == item.id).unwrap().clone()).collect(),
             ),
             LibraryEvent::ImportFailed { error, .. } => panic!("{error}"),
@@ -230,4 +247,317 @@ fn a_document_that_changed_since_its_listing_is_refused_until_it_is_read_again()
     let replaced = update(&library, vec![root]).remove(0);
     assert_ne!(replaced.id, first.id);
     assert_eq!(kind(&replaced), None);
+}
+
+/// Files by document ID, with the errors the next opens of each give (0: none).
+struct Files {
+    dir: tempfile::TempDir,
+    errors: Mutex<HashMap<String, VecDeque<i32>>>,
+    /// The document whose opens hang.
+    hung: Mutex<String>,
+    opens: Mutex<Vec<String>>,
+}
+
+impl BookSource for Files {
+    fn open_book(&self, _: String, id: String) -> i32 {
+        self.opens.lock_unpoisoned().push(id.clone());
+        while *self.hung.lock_unpoisoned() == id {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        match self.errors.lock_unpoisoned().get_mut(&id).and_then(VecDeque::pop_front) {
+            Some(errno) if errno != 0 => -errno,
+            _ => File::open(self.dir.path().join(id)).map_or(-libc::ENOENT, IntoRawFd::into_raw_fd),
+        }
+    }
+    fn modified_ms(&self, _: String, _: String) -> Option<u64> {
+        None
+    }
+}
+
+impl Files {
+    fn new() -> Arc<Self> {
+        Arc::new(Self {
+            dir: tempfile::tempdir().unwrap(),
+            errors: Mutex::default(),
+            hung: Mutex::default(),
+            opens: Mutex::default(),
+        })
+    }
+    /// Writes `id` and gives its listed document, called the same.
+    fn put(&self, id: &str, bytes: &[u8], modified_ms: u64) -> LinkedDocument {
+        std::fs::write(self.dir.path().join(id), bytes).unwrap();
+        LinkedDocument { size: Some(bytes.len() as u64), modified_ms: Some(modified_ms), ..doc(id, id) }
+    }
+    fn book(&self, id: &str, from: &str) -> LinkedDocument {
+        self.put(id, &std::fs::read(fixture(from)).unwrap(), 500)
+    }
+    fn opens(&self, id: &str) -> usize {
+        self.opens.lock_unpoisoned().iter().filter(|open| *open == id).count()
+    }
+}
+
+struct Batch {
+    books: Vec<BookItem>,
+    failures: Vec<LinkFailure>,
+    waiting: u32,
+    stopped: bool,
+    /// What came with it already about reading its books.
+    later: Vec<LibraryEvent>,
+}
+
+impl Batch {
+    /// The failures until no book is being read any more.
+    fn read(self, library: &Library) -> Vec<LinkFailure> {
+        let ended = |event: &LibraryEvent| matches!(event, LibraryEvent::LinkedRead { remaining: 0, .. });
+        let mut events = self.later;
+        if !events.iter().any(ended) {
+            events.extend(wait_event(library, ended));
+        }
+        let failures = events.into_iter().filter_map(|event| match event {
+            LibraryEvent::LinkedRead { failures, .. } => Some(failures),
+            _ => None,
+        });
+        self.failures.into_iter().chain(failures.flatten()).collect()
+    }
+}
+
+/// Sends a batch and waits for it to join, not for its books to be read.
+fn join(library: &Library, listings: Vec<LinkedListing>, retry: bool) -> Batch {
+    let request = library.reconcile_links(listings, retry).unwrap();
+    let events =
+        wait_event(library, |event| matches!(event, LibraryEvent::Linked { request_id, .. } if *request_id == request));
+    let mut events = events.into_iter();
+    let batch = events.find(|event| matches!(event, LibraryEvent::Linked { request_id, .. } if *request_id == request));
+    let Some(LibraryEvent::Linked { books, failures, waiting, stopped, .. }) = batch else { unreachable!() };
+    Batch { books, failures, waiting, stopped, later: events.collect() }
+}
+
+fn part(root: &str, documents: Vec<LinkedDocument>) -> LinkedListing {
+    LinkedListing { complete: false, ..listing(root, documents) }
+}
+
+fn by_id(library: &Library, id: &str) -> Book {
+    library.worker().current().books.iter().find(|b| b.id == id).unwrap().clone()
+}
+
+#[test]
+fn a_batch_joins_by_name_and_is_usable_while_the_rest_is_read() {
+    let (dir, app) = test_app(TestWaker::new());
+    let files = Files::new();
+    app.set_book_source(Some(files.clone())).unwrap();
+    let library = app.library().unwrap();
+    let documents = vec![
+        files.book("a.epub", "reader.epub"),
+        files.book("b.epub", "library2.epub"),
+        files.book("c.txt", "russian.txt"),
+    ];
+    *files.hung.lock_unpoisoned() = "b.epub".into();
+    let batch = join(&library, vec![part("a", documents.clone())], false);
+    assert_eq!(batch.books.iter().map(|b| b.title.as_str()).collect::<Vec<_>>(), ["a", "b", "c"]);
+    assert!(batch.failures.is_empty() && batch.waiting == 0 && !batch.stopped);
+    // The first is read and saved, and any opens, while the second hangs.
+    until("the first read", || by_id(&library, &batch.books[0].id).title() == "Verso reader test");
+    assert!(source::open(&by_id(&library, &batch.books[2].id).path).is_ok());
+    files.hung.lock_unpoisoned().clear();
+    let books = batch.books.clone();
+    assert!(batch.read(&library).is_empty());
+    until("its cover", || matches!(by_id(&library, &books[1].id).cover, Cover::Ready(_)));
+
+    // All books and the groups have them without a folder of ours.
+    library.drain().unwrap();
+    let listed = |browse| {
+        let query = LibraryQuery { query: String::new(), sort: LibrarySort::Title, browse, group: None };
+        let request = library.request_listing(query).unwrap();
+        let events =
+            wait_event(&library, |e| matches!(e, LibraryEvent::Listing { request_id, .. } if *request_id == request));
+        let listing = events.into_iter().find_map(|event| match event {
+            LibraryEvent::Listing { listing, .. } => Some(listing),
+            _ => None,
+        });
+        listing.unwrap()
+    };
+    assert_eq!(listed(LibraryBrowse::AllBooks).books.len(), 3);
+    assert_eq!(listed(LibraryBrowse::Series).groups.iter().map(|g| g.book_count).sum::<u32>(), 3);
+
+    // Listed again, whole: nothing is read and nobody changes.
+    let opens = files.opens.lock_unpoisoned().len();
+    let again = join(&library, vec![listing("a", documents)], false);
+    assert_eq!(again.books.iter().map(|b| &b.id).collect::<Vec<_>>(), books.iter().map(|b| &b.id).collect::<Vec<_>>());
+    assert_eq!(files.opens.lock_unpoisoned().len(), opens);
+    assert!(std::fs::read_dir(dir.path().join("files/books")).unwrap().next().is_none(), "nothing copied");
+}
+
+#[test]
+fn documents_fail_by_themselves_and_known_books_stay() {
+    let (_dir, app) = test_app(TestWaker::new());
+    let files = Files::new();
+    app.set_book_source(Some(files.clone())).unwrap();
+    let library = app.library().unwrap();
+    let mut known = files.book("known.epub", "reader.epub");
+    let before = update(&library, vec![part("a", vec![known.clone()])]).remove(0);
+
+    let huge = File::create(files.dir.path().join("unknown-length.md")).unwrap();
+    huge.set_len(17 << 20).unwrap();
+    known = files.put("known.epub", b"not a zip any more", 900);
+    let named = |name: &str, mime: Option<&str>| LinkedDocument {
+        name: name.into(),
+        mime_type: mime.map(Into::into),
+        ..files.put(&format!("id of {}", name.replace('/', "-")), b"some text", 500)
+    };
+    let mut denied = files.book("denied.epub", "library2.epub");
+    denied.size = None;
+    files.errors.lock_unpoisoned().insert("denied.epub".into(), [libc::EACCES].into());
+    let broken = files.put("broken.epub", b"PK\x03\x04 and nothing else", 500);
+    let documents = vec![
+        known.clone(),
+        denied.clone(),
+        broken.clone(),
+        LinkedDocument { size: None, ..doc("unknown-length.md", "unknown-length.md") },
+        LinkedDocument { size: Some(17 << 20), ..named("listed-length.md", None) },
+        named("README.txt", None),
+        named("LICENSE", Some("text/plain")),
+        named("server.log", Some("text/plain")),
+        named("photo.jpg", Some("image/jpeg")),
+        named(".hidden.txt", None),
+        named("up/down.txt", None),
+        named("two\nlines.txt", None),
+        LinkedDocument { folders: vec!["..".into()], ..named("outside.txt", None) },
+        // Books, however they are written.
+        named("Война и мир: 1.txt", None),
+        named("Notes 1.5", Some("text/plain")),
+    ];
+    let batch = join(&library, vec![part("a", documents.clone())], false);
+    let mut failed: HashMap<String, ImportError> =
+        batch.read(&library).into_iter().map(|f| (f.name, f.error)).collect();
+    assert!(matches!(failed.remove("known.epub"), Some(ImportError::InvalidBook { .. })));
+    assert!(matches!(failed.remove("broken.epub"), Some(ImportError::InvalidBook { .. })));
+    assert!(matches!(failed.remove("denied.epub"), Some(ImportError::Io { .. })));
+    for name in ["unknown-length.md", "listed-length.md"] {
+        assert_eq!(failed.remove(name), Some(ImportError::TooLarge { limit: SizeLimit::Markdown }), "{name}");
+    }
+    for name in ["README.txt", "LICENSE"] {
+        assert_eq!(failed.remove(name), Some(ImportError::HiddenText), "{name}");
+    }
+    for name in ["server.log", "photo.jpg"] {
+        assert_eq!(failed.remove(name), Some(ImportError::UnsupportedFormat), "{name}");
+    }
+    for name in [".hidden.txt", "up/down.txt", "two\nlines.txt", "outside.txt"] {
+        assert_eq!(failed.remove(name), Some(ImportError::InvalidName), "{name}");
+    }
+    assert!(failed.is_empty(), "{failed:?}");
+    let titles = || {
+        let index = library.worker().current();
+        let mut titles: Vec<_> = index.books.iter().filter(|b| b.available).map(Book::title).collect();
+        titles.sort();
+        titles
+    };
+    assert_eq!(titles(), ["Notes 1.5", "Verso reader test", "Война и мир: 1"]);
+    assert_eq!(library.worker().current().books.len(), 3, "a refused document leaves no entry");
+
+    // The whole listing keeps the known book too. What the provider failed at
+    // is read again, what was no book only when asked.
+    let opens = files.opens("broken.epub");
+    let whole = vec![listing("a", documents)];
+    let batch = join(&library, whole.clone(), false);
+    assert!(
+        batch.failures.iter().any(|f| f.name == "broken.epub")
+            && !batch.failures.iter().any(|f| f.name == "denied.epub")
+    );
+    assert_eq!(files.opens("broken.epub"), opens);
+    assert!(by_id(&library, &before.id).available);
+    assert_eq!(titles().len(), 4);
+    join(&library, whole, true).read(&library);
+    assert!(files.opens("broken.epub") > opens);
+    // Its content is back: the same book.
+    known = files.put("known.epub", &std::fs::read(fixture("reader.epub")).unwrap(), 950);
+    assert_eq!(update(&library, vec![part("a", vec![known])])[0].id, before.id);
+}
+
+#[test]
+fn a_moved_book_waits_for_the_whole_listing_and_overlapping_folders_show_it_in_one_place() {
+    let (_dir, app) = test_app(TestWaker::new());
+    let files = Files::new();
+    app.set_book_source(Some(files.clone())).unwrap();
+    let library = app.library().unwrap();
+    let old = files.book("old.epub", "reader.epub");
+    let first = update(&library, vec![listing("a", vec![old])]).remove(0);
+    let moved = files.book("moved.epub", "reader.epub");
+    // Seen before the folder it left: a copy or a move, nobody knows yet.
+    let batch = join(&library, vec![part("a", vec![moved.clone()])], false);
+    assert!(batch.waiting == 1 && batch.books.is_empty());
+    // Nor does a listing that ended early say that the old one is gone.
+    join(&library, vec![part("a", vec![])], false);
+    assert!(by_id(&library, &first.id).available);
+    let after = update(&library, vec![listing("a", vec![moved.clone()])]).remove(0);
+    assert_eq!((&after.id, &after.annotation_id), (&first.id, &first.annotation_id));
+    assert!(after.path.ends_with("現代/moved.epub"));
+
+    // The folder it is in, chosen as well: the first one goes on showing it.
+    let opens = files.opens("moved.epub");
+    let inner = LinkedDocument { folders: vec![], ..moved.clone() };
+    for listings in [
+        vec![part("inner", vec![inner.clone()])],
+        vec![listing("inner", vec![inner.clone()]), listing("a", vec![moved])],
+    ] {
+        assert_eq!(update(&library, listings)[0].path, after.path);
+    }
+    assert_eq!(files.opens("moved.epub"), opens);
+    // Until it is only in the other.
+    let shown = update(&library, vec![listing("a", vec![]), listing("inner", vec![inner])]).remove(0);
+    assert_eq!(shown.id, first.id);
+    let (root, folder) = source::folder(&shown.path).unwrap();
+    assert!(root == folder && root != source::folder(&after.path).unwrap().0);
+}
+
+#[test]
+fn reading_is_tried_again_after_timeouts_and_goes_on_after_a_stop_or_a_restart() {
+    let (dir, app) = test_app(TestWaker::new());
+    let files = Files::new();
+    app.set_book_source(Some(files.clone())).unwrap();
+    let library = app.library().unwrap();
+    // Times out once for its content, then (after both reads) for its cover.
+    let late = files.book("late.epub", "library3.epub");
+    files.errors.lock_unpoisoned().insert("late.epub".into(), [libc::ETIMEDOUT, 0, 0, libc::ETIMEDOUT].into());
+    let book = update(&library, vec![part("a", vec![late])]).remove(0);
+    until("a cover at the second try", || matches!(by_id(&library, &book.id).cover, Cover::Ready(_)));
+    assert_eq!(files.opens("late.epub"), 5);
+
+    // One that never answers is left after a few tries, by name.
+    let dead = files.book("dead.epub", "library2.epub");
+    files.errors.lock_unpoisoned().insert("dead.epub".into(), [libc::ETIMEDOUT; 4].into());
+    library.drain().unwrap();
+    let batch = join(&library, vec![part("a", vec![dead.clone()])], false);
+    let id = batch.books[0].id.clone();
+    let failures = batch.read(&library);
+    assert!(failures.len() == 1 && matches!(failures[0].error, ImportError::Io { .. }), "{failures:?}");
+    assert_eq!(files.opens("dead.epub"), 3);
+    assert!(by_id(&library, &id).metadata_pending);
+    files.errors.lock_unpoisoned().clear();
+
+    // Stopped while the first of two is read: the batch itself has joined.
+    *files.hung.lock_unpoisoned() = "dead.epub".into();
+    let next = files.book("next.txt", "russian.txt");
+    let batch = join(&library, vec![part("a", vec![dead, next])], false);
+    until("the first asked for", || files.opens("dead.epub") == 4);
+    library.stop_linking().unwrap();
+    files.hung.lock_unpoisoned().clear();
+    let next = batch.books[1].id.clone();
+    batch.read(&library);
+    assert_eq!(files.opens("next.txt"), 0);
+    assert!(by_id(&library, &next).metadata_pending);
+    drop(library);
+    drop(app);
+
+    // The next start reads on without a listing.
+    let config = AppConfig {
+        files_dir: dir.path().join("files").display().to_string(),
+        cache_dir: dir.path().join("cache").display().to_string(),
+    };
+    let app = App::new(config, TestWaker::new()).unwrap();
+    app.set_book_source(Some(files.clone())).unwrap();
+    let library = app.library().unwrap();
+    read(&library);
+    for id in [&id, &next] {
+        assert!(!by_id(&library, id).fingerprint.is_empty());
+    }
 }

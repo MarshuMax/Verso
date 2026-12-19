@@ -321,7 +321,8 @@ pub fn scan_roots(
     let mut index = LibraryIndex { books, empty_folders, ..LibraryIndex::default() };
     // New books appear with filename titles before their metadata is read. An
     // unchanged, edit-only, or version-only scan has nothing to show early.
-    if index.books.iter().any(|b| b.metadata_pending) {
+    // Linked books still to be read aren't this scan's.
+    if index.books.iter().any(|b| b.metadata_pending && dirty.contains(&b.path)) {
         checkpoint(&index);
     }
     for i in 0..index.books.len() {

@@ -11,7 +11,9 @@ use super::groups::{self, Browse, Groups};
 use super::home::Summary;
 use super::previews;
 use super::sort::{self, Sort};
-use super::{Book, Cover, LibraryIndex, Metadata, PathChange, Stamp, app_work, assign_ids, covers, read_metadata};
+use super::{
+    Book, Cover, LibraryIndex, Metadata, PathChange, Stamp, app_work, assign_ids, covers, read_metadata, source,
+};
 use crate::device::Waker;
 use crate::library::format::{BookFormat, TextFiles};
 use crate::library::preview::FolderPreview;
@@ -47,6 +49,9 @@ const REPAIR_LIMIT: usize = 32;
 /// the Continue cover.
 const PRIORITY_LIMIT: usize = 48;
 
+/// How many timeouts in a row mean that a provider hangs, rather than one book.
+pub const PROVIDER_TIMEOUTS: usize = 3;
+
 struct Background {
     channel: Channel,
     store: Store,
@@ -74,6 +79,12 @@ struct Background {
     /// Book ids added through `PathChange::Add` whose covers are generated from
     /// each book's own shard listing, without a full cover pass or orphan sweep.
     pending_covers: VecDeque<String>,
+    /// Linked books whose provider timed out while their cover was made, to
+    /// try again after the others.
+    late_covers: Vec<String>,
+    /// Timeouts in a row. At [`PROVIDER_TIMEOUTS`] linked covers wait for the
+    /// next scan or listing.
+    provider_timeouts: usize,
     /// The last status sent to the UI; identical updates are not resent.
     status: Status,
     last_errors: Vec<String>,
@@ -210,6 +221,8 @@ impl Worker {
                     home_stale: false,
                     covers_needed: false,
                     pending_covers: VecDeque::new(),
+                    late_covers: Vec::new(),
+                    provider_timeouts: 0,
                     status: Status::default(),
                     last_errors: Vec::new(),
                     missing: Vec::new(),

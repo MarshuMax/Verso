@@ -486,6 +486,8 @@ fn the_idle_cover_branch_finishes_the_startup_identity_work() -> Result<()> {
         home_stale: false,
         covers_needed: true,
         pending_covers: VecDeque::new(),
+        late_covers: Vec::new(),
+        provider_timeouts: 0,
         status: Status::default(),
         last_errors: Vec::new(),
         missing: Vec::new(),

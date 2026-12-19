@@ -670,7 +670,8 @@ class AndroidVersoCore(
                 is RustLibraryEvent.Cover -> {
                     pendingCovers.remove(event.requestId.toLong())?.let { if (it.isActive) it.resume(event.png) }
                 }
-                is RustLibraryEvent.Linked -> Unit // The snapshot carries the resulting books.
+                // The snapshot carries the resulting books.
+                is RustLibraryEvent.Linked, is RustLibraryEvent.LinkedRead -> Unit
                 is RustLibraryEvent.Imported -> {
                     pendingImports.remove(event.requestId.toLong())?.let {
                         if (it.isActive) it.resume(ImportResult.Imported(event.book.toModel()))
@@ -1060,8 +1061,9 @@ private fun RustLibraryEvent.toModel(): LibraryEvent = when (this) {
     is RustLibraryEvent.Home -> LibraryEvent.Home(home.toModel())
     is RustLibraryEvent.Listing -> LibraryEvent.Listing(requestId.toLong(), listing.toModel())
     is RustLibraryEvent.Details -> LibraryEvent.Details(requestId.toLong(), details.toModel())
-    is RustLibraryEvent.Linked, is RustLibraryEvent.Imported, is RustLibraryEvent.ImportFailed ->
-        error("import replies are handled directly")
+    is RustLibraryEvent.Linked, is RustLibraryEvent.LinkedRead, is RustLibraryEvent.Imported,
+    is RustLibraryEvent.ImportFailed,
+    -> error("import replies are handled directly")
     is RustLibraryEvent.Cover -> error("cover replies are handled directly")
     is RustLibraryEvent.Deleted -> LibraryEvent.Deleted(
         requestId = requestId.toLong(),

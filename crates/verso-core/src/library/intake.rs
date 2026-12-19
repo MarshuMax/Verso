@@ -526,27 +526,39 @@ impl Drop for PartFile {
 /// punctuation is replaced so the Kindle stays readable over USB).
 pub fn sanitize_book_name(raw: &str) -> Result<String, Error> {
     let trimmed = raw.trim();
-    if trimmed.is_empty()
-        || trimmed == "."
-        || trimmed == ".."
-        || trimmed.starts_with('.')
-        || trimmed.contains(['/', '\\'])
-        || trimmed.chars().any(char::is_control)
-    {
-        return Err(Error::Name(NameProblem::Invalid));
-    }
-    if !BookFormat::is_book(Path::new(trimmed)) {
-        return Err(Error::Name(NameProblem::UnsupportedFormat));
-    }
+    check_book_name(trimmed)?;
     let cleaned: String = trimmed.chars().map(|c| if WINDOWS_UNSAFE.contains(&c) { '_' } else { c }).collect();
-    let stem = crate::library::format::split_name(&cleaned).0.trim();
-    if stem.is_empty() || stem.starts_with('.') || stem.to_ascii_lowercase().ends_with(".sdr") {
-        return Err(Error::Name(NameProblem::Invalid));
-    }
     if cleaned.len() > MAX_FILENAME_BYTES {
         return Err(Error::Name(NameProblem::TooLong));
     }
     Ok(cleaned)
+}
+
+/// The checks of [`sanitize_book_name`] alone, for a book that keeps its own
+/// name because nothing is written under it.
+pub fn check_book_name(name: &str) -> Result<(), Error> {
+    if !plain_name(name) {
+        return Err(Error::Name(NameProblem::Invalid));
+    }
+    if !BookFormat::is_book(Path::new(name)) {
+        return Err(Error::Name(NameProblem::UnsupportedFormat));
+    }
+    let stem = crate::library::format::split_name(name).0.trim();
+    if stem.is_empty() || stem.starts_with('.') || stem.to_ascii_lowercase().ends_with(".sdr") {
+        return Err(Error::Name(NameProblem::Invalid));
+    }
+    Ok(())
+}
+
+/// Whether the library would look into a folder called `name`: a plain name,
+/// not hidden and not a `.sdr` sidecar.
+pub fn is_book_folder(name: &str) -> bool {
+    plain_name(name) && !name.to_ascii_lowercase().ends_with(".sdr")
+}
+
+/// One visible path component, without control characters.
+fn plain_name(name: &str) -> bool {
+    !name.is_empty() && !name.starts_with('.') && !name.contains(['/', '\\']) && !name.chars().any(char::is_control)
 }
 
 /// Validates that `folder` is an existing directory inside one of the
@@ -773,15 +785,20 @@ pub fn header_bytes(format: BookFormat, name: &str) -> usize {
 /// no book extension). The error carries the reader's failure with the
 /// format's name, which the app prefixes the detail with.
 pub fn read_book_metadata(path: &Path, format: BookFormat) -> Result<Metadata, Error> {
-    let read = match format {
+    metadata(path, format).map_err(|e| Error::Metadata { format, detail: format!("{e:#}") })
+}
+
+/// [`read_book_metadata`] with the reader's own error, which tells a provider
+/// that failed from a damaged book.
+pub fn metadata(path: &Path, format: BookFormat) -> anyhow::Result<Metadata> {
+    match format {
         BookFormat::Epub => super::epub::read_metadata(path),
         BookFormat::Pdf => super::pdf::read_metadata(path),
         BookFormat::Comic => super::comic::read_metadata(path),
         BookFormat::Fb2 => super::fb2::read_metadata(path),
         BookFormat::Text => super::text::read_metadata(path),
         BookFormat::Markdown => crate::markdown::read_metadata(path),
-    };
-    read.map_err(|e| Error::Metadata { format, detail: format!("{e:#}") })
+    }
 }
 
 /// Renames `part` to `name` in `dir`, or `Name (2).<ext>`, `Name (3).<ext>`, …
@@ -812,20 +829,28 @@ pub fn library_book(target: &Path, mut metadata: Metadata, fingerprint: String) 
         metadata.title = crate::library::format::split_name(&name).0.to_owned();
     }
     let stamp = super::source::stamp(target).map_err(|error| Error::Io { context: IoContext::SavedBook, error })?;
-    Ok(Book {
+    Ok(Book { metadata, fingerprint, metadata_pending: false, ..unread_book(target, stamp) })
+}
+
+/// The entry of a book known by name only, until its file is read. The
+/// fingerprint counts as attempted: whoever added it reads it, not a scan.
+pub fn unread_book(target: &Path, stamp: super::Stamp) -> Book {
+    let name = target.file_name().unwrap_or_default().to_string_lossy();
+    let title = crate::library::format::split_name(&name).0.to_owned();
+    Book {
         path: collections::normalize(target),
         id: String::new(),
         annotation_id: String::new(),
         legacy_id: book_id_with_size(target, stamp.size).unwrap_or_default(),
-        fingerprint,
+        fingerprint: String::new(),
         fingerprint_attempted: true,
         stamp,
-        metadata,
+        metadata: Metadata { title, ..Metadata::default() },
         error: None,
         cover: Cover::Pending,
         available: true,
-        metadata_pending: false,
-    })
+        metadata_pending: true,
+    }
 }
 
 /// Adds a finished book file to the library through the shared worker,
