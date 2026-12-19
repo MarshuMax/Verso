@@ -12,11 +12,13 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.CancellableContinuation
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.coroutines.resume
 import uniffi.verso_mobile.App
 import uniffi.verso_mobile.AppConfig
@@ -84,6 +86,8 @@ import uniffi.verso_mobile.Theme as RustTheme
 import uniffi.verso_mobile.TypographySettings as RustTypographySettings
 import uniffi.verso_mobile.Waker
 
+private const val FONTS_WAIT_MS = 10_000L
+
 /**
  * [VersoCore] over the UniFFI objects. The App and Library are opened on the
  * bridge dispatcher, never on the main thread; Rust's waker posts to the same
@@ -103,6 +107,8 @@ class AndroidVersoCore(
     private val events = MutableSharedFlow<LibraryEvent>(extraBufferCapacity = 64)
     private val stringsFlow = MutableStateFlow<Strings?>(null)
     private val openErrorFlow = MutableStateFlow<String?>(null)
+    private val fontsReady = MutableStateFlow<List<String>>(emptyList())
+    private val fontsRequested = AtomicBoolean(false)
     private val engineFiles = EngineFiles(assets, File(filesDir, "verso"), engineMarker)
 
     override val strings: StateFlow<Strings?> = stringsFlow.asStateFlow()
@@ -323,14 +329,26 @@ class AndroidVersoCore(
         }
     }
 
-    override suspend fun availableFonts(): List<String> = onDispatcher {
-        try {
-            app?.availableFonts().orEmpty()
-        } catch (e: MobileException) {
-            VersoLog.e("VersoCore", "available_fonts failed: $e")
-            emptyList()
+    override suspend fun availableFonts(): List<String> {
+        fontsRequested.set(true)
+        val immediate = onDispatcher {
+            try {
+                app?.availableFonts().orEmpty()
+            } catch (e: MobileException) {
+                VersoLog.e("VersoCore", "available_fonts failed: $e")
+                emptyList()
+            }
+        }.orEmpty()
+        if (immediate.isNotEmpty()) {
+            fontsReady.value = immediate
+            return immediate
         }
-    } ?: emptyList()
+        // The worker registers fonts on verso-book; its reply wakes drain(),
+        // which publishes the list here without blocking the bridge dispatcher.
+        return withTimeoutOrNull(FONTS_WAIT_MS) {
+            fontsReady.first { it.isNotEmpty() || closed.get() }
+        }.orEmpty()
+    }
 
     override suspend fun importBook(fd: Int, displayName: String, mimeType: String?): ImportResult =
         suspendCancellableCoroutine { continuation ->
@@ -710,6 +728,11 @@ class AndroidVersoCore(
     /** A wake may be for any open object, so it drains them all. */
     private fun drain() {
         try {
+            drainFonts()
+        } catch (t: Throwable) {
+            VersoLog.e("VersoCore", "font drain failed: $t")
+        }
+        try {
             drainLibrary()
             scanAtStart()
         } catch (t: Throwable) {
@@ -737,6 +760,18 @@ class AndroidVersoCore(
         } catch (t: Throwable) {
             VersoLog.e("VersoCore", "stats drain failed: $t")
         }
+    }
+
+    private fun drainFonts() {
+        if (!fontsRequested.get() || fontsReady.value.isNotEmpty()) return
+        val app = app ?: return
+        val fonts = try {
+            app.availableFonts().orEmpty()
+        } catch (e: MobileException) {
+            VersoLog.e("VersoCore", "available_fonts failed: $e")
+            emptyList()
+        }
+        if (fonts.isNotEmpty()) fontsReady.value = fonts
     }
 
     private fun drainStats() {

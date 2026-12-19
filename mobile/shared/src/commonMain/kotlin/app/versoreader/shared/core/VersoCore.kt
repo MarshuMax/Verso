@@ -83,7 +83,7 @@ interface VersoCore {
     /** Saves phone settings and returns the normalized result; null when it failed. */
     suspend fun updateSettings(settings: PhoneSettings): PhoneSettings?
 
-    /** The registered book font family names, sorted; empty before the engine starts. */
+    /** The registered book font family names, sorted; asks the book thread to load fonts when needed. */
     suspend fun availableFonts(): List<String>
 
     /** Lookup results as they are drained: progressive replies, then the complete one. */

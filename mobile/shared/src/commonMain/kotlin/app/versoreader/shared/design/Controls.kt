@@ -7,6 +7,11 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.ui.Alignment
@@ -17,10 +22,16 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import kotlin.math.roundToInt
 
 internal val controlTarget = Modifier.sizeIn(minWidth = Layout.touchTarget, minHeight = Layout.touchTarget)
 
@@ -153,6 +164,153 @@ fun <T> VersoChoices(
                 ) { onSelect(option) }
             }
         }
+    }
+}
+
+/** One choice out of a list too long or too open-ended for [VersoChoices], such as fonts. */
+@Composable
+fun <T> VersoMenu(
+    label: String, options: List<T>, selected: T, name: (T) -> String, onSelect: (T) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var open by remember { mutableStateOf(false) }
+    Row(
+        modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically,
+    ) {
+        VersoControlLabel(label, Modifier.weight(1f))
+        Box {
+            OutlinedButton(
+                onClick = { open = true },
+                modifier = Modifier.heightIn(min = Layout.touchTarget).semantics { contentDescription = "$label, ${name(selected)}" },
+            ) { Text(name(selected), maxLines = 1, overflow = TextOverflow.Ellipsis) }
+            DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+                options.forEach { option ->
+                    DropdownMenuItem(
+                        text = { Text(name(option)) },
+                        onClick = {
+                            open = false
+                            if (option != selected) onSelect(option)
+                        },
+                        modifier = Modifier.semantics { this.selected = option == selected },
+                        trailingIcon = { if (option == selected) Icon(VersoIcons.Check, null) },
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun VersoControlLabel(text: String, modifier: Modifier = Modifier) {
+    Text(text = text, modifier = modifier, style = MaterialTheme.typography.bodyMedium)
+}
+
+@Composable
+fun VersoStepper(
+    label: String,
+    value: Int,
+    range: IntRange,
+    valueText: @Composable (Int) -> String,
+    decreaseLabel: String,
+    increaseLabel: String,
+    onStep: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+) {
+    val colors = MaterialTheme.colorScheme
+    val spoken = valueText(value)
+    Surface(
+        modifier = modifier.fillMaxWidth().alpha(if (enabled) 1f else .5f),
+        shape = Layout.pill,
+        color = colors.primaryContainer,
+        contentColor = colors.onPrimaryContainer,
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().heightIn(min = Layout.touchTarget),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            IconButton(
+                onClick = { onStep(-1) },
+                modifier = Modifier.size(Layout.touchTarget),
+                enabled = enabled && value > range.first,
+            ) {
+                Icon(VersoIcons.Minus, decreaseLabel)
+            }
+            Text(
+                text = "$label · $value",
+                modifier = Modifier.weight(1f).padding(horizontal = 4.dp).semantics {
+                    stateDescription = spoken
+                },
+                style = MaterialTheme.typography.titleSmall,
+                textAlign = TextAlign.Center,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            IconButton(
+                onClick = { onStep(1) },
+                modifier = Modifier.size(Layout.touchTarget),
+                enabled = enabled && value < range.last,
+            ) {
+                Icon(VersoIcons.Plus, increaseLabel)
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun VersoRange(
+    label: String,
+    value: Float,
+    valueRange: ClosedFloatingPointRange<Float>,
+    step: Int,
+    valueText: @Composable (Float) -> String,
+    onChange: (Float) -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+) {
+    fun snap(raw: Float): Float {
+        val clamped = raw.coerceIn(valueRange.start, valueRange.endInclusive)
+        if (step <= 0) return clamped
+        return (valueRange.start + ((clamped - valueRange.start) / step).roundToInt() * step)
+            .coerceIn(valueRange.start, valueRange.endInclusive)
+    }
+    var current by remember(value) { mutableFloatStateOf(snap(value)) }
+    val currentText = valueText(current)
+    Column(modifier) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(text = label, style = MaterialTheme.typography.bodyMedium)
+            Text(
+                text = currentText,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Slider(
+            value = current,
+            onValueChange = { current = snap(it) },
+            onValueChangeFinished = { onChange(current) },
+            valueRange = valueRange,
+            steps = 0,
+            enabled = enabled,
+            modifier = Modifier.fillMaxWidth().height(Layout.touchTarget).semantics {
+                contentDescription = label
+                stateDescription = currentText
+            },
+            track = { state ->
+                SliderDefaults.Track(
+                    sliderState = state,
+                    drawStopIndicator = { _ -> },
+                    drawTick = { _, _ -> },
+                )
+            },
+        )
     }
 }
 

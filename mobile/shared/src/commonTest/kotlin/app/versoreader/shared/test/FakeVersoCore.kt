@@ -55,6 +55,8 @@ class FakeVersoCore : VersoCore {
     /** The current settings returned by [settings] and replaced by [updateSettings]. */
     var phoneSettings: PhoneSettings = defaultPhoneSettings()
     val settingsUpdates = mutableListOf<PhoneSettings>()
+    /** Holds settings saves open until completed, for in-flight edit tests. */
+    var settingsUpdateGate: CompletableDeferred<Unit>? = null
     var fonts: List<String> = listOf("Literata", "Noto Serif")
 
     val rescans = MutableStateFlow(0)
@@ -102,6 +104,7 @@ class FakeVersoCore : VersoCore {
     override suspend fun updateSettings(settings: PhoneSettings): PhoneSettings? {
         settingsUpdates += settings
         phoneSettings = settings
+        settingsUpdateGate?.await()
         return settings
     }
 

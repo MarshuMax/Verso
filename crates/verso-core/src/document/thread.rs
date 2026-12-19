@@ -237,6 +237,11 @@ pub enum Command {
     StopPrelayout,
     /// From the thread reading a background layout's reports.
     PrelayoutEvent(background::Event),
+    /// Updates the screen density and page buffer budget before a session opens.
+    Configure {
+        dpi: u32,
+        page_budget: usize,
+    },
     /// Loads fonts and hyphenation, once the first frame is on screen. A
     /// command sent before it, such as opening a book at once, loads them first.
     Start,
@@ -1075,6 +1080,11 @@ impl EngineLoop {
             }
             Command::StopPrelayout => self.prelayout.stop("asked to"),
             Command::PrelayoutEvent(event) => self.prelayout.on_event(event),
+            Command::Configure { dpi, page_budget } => {
+                self.dpi = dpi;
+                self.page_budget = page_budget;
+                self.engine.set_dpi(dpi);
+            }
             Command::Start | Command::Shutdown => {}
         }
         Ok(())

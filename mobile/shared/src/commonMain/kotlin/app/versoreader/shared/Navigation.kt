@@ -28,6 +28,7 @@ import androidx.compose.ui.unit.dp
 import app.versoreader.shared.design.Layout
 import app.versoreader.shared.design.VersoIcons
 import app.versoreader.shared.i18n.tr
+import app.versoreader.shared.settings.SettingsPage
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
@@ -41,7 +42,7 @@ internal enum class Tab(val label: String) {
 // into one destination so covered screens can't keep focus or intercept Back.
 internal enum class Destination(val depth: Int) {
     Home(0), Library(0), Notes(0), Group(1), Search(2),
-    Stats(3), Details(3), Reader(4), Dictionaries(5);
+    Stats(3), Details(3), Reader(4), Dictionaries(6), Settings(5);
 
     val tab: Tab? get() = when (this) {
         Home -> Tab.Home
@@ -50,21 +51,53 @@ internal enum class Destination(val depth: Int) {
         else -> null
     }
 
-    fun motionTo(next: Destination, reduced: Boolean): Motion = when {
+    val isSettings: Boolean get() = this == Settings
+}
+
+/** The open settings page and its depth in the settings path (1-based). */
+internal data class SettingsLocation(val page: SettingsPage, val depth: Int)
+
+/** A destination plus the settings page and path depth it currently shows. */
+internal data class NavTarget(
+    val destination: Destination,
+    val settings: SettingsLocation? = null,
+) {
+    val tab: Tab? get() = destination.tab
+    val page: SettingsPage? get() = settings?.page
+
+    fun motionTo(next: NavTarget, reduced: Boolean): Motion = when {
         reduced || this == next -> Motion.None
-        this == Dictionaries || next == Dictionaries -> if (depth > next.depth) Motion.Pop else Motion.Push
-        this == Reader || next == Reader -> Motion.Book
+        destination == Destination.Settings && next.destination == Destination.Settings ->
+            if (requireNotNull(settings).depth > requireNotNull(next.settings).depth) Motion.Pop else Motion.Push
+        destination == Destination.Dictionaries || next.destination == Destination.Dictionaries ->
+            if (next.destination == Destination.Dictionaries) Motion.Push else Motion.Pop
+        next.destination == Destination.Settings -> Motion.Push
+        destination == Destination.Settings -> Motion.Pop
+        destination == Destination.Reader || next.destination == Destination.Reader -> Motion.Book
         tab != null && next.tab != null && tab != next.tab -> Motion.Tab
-        depth > next.depth -> Motion.Pop
+        destination.depth > next.destination.depth -> Motion.Pop
         else -> Motion.Push
     }
 }
 
+internal fun navTarget(
+    destination: Destination,
+    page: SettingsPage? = null,
+    depth: Int = 0,
+): NavTarget = NavTarget(
+    destination,
+    if (destination == Destination.Settings && page != null) SettingsLocation(page, depth) else null,
+)
+
+internal fun settingsScrollKey(page: SettingsPage, depth: Int): String = "settings:${page.id}:$depth"
+
 internal fun destination(
     tab: Tab, group: Boolean, search: Boolean, stats: Boolean,
     details: Boolean, reader: Boolean, dictionaries: Boolean,
+    settings: SettingsPage? = null,
 ): Destination = when {
     dictionaries -> Destination.Dictionaries
+    settings != null -> Destination.Settings
     reader -> Destination.Reader
     details -> Destination.Details
     stats -> Destination.Stats
@@ -96,7 +129,7 @@ internal suspend fun commitBack(events: Flow<Float>, preview: (Float) -> Unit, b
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
 internal fun NavigationSurface(
-    target: Destination,
+    target: NavTarget,
     modal: Boolean,
     onBack: () -> Unit,
     content: @Composable (Modifier) -> Unit,
@@ -105,7 +138,7 @@ internal fun NavigationSurface(
     val direction = if (LocalLayoutDirection.current == LayoutDirection.Rtl) -1 else 1
     var preview by remember(target, modal) { mutableFloatStateOf(0f) }
     key(target, modal) {
-        PredictiveBackHandler(enabled = !modal && target != Destination.Home) { events ->
+        PredictiveBackHandler(enabled = !modal && target.destination != Destination.Home) { events ->
             commitBack(events.map { it.progress }, { preview = it }, onBack)
         }
     }
@@ -152,7 +185,7 @@ internal fun NavigationSurface(
     Box(Modifier.fillMaxSize().travel(entering = !pageOnly, leaving = target.tab == null)) { content(page) }
 }
 
-private class PreviousSurface(var target: Destination, var layer: Int = 0)
+private class PreviousSurface(var target: NavTarget, var layer: Int = 0)
 
 @Composable
 internal fun TabBar(tab: Tab, select: (Tab) -> Unit) {

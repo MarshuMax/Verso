@@ -202,7 +202,7 @@ extern "C" fn log_message(message: *const c_char) {
 /// crengine's global state (fonts, hyphenation, cache). Create one per process.
 pub struct CreEngine {
     paths: Paths,
-    dpi: u32,
+    dpi: Cell<u32>,
     faces: Vec<FontFace>,
     available_faces: HashSet<String>,
     fallback: RefCell<String>,
@@ -326,7 +326,7 @@ impl CreEngine {
         let available_faces = faces.iter().map(|f| f.name.clone()).collect();
         let engine = Self {
             paths,
-            dpi,
+            dpi: Cell::new(dpi),
             faces,
             available_faces,
             fallback: RefCell::new(String::new()),
@@ -365,6 +365,10 @@ impl CreEngine {
     /// The hash of every registered font, part of each cached layout's key.
     pub fn font_hash(&self) -> u32 {
         unsafe { sys::verso_cre_font_list_hash() }
+    }
+    /// Sets the screen density used when books open on this engine.
+    pub(crate) fn set_dpi(&self, dpi: u32) {
+        self.dpi.set(dpi);
     }
     /// Reads crengine's cache index again: the pre-layout process changed it.
     pub fn reload_cache(&self) -> Result<()> {
@@ -425,7 +429,7 @@ impl CreEngine {
         let format = BookFormat::from_path(path);
         let markdown =
             if format == Some(BookFormat::Markdown) { Some(crate::markdown::render_file(path)?) } else { None };
-        let raw = unsafe { sys::verso_cre_new(layout.width as c_int, layout.height as c_int, self.dpi as c_int) };
+        let raw = unsafe { sys::verso_cre_new(layout.width as c_int, layout.height as c_int, self.dpi.get() as c_int) };
         if raw.is_null() {
             bail!("crengine could not create a document view");
         }
@@ -477,7 +481,7 @@ impl CreEngine {
         }
 
         if let Some((t, page)) = typography {
-            doc.set_typography(t, self.dpi, page, colors)?;
+            doc.set_typography(t, self.dpi.get(), page, colors)?;
         } else {
             doc.use_colors(colors)?;
         }

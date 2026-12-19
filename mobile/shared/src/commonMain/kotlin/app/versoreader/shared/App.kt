@@ -57,6 +57,9 @@ import app.versoreader.shared.reader.ReaderDisplay
 import app.versoreader.shared.reader.ReaderScreen
 import app.versoreader.shared.reader.ReaderViewModel
 import app.versoreader.shared.reader.readerFailureSpec
+import app.versoreader.shared.settings.SettingsActions
+import app.versoreader.shared.settings.SettingsScreen
+import app.versoreader.shared.settings.SettingsViewModel
 import app.versoreader.shared.stats.StatsActions
 import app.versoreader.shared.stats.StatsScreen
 import app.versoreader.shared.stats.StatsViewModel
@@ -107,10 +110,19 @@ fun App(
                             key = "import:$coreKey",
                             factory = viewModelFactory { initializer { ImportViewModel(core, importer) } },
                         )
+                        val settingsViewModel: SettingsViewModel = viewModel(
+                            key = "settings:$coreKey",
+                            factory = viewModelFactory { initializer { SettingsViewModel(core) } },
+                        )
                         val readerViewModel: ReaderViewModel = viewModel(
                             key = "reader:$coreKey",
                             factory = viewModelFactory {
-                                initializer { ReaderViewModel(core, pageDecoder, sharing, linkOpener) }
+                                initializer {
+                                    ReaderViewModel(
+                                        core, pageDecoder, sharing, linkOpener,
+                                        settingsStore = settingsViewModel.store,
+                                    )
+                                }
                             },
                         )
                         val dictionariesViewModel: DictionariesViewModel = viewModel(
@@ -128,7 +140,10 @@ fun App(
                         val importState by importViewModel.state.collectAsState()
                         val readerState by readerViewModel.state.collectAsState()
                         val annotationState by readerViewModel.annotations.collectAsState()
-                        val readerActions = remember(readerViewModel, dictionariesViewModel) {
+                        val settingsState by settingsViewModel.state.collectAsState()
+                        val phoneSettings by settingsViewModel.settings.collectAsState()
+                        val availableFonts by settingsViewModel.fonts.collectAsState()
+                        val readerActions = remember(readerViewModel, dictionariesViewModel, settingsViewModel) {
                             ReaderActions(
                                 onTap = readerViewModel::onTap,
                                 onTurn = readerViewModel::turn,
@@ -141,6 +156,10 @@ fun App(
                                 onContents = readerViewModel::openContents,
                                 onGoTo = readerViewModel::openGoTo,
                                 onSettings = readerViewModel::openSettingsSheet,
+                                onAllReadingSettings = {
+                                    readerViewModel.dismissSheet()
+                                    settingsViewModel.openReading()
+                                },
                                 onSearch = readerViewModel::openSearch,
                                 onSearchClose = readerViewModel::closeSearch,
                                 onSearchSubmit = readerViewModel::submitSearch,
@@ -161,7 +180,7 @@ fun App(
                                 onGoToPercent = { readerViewModel.goToPercent(it) },
                                 onThemeChange = readerViewModel::setTheme,
                                 onFontChange = readerViewModel::setFont,
-                                onFontSizeChange = readerViewModel::setFontSize,
+                                onFontSizeStep = readerViewModel::stepFontSize,
                                 onMarginsChange = readerViewModel::setMargins,
                                 onLineSpacingChange = readerViewModel::setLineSpacing,
                                 onSelectionStart = readerViewModel::startSelection,
@@ -213,15 +232,32 @@ fun App(
                             if (!libraryState.searchActive) pages.removeState(Destination.Search.name)
                         }
                         val detailsBook = libraryState.detailsBook
-                        val target = destination(
-                            tab, libraryState.selectedGroup != null, libraryState.searchActive,
-                            statsState.visible, detailsBook != null, readerState.visible, dictionariesState.visible,
+                        val target = navTarget(
+                            destination(
+                                tab, libraryState.selectedGroup != null, libraryState.searchActive,
+                                statsState.visible, detailsBook != null, readerState.visible, dictionariesState.visible,
+                                settingsState.page,
+                            ),
+                            settingsState.page,
+                            settingsState.depth,
                         )
                         val importing = importState.progress != null || importState.summary != null || importState.notice != null
                         val modal = importing || readerState.failure != null
-                        val covered = modal || target == Destination.Dictionaries
+                        val covered = modal || target.destination == Destination.Dictionaries ||
+                            target.destination.isSettings
                         SideEffect { readerViewModel.setAppScreenCovered(covered) }
-                        readerDisplay.immersive(target == Destination.Reader && !covered && !readerState.barsVisible)
+                        readerDisplay.immersive(
+                            target.destination == Destination.Reader && !covered && !readerState.barsVisible,
+                        )
+                        val settingsScrollKeys = remember { mutableSetOf<String>() }
+                        LaunchedEffect(settingsState.path) {
+                            val keys = settingsState.path.mapIndexed { index, page ->
+                                settingsScrollKey(page, index + 1)
+                            }.toSet()
+                            (settingsScrollKeys - keys).forEach(pages::removeState)
+                            settingsScrollKeys.clear()
+                            settingsScrollKeys += keys
+                        }
 
                         // Read the live request at save time, including a Back before recomposition.
                         val restore = rememberSaveable(saver = Saver<ReaderRestore, String>(
@@ -240,14 +276,16 @@ fun App(
                             if (importState.externalEntry) {
                                 dictionariesViewModel.close()
                                 statsViewModel.close()
+                                settingsViewModel.close()
                                 libraryViewModel.closeDetails()
                             }
                             openBook(book)
                             importViewModel.openBookHandled()
                         }
                         NavigationSurface(target, modal, onBack = {
-                            when (target) {
+                            when (target.destination) {
                                 Destination.Dictionaries -> dictionariesViewModel.close()
+                                Destination.Settings -> settingsViewModel.back()
                                 Destination.Reader -> readerViewModel.onSystemBack()
                                 Destination.Details -> libraryViewModel.closeDetails()
                                 Destination.Stats -> statsViewModel.close()
@@ -256,7 +294,7 @@ fun App(
                                 else -> tab = Tab.Home
                             }
                         }) { pageMotion ->
-                            when (target) {
+                            when (target.destination) {
                                 Destination.Stats -> {
                                     val statsActions = remember(statsViewModel) {
                                         StatsActions(
@@ -316,16 +354,39 @@ fun App(
                                     }
                                     DictionariesScreen(state = dictionariesState, actions = dictionariesActions)
                                 }
+                                Destination.Settings -> {
+                                    val page = requireNotNull(target.page)
+                                    val depth = requireNotNull(target.settings).depth
+                                    val settingsActions = remember(settingsViewModel, dictionariesViewModel) {
+                                        SettingsActions(
+                                            onBack = settingsViewModel::back,
+                                            onOpenPage = settingsViewModel::openPage,
+                                            onOpenDictionaries = dictionariesViewModel::open,
+                                            onChoice = settingsViewModel::onChoice,
+                                            onRange = settingsViewModel::onRange,
+                                            onStep = settingsViewModel::onStep,
+                                        )
+                                    }
+                                    pages.SaveableStateProvider(settingsScrollKey(page, depth)) {
+                                        SettingsScreen(
+                                            page = page,
+                                            settings = phoneSettings,
+                                            fonts = availableFonts,
+                                            actions = settingsActions,
+                                        )
+                                    }
+                                }
                                 else -> Scaffold(
                                     contentWindowInsets = WindowInsets(0, 0, 0, 0),
                                     bottomBar = { TabBar(tab) { tab = it } },
                                 ) { padding ->
                                     Box(Modifier.fillMaxSize().padding(padding).then(pageMotion)) {
-                                        pages.SaveableStateProvider(target.name) {
+                                        pages.SaveableStateProvider(target.destination.name) {
                                             TabContent(
                                                 tab, homeState, libraryState, imageLoader,
                                                 libraryViewModel, openBook, importViewModel::importFromPicker,
                                                 statsViewModel::open, dictionariesViewModel::open,
+                                                settingsViewModel::openRoot,
                                             )
                                         }
                                     }
@@ -374,6 +435,7 @@ private fun TabContent(
     onImport: () -> Unit,
     onOpenStats: () -> Unit,
     onOpenDictionaries: () -> Unit,
+    onOpenSettings: () -> Unit,
 ) {
     when (tab) {
         Tab.Home -> HomeScreen(
@@ -383,6 +445,7 @@ private fun TabContent(
             onShowDetails = library::openBook,
             onOpenStats = onOpenStats,
             onOpenDictionaries = onOpenDictionaries,
+            onOpenSettings = onOpenSettings,
         )
         Tab.Library -> LibraryScreen(
             state = libraryState,

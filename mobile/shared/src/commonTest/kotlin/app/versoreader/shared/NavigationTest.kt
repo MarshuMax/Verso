@@ -1,5 +1,6 @@
 package app.versoreader.shared
 
+import app.versoreader.shared.settings.SettingsPage
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
@@ -38,11 +39,51 @@ class NavigationTest {
     }
 
     @Test
+    fun settingsPagesSitOverHomeAndTheReaderAndDictionariesSitOverSettings() {
+        fun top(reader: Boolean = false, dictionaries: Boolean = false, settings: SettingsPage? = null, depth: Int = 0) =
+            navTarget(
+                destination(
+                    Tab.Home, group = true, search = true, stats = false, details = false,
+                    reader = reader, dictionaries = dictionaries, settings = settings,
+                ),
+                settings, depth,
+            )
+
+        assertEquals(
+            Destination.Settings,
+            destination(Tab.Home, false, false, false, false, false, false, SettingsPage.Root),
+        )
+        assertEquals(Destination.Settings, top(settings = SettingsPage.Root, depth = 1).destination)
+        assertEquals(SettingsPage.Root, top(settings = SettingsPage.Root, depth = 1).page)
+        assertEquals(Destination.Settings, top(reader = true, settings = SettingsPage.Text, depth = 3).destination)
+        assertEquals(SettingsPage.Text, top(reader = true, settings = SettingsPage.Text, depth = 3).page)
+        assertEquals(Destination.Dictionaries, top(dictionaries = true, settings = SettingsPage.Root, depth = 1).destination)
+
+        val home = navTarget(Destination.Home)
+        val root = navTarget(Destination.Settings, SettingsPage.Root, depth = 1)
+        val reading = navTarget(Destination.Settings, SettingsPage.Reading, depth = 2)
+        val text = navTarget(Destination.Settings, SettingsPage.Text, depth = 3)
+        val reader = navTarget(Destination.Reader)
+        val dictionaries = navTarget(Destination.Dictionaries)
+        val path = listOf(
+            home, root, reading, text, reading, reader, reading, reader, home,
+            root, dictionaries, root,
+        )
+        assertEquals(
+            listOf(
+                Motion.Push, Motion.Push, Motion.Push, Motion.Pop, Motion.Pop, Motion.Push,
+                Motion.Pop, Motion.Book, Motion.Push, Motion.Push, Motion.Pop,
+            ),
+            path.zipWithNext { a, b -> a.motionTo(b, reduced = false) },
+        )
+    }
+
+    @Test
     fun motionFollowsDepthAndReducedMotionSuppressesEveryDirection() {
         val path = listOf(
             Destination.Home, Destination.Search, Destination.Details, Destination.Reader,
             Destination.Dictionaries, Destination.Reader, Destination.Library, Destination.Library,
-        )
+        ).map(::navTarget)
         assertEquals(
             listOf(Motion.Tab, Motion.Push, Motion.Book, Motion.Push, Motion.Pop, Motion.Book, Motion.None),
             path.zipWithNext { a, b -> a.motionTo(b, reduced = false) },

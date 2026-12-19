@@ -30,6 +30,12 @@ import app.versoreader.shared.core.SelectionHandle
 import app.versoreader.shared.core.Sharing
 import app.versoreader.shared.core.Theme
 import app.versoreader.shared.core.VersoCore
+import app.versoreader.shared.settings.SettingsStore
+import app.versoreader.shared.settings.withFont
+import app.versoreader.shared.settings.withFontSize
+import app.versoreader.shared.settings.withLineSpacing
+import app.versoreader.shared.settings.withMargins
+import app.versoreader.shared.settings.withTheme
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.coroutines.coroutineContext
 import kotlin.time.TimeSource
@@ -43,8 +49,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 
 /** A page with its decoded bitmap. */
 data class ReaderPageImage(val page: ReaderPage, val bitmap: ImageBitmap?)
@@ -131,6 +135,7 @@ class ReaderViewModel(
     private val platform: PageDecoder,
     sharing: Sharing,
     private val linkOpener: LinkOpener = LinkOpener { false },
+    private val settingsStore: SettingsStore = SettingsStore(core),
 ) : ViewModel() {
     private val _state = MutableStateFlow(ReaderUiState())
     val state: StateFlow<ReaderUiState> = _state.asStateFlow()
@@ -195,7 +200,6 @@ class ReaderViewModel(
     private var leaving = false
     private var saveFailureReported = false
     private var noticeSequence = 0L
-    private val settingsLock = Mutex()
     /** Highest search snapshot id seen; older snapshots never come back. */
     private var highestSearchId = 0L
     /** The search id currently shown in [ReaderUiState.search], or null while awaiting a new one. */
@@ -264,7 +268,26 @@ class ReaderViewModel(
                 }
             }
         }
-        viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) { loadSettings() }
+        viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
+            settingsStore.settings.collect { loaded ->
+                _state.update { if (it.settings == loaded) it else it.copy(settings = loaded) }
+            }
+        }
+        viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
+            settingsStore.fonts.collect { fonts ->
+                _state.update { if (it.availableFonts == fonts) it else it.copy(availableFonts = fonts) }
+            }
+        }
+        var seenSaves = settingsStore.saves.value
+        viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
+            settingsStore.saves.collect { version ->
+                if (version != seenSaves) {
+                    seenSaves = version
+                    bound?.settingsChanged()
+                }
+            }
+        }
+        viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) { settingsStore.load() }
         viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
             core.lookupResults.collect(::onLookupResult)
         }
@@ -1070,49 +1093,28 @@ class ReaderViewModel(
     }
 
     private fun refreshFonts() {
-        viewModelScope.launch {
-            val fonts = core.availableFonts()
-            _state.update { it.copy(availableFonts = fonts) }
-        }
+        viewModelScope.launch { settingsStore.refreshFonts() }
     }
 
     /** Changes the reading theme, saves it and lays the book out again once. */
-    fun setTheme(theme: Theme) = editSettings { it.copy(theme = theme) }
+    fun setTheme(theme: Theme) = editSettings { it.withTheme(theme) }
 
-    fun setFont(font: String) = editSettings { it.copy(typography = it.typography.copy(font = font)) }
+    fun setFont(font: String) = editSettings { it.withFont(font) }
 
-    fun setFontSize(sizePt: Float) = editSettings {
-        it.copy(typography = it.typography.copy(sizePt = sizePt.coerceIn(6f, 48f)))
-    }
+    fun setFontSize(sizePt: Float) = editSettings { it.withFontSize(sizePt) }
 
-    fun setLineSpacing(lineSpacing: Int) = editSettings {
-        it.copy(typography = it.typography.copy(lineSpacing = lineSpacing.coerceIn(90, 200)))
-    }
+    fun stepFontSize(delta: Int) = editSettings { it.withFontSize(it.typography.sizePt + delta) }
 
-    fun setMargins(mm: Int) = editSettings {
-        it.copy(pageLayout = it.pageLayout.copy(marginsSides = mm.coerceIn(2, 20)))
-    }
+    fun setLineSpacing(lineSpacing: Int) = editSettings { it.withLineSpacing(lineSpacing) }
+
+    fun setMargins(mm: Int) = editSettings { it.withMargins(mm) }
 
     private fun editSettings(transform: (PhoneSettings) -> PhoneSettings) {
         if (_state.value.layout?.fixed == true) return
         viewModelScope.launch {
-            settingsLock.withLock {
-                if (_state.value.layout?.fixed == true) return@withLock
-                val current = _state.value.settings ?: core.settings() ?: return@withLock
-                val updated = transform(current)
-                if (updated == current) return@withLock
-                val saved = core.updateSettings(updated) ?: return@withLock
-                _state.update { it.copy(settings = saved) }
-                bound?.settingsChanged()
+            settingsStore.edit { current ->
+                if (_state.value.layout?.fixed == true) current else transform(current)
             }
-        }
-    }
-
-    private suspend fun loadSettings() {
-        settingsLock.withLock {
-            if (_state.value.settings != null) return@withLock
-            val loaded = core.settings() ?: return@withLock
-            _state.update { if (it.settings == null) it.copy(settings = loaded) else it }
         }
     }
 
@@ -1307,7 +1309,7 @@ class ReaderViewModel(
         sessionOpenedScreen = openedScreen
         _state.update { it.copy(visible = true, barsVisible = false, sheet = null) }
         updateCovered()
-        if (_state.value.settings == null) viewModelScope.launch { loadSettings() }
+        if (_state.value.settings == null) viewModelScope.launch { settingsStore.load() }
         resizeBoundToLatest(session)
         sessionJobs += viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
             session.layout.collect { layout ->

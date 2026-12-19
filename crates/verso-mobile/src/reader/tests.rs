@@ -559,7 +559,7 @@ fn a_book_that_does_not_open_says_why_and_lets_go() {
     drop(session);
 
     // A dead book thread ends the session, and the next book gets a new one.
-    let dead = Arc::new(BookThread::over(Worker::stub(), SCREEN.dpi));
+    let dead = Arc::new(BookThread::over(Worker::stub(), SCREEN));
     let running = shelf.app.book_thread.lock_unpoisoned().replace(dead.clone());
     let events = closed(&shelf.open("reader.epub"));
     assert!(events.contains(&ReaderEvent::WorkerGone), "{events:?}");

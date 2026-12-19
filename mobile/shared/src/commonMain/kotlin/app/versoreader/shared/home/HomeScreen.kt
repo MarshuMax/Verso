@@ -54,13 +54,19 @@ fun HomeScreen(
     onShowDetails: (BookItem) -> Unit,
     onOpenStats: () -> Unit,
     onOpenDictionaries: () -> Unit,
+    onOpenSettings: () -> Unit,
 ) {
     Scaffold(
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
             TopAppBar(
                 title = { Text("Verso") },
-                actions = { HomeMenu(onOpenStats, onOpenDictionaries) },
+                actions = {
+                    IconButton(onClick = onOpenSettings) {
+                        Icon(VersoIcons.Settings, contentDescription = tr("settings-title"))
+                    }
+                    HomeMenu(onOpenStats, onOpenDictionaries)
+                },
             )
         },
     ) { padding ->
@@ -96,7 +102,7 @@ fun HomeScreen(
     }
 }
 
-/** The overflow menu: Stats and Dictionaries (Settings joins them later). */
+/** The overflow menu: Stats and Dictionaries. */
 @Composable
 private fun HomeMenu(onOpenStats: () -> Unit, onOpenDictionaries: () -> Unit) {
     var open by remember { mutableStateOf(false) }

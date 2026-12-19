@@ -4,7 +4,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -19,8 +18,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -28,17 +25,14 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.PrimaryTabRow
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -57,6 +51,11 @@ import app.versoreader.shared.core.ReaderContents
 import app.versoreader.shared.core.ReaderLayout
 import app.versoreader.shared.core.ReaderPage
 import app.versoreader.shared.core.Theme
+import app.versoreader.shared.design.VersoControlLabel
+import app.versoreader.shared.design.VersoMenu
+import app.versoreader.shared.design.VersoRange
+import app.versoreader.shared.design.VersoRow
+import app.versoreader.shared.design.VersoStepper
 import app.versoreader.shared.i18n.tr
 import app.versoreader.shared.ui.VersoIcons
 import kotlin.math.roundToInt
@@ -75,9 +74,10 @@ internal fun ReaderSheetsHost(
     onGoToPercent: (String) -> Boolean,
     onThemeChange: (Theme) -> Unit,
     onFontChange: (String) -> Unit,
-    onFontSizeChange: (Float) -> Unit,
+    onFontSizeStep: (Int) -> Unit,
     onMarginsChange: (Int) -> Unit,
     onLineSpacingChange: (Int) -> Unit,
+    onAllSettings: () -> Unit,
     onAnnotationsExport: () -> Unit,
     onAnnotationSelect: (AnnotationItem) -> Unit,
     onAnnotationEditNote: (AnnotationItem) -> Unit,
@@ -115,9 +115,10 @@ internal fun ReaderSheetsHost(
                 fixed = state.layout?.fixed == true,
                 onThemeChange = onThemeChange,
                 onFontChange = onFontChange,
-                onFontSizeChange = onFontSizeChange,
+                onFontSizeStep = onFontSizeStep,
                 onMarginsChange = onMarginsChange,
                 onLineSpacingChange = onLineSpacingChange,
+                onAllSettings = onAllSettings,
                 onDismiss = onDismiss,
             )
         }
@@ -368,9 +369,10 @@ private fun SettingsSheet(
     fixed: Boolean,
     onThemeChange: (Theme) -> Unit,
     onFontChange: (String) -> Unit,
-    onFontSizeChange: (Float) -> Unit,
+    onFontSizeStep: (Int) -> Unit,
     onMarginsChange: (Int) -> Unit,
     onLineSpacingChange: (Int) -> Unit,
+    onAllSettings: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     Column(
@@ -402,11 +404,16 @@ private fun SettingsSheet(
                 fonts = fonts,
                 onThemeChange = onThemeChange,
                 onFontChange = onFontChange,
-                onFontSizeChange = onFontSizeChange,
+                onFontSizeStep = onFontSizeStep,
                 onMarginsChange = onMarginsChange,
                 onLineSpacingChange = onLineSpacingChange,
             )
         }
+        VersoRow(
+            title = tr("settings-all-reading"),
+            icon = VersoIcons.Settings,
+            onClick = onAllSettings,
+        )
     }
 }
 
@@ -416,7 +423,7 @@ private fun SettingsControls(
     fonts: List<String>,
     onThemeChange: (Theme) -> Unit,
     onFontChange: (String) -> Unit,
-    onFontSizeChange: (Float) -> Unit,
+    onFontSizeStep: (Int) -> Unit,
     onMarginsChange: (Int) -> Unit,
     onLineSpacingChange: (Int) -> Unit,
 ) {
@@ -424,62 +431,33 @@ private fun SettingsControls(
     val fontOptions = remember(fonts, currentFont) {
         (fonts + currentFont).filter { it.isNotBlank() }.distinct().sorted()
     }
-    var fontMenuOpen by remember { mutableStateOf(false) }
-    Text(
-        text = tr("reader-settings-font"),
-        style = MaterialTheme.typography.labelLarge,
-    )
-    Box {
-        OutlinedButton(onClick = { fontMenuOpen = true }) {
-            Text(
-                text = currentFont.ifBlank { tr("reader-settings-font") },
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-        DropdownMenu(expanded = fontMenuOpen, onDismissRequest = { fontMenuOpen = false }) {
-            fontOptions.forEach { font ->
-                DropdownMenuItem(
-                    text = { Text(font) },
-                    onClick = {
-                        fontMenuOpen = false
-                        if (font != currentFont) onFontChange(font)
-                    },
-                    trailingIcon = {
-                        if (font == currentFont) Icon(VersoIcons.Check, contentDescription = null)
-                    },
-                )
-            }
-        }
-    }
-    SettingsSlider(
+    VersoMenu(tr("reader-settings-font"), fontOptions, currentFont, { it }, onFontChange)
+    VersoStepper(
         label = tr("reader-settings-size"),
-        value = settings.typography.sizePt,
-        valueRange = 6f..48f,
-        steps = 41,
-        valueText = { tr("reader-settings-size-value", mapOf("size" to it.roundToInt().toString())) },
-        onChange = { onFontSizeChange(it.roundToInt().toFloat()) },
+        value = settings.typography.sizePt.roundToInt(),
+        range = 6..48,
+        valueText = { tr("reader-settings-size-value", mapOf("size" to it.toString())) },
+        decreaseLabel = tr("reader-settings-smaller"),
+        increaseLabel = tr("reader-settings-larger"),
+        onStep = onFontSizeStep,
     )
-    SettingsSlider(
+    VersoRange(
         label = tr("reader-settings-margins"),
         value = settings.pageLayout.marginsSides.toFloat(),
         valueRange = 2f..20f,
-        steps = 17,
+        step = 1,
         valueText = { tr("reader-settings-margins-value", mapOf("mm" to it.roundToInt().toString())) },
         onChange = { onMarginsChange(it.roundToInt()) },
     )
-    SettingsSlider(
+    VersoRange(
         label = tr("reader-settings-line-spacing"),
         value = settings.typography.lineSpacing.toFloat(),
         valueRange = 90f..200f,
-        steps = 21,
+        step = 5,
         valueText = { tr("reader-settings-line-spacing-value", mapOf("percent" to it.roundToInt().toString())) },
         onChange = { onLineSpacingChange(it.roundToInt()) },
     )
-    Text(
-        text = tr("reader-settings-theme"),
-        style = MaterialTheme.typography.labelLarge,
-    )
+    VersoControlLabel(tr("reader-settings-theme"))
     Row(
         modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -496,40 +474,5 @@ private fun SettingsControls(
                 label = { Text(tr(labelId)) },
             )
         }
-    }
-}
-
-@Composable
-private fun SettingsSlider(
-    label: String,
-    value: Float,
-    valueRange: ClosedFloatingPointRange<Float>,
-    steps: Int,
-    valueText: @Composable (Float) -> String,
-    onChange: (Float) -> Unit,
-) {
-    var current by remember(value) {
-        mutableFloatStateOf(value.coerceIn(valueRange.start, valueRange.endInclusive))
-    }
-    Column {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(text = label, style = MaterialTheme.typography.bodyMedium)
-            Text(
-                text = valueText(current),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-        Slider(
-            value = current,
-            onValueChange = { current = it },
-            onValueChangeFinished = { onChange(current) },
-            valueRange = valueRange,
-            steps = steps,
-        )
     }
 }

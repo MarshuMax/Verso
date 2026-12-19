@@ -218,13 +218,17 @@ impl App {
         self.guarded("App::settings_saves", || Ok(self.settings.saves()))
     }
 
-    /// The registered book font families, sorted. Empty until the book
-    /// engine has started with the first book open.
+    /// The registered book font families, sorted. Asks the book thread to
+    /// start registering fonts when they aren't loaded yet, without waiting
+    /// for the engine on this call; the list arrives on a later call.
     pub fn available_fonts(&self) -> Result<Vec<String>, MobileError> {
         self.guarded("App::available_fonts", || {
-            let thread = self.book_thread.lock_unpoisoned().clone();
-            let mut names: Vec<String> =
-                thread.map(|thread| thread.fonts().into_iter().map(|face| face.name).collect()).unwrap_or_default();
+            let thread = self.font_thread();
+            let faces = thread.fonts();
+            if faces.is_empty() {
+                thread.load_fonts();
+            }
+            let mut names: Vec<String> = faces.into_iter().map(|face| face.name).collect();
             names.sort();
             names.dedup();
             Ok(names)
@@ -359,10 +363,25 @@ impl App {
     /// The running book thread, or a new one when there is none or it died.
     fn book_thread(&self, screen: ReaderScreen) -> Arc<BookThread> {
         let mut slot = self.book_thread.lock_unpoisoned();
+        let thread = if let Some(thread) = slot.as_ref().filter(|thread| !thread.is_gone()) {
+            thread.clone()
+        } else {
+            let thread =
+                Arc::new(BookThread::start(self.paths.clone(), screen, bridge::core_waker(self.waker.clone())));
+            slot.insert(thread).clone()
+        };
+        drop(slot);
+        thread.configure(screen);
+        thread
+    }
+
+    /// The running book thread, or one started only to load fonts.
+    fn font_thread(&self) -> Arc<BookThread> {
+        let mut slot = self.book_thread.lock_unpoisoned();
         if let Some(thread) = slot.as_ref().filter(|thread| !thread.is_gone()) {
             return thread.clone();
         }
-        let thread = Arc::new(BookThread::start(self.paths.clone(), screen, bridge::core_waker(self.waker.clone())));
+        let thread = Arc::new(BookThread::start_fonts(self.paths.clone(), bridge::core_waker(self.waker.clone())));
         slot.insert(thread).clone()
     }
 

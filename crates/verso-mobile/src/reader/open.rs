@@ -2,7 +2,7 @@
 //! own thread reads the saved state, then the book thread gets the book.
 
 use std::io;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 
 use verso_core::annotations::worker::Worker as AnnotationWorker;
@@ -59,8 +59,13 @@ pub(crate) struct BookThread {
     /// The latest session's number.
     lease: AtomicU64,
     gone: AtomicBool,
-    dpi: u32,
+    dpi: AtomicU32,
+    page_budget: AtomicUsize,
 }
+
+/// The placeholder density for a worker started only to load fonts; the first
+/// session configures the real screen before opening its book.
+const FONT_DPI: u32 = 160;
 
 impl BookThread {
     pub(crate) fn start(paths: Arc<CorePaths>, screen: ReaderScreen, waker: device::Waker) -> Self {
@@ -69,16 +74,26 @@ impl BookThread {
         // The pool keeps buffers no page holds: one, since a turn drops a
         // page and draws one. The page cache has its own budget.
         let worker = Worker::new(setup, screen.dpi, ColorMode::Color32, screen.page_bytes(), waker);
-        Self::over(worker, screen.dpi)
+        Self::over(worker, screen)
     }
 
-    pub(super) fn over(worker: Worker, dpi: u32) -> Self {
+    /// Starts the book thread early to register fonts for the Settings list.
+    pub(crate) fn start_fonts(paths: Arc<CorePaths>, waker: device::Waker) -> Self {
+        let setup =
+            move || -> (Paths, Box<dyn BackgroundLayout>) { (Paths::for_device(&paths), Box::new(NoPrelayout)) };
+        let screen = ReaderScreen { width: 1, height: 1, dpi: FONT_DPI };
+        let worker = Worker::new(setup, screen.dpi, ColorMode::Color32, screen.page_bytes(), waker);
+        Self::over(worker, screen)
+    }
+
+    pub(super) fn over(worker: Worker, screen: ReaderScreen) -> Self {
         Self {
             worker: Mutex::new(worker),
             generation: AtomicU64::new(0),
             lease: AtomicU64::new(0),
             gone: AtomicBool::new(false),
-            dpi,
+            dpi: AtomicU32::new(screen.dpi),
+            page_budget: AtomicUsize::new(screen.page_bytes()),
         }
     }
 
@@ -119,7 +134,23 @@ impl BookThread {
     }
 
     pub(super) fn dpi(&self) -> u32 {
-        self.dpi
+        self.dpi.load(Ordering::SeqCst)
+    }
+
+    /// Asks the worker to register fonts and hyphenation without opening a book.
+    pub(crate) fn load_fonts(&self) {
+        self.with_worker(|worker| worker.start());
+    }
+
+    /// Configures the screen before a session opens on this thread; a worker
+    /// started only for fonts gets the real density and page budget here.
+    pub(crate) fn configure(&self, screen: ReaderScreen) {
+        let budget = screen.page_bytes();
+        let dpi_changed = self.dpi.swap(screen.dpi, Ordering::SeqCst) != screen.dpi;
+        let budget_changed = self.page_budget.swap(budget, Ordering::SeqCst) != budget;
+        if dpi_changed || budget_changed {
+            self.send(Command::Configure { dpi: screen.dpi, page_budget: budget });
+        }
     }
 
     /// The book engine's registered font faces; empty until it starts.
