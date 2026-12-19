@@ -207,6 +207,11 @@ fun App(
                         }
                         var tab by rememberSaveable { mutableStateOf(Tab.Home) }
                         val pages = rememberSaveableStateHolder()
+                        // Going up a level drops its scroll, so the next group or search starts at the top.
+                        LaunchedEffect(libraryState.selectedGroup == null, libraryState.searchActive) {
+                            if (libraryState.selectedGroup == null) pages.removeState(Destination.Group.name)
+                            if (!libraryState.searchActive) pages.removeState(Destination.Search.name)
+                        }
                         val detailsBook = libraryState.detailsBook
                         val target = destination(
                             tab, libraryState.selectedGroup != null, libraryState.searchActive,
@@ -250,7 +255,7 @@ fun App(
                                 Destination.Group -> libraryViewModel.closeGroup()
                                 else -> tab = Tab.Home
                             }
-                        }) { tabFade ->
+                        }) { pageMotion ->
                             when (target) {
                                 Destination.Stats -> {
                                     val statsActions = remember(statsViewModel) {
@@ -281,10 +286,7 @@ fun App(
                                         loading = libraryState.detailsLoading,
                                         imageLoader = imageLoader,
                                         onBack = libraryViewModel::closeDetails,
-                                        onRead = {
-                                            libraryViewModel.closeDetails()
-                                            readerViewModel.open(detailsBook.id, viewport.screen)
-                                        },
+                                        onRead = { readerViewModel.open(detailsBook.id, viewport.screen) },
                                         onDelete = { libraryViewModel.deleteBook(detailsBook.id) },
                                         onMarkFinished = libraryViewModel::markFinished,
                                     )
@@ -318,7 +320,7 @@ fun App(
                                     contentWindowInsets = WindowInsets(0, 0, 0, 0),
                                     bottomBar = { TabBar(tab) { tab = it } },
                                 ) { padding ->
-                                    Box(Modifier.fillMaxSize().padding(padding).then(tabFade)) {
+                                    Box(Modifier.fillMaxSize().padding(padding).then(pageMotion)) {
                                         pages.SaveableStateProvider(target.name) {
                                             TabContent(
                                                 tab, homeState, libraryState, imageLoader,

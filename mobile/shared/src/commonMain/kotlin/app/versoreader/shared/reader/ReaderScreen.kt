@@ -65,6 +65,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import app.versoreader.shared.LocalReducedMotion
+import app.versoreader.shared.SHORT_MS
 import app.versoreader.shared.core.AnnotationItem
 import app.versoreader.shared.core.ContentsEntry
 import app.versoreader.shared.core.HighlightColor
@@ -81,7 +82,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
 private const val SLIDE_MS = 200
-private const val SPRING_BACK_MS = 150
 private const val LOADING_DELAY_MS = 300L
 
 /** The reader's callbacks, grouped to keep the screen signature short. */
@@ -410,7 +410,7 @@ private fun ReaderScreenBody(
                                                     animate(
                                                         initialValue = from,
                                                         targetValue = 0f,
-                                                        animationSpec = tween(SPRING_BACK_MS),
+                                                        animationSpec = tween(SHORT_MS),
                                                     ) { value, _ -> dragOffset = value }
                                                 }
                                             }
@@ -420,7 +420,7 @@ private fun ReaderScreenBody(
                                                 animate(
                                                     initialValue = from,
                                                     targetValue = 0f,
-                                                    animationSpec = tween(SPRING_BACK_MS, easing = FastOutSlowInEasing),
+                                                    animationSpec = tween(SHORT_MS, easing = FastOutSlowInEasing),
                                                 ) { value, _ -> dragOffset = value }
                                             }
                                         }

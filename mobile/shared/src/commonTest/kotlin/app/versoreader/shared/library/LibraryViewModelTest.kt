@@ -1,7 +1,10 @@
 package app.versoreader.shared.library
 
 import androidx.lifecycle.viewModelScope
+import app.versoreader.shared.core.BookDetails
 import app.versoreader.shared.core.BookItem
+import app.versoreader.shared.core.BookStatus
+import app.versoreader.shared.core.HomeSnapshot
 import app.versoreader.shared.core.LibraryEvent
 import app.versoreader.shared.core.LibraryBrowse
 import app.versoreader.shared.core.LibraryGroup
@@ -148,6 +151,22 @@ class LibraryViewModelTest {
     }
 
     @Test
+    fun detailsUnderTheReaderFollowItsProgress() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val item = book("a", "First")
+        val before = BookDetails(item, BookStatus.Unread, progress = 0, lastOpened = 0, finished = false)
+        core.detailsById["a"] = before
+        val model = LibraryViewModel(core)
+        model.openBook(item)
+        advanceUntilIdle()
+        core.detailsById["a"] = before.copy(status = BookStatus.Reading, progress = 4200)
+        core.libraryEvents.tryEmit(LibraryEvent.Home(HomeSnapshot(null)))
+        advanceUntilIdle()
+        assertEquals(4200, model.state.value.details?.progress)
+        model.viewModelScope.cancel()
+    }
+
+    @Test
     fun allBookSearchDoesNotDiscardTheGroupUnderIt() = runTest(dispatcher) {
         val core = FakeVersoCore()
         val group = LibraryGroup("author", "An Author", 1)
@@ -160,7 +179,10 @@ class LibraryViewModelTest {
         model.openSearch()
         advanceUntilIdle()
         core.groups = listOf(group)
+        core.librarySnapshot.value = LibrarySnapshot(1, partial = false, cached = false, books = listOf(book("a", "First")))
+        advanceUntilIdle()
         model.closeSearch()
+        assertNull(model.state.value.books, "search results would clamp the restored scroll")
         advanceUntilIdle()
         assertEquals(group.key, core.listingQueries.last().group)
         model.viewModelScope.cancel()

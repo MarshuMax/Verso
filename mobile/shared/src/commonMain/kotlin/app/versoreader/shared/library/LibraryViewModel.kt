@@ -113,7 +113,7 @@ class LibraryViewModel(private val core: VersoCore) : ViewModel() {
     }
 
     fun openGroup(group: LibraryGroup) {
-        _state.update { it.copy(selectedGroup = group, searchActive = false, query = "") }
+        _state.update { it.copy(books = null, selectedGroup = group, searchActive = false, query = "") }
         refreshListing()
     }
 
@@ -128,12 +128,13 @@ class LibraryViewModel(private val core: VersoCore) : ViewModel() {
     }
 
     fun openSearch() {
-        _state.update { it.copy(searchActive = true, query = "") }
+        _state.update { it.copy(books = null, searchActive = true, query = "") }
         refreshListing()
     }
 
     fun closeSearch() {
-        _state.update { it.copy(searchActive = false, query = "") }
+        // A short result list would clamp the scroll restored for the page underneath.
+        _state.update { it.copy(books = null, searchActive = false, query = "") }
         refreshListing()
     }
 
@@ -256,7 +257,11 @@ class LibraryViewModel(private val core: VersoCore) : ViewModel() {
                     reloadDetails(id)
                 }
             }
-            is LibraryEvent.Home -> refreshListing()
+            is LibraryEvent.Home -> {
+                refreshListing()
+                // Reading moves the progress shown by the details under the reader.
+                _state.value.details?.let { reloadDetails(it.book.id) }
+            }
             else -> {}
         }
     }

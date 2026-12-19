@@ -123,11 +123,19 @@ internal fun NavigationSurface(
         previous.target = target
         previous.layer = index
     }
+    // Between tab destinations only the page moves. The tab bar stays put.
+    val pageOnly = remember(target) { previous.target.tab != null && target.tab != null }
     val progress = remember(target, reduced) { Animatable(if (motion == Motion.None) 1f else 0f) }
     LaunchedEffect(progress) {
         if (progress.value < 1f) progress.animateTo(1f, tween(motion.duration))
     }
-    val tabFade = Modifier.drawWithContent {
+    fun Modifier.travel(entering: Boolean, leaving: Boolean) = graphicsLayer {
+        val remaining = if (entering) 1f - progress.value else 0f
+        val gesture = if (leaving && !reduced) preview else 0f
+        alpha = (if (motion == Motion.Tab) 1f else 1f - remaining) * (1f - gesture * .15f)
+        translationX = direction * size.width * (motion.offset * remaining + .08f * gesture)
+    }
+    val page = Modifier.travel(entering = pageOnly, leaving = target.tab != null).drawWithContent {
         val fraction = progress.value
         if (motion == Motion.Tab && fraction < 1f) {
             outgoing.alpha = 1f - fraction
@@ -141,14 +149,7 @@ internal fun NavigationSurface(
             drawContent()
         }
     }
-    Box(
-        Modifier.fillMaxSize().graphicsLayer {
-            val remaining = 1f - progress.value
-            val gesture = if (reduced) 0f else preview
-            alpha = (if (motion == Motion.Tab) 1f else progress.value) * (1f - gesture * .15f)
-            translationX = direction * size.width * (motion.offset * remaining + .08f * gesture)
-        },
-    ) { content(tabFade) }
+    Box(Modifier.fillMaxSize().travel(entering = !pageOnly, leaving = target.tab == null)) { content(page) }
 }
 
 private class PreviousSurface(var target: Destination, var layer: Int = 0)
