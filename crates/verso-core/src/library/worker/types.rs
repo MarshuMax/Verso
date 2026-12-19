@@ -158,6 +158,7 @@ pub(super) struct Shared {
     pub(super) latest: Option<Snapshot>,
     /// The worker's current index, readable without emptying `latest`.
     pub(super) current: Option<Arc<LibraryIndex>>,
+    pub(super) index_unread: bool,
     pub(super) status: Option<Status>,
     pub(super) home_requested: bool,
     pub(super) latest_home: Option<(Summary, u64)>,
@@ -327,10 +328,11 @@ impl Channel {
     pub(super) fn interrupted(&self) -> bool {
         self.fingerprint_yield()
     }
-    pub(super) fn content(&self, snapshot: Snapshot) {
+    pub(super) fn content(&self, snapshot: Snapshot, index_unread: bool) {
         let current = snapshot.index.clone();
         let mut state = self.lock();
         state.current = Some(current);
+        state.index_unread = index_unread;
         // A replaced, unconsumed publication already has a pending wake.
         let wake = state.latest.replace(snapshot).is_none();
         drop(state);

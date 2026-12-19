@@ -190,7 +190,7 @@ impl Links {
         let live = self.directory().map_err(invalid)?;
         let snapshot = live.lock_unpoisoned().clone();
         let mut directory = (*snapshot).clone();
-        let index = worker.current();
+        let index = worker.current_for_edit().map_err(invalid)?;
         let previous: HashMap<_, _> =
             index.books.iter().filter(|b| b.path.starts_with(&self.prefix)).map(|b| (b.path.clone(), b)).collect();
         let mut complete = HashSet::new();

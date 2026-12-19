@@ -246,11 +246,22 @@ impl Worker {
     /// The worker's current index, readable without emptying the UI's `take()`
     /// mailbox. Waits briefly if the worker has not yet read `library.json`.
     pub fn current(&self) -> Arc<LibraryIndex> {
+        self.wait_for_index().current.clone().unwrap_or_else(|| Arc::new(LibraryIndex::default()))
+    }
+    /// A temporary scan made while the persisted index is unreadable lacks
+    /// prior identities. Never update a separate record of book locations from it.
+    pub fn current_for_edit(&self) -> Result<Arc<LibraryIndex>> {
+        let state = self.wait_for_index();
+        anyhow::ensure!(!state.stop, "library worker stopped");
+        anyhow::ensure!(!state.index_unread, "cannot read the saved library index");
+        Ok(state.current.clone().expect("a running worker published its index"))
+    }
+    fn wait_for_index(&self) -> MutexGuard<'_, Shared> {
         let mut state = self.state();
         while state.current.is_none() && !state.stop {
             state = self.inner.shared.applied.wait(state).unwrap();
         }
-        state.current.clone().unwrap_or_else(|| Arc::new(LibraryIndex::default()))
+        state
     }
     /// The worker's current index when one has been published, without
     /// waiting for the first publish: the UI thread must never block here.

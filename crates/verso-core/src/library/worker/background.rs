@@ -316,14 +316,17 @@ impl Background {
                     let collections = hierarchy(built, checkpoint, roots);
                     let groups = groups(grouped, checkpoint, roots, &collections);
                     let index = Arc::new(checkpoint.clone());
-                    channel.content(Snapshot {
-                        index: Arc::clone(&index),
-                        partial: true,
-                        revision: self.revision,
-                        collections: Some((roots.clone(), collections)),
-                        groups: Some(groups),
-                        cached: false,
-                    });
+                    channel.content(
+                        Snapshot {
+                            index: Arc::clone(&index),
+                            partial: true,
+                            revision: self.revision,
+                            collections: Some((roots.clone(), collections)),
+                            groups: Some(groups),
+                            cached: false,
+                        },
+                        unread,
+                    );
                     checkpoint_index = Some(index);
                 },
             )
@@ -609,14 +612,17 @@ impl Background {
             let started = Instant::now();
             let collections = hierarchy(&mut self.collections, &self.index, &self.roots);
             let groups = groups(&mut self.groups, &self.index, &self.roots, &collections);
-            self.channel.content(Snapshot {
-                index: Arc::new(self.index.clone()),
-                partial: false,
-                revision: self.revision,
-                collections: Some((self.roots.clone(), collections)),
-                groups: Some(groups),
-                cached: !changed && !self.published,
-            });
+            self.channel.content(
+                Snapshot {
+                    index: Arc::new(self.index.clone()),
+                    partial: false,
+                    revision: self.revision,
+                    collections: Some((self.roots.clone(), collections)),
+                    groups: Some(groups),
+                    cached: !changed && !self.published,
+                },
+                self.index_unread.is_some(),
+            );
             self.published = true;
             log::debug!("library published: {} books in {:?}", self.index.books.len(), started.elapsed());
         }
