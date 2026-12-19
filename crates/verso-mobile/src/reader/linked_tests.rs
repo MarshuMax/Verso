@@ -9,7 +9,7 @@ use super::tests::{Shelf, closed, flushed, laid_out, present, wait};
 use super::*;
 use crate::library::LibraryEvent;
 use crate::library::tests::wait_event;
-use crate::source::{BookSource, SourceStamp};
+use crate::source::{BookSource, LinkedDocument, LinkedFolder, LinkedListing};
 
 #[derive(Default)]
 struct Folder {
@@ -27,7 +27,7 @@ impl Folder {
 }
 
 impl BookSource for Folder {
-    fn open_book(&self, path: String) -> i32 {
+    fn open_book(&self, _uri: String, path: String) -> i32 {
         self.asked.fetch_add(1, Ordering::SeqCst);
         while self.slow.load(Ordering::SeqCst) {
             std::thread::sleep(std::time::Duration::from_millis(5));
@@ -36,11 +36,6 @@ impl BookSource for Folder {
             return -libc::EACCES;
         }
         File::open(self.original(&path)).map_or(-libc::ENOENT, IntoRawFd::into_raw_fd)
-    }
-
-    fn stamp_book(&self, path: String) -> Option<SourceStamp> {
-        let size = std::fs::metadata(self.original(&path)).ok()?.len();
-        Some(SourceStamp { size, modified_ms: 1_700_000_000_123 })
     }
 }
 
@@ -56,13 +51,29 @@ fn a_linked_book_is_read_marked_and_reopened_through_its_provider() {
     shelf.app.set_book_source(Some(folder.clone())).unwrap();
     let library = shelf.app.library().unwrap();
     let link = |name: &str| {
-        let request = library.link(format!("/verso-linked/0/Novels/{name}")).unwrap();
+        let request = library
+            .reconcile_links(vec![LinkedListing {
+                folder: LinkedFolder {
+                    uri: "content://test/tree/root".into(),
+                    authority: "test".into(),
+                    label: "Shelf".into(),
+                },
+                complete: false,
+                documents: vec![LinkedDocument {
+                    id: name.into(),
+                    folders: vec!["Novels".into()],
+                    name: name.into(),
+                    size: None,
+                    modified_ms: None,
+                }],
+            }])
+            .unwrap();
         let events = wait_event(
             &library,
-            |event| matches!(event, LibraryEvent::Imported { request_id, .. } if *request_id == request),
+            |event| matches!(event, LibraryEvent::Linked { request_id, .. } if *request_id == request),
         );
         events.into_iter().find_map(|event| match event {
-            LibraryEvent::Imported { book, .. } => Some(book.id),
+            LibraryEvent::Linked { books, .. } => books.first().map(|book| book.id.clone()),
             _ => None,
         })
     };

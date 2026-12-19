@@ -22,7 +22,7 @@ use crate::error::MobileError;
 use crate::library::Library;
 use crate::reader::{BookThread, OpenBook, ReaderScreen, ReaderSession};
 use crate::settings::{PhoneSettings, SavedSettings, settings_error};
-use crate::source::{BookSource, PhoneOpener};
+use crate::source::{BookSource, Links};
 use crate::stats::Stats;
 use crate::strings::Strings;
 
@@ -176,6 +176,7 @@ pub struct App {
     pub(crate) store: Store,
     pub(crate) paths: Arc<CorePaths>,
     network: Arc<PhoneNetwork>,
+    links: Arc<Links>,
     settings: Arc<SavedSettings>,
     pub(crate) waker: Arc<dyn Waker>,
     library: Mutex<Option<Arc<Library>>>,
@@ -243,8 +244,7 @@ impl App {
     /// Where linked books are opened from, or `None` to let go of it.
     pub fn set_book_source(&self, source: Option<Arc<dyn BookSource>>) -> Result<(), MobileError> {
         self.guarded("App::set_book_source", || {
-            verso_core::library::source::set_opener(source.map(|source| Arc::new(PhoneOpener(source)) as _));
-            Ok(())
+            self.links.install(source).map_err(|e| MobileError::Io { message: e.to_string() })
         })
     }
 
@@ -261,7 +261,8 @@ impl App {
             if let Some(library) = slot.as_ref().filter(|library| !library.is_closed()) {
                 return Ok(library.clone());
             }
-            let library = Library::open(self.store.clone(), self.paths.clone(), self.waker.clone())?;
+            let library =
+                Library::open(self.store.clone(), self.paths.clone(), self.waker.clone(), self.links.clone())?;
             *slot = Some(library.clone());
             Ok(library)
         })
@@ -339,6 +340,7 @@ impl App {
             Store::new(paths.clone(), settings.config(), Some(host)).with_color(verso_core::gfx::ColorMode::Color32);
         Ok(Arc::new(Self {
             store,
+            links: Links::load(&paths.data),
             paths,
             network,
             settings,

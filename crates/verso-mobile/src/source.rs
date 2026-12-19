@@ -1,49 +1,302 @@
-//! The Android side of linked books: Kotlin's document provider calls behind
-//! the core's `library::source::Opener`.
+//! Persisted phone document locations. Only the import worker writes linked.json.
+//! A display path names a version of a document. Publish its route before
+//! publishing that path to the library, never reusing a path for new bytes.
+//! If the process dies between the writes, the next listing can retry missing
+//! additions and retire orphan paths without ever opening a replacement as the
+//! old book. Only library.json assigns reading and annotation identities.
 
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs::File;
 use std::io;
 use std::os::fd::FromRawFd;
-use std::path::Path;
-use std::sync::Arc;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, OnceLock};
 
-use verso_core::library::Stamp;
-use verso_core::library::source::Opener;
+use serde::{Deserialize, Serialize};
+use verso_core::library::intake::Hasher;
+use verso_core::library::source::{self, Opener};
+use verso_core::library::worker::Worker;
+use verso_core::library::{Book, PathChange, Stamp};
+use verso_core::lock::MutexExt;
+use verso_core::store::{atomic, read_checked};
 
-/// A linked book's size and modified time as its provider lists them.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Record)]
-pub struct SourceStamp {
-    pub size: u64,
-    pub modified_ms: u64,
-}
+use crate::{ImportError, import};
 
-/// Kotlin's access to the chosen folders, by display path. Called from worker
-/// threads, and may block.
+/// The only provider call. The tree URI and document ID are opaque to Rust.
 #[uniffi::export(rust, foreign)]
 pub trait BookSource: Send + Sync {
-    /// A detached read-only descriptor that Rust owns and closes, or a
-    /// negative errno (`-13` when access was withdrawn).
-    fn open_book(&self, path: String) -> i32;
-    fn stamp_book(&self, path: String) -> Option<SourceStamp>;
+    /// A detached read-only descriptor that Rust owns and closes, or a negative errno.
+    fn open_book(&self, tree_uri: String, document_id: String) -> i32;
 }
 
-pub(crate) struct PhoneOpener(pub(crate) Arc<dyn BookSource>);
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
+pub struct LinkedDocument {
+    pub id: String,
+    pub folders: Vec<String>,
+    pub name: String,
+    pub size: Option<u64>,
+    pub modified_ms: Option<u64>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
+pub struct LinkedFolder {
+    pub uri: String,
+    pub authority: String,
+    pub label: String,
+}
+
+/// Only a complete successful listing can retire a route. Submit overlapping
+/// folders together so a move is independent of enumeration order.
+#[derive(Clone, Debug, uniffi::Record)]
+pub struct LinkedListing {
+    pub folder: LinkedFolder,
+    pub complete: bool,
+    pub documents: Vec<LinkedDocument>,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+struct Route {
+    authority: String,
+    document: LinkedDocument,
+    grants: Vec<String>,
+    size: u64,
+    // During recovery a duplicate fingerprint alone cannot identify a rename.
+    previous: Option<PathBuf>,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+struct Directory {
+    version: u32,
+    next: u64,
+    folders: Vec<LinkedFolder>,
+    routes: BTreeMap<PathBuf, Route>,
+}
+
+pub(crate) struct Links {
+    file: PathBuf,
+    prefix: PathBuf,
+    directory: OnceLock<Result<Mutex<Arc<Directory>>, String>>,
+    pending: Mutex<Option<(PathBuf, Route)>>,
+    registration: Mutex<Option<source::Registration>>,
+}
+
+struct PhoneOpener(std::sync::Weak<Links>, Arc<dyn BookSource>);
+impl PhoneOpener {
+    fn route(&self, path: &Path) -> io::Result<Route> {
+        let links = self.0.upgrade().ok_or(io::ErrorKind::NotFound)?;
+        if let Some((_, route)) = links.pending.lock_unpoisoned().as_ref().filter(|(p, _)| p == path) {
+            return Ok(route.clone());
+        }
+        links
+            .directory()
+            .map_err(io::Error::other)?
+            .lock_unpoisoned()
+            .routes
+            .get(path)
+            .cloned()
+            .ok_or(io::ErrorKind::NotFound.into())
+    }
+}
 
 impl Opener for PhoneOpener {
     fn open(&self, path: &Path) -> io::Result<File> {
-        match self.0.open_book(path.to_string_lossy().into_owned()) {
-            // SAFETY: Kotlin detached the descriptor for us.
-            fd if fd >= 0 => Ok(unsafe { File::from_raw_fd(fd) }),
-            errno => Err(io::Error::from_raw_os_error(errno.saturating_neg())),
+        let route = self.route(path)?;
+        let mut error = io::Error::from(io::ErrorKind::NotFound);
+        for uri in route.grants {
+            match self.1.open_book(uri, route.document.id.clone()) {
+                // SAFETY: Kotlin detached the descriptor for us.
+                fd if fd >= 0 => return Ok(unsafe { File::from_raw_fd(fd) }),
+                errno => error = io::Error::from_raw_os_error(errno.saturating_neg()),
+            }
         }
+        Err(error)
     }
 
     fn stamp(&self, path: &Path) -> io::Result<Stamp> {
-        let stamp = self.0.stamp_book(path.to_string_lossy().into_owned()).ok_or(io::ErrorKind::NotFound)?;
+        let route = self.route(path)?;
+        let modified_ms = route.document.modified_ms.unwrap_or_default();
         Ok(Stamp {
-            size: stamp.size,
-            modified_secs: stamp.modified_ms / 1000,
-            modified_nanos: (stamp.modified_ms % 1000) as u32 * 1_000_000,
+            size: route.size,
+            modified_secs: modified_ms / 1000,
+            modified_nanos: (modified_ms % 1000) as u32 * 1_000_000,
         })
     }
 }
+
+fn invalid(detail: impl ToString) -> ImportError {
+    ImportError::Io { detail: detail.to_string() }
+}
+
+impl Links {
+    pub(crate) fn load(data: &Path) -> Arc<Self> {
+        let file = data.join("linked.json");
+        let mut hash = Hasher::new();
+        hash.update(data.as_os_str().as_encoded_bytes());
+        let prefix = Path::new(source::ROOT).join(&hash.finish()[..16]);
+        Arc::new(Self {
+            file,
+            prefix,
+            pending: Mutex::default(),
+            directory: OnceLock::new(),
+            registration: Mutex::new(None),
+        })
+    }
+
+    /// Called only on workers. A reader racing initial restoration can also
+    /// load the directory, without a round trip to the bridge dispatcher.
+    fn directory(&self) -> Result<&Mutex<Arc<Directory>>, String> {
+        self.directory
+            .get_or_init(|| {
+                // Corrupt or newer mappings must neither be overwritten nor block
+                // opening the user's ordinary managed library.
+                let directory = read_checked::<Directory>(&self.file)
+                    .map_err(|e| e.to_string())?
+                    .unwrap_or_else(|| Directory { version: 1, next: 0, folders: Vec::new(), routes: BTreeMap::new() });
+                if directory.version != 1 || !directory.routes.keys().all(|p| p.starts_with(&self.prefix)) {
+                    return Err("invalid or incompatible linked.json".into());
+                }
+                Ok(Mutex::new(Arc::new(directory)))
+            })
+            .as_ref()
+            .map_err(Clone::clone)
+    }
+
+    pub(crate) fn restore(&self) {
+        if let Err(error) = self.directory() {
+            log::warn!("restoring linked folders: {error}");
+        }
+    }
+
+    pub(crate) fn install(self: &Arc<Self>, source: Option<Arc<dyn BookSource>>) -> io::Result<()> {
+        let mut slot = self.registration.lock_unpoisoned();
+        *slot = None;
+        if let Some(source) = source {
+            *slot = Some(source::register(self.prefix.clone(), Arc::new(PhoneOpener(Arc::downgrade(self), source)))?);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn folders(&self) -> Result<Vec<LinkedFolder>, crate::MobileError> {
+        let directory = self
+            .directory
+            .get()
+            .ok_or(crate::MobileError::NotReady)?
+            .as_ref()
+            .map_err(|message| crate::MobileError::Io { message: message.clone() })?;
+        Ok(directory.lock_unpoisoned().folders.clone())
+    }
+
+    pub(crate) fn reconcile(&self, worker: &Worker, listings: Vec<LinkedListing>) -> Result<Vec<Book>, ImportError> {
+        let live = self.directory().map_err(invalid)?;
+        let snapshot = live.lock_unpoisoned().clone();
+        let mut directory = (*snapshot).clone();
+        let index = worker.current();
+        let previous: HashMap<_, _> =
+            index.books.iter().filter(|b| b.path.starts_with(&self.prefix)).map(|b| (b.path.clone(), b)).collect();
+        let mut complete = HashSet::new();
+        let mut found = BTreeMap::new();
+        for listing in listings {
+            let folder = listing.folder;
+            if folder.authority.is_empty() || !folder.uri.starts_with(&format!("content://{}/tree/", folder.authority))
+            {
+                return Err(ImportError::InvalidName);
+            }
+            if listing.complete {
+                complete.insert(folder.uri.clone());
+            }
+            if let Some(saved) = directory.folders.iter_mut().find(|f| f.uri == folder.uri) {
+                *saved = folder.clone();
+            } else {
+                directory.folders.push(folder.clone());
+            }
+            for document in listing.documents {
+                let valid = |name: &str| !matches!(name, "" | "." | "..") && !name.contains(['/', '\\', '\0']);
+                if document.id.is_empty() || !valid(&document.name) || !document.folders.iter().all(|f| valid(f)) {
+                    return Err(ImportError::InvalidName);
+                }
+                let key = (folder.authority.clone(), document.id.clone());
+                let route = found.entry(key).or_insert_with(|| Route {
+                    authority: folder.authority.clone(),
+                    size: document.size.unwrap_or_default(),
+                    document,
+                    grants: vec![],
+                    previous: None,
+                });
+                if !route.grants.contains(&folder.uri) {
+                    route.grants.push(folder.uri.clone());
+                }
+            }
+        }
+        let mut old = HashMap::new();
+        directory.routes.retain(|path, route| {
+            let key = (route.authority.clone(), route.document.id.clone());
+            if found.contains_key(&key) {
+                old.insert(key, (path.clone(), route.clone()));
+                return false;
+            }
+            route.grants.retain(|uri| !complete.contains(uri));
+            !route.grants.is_empty()
+        });
+        let mut incoming = Vec::new();
+        let mut paths = Vec::new();
+        for (key, mut route) in found {
+            let prior = old.remove(&key);
+            if let Some((path, last)) = &prior {
+                for uri in &last.grants {
+                    if !complete.contains(uri) && !route.grants.contains(uri) {
+                        route.grants.push(uri.clone());
+                    }
+                }
+                route.previous = if previous.contains_key(path) { Some(path.clone()) } else { last.previous.clone() };
+                let doc = &route.document;
+                if doc.size.is_some()
+                    && doc.modified_ms.is_some()
+                    && *doc == last.document
+                    && previous.get(path).is_some_and(|b| b.available)
+                {
+                    route.previous = None;
+                    paths.push(path.clone());
+                    directory.routes.insert(path.clone(), route);
+                    continue;
+                }
+            }
+            // A unique parent disambiguates duplicate names without changing
+            // the basename used by the engine, title fallback and sync key.
+            let path = loop {
+                directory.next = directory.next.checked_add(1).ok_or_else(|| invalid("linked path limit"))?;
+                let mut path = self.prefix.join(directory.next.to_string());
+                path.extend(&route.document.folders);
+                path.push(&route.document.name);
+                if !previous.contains_key(&path) && !directory.routes.contains_key(&path) {
+                    break path;
+                }
+            };
+            *self.pending.lock_unpoisoned() = Some((path.clone(), route.clone()));
+            let result = import::linked_book(&path);
+            *self.pending.lock_unpoisoned() = None;
+            let book = result?;
+            route.size = book.stamp.size;
+            paths.push(path.clone());
+            incoming.push((route.previous.clone(), book));
+            directory.routes.insert(path, route);
+        }
+        let missing = previous
+            .iter()
+            .filter(|(path, b)| b.available && !directory.routes.contains_key(*path))
+            .map(|(path, _)| path.clone())
+            .collect::<Vec<_>>();
+        atomic(&self.file, &directory).map_err(invalid)?;
+        *live.lock_unpoisoned() = Arc::new(directory);
+        let saved = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        worker.apply_sync(vec![PathChange::Linked { incoming, missing, saved: saved.clone() }]);
+        if !saved.load(std::sync::atomic::Ordering::Acquire) {
+            return Err(invalid("library index was not saved"));
+        }
+        let current = worker.current();
+        let books: HashMap<_, _> = current.books.iter().filter(|b| b.available).map(|b| (&b.path, b)).collect();
+        paths.into_iter().map(|p| books.get(&p).copied().cloned().ok_or(ImportError::WorkerGone)).collect()
+    }
+}
+
+#[cfg(test)]
+mod tests;

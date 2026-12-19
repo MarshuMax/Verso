@@ -88,6 +88,7 @@ class AndroidVersoCore(
     assets: AssetManager,
     engineMarker: String,
     private val network: AndroidNetworkMonitor? = null,
+    private val bookSource: AndroidBookSource? = null,
 ) : VersoCore {
     private val snapshot = MutableStateFlow<LibrarySnapshot?>(null)
     private val status = MutableStateFlow<LibraryStatus?>(null)
@@ -534,6 +535,7 @@ class AndroidVersoCore(
             )
             val app = App(AppConfig(filesDir = filesDir, cacheDir = cacheDir), waker)
             this.app = app
+            app.setBookSource(bookSource)
             val strings = app.strings()
             rustStrings?.close()
             rustStrings = strings
@@ -668,6 +670,7 @@ class AndroidVersoCore(
                 is RustLibraryEvent.Cover -> {
                     pendingCovers.remove(event.requestId.toLong())?.let { if (it.isActive) it.resume(event.png) }
                 }
+                is RustLibraryEvent.Linked -> Unit // The snapshot carries the resulting books.
                 is RustLibraryEvent.Imported -> {
                     pendingImports.remove(event.requestId.toLong())?.let {
                         if (it.isActive) it.resume(ImportResult.Imported(event.book.toModel()))
@@ -1057,7 +1060,7 @@ private fun RustLibraryEvent.toModel(): LibraryEvent = when (this) {
     is RustLibraryEvent.Home -> LibraryEvent.Home(home.toModel())
     is RustLibraryEvent.Listing -> LibraryEvent.Listing(requestId.toLong(), listing.toModel())
     is RustLibraryEvent.Details -> LibraryEvent.Details(requestId.toLong(), details.toModel())
-    is RustLibraryEvent.Imported, is RustLibraryEvent.ImportFailed ->
+    is RustLibraryEvent.Linked, is RustLibraryEvent.Imported, is RustLibraryEvent.ImportFailed ->
         error("import replies are handled directly")
     is RustLibraryEvent.Cover -> error("cover replies are handled directly")
     is RustLibraryEvent.Deleted -> LibraryEvent.Deleted(

@@ -108,9 +108,16 @@ BEGIN {
 FNR == 1 {
     in_group = 0
     depth = 0
+    tests = 0
 }
 {
+    if ($0 ~ /^mod tests *\{/) tests = 1
     hit = 0
+    # Display paths of linked books do not name real files. Book content
+    # and stamps go through library::source, even on desktop.
+    if (!tests && FILENAME !~ /tests/ && ($0 ~ /(File::open|fs::(metadata|read|read_to_string))\([&]?(book|b)\.path/ || $0 ~ /(book|b)\.path\.(exists|is_file|metadata)\(/)) {
+        hit = 1
+    }
     if (app_edges($0)) {
         hit = 1
     }

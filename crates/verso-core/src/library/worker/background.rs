@@ -540,7 +540,7 @@ impl Background {
                         self.pending_covers.push_back(added.id);
                     }
                 }
-                PathChange::Move(_, _) | PathChange::AddEmpty(_) => {
+                PathChange::Linked { .. } | PathChange::Move(_, _) | PathChange::AddEmpty(_) => {
                     change.apply(&mut self.index);
                 }
             }
@@ -550,6 +550,13 @@ impl Background {
         self.unpublished = true;
         let mut errors = Vec::new();
         self.save(&mut errors, "library");
+        if !self.unsaved {
+            for (_, change, _) in changes {
+                if let PathChange::Linked { saved, .. } = change {
+                    saved.store(true, std::sync::atomic::Ordering::Release);
+                }
+            }
+        }
         if !errors.is_empty() {
             errors.iter().for_each(|e| log::warn!("{e}"));
             let mut all = self.status.errors.clone();

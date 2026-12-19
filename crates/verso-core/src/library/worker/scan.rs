@@ -196,7 +196,7 @@ pub fn scan_roots(
     let missing_sizes: HashSet<u64> = previous
         .books
         .iter()
-        .filter(|b| !b.fingerprint.is_empty() && !found.contains(&b.path))
+        .filter(|b| !b.fingerprint.is_empty() && !found.contains(&b.path) && !super::super::source::is_linked(&b.path))
         .map(|b| b.stamp.size)
         .collect();
     for path in paths {
@@ -292,6 +292,10 @@ pub fn scan_roots(
         }
         if !found.contains(&cached.path) || uncertain.iter().any(|p| cached.path.starts_with(p)) {
             let mut b = cached.clone();
+            if super::super::source::is_linked(&b.path) {
+                books.push(b);
+                continue;
+            }
             b.available = roots.iter().any(|root| cached.path.starts_with(root))
                 && uncertain.iter().any(|p| cached.path.starts_with(p));
             if present.insert(b.path.clone()) {

@@ -25,7 +25,11 @@ impl<F: Fn() -> io::Result<File> + Send + Sync> Opener for Fake<F> {
 /// Sources of their own, so tests don't share the process's provider.
 fn sources<F: Fn() -> io::Result<File> + Send + Sync + 'static>(give: F) -> (&'static Sources, Arc<Fake<F>>) {
     let fake = Arc::new(Fake { give, asked: AtomicUsize::new(0) });
-    let sources = Sources { opener: RwLock::new(Some(fake.clone())), held: Mutex::default(), next: AtomicU64::new(0) };
+    let sources = Sources {
+        openers: RwLock::new(vec![(ROOT.into(), fake.clone())]),
+        held: Mutex::default(),
+        next: AtomicU64::new(0),
+    };
     (Box::leak(Box::new(sources)), fake)
 }
 
@@ -167,7 +171,7 @@ fn every_format_reads_the_same_through_a_descriptor() {
         }
     }
     let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../verso/tests/fixtures");
-    set_opener(Some(Arc::new(Fixtures(fixtures.clone()))));
+    let _registered = register(ROOT.into(), Arc::new(Fixtures(fixtures.clone()))).unwrap();
     for name in
         ["images.epub", "text.pdf", "comic.cbz", "comic.cbt", "tale.fb2", "tale.fbz", "russian.txt", "prose.markdown"]
     {
@@ -185,5 +189,4 @@ fn every_format_reads_the_same_through_a_descriptor() {
         let draw = |path: &Path| crate::document::pdf::cover(path, 120, 180, false).unwrap();
         assert!(draw(&Path::new(ROOT).join(name)) == draw(&fixtures.join(name)), "{name}");
     }
-    set_opener(None);
 }

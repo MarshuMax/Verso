@@ -53,15 +53,31 @@ struct HeldFile {
 }
 
 struct Sources {
-    opener: RwLock<Option<Arc<dyn Opener>>>,
+    openers: RwLock<Vec<(PathBuf, Arc<dyn Opener>)>>,
     held: Mutex<Vec<HeldFile>>,
     next: AtomicU64,
 }
 
-static SOURCES: Sources = Sources { opener: RwLock::new(None), held: Mutex::new(Vec::new()), next: AtomicU64::new(0) };
+static SOURCES: Sources =
+    Sources { openers: RwLock::new(Vec::new()), held: Mutex::new(Vec::new()), next: AtomicU64::new(0) };
 
-pub fn set_opener(opener: Option<Arc<dyn Opener>>) {
-    *SOURCES.opener.write().unwrap_or_else(|e| e.into_inner()) = opener;
+/// Each store registers its own display prefix. A live reader keeps the
+/// registration alive through its library, including during app teardown.
+pub struct Registration(PathBuf);
+
+pub fn register(prefix: PathBuf, opener: Arc<dyn Opener>) -> io::Result<Registration> {
+    let mut openers = SOURCES.openers.write().unwrap_or_else(|e| e.into_inner());
+    if !is_linked(&prefix) || openers.iter().any(|(p, _)| prefix.starts_with(p) || p.starts_with(&prefix)) {
+        return Err(io::ErrorKind::AlreadyExists.into());
+    }
+    openers.push((prefix.clone(), opener));
+    Ok(Registration(prefix))
+}
+
+impl Drop for Registration {
+    fn drop(&mut self) {
+        SOURCES.openers.write().unwrap_or_else(|e| e.into_inner()).retain(|(p, _)| p != &self.0);
+    }
 }
 
 pub fn is_linked(path: &Path) -> bool {
@@ -140,7 +156,7 @@ pub fn descriptor(path: &Path) -> io::Result<Option<OwnedFd>> {
 /// The book's size and modified time.
 pub fn stamp(path: &Path) -> io::Result<Stamp> {
     if is_linked(path) {
-        return SOURCES.opener()?.stamp(path);
+        return SOURCES.opener(path)?.stamp(path);
     }
     let meta = std::fs::metadata(path)?;
     if !meta.is_file() {
@@ -156,11 +172,13 @@ pub fn hold(path: &Path, staging: &Staging, stop: &AtomicBool) -> io::Result<Hel
 }
 
 impl Sources {
-    fn opener(&self) -> io::Result<Arc<dyn Opener>> {
-        self.opener
+    fn opener(&self, path: &Path) -> io::Result<Arc<dyn Opener>> {
+        self.openers
             .read()
             .unwrap_or_else(|e| e.into_inner())
-            .clone()
+            .iter()
+            .find(|(prefix, _)| path.starts_with(prefix))
+            .map(|(_, o)| o.clone())
             .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no document provider"))
     }
 
@@ -172,18 +190,18 @@ impl Sources {
         if let Some(file) = self.held(path) {
             return Ok(Reader::Held { file, at: 0 });
         }
-        seekable(self.opener()?.open(path)?).map(Reader::File)
+        seekable(self.opener(path)?.open(path)?).map(Reader::File)
     }
 
     fn descriptor(&self, path: &Path) -> io::Result<OwnedFd> {
         match self.held(path) {
             Some(file) => Ok(file.try_clone()?.into()),
-            None => Ok(seekable(self.opener()?.open(path)?)?.into()),
+            None => Ok(seekable(self.opener(path)?.open(path)?)?.into()),
         }
     }
 
     fn hold(&'static self, path: &Path, staging: &Staging, stop: &AtomicBool) -> io::Result<Held> {
-        let file = open_within(self.opener()?, path, stop)?;
+        let file = open_within(self.opener(path)?, path, stop)?;
         let file = if is_seekable(&file) { file } else { stage(file, staging, stop)? };
         let id = self.next.fetch_add(1, Ordering::Relaxed);
         self.held.lock_unpoisoned().push(HeldFile { id, path: path.to_owned(), file: Arc::new(file) });

@@ -6,6 +6,7 @@ import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.ProcessLifecycleOwner
 import app.versoreader.shared.core.AndroidBatteryMonitor
+import app.versoreader.shared.core.AndroidBookSource
 import app.versoreader.shared.core.AndroidNetworkMonitor
 import app.versoreader.shared.core.AndroidSharing
 import app.versoreader.shared.core.AndroidVersoCore
@@ -104,6 +105,7 @@ class VersoApplication : Application() {
             assets = assets,
             engineMarker = engineMarker(),
             network = AndroidNetworkMonitor(this),
+            bookSource = AndroidBookSource(contentResolver),
         )
         androidCore = opened
         activeStorage = desired

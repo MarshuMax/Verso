@@ -36,7 +36,10 @@ import uniffi.verso_mobile.ReaderEvent
 import uniffi.verso_mobile.ReaderPage
 import uniffi.verso_mobile.ReaderScreen
 import uniffi.verso_mobile.ReaderSession
-import uniffi.verso_mobile.SourceStamp
+import app.versoreader.shared.core.AndroidBookSource
+import uniffi.verso_mobile.LinkedDocument
+import uniffi.verso_mobile.LinkedListing
+import uniffi.verso_mobile.LinkedFolder
 import uniffi.verso_mobile.Waker
 
 private const val ROOT = "/verso-linked/0"
@@ -100,10 +103,7 @@ class LinkedFolderProbe {
             done.await(700, TimeUnit.MILLISECONDS)
         }
         assertNotNull("no folder was picked", picked)
-        resolver.takePersistableUriPermission(
-            picked!!,
-            Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
-        )
+        AndroidBookSource(resolver).persist(picked!!, "VersoProbe")
         return picked!!
     }
 
@@ -153,18 +153,25 @@ class LinkedFolderProbe {
         return folders
     }
 
-    private inner class Provider(val entries: Map<String, Entry>) : BookSource {
+    private inner class Provider(tree: Uri, val entries: Map<String, Entry>) : BookSource {
         val opens = AtomicInteger()
-        override fun openBook(path: String): Int = try {
+        private val source = AndroidBookSource(resolver)
+        private val folder = LinkedFolder(tree.toString(), requireNotNull(tree.authority), "VersoProbe")
+
+        override fun openBook(treeUri: String, documentId: String): Int {
             opens.incrementAndGet()
-            resolver.openFileDescriptor(entries.getValue(path).uri, "r")!!.detachFd()
-        } catch (e: SecurityException) {
-            -OsConstants.EACCES
-        } catch (e: Exception) {
-            -OsConstants.ENOENT
+            return source.openBook(treeUri, documentId)
         }
-        override fun stampBook(path: String): SourceStamp? =
-            entries[path]?.let { SourceStamp(it.size.toULong(), it.modified.toULong()) }
+
+        fun link(library: LibraryHandle, path: String): ULong {
+            val entry = entries.getValue(path)
+            val parts = path.removePrefix("$ROOT/").split('/')
+            val document = LinkedDocument(
+                DocumentsContract.getDocumentId(entry.uri), parts.dropLast(1), parts.last(),
+                entry.size.toULong(), entry.modified.toULong(),
+            )
+            return library.reconcileLinks(listOf(LinkedListing(folder, false, listOf(document))))
+        }
     }
 
     private object Quiet : Waker {
@@ -189,6 +196,7 @@ class LinkedFolderProbe {
     private fun added(library: LibraryHandle, request: ULong): BookItem = until("adding") {
         library.drain().firstNotNullOfOrNull { event ->
             when {
+                event is LibraryEvent.Linked && event.requestId == request -> event.books.single()
                 event is LibraryEvent.Imported && event.requestId == request -> event.book
                 event is LibraryEvent.ImportFailed && event.requestId == request -> error("${event.error}")
                 else -> null
@@ -255,13 +263,14 @@ class LinkedFolderProbe {
         val entries = LinkedHashMap<String, Entry>()
         val tree = tree()
         walk(tree, "none", entries)
-        val provider = Provider(entries)
+        val provider = Provider(tree, entries)
         val root = File(context.noBackupFilesDir, if (linked) "probe-linked" else "probe-managed")
         if (!again) root.deleteRecursively()
         val app = openApp(root)
         app.setBookSource(provider)
         val library = app.library()
         until("library") { library.drain().firstOrNull { it is LibraryEvent.Snapshot } }
+        if (linked && again) check(library.linkedFolders().any { it.uri == tree.toString() })
         val before = bytesIn(root)
         val screen = ReaderScreen(1080u, 2200u, 440u)
         val names = entries.keys.filter { !it.endsWith(".png") }
@@ -270,7 +279,7 @@ class LinkedFolderProbe {
             val name = path.substringAfterLast('/')
             val (addMs, book) = ms {
                 if (linked) {
-                    added(library, library.link(path))
+                    added(library, provider.link(library, path))
                 } else {
                     val request = if (again) null else resolver.openFileDescriptor(entry.uri, "r")!!.detachFd().let { library.import(it, name, null) }
                     if (request == null) return@ms null
@@ -300,7 +309,7 @@ class LinkedFolderProbe {
         }
         val cover = until("covers", 60) {
             library.drain()
-            library.snapshot()?.books?.takeIf { books -> books.count { it.coverKey != null } >= 5 || books.isEmpty() }
+            library.snapshot()?.books?.takeIf { books -> books.isEmpty() || books.size >= names.size }
         }
         say("covers ${cover.map { "${it.title}=${it.coverKey != null}" }}")
         say(
@@ -335,25 +344,25 @@ class LinkedFolderProbe {
         val (listMs, listed) = ms { copy.walkTopDown().filter { it.isFile }.sumOf { it.length(); it.lastModified(); 1L } }
         say("managed copy files=$listed copyMs=%.0f listMs=%.0f bytes=${bytesIn(copy)}".format(copyMs, listMs))
 
-        val provider = Provider(entries)
+        val provider = Provider(tree, entries)
         val app = openApp(copy.parentFile!!)
         app.setBookSource(provider)
         val library = app.library()
         until("library") { library.drain().firstOrNull { it is LibraryEvent.Snapshot } }
-        val book = added(library, library.link("$ROOT/hobbit-illustrated.epub"))
+        val book = added(library, provider.link(library, "$ROOT/hobbit-illustrated.epub"))
         val session = app.openReader(book.id, ReaderScreen(1080u, 2200u, 440u))
         var page = firstPage(session)
         SystemClock.sleep(1500)
         val (quiet, after) = turns(session, page, 150, 150)
         page = after
-        val requests = many.take(400).map { library.link(it) }
+        val requests = many.take(400).map { provider.link(library, it) }
         val from = SystemClock.elapsedRealtime()
         val relisting = Thread { walk(tree, null, LinkedHashMap()) }.apply { start() }
         val (busy, _) = turns(session, page, 150, 150)
-        val during = library.drain().count { it is LibraryEvent.Imported }
+        val during = library.drain().count { it is LibraryEvent.Linked }
         var done = during
         until("linking", 300) {
-            done += library.drain().count { it is LibraryEvent.Imported }
+            done += library.drain().count { it is LibraryEvent.Linked }
             done.takeIf { it >= requests.size }
         }
         relisting.join()

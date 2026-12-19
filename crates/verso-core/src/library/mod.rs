@@ -291,7 +291,7 @@ impl LibraryIndex {
             let mut unique_in_previous = true;
             let mut other_available = false;
             for b in &self.books {
-                if b.fingerprint == book.fingerprint {
+                if b.fingerprint == book.fingerprint && source::is_linked(&b.path) == source::is_linked(&book.path) {
                     if matched.is_none() {
                         matched = Some(b);
                     } else {
@@ -361,6 +361,68 @@ impl LibraryIndex {
         (added, dropped)
     }
 }
+impl LibraryIndex {
+    /// External sources own availability. Keep missing entries as tombstones,
+    /// so even a move across grants can recover the state. Never route through
+    /// Remove, which means a deliberate deletion of the book and its state.
+    fn reconcile_links(&mut self, incoming: &[(Option<PathBuf>, Book)], missing: &[PathBuf]) {
+        use std::collections::{HashMap, HashSet};
+        let mut retired: HashSet<_> = missing.iter().collect();
+        retired.extend(incoming.iter().filter_map(|(old, _)| old.as_ref()));
+        let mut old_paths = HashMap::new();
+        let mut by_content = HashMap::new();
+        let mut used = HashSet::new();
+        for (i, b) in self.books.iter_mut().enumerate() {
+            used.insert(b.id.clone());
+            used.insert(b.annotation_id.clone());
+            used.insert(b.legacy_id.clone());
+            if !source::is_linked(&b.path) {
+                continue;
+            }
+            if retired.contains(&b.path) {
+                b.available = false;
+            }
+            old_paths.insert(b.path.clone(), i);
+            if !b.fingerprint.is_empty() {
+                by_content.entry(b.fingerprint.clone()).and_modify(|v| *v = None).or_insert(Some(i));
+            }
+        }
+        let mut multiple = HashSet::new();
+        let mut seen = HashSet::new();
+        for (_, book) in incoming {
+            if !seen.insert(&book.fingerprint) {
+                multiple.insert(&book.fingerprint);
+            }
+        }
+        for (old, book) in incoming {
+            let mut next = book.clone();
+            let same = old.as_ref().and_then(|path| old_paths.get(path)).copied().or_else(|| {
+                if multiple.contains(&book.fingerprint) {
+                    return None;
+                }
+                by_content.get(&book.fingerprint).copied().flatten()
+            });
+            if let Some(i) = same
+                && !self.books[i].available
+                && !book.fingerprint.is_empty()
+                && self.books[i].fingerprint == book.fingerprint
+            {
+                next.id = self.books[i].id.clone();
+                next.annotation_id = self.books[i].annotation_id.clone();
+                self.books[i] = next;
+            } else {
+                // A replacement gets its own display path and both new ids,
+                // even for identical names, sizes or embedded identifiers.
+                let id = fresh_id(&next, &used);
+                used.insert(id.clone());
+                next.annotation_id = id.clone();
+                next.id = id;
+                self.books.push(next);
+            }
+        }
+    }
+}
+
 impl Default for LibraryIndex {
     fn default() -> Self {
         Self { version: Self::VERSION, books: Vec::new(), empty_folders: Vec::new() }
@@ -381,10 +443,18 @@ pub enum PathChange {
     AddEmpty(PathBuf),
     /// A newly added book with its metadata and fingerprint already read.
     Add(Box<Book>),
+    /// A batch from an external provider. The old path, when known, is a
+    /// provider identity hint. Only matching content may keep its state.
+    Linked {
+        incoming: Vec<(Option<PathBuf>, Book)>,
+        missing: Vec<PathBuf>,
+        saved: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    },
 }
 impl PathChange {
     pub fn apply(&self, index: &mut LibraryIndex) {
         match self {
+            Self::Linked { incoming, missing, .. } => index.reconcile_links(incoming, missing),
             Self::Move(from, to) => index.move_path(from, to),
             Self::Remove(path) => index.remove_path(path),
             Self::AddEmpty(path) => index.add_empty_folder(path.clone()),
@@ -420,6 +490,7 @@ impl PathChange {
         };
         let is_book = |path: &std::path::Path| format::BookFormat::is_book(path);
         match self {
+            Self::Linked { .. } => home.complete = false,
             Self::Move(from, to) => {
                 for entry in &mut home.books {
                     rewrite_path(&mut entry.book.path, from, to);
@@ -460,6 +531,21 @@ impl PathChange {
     }
 }
 
+fn fresh_id(b: &Book, used: &std::collections::HashSet<String>) -> String {
+    let mut hash = 0xcbf29ce484222325u64;
+    for &byte in b.path.as_os_str().as_encoded_bytes() {
+        hash = (hash ^ byte as u64).wrapping_mul(0x100000001b3);
+    }
+    let base = format!("{}-{hash:016x}", b.legacy_id);
+    let mut id = base.clone();
+    let mut suffix = 0;
+    while used.contains(&id) {
+        suffix += 1;
+        id = format!("{base}-{suffix}");
+    }
+    id
+}
+
 /// Keep path identity on an edit; reuse a moved identity only with an unambiguous
 /// content match. Legacy state is imported only for a unique filename/size pair.
 /// A file at the same path is the same book unless its EPUB identifier names
@@ -471,7 +557,9 @@ fn assign_ids(books: &mut [Book], previous: &[Book]) {
     let mut fingerprints = HashMap::new();
     for b in books.iter().filter(|b| b.available) {
         *legacy_counts.entry(b.legacy_id.clone()).or_insert(0) += 1;
-        *fingerprints.entry(b.fingerprint.clone()).or_insert(0) += 1;
+        if !source::is_linked(&b.path) {
+            *fingerprints.entry(b.fingerprint.clone()).or_insert(0) += 1;
+        }
     }
     let mut used: HashSet<String> = previous.iter().map(|b| b.id.clone()).collect();
     let mut previous_paths = HashMap::new();
@@ -481,6 +569,9 @@ fn assign_ids(books: &mut [Book], previous: &[Book]) {
         previous_paths.entry(&old.path).or_insert(old);
         if !old.fingerprint.is_empty() {
             // Only an unambiguous content match may transfer an identity.
+            if source::is_linked(&old.path) {
+                continue;
+            }
             previous_fingerprints.entry(&old.fingerprint).and_modify(|entry| *entry = None).or_insert(Some(old));
         }
     }
@@ -492,6 +583,7 @@ fn assign_ids(books: &mut [Book], previous: &[Book]) {
     for (slot, b) in assigned.iter_mut().zip(books.iter()) {
         // A tombstone must not out-claim the available book of the same content.
         if b.available
+            && !source::is_linked(&b.path)
             && let Some(Some(old)) = previous_fingerprints.get(&b.fingerprint)
             && fingerprints.get(&b.fingerprint) == Some(&1)
             && claimed.insert(old.id.clone())
@@ -520,17 +612,7 @@ fn assign_ids(books: &mut [Book], previous: &[Book]) {
             b.id = b.legacy_id.clone();
         } else {
             // The source path is only a disambiguator, never the normal identity.
-            let mut hash = 0xcbf29ce484222325u64;
-            for &byte in b.path.as_os_str().as_encoded_bytes() {
-                hash = (hash ^ byte as u64).wrapping_mul(0x100000001b3);
-            }
-            let base = format!("{}-{hash:016x}", b.legacy_id);
-            b.id = base.clone();
-            let mut suffix = 0;
-            while used.contains(&b.id) {
-                suffix += 1;
-                b.id = format!("{base}-{suffix}");
-            }
+            b.id = fresh_id(b, &used);
         }
         used.insert(b.id.clone());
     }
@@ -546,6 +628,7 @@ fn assign_ids(books: &mut [Book], previous: &[Book]) {
     let mut assigned: Vec<Option<String>> = vec![None; books.len()];
     for (slot, b) in assigned.iter_mut().zip(books.iter()) {
         if b.available
+            && !source::is_linked(&b.path)
             && fingerprints.get(&b.fingerprint) == Some(&1)
             && let Some(Some(old)) = previous_fingerprints.get(&b.fingerprint)
             && claimed.insert(annotation_identity(old))

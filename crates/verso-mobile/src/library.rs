@@ -30,6 +30,7 @@ use crate::bridge::{self, Bridge, Waker};
 use crate::error::{ImportError, MobileError};
 use crate::import;
 use crate::jobs::JobWorker;
+use crate::source::{LinkedFolder, LinkedListing, Links};
 
 /// A book in a library snapshot.
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
@@ -234,6 +235,7 @@ pub enum LibraryEvent {
     Status { status: LibraryStatus },
     Home { home: HomeSnapshot },
     Imported { request_id: u64, book: BookItem },
+    Linked { request_id: u64, books: Vec<BookItem> },
     ImportFailed { request_id: u64, error: ImportError },
     Listing { request_id: u64, listing: LibraryListing },
     Details { request_id: u64, details: BookDetails },
@@ -245,8 +247,9 @@ pub enum LibraryEvent {
 }
 
 enum ImportJob {
+    Restore,
     Import { request_id: u64, file: File, display_name: String, mime_type: Option<String> },
-    Link { request_id: u64, path: PathBuf },
+    Link { request_id: u64, listings: Vec<LinkedListing> },
 }
 
 enum LibraryJob {
@@ -287,6 +290,8 @@ struct LibraryState {
 /// The library over the core worker, with a [`Bridge`] for wake-and-drain.
 #[derive(uniffi::Object)]
 pub struct Library {
+    links: Arc<Links>,
+    books_dir: PathBuf,
     worker: Worker,
     bridge: Arc<Bridge<LibraryEvent>>,
     jobs: JobWorker<LibraryJob>,
@@ -300,7 +305,12 @@ pub struct Library {
 }
 
 impl Library {
-    pub(crate) fn open(store: Store, paths: Arc<CorePaths>, waker: Arc<dyn Waker>) -> Result<Arc<Self>, MobileError> {
+    pub(crate) fn open(
+        store: Store,
+        paths: Arc<CorePaths>,
+        waker: Arc<dyn Waker>,
+        links: Arc<Links>,
+    ) -> Result<Arc<Self>, MobileError> {
         let bridge = Arc::new(Bridge::new(waker.clone()));
         let core_waker = bridge::core_waker(waker);
         let worker = store.library_worker_with(core_waker, || None);
@@ -370,6 +380,7 @@ impl Library {
             .map_err(|e| MobileError::Io { message: format!("starting the library worker: {e}") })?
         };
         let import_worker = {
+            let links = links.clone();
             let (store, worker, bridge, books_dir) = (store.clone(), worker.clone(), bridge.clone(), books_dir.clone());
             JobWorker::spawn("verso-mobile-import", bridge.clone(), LibraryEvent::WorkerGone, move |job| match job {
                 ImportJob::Import { request_id, file, display_name, mime_type } => {
@@ -386,19 +397,28 @@ impl Library {
                     };
                     bridge.post_always(event);
                 }
-                ImportJob::Link { request_id, path } => {
-                    bridge.post_always(match import::link_book(&path, &store) {
-                        Ok(book) => LibraryEvent::Imported { request_id, book: BookItem::from(&book) },
+                ImportJob::Restore => {
+                    links.restore();
+                    bridge.wake();
+                }
+                ImportJob::Link { request_id, listings } => {
+                    bridge.post_always(match links.reconcile(&worker, listings) {
+                        Ok(books) => {
+                            LibraryEvent::Linked { request_id, books: books.iter().map(BookItem::from).collect() }
+                        }
                         Err(error) => LibraryEvent::ImportFailed { request_id, error },
                     });
                 }
             })
             .map_err(|e| MobileError::Io { message: format!("starting the import worker: {e}") })?
         };
+        import_worker.send(ImportJob::Restore)?;
         job_worker
             .send(LibraryJob::LoadHome { epoch: 0, rebuild: false })
             .map_err(|e| MobileError::Io { message: format!("loading Home: {e}") })?;
         Ok(Arc::new(Self {
+            links,
+            books_dir,
             worker,
             bridge,
             jobs: job_worker,
@@ -548,12 +568,16 @@ impl Library {
         })
     }
 
-    /// Adds a linked book by its display path, reading it where it is.
-    /// `Imported` or `ImportFailed` follows.
-    pub fn link(&self, path: String) -> Result<u64, MobileError> {
-        self.guarded("Library::link", || {
+    pub fn linked_folders(&self) -> Result<Vec<LinkedFolder>, MobileError> {
+        self.guarded("Library::linked_folders", || self.links.folders())
+    }
+
+    /// Apply the documents seen through one or more persisted grants.
+    /// Linked or ImportFailed follows, after the index is saved.
+    pub fn reconcile_links(&self, listings: Vec<LinkedListing>) -> Result<u64, MobileError> {
+        self.guarded("Library::reconcile_links", || {
             let request_id = self.next_request();
-            self.import_jobs.send(ImportJob::Link { request_id, path: PathBuf::from(path) })?;
+            self.import_jobs.send(ImportJob::Link { request_id, listings })?;
             Ok(request_id)
         })
     }
@@ -612,6 +636,9 @@ impl Library {
                     .iter()
                     .find(|book| &book.id == id)
                     .ok_or_else(|| MobileError::UnknownBook { id: id.clone() })?;
+                if !book.path.starts_with(&self.books_dir) {
+                    return Err(MobileError::InvalidInput { message: "cannot delete a linked book".into() });
+                }
                 items.push(DeleteItem::book(book));
             }
             let seq = self.next_request();
@@ -623,8 +650,12 @@ impl Library {
     /// Deletes a folder through the library worker.
     pub fn delete_folder(&self, path: String) -> Result<u64, MobileError> {
         self.guarded("Library::delete_folder", || {
+            let path = verso_core::library::collections::normalize(std::path::Path::new(&path));
+            if path == self.books_dir || !path.starts_with(&self.books_dir) {
+                return Err(MobileError::InvalidInput { message: "cannot delete an external folder".into() });
+            }
             let seq = self.next_request();
-            self.worker.delete_files(DeleteRequest { seq, operation: DeleteOperation::Folder(PathBuf::from(path)) });
+            self.worker.delete_files(DeleteRequest { seq, operation: DeleteOperation::Folder(path) });
             Ok(seq)
         })
     }

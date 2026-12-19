@@ -44,7 +44,7 @@ pub use settings::{
     BarItem, BarSettings, PageLayoutSettings, ParagraphsMode, PhoneSettings, ProgressLineMode, TapZone, TextAlignment,
     Theme, TypographySettings,
 };
-pub use source::{BookSource, SourceStamp};
+pub use source::{BookSource, LinkedDocument, LinkedFolder, LinkedListing};
 pub use stats::{
     Stats, StatsBar, StatsBook, StatsBookFilter, StatsEvent, StatsGoal, StatsGoalKind, StatsOverview, StatsSpan,
     StatsTotals,
