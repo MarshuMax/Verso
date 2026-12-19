@@ -7,7 +7,8 @@ use std::sync::{Arc, OnceLock};
 use fluent_bundle::FluentValue;
 use verso_core::i18n::{L10n, RawLocales, Registry};
 
-pub(crate) use verso_core::i18n::DEFAULT_CODE;
+/// Saved language choice meaning the phone's languages decide.
+pub(crate) const FOLLOW_PHONE: &str = "phone";
 
 const RAW_LOCALES: RawLocales = include!(concat!(env!("OUT_DIR"), "/locales.rs"));
 
@@ -31,6 +32,49 @@ pub(crate) fn locales() -> &'static [L10n] {
 pub struct LocaleInfo {
     pub code: String,
     pub name: String,
+}
+
+/// What a saved language choice resolves to in this build.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct LanguageResolution {
+    /// The supported locale code the interface uses.
+    pub code: String,
+    /// That locale's own name, such as "English" or "Español".
+    pub name: String,
+    /// False when the choice wasn't translated and English was used instead.
+    pub matched: bool,
+}
+
+/// Every language compiled into the app, English first.
+#[uniffi::export]
+pub fn supported_locales() -> Vec<LocaleInfo> {
+    locales().iter().map(|l10n| LocaleInfo { code: l10n.code().to_owned(), name: l10n.name().to_owned() }).collect()
+}
+
+/// Resolves an explicit language code or `phone` against the phone's languages
+/// in order, falling back to English.
+#[uniffi::export]
+pub fn resolve_language(choice: String, phone_locales: Vec<String>) -> LanguageResolution {
+    resolve_in(&REGISTRY, &choice, &phone_locales)
+}
+
+fn resolve_in(registry: &'static Registry, choice: &str, phone_locales: &[String]) -> LanguageResolution {
+    let text =
+        |l10n: L10n| LanguageResolution { code: l10n.code().to_owned(), name: l10n.name().to_owned(), matched: true };
+    let english = || {
+        let l10n = registry.english();
+        LanguageResolution { code: l10n.code().to_owned(), name: l10n.name().to_owned(), matched: false }
+    };
+    let trimmed = choice.trim();
+    if trimmed.is_empty() || trimmed.eq_ignore_ascii_case(FOLLOW_PHONE) {
+        for tag in phone_locales {
+            if let Some(l10n) = registry.find(tag) {
+                return text(l10n);
+            }
+        }
+        return english();
+    }
+    registry.find(trimmed).map(text).unwrap_or_else(english)
 }
 
 /// The interface messages in one language, backed by Fluent.
@@ -75,7 +119,7 @@ impl Strings {
 
     /// Every language compiled into the app, English first.
     pub fn locales(&self) -> Vec<LocaleInfo> {
-        locales().iter().map(|l10n| LocaleInfo { code: l10n.code().to_owned(), name: l10n.name().to_owned() }).collect()
+        supported_locales()
     }
 }
 
@@ -94,7 +138,56 @@ mod tests {
         let unknown = Strings::new("xx-YY".into());
         assert_eq!(unknown.code(), "en");
         assert_eq!(unknown.name(), "English");
-        assert_eq!(english.locales(), vec![LocaleInfo { code: "en".into(), name: "English".into() }]);
+        assert_eq!(
+            english.locales().first(),
+            Some(&LocaleInfo { code: "en".into(), name: "English".into() }),
+            "English is always the first supported locale"
+        );
+        let unsupported = resolve_language("xx-YY".into(), Vec::new());
+        assert_eq!(unsupported, LanguageResolution { code: "en".into(), name: "English".into(), matched: false });
+    }
+
+    const FIXTURE_RAW: RawLocales = &[
+        ("en", "English", include_str!("../locales/en.ftl")),
+        ("es", "Español", include_str!("../tests/fixtures/es.ftl")),
+    ];
+    static FIXTURE_REGISTRY: Registry = Registry::new(FIXTURE_RAW);
+
+    #[test]
+    fn fixture_spanish_messages_and_missing_message_fallback() {
+        let spanish = FIXTURE_REGISTRY.locale("es");
+        assert_eq!(spanish.code(), "es");
+        assert_eq!(spanish.name(), "Español");
+        assert_eq!(spanish.t("nav-home"), "Inicio");
+        assert_eq!(spanish.t("settings-mode-light"), "Claro");
+        assert_eq!(spanish.count("stats-days", 1), "1 día");
+        assert_eq!(spanish.count("stats-days", 2), "2 días");
+        // Messages the fixture doesn't translate show English.
+        let english = REGISTRY.english();
+        assert_eq!(spanish.t("settings-license-agpl"), english.t("settings-license-agpl"));
+        assert_eq!(
+            spanish.t("settings-license-agpl"),
+            "Verso is free software under the GNU Affero General Public License 3.0 or later."
+        );
+    }
+
+    #[test]
+    fn language_choice_prefers_explicit_then_phone_order_then_english() {
+        let resolve = |choice: &str, phone: &[&str]| {
+            let phone: Vec<String> = phone.iter().map(|tag| (*tag).to_owned()).collect();
+            resolve_in(&FIXTURE_REGISTRY, choice, &phone)
+        };
+        assert_eq!(resolve("es", &[]).code, "es");
+        assert!(resolve("es-MX", &[]).matched, "a regional tag matches its base language");
+        assert!(!resolve("", &[]).matched);
+        assert_eq!(resolve("phone", &["de", "es"]).code, "es");
+        assert_eq!(resolve("phone", &["de", "es"]).name, "Español");
+        assert_eq!(resolve("phone", &["de"]).code, "en");
+        assert!(!resolve("phone", &["de"]).matched);
+        assert_eq!(resolve("phone", &[]).code, "en");
+        assert_eq!(resolve("fr", &["es"]).code, "en", "an unsupported explicit choice doesn't fall through to phone");
+        assert!(!resolve("fr", &["es"]).matched);
+        assert!(resolve("en", &[]).matched);
     }
 
     #[test]

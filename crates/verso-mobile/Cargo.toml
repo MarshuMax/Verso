@@ -30,6 +30,7 @@ verso-core = { path = "../verso-core", features = ["test-support"] }
 
 [features]
 uniffi-bindgen = ["uniffi/cli"]
+fixture-locale = []
 
 [[bin]]
 name = "uniffi-bindgen"

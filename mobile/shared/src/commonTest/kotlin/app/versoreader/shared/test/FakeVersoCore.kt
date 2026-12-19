@@ -1,5 +1,7 @@
 package app.versoreader.shared.test
 
+import app.versoreader.shared.core.AppearanceMode
+import app.versoreader.shared.core.AppearancePalette
 import app.versoreader.shared.core.BarItem
 import app.versoreader.shared.core.BarSettings
 import app.versoreader.shared.core.BatteryReading
@@ -22,6 +24,8 @@ import app.versoreader.shared.core.LibrarySnapshot
 import app.versoreader.shared.core.LibraryStatus
 import app.versoreader.shared.core.LinkedFolder
 import app.versoreader.shared.core.LinkedScan
+import app.versoreader.shared.core.LocaleInfo
+import app.versoreader.shared.core.LanguageResolution
 import app.versoreader.shared.core.LookupResult
 import app.versoreader.shared.core.OpenReaderResult
 import app.versoreader.shared.core.PageLayoutSettings
@@ -109,6 +113,40 @@ class FakeVersoCore : VersoCore {
     }
 
     override suspend fun availableFonts(): List<String> = fonts
+
+    /** Interface languages this fake build ships; tests can add fixture ones. */
+    var locales: List<LocaleInfo> = listOf(LocaleInfo("en", "English"))
+    val appliedLanguages = mutableListOf<String>()
+
+    private fun resolveIn(choice: String, phoneLocales: List<String>): LanguageResolution {
+        fun find(tag: String): LocaleInfo? {
+            val trimmed = tag.trim()
+            if (trimmed.isEmpty()) return null
+            val base = trimmed.split('-', '_').first()
+            return locales.firstOrNull { it.code.equals(trimmed, ignoreCase = true) }
+                ?: locales.firstOrNull { it.code.equals(base, ignoreCase = true) }
+        }
+        fun matched(locale: LocaleInfo) = LanguageResolution(locale.code, locale.name, matched = true)
+        val english = locales.firstOrNull { it.code == "en" } ?: LocaleInfo("en", "English")
+        val trimmed = choice.trim()
+        if (trimmed.isEmpty() || trimmed.equals("phone", ignoreCase = true)) {
+            for (tag in phoneLocales) find(tag)?.let { return matched(it) }
+            return LanguageResolution(english.code, english.name, matched = false)
+        }
+        return find(trimmed)?.let(::matched)
+            ?: LanguageResolution(english.code, english.name, matched = false)
+    }
+
+    override suspend fun interfaceLocales(): List<LocaleInfo> = locales
+
+    override suspend fun resolveLanguage(choice: String, phoneLocales: List<String>): LanguageResolution =
+        resolveIn(choice, phoneLocales)
+
+    override suspend fun applyAppLanguage(choice: String, phoneLocales: List<String>): LanguageResolution {
+        val resolution = resolveIn(choice, phoneLocales)
+        appliedLanguages += resolution.code
+        return resolution
+    }
 
     override suspend fun bookDetails(id: String): BookDetails? =
         detailsById[id] ?: librarySnapshot.value?.books?.firstOrNull { it.id == id }?.let { book ->
@@ -276,5 +314,7 @@ private fun defaultPhoneSettings() = PhoneSettings(
     ),
     tapZones = TapZone.Standard,
     theme = Theme.Light,
-    language = "en",
+    appPalette = AppearancePalette.Modern,
+    appMode = AppearanceMode.System,
+    language = "phone",
 )

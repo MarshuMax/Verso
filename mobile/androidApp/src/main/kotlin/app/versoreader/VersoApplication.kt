@@ -7,10 +7,12 @@ import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.ProcessLifecycleOwner
 import app.versoreader.shared.core.AndroidBatteryMonitor
 import app.versoreader.shared.core.AndroidBookSource
+import app.versoreader.shared.core.AndroidLanguagePlatform
 import app.versoreader.shared.core.AndroidNetworkMonitor
 import app.versoreader.shared.core.AndroidSharing
 import app.versoreader.shared.core.AndroidVersoCore
 import app.versoreader.shared.core.BatteryMonitor
+import app.versoreader.shared.core.LanguagePlatform
 import app.versoreader.shared.core.Sharing
 import app.versoreader.shared.core.VersoCore
 import app.versoreader.shared.covers.CoverLoader
@@ -52,6 +54,11 @@ class VersoApplication : Application() {
         private set
     lateinit var battery: BatteryMonitor
         private set
+    val languagePlatform: LanguagePlatform by lazy { AndroidLanguagePlatform(this) }
+    val appVersion: String by lazy {
+        @Suppress("DEPRECATION")
+        packageManager.getPackageInfo(packageName, 0).versionName ?: ""
+    }
 
     private val _coreGeneration = MutableStateFlow(0)
     internal val coreGeneration: StateFlow<Int> = _coreGeneration.asStateFlow()

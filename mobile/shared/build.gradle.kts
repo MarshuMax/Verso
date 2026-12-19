@@ -9,10 +9,15 @@ plugins {
 
 val repoRoot: File = rootProject.projectDir.parentFile
 val rustProfile = "mobile"
-val jniLibsDir = layout.buildDirectory.dir("generated/jniLibs")
+val debugJniLibsDir = layout.buildDirectory.dir("generated/jniLibsDebug")
+val releaseJniLibsDir = layout.buildDirectory.dir("generated/jniLibsRelease")
 val bindingsDir = layout.buildDirectory.dir("generated/uniffi")
 
-val buildRustAndroid = tasks.register<Exec>("buildRustAndroid") {
+fun registerRustAndroid(
+    name: String,
+    out: Provider<Directory>,
+    features: List<String>,
+) = tasks.register<Exec>(name) {
     group = "rust"
     description = "Builds verso-mobile with cargo-ndk for arm64-v8a and x86_64"
     workingDir = repoRoot
@@ -20,24 +25,35 @@ val buildRustAndroid = tasks.register<Exec>("buildRustAndroid") {
     inputs.file(repoRoot.resolve("Cargo.toml"))
     inputs.file(repoRoot.resolve("Cargo.lock"))
     inputs.file(repoRoot.resolve(".cargo/config.toml"))
-    outputs.dir(jniLibsDir)
+    outputs.dir(out)
     outputs.upToDateWhen { false }
-    commandLine(
+    val args = mutableListOf(
         "cargo", "ndk",
         "-t", "arm64-v8a",
         "-t", "x86_64",
-        "-o", jniLibsDir.get().asFile.absolutePath,
+        "-o", out.get().asFile.absolutePath,
         "build",
         "-p", "verso-mobile",
         "--lib",
         "--profile", rustProfile,
     )
+    if (features.isNotEmpty()) {
+        args += "--features"
+        args += features.joinToString(",")
+    }
+    commandLine(args)
 }
+
+val buildRustAndroidDebug = registerRustAndroid(
+    "buildRustAndroidDebug", debugJniLibsDir, listOf("fixture-locale"),
+)
+val buildRustAndroidRelease = registerRustAndroid(
+    "buildRustAndroidRelease", releaseJniLibsDir, emptyList(),
+)
 
 val generateUniffiBindings = tasks.register<Exec>("generateUniffiBindings") {
     group = "rust"
     description = "Generates Kotlin bindings for verso-mobile with UniFFI"
-    dependsOn(buildRustAndroid)
     workingDir = repoRoot
     inputs.dir(repoRoot.resolve("crates/verso-mobile/src"))
     inputs.file(repoRoot.resolve("crates/verso-mobile/Cargo.toml"))

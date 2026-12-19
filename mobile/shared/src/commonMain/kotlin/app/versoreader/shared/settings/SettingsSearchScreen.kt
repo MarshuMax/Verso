@@ -58,6 +58,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import app.versoreader.shared.core.AppLanguageState
 import app.versoreader.shared.core.PhoneSettings
 import app.versoreader.shared.design.AccessibilityAnnouncement
 import app.versoreader.shared.design.Layout
@@ -110,10 +111,12 @@ internal fun SettingsSearchScreen(
     fonts: List<String>,
     origin: SettingsOrigin,
     actions: SettingsActions,
+    language: AppLanguageState = AppLanguageState(),
+    version: String = "",
 ) {
     val strings = LocalStrings.current
-    val entries = remember(strings, settings, fonts, origin) {
-        settingsSearchEntries(strings, settings, fonts, origin)
+    val entries = remember(strings, settings, fonts, origin, language, version) {
+        settingsSearchEntries(strings, settings, fonts, origin, language, version)
     }
     val results = remember(entries, query) { searchSettings(entries, query) }
     val popular = remember(entries) { popularSettings(entries) }

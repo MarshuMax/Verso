@@ -41,14 +41,14 @@ pub use reader::{
     SelectionHandle, SelectionHandleGeometry, SelectionRect, note_limit,
 };
 pub use settings::{
-    BarItem, BarSettings, PageLayoutSettings, ParagraphsMode, PhoneSettings, ProgressLineMode, TapZone, TextAlignment,
-    Theme, TypographySettings,
+    AppearanceMode, AppearancePalette, BarItem, BarSettings, PageLayoutSettings, ParagraphsMode, PhoneSettings,
+    ProgressLineMode, TapZone, TextAlignment, Theme, TypographySettings,
 };
 pub use source::{BookSource, LinkFailure, LinkedDocument, LinkedFolder, LinkedListing};
 pub use stats::{
     Stats, StatsBar, StatsBook, StatsBookFilter, StatsEvent, StatsGoal, StatsGoalKind, StatsOverview, StatsSpan,
     StatsTotals,
 };
-pub use strings::{LocaleInfo, Strings};
+pub use strings::{LanguageResolution, LocaleInfo, Strings, resolve_language, supported_locales};
 
 uniffi::setup_scaffolding!();

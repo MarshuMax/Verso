@@ -83,6 +83,15 @@ interface VersoCore {
     /** Saves phone settings and returns the normalized result; null when it failed. */
     suspend fun updateSettings(settings: PhoneSettings): PhoneSettings?
 
+    /** Every interface language compiled into the app, English first. */
+    suspend fun interfaceLocales(): List<LocaleInfo>
+
+    /** Resolves a language choice against the phone's languages without switching strings. */
+    suspend fun resolveLanguage(choice: String, phoneLocales: List<String>): LanguageResolution
+
+    /** Resolves a language choice and switches the app's strings live; returns the resolution. */
+    suspend fun applyAppLanguage(choice: String, phoneLocales: List<String>): LanguageResolution
+
     /** The registered book font family names, sorted; asks the book thread to load fonts when needed. */
     suspend fun availableFonts(): List<String>
 

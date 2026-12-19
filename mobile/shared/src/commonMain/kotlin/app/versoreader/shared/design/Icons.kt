@@ -54,14 +54,97 @@ object VersoIcons {
     )
     val Minus = outline("Minus", "M5 12h14")
     val Plus = outline("Plus", "M5 12h14", "M12 5v14")
+    val Palette = icon(
+        "Palette",
+        listOf("M12 22a1 1 0 0 1 0-20 10 9 0 0 1 10 9 5 5 0 0 1-5 5h-2.25a1.75 1.75 0 0 0-1.4 2.8l.3.4a1.75 1.75 0 0 1-1.4 2.8z"),
+        listOf(
+            "M14 6.5a0.5 0.5 0 1 1-1 0 0.5 0.5 0 1 1 1 0z",
+            "M18 10.5a0.5 0.5 0 1 1-1 0 0.5 0.5 0 1 1 1 0z",
+            "M7 12.5a0.5 0.5 0 1 1-1 0 0.5 0.5 0 1 1 1 0z",
+            "M9 7.5a0.5 0.5 0 1 1-1 0 0.5 0.5 0 1 1 1 0z",
+        ),
+    )
+    val Languages = outline(
+        "Languages",
+        "m5 8 6 6",
+        "m4 14 6-6 2-3",
+        "M2 5h12",
+        "M7 2h1",
+        "m22 22-5-10-5 10",
+        "M14 18h6",
+    )
+    val HelpCircle = outline(
+        "HelpCircle",
+        "M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0",
+        "M9 9.5a3 2.5 0 0 1 6 0c0 2-2 2-3 3.5",
+        "M12 17h.01",
+    )
+    val Info = outline(
+        "Info",
+        "M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0",
+        "M12 16v-4",
+        "M12 8h.01",
+    )
+    val ScrollText = outline(
+        "ScrollText",
+        "M15 12h-5",
+        "M15 8h-5",
+        "M19 17V5a2 2 0 0 0-2-2H4",
+        "M8 21h12a2 2 0 0 0 2-2v-1a1 1 0 0 0-1-1H11a1 1 0 0 0-1 1v1a2 2 0 1 1-4 0V5a2 2 0 1 0-4 0v2a1 1 0 0 0 1 1h3",
+    )
+    val Heart = outline(
+        "Heart",
+        "M2 9.5a5.5 5.5 0 0 1 9.591-3.676.56.56 0 0 0 .818 0A5.49 5.49 0 0 1 22 9.5c0 2.29-1.5 4-3 5.5l-5.492 5.313a2 2 0 0 1-3 .019L5 15c-1.5-1.5-3-3.2-3-5.5",
+    )
+    val Sun = outline(
+        "Sun",
+        "M16 12a4 4 0 1 1-8 0 4 4 0 1 1 8 0",
+        "M12 2v2",
+        "M12 20v2",
+        "m4.93 4.93 1.41 1.41",
+        "m17.66 17.66 1.41 1.41",
+        "M2 12h2",
+        "M20 12h2",
+        "m6.34 17.66-1.41 1.41",
+        "m19.07 4.93-1.41 1.41",
+    )
+    val Moon = outline(
+        "Moon",
+        "M20.985 12.486a9 9 0 1 1-9.473-9.472c.405-.022.617.46.402.803a6 6 0 0 0 8.268 8.268c.344-.215.825-.004.803.401",
+    )
+    val Smartphone = outline(
+        "Smartphone",
+        "M8 2h8a2 2 0 0 1 2 2v16a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2z",
+        "M12 18h.01",
+    )
+    val Monitor = outline(
+        "Monitor",
+        "M4 3h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z",
+        "M8 21h8",
+        "M12 17v4",
+    )
+    val ExternalLink = outline(
+        "ExternalLink",
+        "M15 3h6v6",
+        "M10 14 21 3",
+        "M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6",
+    )
 
-    private fun outline(name: String, vararg paths: String): ImageVector =
+    private fun outline(name: String, vararg paths: String): ImageVector = icon(name, paths.toList())
+
+    private fun icon(name: String, strokes: List<String>, fills: List<String> = emptyList()): ImageVector =
         ImageVector.Builder(name, 22.dp, 22.dp, 24f, 24f).apply {
-            paths.forEach {
+            strokes.forEach {
                 addPath(
                     PathParser().parsePathString(it).toNodes(),
                     stroke = SolidColor(Color.Black), strokeLineWidth = 2f,
                     strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round,
+                )
+            }
+            fills.forEach {
+                addPath(
+                    PathParser().parsePathString(it).toNodes(),
+                    fill = SolidColor(Color.Black),
                 )
             }
         }.build()

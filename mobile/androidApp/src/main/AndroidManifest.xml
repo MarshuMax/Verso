@@ -18,6 +18,7 @@
         android:theme="@style/Theme.Verso">
         <activity
             android:name=".MainActivity"
+            android:configChanges="locale|layoutDirection"
             android:exported="true"
             android:launchMode="singleTask">
             <intent-filter>

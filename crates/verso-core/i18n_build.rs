@@ -14,9 +14,15 @@ use std::path::{Path, PathBuf};
 /// Embeds and validates this crate's `locales/<code>.ftl` files into
 /// `$OUT_DIR/locales.rs`.
 pub fn embed_locales() {
+    embed_locales_with(&[]);
+}
+
+/// Like [`embed_locales`], plus extra `(code, path)` locale files a non-release
+/// build feature adds (such as test fixture translations).
+pub fn embed_locales_with(extra: &[(&str, PathBuf)]) {
     let dir = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap()).join("locales");
     println!("cargo:rerun-if-changed={}", dir.display());
-    let locales: Vec<(String, PathBuf)> = std::fs::read_dir(&dir)
+    let mut locales: Vec<(String, PathBuf)> = std::fs::read_dir(&dir)
         .unwrap_or_else(|e| panic!("reading {}: {e}", dir.display()))
         .filter_map(Result::ok)
         .map(|e| e.path())
@@ -26,6 +32,11 @@ pub fn embed_locales() {
         .filter(|(code, _)| !code.starts_with("._"))
         .collect();
     assert!(locales.iter().any(|(code, _)| code == "en"), "{} is missing", dir.join("en.ftl").display());
+    for &(code, ref path) in extra {
+        println!("cargo:rerun-if-changed={}", path.display());
+        assert!(!locales.iter().any(|(existing, _)| existing == code), "locale {code} is defined twice");
+        locales.push((code.to_owned(), path.clone()));
+    }
     let mut locales: Vec<(String, PathBuf, String)> = locales
         .into_iter()
         .map(|(code, path)| {

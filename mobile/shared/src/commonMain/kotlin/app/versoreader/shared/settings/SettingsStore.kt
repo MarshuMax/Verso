@@ -1,5 +1,7 @@
 package app.versoreader.shared.settings
 
+import app.versoreader.shared.core.AppearanceMode
+import app.versoreader.shared.core.AppearancePalette
 import app.versoreader.shared.core.PhoneSettings
 import app.versoreader.shared.core.Theme
 import app.versoreader.shared.core.VersoCore
@@ -15,8 +17,8 @@ import kotlinx.coroutines.sync.withLock
  * The reader's quick sheet and the Settings pages share it, so a change in either
  * shows in both and rapid edits serialize instead of overwriting one another.
  */
-class SettingsStore(private val core: VersoCore) {
-    private val _settings = MutableStateFlow<PhoneSettings?>(null)
+class SettingsStore(private val core: VersoCore, initial: PhoneSettings? = null) {
+    private val _settings = MutableStateFlow(initial)
     val settings: StateFlow<PhoneSettings?> = _settings.asStateFlow()
 
     private val _fonts = MutableStateFlow<List<String>>(emptyList())
@@ -68,6 +70,12 @@ internal const val MARGINS_MIN = 2
 internal const val MARGINS_MAX = 20
 
 internal fun PhoneSettings.withTheme(theme: Theme) = copy(theme = theme)
+
+internal fun PhoneSettings.withAppPalette(palette: AppearancePalette) = copy(appPalette = palette)
+
+internal fun PhoneSettings.withAppMode(mode: AppearanceMode) = copy(appMode = mode)
+
+internal fun PhoneSettings.withLanguage(language: String) = copy(language = language)
 
 internal fun PhoneSettings.withFont(font: String) = copy(typography = typography.copy(font = font))
 

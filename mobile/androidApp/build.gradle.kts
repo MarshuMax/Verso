@@ -7,7 +7,8 @@ plugins {
     alias(libs.plugins.composeCompiler)
 }
 
-val sharedJniLibs = project(":shared").layout.buildDirectory.dir("generated/jniLibs")
+val sharedJniLibsDebug = project(":shared").layout.buildDirectory.dir("generated/jniLibsDebug")
+val sharedJniLibsRelease = project(":shared").layout.buildDirectory.dir("generated/jniLibsRelease")
 val repoRoot: File = rootProject.projectDir.parentFile
 val engineAssetsDir = layout.buildDirectory.dir("generated/engineAssets")
 val appVersion = Regex("(?m)^version\\s*=\\s*\"([^\"]+)\"")
@@ -15,7 +16,7 @@ val appVersion = Regex("(?m)^version\\s*=\\s*\"([^\"]+)\"")
 
 val stageEngineAssets = tasks.register<Sync>("stageEngineAssets") {
     group = "build"
-    description = "Stages crengine's CSS and hyphenation patterns and Verso's book fonts as APK assets"
+    description = "Stages crengine's CSS and hyphenation patterns, Verso's book fonts and bundled license texts as APK assets"
     from(repoRoot.resolve("third_party/crengine/cr3gui/data")) {
         include("epub.css", "html5.css", "fb2.css", "hyph/**")
         into("engine/cre")
@@ -26,6 +27,39 @@ val stageEngineAssets = tasks.register<Sync>("stageEngineAssets") {
     }
     from(repoRoot.resolve("assets/fonts/Literata-LICENSE.txt")) {
         into("licenses")
+    }
+    val licenses = listOf(
+        "LICENSE" to "Verso-LICENSE.txt",
+        "NOTICE.md" to "NOTICE.txt",
+        "third_party/crengine/cr3gui/COPYING" to "GPL-2.0.txt",
+        "third_party/mupdf/COPYING" to "MuPDF-AGPL-3.0.txt",
+        "third_party/mupdf/thirdparty/jbig2dec/COPYING" to "jbig2dec-COPYING.txt",
+        "third_party/mupdf/thirdparty/openjpeg/LICENSE" to "OpenJPEG-LICENSE.txt",
+        "third_party/mupdf/resources/fonts/urw/OFL.txt" to "MuPDF-URW-OFL.txt",
+        "third_party/freetype/LICENSE.TXT" to "FreeType-LICENSE.txt",
+        "third_party/freetype/docs/FTL.TXT" to "FreeType-FTL.txt",
+        "third_party/fribidi/COPYING" to "FriBidi-LGPL-2.1.txt",
+        "third_party/harfbuzz/COPYING" to "HarfBuzz-COPYING.txt",
+        "third_party/libunibreak/LICENCE" to "libunibreak-LICENCE.txt",
+        "third_party/zlib/LICENSE" to "zlib-LICENSE.txt",
+        "third_party/libpng/LICENSE" to "libpng-LICENSE.txt",
+        "third_party/libjpeg-turbo/LICENSE.md" to "libjpeg-turbo-LICENSE.md",
+        "third_party/libjpeg-turbo/README.ijg" to "libjpeg-turbo-README.ijg.txt",
+        "third_party/libwebp/COPYING" to "libwebp-COPYING.txt",
+        "third_party/libwebp/PATENTS" to "libwebp-PATENTS.txt",
+        "third_party/utf8proc/LICENSE.md" to "utf8proc-LICENSE.md",
+        "third_party/xxhash/LICENSE" to "xxHash-LICENSE.txt",
+        "third_party/hunspell/COPYING.MPL" to "Hunspell-MPL-1.1.txt",
+        "third_party/hunspell/license.hunspell" to "Hunspell-license.txt",
+        "third_party/hunspell/license.myspell" to "MySpell-license.txt",
+        "crates/crengine-sys/lunasvg/LICENSE" to "LunaSVG-LICENSE.txt",
+        "crates/crengine-sys/lunasvg/3rdparty/plutovg/FTL.TXT" to "plutovg-FTL.txt",
+    )
+    for ((source, name) in licenses) {
+        from(repoRoot.resolve(source)) {
+            into("licenses")
+            rename { name }
+        }
     }
     into(engineAssetsDir)
 }
@@ -67,7 +101,8 @@ android {
 
 androidComponents {
     onVariants { variant ->
-        variant.sources.jniLibs?.addStaticSourceDirectory(sharedJniLibs.get().asFile.absolutePath)
+        val jniLibs = if (variant.buildType == "debug") sharedJniLibsDebug else sharedJniLibsRelease
+        variant.sources.jniLibs?.addStaticSourceDirectory(jniLibs.get().asFile.absolutePath)
         variant.sources.assets?.addStaticSourceDirectory(engineAssetsDir.get().asFile.absolutePath)
     }
 }
@@ -83,7 +118,13 @@ kotlin {
 }
 
 tasks.named("preBuild") {
-    dependsOn(":shared:buildRustAndroid", stageEngineAssets)
+    dependsOn(stageEngineAssets)
+}
+tasks.matching { it.name == "preDebugBuild" }.configureEach {
+    dependsOn(":shared:buildRustAndroidDebug")
+}
+tasks.matching { it.name == "preReleaseBuild" }.configureEach {
+    dependsOn(":shared:buildRustAndroidRelease")
 }
 
 dependencies {

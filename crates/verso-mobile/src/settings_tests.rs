@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use verso_core::paths::CorePaths;
 
-use crate::settings::{SavedSettings, Theme};
+use crate::settings::{AppearanceMode, AppearancePalette, SavedSettings, Theme};
 
 fn phone_test_paths(root: &std::path::Path) -> Arc<CorePaths> {
     let config = crate::app::AppConfig {
@@ -85,4 +85,102 @@ fn invalid_settings_field_only_resets_that_field_and_keeps_unknown_keys() {
     assert_eq!(loaded.language, "en");
     assert_eq!(loaded.page_layout.margins.sides, 5);
     assert_eq!(loaded.extra.get("future_key"), Some(&serde_json::json!(7)));
+    assert_eq!(loaded.app_palette, AppearancePalette::Modern);
+    assert_eq!(loaded.app_mode, AppearanceMode::System);
+}
+
+#[test]
+fn old_settings_files_keep_their_values_and_gain_defaulted_appearance() {
+    let dir = tempfile::tempdir().unwrap();
+    let paths = phone_test_paths(dir.path());
+    std::fs::create_dir_all(&paths.data).unwrap();
+    let path = paths.data.join("settings.json");
+    // A file written before appearance and language choices existed.
+    std::fs::write(
+        &path,
+        r#"{
+            "typography": {"font": "Literata", "size_pt": 17.0},
+            "page_layout": {"margins": {"sides": 7}},
+            "theme": "sepia",
+            "language": "en",
+            "progress_sync": {"on": true, "username": "alice"},
+            "future_key": [1, 2, 3]
+        }"#,
+    )
+    .unwrap();
+    let saved = SavedSettings::load(paths.clone());
+    let loaded = saved.get();
+    assert_eq!(loaded.typography.font, "Literata");
+    assert_eq!(loaded.typography.size_pt, 17.0);
+    assert_eq!(loaded.page_layout.margins.sides, 7);
+    assert_eq!(loaded.theme, Theme::Sepia, "reading paper is kept");
+    assert_eq!(loaded.language, "en", "an explicit saved language is kept");
+    assert!(loaded.progress_sync.on);
+    assert_eq!(loaded.progress_sync.username, "alice");
+    assert_eq!(loaded.app_palette, AppearancePalette::Modern);
+    assert_eq!(loaded.app_mode, AppearanceMode::System);
+    assert_eq!(loaded.extra.get("future_key"), Some(&serde_json::json!([1, 2, 3])));
+
+    // Saving an unrelated edit doesn't rewrite the old values.
+    saved.update(|file| file.theme = Theme::Dark).unwrap();
+    let updated = saved.get();
+    assert_eq!(updated.typography.font, "Literata");
+    assert_eq!(updated.language, "en");
+    assert_eq!(updated.extra.get("future_key"), Some(&serde_json::json!([1, 2, 3])));
+    assert_eq!(updated.app_palette, AppearancePalette::Modern);
+    assert_eq!(updated.app_mode, AppearanceMode::System);
+    assert_eq!(updated.theme, Theme::Dark);
+}
+
+#[test]
+fn appearance_settings_round_trip_and_language_choices_normalize() {
+    let dir = tempfile::tempdir().unwrap();
+    let paths = phone_test_paths(dir.path());
+    std::fs::create_dir_all(&paths.data).unwrap();
+    let fresh = SavedSettings::load(paths.clone()).get();
+    assert_eq!(fresh.language, "phone", "new installs follow the phone by default");
+    assert_eq!(fresh.app_palette, AppearancePalette::Modern);
+    assert_eq!(fresh.app_mode, AppearanceMode::System);
+    assert_eq!(fresh.theme, Theme::Light, "reading paper is independent");
+
+    let saved = SavedSettings::load(paths.clone());
+    saved
+        .update(|file| {
+            file.app_palette = AppearancePalette::Warm;
+            file.app_mode = AppearanceMode::Black;
+            file.language = "PHONE".into();
+        })
+        .unwrap();
+    let updated = saved.get();
+    assert_eq!(updated.app_palette, AppearancePalette::Warm);
+    assert_eq!(updated.app_mode, AppearanceMode::Black);
+    assert_eq!(updated.language, "phone");
+    assert_eq!(updated.theme, Theme::Light);
+    let raw: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(paths.data.join("settings.json")).unwrap()).unwrap();
+    assert_eq!(raw["app_palette"], "warm");
+    assert_eq!(raw["app_mode"], "black");
+    assert_eq!(raw["language"], "phone");
+    assert_eq!(raw["theme"], "light");
+    let reloaded = SavedSettings::load(paths).get();
+    assert_eq!(reloaded, updated);
+}
+
+#[test]
+fn invalid_appearance_field_resets_only_that_field() {
+    let dir = tempfile::tempdir().unwrap();
+    let paths = phone_test_paths(dir.path());
+    std::fs::create_dir_all(&paths.data).unwrap();
+    let path = paths.data.join("settings.json");
+    std::fs::write(
+        &path,
+        r#"{"app_palette":"warm","app_mode":"sepia","theme":"sepia","language":"phone","future_key":9}"#,
+    )
+    .unwrap();
+    let loaded = SavedSettings::load(paths).get();
+    assert_eq!(loaded.app_palette, AppearancePalette::Warm);
+    assert_eq!(loaded.app_mode, AppearanceMode::System, "invalid app mode resets to its default");
+    assert_eq!(loaded.theme, Theme::Sepia, "reading paper is untouched");
+    assert_eq!(loaded.language, "phone");
+    assert_eq!(loaded.extra.get("future_key"), Some(&serde_json::json!(9)));
 }

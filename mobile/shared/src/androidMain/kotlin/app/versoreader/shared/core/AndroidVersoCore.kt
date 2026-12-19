@@ -22,6 +22,8 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.coroutines.resume
 import uniffi.verso_mobile.App
 import uniffi.verso_mobile.AppConfig
+import uniffi.verso_mobile.AppearanceMode as RustAppearanceMode
+import uniffi.verso_mobile.AppearancePalette as RustAppearancePalette
 import uniffi.verso_mobile.BarItem as RustBarItem
 import uniffi.verso_mobile.BarSettings as RustBarSettings
 import uniffi.verso_mobile.BookDetails as RustBookDetails
@@ -53,7 +55,9 @@ import uniffi.verso_mobile.LibraryStatus as RustLibraryStatus
 import uniffi.verso_mobile.LinkFailure as RustLinkFailure
 import uniffi.verso_mobile.LinkedDocument as RustLinkedDocument
 import uniffi.verso_mobile.LinkedFolder as RustLinkedFolder
+import uniffi.verso_mobile.LanguageResolution as RustLanguageResolution
 import uniffi.verso_mobile.LinkedListing as RustLinkedListing
+import uniffi.verso_mobile.LocaleInfo as RustLocaleInfo
 import uniffi.verso_mobile.LookupBlock as RustLookupBlock
 import uniffi.verso_mobile.LookupBlockKind as RustLookupBlockKind
 import uniffi.verso_mobile.LookupDictionary as RustLookupDictionary
@@ -85,6 +89,8 @@ import uniffi.verso_mobile.TextAlignment as RustTextAlignment
 import uniffi.verso_mobile.Theme as RustTheme
 import uniffi.verso_mobile.TypographySettings as RustTypographySettings
 import uniffi.verso_mobile.Waker
+import uniffi.verso_mobile.resolveLanguage as rustResolveLanguage
+import uniffi.verso_mobile.supportedLocales as rustSupportedLocales
 
 private const val FONTS_WAIT_MS = 10_000L
 
@@ -133,6 +139,8 @@ class AndroidVersoCore(
     override val lookupResults: SharedFlow<LookupResult> = lookups.asSharedFlow()
     private val activeReader = MutableStateFlow<AndroidReaderSession?>(null)
     private var rustStrings: RustStrings? = null
+    private var currentLanguageCode: String? = null
+    private val retiredStrings = mutableListOf<RustStrings>()
     override val reader: StateFlow<ReaderSession?> = activeReader.asStateFlow()
     private val closed = AtomicBoolean(false)
     private val pendingListings = mutableMapOf<Long, CancellableContinuation<LibraryListing?>>()
@@ -328,6 +336,47 @@ class AndroidVersoCore(
             null
         }
     }
+
+    override suspend fun interfaceLocales(): List<LocaleInfo> = onDispatcher {
+        try {
+            rustSupportedLocales().map { LocaleInfo(it.code, it.name) }
+        } catch (e: Exception) {
+            VersoLog.e("VersoCore", "supported_locales failed: $e")
+            listOf(LocaleInfo("en", "English"))
+        }
+    }.orEmpty()
+
+    override suspend fun resolveLanguage(choice: String, phoneLocales: List<String>): LanguageResolution =
+        onDispatcher {
+            try {
+                rustResolveLanguage(choice, phoneLocales).toModel()
+            } catch (e: Exception) {
+                VersoLog.e("VersoCore", "resolve_language failed: $e")
+                LanguageResolution("en", "English", matched = false)
+            }
+        } ?: LanguageResolution("en", "English", matched = false)
+
+    override suspend fun applyAppLanguage(choice: String, phoneLocales: List<String>): LanguageResolution =
+        onDispatcher {
+            val resolution = try {
+                rustResolveLanguage(choice, phoneLocales).toModel()
+            } catch (e: Exception) {
+                VersoLog.e("VersoCore", "resolve_language failed: $e")
+                LanguageResolution("en", "English", matched = false)
+            }
+            if (stringsFlow.value == null || currentLanguageCode != resolution.code) {
+                try {
+                    val strings = RustStrings(resolution.code)
+                    rustStrings?.let { retiredStrings += it }
+                    rustStrings = strings
+                    currentLanguageCode = resolution.code
+                    stringsFlow.value = RustStringsAdapter(strings)
+                } catch (e: Exception) {
+                    VersoLog.e("VersoCore", "switching language failed: $e")
+                }
+            }
+            resolution
+        } ?: LanguageResolution("en", "English", matched = false)
 
     override suspend fun availableFonts(): List<String> {
         fontsRequested.set(true)
@@ -633,10 +682,13 @@ class AndroidVersoCore(
                 stats?.close()
                 app?.close()
                 rustStrings?.close()
+                retiredStrings.forEach { it.close() }
+                retiredStrings.clear()
                 dictionary = null
                 stats = null
                 app = null
                 rustStrings = null
+                currentLanguageCode = null
                 stringsFlow.value = null
                 packsFlow.value = null
                 home.value = null
@@ -670,6 +722,7 @@ class AndroidVersoCore(
             val strings = app.strings()
             rustStrings?.close()
             rustStrings = strings
+            currentLanguageCode = strings.code()
             stringsFlow.value = RustStringsAdapter(strings)
             library = app.library()
             network?.let { monitor ->
@@ -712,6 +765,7 @@ class AndroidVersoCore(
         stats = null
         app = null
         rustStrings = null
+        currentLanguageCode = null
         stringsFlow.value = null
     }
 
@@ -719,6 +773,7 @@ class AndroidVersoCore(
         try {
             val english = RustStrings("en")
             rustStrings = english
+            currentLanguageCode = "en"
             stringsFlow.value = RustStringsAdapter(english)
         } catch (e: Exception) {
             VersoLog.e("VersoCore", "fallback strings failed: $e")
@@ -1269,6 +1324,8 @@ private fun RustPhoneSettings.toModel() = PhoneSettings(
     pageLayout = pageLayout.toModel(),
     tapZones = tapZones.toModel(),
     theme = theme.toModel(),
+    appPalette = appPalette.toModel(),
+    appMode = appMode.toModel(),
     language = language,
 )
 
@@ -1277,6 +1334,8 @@ private fun PhoneSettings.toRust() = RustPhoneSettings(
     pageLayout = pageLayout.toRust(),
     tapZones = tapZones.toRust(),
     theme = theme.toRust(),
+    appPalette = appPalette.toRust(),
+    appMode = appMode.toRust(),
     language = language,
 )
 
@@ -1394,6 +1453,34 @@ private fun Theme.toRust(): RustTheme = when (this) {
     Theme.Sepia -> RustTheme.SEPIA
     Theme.Dark -> RustTheme.DARK
     Theme.Black -> RustTheme.BLACK
+}
+
+private fun RustLanguageResolution.toModel() = LanguageResolution(code, name, matched)
+
+private fun RustLocaleInfo.toModel() = LocaleInfo(code, name)
+
+private fun RustAppearancePalette.toModel(): AppearancePalette = when (this) {
+    RustAppearancePalette.MODERN -> AppearancePalette.Modern
+    RustAppearancePalette.WARM -> AppearancePalette.Warm
+}
+
+private fun AppearancePalette.toRust(): RustAppearancePalette = when (this) {
+    AppearancePalette.Modern -> RustAppearancePalette.MODERN
+    AppearancePalette.Warm -> RustAppearancePalette.WARM
+}
+
+private fun RustAppearanceMode.toModel(): AppearanceMode = when (this) {
+    RustAppearanceMode.SYSTEM -> AppearanceMode.System
+    RustAppearanceMode.LIGHT -> AppearanceMode.Light
+    RustAppearanceMode.DARK -> AppearanceMode.Dark
+    RustAppearanceMode.BLACK -> AppearanceMode.Black
+}
+
+private fun AppearanceMode.toRust(): RustAppearanceMode = when (this) {
+    AppearanceMode.System -> RustAppearanceMode.SYSTEM
+    AppearanceMode.Light -> RustAppearanceMode.LIGHT
+    AppearanceMode.Dark -> RustAppearanceMode.DARK
+    AppearanceMode.Black -> RustAppearanceMode.BLACK
 }
 
 private fun RustTapZone.toModel(): TapZone = when (this) {

@@ -3,12 +3,19 @@ package app.versoreader.shared.settings
 import androidx.lifecycle.viewModelScope
 import app.versoreader.shared.Destination
 import app.versoreader.shared.Tab
+import app.versoreader.shared.core.AppearanceMode
+import app.versoreader.shared.core.AppearancePalette
+import app.versoreader.shared.core.BookItem
+import app.versoreader.shared.core.FOLLOW_PHONE
+import app.versoreader.shared.core.LibrarySnapshot
+import app.versoreader.shared.core.LocaleInfo
 import app.versoreader.shared.core.ReaderScreen
 import app.versoreader.shared.core.Theme
 import app.versoreader.shared.destination
 import app.versoreader.shared.reader.ReaderSheet
 import app.versoreader.shared.settingsScrollKey
 import app.versoreader.shared.reader.ReaderViewModel
+import app.versoreader.shared.test.FakeLanguagePlatform
 import app.versoreader.shared.test.FakePageDecoder
 import app.versoreader.shared.test.FakeReaderSession
 import app.versoreader.shared.test.FakeSharing
@@ -100,7 +107,7 @@ class SettingsViewModelTest {
         assertEquals(150, core.phoneSettings.typography.lineSpacing)
         assertEquals(8, core.phoneSettings.pageLayout.marginsSides)
         assertEquals("Noto Serif", core.phoneSettings.typography.font)
-        assertEquals("en", core.phoneSettings.language)
+        assertEquals("phone", core.phoneSettings.language)
         assertEquals(before + 4, core.settingsUpdates.size)
         assertTrue(session.settingsChanges > changesBefore, "the live book relayouts for the saved changes")
 
@@ -307,6 +314,191 @@ class SettingsViewModelTest {
         assertEquals(before + 2f, reader.state.value.settings?.typography?.sizePt)
 
         reader.viewModelScope.cancel()
+        settings.viewModelScope.cancel()
+    }
+
+    @Test
+    fun appAppearanceIsIndependentOfReadingPaper() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val settings = SettingsViewModel(core)
+        val reader = ReaderViewModel(
+            core, FakePageDecoder(), FakeSharing(), settingsStore = settings.store,
+        )
+        reader.open("book", screen)
+        advanceUntilIdle()
+
+        settings.onChoice(SettingIds.AppTheme, "warm")
+        settings.onChoice(SettingIds.AppMode, "black")
+        advanceUntilIdle()
+        assertEquals(AppearancePalette.Warm, core.phoneSettings.appPalette)
+        assertEquals(AppearanceMode.Black, core.phoneSettings.appMode)
+        assertEquals(Theme.Light, core.phoneSettings.theme, "the app's theme leaves reading paper alone")
+        assertEquals(Theme.Light, reader.state.value.settings?.theme)
+        assertEquals("Literata", core.phoneSettings.typography.font)
+
+        settings.setTheme(Theme.Sepia)
+        advanceUntilIdle()
+        assertEquals(Theme.Sepia, core.phoneSettings.theme)
+        assertEquals(Theme.Sepia, reader.state.value.settings?.theme)
+        assertEquals(AppearancePalette.Warm, core.phoneSettings.appPalette, "reading paper leaves the app's colors alone")
+        assertEquals(AppearanceMode.Black, core.phoneSettings.appMode)
+
+        reader.viewModelScope.cancel()
+        settings.viewModelScope.cancel()
+    }
+
+    @Test
+    fun languageChoiceAppliesLiveKeepsTheOpenPageAndSurvivesRecreation() = runTest(dispatcher) {
+        val core = FakeVersoCore().apply {
+            locales = listOf(LocaleInfo("en", "English"), LocaleInfo("es", "Español"))
+        }
+        val platform = FakeLanguagePlatform(storesChoice = false, phoneTags = listOf("en"))
+        val settings = SettingsViewModel(core, platform)
+        settings.openRoot()
+        settings.openPage(SettingsPage.Appearance)
+        settings.openPage(SettingsPage.Language)
+        advanceUntilIdle()
+        val path = settings.state.value.path
+        assertEquals(listOf(SettingsPage.Root, SettingsPage.Appearance, SettingsPage.Language), path)
+
+        settings.onChoice(SettingIds.AppLanguage, "es")
+        advanceUntilIdle()
+        assertEquals("es", core.phoneSettings.language)
+        assertEquals("es", settings.language.value.choice)
+        assertEquals("es", settings.language.value.effective)
+        assertEquals("Español", settings.language.value.resolvedName)
+        assertEquals(path, settings.state.value.path, "the open page stays")
+        assertEquals(listOf("en", "es"), core.appliedLanguages)
+        assertEquals(emptyList<String?>(), platform.localeWrites, "older phones keep the choice in settings")
+
+        // A new view-model after recreation loads the saved choice.
+        val recreated = SettingsViewModel(core, platform)
+        advanceUntilIdle()
+        assertEquals("es", recreated.language.value.choice)
+        assertEquals("es", recreated.language.value.effective)
+        assertEquals("es", recreated.store.settings.value?.language)
+        assertEquals(listOf("en", "es", "es"), core.appliedLanguages)
+
+        settings.viewModelScope.cancel()
+        recreated.viewModelScope.cancel()
+    }
+
+    @Test
+    fun systemPerAppLanguageAndVersoShareOneChoice() = runTest(dispatcher) {
+        val core = FakeVersoCore().apply {
+            locales = listOf(LocaleInfo("en", "English"), LocaleInfo("es", "Español"))
+        }
+        val platform = FakeLanguagePlatform(storesChoice = true, phoneTags = listOf("en"))
+        val settings = SettingsViewModel(core, platform)
+        advanceUntilIdle()
+
+        settings.onChoice(SettingIds.AppLanguage, "es")
+        advanceUntilIdle()
+        assertEquals("es", platform.appLocaleTag)
+        assertEquals(listOf<String?>("es"), platform.localeWrites)
+        assertEquals("es", settings.language.value.choice)
+
+        // Android's per-app setting survives a new screen and is shown by the page.
+        val recreated = SettingsViewModel(core, platform)
+        advanceUntilIdle()
+        assertEquals("es", recreated.language.value.choice)
+        assertEquals("es", recreated.language.value.effective)
+        val languagePage = settingsPage(SettingsPage.Language, core.phoneSettings, language = recreated.language.value)
+        val choice = languagePage.rows.filterIsInstance<SettingChoice>().first { it.id == SettingIds.AppLanguage }
+        assertEquals("es", choice.selected)
+        assertEquals(listOf("phone", "en", "es"), choice.options.map { it.value })
+
+        // A change from the system settings page (empty app locales) is followed live.
+        platform.appLocaleTag = null
+        platform.refresh()
+        advanceUntilIdle()
+        assertEquals(FOLLOW_PHONE, settings.language.value.choice)
+        assertEquals("en", settings.language.value.effective)
+
+        settings.onChoice(SettingIds.AppLanguage, "es")
+        advanceUntilIdle()
+        settings.onChoice(SettingIds.AppLanguage, FOLLOW_PHONE)
+        advanceUntilIdle()
+        assertEquals(null, platform.appLocaleTag)
+        assertEquals(listOf<String?>("es", "es", null), platform.localeWrites)
+        assertEquals(FOLLOW_PHONE, settings.language.value.choice)
+        assertEquals("en", settings.language.value.effective)
+
+        settings.viewModelScope.cancel()
+        recreated.viewModelScope.cancel()
+    }
+
+    @Test
+    fun unsupportedPhoneLanguageFallsBackToEnglishAndSaysWhy() = runTest(dispatcher) {
+        val core = FakeVersoCore().apply {
+            locales = listOf(LocaleInfo("en", "English"), LocaleInfo("es", "Español"))
+        }
+        val platform = FakeLanguagePlatform(storesChoice = false, phoneTags = listOf("de"))
+        val settings = SettingsViewModel(core, platform)
+        advanceUntilIdle()
+        val state = settings.language.value
+        assertEquals(FOLLOW_PHONE, state.choice)
+        assertEquals("en", state.effective)
+        assertTrue(state.phoneUnsupported)
+        assertEquals("Deutsch", state.phoneName)
+        val page = settingsPage(SettingsPage.Language, core.phoneSettings, language = state)
+        val row = page.rows.filterIsInstance<SettingChoice>().first { it.id == SettingIds.AppLanguage }
+        val follow = row.options.first { it.value == FOLLOW_PHONE }
+        val hint = follow.hint as SettingText.Key
+        assertEquals("settings-language-unsupported", hint.id)
+        assertEquals("Deutsch", hint.args["name"])
+
+        // An unsupported explicit system language also falls back to English.
+        val explicit = FakeLanguagePlatform(storesChoice = true, appLocaleTag = "fr", phoneTags = listOf("en"))
+        val other = SettingsViewModel(core, explicit)
+        advanceUntilIdle()
+        assertEquals("en", other.language.value.effective)
+        assertEquals("en", other.language.value.choice)
+        assertTrue(core.appliedLanguages.contains("en"))
+
+        settings.viewModelScope.cancel()
+        other.viewModelScope.cancel()
+    }
+
+    @Test
+    fun languageChangeLeavesBooksAndOtherSettingsUntouched() = runTest(dispatcher) {
+        val core = FakeVersoCore().apply {
+            locales = listOf(LocaleInfo("en", "English"), LocaleInfo("es", "Español"))
+            librarySnapshot.value = LibrarySnapshot(
+                revision = 1, partial = false, cached = false,
+                books = listOf(
+                    BookItem(
+                        id = "dune", title = "Dune", authors = "Frank Herbert", series = "", seriesIndex = "",
+                        seriesNumber = "", format = "epub", coverKey = null, available = true,
+                    ),
+                ),
+            )
+            phoneSettings = phoneSettings.copy(
+                theme = Theme.Sepia,
+                appPalette = AppearancePalette.Warm,
+                appMode = AppearanceMode.Black,
+                typography = phoneSettings.typography.copy(font = "Literata", sizePt = 14f),
+                pageLayout = phoneSettings.pageLayout.copy(marginsSides = 6),
+            )
+        }
+        val settings = SettingsViewModel(core, FakeLanguagePlatform(phoneTags = listOf("es")))
+        advanceUntilIdle()
+        assertEquals("es", settings.language.value.effective)
+
+        settings.onChoice(SettingIds.AppLanguage, "en")
+        advanceUntilIdle()
+        assertEquals("en", core.phoneSettings.language)
+        assertEquals("en", settings.language.value.effective)
+        val snapshot = core.librarySnapshot.value
+        assertEquals("Dune", snapshot?.books?.first()?.title, "book titles stay as they are")
+        assertEquals("Frank Herbert", snapshot?.books?.first()?.authors)
+        assertEquals(Theme.Sepia, core.phoneSettings.theme)
+        assertEquals(AppearancePalette.Warm, core.phoneSettings.appPalette)
+        assertEquals(AppearanceMode.Black, core.phoneSettings.appMode)
+        assertEquals("Literata", core.phoneSettings.typography.font)
+        assertEquals(14f, core.phoneSettings.typography.sizePt)
+        assertEquals(6, core.phoneSettings.pageLayout.marginsSides)
+
         settings.viewModelScope.cancel()
     }
 }

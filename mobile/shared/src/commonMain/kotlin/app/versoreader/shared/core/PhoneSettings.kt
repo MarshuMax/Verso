@@ -3,6 +3,12 @@ package app.versoreader.shared.core
 /** A phone reader's colour theme. */
 enum class Theme { Light, Sepia, Dark, Black }
 
+/** The app interface's colour palette. */
+enum class AppearancePalette { Modern, Warm }
+
+/** The app interface's light or dark appearance. */
+enum class AppearanceMode { System, Light, Dark, Black }
+
 /** Which reading direction a tap in the page does. */
 enum class TapZone { Standard, Mirrored, Halves }
 
@@ -76,5 +82,7 @@ data class PhoneSettings(
     val pageLayout: PageLayoutSettings,
     val tapZones: TapZone,
     val theme: Theme,
+    val appPalette: AppearancePalette,
+    val appMode: AppearanceMode,
     val language: String,
 )

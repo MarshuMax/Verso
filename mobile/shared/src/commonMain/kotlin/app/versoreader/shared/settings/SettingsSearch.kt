@@ -1,5 +1,6 @@
 package app.versoreader.shared.settings
 
+import app.versoreader.shared.core.AppLanguageState
 import app.versoreader.shared.core.PhoneSettings
 import app.versoreader.shared.core.Strings
 import app.versoreader.shared.i18n.stripAccents
@@ -160,7 +161,9 @@ internal fun SettingRow.searchValue(strings: Strings): String = when (this) {
     is SettingRange -> strings.fmt(valueKey, mapOf(valueArg to value.toString()))
     is SettingStepper -> strings.fmt(valueKey, mapOf(valueArg to value.toString()))
     is SettingSwitch -> strings.t(if (checked) "settings-switch-on" else "settings-switch-off")
-    is SettingHeading, is SettingNote -> ""
+    is SettingInfo -> value.resolve(strings)
+    is SettingLink -> hint?.resolve(strings) ?: url
+    is SettingHeading, is SettingNote, is SettingParagraph -> ""
 }
 
 internal fun settingsSearchEntries(
@@ -168,6 +171,8 @@ internal fun settingsSearchEntries(
     settings: PhoneSettings?,
     fonts: List<String> = emptyList(),
     origin: SettingsOrigin = SettingsOrigin(),
+    language: AppLanguageState = AppLanguageState(),
+    version: String = "",
 ): List<SettingsSearchEntry> {
     val entries = mutableListOf<SettingsSearchEntry>()
     val seen = mutableSetOf(SettingsPage.Root.id)
@@ -207,7 +212,7 @@ internal fun settingsSearchEntries(
 
     fun addPage(page: SettingsPage, parentPath: List<String>, groupIcon: SettingIcon?, linkRow: SettingPageRow) {
         if (!seen.add(page.id)) return
-        val data = settingsPage(page, settings, fonts, origin)
+        val data = settingsPage(page, settings, fonts, origin, language, version)
         pageEntry(SettingsTarget.Page(page), data.title, linkRow, parentPath, groupIcon)
         val childPath = parentPath + data.title.resolve(strings)
         for (row in data.rows) {
@@ -216,14 +221,14 @@ internal fun settingsSearchEntries(
                     is SettingsTarget.Page -> addPage(target.page, childPath, groupIcon, row)
                     SettingsTarget.Dictionaries -> pageEntry(target, row.name, row, childPath, groupIcon)
                 }
-                is SettingHeading, is SettingNote -> Unit
-                is SettingChoice, is SettingRange, is SettingStepper, is SettingSwitch ->
+                is SettingHeading, is SettingNote, is SettingParagraph -> Unit
+                is SettingChoice, is SettingRange, is SettingStepper, is SettingSwitch, is SettingInfo, is SettingLink ->
                     rowEntry(page, row, childPath, groupIcon)
             }
         }
     }
 
-    val root = settingsPage(SettingsPage.Root, settings, fonts, origin)
+    val root = settingsPage(SettingsPage.Root, settings, fonts, origin, language, version)
     for (row in root.rows) {
         if (row !is SettingPageRow) continue
         when (val target = row.target) {

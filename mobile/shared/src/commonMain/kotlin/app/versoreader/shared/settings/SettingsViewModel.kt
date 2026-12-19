@@ -2,13 +2,23 @@ package app.versoreader.shared.settings
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import app.versoreader.shared.core.AppLanguageState
+import app.versoreader.shared.core.AppearanceMode
+import app.versoreader.shared.core.AppearancePalette
+import app.versoreader.shared.core.EnglishLanguagePlatform
+import app.versoreader.shared.core.FOLLOW_PHONE
+import app.versoreader.shared.core.LanguagePlatform
 import app.versoreader.shared.core.PhoneSettings
 import app.versoreader.shared.core.Theme
 import app.versoreader.shared.core.VersoCore
+import app.versoreader.shared.core.resolveAppLanguage
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 /** A row to scroll to and tint briefly after opening it from search. */
 data class SettingsMark(
@@ -38,22 +48,63 @@ data class SettingsUiState(
  * Back from Search returns to the page it was opened from.
  */
 class SettingsViewModel(
-    core: VersoCore,
-    val store: SettingsStore = SettingsStore(core),
+    private val core: VersoCore,
+    private val languagePlatform: LanguagePlatform = EnglishLanguagePlatform,
+    initialSettings: PhoneSettings? = null,
+    initialLanguage: AppLanguageState? = null,
+    val store: SettingsStore = SettingsStore(core, initialSettings),
 ) : ViewModel() {
     private val _state = MutableStateFlow(SettingsUiState())
     val state: StateFlow<SettingsUiState> = _state.asStateFlow()
 
+    private val _language = MutableStateFlow(initialLanguage ?: AppLanguageState())
+    val language: StateFlow<AppLanguageState> = _language.asStateFlow()
+
     val settings: StateFlow<PhoneSettings?> get() = store.settings
     val fonts: StateFlow<List<String>> get() = store.fonts
 
+    private val languageLock = Mutex()
     private val stack = mutableListOf<SettingsPage>()
     private var origin = SettingsOrigin()
     private var markCounter = 0L
     private var focusCounter = 0L
 
     init {
-        viewModelScope.launch { store.load() }
+        viewModelScope.launch {
+            store.load()
+            refreshLanguage()
+        }
+        viewModelScope.launch {
+            languagePlatform.changes.drop(1).collect { refreshLanguage() }
+        }
+    }
+
+    private suspend fun refreshLanguage() {
+        languageLock.withLock { resolveLanguage() }
+    }
+
+    private suspend fun resolveLanguage() {
+        val current = store.load() ?: return
+        _language.value = resolveAppLanguage(core, languagePlatform, current.language)
+    }
+
+    /** Switches the interface language live, without touching reading or book settings. */
+    private fun setAppLanguage(value: String) {
+        val supported = _language.value.supported
+        val choice = if (value.equals(FOLLOW_PHONE, ignoreCase = true)) {
+            FOLLOW_PHONE
+        } else {
+            supported.firstOrNull { it.code.equals(value, ignoreCase = true) }?.code ?: return
+        }
+        viewModelScope.launch {
+            languageLock.withLock {
+                if (languagePlatform.storesChoice) {
+                    languagePlatform.setAppLocale(choice.takeIf { it != FOLLOW_PHONE })
+                }
+                store.edit { it.withLanguage(choice) }
+                resolveLanguage()
+            }
+        }
     }
 
     fun openRoot() = show(SettingsPage.Root, SettingsOrigin())
@@ -129,6 +180,10 @@ class SettingsViewModel(
 
     fun setTheme(theme: Theme) = edit { it.withTheme(theme) }
 
+    fun setAppPalette(palette: AppearancePalette) = edit { it.withAppPalette(palette) }
+
+    fun setAppMode(mode: AppearanceMode) = edit { it.withAppMode(mode) }
+
     fun setFont(font: String) = edit { it.withFont(font) }
 
     fun setFontSize(sizePt: Float) = edit { it.withFontSize(sizePt) }
@@ -143,6 +198,9 @@ class SettingsViewModel(
         when (rowId) {
             SettingIds.Paper -> themeFromSettingValue(value)?.let(::setTheme)
             SettingIds.Typeface -> if (value.isNotBlank()) setFont(value)
+            SettingIds.AppTheme -> appPaletteFromSettingValue(value)?.let(::setAppPalette)
+            SettingIds.AppMode -> appModeFromSettingValue(value)?.let(::setAppMode)
+            SettingIds.AppLanguage -> setAppLanguage(value)
         }
     }
 

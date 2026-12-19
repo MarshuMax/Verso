@@ -355,7 +355,7 @@ class ReaderViewModelTest {
         assertEquals(140, core.phoneSettings.typography.lineSpacing)
         assertEquals(expected, session.settingsChanges)
         assertEquals(expected, core.settingsUpdates.size)
-        assertEquals("en", core.phoneSettings.language, "other settings stay as they were")
+        assertEquals("phone", core.phoneSettings.language, "other settings stay as they were")
 
         // A setting already at that value saves nothing and lays out nothing.
         viewModel.setTheme(Theme.Dark)

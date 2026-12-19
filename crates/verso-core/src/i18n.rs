@@ -102,19 +102,25 @@ impl Registry {
         L10n { data: self.english_data(), english: self.english_data() }
     }
 
-    /// Resolves `code` (exact case-insensitive match or base language subtag)
-    /// to a loaded [`L10n`], falling back to English.
-    pub fn locale(&'static self, code: &str) -> L10n {
+    /// Finds a compiled locale matching `code` (exact case-insensitive match
+    /// or base language subtag), or None when it isn't translated here.
+    pub fn find(&'static self, code: &str) -> Option<L10n> {
         let all = self.locales();
         let trimmed = code.trim();
         if trimmed.is_empty() {
-            return self.english();
+            return None;
         }
         if let Some(&exact) = all.iter().find(|l| l.code().eq_ignore_ascii_case(trimmed)) {
-            return exact;
+            return Some(exact);
         }
         let base = trimmed.split(['-', '_']).next().unwrap_or(trimmed);
-        all.iter().find(|l| l.code().eq_ignore_ascii_case(base)).copied().unwrap_or_else(|| self.english())
+        all.iter().find(|l| l.code().eq_ignore_ascii_case(base)).copied()
+    }
+
+    /// Resolves `code` (exact case-insensitive match or base language subtag)
+    /// to a loaded [`L10n`], falling back to English.
+    pub fn locale(&'static self, code: &str) -> L10n {
+        self.find(code).unwrap_or_else(|| self.english())
     }
 
     /// Normalizes a saved language code to a supported locale code or English.

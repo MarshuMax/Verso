@@ -69,6 +69,38 @@ class SettingsSearchTest {
             "settings-words-margins" to "sides, borders, width, edges, margins",
             "settings-switch-on" to "On",
             "settings-switch-off" to "Off",
+            "settings-appearance" to "Appearance",
+            "settings-theme" to "Theme",
+            "settings-theme-modern" to "Modern",
+            "settings-theme-warm" to "Warm and literary",
+            "settings-mode" to "Light or dark",
+            "settings-mode-light" to "Light",
+            "settings-mode-dark" to "Dark",
+            "settings-mode-black" to "Black",
+            "settings-mode-system" to "Follow system",
+            "settings-appearance-note" to "These choices change the app. Choose paper and text colors in Reading.",
+            "settings-language" to "Language",
+            "settings-language-follow" to "Follow phone",
+            "settings-language-unsupported" to "Verso isn’t available in { \$name }. Using English.",
+            "settings-language-note" to "Changes Verso’s menus and messages.",
+            "settings-words-appearance" to "interface, colors, appearance, theme, dark, night, language",
+            "settings-words-theme" to "style, colors, look, modern, warm",
+            "settings-words-mode" to "night, day, oled, dark mode, light, dark, black, follow system",
+            "settings-words-language" to "interface, menus, phone, translation, english, spanish, russian",
+            "settings-help-about" to "Help and About",
+            "settings-help-about-hint" to "User guide, version, licenses and credits",
+            "settings-words-help-about" to "version, support, credits, licenses, guide, help, about",
+            "settings-guide" to "User guide",
+            "settings-guide-hint" to "How to read and find your way around Verso.",
+            "settings-words-guide" to "manual, help, instructions, guide",
+            "settings-version" to "Version",
+            "settings-words-version" to "build, release, update, version",
+            "settings-license" to "License",
+            "settings-words-license" to "licenses, open source, agpl, fonts, icons, license",
+            "settings-credits" to "Credits",
+            "settings-words-credits" to "fonts, lora, dm sans, literata, lucide, credits",
+            "settings-license-source" to "Source code",
+            "settings-words-source" to "source code, agpl, github, repository, license",
         )
 
         override val code: String = "en"
@@ -89,11 +121,16 @@ class SettingsSearchTest {
     fun searchableEntriesFollowShownRowsAndLocalizeNamesValuesAndWords() {
         val core = FakeVersoCore()
         val settings = core.phoneSettings
-        val entries = settingsSearchEntries(TestStrings(), settings, fonts = listOf("Literata", "Noto Serif"))
+        val entries = settingsSearchEntries(
+            TestStrings(), settings, fonts = listOf("Literata", "Noto Serif"), version = "0.6.2",
+        )
         assertEquals(
             listOf(
                 "reading|", "text|", "text|text-size", "text|paper", "text|typeface",
-                "text|line-spacing", "layout|", "layout|margins", "dictionaries|",
+                "text|line-spacing", "layout|", "layout|margins",
+                "appearance|", "language|", "language|app-language", "appearance|theme", "appearance|mode",
+                "dictionaries|", "about|", "guide|", "about|version", "license|", "license|source",
+                "credits|", "credits|source",
             ),
             entries.map { it.key },
         )
@@ -113,14 +150,23 @@ class SettingsSearchTest {
         assertEquals(SettingsTarget.Dictionaries, entries.first { it.key == "dictionaries|" }.target)
         assertEquals(SettingIcon.BookOpen, entries.first { it.key == "text|text-size" }.icon)
         assertEquals(SettingIcon.BookA, entries.first { it.key == "dictionaries|" }.icon)
+        assertEquals(SettingIcon.Palette, entries.first { it.key == "appearance|" }.icon)
+        assertEquals("Follow phone · English", entries.first { it.key == "language|" }.value)
+        assertEquals("0.6.2", entries.first { it.key == "about|version" }.value)
 
         // Switch rows have a model and search value ready for later pages; none exist yet.
         assertEquals("On", SettingSwitch("toggle", SettingText.Raw("Test"), checked = true).searchValue(TestStrings()))
         assertEquals("Off", SettingSwitch("toggle", SettingText.Raw("Test"), checked = false).searchValue(TestStrings()))
 
-        // Rows of a page that isn't built yet (settings still loading) aren't found.
+        // Data pages built from settings are empty while settings load; pages with static rows stay.
         val loading = settingsSearchEntries(TestStrings(), settings = null)
-        assertEquals(listOf("reading|", "dictionaries|"), loading.map { it.key })
+        assertEquals(
+            listOf(
+                "reading|", "appearance|", "dictionaries|", "about|", "guide|", "about|version",
+                "license|", "license|source", "credits|", "credits|source",
+            ),
+            loading.map { it.key },
+        )
         assertTrue(searchSettings(loading, "size").isEmpty())
     }
 
@@ -154,8 +200,16 @@ class SettingsSearchTest {
 
         assertEquals(listOf("text|typeface"), searchSettings(entries, "typ").take(1).map { it.key })
         assertEquals("text|paper", searchSettings(entries, "night").first().key)
-        assertEquals("text|paper", searchSettings(entries, "dark").first().key)
+        assertEquals("appearance|mode", searchSettings(entries, "dark").first().key, "a name match ranks before keywords")
+        assertEquals("text|paper", searchSettings(entries, "night").first().key)
         assertEquals("text|typeface", searchSettings(entries, "noto").first().key)
+        assertEquals("appearance|theme", searchSettings(entries, "warm").first().key)
+        val lang = searchSettings(entries, "Spanish").map { it.key }
+        assertTrue("language|app-language" in lang)
+        assertEquals("guide|", searchSettings(entries, "instructions").first().key)
+        assertTrue("about|version" in searchSettings(entries, "version").map { it.key })
+        assertTrue("license|source" in searchSettings(entries, "github").map { it.key })
+        assertTrue("credits|" in searchSettings(entries, "credits").map { it.key })
 
         val custom = listOf(
             SettingsSearchEntry(
@@ -177,7 +231,7 @@ class SettingsSearchTest {
     @Test
     fun emptyQueryShowsOnlyExistingPopularChoicesAndUnknownQueriesHaveNoResults() {
         val entries = settingsSearchEntries(TestStrings(), FakeVersoCore().phoneSettings)
-        assertEquals(listOf("text|text-size"), popularSettings(entries).map { it.key })
+        assertEquals(listOf("text|text-size", "appearance|mode"), popularSettings(entries).map { it.key })
         assertTrue(searchSettings(entries, "").isEmpty())
         assertTrue(searchSettings(entries, "   ").isEmpty())
         assertTrue(searchSettings(entries, "!!!").isEmpty())

@@ -31,6 +31,26 @@ pub enum Theme {
     Black,
 }
 
+/// The app interface's colour palette.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]
+#[serde(rename_all = "snake_case")]
+pub enum AppearancePalette {
+    #[default]
+    Modern,
+    Warm,
+}
+
+/// The app interface's light or dark appearance.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]
+#[serde(rename_all = "snake_case")]
+pub enum AppearanceMode {
+    #[default]
+    System,
+    Light,
+    Dark,
+    Black,
+}
+
 /// Which reading direction a tap in the page does.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, uniffi::Enum)]
 pub enum TapZone {
@@ -255,6 +275,8 @@ pub struct PhoneSettings {
     pub page_layout: PageLayoutSettings,
     pub tap_zones: TapZone,
     pub theme: Theme,
+    pub app_palette: AppearancePalette,
+    pub app_mode: AppearanceMode,
     pub language: String,
 }
 
@@ -267,6 +289,8 @@ pub(crate) struct SettingsFile {
     pub page_layout: PageLayout,
     pub tap_zones: verso_core::reader::TapZones,
     pub theme: Theme,
+    pub app_palette: AppearancePalette,
+    pub app_mode: AppearanceMode,
     pub language: String,
     pub progress_sync: SyncConfig,
     /// What the daily reading goal counts, with the Kindle's key names; the
@@ -287,7 +311,9 @@ impl Default for SettingsFile {
             page_layout: PageLayout::default(),
             tap_zones: verso_core::reader::TapZones::default(),
             theme: Theme::default(),
-            language: crate::strings::DEFAULT_CODE.to_owned(),
+            app_palette: AppearancePalette::default(),
+            app_mode: AppearanceMode::default(),
+            language: crate::strings::FOLLOW_PHONE.to_owned(),
             progress_sync: SyncConfig::default(),
             daily_goal_kind: GoalKind::default(),
             daily_reading_goal_mins: 0,
@@ -301,7 +327,11 @@ impl SettingsFile {
     pub(crate) fn normalize(mut self) -> Self {
         self.typography.normalize();
         self.page_layout.normalize();
-        self.language = crate::strings::normalize_code(&self.language).to_owned();
+        self.language = if self.language.trim().eq_ignore_ascii_case(crate::strings::FOLLOW_PHONE) {
+            crate::strings::FOLLOW_PHONE.to_owned()
+        } else {
+            crate::strings::normalize_code(&self.language).to_owned()
+        };
         self.daily_reading_goal_mins = self.daily_reading_goal_mins.min(crate::stats::MAX_GOAL_MINS);
         self.daily_reading_goal_pages = self.daily_reading_goal_pages.min(crate::stats::MAX_GOAL_PAGES);
         self
@@ -346,6 +376,8 @@ impl From<&SettingsFile> for PhoneSettings {
             },
             tap_zones: settings.tap_zones.into(),
             theme: settings.theme,
+            app_palette: settings.app_palette,
+            app_mode: settings.app_mode,
             language: settings.language.clone(),
         }
     }
@@ -385,15 +417,19 @@ impl SettingsFile {
         self.page_layout.margins.bottom = settings.page_layout.margins_bottom;
         self.tap_zones = settings.tap_zones.into();
         self.theme = settings.theme;
+        self.app_palette = settings.app_palette;
+        self.app_mode = settings.app_mode;
         self.language = settings.language.clone();
     }
 }
 
-const KNOWN_KEYS: [&str; 9] = [
+const KNOWN_KEYS: [&str; 11] = [
     "typography",
     "page_layout",
     "tap_zones",
     "theme",
+    "app_palette",
+    "app_mode",
     "language",
     "progress_sync",
     "daily_goal_kind",
@@ -420,6 +456,8 @@ pub(crate) fn read_settings(path: &std::path::Path) -> anyhow::Result<SettingsFi
                     "page_layout" => serde_json::from_value(value.clone()).map(|v| settings.page_layout = v).is_ok(),
                     "tap_zones" => serde_json::from_value(value.clone()).map(|v| settings.tap_zones = v).is_ok(),
                     "theme" => serde_json::from_value(value.clone()).map(|v| settings.theme = v).is_ok(),
+                    "app_palette" => serde_json::from_value(value.clone()).map(|v| settings.app_palette = v).is_ok(),
+                    "app_mode" => serde_json::from_value(value.clone()).map(|v| settings.app_mode = v).is_ok(),
                     "language" => serde_json::from_value(value.clone()).map(|v| settings.language = v).is_ok(),
                     "daily_goal_kind" => {
                         serde_json::from_value(value.clone()).map(|v| settings.daily_goal_kind = v).is_ok()
