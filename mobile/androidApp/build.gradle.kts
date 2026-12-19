@@ -1,3 +1,4 @@
+import java.util.zip.ZipFile
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 plugins {
@@ -86,8 +87,42 @@ dependencies {
     implementation(project(":shared"))
     implementation(libs.androidx.activity.compose)
     implementation(libs.lifecycle.process)
+    testImplementation(libs.junit)
     androidTestImplementation(libs.junit)
     androidTestImplementation(libs.androidx.test.core)
     androidTestImplementation(libs.androidx.test.ext.junit)
     androidTestImplementation(libs.androidx.test.runner)
+}
+
+tasks.register("verifyReleaseHygiene") {
+    group = "verification"
+    description = "Verifies that the release APK contains no debug scenario controls or sample fixtures"
+    dependsOn("assembleRelease")
+    doLast {
+        val apkDir = layout.buildDirectory.dir("outputs/apk/release").get().asFile
+        val apk = apkDir.listFiles()?.firstOrNull { it.extension == "apk" }
+            ?: error("no release APK found in $apkDir")
+        val forbiddenDexTokens = listOf(
+            "DebugScenario",
+            "DebugScenarioSeeder",
+            "verso.debug.scenario",
+            "debug-fixtures",
+        )
+        ZipFile(apk).use { zip ->
+            val entries = zip.entries().asSequence().toList()
+            val fixtureAssets = entries.map { it.name }.filter { it.startsWith("assets/debug-fixtures/") }
+            if (fixtureAssets.isNotEmpty()) {
+                error("release APK must not contain debug fixtures: $fixtureAssets")
+            }
+            for (entry in entries.filter { it.name.endsWith(".dex") }) {
+                val bytes = zip.getInputStream(entry).use { it.readBytes() }
+                val text = String(bytes, Charsets.ISO_8859_1)
+                for (token in forbiddenDexTokens) {
+                    if (text.contains(token)) {
+                        error("release APK DEX ${entry.name} must not contain '$token'")
+                    }
+                }
+            }
+        }
+    }
 }

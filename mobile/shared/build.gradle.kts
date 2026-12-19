@@ -101,7 +101,8 @@ androidComponents {
 }
 
 tasks.matching {
-    it.name.startsWith("compile") && (it.name.contains("Android") || it.name.contains("Kotlin"))
+    (it.name.startsWith("compile") && (it.name.contains("Android") || it.name.contains("Kotlin"))) ||
+        it.name == "extractAndroidMainAnnotations"
 }.configureEach {
     dependsOn(generateUniffiBindings)
 }

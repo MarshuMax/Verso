@@ -1,6 +1,7 @@
 package app.versoreader.shared
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
@@ -14,12 +15,15 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -67,6 +71,9 @@ import app.versoreader.shared.stats.StatsViewModel
 import app.versoreader.shared.ui.VersoIcons
 import coil3.ImageLoader
 
+/** Whether system or debug reduced-motion mode is active. */
+val LocalReducedMotion = staticCompositionLocalOf { false }
+
 /** The app's root screen: strings, error state and the navigation shell. */
 @Composable
 fun App(
@@ -78,43 +85,50 @@ fun App(
     linkOpener: LinkOpener,
     readerDisplay: ReaderDisplay,
     battery: BatteryMonitor,
+    darkTheme: Boolean = isSystemInDarkTheme(),
+    reducedMotion: Boolean = false,
 ) {
     val strings = core.strings.collectAsState().value
     val openError = core.openError.collectAsState().value
     val viewport = readerDisplay.viewport()
-    MaterialTheme {
+    val colorScheme = if (darkTheme) darkColorScheme() else lightColorScheme()
+    MaterialTheme(colorScheme = colorScheme) {
         Surface(modifier = Modifier.fillMaxSize()) {
             if (strings != null) {
-                CompositionLocalProvider(LocalStrings provides strings) {
+                CompositionLocalProvider(
+                    LocalStrings provides strings,
+                    LocalReducedMotion provides reducedMotion,
+                ) {
                     if (openError != null) {
                         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                             Text(text = tr("open-failed"))
                         }
                     } else {
+                        val coreKey = core.hashCode()
                         val homeViewModel: HomeViewModel = viewModel(
-                            key = "home",
+                            key = "home:$coreKey",
                             factory = viewModelFactory { initializer { HomeViewModel(core) } },
                         )
                         val libraryViewModel: LibraryViewModel = viewModel(
-                            key = "library",
+                            key = "library:$coreKey",
                             factory = viewModelFactory { initializer { LibraryViewModel(core) } },
                         )
                         val importViewModel: ImportViewModel = viewModel(
-                            key = "import",
+                            key = "import:$coreKey",
                             factory = viewModelFactory { initializer { ImportViewModel(core, importer) } },
                         )
                         val readerViewModel: ReaderViewModel = viewModel(
-                            key = "reader",
+                            key = "reader:$coreKey",
                             factory = viewModelFactory {
                                 initializer { ReaderViewModel(core, pageDecoder, sharing, linkOpener) }
                             },
                         )
                         val dictionariesViewModel: DictionariesViewModel = viewModel(
-                            key = "dictionaries",
+                            key = "dictionaries:$coreKey",
                             factory = viewModelFactory { initializer { DictionariesViewModel(core, battery) } },
                         )
                         val statsViewModel: StatsViewModel = viewModel(
-                            key = "stats",
+                            key = "stats:$coreKey",
                             factory = viewModelFactory { initializer { StatsViewModel(core) } },
                         )
                         val homeState by homeViewModel.state.collectAsState()

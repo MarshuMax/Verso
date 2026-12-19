@@ -1,14 +1,15 @@
 package app.versoreader
 
 import android.app.Application
+import android.content.Intent
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.ProcessLifecycleOwner
 import app.versoreader.shared.core.AndroidBatteryMonitor
 import app.versoreader.shared.core.AndroidNetworkMonitor
 import app.versoreader.shared.core.AndroidSharing
-import app.versoreader.shared.core.BatteryMonitor
 import app.versoreader.shared.core.AndroidVersoCore
+import app.versoreader.shared.core.BatteryMonitor
 import app.versoreader.shared.core.Sharing
 import app.versoreader.shared.core.VersoCore
 import app.versoreader.shared.covers.CoverLoader
@@ -22,12 +23,20 @@ import coil3.ImageLoader
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 
 /** Holds the bridge objects in app scope, never in an activity. */
 class VersoApplication : Application() {
-    lateinit var core: VersoCore
-        private set
+    private val coreLock = Any()
+    private var androidCore: AndroidVersoCore? = null
+    private var activeStorage: StorageDirs? = null
+
+    val core: VersoCore
+        get() = ensureCore()
+
     lateinit var importer: AndroidImporter
         private set
     lateinit var sharing: Sharing
@@ -42,6 +51,13 @@ class VersoApplication : Application() {
         private set
     lateinit var battery: BatteryMonitor
         private set
+
+    private val _coreGeneration = MutableStateFlow(0)
+    internal val coreGeneration: StateFlow<Int> = _coreGeneration.asStateFlow()
+
+    private val _displayOverrides = MutableStateFlow(DisplayOverrides())
+    internal val displayOverrides: StateFlow<DisplayOverrides> = _displayOverrides.asStateFlow()
+
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     override fun onCreate() {
@@ -49,27 +65,52 @@ class VersoApplication : Application() {
         importer = AndroidImporter(this)
         sharing = AndroidSharing(this)
         battery = AndroidBatteryMonitor(this)
-        core = AndroidVersoCore(
-            filesDir = filesDir.absolutePath,
-            cacheDir = cacheDir.absolutePath,
+        pageDecoder = AndroidPageDecoder(this)
+        linkOpener = AndroidLinkOpener(this)
+        _displayOverrides.value = DebugHarness.displayOverrides(this)
+        ProcessLifecycleOwner.get().lifecycle.addObserver(object : DefaultLifecycleObserver {
+            override fun onStart(owner: LifecycleOwner) {
+                androidCore?.reader?.value?.foreground()
+            }
+
+            override fun onStop(owner: LifecycleOwner) {
+                val session = androidCore?.reader?.value ?: return
+                appScope.launch { session.background() }
+            }
+        })
+    }
+
+    /**
+     * Processes any debug launch extras before opening [AndroidVersoCore] so
+     * isolated scenario launches never touch the user's real data directories.
+     */
+    internal fun prepareForIntent(intent: Intent?): LaunchResult {
+        val result = DebugHarness.onLaunchIntent(this, intent)
+        _displayOverrides.value = DebugHarness.displayOverrides(this)
+        ensureCore(forceReopen = result.storageChanged)
+        return result
+    }
+
+    private fun ensureCore(forceReopen: Boolean = false): VersoCore = synchronized(coreLock) {
+        val desired = DebugHarness.resolveStorage(this)
+        val existing = androidCore
+        if (existing != null && !forceReopen && activeStorage == desired) {
+            return existing
+        }
+        existing?.close()
+        val opened = AndroidVersoCore(
+            filesDir = desired.filesDir.absolutePath,
+            cacheDir = desired.cacheDir.absolutePath,
             assets = assets,
             engineMarker = engineMarker(),
             network = AndroidNetworkMonitor(this),
         )
-        coverLoader = CoverLoader(core)
+        androidCore = opened
+        activeStorage = desired
+        coverLoader = CoverLoader(opened)
         imageLoader = versoImageLoader(this, coverLoader)
-        pageDecoder = AndroidPageDecoder(this)
-        linkOpener = AndroidLinkOpener(this)
-        ProcessLifecycleOwner.get().lifecycle.addObserver(object : DefaultLifecycleObserver {
-            override fun onStart(owner: LifecycleOwner) {
-                core.reader.value?.foreground()
-            }
-
-            override fun onStop(owner: LifecycleOwner) {
-                val session = core.reader.value ?: return
-                appScope.launch { session.background() }
-            }
-        })
+        _coreGeneration.value += 1
+        opened
     }
 
     /** Version name plus install time, so a reinstalled dev build re-extracts. */

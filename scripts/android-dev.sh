@@ -1,10 +1,22 @@
 #!/usr/bin/env bash
 # Builds, installs, runs and captures Verso's Android app on a device or emulator.
 #
-#   scripts/android-dev.sh build          build the debug APK
-#   scripts/android-dev.sh install        install the built APK
-#   scripts/android-dev.sh run            restart the installed app
-#   scripts/android-dev.sh capture [out]  screenshot (default: screenshots/android/<timestamp>.png)
+#   scripts/android-dev.sh build
+#   scripts/android-dev.sh install
+#   scripts/android-dev.sh run [options]
+#   scripts/android-dev.sh capture [options] [out]
+#   scripts/android-dev.sh reset [--dry-run]
+#
+# Deterministic comparison options (for `run` and `capture`):
+#   --scenario <name>          debug scenario: home (default), empty, single, normal
+#   --no-reset                 keep existing scenario state instead of resetting it
+#   --locale <tag>             app locale tag (e.g. en, es, ru, system)
+#   --window <WxH[@dpi]>       usable dp size (e.g. 390x844 or 390x844@480, or reset)
+#   --font-scale <scale>       system font scale (e.g. 1.0, 1.3, 1.5, 2.0)
+#   --theme <mode>             light, dark, or system
+#   --reduced-motion <on|off>  disable or restore animations and transitions
+#   --wait <seconds>           settle delay before capture (default: 2 when launching)
+#   --dry-run                  print adb commands without running them
 #
 # `build` runs Gradle in mobile/, which builds verso-mobile for arm64-v8a and
 # x86_64 with cargo-ndk and generates the UniFFI Kotlin bindings.
@@ -15,8 +27,19 @@ APK="$ROOT/mobile/androidApp/build/outputs/apk/debug/androidApp-debug.apk"
 PACKAGE=app.versoreader
 ACTIVITY="$PACKAGE/.MainActivity"
 
+DRY_RUN=0
+SCENARIO=""
+RESET_SCENARIO=1
+LOCALE=""
+WINDOW=""
+FONT_SCALE=""
+THEME=""
+REDUCED_MOTION=""
+WAIT_SECS=""
+HAS_LAUNCH_OPTS=0
+
 usage() {
-    sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//'
 }
 
 die() {
@@ -24,7 +47,28 @@ die() {
     exit 2
 }
 
+adb_cmd() {
+    if [ -n "${ANDROID_SERIAL:-}" ]; then
+        if [ "$DRY_RUN" -eq 1 ]; then
+            printf 'adb -s %q' "$ANDROID_SERIAL"
+            printf ' %q' "$@"
+            printf '\n'
+            return
+        fi
+        adb -s "$ANDROID_SERIAL" "$@"
+    else
+        if [ "$DRY_RUN" -eq 1 ]; then
+            printf 'adb'
+            printf ' %q' "$@"
+            printf '\n'
+            return
+        fi
+        adb "$@"
+    fi
+}
+
 need_device() {
+    [ "$DRY_RUN" -eq 1 ] && return
     command -v adb >/dev/null 2>&1 || die "adb not found (set ANDROID_HOME or add platform-tools to PATH)"
     if [ -n "${ANDROID_SERIAL:-}" ]; then
         adb -s "$ANDROID_SERIAL" get-state >/dev/null 2>&1 ||
@@ -43,6 +87,162 @@ need_device() {
     adb get-state >/dev/null 2>&1 || die "Android device is not ready (unauthorized or offline; check: adb devices)"
 }
 
+apply_window() {
+    local spec="$1"
+    if [ "$spec" = "reset" ]; then
+        adb_cmd shell wm size reset
+        adb_cmd shell wm density reset
+        return
+    fi
+    local dims="${spec%@*}"
+    local dpi="480"
+    if [[ "$spec" == *@* ]]; then
+        dpi="${spec#*@}"
+    fi
+    [[ "$dims" =~ ^([0-9]+)x([0-9]+)$ ]] || die "invalid --window '$spec' (expected WxH[@dpi] or reset)"
+    local w_dp="${BASH_REMATCH[1]}"
+    local h_dp="${BASH_REMATCH[2]}"
+    [[ "$dpi" =~ ^[0-9]+$ ]] && [ "$dpi" -gt 0 ] || die "invalid --window dpi '$dpi'"
+    [ "$w_dp" -gt 0 ] && [ "$h_dp" -gt 0 ] || die "invalid --window dimensions '$dims'"
+    local w_px=$(( (w_dp * dpi + 80) / 160 ))
+    local h_px=$(( (h_dp * dpi + 80) / 160 ))
+    adb_cmd shell wm density "$dpi"
+    adb_cmd shell wm size "${w_px}x${h_px}"
+}
+
+apply_env_settings() {
+    if [ -n "$WINDOW" ]; then
+        apply_window "$WINDOW"
+    fi
+    if [ -n "$FONT_SCALE" ]; then
+        [[ "$FONT_SCALE" =~ ^[0-9]+(\.[0-9]+)?$ ]] || die "invalid --font-scale '$FONT_SCALE'"
+        adb_cmd shell settings put system font_scale "$FONT_SCALE"
+    fi
+    if [ -n "$THEME" ]; then
+        case "$THEME" in
+            light) adb_cmd shell cmd uimode night no ;;
+            dark) adb_cmd shell cmd uimode night yes ;;
+            system) adb_cmd shell cmd uimode night auto ;;
+            *) die "invalid --theme '$THEME' (expected light, dark, or system)" ;;
+        esac
+    fi
+    if [ -n "$REDUCED_MOTION" ]; then
+        local scale
+        case "$REDUCED_MOTION" in
+            on|true|1) scale="0" ;;
+            off|false|0) scale="1" ;;
+            *) die "invalid --reduced-motion '$REDUCED_MOTION' (expected on or off)" ;;
+        esac
+        adb_cmd shell settings put global window_animation_scale "$scale"
+        adb_cmd shell settings put global transition_animation_scale "$scale"
+        adb_cmd shell settings put global animator_duration_scale "$scale"
+    fi
+    if [ -n "$LOCALE" ]; then
+        if [ "$LOCALE" = "system" ]; then
+            adb_cmd shell cmd locale set-app-locales "$PACKAGE" --locales "" || true
+        else
+            adb_cmd shell cmd locale set-app-locales "$PACKAGE" --locales "$LOCALE" || true
+        fi
+    fi
+}
+
+launch_app() {
+    local args=(shell am start -W -S -n "$ACTIVITY")
+    if [ -n "$SCENARIO" ]; then
+        args+=(--es verso.debug.scenario "$SCENARIO")
+        if [ "$SCENARIO" != "normal" ] && [ "$SCENARIO" != "none" ] && [ "$SCENARIO" != "off" ]; then
+            if [ "$RESET_SCENARIO" -eq 1 ]; then
+                args+=(--ez verso.debug.reset true)
+            else
+                args+=(--ez verso.debug.reset false)
+            fi
+        fi
+    fi
+    if [ -n "$LOCALE" ]; then
+        args+=(--es verso.debug.locale "$LOCALE")
+    fi
+    if [ -n "$THEME" ]; then
+        args+=(--es verso.debug.theme "$THEME")
+    fi
+    if [ -n "$REDUCED_MOTION" ]; then
+        case "$REDUCED_MOTION" in
+            on|true|1) args+=(--ez verso.debug.reduced_motion true) ;;
+            off|false|0) args+=(--ez verso.debug.reduced_motion false) ;;
+        esac
+    fi
+    adb_cmd "${args[@]}"
+}
+
+parse_launch_options() {
+    POSITIONAL=()
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --scenario)
+                [ $# -ge 2 ] || die "--scenario requires a value"
+                SCENARIO="$2"
+                HAS_LAUNCH_OPTS=1
+                shift 2
+                ;;
+            --no-reset)
+                RESET_SCENARIO=0
+                shift
+                ;;
+            --locale)
+                [ $# -ge 2 ] || die "--locale requires a value"
+                LOCALE="$2"
+                HAS_LAUNCH_OPTS=1
+                shift 2
+                ;;
+            --window)
+                [ $# -ge 2 ] || die "--window requires a value"
+                WINDOW="$2"
+                HAS_LAUNCH_OPTS=1
+                shift 2
+                ;;
+            --font-scale)
+                [ $# -ge 2 ] || die "--font-scale requires a value"
+                FONT_SCALE="$2"
+                HAS_LAUNCH_OPTS=1
+                shift 2
+                ;;
+            --theme)
+                [ $# -ge 2 ] || die "--theme requires a value"
+                THEME="$2"
+                HAS_LAUNCH_OPTS=1
+                shift 2
+                ;;
+            --reduced-motion)
+                [ $# -ge 2 ] || die "--reduced-motion requires on or off"
+                REDUCED_MOTION="$2"
+                HAS_LAUNCH_OPTS=1
+                shift 2
+                ;;
+            --wait)
+                [ $# -ge 2 ] || die "--wait requires a number of seconds"
+                [[ "$2" =~ ^[0-9]+(\.[0-9]+)?$ ]] || die "invalid --wait '$2'"
+                WAIT_SECS="$2"
+                shift 2
+                ;;
+            --dry-run)
+                DRY_RUN=1
+                shift
+                ;;
+            --)
+                shift
+                POSITIONAL+=("$@")
+                break
+                ;;
+            -*)
+                die "unknown option: $1"
+                ;;
+            *)
+                POSITIONAL+=("$1")
+                shift
+                ;;
+        esac
+    done
+}
+
 case "${1:-}" in
     build)
         [ $# -eq 1 ] || { usage >&2; exit 2; }
@@ -52,18 +252,39 @@ case "${1:-}" in
         [ $# -eq 1 ] || { usage >&2; exit 2; }
         [ -f "$APK" ] || die "no APK at $APK; run scripts/android-dev.sh build first"
         need_device
-        adb install -r "$APK"
+        adb_cmd install -r "$APK"
         ;;
     run)
-        [ $# -eq 1 ] || { usage >&2; exit 2; }
+        shift
+        parse_launch_options "$@"
+        [ "${#POSITIONAL[@]}" -eq 0 ] || die "unexpected argument to run: ${POSITIONAL[0]}"
         need_device
-        adb shell am start -W -S -n "$ACTIVITY"
+        apply_env_settings
+        launch_app
         ;;
     capture)
-        [ $# -le 2 ] || { usage >&2; exit 2; }
+        shift
+        parse_launch_options "$@"
+        [ "${#POSITIONAL[@]}" -le 1 ] || die "too many arguments to capture"
         need_device
+        if [ "$HAS_LAUNCH_OPTS" -eq 1 ]; then
+            apply_env_settings
+            launch_app
+            delay="${WAIT_SECS:-2}"
+            if [ "$DRY_RUN" -eq 1 ]; then
+                echo "sleep $delay"
+            else
+                sleep "$delay"
+            fi
+        elif [ -n "$WAIT_SECS" ]; then
+            if [ "$DRY_RUN" -eq 1 ]; then
+                echo "sleep $WAIT_SECS"
+            else
+                sleep "$WAIT_SECS"
+            fi
+        fi
         from="$PWD"
-        arg="${2:-}"
+        arg="${POSITIONAL[0]:-}"
         if [[ "$arg" == /* ]]; then
             out="$arg"
         elif [ -n "$arg" ]; then
@@ -71,9 +292,27 @@ case "${1:-}" in
         else
             out="$ROOT/screenshots/android/$(date +%Y%m%d-%H%M%S).png"
         fi
-        mkdir -p "$(dirname "$out")"
-        adb exec-out screencap -p > "$out"
-        echo "$out"
+        if [ "$DRY_RUN" -eq 1 ]; then
+            adb_cmd exec-out screencap -p "> $out"
+        else
+            mkdir -p "$(dirname "$out")"
+            adb_cmd exec-out screencap -p > "$out"
+            echo "$out"
+        fi
+        ;;
+    reset)
+        shift
+        parse_launch_options "$@"
+        [ "${#POSITIONAL[@]}" -eq 0 ] || die "unexpected argument to reset: ${POSITIONAL[0]}"
+        need_device
+        WINDOW="reset"
+        FONT_SCALE="1.0"
+        THEME="system"
+        REDUCED_MOTION="off"
+        LOCALE="system"
+        SCENARIO="normal"
+        apply_env_settings
+        launch_app
         ;;
     -h|--help)
         usage

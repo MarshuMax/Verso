@@ -1,14 +1,21 @@
 package app.versoreader
 
+import android.content.Context
 import android.content.Intent
 import android.os.Bundle
+import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import app.versoreader.shared.App
 import app.versoreader.shared.imports.AndroidImporter
 import app.versoreader.shared.reader.AndroidReaderDisplay
+import java.util.Locale
 
 class MainActivity : ComponentActivity() {
     private val openDocuments = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
@@ -16,27 +23,81 @@ class MainActivity : ComponentActivity() {
     }
     private val readerDisplay by lazy { AndroidReaderDisplay(this) }
 
+    override fun attachBaseContext(newBase: Context) {
+        super.attachBaseContext(DebugHarness.applyActivityOverrides(newBase))
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         val app = application as VersoApplication
+        val launch = if (savedInstanceState == null) app.prepareForIntent(intent) else app.prepareForIntent(null)
+        if (needsLocaleRecreate(app.displayOverrides.value.localeTag)) {
+            recreate()
+            return
+        }
         app.importer.attachPicker(this) {
             openDocuments.launch(AndroidImporter.MIME_TYPES)
         }
-        if (savedInstanceState == null) {
+        if (savedInstanceState == null && !launch.handled) {
             app.importer.onIntent(intent)
         }
-        setContent { App(app.core, app.importer, app.sharing, app.imageLoader, app.pageDecoder, app.linkOpener, readerDisplay, app.battery) }
+        setContent {
+            val generation by app.coreGeneration.collectAsState()
+            val overrides by app.displayOverrides.collectAsState()
+            val systemDark = isSystemInDarkTheme()
+            val darkTheme = when (overrides.theme) {
+                "dark" -> true
+                "light" -> false
+                else -> systemDark
+            }
+            val reducedMotion = overrides.reducedMotion ?: isSystemReducedMotion()
+            key(generation) {
+                App(
+                    core = app.core,
+                    importer = app.importer,
+                    sharing = app.sharing,
+                    imageLoader = app.imageLoader,
+                    pageDecoder = app.pageDecoder,
+                    linkOpener = app.linkOpener,
+                    readerDisplay = readerDisplay,
+                    battery = app.battery,
+                    darkTheme = darkTheme,
+                    reducedMotion = reducedMotion,
+                )
+            }
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        (application as VersoApplication).importer.onIntent(intent)
+        val app = application as VersoApplication
+        val launch = app.prepareForIntent(intent)
+        if (needsLocaleRecreate(app.displayOverrides.value.localeTag)) {
+            recreate()
+            return
+        }
+        if (!launch.handled) {
+            app.importer.onIntent(intent)
+        }
     }
 
     override fun onDestroy() {
         (application as VersoApplication).importer.detachPicker(this)
         super.onDestroy()
+    }
+
+    private fun needsLocaleRecreate(wantedTag: String?): Boolean {
+        if (wantedTag.isNullOrBlank()) return false
+        val wanted = Locale.forLanguageTag(wantedTag)
+        if (wanted.language.isEmpty()) return false
+        val current = resources.configuration.locales[0]
+        return !current.toLanguageTag().equals(wanted.toLanguageTag(), ignoreCase = true)
+    }
+
+    private fun isSystemReducedMotion(): Boolean {
+        val scale = Settings.Global.getFloat(contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f)
+        return scale == 0f
     }
 }
