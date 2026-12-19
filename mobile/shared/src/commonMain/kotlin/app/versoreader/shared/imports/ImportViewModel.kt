@@ -48,8 +48,9 @@ data class ImportUiState(
     val progress: ImportProgress? = null,
     val summary: ImportSummary? = null,
     val notice: ImportNotice? = null,
-    /** Set after a single successful import (or duplicate) so the UI opens the book's details. */
+    /** Set after a single successful import (or duplicate) so the UI opens the book. */
     val openBook: BookItem? = null,
+    val externalEntry: Boolean = false,
 )
 
 /**
@@ -63,14 +64,16 @@ class ImportViewModel(
     private val _state = MutableStateFlow(ImportUiState())
     val state: StateFlow<ImportUiState> = _state.asStateFlow()
 
-    private val batches = Channel<List<ImportSource>>(Channel.UNLIMITED)
+    private data class Batch(val sources: List<ImportSource>, val external: Boolean)
+
+    private val batches = Channel<Batch>(Channel.UNLIMITED)
     private val summaryDismissed = Channel<Unit>(Channel.CONFLATED)
     private var cancelRequested = false
 
     init {
         viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
             importer.incoming.collect { sources ->
-                if (sources.isNotEmpty()) batches.trySend(sources)
+                if (sources.isNotEmpty()) batches.trySend(Batch(sources, external = true))
             }
         }
         viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
@@ -80,7 +83,7 @@ class ImportViewModel(
         }
         viewModelScope.launch {
             for (batch in batches) {
-                if (batch.isNotEmpty()) {
+                if (batch.sources.isNotEmpty()) {
                     runBatch(batch)
                     summaryDismissed.receive()
                 }
@@ -91,7 +94,7 @@ class ImportViewModel(
     fun importFromPicker() {
         viewModelScope.launch {
             val picked = importer.pickBooks()
-            if (picked.isNotEmpty()) batches.send(picked)
+            if (picked.isNotEmpty()) batches.send(Batch(picked, external = false))
         }
     }
 
@@ -118,7 +121,8 @@ class ImportViewModel(
         _state.value = _state.value.copy(openBook = null)
     }
 
-    private suspend fun runBatch(sources: List<ImportSource>) {
+    private suspend fun runBatch(batch: Batch) {
+        val sources = batch.sources
         cancelRequested = false
         val total = sources.size
         var done = 0
@@ -194,6 +198,7 @@ class ImportViewModel(
                 skipped = skipped,
             ),
             openBook = openBook,
+            externalEntry = batch.external,
         )
     }
 }

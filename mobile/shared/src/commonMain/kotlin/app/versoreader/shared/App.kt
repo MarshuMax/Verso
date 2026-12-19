@@ -1,15 +1,11 @@
 package app.versoreader.shared
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -17,27 +13,24 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
-import androidx.navigation.NavGraph.Companion.findStartDestination
-import androidx.navigation.compose.NavHost
-import androidx.navigation.compose.composable
-import androidx.navigation.compose.currentBackStackEntryAsState
-import androidx.navigation.compose.rememberNavController
 import app.versoreader.shared.core.BatteryMonitor
 import app.versoreader.shared.core.BookItem
-import app.versoreader.shared.core.LibraryBrowse
-import app.versoreader.shared.core.LibraryGroup
-import app.versoreader.shared.core.LibrarySort
 import app.versoreader.shared.core.Sharing
 import app.versoreader.shared.core.VersoCore
 import app.versoreader.shared.design.InterfaceMode
@@ -48,11 +41,11 @@ import app.versoreader.shared.dictionaries.DictionariesViewModel
 import app.versoreader.shared.home.HomeScreen
 import app.versoreader.shared.home.HomeUiState
 import app.versoreader.shared.home.HomeViewModel
+import app.versoreader.shared.i18n.LocalStrings
+import app.versoreader.shared.i18n.tr
 import app.versoreader.shared.imports.ImportDialogs
 import app.versoreader.shared.imports.ImportViewModel
 import app.versoreader.shared.imports.Importer
-import app.versoreader.shared.i18n.LocalStrings
-import app.versoreader.shared.i18n.tr
 import app.versoreader.shared.library.BookDetailsScreen
 import app.versoreader.shared.library.LibraryScreen
 import app.versoreader.shared.library.LibraryUiState
@@ -67,7 +60,6 @@ import app.versoreader.shared.reader.readerFailureSpec
 import app.versoreader.shared.stats.StatsActions
 import app.versoreader.shared.stats.StatsScreen
 import app.versoreader.shared.stats.StatsViewModel
-import app.versoreader.shared.ui.VersoIcons
 import coil3.ImageLoader
 
 /** Whether system or debug reduced-motion mode is active. */
@@ -143,7 +135,6 @@ fun App(
                                 onSlideFrame = readerViewModel::onSlideFrame,
                                 onSlideFinished = readerViewModel::onSlideFinished,
                                 onBack = readerViewModel::leave,
-                                onSystemBack = readerViewModel::onSystemBack,
                                 onGoBack = readerViewModel::goBack,
                                 onProgress = readerViewModel::goToProgress,
                                 onNoticeShown = readerViewModel::noticeShown,
@@ -214,81 +205,76 @@ fun App(
                         val openBook: (BookItem) -> Unit = { book ->
                             readerViewModel.open(book.id, viewport.screen)
                         }
-                        LaunchedEffect(dictionariesState.visible) {
-                            readerViewModel.setAppScreenCovered(dictionariesState.visible)
-                        }
-                        readerDisplay.immersive(
-                            readerState.visible && !readerState.barsVisible && !dictionariesState.visible,
+                        var tab by rememberSaveable { mutableStateOf(Tab.Home) }
+                        val pages = rememberSaveableStateHolder()
+                        val detailsBook = libraryState.detailsBook
+                        val target = destination(
+                            tab, libraryState.selectedGroup != null, libraryState.searchActive,
+                            statsState.visible, detailsBook != null, readerState.visible, dictionariesState.visible,
                         )
+                        val importing = importState.progress != null || importState.summary != null || importState.notice != null
+                        val modal = importing || readerState.failure != null
+                        val covered = modal || target == Destination.Dictionaries
+                        SideEffect { readerViewModel.setAppScreenCovered(covered) }
+                        readerDisplay.immersive(target == Destination.Reader && !covered && !readerState.barsVisible)
+
+                        // Read the live request at save time, including a Back before recomposition.
+                        val restore = rememberSaveable(saver = Saver<ReaderRestore, String>(
+                            save = { readerViewModel.requestedBookId },
+                            restore = { ReaderRestore(it) },
+                        )) { ReaderRestore(null) }
+                        LaunchedEffect(Unit) {
+                            if (importState.openBook == null) readerViewModel.restore(restore.bookId, viewport.screen)
+                        }
                         LaunchedEffect(readerState.visible, viewport.screen) {
                             if (readerState.visible) readerViewModel.resize(viewport.screen)
                         }
                         LaunchedEffect(importState.openBook?.id) {
                             val book = importState.openBook ?: return@LaunchedEffect
-                            readerViewModel.open(book.id, viewport.screen)
+                            tab = tab.returnTab(importState.externalEntry)
+                            if (importState.externalEntry) {
+                                dictionariesViewModel.close()
+                                statsViewModel.close()
+                                libraryViewModel.closeDetails()
+                            }
+                            openBook(book)
                             importViewModel.openBookHandled()
                         }
-                        Box(modifier = Modifier.fillMaxSize()) {
-                            VersoNavHost(
-                                homeState = homeState,
-                                libraryState = libraryState,
-                                imageLoader = imageLoader,
-                                onToggleViewMode = libraryViewModel::toggleViewMode,
-                                onSortChange = libraryViewModel::setSort,
-                                onBrowseChange = libraryViewModel::setBrowse,
-                                onOpenGroup = libraryViewModel::openGroup,
-                                onCloseGroup = libraryViewModel::closeGroup,
-                                onOpenSearch = libraryViewModel::openSearch,
-                                onCloseSearch = libraryViewModel::closeSearch,
-                                onQueryChange = libraryViewModel::setQuery,
-                                onOpenBook = openBook,
-                                onShowDetails = libraryViewModel::openBook,
-                                onImport = importViewModel::importFromPicker,
-                                onDeleteFailureShown = libraryViewModel::deleteFailureShown,
-                                onOpenStats = statsViewModel::open,
-                                onOpenDictionaries = dictionariesViewModel::open,
-                            )
-                            if (statsState.visible) {
-                                val statsActions = remember(statsViewModel) {
-                                    StatsActions(
-                                        onBack = statsViewModel::close,
-                                        onRetry = statsViewModel::refresh,
-                                        onSpan = statsViewModel::setSpan,
-                                        onOlder = statsViewModel::older,
-                                        onNewer = statsViewModel::newer,
-                                        onBookFilter = statsViewModel::setBookFilter,
-                                        onBook = statsViewModel::showBook,
-                                        onBookDismiss = statsViewModel::dismissBook,
-                                        onEditGoal = statsViewModel::editGoal,
-                                        onGoalKind = statsViewModel::setGoalKind,
-                                        onGoalValue = statsViewModel::setGoalValue,
-                                        onGoalSave = statsViewModel::saveGoal,
-                                        onGoalDismiss = statsViewModel::dismissGoal,
-                                        onGoalSaveFailedShown = statsViewModel::goalSaveFailedShown,
-                                    )
-                                }
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .background(MaterialTheme.colorScheme.background),
-                                ) {
+                        NavigationSurface(target, modal, onBack = {
+                            when (target) {
+                                Destination.Dictionaries -> dictionariesViewModel.close()
+                                Destination.Reader -> readerViewModel.onSystemBack()
+                                Destination.Details -> libraryViewModel.closeDetails()
+                                Destination.Stats -> statsViewModel.close()
+                                Destination.Search -> libraryViewModel.closeSearch()
+                                Destination.Group -> libraryViewModel.closeGroup()
+                                else -> tab = Tab.Home
+                            }
+                        }) { tabFade ->
+                            when (target) {
+                                Destination.Stats -> {
+                                    val statsActions = remember(statsViewModel) {
+                                        StatsActions(
+                                            onBack = statsViewModel::close,
+                                            onRetry = statsViewModel::refresh,
+                                            onSpan = statsViewModel::setSpan,
+                                            onOlder = statsViewModel::older,
+                                            onNewer = statsViewModel::newer,
+                                            onBookFilter = statsViewModel::setBookFilter,
+                                            onBook = statsViewModel::showBook,
+                                            onBookDismiss = statsViewModel::dismissBook,
+                                            onEditGoal = statsViewModel::editGoal,
+                                            onGoalKind = statsViewModel::setGoalKind,
+                                            onGoalValue = statsViewModel::setGoalValue,
+                                            onGoalSave = statsViewModel::saveGoal,
+                                            onGoalDismiss = statsViewModel::dismissGoal,
+                                            onGoalSaveFailedShown = statsViewModel::goalSaveFailedShown,
+                                        )
+                                    }
                                     StatsScreen(state = statsState, actions = statsActions)
                                 }
-                            }
-                            val detailsBook = libraryState.detailsBook
-                            if (detailsBook != null) {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .background(MaterialTheme.colorScheme.background)
-                                        .pointerInput(detailsBook.id) {
-                                            awaitPointerEventScope {
-                                                while (true) {
-                                                    awaitPointerEvent().changes.forEach { it.consume() }
-                                                }
-                                            }
-                                        },
-                                ) {
+                                Destination.Details -> {
+                                    requireNotNull(detailsBook)
                                     BookDetailsScreen(
                                         book = detailsBook,
                                         details = libraryState.details,
@@ -303,13 +289,7 @@ fun App(
                                         onMarkFinished = libraryViewModel::markFinished,
                                     )
                                 }
-                            }
-                            if (readerState.visible) {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .background(MaterialTheme.colorScheme.background),
-                                ) {
+                                Destination.Reader -> {
                                     ReaderScreen(
                                         state = readerState,
                                         annotations = annotationState,
@@ -318,29 +298,39 @@ fun App(
                                         display = readerDisplay,
                                     )
                                 }
-                            }
-                            if (dictionariesState.visible) {
-                                val dictionariesActions = remember(dictionariesViewModel) {
-                                    DictionariesActions(
-                                        onBack = dictionariesViewModel::close,
-                                        onRefresh = dictionariesViewModel::refresh,
-                                        onInstall = dictionariesViewModel::install,
-                                        onCancel = dictionariesViewModel::cancel,
-                                        onAskRemove = dictionariesViewModel::askRemove,
-                                        onConfirmRemove = dictionariesViewModel::confirmRemove,
-                                        onDismissRemove = dictionariesViewModel::dismissRemove,
-                                        onSetEnabled = dictionariesViewModel::setEnabled,
-                                        onNoticeShown = dictionariesViewModel::noticeShown,
-                                    )
-                                }
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .background(MaterialTheme.colorScheme.background),
-                                ) {
+                                Destination.Dictionaries -> {
+                                    val dictionariesActions = remember(dictionariesViewModel) {
+                                        DictionariesActions(
+                                            onBack = dictionariesViewModel::close,
+                                            onRefresh = dictionariesViewModel::refresh,
+                                            onInstall = dictionariesViewModel::install,
+                                            onCancel = dictionariesViewModel::cancel,
+                                            onAskRemove = dictionariesViewModel::askRemove,
+                                            onConfirmRemove = dictionariesViewModel::confirmRemove,
+                                            onDismissRemove = dictionariesViewModel::dismissRemove,
+                                            onSetEnabled = dictionariesViewModel::setEnabled,
+                                            onNoticeShown = dictionariesViewModel::noticeShown,
+                                        )
+                                    }
                                     DictionariesScreen(state = dictionariesState, actions = dictionariesActions)
                                 }
+                                else -> Scaffold(
+                                    contentWindowInsets = WindowInsets(0, 0, 0, 0),
+                                    bottomBar = { TabBar(tab) { tab = it } },
+                                ) { padding ->
+                                    Box(Modifier.fillMaxSize().padding(padding).then(tabFade)) {
+                                        pages.SaveableStateProvider(target.name) {
+                                            TabContent(
+                                                tab, homeState, libraryState, imageLoader,
+                                                libraryViewModel, openBook, importViewModel::importFromPicker,
+                                                statsViewModel::open, dictionariesViewModel::open,
+                                            )
+                                        }
+                                    }
+                                }
                             }
+                        }
+                        if (importing) {
                             ImportDialogs(
                                 state = importState,
                                 onDismissSummary = importViewModel::dismissSummary,
@@ -349,7 +339,7 @@ fun App(
                             )
                         }
                         val failure = readerState.failure
-                        if (failure != null) {
+                        if (!importing && failure != null) {
                             val spec = readerFailureSpec(failure)
                             val message = if (spec.args.isEmpty()) tr(spec.id) else tr(spec.id, spec.args)
                             AlertDialog(
@@ -369,90 +359,47 @@ fun App(
     }
 }
 
-private enum class VersoTab(val route: String, val labelId: String, val icon: ImageVector) {
-    Home("home", "nav-home", VersoIcons.Home),
-    Library("library", "nav-library", VersoIcons.Library),
-}
+private class ReaderRestore(val bookId: String?)
 
 @Composable
-private fun VersoNavHost(
+private fun TabContent(
+    tab: Tab,
     homeState: HomeUiState,
     libraryState: LibraryUiState,
     imageLoader: ImageLoader,
-    onToggleViewMode: () -> Unit,
-    onSortChange: (LibrarySort) -> Unit,
-    onBrowseChange: (LibraryBrowse) -> Unit,
-    onOpenGroup: (LibraryGroup) -> Unit,
-    onCloseGroup: () -> Unit,
-    onOpenSearch: () -> Unit,
-    onCloseSearch: () -> Unit,
-    onQueryChange: (String) -> Unit,
-    onOpenBook: (BookItem) -> Unit,
-    onShowDetails: (BookItem) -> Unit,
+    library: LibraryViewModel,
+    openBook: (BookItem) -> Unit,
     onImport: () -> Unit,
-    onDeleteFailureShown: () -> Unit,
     onOpenStats: () -> Unit,
     onOpenDictionaries: () -> Unit,
 ) {
-    val navController = rememberNavController()
-    val backStackEntry by navController.currentBackStackEntryAsState()
-    val currentRoute = backStackEntry?.destination?.route ?: VersoTab.Home.route
-    Scaffold(
-        contentWindowInsets = WindowInsets(0, 0, 0, 0),
-        bottomBar = {
-            NavigationBar {
-                VersoTab.entries.forEach { tab ->
-                    NavigationBarItem(
-                        selected = currentRoute == tab.route,
-                        onClick = {
-                            if (currentRoute != tab.route) {
-                                navController.navigate(tab.route) {
-                                    popUpTo(navController.graph.findStartDestination().id) { saveState = true }
-                                    launchSingleTop = true
-                                    restoreState = true
-                                }
-                            }
-                        },
-                        icon = { Icon(tab.icon, contentDescription = null) },
-                        label = { Text(tr(tab.labelId)) },
-                    )
-                }
-            }
-        },
-    ) { padding ->
-        NavHost(
-            navController = navController,
-            startDestination = VersoTab.Home.route,
-            modifier = Modifier.fillMaxSize().padding(padding),
-        ) {
-            composable(VersoTab.Home.route) {
-                HomeScreen(
-                    state = homeState,
-                    imageLoader = imageLoader,
-                    onOpenBook = onOpenBook,
-                    onShowDetails = onShowDetails,
-                    onOpenStats = onOpenStats,
-                    onOpenDictionaries = onOpenDictionaries,
-                )
-            }
-            composable(VersoTab.Library.route) {
-                LibraryScreen(
-                    state = libraryState,
-                    imageLoader = imageLoader,
-                    onToggleViewMode = onToggleViewMode,
-                    onSortChange = onSortChange,
-                    onBrowseChange = onBrowseChange,
-                    onOpenGroup = onOpenGroup,
-                    onCloseGroup = onCloseGroup,
-                    onOpenSearch = onOpenSearch,
-                    onCloseSearch = onCloseSearch,
-                    onQueryChange = onQueryChange,
-                    onOpenBook = onOpenBook,
-                    onShowDetails = onShowDetails,
-                    onImport = onImport,
-                    onDeleteFailureShown = onDeleteFailureShown,
-                )
-            }
+    when (tab) {
+        Tab.Home -> HomeScreen(
+            state = homeState,
+            imageLoader = imageLoader,
+            onOpenBook = openBook,
+            onShowDetails = library::openBook,
+            onOpenStats = onOpenStats,
+            onOpenDictionaries = onOpenDictionaries,
+        )
+        Tab.Library -> LibraryScreen(
+            state = libraryState,
+            imageLoader = imageLoader,
+            onToggleViewMode = library::toggleViewMode,
+            onSortChange = library::setSort,
+            onBrowseChange = library::setBrowse,
+            onOpenGroup = library::openGroup,
+            onCloseGroup = library::closeGroup,
+            onOpenSearch = library::openSearch,
+            onCloseSearch = library::closeSearch,
+            onQueryChange = library::setQuery,
+            onOpenBook = openBook,
+            onShowDetails = library::openBook,
+            onImport = onImport,
+            onDeleteFailureShown = library::deleteFailureShown,
+        )
+        Tab.Notes -> Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
+            Text(tr("nav-notes-pending"), style = MaterialTheme.typography.bodyLarge)
         }
     }
 }

@@ -11,6 +11,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import app.versoreader.shared.App
 import app.versoreader.shared.design.InterfaceMode
 import app.versoreader.shared.imports.AndroidImporter
@@ -21,6 +23,7 @@ class MainActivity : ComponentActivity() {
     private val openDocuments = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         (application as VersoApplication).importer.onPickerResult(uris)
     }
+    private var systemReducedMotion by mutableStateOf(false)
     private val readerDisplay by lazy { AndroidReaderDisplay(this) }
 
     override fun attachBaseContext(newBase: Context) {
@@ -50,7 +53,7 @@ class MainActivity : ComponentActivity() {
                 "light" -> InterfaceMode.Light
                 else -> InterfaceMode.System
             }
-            val reducedMotion = overrides.reducedMotion ?: isSystemReducedMotion()
+            val reducedMotion = overrides.reducedMotion == true || systemReducedMotion
             key(generation) {
                 App(
                     core = app.core,
@@ -95,8 +98,9 @@ class MainActivity : ComponentActivity() {
         return !current.toLanguageTag().equals(wanted.toLanguageTag(), ignoreCase = true)
     }
 
-    private fun isSystemReducedMotion(): Boolean {
+    override fun onResume() {
+        super.onResume()
         val scale = Settings.Global.getFloat(contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f)
-        return scale == 0f
+        systemReducedMotion = scale == 0f
     }
 }

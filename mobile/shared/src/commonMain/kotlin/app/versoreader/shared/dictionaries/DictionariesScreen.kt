@@ -31,9 +31,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.backhandler.BackHandler
 import androidx.compose.ui.unit.dp
 import app.versoreader.shared.core.PackError
 import app.versoreader.shared.core.PackInfo
@@ -59,10 +57,9 @@ class DictionariesActions(
 )
 
 /** Installed dictionaries (switch on or off, remove) and the catalog's packs to download. */
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalComposeUiApi::class)
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DictionariesScreen(state: DictionariesUiState, actions: DictionariesActions) {
-    BackHandler(enabled = true) { actions.onBack() }
     val snackbar = remember { SnackbarHostState() }
     val strings = LocalStrings.current
     LaunchedEffect(state.notice) {

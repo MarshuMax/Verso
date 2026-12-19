@@ -3,6 +3,8 @@ package app.versoreader.shared.library
 import androidx.lifecycle.viewModelScope
 import app.versoreader.shared.core.BookItem
 import app.versoreader.shared.core.LibraryEvent
+import app.versoreader.shared.core.LibraryBrowse
+import app.versoreader.shared.core.LibraryGroup
 import app.versoreader.shared.core.LibrarySnapshot
 import app.versoreader.shared.core.LibrarySort
 import app.versoreader.shared.test.FakeVersoCore
@@ -143,6 +145,25 @@ class LibraryViewModelTest {
         assertEquals(immediate + 2, core.listingQueries.size)
         assertEquals(LibrarySort.Author, core.listingQueries.last().sort)
         viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun allBookSearchDoesNotDiscardTheGroupUnderIt() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val group = LibraryGroup("author", "An Author", 1)
+        core.groups = listOf(group)
+        val model = LibraryViewModel(core)
+        model.setBrowse(LibraryBrowse.Authors)
+        model.openGroup(group)
+        advanceUntilIdle()
+        core.groups = emptyList()
+        model.openSearch()
+        advanceUntilIdle()
+        core.groups = listOf(group)
+        model.closeSearch()
+        advanceUntilIdle()
+        assertEquals(group.key, core.listingQueries.last().group)
+        model.viewModelScope.cancel()
     }
 
     private fun book(id: String, title: String) = BookItem(

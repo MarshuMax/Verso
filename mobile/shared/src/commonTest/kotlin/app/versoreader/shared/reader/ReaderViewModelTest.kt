@@ -249,6 +249,45 @@ class ReaderViewModelTest {
     }
 
     @Test
+    fun processRestoreReopensOnlyAnActiveBookAndRecreationKeepsTheSession() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val model = ReaderViewModel(core, FakePageDecoder(), FakeSharing())
+        model.restore("book", screen)
+        advanceUntilIdle()
+        val session = assertNotNull(core.reader.value)
+        model.restore("stale", screen)
+        advanceUntilIdle()
+        assertSame(session, core.reader.value)
+        model.leave()
+        val saved = model.requestedBookId
+        advanceUntilIdle()
+        model.restore(saved, screen)
+        advanceUntilIdle()
+        assertNull(core.reader.value)
+        model.viewModelScope.cancel()
+    }
+
+    @Test
+    fun backDuringOpenCancelsRestoreAndClosesTheLateSession() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val gate = CompletableDeferred<Unit>()
+        core.openGate = gate
+        val viewModel = ReaderViewModel(core, FakePageDecoder(), FakeSharing())
+        viewModel.open("first", screen)
+        advanceUntilIdle()
+        viewModel.open("second", screen)
+        assertEquals("second", viewModel.requestedBookId)
+        viewModel.onSystemBack()
+        assertNull(viewModel.requestedBookId)
+        gate.complete(Unit)
+        advanceUntilIdle()
+        assertNull(core.reader.value)
+        assertFalse(viewModel.state.value.visible)
+        assertNull(viewModel.state.value.failure)
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
     fun aRotationWhileOpeningResizesOnceTheSessionBinds() = runTest(dispatcher) {
         val core = FakeVersoCore()
         val gate = CompletableDeferred<Unit>()
@@ -260,11 +299,19 @@ class ReaderViewModelTest {
         viewModel.open("book", portrait)
         advanceUntilIdle()
         viewModel.resize(landscape)
+        viewModel.setAppScreenCovered(true)
         gate.complete(Unit)
         advanceUntilIdle()
 
         val session = core.reader.value as FakeReaderSession
         assertEquals(listOf(landscape), session.sizes)
+        assertEquals(listOf(true), session.covered)
+        assertEquals("book", viewModel.requestedBookId)
+        assertTrue(session.presented.isEmpty(), "a covered page has not reached the reader")
+        viewModel.setAppScreenCovered(false)
+        assertSame(session, core.reader.value)
+        assertEquals(listOf(0), session.presented.map { it.page })
+        assertEquals(listOf(true, false), session.covered)
         viewModel.viewModelScope.cancel()
     }
 

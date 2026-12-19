@@ -38,9 +38,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.backhandler.BackHandler
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
@@ -76,10 +74,9 @@ class StatsActions(
 )
 
 /** One scrolling screen: the period's totals and chart, streaks, today against the goal, and the books. */
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalComposeUiApi::class)
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun StatsScreen(state: StatsUiState, actions: StatsActions) {
-    BackHandler(enabled = true) { actions.onBack() }
     val strings = LocalStrings.current
     val snackbar = remember { SnackbarHostState() }
     LaunchedEffect(state.goalSaveFailed) {

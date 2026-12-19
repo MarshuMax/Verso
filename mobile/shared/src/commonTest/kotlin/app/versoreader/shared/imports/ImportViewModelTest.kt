@@ -106,6 +106,7 @@ class ImportViewModelTest {
         assertEquals(1, state.summary?.imported)
         assertEquals(emptyList<ImportFailureItem>(), state.summary?.failures)
         assertEquals("one", state.openBook?.id)
+        assertEquals(false, state.externalEntry)
         viewModel.openBookHandled()
         assertNull(viewModel.state.value.openBook)
         viewModel.viewModelScope.cancel()
@@ -232,6 +233,9 @@ class ImportViewModelTest {
         importer.incoming.tryEmit(listOf(FakeImportSource("shared.epub")))
         advanceUntilIdle()
         assertEquals("shared.epub", core.importCalls.single().displayName)
+        core.completeImport(core.importCalls.single().requestId, ImportResult.Imported(book("shared", "Shared")))
+        advanceUntilIdle()
+        assertEquals(true, viewModel.state.value.externalEntry)
         viewModel.viewModelScope.cancel()
     }
 

@@ -44,17 +44,15 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.backhandler.BackHandler
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.input.pointer.PointerEvent
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
@@ -66,6 +64,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import app.versoreader.shared.LocalReducedMotion
 import app.versoreader.shared.core.AnnotationItem
 import app.versoreader.shared.core.ContentsEntry
 import app.versoreader.shared.core.HighlightColor
@@ -92,7 +91,6 @@ data class ReaderActions(
     val onSlideFrame: (Long) -> Unit,
     val onSlideFinished: (Long) -> Unit,
     val onBack: () -> Unit,
-    val onSystemBack: () -> Unit,
     val onGoBack: () -> Unit,
     val onProgress: (Int) -> Unit,
     val onNoticeShown: (Long) -> Unit,
@@ -182,7 +180,6 @@ fun ReaderScreen(
     }
 }
 
-@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 private fun ReaderScreenBody(
     state: ReaderUiState,
@@ -195,7 +192,6 @@ private fun ReaderScreenBody(
     val onNoticeShown = actions.onNoticeShown
     val latestActions = rememberUpdatedState(actions)
     val latestAnnotations = rememberUpdatedState(annotations)
-    BackHandler(enabled = true) { actions.onSystemBack() }
     val rtl = state.layout?.rtl == true
     val background = state.layout?.let { Color(it.backgroundColor) } ?: MaterialTheme.colorScheme.background
     val bookmarkColor = MaterialTheme.colorScheme.primary
@@ -208,6 +204,7 @@ private fun ReaderScreenBody(
         markSnapshot.generation == shownPageForMark.generation &&
         markSnapshot.bookmarkedPages.contains(shownPageForMark.page)
     val slide = state.slide
+    val reducedMotion = LocalReducedMotion.current
     val slideProgress = remember { Animatable(1f) }
     var dragOffset by remember { mutableFloatStateOf(0f) }
     var dragAnimation by remember { mutableStateOf<Job?>(null) }
@@ -248,7 +245,7 @@ private fun ReaderScreenBody(
         }
     }
 
-    LaunchedEffect(slide?.id) {
+    LaunchedEffect(slide?.id, reducedMotion) {
         dragAnimation?.cancel()
         dragAnimation = null
         dragOffset = 0f
@@ -256,10 +253,14 @@ private fun ReaderScreenBody(
             slideProgress.snapTo(1f)
             return@LaunchedEffect
         }
-        val start = slide.initialProgress.coerceIn(0f, 1f)
+        val start = if (reducedMotion) 1f else slide.initialProgress.coerceIn(0f, 1f)
         slideProgress.snapTo(start)
         withFrameNanos { }
         onSlideFrame(slide.id)
+        if (reducedMotion) {
+            onSlideFinished(slide.id)
+            return@LaunchedEffect
+        }
         val duration = ((1f - start) * SLIDE_MS).roundToInt().coerceAtLeast(1)
         slideProgress.animateTo(
             targetValue = 1f,
@@ -280,13 +281,13 @@ private fun ReaderScreenBody(
 
     Box(modifier = Modifier.fillMaxSize().background(background)) {
         val shownSlide = slide
-        val progress = slideProgress.value
+        val progress = if (reducedMotion) 1f else slideProgress.value
         val drag = dragOffset
         Canvas(
             modifier = Modifier
                 .fillMaxSize()
                 .semantics { customActions = pageActions }
-                .pointerInput(rtl, viewport, handleGapPx, handleTargetPx) {
+                .pointerInput(reducedMotion, rtl, viewport, handleGapPx, handleTargetPx) {
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false)
                         dragAnimation?.cancel()
@@ -454,7 +455,7 @@ private fun ReaderScreenBody(
                                         latestState.value.previous
                                     }
                                     val hasImage = neighbour?.bitmap != null
-                                    dragOffset = if (hasImage) {
+                                    dragOffset = if (reducedMotion) 0f else if (hasImage) {
                                         totalDx.coerceIn(-pageWidth, pageWidth)
                                     } else {
                                         totalDx * 0.2f

@@ -31,9 +31,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.backhandler.BackHandler
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -46,7 +44,7 @@ import app.versoreader.shared.i18n.tr
 import app.versoreader.shared.ui.VersoIcons
 import coil3.ImageLoader
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalComposeUiApi::class)
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun BookDetailsScreen(
     book: BookItem,
@@ -58,7 +56,6 @@ fun BookDetailsScreen(
     onDelete: () -> Unit,
     onMarkFinished: (Boolean) -> Unit,
 ) {
-    BackHandler(enabled = true) { onBack() }
     var confirmDelete by rememberSaveable(book.id) { mutableStateOf(false) }
     Scaffold(
         contentWindowInsets = WindowInsets(0, 0, 0, 0),

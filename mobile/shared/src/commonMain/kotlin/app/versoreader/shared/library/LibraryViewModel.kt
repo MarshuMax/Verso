@@ -89,7 +89,7 @@ class LibraryViewModel(private val core: VersoCore) : ViewModel() {
             val visible = listing.books.filterNot { pendingDeletes.containsKey(it.id) }
             _state.update { current ->
                 val selected = current.selectedGroup
-                val stillExists = selected == null || listing.groups.any { it.key == selected.key }
+                val stillExists = current.searchActive || selected == null || listing.groups.any { it.key == selected.key }
                 current.copy(
                     books = visible,
                     groups = listing.groups,

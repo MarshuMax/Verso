@@ -4,6 +4,8 @@ open-failed = Verso couldn't start. Free some space on your device and open it a
 
 nav-home = Home
 nav-library = Library
+nav-notes = Notes
+nav-notes-pending = For now, open a book to see its notes.
 home-menu = More options
 home-menu-stats = Stats
 continue-reading = Continue reading

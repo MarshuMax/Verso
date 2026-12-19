@@ -182,8 +182,14 @@ class ReaderViewModel(
 
     private var bound: ReaderSession? = null
     private val sessionJobs = mutableListOf<Job>()
-    private val openRequests = Channel<OpenRequest>(Channel.UNLIMITED)
-    private var openInProgress = false
+    // Serialize opening and closing. A null request means Back, even during an open.
+    private val openRequests = Channel<OpenRequest?>(Channel.CONFLATED)
+    private var pendingOpen: OpenRequest? = null
+
+    /** The book to restore if the process dies, including a still-pending open. */
+    val requestedBookId: String?
+        get() = if (_state.value.visible) pendingOpen?.bookId ?: bound?.bookId else null
+
     private var latestScreen: ReaderScreen? = null
     private var sessionOpenedScreen: ReaderScreen? = null
     private var leaving = false
@@ -233,7 +239,14 @@ class ReaderViewModel(
 
     init {
         viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
-            for (request in openRequests) handleOpen(request)
+            for (request in openRequests) {
+                if (request == null) {
+                    core.reader.value?.let { closeSession(it) }
+                } else if (pendingOpen === request) {
+                    handleOpen(request)
+                    if (pendingOpen === request) pendingOpen = null
+                }
+            }
         }
         viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
             for (tap in pageTaps) {
@@ -241,11 +254,13 @@ class ReaderViewModel(
             }
         }
         viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
+            // Adopt an existing session once. Later opens publish to core.reader
+            // before openReader returns, even when Back has already cancelled them.
+            core.reader.value?.let { bindSession(it) }
             core.reader.collect { session ->
-                if (session != null) {
-                    bindSession(session)
-                } else if (bound != null) {
-                    unbindSession(keepVisible = openInProgress)
+                if (session == null && bound != null) {
+                    teardownSession()
+                    if (pendingOpen == null) _state.update { it.copy(visible = false) }
                 }
             }
         }
@@ -255,76 +270,78 @@ class ReaderViewModel(
         }
     }
 
+    /** Activity recreation keeps the live session. Only a fresh model needs the saved request. */
+    fun restore(bookId: String?, screen: ReaderScreen) {
+        if (bookId != null && requestedBookId == null) open(bookId, screen)
+    }
+
     /** Opens [bookId], closing a different open book first. */
     fun open(bookId: String, screen: ReaderScreen) {
         latestScreen = screen
+        val request = OpenRequest(bookId, screen)
+        pendingOpen = request
+        if (bound != null && bound?.bookId != bookId) teardownSession()
         _state.update { it.copy(visible = true, failure = null) }
-        openRequests.trySend(OpenRequest(bookId, screen))
+        openRequests.trySend(request)
     }
 
     private suspend fun handleOpen(request: OpenRequest) {
-        openInProgress = true
-        try {
-            val existing = core.reader.value
-            if (existing != null && existing.bookId == request.bookId && !leaving) {
-                latestScreen = request.screen
-                bindSession(existing)
-                _state.update { it.copy(visible = true) }
-                return
-            }
-            if (existing != null) {
-                closeForSwitch(existing)
-            }
-            var attempts = 0
-            while (true) {
-                val screen = latestScreen ?: request.screen
-                when (val result = core.openReader(request.bookId, screen)) {
-                    is OpenReaderResult.Opened -> {
-                        bindSession(result.session, screen)
-                        _state.update { it.copy(visible = true) }
+        val existing = core.reader.value
+        if (existing != null && existing.bookId == request.bookId && !leaving) {
+            bindSession(existing)
+            return
+        }
+        if (existing != null) {
+            closeSession(existing)
+        }
+        var attempts = 0
+        while (pendingOpen === request) {
+            val screen = latestScreen ?: request.screen
+            val result = core.openReader(request.bookId, screen)
+            // The next queued request will close or reuse any superseded session.
+            if (pendingOpen !== request) return
+            when (result) {
+                is OpenReaderResult.Opened -> {
+                    bindSession(result.session, screen)
+                    return
+                }
+                is OpenReaderResult.AlreadyOpen -> {
+                    val open = core.reader.value
+                    if (open != null && open.bookId == request.bookId) {
+                        bindSession(open)
                         return
                     }
-                    is OpenReaderResult.AlreadyOpen -> {
-                        val open = core.reader.value
-                        if (open != null && open.bookId == request.bookId) {
-                            bindSession(open)
-                            _state.update { it.copy(visible = true) }
-                            return
-                        }
-                        if (open != null && attempts++ < 2) {
-                            closeForSwitch(open)
-                            continue
-                        }
-                        failOpen(ReaderFailure.Engine, "already open: ${result.bookId}")
-                        return
+                    if (open != null && attempts++ < 2) {
+                        closeSession(open)
+                        continue
                     }
-                    OpenReaderResult.NotReady -> {
-                        failOpen(ReaderFailure.Engine, "library not ready")
-                        return
-                    }
-                    OpenReaderResult.UnknownBook -> {
-                        failOpen(ReaderFailure.Missing, "unknown book ${request.bookId}")
-                        return
-                    }
-                    is OpenReaderResult.Failed -> {
-                        failOpen(ReaderFailure.Engine, result.detail)
-                        return
-                    }
+                    failOpen(ReaderFailure.Engine, "already open: ${result.bookId}")
+                    return
+                }
+                OpenReaderResult.NotReady -> {
+                    failOpen(ReaderFailure.Engine, "library not ready")
+                    return
+                }
+                OpenReaderResult.UnknownBook -> {
+                    failOpen(ReaderFailure.Missing, "unknown book ${request.bookId}")
+                    return
+                }
+                is OpenReaderResult.Failed -> {
+                    failOpen(ReaderFailure.Engine, result.detail)
+                    return
                 }
             }
-        } finally {
-            openInProgress = false
         }
     }
 
-    private suspend fun closeForSwitch(session: ReaderSession) {
+    private suspend fun closeSession(session: ReaderSession) {
         try {
             session.close()
         } catch (e: CancellationException) {
             session.requestClose()
             throw e
         }
-        if (bound === session) unbindSession(keepVisible = true)
+        if (bound === session) teardownSession()
     }
 
     private fun failOpen(reason: ReaderFailure, detail: String) {
@@ -358,40 +375,11 @@ class ReaderViewModel(
 
     /** The book is closing for good or for a switch; the app leaves the reader. */
     fun leave() {
-        val session = bound ?: core.reader.value
+        pendingOpen = null
         leaving = true
-        pendingTurns.clear()
-        turnJob?.cancel()
-        turnJob = null
-        activeSearchId = null
-        pendingLinkTap = null
-        pendingLongPress = null
-        covered = false
-        noteEditorCovered = false
-        viewerToken++
-        releaseViewer(_state.value.viewer)
-        _state.update {
-            it.copy(
-                visible = false,
-                barsVisible = false,
-                sheet = null,
-                search = null,
-                canGoBack = false,
-                footnote = null,
-                lookup = null,
-                externalLink = null,
-                viewer = null,
-            )
-        }
-        if (session == null) return
-        viewModelScope.launch {
-            try {
-                session.close()
-            } catch (e: CancellationException) {
-                session.requestClose()
-                throw e
-            }
-        }
+        teardownSession()
+        _state.update { it.copy(visible = false) }
+        openRequests.trySend(null)
     }
 
     /** The page area changed size (rotation, split screen), even while a book is still opening. */
@@ -847,6 +835,7 @@ class ReaderViewModel(
         if (appScreenCovered == active) return
         appScreenCovered = active
         updateCovered()
+        if (!active) presentIfSettled()
     }
 
     private fun onNoteEditorCovered(active: Boolean) {
@@ -1317,6 +1306,7 @@ class ReaderViewModel(
         leaving = false
         sessionOpenedScreen = openedScreen
         _state.update { it.copy(visible = true, barsVisible = false, sheet = null) }
+        updateCovered()
         if (_state.value.settings == null) viewModelScope.launch { loadSettings() }
         resizeBoundToLatest(session)
         sessionJobs += viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
@@ -1405,13 +1395,6 @@ class ReaderViewModel(
                 contents = null,
                 notice = null,
             )
-        }
-    }
-
-    private fun unbindSession(keepVisible: Boolean) {
-        teardownSession()
-        if (!keepVisible && !openInProgress) {
-            _state.update { it.copy(visible = false) }
         }
     }
 
@@ -1822,6 +1805,7 @@ class ReaderViewModel(
     }
 
     private fun presentIfSettled() {
+        if (appScreenCovered) return
         val session = bound ?: return
         if (slide != null) return
         val frame = current ?: return
