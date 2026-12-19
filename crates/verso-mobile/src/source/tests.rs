@@ -187,6 +187,25 @@ fn same_name_and_content_stay_distinct_while_moves_keep_both_ids_and_replacement
 }
 
 #[test]
+fn a_return_to_the_same_place_must_be_unique_in_both_directions() {
+    for (before, after) in [(2, 1), (1, 2)] {
+        let (_dir, app) = test_app(TestWaker::new());
+        app.set_book_source(Some(Arc::new(Provider::default()))).unwrap();
+        let library = app.library().unwrap();
+        let documents = |prefix: &str, count| (0..count).map(|i| doc(&format!("{prefix}{i}"), "same.epub")).collect();
+        let copies = update(&library, vec![listing("a", documents("old", before))]);
+        update(&library, vec![listing("a", vec![])]);
+        let batch = join(&library, vec![part("a", documents("new", 1))], false);
+        assert_eq!(batch.waiting, 1);
+        let back = update(&library, vec![listing("a", documents("new", after))]);
+        assert_eq!(back.len(), after);
+        assert!(
+            back.iter().all(|new| copies.iter().all(|old| new.id != old.id && new.annotation_id != old.annotation_id))
+        );
+    }
+}
+
+#[test]
 fn interrupted_rename_with_a_duplicate_recovers_from_the_older_library_index() {
     let (dir, app) = test_app(TestWaker::new());
     let provider = Arc::new(Provider::default());

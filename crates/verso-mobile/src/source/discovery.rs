@@ -313,17 +313,12 @@ impl Discovery {
                     .copied()
                     .filter(|b| b.fingerprint == book.fingerprint && !b.fingerprint.is_empty())
                     .collect();
-                let left = |b: &&&Book| !b.available || retired.contains(&b.path);
-                let place = |path: &Path| (source::folder(path), path.file_name().map(ToOwned::to_owned));
-                if let Some(back) = same.iter().filter(left).find(|b| place(&b.path) == place(&path)) {
-                    route.previous = Some(back.path.clone());
-                } else if !same.is_empty() && !complete {
+                if !same.is_empty() && !complete {
                     // A copy, or a known book that moved: the rest tells.
                     waiting += 1;
                     continue;
-                } else {
-                    undecided = same.iter().any(|b| left(&b));
                 }
+                undecided = same.iter().any(|b| !b.available || retired.contains(&b.path));
             }
             accepted.push((order, path.clone()));
             let entry = (route.previous.clone(), book);
@@ -349,6 +344,29 @@ impl Discovery {
                 accepted.retain(|(_, path)| *path != book.path);
             }
             last.clear();
+        }
+        // A place can distinguish copies with the same content only when
+        // exactly one book left it and exactly one has come back there.
+        if !last.is_empty() {
+            let place =
+                |b: &Book| (b.fingerprint.clone(), source::folder(&b.path), b.path.file_name().map(ToOwned::to_owned));
+            let mut places = HashMap::new();
+            for b in books.values().filter(|b| !b.available || retired.contains(&b.path)) {
+                places.entry(place(b)).and_modify(|old| *old = None).or_insert(Some(&b.path));
+            }
+            let mut seen = HashSet::new();
+            for (_, b) in &last {
+                let key = place(b);
+                if !seen.insert(key.clone()) {
+                    places.remove(&key);
+                }
+            }
+            for (old, b) in &mut last {
+                if let Some(Some(path)) = places.get(&place(b)) {
+                    *old = Some((*path).clone());
+                    routes_mut(&mut directory).get_mut(&b.path).expect("incoming route").previous.clone_from(old);
+                }
+            }
         }
         let mut missing = Vec::new();
         if !halted {
