@@ -11,10 +11,34 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.scale
 import app.versoreader.shared.core.AppearancePalette
 
-/** The original scene shared by the appearance preview and the first-launch fan. */
+/** The four scene palettes Home picks from for a book. */
+enum class HomeTone { Sea, Amber, Green, Plum }
+
+/**
+ * Picks a book's Home scene tone from its stable book id, so the same book has
+ * the same tone on every launch and device.
+ */
+internal fun homeToneFor(bookId: String): HomeTone {
+    var hash = 0xcbf29ce484222325UL
+    for (byte in bookId.encodeToByteArray()) {
+        hash = (hash xor byte.toUByte().toULong()) * 0x100000001b3UL
+    }
+    return when ((hash and 3UL).toInt()) {
+        0 -> HomeTone.Sea
+        1 -> HomeTone.Amber
+        2 -> HomeTone.Green
+        else -> HomeTone.Plum
+    }
+}
+
+/** The original scene shared by the appearance preview, the first-launch fan and Home. */
 @Composable
-internal fun VersoScene(palette: AppearancePalette, modifier: Modifier = Modifier) {
-    val colors = sceneColors(palette)
+internal fun VersoScene(
+    palette: AppearancePalette,
+    modifier: Modifier = Modifier,
+    tone: HomeTone = HomeTone.Sea,
+) {
+    val colors = sceneColors(palette, tone)
     Canvas(modifier) {
         scale(size.width / 360f, size.height / 270f, pivot = Offset.Zero) {
             drawRect(colors.sky, size = Size(360f, 270f))
@@ -73,15 +97,7 @@ internal data class SceneColors(
     val deep: Color,
 )
 
-internal fun sceneColors(palette: AppearancePalette): SceneColors = when (palette) {
-    AppearancePalette.Modern -> SceneColors(
-        sky = Color(0xFF9CE4DE),
-        sun = Color(0xFFFFF2BA),
-        far = Color(0xFF6BCACC),
-        mid = Color(0xFF2C95AF),
-        sea = Color(0xFF2262A4),
-        deep = Color(0xFF152D67),
-    )
+internal fun sceneColors(palette: AppearancePalette, tone: HomeTone = HomeTone.Sea): SceneColors = when (palette) {
     AppearancePalette.Warm -> SceneColors(
         sky = Color(0xFFFFDBA7),
         sun = Color(0xFFFFF4CE),
@@ -90,4 +106,38 @@ internal fun sceneColors(palette: AppearancePalette): SceneColors = when (palett
         sea = Color(0xFFB7603C),
         deep = Color(0xFF6F3226),
     )
+    AppearancePalette.Modern -> when (tone) {
+        HomeTone.Sea -> SceneColors(
+            sky = Color(0xFF9CE4DE),
+            sun = Color(0xFFFFF2BA),
+            far = Color(0xFF6BCACC),
+            mid = Color(0xFF2C95AF),
+            sea = Color(0xFF2262A4),
+            deep = Color(0xFF152D67),
+        )
+        HomeTone.Amber -> SceneColors(
+            sky = Color(0xFFFFDAAA),
+            sun = Color(0xFFFFF0B2),
+            far = Color(0xFFF8AF7A),
+            mid = Color(0xFFE47E4A),
+            sea = Color(0xFFB14F30),
+            deep = Color(0xFF6C2C21),
+        )
+        HomeTone.Green -> SceneColors(
+            sky = Color(0xFFBCE8CA),
+            sun = Color(0xFFFDF5B3),
+            far = Color(0xFF7CB697),
+            mid = Color(0xFF439583),
+            sea = Color(0xFF186759),
+            deep = Color(0xFF133D3B),
+        )
+        HomeTone.Plum -> SceneColors(
+            sky = Color(0xFFE5C1ED),
+            sun = Color(0xFFFFE4BF),
+            far = Color(0xFFC890BC),
+            mid = Color(0xFFA269AA),
+            sea = Color(0xFF743778),
+            deep = Color(0xFF41224E),
+        )
+    }
 }

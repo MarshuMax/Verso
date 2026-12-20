@@ -122,6 +122,22 @@ pub struct StatsOverview {
     pub empty: bool,
 }
 
+/// Reading for Home's weekly card: the current Monday-first week and today.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct StatsHome {
+    pub goal: StatsGoal,
+    /// 0 for Monday through 6 for Sunday.
+    pub today_index: u32,
+    pub today: StatsTotals,
+    /// The current Monday-to-Sunday week's totals.
+    pub week: StatsTotals,
+    pub days_read: u32,
+    /// Monday through Sunday, one total for each day.
+    pub days: Vec<StatsTotals>,
+    /// Any reading session has been recorded.
+    pub has_reading: bool,
+}
+
 /// One book's reading, from the sessions on disk.
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
 pub struct StatsBook {
@@ -180,6 +196,11 @@ pub enum StatsEvent {
     Book {
         request_id: u64,
         book: Option<StatsBook>,
+    },
+    /// Home's weekly card.
+    Home {
+        request_id: u64,
+        home: StatsHome,
     },
     /// The stats thread died; ask again after `App::stats()` reopens it.
     WorkerGone,

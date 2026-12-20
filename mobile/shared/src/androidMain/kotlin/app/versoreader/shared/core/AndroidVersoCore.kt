@@ -81,6 +81,7 @@ import uniffi.verso_mobile.StatsBook as RustStatsBook
 import uniffi.verso_mobile.StatsBookFilter as RustStatsBookFilter
 import uniffi.verso_mobile.StatsEvent as RustStatsEvent
 import uniffi.verso_mobile.StatsGoal as RustStatsGoal
+import uniffi.verso_mobile.StatsHome as RustStatsHome
 import uniffi.verso_mobile.StatsGoalKind as RustStatsGoalKind
 import uniffi.verso_mobile.StatsOverview as RustStatsOverview
 import uniffi.verso_mobile.StatsSpan as RustStatsSpan
@@ -284,6 +285,16 @@ class AndroidVersoCore(
 
     override suspend fun requestCover(key: String, small: Boolean): ByteArray? =
         suspendCancellableCoroutine { continuation ->
+            val requestId = java.util.concurrent.atomic.AtomicLong(0L)
+            continuation.invokeOnCancellation {
+                val id = requestId.get()
+                if (id != 0L) {
+                    dispatcher.post {
+                        pendingCovers.remove(id)
+                        cancelCover(id)
+                    }
+                }
+            }
             val posted = dispatcher.post {
                 if (!continuation.isActive) return@post
                 val request = try {
@@ -295,11 +306,24 @@ class AndroidVersoCore(
                 if (request == null) {
                     if (continuation.isActive) continuation.resume(null)
                 } else {
+                    requestId.set(request)
                     pendingCovers[request] = continuation
+                    if (!continuation.isActive) {
+                        pendingCovers.remove(request)
+                        cancelCover(request)
+                    }
                 }
             }
             if (!posted && continuation.isActive) continuation.resume(null)
         }
+
+    private fun cancelCover(requestId: Long) {
+        try {
+            library?.cancelCover(requestId.toULong())
+        } catch (e: MobileException) {
+            VersoLog.e("VersoCore", "cancel_cover failed: $e")
+        }
+    }
 
     override suspend fun libraryListing(query: LibraryQuery): LibraryListing? =
         suspendCancellableCoroutine { continuation ->
@@ -591,6 +615,15 @@ class AndroidVersoCore(
             statsObject()?.books(filter.toRust())?.toLong()
         } catch (e: MobileException) {
             VersoLog.e("VersoCore", "stats books failed: $e")
+            null
+        }
+    }
+
+    override suspend fun requestStatsHome(): Long? = onDispatcher {
+        try {
+            statsObject()?.home()?.toLong()
+        } catch (e: MobileException) {
+            VersoLog.e("VersoCore", "stats home failed: $e")
             null
         }
     }
@@ -906,6 +939,7 @@ class AndroidVersoCore(
             val model = when (event) {
                 is RustStatsEvent.Overview -> StatsEvent.Overview(event.requestId.toLong(), event.overview.toModel())
                 is RustStatsEvent.Books -> StatsEvent.Books(event.requestId.toLong(), event.books.map { it.toModel() })
+                is RustStatsEvent.Home -> StatsEvent.Home(event.requestId.toLong(), event.home.toModel())
                 // Single-book requests aren't made: the list already holds a book's whole record.
                 is RustStatsEvent.Book -> null
                 is RustStatsEvent.WorkerGone -> {
@@ -1231,6 +1265,16 @@ private fun RustStatsOverview.toModel() = StatsOverview(
     empty = empty,
 )
 
+private fun RustStatsHome.toModel() = StatsHome(
+    goal = goal.toModel(),
+    todayIndex = todayIndex.toInt(),
+    today = today.toModel(),
+    week = week.toModel(),
+    daysRead = daysRead.toInt(),
+    days = days.map { it.toModel() },
+    hasReading = hasReading,
+)
+
 private fun RustStatsBook.toModel() = StatsBook(
     bookId = bookId,
     title = title,
@@ -1449,6 +1493,7 @@ private fun RustPhoneSettings.toModel() = PhoneSettings(
     appMode = appMode.toModel(),
     language = language,
     firstLaunchDone = firstLaunchDone,
+    showReadingStats = showReadingStats,
 )
 
 private fun PhoneSettings.toRust() = RustPhoneSettings(
@@ -1460,6 +1505,7 @@ private fun PhoneSettings.toRust() = RustPhoneSettings(
     appMode = appMode.toRust(),
     language = language,
     firstLaunchDone = firstLaunchDone,
+    showReadingStats = showReadingStats,
 )
 
 private fun RustTypographySettings.toModel() = TypographySettings(

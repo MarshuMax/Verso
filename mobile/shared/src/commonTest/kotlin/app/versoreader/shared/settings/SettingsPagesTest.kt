@@ -7,6 +7,7 @@ import app.versoreader.shared.core.LinkedFolderScan
 import app.versoreader.shared.core.LinkedProblem
 import app.versoreader.shared.core.LinkedScan
 import app.versoreader.shared.core.LinkedStep
+import app.versoreader.shared.test.FakeVersoCore
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -28,6 +29,20 @@ class SettingsPagesTest {
         val guide = settingsPage(SettingsPage.Guide, settings = null)
         assertTrue(guide.rows.count { it is SettingHeading } >= 3)
         assertTrue(guide.rows.count { it is SettingParagraph } >= 3)
+    }
+
+    @Test
+    fun homeAndLibraryShowsTheHomeStatisticsSwitchUnderStatistics() {
+        val settings = FakeVersoCore().phoneSettings.copy(showReadingStats = false)
+        val page = settingsPage(SettingsPage.HomeAndLibrary, settings = settings)
+        val heading = page.rows.filterIsInstance<SettingHeading>().first()
+        assertEquals("settings-home-statistics", (heading.name as SettingText.Key).id)
+        val toggle = page.rows.filterIsInstance<SettingSwitch>().single()
+        assertEquals(SettingIds.ShowReadingStats, toggle.id)
+        assertEquals(false, toggle.checked)
+        assertEquals(SettingIcon.Chart, toggle.icon)
+        assertEquals("settings-show-reading-stats", (toggle.name as SettingText.Key).id)
+        assertEquals("settings-show-reading-stats-hint", (toggle.hint as SettingText.Key).id)
     }
 
     @Test

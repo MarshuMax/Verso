@@ -168,6 +168,9 @@ interface VersoCore {
     /** Starts loading the per-book list; returns the request id, or null when stats aren't available. */
     suspend fun requestStatsBooks(filter: StatsBookFilter): Long?
 
+    /** Starts loading Home's weekly statistics card; returns the request id, or null when stats aren't available. */
+    suspend fun requestStatsHome(): Long?
+
     /** Saves the daily goal (the core caps it) and returns it as saved; null when saving failed. */
     suspend fun setStatsGoal(goal: StatsGoal): StatsGoal?
 

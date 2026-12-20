@@ -87,4 +87,6 @@ data class PhoneSettings(
     val language: String,
     /** Whether the first-launch screen was completed or skipped. */
     val firstLaunchDone: Boolean = false,
+    /** Show Home's weekly statistics card. Hiding it keeps history and the goal. */
+    val showReadingStats: Boolean = true,
 )

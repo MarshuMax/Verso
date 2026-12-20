@@ -1,135 +1,403 @@
 package app.versoreader.shared.home
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Card
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.LifecycleResumeEffect
+import app.versoreader.shared.core.AppearancePalette
 import app.versoreader.shared.core.BookItem
 import app.versoreader.shared.core.HomeBook
+import app.versoreader.shared.core.StatsHome
 import app.versoreader.shared.covers.BookCover
+import app.versoreader.shared.design.Layout
+import app.versoreader.shared.design.Palette
+import app.versoreader.shared.design.VersoButton
 import app.versoreader.shared.design.VersoIcons as DesignIcons
+import app.versoreader.shared.design.VersoNoticeHost
+import app.versoreader.shared.design.VersoRow
+import app.versoreader.shared.design.VersoScene
+import app.versoreader.shared.design.VersoSheet
+import app.versoreader.shared.design.homeToneFor
+import app.versoreader.shared.design.sceneColors
+import app.versoreader.shared.design.showUndo
+import app.versoreader.shared.i18n.LocalStrings
 import app.versoreader.shared.i18n.tr
-import app.versoreader.shared.ui.VersoIcons
+import app.versoreader.shared.ui.VersoIcons as LegacyIcons
 import coil3.ImageLoader
+import kotlinx.coroutines.launch
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
+/** Home: Continue reading, a few other active books, discovery notice and the weekly card. */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun HomeScreen(
     state: HomeUiState,
+    showReadingStats: Boolean,
+    palette: Palette,
     imageLoader: ImageLoader,
+    onRefreshReading: () -> Unit,
     onOpenBook: (BookItem) -> Unit,
     onShowDetails: (BookItem) -> Unit,
     onOpenStats: () -> Unit,
     onOpenDictionaries: () -> Unit,
     onOpenSettings: () -> Unit,
+    onOpenHomeAndLibrary: () -> Unit,
+    onOpenLibrary: () -> Unit,
+    onSetShowReadingStats: (Boolean) -> Unit,
+    onOpenBookFile: () -> Unit,
+    onChooseFolder: () -> Unit,
     onOpenDiscovery: () -> Unit = {},
 ) {
-    Scaffold(
-        contentWindowInsets = WindowInsets(0, 0, 0, 0),
-        topBar = {
-            TopAppBar(
-                title = { Text("Verso") },
-                actions = {
-                    IconButton(onClick = onOpenSettings) {
-                        Icon(VersoIcons.Settings, contentDescription = tr("settings-title"))
-                    }
-                    HomeMenu(onOpenStats, onOpenDictionaries)
-                },
-            )
-        },
-    ) { padding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding)
-                .verticalScroll(rememberScrollState())
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
-        ) {
-            val resume = state.current
-            if (resume == null) {
-                Text(
-                    text = tr("home-empty"),
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            } else {
-                Text(
-                    text = tr("continue-reading"),
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.SemiBold,
-                )
-                ContinueReadingCard(
-                    entry = resume,
-                    imageLoader = imageLoader,
-                    onClick = { onOpenBook(resume.book) },
-                    onShowDetails = { onShowDetails(resume.book) },
-                )
+    val appearance = if (palette == Palette.Warm) AppearancePalette.Warm else AppearancePalette.Modern
+    val strings = LocalStrings.current
+    val snackbar = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
+    var addBooksOpen by remember { mutableStateOf(false) }
+    var readingMenuOpen by remember { mutableStateOf(false) }
+    // Also on return to the app: the day or week may have changed.
+    LifecycleResumeEffect(showReadingStats) {
+        if (showReadingStats) onRefreshReading()
+        onPauseOrDispose {}
+    }
+
+    Box(Modifier.fillMaxSize()) {
+        BoxWithConstraints(Modifier.fillMaxSize()) {
+            // Prototype cqh/cqw measure the whole app window, not the area above the tabs.
+            val screenHeight = LocalWindowInfo.current.containerDpSize.height
+            val wide = maxWidth > 560.dp
+            val compactHeight = screenHeight < 785.dp
+            val wideShort = wide && screenHeight < 550.dp
+            val gutter = Layout.gutter(maxWidth)
+            val gridGap = maxWidth * 0.04f
+            val rowGap = if (wideShort) 5.dp else 14.dp
+            val fontScale = LocalDensity.current.fontScale
+            val heroHeight = when {
+                wide && screenHeight < 550.dp -> 235.dp
+                wide -> (screenHeight * 0.48f).coerceIn(280.dp, 386.dp)
+                    .let { if (screenHeight > 580.dp) it.coerceAtLeast(350.dp) else it }
+                compactHeight -> (screenHeight * 0.35f).coerceIn(235.dp, 275.dp)
+                else -> (screenHeight * 0.37f).coerceIn(280.dp, 390.dp)
             }
-            state.discovery?.let { discovery ->
-                val text = when {
-                    discovery.running -> tr("discovery-finding", mapOf("count" to discovery.found.toString()))
-                    discovery.skipped > 0 -> tr("home-discovery-skipped", discovery.skipped.toLong())
-                    else -> tr("home-discovery-error")
-                }
-                Surface(
-                    onClick = onOpenDiscovery,
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-                    shape = RoundedCornerShape(16.dp),
-                    color = MaterialTheme.colorScheme.primaryContainer,
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        Icon(DesignIcons.Scan, null, tint = MaterialTheme.colorScheme.primary)
-                        Text(
-                            text = text,
-                            modifier = Modifier.weight(1f),
-                            style = MaterialTheme.typography.titleMedium,
+            val heroCover = state.current != null
+            val gridCoverMaxHeight = when {
+                !heroCover -> null
+                wide && screenHeight < 550.dp -> screenHeight * 0.29f
+                compactHeight -> screenHeight * 0.18f
+                else -> null
+            }
+            val gridCentered = heroCover && compactHeight
+            val emptySceneHeight = (screenHeight * 0.24f).coerceIn(96.dp, 260.dp)
+            val headerHeight = (screenHeight * 0.09f).coerceIn(60.dp, 80.dp)
+            val heroMinHeight = if (fontScale > 1f) 220.dp * fontScale else 0.dp
+            val statsMargin = if (compactHeight) 8.dp else 14.dp
+            val fullWidth = maxWidth
+
+            Column(
+                Modifier.fillMaxSize().statusBarsPadding().verticalScroll(rememberScrollState())
+                    .padding(horizontal = gutter).padding(bottom = 10.dp),
+            ) {
+                HomeHeader(
+                    height = headerHeight,
+                    onOpenSettings = onOpenSettings,
+                    onOpenStats = onOpenStats,
+                    onOpenDictionaries = onOpenDictionaries,
+                )
+                if (wide) {
+                    Spacer(Modifier.height(rowGap))
+                    if (state.current == null) {
+                        EmptyHomeSection(
+                            hasBooks = state.hasBooks,
+                            appearance = appearance,
+                            sceneHeight = emptySceneHeight,
+                            onAddBooks = { addBooksOpen = true },
+                            onOpenLibrary = onOpenLibrary,
                         )
-                        Icon(DesignIcons.Next, null, tint = MaterialTheme.colorScheme.primary)
+                        if (state.others.isNotEmpty()) {
+                            Spacer(Modifier.height(10.dp))
+                            OthersSection(
+                                others = state.others,
+                                imageLoader = imageLoader,
+                                gridGap = gridGap,
+                                coverMaxHeight = null,
+                                centered = false,
+                                topGap = 0.dp,
+                                headingGap = rowGap,
+                                onOpenBook = onOpenBook,
+                                onShowDetails = onShowDetails,
+                                onOpenLibrary = onOpenLibrary,
+                            )
+                        }
+                    } else {
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(24.dp),
+                            verticalAlignment = Alignment.Top,
+                        ) {
+                            Box(Modifier.weight(1f)) {
+                                HomeHero(
+                                    entry = state.current,
+                                    appearance = appearance,
+                                    height = maxOf(heroHeight, heroMinHeight),
+                                    imageLoader = imageLoader,
+                                    onClick = { onOpenBook(state.current.book) },
+                                    onLongClick = { onShowDetails(state.current.book) },
+                                )
+                            }
+                            if (state.others.isNotEmpty()) {
+                                Column(Modifier.weight(1f)) {
+                                    OthersSection(
+                                        others = state.others,
+                                        imageLoader = imageLoader,
+                                        gridGap = gridGap,
+                                        coverMaxHeight = gridCoverMaxHeight,
+                                        centered = gridCentered,
+                                        topGap = 0.dp,
+                                        headingGap = rowGap,
+                                        onOpenBook = onOpenBook,
+                                        onShowDetails = onShowDetails,
+                                        onOpenLibrary = onOpenLibrary,
+                                    )
+                                }
+                            } else {
+                                Spacer(Modifier.weight(1f))
+                            }
+                        }
+                        if (state.others.isEmpty()) {
+                            Spacer(Modifier.height(rowGap + 12.dp))
+                            HomeBanner(
+                                icon = DesignIcons.Plus,
+                                text = tr("home-add-another-book"),
+                                showChevron = false,
+                                onClick = { addBooksOpen = true },
+                            )
+                        }
+                    }
+                    state.discovery?.let { discovery ->
+                        Spacer(Modifier.height(rowGap + 12.dp))
+                        DiscoveryBanner(discovery, onOpenDiscovery)
+                    }
+                    if (showReadingStats && state.reading != null) {
+                        Spacer(Modifier.height(rowGap + statsMargin))
+                        WeeklyStatsCard(
+                            reading = state.reading,
+                            compact = compactHeight,
+                            maxWidth = fullWidth,
+                            onClick = onOpenStats,
+                            onLongClick = { readingMenuOpen = true },
+                        )
+                    }
+                } else {
+                    if (state.current == null) {
+                        EmptyHomeSection(
+                            hasBooks = state.hasBooks,
+                            appearance = appearance,
+                            sceneHeight = emptySceneHeight,
+                            onAddBooks = { addBooksOpen = true },
+                            onOpenLibrary = onOpenLibrary,
+                        )
+                    } else {
+                        HomeHero(
+                            entry = state.current,
+                            appearance = appearance,
+                            height = maxOf(heroHeight, heroMinHeight),
+                            imageLoader = imageLoader,
+                            onClick = { onOpenBook(state.current.book) },
+                            onLongClick = { onShowDetails(state.current.book) },
+                        )
+                    }
+                    if (state.others.isNotEmpty()) {
+                        OthersSection(
+                            others = state.others,
+                            imageLoader = imageLoader,
+                            gridGap = gridGap,
+                            coverMaxHeight = gridCoverMaxHeight,
+                            centered = gridCentered,
+                            topGap = if (heroCover) {
+                                if (compactHeight) 4.dp else 10.dp
+                            } else {
+                                10.dp
+                            },
+                            headingGap = 5.dp,
+                            onOpenBook = onOpenBook,
+                            onShowDetails = onShowDetails,
+                            onOpenLibrary = onOpenLibrary,
+                        )
+                    }
+                    if (state.current != null && state.others.isEmpty()) {
+                        Spacer(Modifier.height(12.dp))
+                        HomeBanner(
+                            icon = DesignIcons.Plus,
+                            text = tr("home-add-another-book"),
+                            showChevron = false,
+                            onClick = { addBooksOpen = true },
+                        )
+                    }
+                    state.discovery?.let { discovery ->
+                        Spacer(Modifier.height(12.dp))
+                        DiscoveryBanner(discovery, onOpenDiscovery)
+                    }
+                    if (showReadingStats && state.reading != null) {
+                        Spacer(Modifier.height(statsMargin))
+                        WeeklyStatsCard(
+                            reading = state.reading,
+                            compact = compactHeight,
+                            maxWidth = fullWidth,
+                            onClick = onOpenStats,
+                            onLongClick = { readingMenuOpen = true },
+                        )
                     }
                 }
             }
         }
+        VersoNoticeHost(
+            snackbar,
+            Modifier.align(Alignment.BottomCenter).padding(horizontal = 16.dp, vertical = 12.dp),
+        )
+    }
+
+    if (addBooksOpen) {
+        VersoSheet(
+            title = tr("home-add-books-title"),
+            closeLabel = tr("common-close"),
+            onDismiss = { addBooksOpen = false },
+        ) {
+            VersoRow(
+                title = tr("first-launch-open-book"),
+                icon = DesignIcons.File,
+                showArrow = false,
+                onClick = {
+                    addBooksOpen = false
+                    onOpenBookFile()
+                },
+            )
+            VersoRow(
+                title = tr("discovery-add-folder"),
+                icon = DesignIcons.Folder,
+                showArrow = false,
+                onClick = {
+                    addBooksOpen = false
+                    onChooseFolder()
+                },
+            )
+        }
+    }
+
+    if (readingMenuOpen) {
+        VersoSheet(
+            title = tr("home-stats-title"),
+            closeLabel = tr("common-close"),
+            onDismiss = { readingMenuOpen = false },
+        ) {
+            VersoRow(
+                title = tr("home-hide-stats"),
+                icon = DesignIcons.Close,
+                showArrow = false,
+                onClick = {
+                    readingMenuOpen = false
+                    onSetShowReadingStats(false)
+                    scope.launch {
+                        if (snackbar.showUndo(strings.t("home-stats-hidden"), strings.t("common-undo"))) {
+                            onSetShowReadingStats(true)
+                        }
+                    }
+                },
+            )
+            VersoRow(
+                title = tr("home-stats-settings"),
+                icon = LegacyIcons.Settings,
+                showArrow = false,
+                onClick = {
+                    readingMenuOpen = false
+                    onOpenHomeAndLibrary()
+                },
+            )
+        }
+    }
+}
+
+@Composable
+private fun HomeHeader(
+    height: Dp,
+    onOpenSettings: () -> Unit,
+    onOpenStats: () -> Unit,
+    onOpenDictionaries: () -> Unit,
+) {
+    Row(
+        Modifier.fillMaxWidth().height(height),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = "Verso",
+            modifier = Modifier.weight(1f),
+            style = MaterialTheme.typography.displaySmall,
+            color = MaterialTheme.colorScheme.primary,
+            maxLines = 1,
+        )
+        IconButton(onClick = onOpenSettings) {
+            Icon(LegacyIcons.Settings, contentDescription = tr("settings-title"))
+        }
+        HomeMenu(onOpenStats, onOpenDictionaries)
     }
 }
 
@@ -138,7 +406,7 @@ fun HomeScreen(
 private fun HomeMenu(onOpenStats: () -> Unit, onOpenDictionaries: () -> Unit) {
     var open by remember { mutableStateOf(false) }
     IconButton(onClick = { open = true }) {
-        Icon(VersoIcons.MoreVert, contentDescription = tr("home-menu"))
+        Icon(DesignIcons.More, contentDescription = tr("home-menu"))
     }
     DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
         DropdownMenuItem(
@@ -160,64 +428,474 @@ private fun HomeMenu(onOpenStats: () -> Unit, onOpenDictionaries: () -> Unit) {
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun ContinueReadingCard(
+private fun HomeHero(
     entry: HomeBook,
+    appearance: AppearancePalette,
+    height: Dp,
     imageLoader: ImageLoader,
     onClick: () -> Unit,
-    onShowDetails: () -> Unit,
+    onLongClick: () -> Unit,
 ) {
-    Card(
-        modifier = Modifier
-            .fillMaxWidth()
+    val tone = remember(entry.book.id) { homeToneFor(entry.book.id) }
+    val colors = remember(appearance, tone) { sceneColors(appearance, tone) }
+    val percent = ((entry.progress + 50) / 100).coerceIn(0, 100)
+    val fraction = (entry.progress / 10_000f).coerceIn(0f, 1f)
+    val label = tr(if (entry.started) "continue-reading" else "home-start-reading")
+    val fontScale = LocalDensity.current.fontScale
+    Box(
+        Modifier.fillMaxWidth().height(height).clip(Layout.hero).background(colors.deep)
             .combinedClickable(
                 onClick = onClick,
-                onLongClick = onShowDetails,
+                onLongClick = onLongClick,
                 onLongClickLabel = tr("book-show-details"),
-            ),
-        shape = RoundedCornerShape(16.dp),
-        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+                role = Role.Button,
+            )
+            .semantics(mergeDescendants = true) {},
     ) {
-        Row(
-            modifier = Modifier.padding(16.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(16.dp),
-        ) {
+        VersoScene(appearance, Modifier.fillMaxWidth().fillMaxHeight(0.8f), tone)
+        BoxWithConstraints(Modifier.fillMaxSize()) {
+            // Leave room for the text below at large font scales: 133 dp is the text block at scale 1.
+            val textReserve = 133.dp + 82.dp * (fontScale - 1f).coerceAtLeast(0f)
+            val coverHeight = (maxHeight * 0.93f - textReserve).coerceAtLeast(0.dp)
+            val coverWidth = coverHeight * (2f / 3f)
             BookCover(
                 coverKey = entry.book.coverKey,
                 title = entry.book.title,
                 imageLoader = imageLoader,
-                modifier = Modifier.width(88.dp).aspectRatio(2f / 3f),
+                modifier = Modifier.align(Alignment.TopCenter).padding(top = maxHeight * 0.07f)
+                    .width(coverWidth).height(coverHeight).graphicsLayer { rotationZ = -8f },
+                elevation = 7.dp,
             )
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = entry.book.title,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 3,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                if (entry.book.authors.isNotBlank()) {
-                    Spacer(Modifier.height(4.dp))
+            Column(
+                Modifier.align(Alignment.BottomStart).fillMaxWidth()
+                    .padding(horizontal = 21.dp, vertical = 17.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Box(Modifier.fillMaxWidth()) {
+                    Column(Modifier.fillMaxWidth().padding(end = 57.dp)) {
+                        Row(
+                            Modifier.heightIn(min = 13.dp).fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            if (entry.pinned) {
+                                Icon(
+                                    DesignIcons.Pin,
+                                    contentDescription = tr("home-pinned"),
+                                    tint = colors.sky,
+                                    modifier = Modifier.size(12.dp),
+                                )
+                                Spacer(Modifier.width(3.dp))
+                            }
+                            Text(
+                                text = label.uppercase(),
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontSize = 10.sp, lineHeight = 13.sp, fontWeight = FontWeight.Bold,
+                                    letterSpacing = 0.15.em,
+                                ),
+                                color = colors.sky,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        Text(
+                            text = entry.book.title,
+                            style = MaterialTheme.typography.titleLarge.copy(
+                                fontSize = 27.sp, lineHeight = 33.sp, fontWeight = FontWeight.Bold,
+                                letterSpacing = (-0.045).em,
+                            ),
+                            color = Color.White,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        if (entry.book.authors.isNotBlank()) {
+                            Text(
+                                text = entry.book.authors,
+                                style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 20.sp),
+                                color = Color.White,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                    Box(
+                        Modifier.align(Alignment.TopEnd).padding(top = 10.dp).size(48.dp)
+                            .clip(CircleShape).background(colors.sky),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(DesignIcons.BookOpen, null, tint = colors.deep, modifier = Modifier.size(22.dp))
+                    }
+                }
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(
+                        Modifier.weight(1f).height(5.dp).clip(RoundedCornerShape(4.dp))
+                            .background(Color.White.copy(alpha = 0.27f)),
+                    ) {
+                        Box(Modifier.fillMaxWidth(fraction).fillMaxHeight().background(colors.sky))
+                    }
                     Text(
-                        text = entry.book.authors,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
+                        text = tr("reading-progress", mapOf("percent" to percent.toString())),
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontSize = 12.sp, lineHeight = 16.sp, fontWeight = FontWeight.Bold,
+                        ),
+                        color = Color.White,
+                        maxLines = 1,
                     )
                 }
-                Spacer(Modifier.height(12.dp))
-                val fraction = (entry.progress / 10_000f).coerceIn(0f, 1f)
-                LinearProgressIndicator(
-                    progress = { fraction },
-                    modifier = Modifier.fillMaxWidth(),
+            }
+        }
+    }
+}
+
+@Composable
+private fun EmptyHomeSection(
+    hasBooks: Boolean?,
+    appearance: AppearancePalette,
+    sceneHeight: Dp,
+    onAddBooks: () -> Unit,
+    onOpenLibrary: () -> Unit,
+) {
+    if (hasBooks == null) return
+    Column(Modifier.fillMaxWidth()) {
+        VersoScene(
+            appearance,
+            Modifier.fillMaxWidth().height(sceneHeight).clip(RoundedCornerShape(22.dp)),
+        )
+        Spacer(Modifier.height(10.dp))
+        Text(
+            text = tr(if (hasBooks) "home-choose-next-book" else "home-a-book-to-begin"),
+            style = MaterialTheme.typography.headlineSmall,
+            modifier = Modifier.semantics { heading() },
+        )
+        Spacer(Modifier.height(5.dp))
+        Text(
+            text = tr(if (hasBooks) "home-nothing-in-progress" else "home-open-one-file"),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurface,
+        )
+        Spacer(Modifier.height(16.dp))
+        VersoButton(
+            label = tr(if (hasBooks) "home-open-library" else "home-add-books"),
+            onClick = if (hasBooks) onOpenLibrary else onAddBooks,
+        )
+    }
+}
+
+@Composable
+private fun OthersSection(
+    others: List<HomeBook>,
+    imageLoader: ImageLoader,
+    gridGap: Dp,
+    coverMaxHeight: Dp?,
+    centered: Boolean,
+    topGap: Dp,
+    headingGap: Dp,
+    onOpenBook: (BookItem) -> Unit,
+    onShowDetails: (BookItem) -> Unit,
+    onOpenLibrary: () -> Unit,
+) {
+    val pins = others.count { it.pinned }
+    val heading = when {
+        pins == 0 -> tr("home-also-reading")
+        pins == others.size -> tr("home-pinned")
+        else -> tr("home-pinned-and-recent")
+    }
+    if (topGap > 0.dp) Spacer(Modifier.height(topGap))
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 48.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = heading,
+            modifier = Modifier.weight(1f).semantics { heading() },
+            style = MaterialTheme.typography.headlineSmall,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Row(
+            Modifier.heightIn(min = 48.dp).clickable(role = Role.Button, onClick = onOpenLibrary)
+                .padding(horizontal = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(1.dp),
+        ) {
+            Text(
+                text = tr("nav-library"),
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.primary,
+                maxLines = 1,
+            )
+            Icon(
+                DesignIcons.Next,
+                null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(18.dp),
+            )
+        }
+    }
+    Spacer(Modifier.height(headingGap))
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(gridGap)) {
+        repeat(3) { index ->
+            Box(Modifier.weight(1f)) {
+                others.getOrNull(index)?.let { entry ->
+                    OtherBookItem(
+                        entry = entry,
+                        imageLoader = imageLoader,
+                        coverMaxHeight = coverMaxHeight,
+                        centered = centered,
+                        onClick = { onOpenBook(entry.book) },
+                        onLongClick = { onShowDetails(entry.book) },
+                    )
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun OtherBookItem(
+    entry: HomeBook,
+    imageLoader: ImageLoader,
+    coverMaxHeight: Dp?,
+    centered: Boolean,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
+) {
+    val alignment = if (centered) Alignment.CenterHorizontally else Alignment.Start
+    Column(
+        Modifier.fillMaxWidth()
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = onLongClick,
+                onLongClickLabel = tr("book-show-details"),
+                role = Role.Button,
+            )
+            .semantics(mergeDescendants = true) {},
+        horizontalAlignment = alignment,
+    ) {
+        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+            if (coverMaxHeight != null) {
+                BookCover(
+                    coverKey = entry.book.coverKey,
+                    title = entry.book.title,
+                    imageLoader = imageLoader,
+                    modifier = Modifier.heightIn(max = coverMaxHeight)
+                        .aspectRatio(2f / 3f, matchHeightConstraintsFirst = true),
                 )
-                Spacer(Modifier.height(4.dp))
-                val percent = ((entry.progress + 50) / 100).coerceIn(0, 100)
+            } else {
+                BookCover(
+                    coverKey = entry.book.coverKey,
+                    title = entry.book.title,
+                    imageLoader = imageLoader,
+                    modifier = Modifier.fillMaxWidth().aspectRatio(2f / 3f),
+                )
+            }
+        }
+        Spacer(Modifier.height(9.dp))
+        Text(
+            text = entry.book.title,
+            style = MaterialTheme.typography.titleSmall.copy(letterSpacing = (-0.025).em),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = if (centered) TextAlign.Center else TextAlign.Start,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Spacer(Modifier.height(2.dp))
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = if (centered) Arrangement.Center else Arrangement.Start,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (entry.pinned) {
+                Icon(
+                    DesignIcons.Pin,
+                    contentDescription = tr("home-pinned"),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(12.dp),
+                )
+                Spacer(Modifier.width(3.dp))
+            }
+            val percent = ((entry.progress + 50) / 100).coerceIn(0, 100)
+            Text(
+                text = if (entry.finished) tr("book-status-finished") else tr("reading-progress", mapOf("percent" to percent.toString())),
+                style = MaterialTheme.typography.labelSmall.copy(fontSize = 12.sp, lineHeight = 16.sp),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+@Composable
+private fun HomeBanner(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    text: String,
+    showChevron: Boolean,
+    onClick: () -> Unit,
+) {
+    Surface(
+        onClick = onClick,
+        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.primaryContainer,
+        contentColor = MaterialTheme.colorScheme.primary,
+    ) {
+        Row(
+            Modifier.padding(horizontal = 16.dp, vertical = 13.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Icon(icon, null, tint = MaterialTheme.colorScheme.primary)
+            Text(
+                text = text,
+                modifier = Modifier.weight(1f),
+                style = MaterialTheme.typography.bodyMedium,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (showChevron) Icon(DesignIcons.Next, null, tint = MaterialTheme.colorScheme.primary)
+        }
+    }
+}
+
+@Composable
+private fun DiscoveryBanner(discovery: HomeDiscovery, onClick: () -> Unit) {
+    val text = when {
+        discovery.running -> tr("discovery-finding", mapOf("count" to discovery.found.toString()))
+        discovery.skipped > 0 -> tr("home-discovery-skipped", discovery.skipped.toLong())
+        else -> tr("home-discovery-error")
+    }
+    HomeBanner(icon = DesignIcons.Scan, text = text, showChevron = true, onClick = onClick)
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun WeeklyStatsCard(
+    reading: StatsHome,
+    compact: Boolean,
+    maxWidth: Dp,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
+) {
+    val strings = LocalStrings.current
+    val display = remember(reading) { homeReadingDisplay(reading) }
+    val line = remember(display, strings) { strings.homeReadingLine(display) }
+    val colors = MaterialTheme.colorScheme
+    Surface(
+        modifier = Modifier.fillMaxWidth().combinedClickable(
+            onClick = onClick,
+            onLongClick = onLongClick,
+            onLongClickLabel = tr("home-stats-title"),
+            role = Role.Button,
+        ),
+        shape = RoundedCornerShape(18.dp),
+        color = colors.surfaceVariant,
+        contentColor = colors.onSurface,
+    ) {
+        Row(
+            Modifier.fillMaxWidth().padding(
+                horizontal = if (compact) 12.dp else 18.dp,
+                vertical = if (compact) 6.dp else 10.dp,
+            ),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f).padding(end = 12.dp)) {
                 Text(
-                    text = tr("reading-progress", mapOf("percent" to percent.toString())),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    text = strings.t(display.labelKey),
+                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp, lineHeight = 16.sp),
+                    color = colors.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = buildAnnotatedString {
+                        append(line.main)
+                        line.detail?.let { detail ->
+                            append(" ")
+                            withStyle(SpanStyle(fontSize = 13.sp, fontWeight = FontWeight.Medium, letterSpacing = 0.em)) {
+                                append(detail)
+                            }
+                        }
+                    },
+                    style = MaterialTheme.typography.titleLarge.copy(
+                        fontSize = 22.sp, lineHeight = 27.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.04).em,
+                    ),
+                    color = colors.onSurface,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            MiniWeekBars(display, maxWidth)
+        }
+    }
+}
+
+@Composable
+private fun MiniWeekBars(display: HomeReadingDisplay, maxWidth: Dp) {
+    val colors = MaterialTheme.colorScheme
+    val strings = LocalStrings.current
+    val barWidth = 10.dp
+    val barGap = maxWidth * 0.02f
+    val chartWidth = 70.dp + barGap * 6
+    val chartHeight = 28.dp
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(Modifier.width(chartWidth).height(chartHeight)) {
+            if (display.goalTarget > 0) {
+                Canvas(Modifier.fillMaxSize()) {
+                    val y = (size.height * (1f - display.goalTarget.toFloat() / display.maxAmount))
+                        .coerceIn(0.5f, size.height - 0.5f)
+                    drawLine(
+                        color = colors.primary.copy(alpha = 0.6f),
+                        start = Offset(0f, y),
+                        end = Offset(size.width, y),
+                        strokeWidth = 1f,
+                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(4f, 4f)),
+                    )
+                }
+            }
+            Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(barGap)) {
+                display.dayAmounts.forEachIndexed { index, amount ->
+                    val fraction = (amount.toFloat() / display.maxAmount).coerceIn(0f, 1f)
+                    val future = index > display.todayIndex
+                    val barAlpha = when {
+                        index == display.todayIndex -> 1f
+                        future -> 0.52f * 0.55f
+                        else -> 0.52f
+                    }
+                    Box(
+                        Modifier.width(barWidth).fillMaxHeight(),
+                        contentAlignment = Alignment.BottomCenter,
+                    ) {
+                        Box(
+                            Modifier.width(barWidth)
+                                .height(chartHeight * maxOf(2f / chartHeight.value, fraction))
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(colors.primary.copy(alpha = barAlpha)),
+                        )
+                    }
+                }
+            }
+        }
+        Spacer(Modifier.height(5.dp))
+        Row(Modifier.width(chartWidth), horizontalArrangement = Arrangement.spacedBy(barGap)) {
+            display.dayAmounts.forEachIndexed { index, _ ->
+                val future = index > display.todayIndex
+                val today = index == display.todayIndex
+                Text(
+                    text = strings.t("stats-weekday-narrow-${index + 1}"),
+                    modifier = Modifier.width(barWidth),
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontSize = 10.sp,
+                        lineHeight = 12.sp,
+                        fontWeight = if (today) FontWeight.Black else FontWeight.Medium,
+                    ),
+                    color = (if (today) colors.primary else colors.onSurface).copy(alpha = if (future) 0.55f else 1f),
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
                 )
             }
         }

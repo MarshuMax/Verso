@@ -194,7 +194,8 @@ class SettingsSearchTest {
                 "reading|", "text|", "text|text-size", "text|paper", "text|typeface",
                 "text|line-spacing", "layout|", "layout|margins",
                 "appearance|", "language|", "language|app-language", "appearance|theme", "appearance|mode",
-                "home-library|", "storage|", "storage|discovery-add-folder",
+                "home-library|", "home-library|show-reading-stats", "storage|",
+                "storage|discovery-add-folder",
                 "storage|discovery-originals", "storage|discovery-copies",
                 "dictionaries|", "about|", "guide|", "about|version", "license|", "license|source",
                 "credits|", "credits|source",
@@ -221,16 +222,19 @@ class SettingsSearchTest {
         assertEquals("Follow phone · English", entries.first { it.key == "language|" }.value)
         assertEquals("0.6.2", entries.first { it.key == "about|version" }.value)
 
-        // Switch rows have a model and search value ready for later pages; none exist yet.
+        // Switch rows carry a model and search value; the Home statistics switch starts on.
         assertEquals("On", SettingSwitch("toggle", SettingText.Raw("Test"), checked = true).searchValue(TestStrings()))
         assertEquals("Off", SettingSwitch("toggle", SettingText.Raw("Test"), checked = false).searchValue(TestStrings()))
+        assertEquals("On", entries.first { it.key == "home-library|show-reading-stats" }.value)
+        assertTrue("home-library|show-reading-stats" in searchSettings(entries, "reading").map { it.key })
 
         // Data pages built from settings are empty while settings load; pages with static rows stay.
         val loading = settingsSearchEntries(TestStrings(), settings = null)
         assertEquals(
             listOf(
-                "reading|", "appearance|", "home-library|", "storage|",
-                "storage|discovery-add-folder", "storage|discovery-originals", "storage|discovery-copies",
+                "reading|", "appearance|", "home-library|", "home-library|show-reading-stats",
+                "storage|", "storage|discovery-add-folder", "storage|discovery-originals",
+                "storage|discovery-copies",
                 "dictionaries|", "about|", "guide|", "about|version",
                 "license|", "license|source", "credits|", "credits|source",
             ),

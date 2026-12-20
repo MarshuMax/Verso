@@ -447,6 +447,8 @@ pub struct Library {
     state: Mutex<LibraryState>,
     initial_home: Arc<Mutex<Option<(u64, HomeSnapshot)>>>,
     home_epoch: Arc<AtomicU64>,
+    /// Cover requests still wanted; one that left the screen is dropped.
+    covers: Arc<Mutex<HashSet<u64>>>,
     next_request: AtomicU64,
     core_worker_gone: AtomicBool,
     closed: AtomicBool,
@@ -470,9 +472,11 @@ impl Library {
             .map_err(|e| MobileError::Io { message: format!("creating {}: {e}", books_dir.display()) })?;
         let initial_home = Arc::new(Mutex::new(None));
         let home_epoch = Arc::new(AtomicU64::new(0));
+        let covers = Arc::new(Mutex::new(HashSet::new()));
         let job_worker = {
             let (store, bridge) = (store.clone(), bridge.clone());
             let (initial_home, home_epoch) = (initial_home.clone(), home_epoch.clone());
+            let covers = covers.clone();
             let mut ranks: Ranks = HashMap::new();
             let mut search = SearchCache::default();
             let mut search_index: Option<Arc<LibraryIndex>> = None;
@@ -480,9 +484,14 @@ impl Library {
             let worker = worker.clone();
             JobWorker::spawn("verso-mobile-library", bridge.clone(), LibraryEvent::WorkerGone, move |job| match job {
                 LibraryJob::Cover { request_id, key, small } => {
+                    if !covers.lock_unpoisoned().contains(&request_id) {
+                        return;
+                    }
                     let path = if small { store.small_cover_path(&key) } else { store.cover_path(&key) };
                     let png = std::fs::read(path).ok();
-                    bridge.post_always(LibraryEvent::Cover { request_id, key, png, small });
+                    if covers.lock_unpoisoned().remove(&request_id) {
+                        bridge.post_always(LibraryEvent::Cover { request_id, key, png, small });
+                    }
                 }
                 LibraryJob::LoadHome { epoch, rebuild } => {
                     ranks = store.opened().map(|opened| opened.ranks()).unwrap_or_default();
@@ -640,6 +649,7 @@ impl Library {
             }),
             initial_home,
             home_epoch,
+            covers,
             next_request: AtomicU64::new(0),
             core_worker_gone: AtomicBool::new(false),
             closed: AtomicBool::new(false),
@@ -907,8 +917,21 @@ impl Library {
     pub fn request_cover(&self, key: String, small: bool) -> Result<u64, MobileError> {
         self.guarded("Library::request_cover", || {
             let request_id = self.next_request();
-            self.jobs.send(LibraryJob::Cover { request_id, key, small })?;
+            self.covers.lock_unpoisoned().insert(request_id);
+            if let Err(e) = self.jobs.send(LibraryJob::Cover { request_id, key, small }) {
+                self.covers.lock_unpoisoned().remove(&request_id);
+                return Err(e);
+            }
             Ok(request_id)
+        })
+    }
+
+    /// Drops a cover request whose view scrolled away: no reply is posted if
+    /// it hasn't been read yet.
+    pub fn cancel_cover(&self, request_id: u64) -> Result<(), MobileError> {
+        self.guarded("Library::cancel_cover", || {
+            self.covers.lock_unpoisoned().remove(&request_id);
+            Ok(())
         })
     }
 
@@ -2013,6 +2036,24 @@ pub(crate) mod tests {
             )),
             "{events:?}"
         );
+    }
+
+    #[test]
+    fn a_cancelled_cover_posts_no_reply() {
+        let waker = TestWaker::new();
+        let (_dir, app) = test_app(waker);
+        let library = app.library().unwrap();
+        // Cancelled before its job runs: the steps of `request_cover`, in a fixed order.
+        library.covers.lock_unpoisoned().insert(1000);
+        library.cancel_cover(1000).unwrap();
+        library.jobs.send(LibraryJob::Cover { request_id: 1000, key: "gone".into(), small: false }).unwrap();
+        let wanted = library.request_cover("wanted".into(), false).unwrap();
+        let events = wait_event(
+            &library,
+            |event| matches!(event, LibraryEvent::Cover { request_id, .. } if *request_id == wanted),
+        );
+        assert!(!events.iter().any(|event| matches!(event, LibraryEvent::Cover { request_id: 1000, .. })));
+        assert!(library.covers.lock_unpoisoned().is_empty());
     }
 
     #[test]

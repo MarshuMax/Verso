@@ -36,6 +36,7 @@ pub(crate) enum Lane {
     Delete,
     Finished,
     Query,
+    Home,
     Details,
     Test,
 }

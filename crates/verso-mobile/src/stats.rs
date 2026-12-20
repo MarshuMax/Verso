@@ -5,7 +5,7 @@
 //! core's tracker, `verso-position` writes `stats/`); this object only reads
 //! it back. Loading the yearly files is disk work, so each request goes to one
 //! background thread and its result comes back through `drain`: a newer
-//! overview, book list or book request supersedes an older one of its kind.
+//! overview, book list, book or Home request supersedes an older one of its kind.
 //! Open sittings reach the files when the reader flushes (leaving the book,
 //! backgrounding) or at a checkpoint, as on the Kindle.
 //!
@@ -21,7 +21,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use verso_core::stats::Day;
-use verso_core::stats::aggregate::{Filter, Goal, History, Period};
+use verso_core::stats::aggregate::{Filter, Goal, History, Period, Span};
 
 use crate::bridge::{self, Bridge, Lane, Waker};
 use crate::error::MobileError;
@@ -29,7 +29,8 @@ use crate::jobs::JobWorker;
 use crate::settings::{SavedSettings, settings_error};
 
 pub use types::{
-    StatsBar, StatsBook, StatsBookFilter, StatsEvent, StatsGoal, StatsGoalKind, StatsOverview, StatsSpan, StatsTotals,
+    StatsBar, StatsBook, StatsBookFilter, StatsEvent, StatsGoal, StatsGoalKind, StatsHome, StatsOverview, StatsSpan,
+    StatsTotals,
 };
 
 /// The longest daily goal, in minutes (8 hours) and in pages, as on the Kindle.
@@ -54,6 +55,10 @@ enum Job {
         request_id: u64,
         generation: u64,
         book_id: String,
+    },
+    Home {
+        request_id: u64,
+        generation: u64,
     },
 }
 
@@ -96,6 +101,10 @@ impl Stats {
                     Job::Book { request_id, generation, book_id } => {
                         let book = history.book(&book_id).map(Into::into);
                         bridge.post(Lane::Details, generation, StatsEvent::Book { request_id, book });
+                    }
+                    Job::Home { request_id, generation } => {
+                        let home = home_summary(&history, saved_goal(&settings));
+                        bridge.post(Lane::Home, generation, StatsEvent::Home { request_id, home });
                     }
                 }
             })
@@ -141,6 +150,16 @@ impl Stats {
             let request_id = self.request_id();
             let generation = self.bridge.issue(Lane::Query);
             self.jobs.send(Job::Overview { request_id, generation, span, periods_back })?;
+            Ok(request_id)
+        })
+    }
+
+    /// Starts loading Home's weekly card from the current local week.
+    pub fn home(&self) -> Result<u64, MobileError> {
+        self.guarded("Stats::home", || {
+            let request_id = self.request_id();
+            let generation = self.bridge.issue(Lane::Home);
+            self.jobs.send(Job::Home { request_id, generation })?;
             Ok(request_id)
         })
     }
@@ -208,6 +227,21 @@ fn saved_goal(settings: &SavedSettings) -> StatsGoal {
 
 fn core_goal(goal: StatsGoal) -> Goal {
     Goal::chosen(goal.kind.into(), goal.minutes, goal.pages)
+}
+
+fn home_summary(history: &History, goal: StatsGoal) -> StatsHome {
+    let period = history.period(Span::Week);
+    let summary = history.summary(period);
+    let days = history.bars(period).iter().map(|bar| bar.totals.into()).collect();
+    StatsHome {
+        goal,
+        today_index: (history.today().0 - period.first.0).clamp(0, 6) as u32,
+        today: history.totals_on(history.today()).into(),
+        week: summary.totals.into(),
+        days_read: summary.days_read,
+        days,
+        has_reading: history.has_reading(),
+    }
 }
 
 fn overview(history: &History, span: StatsSpan, periods_back: u32, goal: StatsGoal) -> StatsOverview {

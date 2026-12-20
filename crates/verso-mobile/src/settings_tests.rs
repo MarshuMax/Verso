@@ -120,6 +120,7 @@ fn old_settings_files_keep_their_values_and_gain_defaulted_appearance() {
     assert_eq!(loaded.app_palette, AppearancePalette::Modern);
     assert_eq!(loaded.app_mode, AppearanceMode::System);
     assert!(!loaded.first_launch_done, "a file from before this key leaves the choice to the library check");
+    assert!(loaded.show_reading_stats, "older files show the Home statistics card");
     assert_eq!(loaded.extra.get("future_key"), Some(&serde_json::json!([1, 2, 3])));
 
     // Saving an unrelated edit doesn't rewrite the old values.
@@ -168,6 +169,37 @@ fn appearance_settings_round_trip_and_language_choices_normalize() {
     assert_eq!(raw["first_launch_done"], true);
     let reloaded = SavedSettings::load(paths).get();
     assert_eq!(reloaded, updated);
+}
+
+#[test]
+fn hiding_home_statistics_keeps_the_goal_and_history() {
+    let dir = tempfile::tempdir().unwrap();
+    let paths = phone_test_paths(dir.path());
+    for path in [&paths.data, &paths.cache] {
+        std::fs::create_dir_all(path).unwrap();
+    }
+    let settings_path = paths.data.join("settings.json");
+    std::fs::write(
+        &settings_path,
+        r#"{"daily_goal_kind":"time","daily_reading_goal_mins":30,"daily_reading_goal_pages":50}"#,
+    )
+    .unwrap();
+    let stats_dir = paths.data.join("stats");
+    std::fs::create_dir_all(&stats_dir).unwrap();
+    let sessions = br#"{"version":1,"sessions":[{"date":"2026-12-16","secs":1200,"pages":10}]}"#;
+    std::fs::write(stats_dir.join("2026.json"), sessions).unwrap();
+
+    let saved = SavedSettings::load(paths.clone());
+    assert!(saved.get().show_reading_stats);
+    saved.update(|file| file.show_reading_stats = false).unwrap();
+    assert!(!saved.get().show_reading_stats);
+    assert_eq!(saved.get().daily_reading_goal_mins, 30, "hiding the card keeps the goal");
+    assert_eq!(std::fs::read(stats_dir.join("2026.json")).unwrap(), sessions, "history is untouched");
+
+    saved.update(|file| file.show_reading_stats = true).unwrap();
+    assert!(saved.get().show_reading_stats);
+    assert_eq!(saved.get().daily_reading_goal_mins, 30);
+    assert_eq!(std::fs::read(stats_dir.join("2026.json")).unwrap(), sessions);
 }
 
 #[test]

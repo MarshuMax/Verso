@@ -552,9 +552,19 @@ fun App(
                                             pages.SaveableStateProvider(target.destination.name) {
                                                 TabContent(
                                                     tab, homeState, libraryState, imageLoader,
-                                                    libraryViewModel, openBook, importViewModel::importFromPicker,
-                                                    statsViewModel::open, dictionariesViewModel::open,
-                                                    settingsViewModel::openRoot,
+                                                    palette = palette,
+                                                    showReadingStats = phoneSettings?.showReadingStats ?: true,
+                                                    library = libraryViewModel,
+                                                    openBook = openBook,
+                                                    onRefreshReading = homeViewModel::refreshReading,
+                                                    onImport = importViewModel::importFromPicker,
+                                                    onChooseFolder = discoveryViewModel::addFolder,
+                                                    onOpenLibrary = { tab = Tab.Library },
+                                                    onSetShowReadingStats = settingsViewModel::setShowReadingStats,
+                                                    onOpenHomeAndLibrary = settingsViewModel::openHomeAndLibrary,
+                                                    onOpenStats = statsViewModel::open,
+                                                    onOpenDictionaries = dictionariesViewModel::open,
+                                                    onOpenSettings = settingsViewModel::openRoot,
                                                     onOpenDiscovery = {
                                                         homeViewModel.onDiscoveryOpened()
                                                         settingsViewModel.openFilesAndDiscovery()
@@ -646,9 +656,16 @@ private fun TabContent(
     homeState: HomeUiState,
     libraryState: LibraryUiState,
     imageLoader: ImageLoader,
+    palette: Palette,
+    showReadingStats: Boolean,
     library: LibraryViewModel,
     openBook: (BookItem) -> Unit,
+    onRefreshReading: () -> Unit,
     onImport: () -> Unit,
+    onChooseFolder: () -> Unit,
+    onOpenLibrary: () -> Unit,
+    onSetShowReadingStats: (Boolean) -> Unit,
+    onOpenHomeAndLibrary: () -> Unit,
     onOpenStats: () -> Unit,
     onOpenDictionaries: () -> Unit,
     onOpenSettings: () -> Unit,
@@ -657,12 +674,20 @@ private fun TabContent(
     when (tab) {
         Tab.Home -> HomeScreen(
             state = homeState,
+            showReadingStats = showReadingStats,
+            palette = palette,
             imageLoader = imageLoader,
+            onRefreshReading = onRefreshReading,
             onOpenBook = openBook,
             onShowDetails = library::openBook,
             onOpenStats = onOpenStats,
             onOpenDictionaries = onOpenDictionaries,
             onOpenSettings = onOpenSettings,
+            onOpenHomeAndLibrary = onOpenHomeAndLibrary,
+            onOpenLibrary = onOpenLibrary,
+            onSetShowReadingStats = onSetShowReadingStats,
+            onOpenBookFile = onImport,
+            onChooseFolder = onChooseFolder,
             onOpenDiscovery = onOpenDiscovery,
         )
         Tab.Library -> LibraryScreen(

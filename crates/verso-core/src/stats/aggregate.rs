@@ -385,6 +385,11 @@ impl History {
         self.sessions.is_empty() && !self.books.values().any(|r| r.finished || !r.dates.is_empty())
     }
 
+    /// Whether any reading session has been recorded, even if a finished date isn't.
+    pub fn has_reading(&self) -> bool {
+        !self.sessions.is_empty()
+    }
+
     /// The current period of `span`.
     pub fn period(&self, span: Span) -> Period {
         self.around(span, self.today)

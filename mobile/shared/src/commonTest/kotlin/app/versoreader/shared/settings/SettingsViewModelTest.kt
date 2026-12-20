@@ -116,6 +116,30 @@ class SettingsViewModelTest {
     }
 
     @Test
+    fun homeStatisticsCanBeHiddenAndRestoredFromHomeAndLibrary() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val settings = SettingsViewModel(core)
+        advanceUntilIdle()
+        assertEquals(true, settings.settings.value?.showReadingStats)
+        assertEquals(true, core.phoneSettings.showReadingStats)
+
+        settings.openHomeAndLibrary()
+        assertEquals(listOf(SettingsPage.HomeAndLibrary), settings.state.value.path)
+        settings.onToggle(SettingIds.ShowReadingStats, false)
+        advanceUntilIdle()
+        assertEquals(false, settings.settings.value?.showReadingStats)
+        assertEquals(false, core.phoneSettings.showReadingStats)
+        val rows = settingsPage(SettingsPage.HomeAndLibrary, settings.settings.value).rows
+        assertEquals(false, rows.filterIsInstance<SettingSwitch>().single { it.id == SettingIds.ShowReadingStats }.checked)
+
+        settings.onToggle(SettingIds.ShowReadingStats, true)
+        advanceUntilIdle()
+        assertEquals(true, settings.settings.value?.showReadingStats)
+        assertEquals(true, core.phoneSettings.showReadingStats)
+        settings.viewModelScope.cancel()
+    }
+
+    @Test
     fun backReturnsToHomeOrTheBookPageSkippingTheQuickSheet() = runTest(dispatcher) {
         val core = FakeVersoCore()
         val settings = SettingsViewModel(core)

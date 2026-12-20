@@ -1,5 +1,6 @@
 package app.versoreader.shared.covers
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -7,23 +8,35 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil3.ImageLoader
 import coil3.PlatformContext
-import coil3.compose.AsyncImage
+import coil3.compose.AsyncImagePainter
+import coil3.compose.rememberAsyncImagePainter
 import coil3.decode.DataSource
 import coil3.decode.ImageSource
 import coil3.fetch.FetchResult
 import coil3.fetch.Fetcher
 import coil3.fetch.SourceFetchResult
 import coil3.key.Keyer
+import coil3.memory.MemoryCache
+import coil3.request.CachePolicy
 import coil3.request.Options
 import app.versoreader.shared.i18n.tr
 import okio.Buffer
+
+/** The shared book cover corners, like a bound jacket. */
+internal val CoverShape = RoundedCornerShape(topStart = 4.dp, topEnd = 9.dp, bottomEnd = 9.dp, bottomStart = 4.dp)
 
 /** A cover identified by its core cover key and size. */
 private data class CoverKey(val key: String, val small: Boolean)
@@ -53,16 +66,30 @@ private class CoverFetcher(
     }
 }
 
-/** An ImageLoader with the cover fetcher registered; create once in app scope. */
+/**
+ * One ImageLoader with the core cover fetcher and a bounded memory cache.
+ * Covers already live in the core's cache, so there is no second disk cache.
+ * Create once in app scope and shut the old one down when the core reopens.
+ */
 fun versoImageLoader(context: PlatformContext, loader: CoverLoader): ImageLoader =
     ImageLoader.Builder(context)
         .components {
             add(CoverKeyer())
             add(CoverFetcherFactory(loader))
         }
+        .memoryCache {
+            MemoryCache.Builder().maxSizePercent(context, COVER_MEMORY_FRACTION).build()
+        }
+        .diskCachePolicy(CachePolicy.DISABLED)
         .build()
 
-/** A book cover, or a placeholder with the title's initial when absent. */
+/** Share of the heap covers may hold in memory. */
+internal const val COVER_MEMORY_FRACTION = 0.10
+
+/** The letter drawn when a book has no cover art or its cover can't be read. */
+internal fun coverPlaceholderInitial(title: String): String = title.trim().take(1).uppercase().ifEmpty { "?" }
+
+/** A book cover, or the shared placeholder when the art is absent or broken. */
 @Composable
 fun BookCover(
     coverKey: String?,
@@ -70,27 +97,54 @@ fun BookCover(
     imageLoader: ImageLoader,
     modifier: Modifier = Modifier,
     small: Boolean = false,
+    elevation: Dp = 2.dp,
 ) {
     Box(
         modifier = modifier
-            .clip(RoundedCornerShape(6.dp))
+            .shadow(elevation, CoverShape)
+            .clip(CoverShape)
             .background(MaterialTheme.colorScheme.surfaceVariant),
         contentAlignment = Alignment.Center,
     ) {
-        if (coverKey != null) {
-            AsyncImage(
-                model = CoverKey(coverKey, small),
-                contentDescription = tr("book-cover", mapOf("title" to title)),
-                imageLoader = imageLoader,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize(),
-            )
+        if (coverKey.isNullOrBlank()) {
+            CoverPlaceholder(title)
         } else {
-            Text(
-                text = title.ifBlank { "?" }.take(1).uppercase(),
-                style = MaterialTheme.typography.headlineMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            CoverArtwork(coverKey, title, imageLoader, small)
         }
+    }
+}
+
+@Composable
+private fun CoverArtwork(coverKey: String, title: String, imageLoader: ImageLoader, small: Boolean) {
+    val painter = rememberAsyncImagePainter(
+        model = CoverKey(coverKey, small),
+        imageLoader = imageLoader,
+        contentScale = ContentScale.Crop,
+    )
+    val state by painter.state.collectAsState()
+    if (state is AsyncImagePainter.State.Success) {
+        Image(
+            painter = painter,
+            contentDescription = tr("book-cover", mapOf("title" to title)),
+            contentScale = ContentScale.Crop,
+            modifier = Modifier.fillMaxSize(),
+        )
+    } else {
+        CoverPlaceholder(title)
+    }
+}
+
+@Composable
+private fun CoverPlaceholder(title: String) {
+    val description = tr("book-cover", mapOf("title" to title))
+    Box(
+        Modifier.fillMaxSize().semantics { contentDescription = description },
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = coverPlaceholderInitial(title),
+            style = MaterialTheme.typography.headlineMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
 }

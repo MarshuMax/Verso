@@ -42,7 +42,7 @@ enum class ChoiceLook { Chips, Menu, List, ThemeCards }
 
 enum class SettingIcon {
     BookOpen, Typeface, BookText, BookA, Palette, Languages, HelpCircle, Info, ScrollText, Heart,
-    Sun, Moon, Smartphone, Monitor, ExternalLink, Library, Folder, File, Refresh, Trash, Close,
+    Sun, Moon, Smartphone, Monitor, ExternalLink, Library, Folder, File, Refresh, Trash, Close, Chart,
 }
 
 /** A localized message, or a proper name such as a font family that is not translated. */
@@ -96,6 +96,7 @@ data class SettingSwitch(
     val checked: Boolean,
     override val hint: SettingText? = null,
     override val words: String? = null,
+    val icon: SettingIcon? = null,
 ) : SettingRow {
     override val kind: SettingKind = SettingKind.Switch
 }
@@ -279,6 +280,7 @@ internal object SettingIds {
     const val DiscoveryCopies = "discovery-copies"
     const val DiscoveryScanError = "discovery-scan-error"
     const val DiscoveryNoFolders = "discovery-no-folders"
+    const val ShowReadingStats = "show-reading-stats"
 }
 
 internal const val SOURCE_URL = "https://github.com/ShaderCompilation/Verso"
@@ -352,7 +354,7 @@ fun settingsPage(
     when (page) {
         SettingsPage.Root -> SettingsPageData(page, key("settings-title"), rootRows(settings, language, discovery))
         SettingsPage.HomeAndLibrary -> SettingsPageData(
-            page, key("settings-home-library"), homeAndLibraryRows(discovery),
+            page, key("settings-home-library"), homeAndLibraryRows(settings, discovery),
         )
         SettingsPage.FilesAndDiscovery -> SettingsPageData(
             page, key("discovery-title"), filesAndDiscoveryRows(discovery),
@@ -435,7 +437,16 @@ private fun rootRows(
 
 private fun countText(id: String, count: Int): SettingText = SettingText.Count(id, count)
 
-private fun homeAndLibraryRows(discovery: DiscoverySettings): List<SettingRow> = listOf(
+private fun homeAndLibraryRows(settings: PhoneSettings?, discovery: DiscoverySettings): List<SettingRow> = listOf(
+    SettingHeading("home-library-statistics-heading", key("settings-home-statistics")),
+    SettingSwitch(
+        id = SettingIds.ShowReadingStats,
+        name = key("settings-show-reading-stats"),
+        checked = settings?.showReadingStats ?: true,
+        hint = key("settings-show-reading-stats-hint"),
+        words = "settings-words-show-reading-stats",
+        icon = SettingIcon.Chart,
+    ),
     SettingHeading("home-library-books-heading", key("discovery-section-books")),
     SettingPageRow(
         id = SettingsPage.FilesAndDiscovery.id,

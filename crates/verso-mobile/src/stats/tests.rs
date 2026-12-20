@@ -4,6 +4,8 @@
 
 use std::time::{Duration, Instant};
 
+use verso_core::stats::store::{Books, ReadingSession};
+
 use super::*;
 use crate::library::tests::{TestWaker, test_app};
 
@@ -46,6 +48,51 @@ fn an_empty_history_answers_with_zeros_and_no_older_period() {
     assert!(overview.empty && !overview.has_older);
     assert_eq!((overview.totals.secs, overview.days_read, overview.current_streak), (0, 0, 0));
     assert_eq!(overview.bars.len(), 7);
+
+    let id = stats.home().unwrap();
+    let events = wait_stats(&stats, |event| matches!(event, StatsEvent::Home { .. }));
+    let Some(StatsEvent::Home { request_id, home }) = events.into_iter().next() else { unreachable!() };
+    assert_eq!(request_id, id);
+    assert_eq!(home.days.len(), 7);
+    assert!(!home.has_reading);
+    assert!(home.today_index < 7);
+    assert_eq!((home.week.secs, home.today.secs, home.days_read), (0, 0, 0));
+}
+
+#[test]
+fn the_home_week_runs_monday_to_sunday_and_keeps_its_goal() {
+    fn session(date: &str, mins: u64) -> ReadingSession {
+        ReadingSession { date: date.into(), secs: mins * 60, pages: mins, ..Default::default() }
+    }
+    let sessions = vec![session("2026-12-14", 20), session("2026-12-15", 15), session("2026-12-16", 30)];
+    let goal = StatsGoal { kind: StatsGoalKind::Time, minutes: 30, pages: 0 };
+    let wednesday = Day::parse("2026-12-16").unwrap();
+    let history = History::new(sessions, Books::default(), Some(wednesday));
+    let home = home_summary(&history, goal);
+    assert_eq!(home.goal, goal);
+    assert_eq!(home.today_index, 2);
+    assert_eq!(home.today.minutes, 30);
+    assert_eq!(home.week.minutes, 65);
+    assert_eq!(home.days_read, 3);
+    assert_eq!(home.days.iter().map(|day| day.minutes).collect::<Vec<_>>(), vec![20, 15, 30, 0, 0, 0, 0]);
+    assert!(home.has_reading);
+
+    let sunday = Day::parse("2026-12-20").unwrap();
+    let sunday_history = History::new(history_sessions(), Books::default(), Some(sunday));
+    let sunday_home = home_summary(&sunday_history, goal);
+    assert_eq!(sunday_home.today_index, 6);
+    assert_eq!(sunday_home.today.minutes, 0);
+    assert_eq!(sunday_home.week.minutes, 65);
+
+    let empty = home_summary(&History::new(vec![], Books::default(), Some(wednesday)), goal);
+    assert!(!empty.has_reading && empty.week.minutes == 0 && empty.days_read == 0);
+}
+
+fn history_sessions() -> Vec<ReadingSession> {
+    [("2026-12-14", 20), ("2026-12-15", 15), ("2026-12-16", 30)]
+        .into_iter()
+        .map(|(date, mins)| ReadingSession { date: date.into(), secs: mins * 60, pages: mins, ..Default::default() })
+        .collect()
 }
 
 #[test]

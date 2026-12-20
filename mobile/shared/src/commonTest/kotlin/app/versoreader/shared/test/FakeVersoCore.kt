@@ -282,6 +282,7 @@ class FakeVersoCore : VersoCore {
     override val statsEvents = MutableSharedFlow<StatsEvent>(extraBufferCapacity = 16)
     val overviewRequests = mutableListOf<Pair<StatsSpan, Int>>()
     val bookRequests = mutableListOf<StatsBookFilter>()
+    val homeRequests = mutableListOf<Long>()
     val savedGoals = mutableListOf<StatsGoal>()
     private var nextStatsRequest = 0L
 
@@ -293,6 +294,12 @@ class FakeVersoCore : VersoCore {
     override suspend fun requestStatsBooks(filter: StatsBookFilter): Long {
         bookRequests += filter
         return ++nextStatsRequest
+    }
+
+    override suspend fun requestStatsHome(): Long {
+        val id = ++nextStatsRequest
+        homeRequests += id
+        return id
     }
 
     override suspend fun setStatsGoal(goal: StatsGoal): StatsGoal {
@@ -363,4 +370,5 @@ private fun defaultPhoneSettings() = PhoneSettings(
     appPalette = AppearancePalette.Modern,
     appMode = AppearanceMode.System,
     language = "phone",
+    showReadingStats = true,
 )

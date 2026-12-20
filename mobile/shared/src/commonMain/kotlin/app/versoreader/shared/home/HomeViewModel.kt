@@ -4,7 +4,10 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import app.versoreader.shared.core.BookAction
 import app.versoreader.shared.core.HomeBook
+import app.versoreader.shared.core.LibrarySnapshot
 import app.versoreader.shared.core.LinkedScan
+import app.versoreader.shared.core.StatsEvent
+import app.versoreader.shared.core.StatsHome
 import app.versoreader.shared.core.VersoCore
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -26,13 +29,21 @@ data class HomeUiState(
     val current: HomeBook? = null,
     val others: List<HomeBook> = emptyList(),
     val discovery: HomeDiscovery? = null,
+    /** Whether the library has any book; null until that is known, so a start never claims it is empty. */
+    val hasBooks: Boolean? = null,
+    /** Home's weekly statistics card, once loaded; null while the first request is in flight. */
+    val reading: StatsHome? = null,
 )
+
+/** A partial listing may still be empty although the install has books. */
+private fun LibrarySnapshot.knownBooks(): Boolean? = if (books.isEmpty() && partial) null else books.isNotEmpty()
 
 class HomeViewModel(private val core: VersoCore) : ViewModel() {
     private val _state = MutableStateFlow(
         HomeUiState(
             current = core.homeSnapshot.value?.current,
             others = core.homeSnapshot.value?.others.orEmpty(),
+            hasBooks = core.librarySnapshot.value?.knownBooks(),
         ),
     )
     val state: StateFlow<HomeUiState> = _state.asStateFlow()
@@ -41,6 +52,7 @@ class HomeViewModel(private val core: VersoCore) : ViewModel() {
     private var finding = false
     private var dismissed = false
     private var findingJob: Job? = null
+    private var latestReadingRequest = 0L
 
     init {
         viewModelScope.launch {
@@ -54,7 +66,37 @@ class HomeViewModel(private val core: VersoCore) : ViewModel() {
             }
         }
         viewModelScope.launch {
+            core.librarySnapshot.collect { snapshot ->
+                _state.update { it.copy(hasBooks = snapshot?.knownBooks() ?: it.hasBooks) }
+            }
+        }
+        viewModelScope.launch {
             core.linkedScan.collect(::onScan)
+        }
+        // A book flushes its reading when it closes.
+        viewModelScope.launch {
+            var open = core.reader.value != null
+            core.reader.collect { session ->
+                val closed = open && session == null
+                open = session != null
+                if (closed) refreshReading()
+            }
+        }
+        viewModelScope.launch {
+            core.statsEvents.collect { event ->
+                if (event is StatsEvent.Home && event.requestId >= latestReadingRequest) {
+                    latestReadingRequest = event.requestId
+                    _state.update { it.copy(reading = event.home) }
+                }
+            }
+        }
+    }
+
+    /** Asks the stats worker for Home's current week and goal, off the UI and bridge threads. */
+    fun refreshReading() {
+        viewModelScope.launch {
+            val id = core.requestStatsHome() ?: return@launch
+            latestReadingRequest = maxOf(latestReadingRequest, id)
         }
     }
 

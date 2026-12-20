@@ -54,6 +54,21 @@ data class StatsOverview(
     val empty: Boolean,
 )
 
+/** Reading for Home's weekly card: the current Monday-first week and today. */
+data class StatsHome(
+    val goal: StatsGoal,
+    /** 0 for Monday through 6 for Sunday. */
+    val todayIndex: Int,
+    val today: StatsTotals,
+    /** The current Monday-to-Sunday week's totals. */
+    val week: StatsTotals,
+    val daysRead: Int,
+    /** Monday through Sunday, one total for each day. */
+    val days: List<StatsTotals>,
+    /** Any reading session has been recorded. */
+    val hasReading: Boolean,
+)
+
 /** One book's reading. */
 data class StatsBook(
     val bookId: String,
@@ -74,6 +89,7 @@ data class StatsBook(
 sealed interface StatsEvent {
     data class Overview(val requestId: Long, val overview: StatsOverview) : StatsEvent
     data class Books(val requestId: Long, val books: List<StatsBook>) : StatsEvent
+    data class Home(val requestId: Long, val home: StatsHome) : StatsEvent
 
     /** The stats thread died; the core reopens the object on the next request. */
     data object WorkerGone : StatsEvent

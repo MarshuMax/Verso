@@ -114,6 +114,12 @@ class VersoApplication : Application() {
             return existing
         }
         existing?.close()
+        if (::imageLoader.isInitialized) {
+            try {
+                imageLoader.shutdown()
+            } catch (_: Exception) {
+            }
+        }
         val opened = AndroidVersoCore(
             filesDir = desired.filesDir.absolutePath,
             cacheDir = desired.cacheDir.absolutePath,

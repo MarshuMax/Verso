@@ -279,6 +279,8 @@ pub struct PhoneSettings {
     pub app_mode: AppearanceMode,
     pub language: String,
     pub first_launch_done: bool,
+    /// Show the weekly statistics card on Home. Hiding it keeps history and the goal.
+    pub show_reading_stats: bool,
 }
 
 /// The file's shape: core settings plus phone-only fields. Unknown top-level
@@ -294,6 +296,7 @@ pub(crate) struct SettingsFile {
     pub app_mode: AppearanceMode,
     pub language: String,
     pub first_launch_done: bool,
+    pub show_reading_stats: bool,
     pub progress_sync: SyncConfig,
     /// What the daily reading goal counts, with the Kindle's key names; the
     /// other kind's value is kept. Read and written by `Stats`.
@@ -317,6 +320,7 @@ impl Default for SettingsFile {
             app_mode: AppearanceMode::default(),
             language: crate::strings::FOLLOW_PHONE.to_owned(),
             first_launch_done: false,
+            show_reading_stats: true,
             progress_sync: SyncConfig::default(),
             daily_goal_kind: GoalKind::default(),
             daily_reading_goal_mins: 0,
@@ -383,6 +387,7 @@ impl From<&SettingsFile> for PhoneSettings {
             app_mode: settings.app_mode,
             language: settings.language.clone(),
             first_launch_done: settings.first_launch_done,
+            show_reading_stats: settings.show_reading_stats,
         }
     }
 }
@@ -425,10 +430,11 @@ impl SettingsFile {
         self.app_mode = settings.app_mode;
         self.language = settings.language.clone();
         self.first_launch_done = settings.first_launch_done;
+        self.show_reading_stats = settings.show_reading_stats;
     }
 }
 
-const KNOWN_KEYS: [&str; 12] = [
+const KNOWN_KEYS: [&str; 13] = [
     "typography",
     "page_layout",
     "tap_zones",
@@ -437,6 +443,7 @@ const KNOWN_KEYS: [&str; 12] = [
     "app_mode",
     "language",
     "first_launch_done",
+    "show_reading_stats",
     "progress_sync",
     "daily_goal_kind",
     "daily_reading_goal_mins",
@@ -467,6 +474,9 @@ pub(crate) fn read_settings(path: &std::path::Path) -> anyhow::Result<SettingsFi
                     "language" => serde_json::from_value(value.clone()).map(|v| settings.language = v).is_ok(),
                     "first_launch_done" => {
                         serde_json::from_value(value.clone()).map(|v| settings.first_launch_done = v).is_ok()
+                    }
+                    "show_reading_stats" => {
+                        serde_json::from_value(value.clone()).map(|v| settings.show_reading_stats = v).is_ok()
                     }
                     "daily_goal_kind" => {
                         serde_json::from_value(value.clone()).map(|v| settings.daily_goal_kind = v).is_ok()

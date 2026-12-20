@@ -71,6 +71,7 @@ class StatsViewModel(private val core: VersoCore) : ViewModel() {
                         latestBooks = event.requestId
                         _state.update { it.copy(books = event.books, loadFailed = false) }
                     }
+                    is StatsEvent.Home -> Unit
                     StatsEvent.WorkerGone -> _state.update { it.copy(loadFailed = true) }
                 }
             }

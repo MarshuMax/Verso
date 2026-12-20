@@ -341,6 +341,7 @@ private fun SettingRowView(
                 title = row.name.resolve(strings),
                 checked = row.checked,
                 hint = row.hint?.resolve(strings),
+                icon = row.icon?.vector(),
                 onChange = { actions.onToggle(row.id, it) },
             )
         }
@@ -573,4 +574,5 @@ internal fun SettingIcon.vector(): ImageVector = when (this) {
     SettingIcon.Refresh -> VersoIcons.Refresh
     SettingIcon.Trash -> VersoIcons.Trash
     SettingIcon.Close -> VersoIcons.Close
+    SettingIcon.Chart -> VersoIcons.Chart
 }

@@ -46,8 +46,8 @@ pub use settings::{
 };
 pub use source::{BookSource, LinkFailure, LinkedDocument, LinkedFolder, LinkedListing};
 pub use stats::{
-    Stats, StatsBar, StatsBook, StatsBookFilter, StatsEvent, StatsGoal, StatsGoalKind, StatsOverview, StatsSpan,
-    StatsTotals,
+    Stats, StatsBar, StatsBook, StatsBookFilter, StatsEvent, StatsGoal, StatsGoalKind, StatsHome, StatsOverview,
+    StatsSpan, StatsTotals,
 };
 pub use strings::{LanguageResolution, LocaleInfo, Strings, resolve_language, supported_locales};
 

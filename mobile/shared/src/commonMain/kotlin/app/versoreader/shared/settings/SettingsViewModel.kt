@@ -113,6 +113,10 @@ class SettingsViewModel(
     fun openFilesAndDiscovery() =
         show(SettingsPage.FilesAndDiscovery, SettingsOrigin())
 
+    /** Opens Home and Library directly, used by Home's weekly card menu. */
+    fun openHomeAndLibrary() =
+        show(SettingsPage.HomeAndLibrary, SettingsOrigin())
+
     fun openPage(page: SettingsPage) {
         if (page == SettingsPage.Root) return openRoot()
         if (page == SettingsPage.Search) return
@@ -220,10 +224,14 @@ class SettingsViewModel(
         }
     }
 
-    /** Inline switches in search results; no switch settings exist until later phases add them. */
+    /** Inline switches in search results and settings pages. */
     fun onToggle(rowId: String, value: Boolean) {
-        // Phases that add a SettingSwitch handle its id here.
+        when (rowId) {
+            SettingIds.ShowReadingStats -> setShowReadingStats(value)
+        }
     }
+
+    fun setShowReadingStats(value: Boolean) = edit { it.copy(showReadingStats = value) }
 
     private fun edit(transform: (PhoneSettings) -> PhoneSettings) {
         viewModelScope.launch { store.edit(transform) }

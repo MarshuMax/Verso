@@ -6,7 +6,13 @@ import app.versoreader.shared.core.BookItem
 import app.versoreader.shared.core.HomeBook
 import app.versoreader.shared.core.HomeSnapshot
 import app.versoreader.shared.core.ImportError
+import app.versoreader.shared.core.LibrarySnapshot
 import app.versoreader.shared.core.LinkedScan
+import app.versoreader.shared.core.StatsEvent
+import app.versoreader.shared.core.StatsGoal
+import app.versoreader.shared.core.StatsGoalKind
+import app.versoreader.shared.core.StatsHome
+import app.versoreader.shared.core.StatsTotals
 import app.versoreader.shared.test.FakeVersoCore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -192,6 +198,61 @@ class HomeViewModelTest {
         viewModel.onDiscoveryOpened()
         runCurrent()
         assertEquals(null, viewModel.state.value.discovery)
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun readingCardLoadsFromItsOwnHomeRequestAndDropsStaleReplies() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val viewModel = HomeViewModel(core)
+        advanceUntilIdle()
+        assertEquals(null, viewModel.state.value.reading)
+
+        viewModel.refreshReading()
+        advanceUntilIdle()
+        val first = core.homeRequests.single()
+        val home = StatsHome(
+            goal = StatsGoal(StatsGoalKind.Time, 30, 0),
+            todayIndex = 2,
+            today = StatsTotals(secs = 600, minutes = 10, pages = 5, wordsPerMin = null),
+            week = StatsTotals(secs = 1200, minutes = 20, pages = 8, wordsPerMin = null),
+            daysRead = 2,
+            days = List(7) { if (it == 2) StatsTotals(600, 10, 5, null) else StatsTotals(0, 0, 0, null) },
+            hasReading = true,
+        )
+        core.statsEvents.emit(StatsEvent.Home(first, home))
+        advanceUntilIdle()
+        assertEquals(home, viewModel.state.value.reading)
+
+        // A reply to an older request doesn't replace a newer one already asked for.
+        viewModel.refreshReading()
+        advanceUntilIdle()
+        val second = core.homeRequests.last()
+        val newer = home.copy(daysRead = 4)
+        core.statsEvents.emit(StatsEvent.Home(second, newer))
+        advanceUntilIdle()
+        assertEquals(newer, viewModel.state.value.reading)
+        core.statsEvents.emit(StatsEvent.Home(first, home))
+        advanceUntilIdle()
+        assertEquals(newer, viewModel.state.value.reading)
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun hasBooksTracksTheLibrarySnapshotForEmptyHome() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val viewModel = HomeViewModel(core)
+        advanceUntilIdle()
+        assertEquals(null, viewModel.state.value.hasBooks)
+        core.librarySnapshot.value = LibrarySnapshot(0, partial = true, cached = false, books = emptyList())
+        advanceUntilIdle()
+        assertEquals(null, viewModel.state.value.hasBooks, "a partial empty listing doesn't say the library is empty")
+        core.librarySnapshot.value = LibrarySnapshot(1, partial = false, cached = false, books = listOf(book("a", "A")))
+        advanceUntilIdle()
+        assertEquals(true, viewModel.state.value.hasBooks)
+        core.librarySnapshot.value = LibrarySnapshot(2, partial = false, cached = false, books = emptyList())
+        advanceUntilIdle()
+        assertEquals(false, viewModel.state.value.hasBooks)
         viewModel.viewModelScope.cancel()
     }
 
