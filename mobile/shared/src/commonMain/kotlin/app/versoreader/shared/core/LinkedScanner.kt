@@ -23,6 +23,7 @@ internal class LinkedListing(
     /** Whether [documents] are all there are: what it lacks leaves the library. */
     val complete: Boolean,
     val documents: List<LinkedDocument>,
+    val directories: List<List<String>> = emptyList(),
 )
 
 internal sealed interface LinkedReply {
@@ -93,7 +94,7 @@ internal class LinkedScanner(
     private var next: Request? = null
     private var current: Run? = null
     private var job: Job? = null
-    private var unlinking = false
+    private var edits = 0
 
     /** Of the running or last scan, by authority and document ID. Bounded; [failedTotal] counts all. */
     private val failures = LinkedHashMap<Pair<String, String>, LinkedFailure>()
@@ -139,7 +140,7 @@ internal class LinkedScanner(
 
     private fun enqueue(request: Request) {
         next = next?.plus(request) ?: request
-        if (!unlinking && job == null) job = scope.launch { work() }
+        if (edits == 0 && job == null) job = scope.launch { work() }
     }
 
     /** Ends the scan and the reading after it. Books found so far stay. */
@@ -159,28 +160,30 @@ internal class LinkedScanner(
     }
 
     /**
-     * Stops before an unlink. If a scan was running or books were still being read, a scan of the
+     * Stops before an edit. If a scan was running or books were still being read, a scan of the
      * known folders starts again once [action] finishes, whether it succeeded or not.
      */
-    suspend fun <T> stopForUnlink(action: suspend () -> T): T {
-        val active = stateFlow.value.running || stateFlow.value.unread > 0
-        val automatic = stateFlow.value.automatic
+    suspend fun <T> stopForEdit(finished: CompletableDeferred<Unit>? = null, action: suspend () -> T): T {
         val held = CompletableDeferred<Unit>()
+        val release = finished ?: CompletableDeferred()
         val command = scope.launch {
-            stopInternal()
-            unlinking = true
+            if (edits++ == 0) {
+                val state = stateFlow.value
+                val active = job != null || state.unread > 0
+                stopInternal()
+                if (active) enqueue(Request(true, emptyList(), retry = false, automatic = state.automatic))
+            }
             held.complete(Unit)
+            // A file operation returns a request id before the worker touches the provider.
+            release.await()
+            if (--edits == 0 && job == null && next != null) job = scope.launch { work() }
         }
         command.invokeOnCompletion { held.complete(Unit) }
-        held.await()
         return try {
+            held.await()
             action()
         } finally {
-            scope.launch {
-                unlinking = false
-                if (active) enqueue(Request(true, emptyList(), retry = false, automatic = automatic))
-                if (job == null && next != null) job = scope.launch { work() }
-            }
+            if (finished == null) release.complete(Unit)
         }
     }
 
@@ -317,7 +320,7 @@ internal class LinkedScanner(
         found.close()
         val problem = if (sending.await()) walked.problem else LinkedProblem.NotSaved
         show(folder) { it.copy(step = LinkedStep.Done, problem = problem) }
-        Walked(walked.documents, problem)
+        walked.copy(problem = problem)
     }
 
     /** Whether the library took them. */
@@ -349,7 +352,7 @@ internal class LinkedScanner(
             stateFlow.update { it.copy(running = false, waiting = run.waiting) }
             return
         }
-        val listings = whole.map { (folder, walked) -> LinkedListing(folder, true, walked.documents) }
+        val listings = whole.map { (folder, walked) -> LinkedListing(folder, true, walked.documents, walked.directories) }
         // Files refused before were read again for the batches.
         when (val reply = library.reconcile(listings, false)) {
             is LinkedReply.Saved -> {

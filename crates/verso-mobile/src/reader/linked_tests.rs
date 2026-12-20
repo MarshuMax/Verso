@@ -91,6 +91,7 @@ fn link(library: &crate::Library, id: &str, name: &str, mime: Option<&str>) -> S
     let request = library
         .reconcile_links(
             vec![LinkedListing {
+                directories: vec![vec![]],
                 folder: LinkedFolder {
                     uri: "content://test/tree/root".into(),
                     authority: "test".into(),
@@ -133,6 +134,7 @@ fn list_dated(library: &crate::Library, folder: &Folder, date: u64, background: 
         mime_type: None,
     };
     let listing = LinkedListing {
+        directories: vec![vec![]],
         folder: LinkedFolder {
             uri: "content://test/tree/root".into(),
             authority: "test".into(),

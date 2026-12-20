@@ -67,6 +67,7 @@ fn doc(id: &str, name: &str) -> LinkedDocument {
 }
 fn listing(root: &str, documents: Vec<LinkedDocument>) -> LinkedListing {
     LinkedListing {
+        directories: vec![vec![]],
         folder: LinkedFolder {
             uri: format!("content://books/tree/{root}"),
             authority: "books".into(),
@@ -801,6 +802,38 @@ fn reading_is_tried_again_after_timeouts_and_goes_on_after_a_stop_or_a_restart()
 }
 
 #[test]
+fn only_a_complete_walk_replaces_empty_leaves_of_that_tree() {
+    let (_dir, app) = test_app(TestWaker::new());
+    let library = app.library().unwrap();
+    let mut a = listing("a", vec![]);
+    let b = listing("b", vec![]);
+    a.directories.extend([
+        vec!["A".into()],
+        vec!["A".into(), "B".into()],
+        vec![".hidden".into()],
+        vec!["book.SDR".into()],
+        vec!["../outside".into()],
+    ]);
+    let markers = || {
+        library.worker().current().empty_folders.iter().filter(|p| source::is_linked(p)).cloned().collect::<Vec<_>>()
+    };
+    update(&library, vec![a.clone(), b]);
+    let before = markers();
+    assert_eq!(before.len(), 2);
+    let leaf = before.iter().find(|p| p.ends_with("A/B")).unwrap();
+    let other = before.iter().find(|p| *p != leaf).unwrap();
+    update(&library, vec![part("a", vec![])]);
+    assert_eq!(markers(), before);
+    update(&library, vec![listing("a", vec![])]);
+    let root = leaf.parent().unwrap().parent().unwrap();
+    assert!(markers().contains(&root.to_owned()));
+    assert!(!markers().contains(leaf));
+    let request = library.unlink_folder(a.folder.uri).unwrap();
+    wait_event(&library, |e| matches!(e, LibraryEvent::Unlinked {request_id, error:None} if *request_id == request));
+    assert_eq!(markers(), std::slice::from_ref(other));
+}
+
+#[test]
 fn unlinking_a_folder_keeps_its_files_state_and_restores_the_same_books_when_linked_again() {
     let (_dir, app) = test_app(TestWaker::new());
     let files = Files::new();
@@ -1067,7 +1100,8 @@ fn an_unlink_cut_short_between_linked_json_and_library_json_retires_the_book_on_
     let files = Files::new();
     app.set_book_source(Some(files.clone())).unwrap();
     let library = app.library().unwrap();
-    let root = listing("a", vec![files.book("book.epub", "reader.epub")]);
+    let mut root = listing("a", vec![files.book("book.epub", "reader.epub")]);
+    root.directories.push(vec!["Empty".into()]);
     let book = update(&library, vec![root.clone()]).remove(0);
     let data = app.paths.data.clone();
     let old_index = std::fs::read(data.join("library.json")).unwrap();
@@ -1095,6 +1129,7 @@ fn an_unlink_cut_short_between_linked_json_and_library_json_retires_the_book_on_
         library.worker().current().books.iter().find(|b| b.id == book.id).is_some_and(|b| !b.available)
     });
     assert!(library.linked_folders().unwrap().is_empty());
+    assert!(!library.worker().current().empty_folders.iter().any(|p| p.ends_with("Empty")));
     let back = update(&library, vec![root]).remove(0);
     assert_eq!(back.id, book.id);
     assert_eq!(back.annotation_id, book.annotation_id);
@@ -1138,7 +1173,8 @@ fn an_unlink_whose_index_save_fails_is_done_once_linked_json_is_saved() {
     let files = Files::new();
     app.set_book_source(Some(files.clone())).unwrap();
     let library = app.library().unwrap();
-    let root = listing("a", vec![files.book("book.epub", "reader.epub")]);
+    let mut root = listing("a", vec![files.book("book.epub", "reader.epub")]);
+    root.directories.push(vec!["Empty".into()]);
     let book = update(&library, vec![root.clone()]).remove(0);
     let data = app.paths.data.clone();
     let old_index = std::fs::read(data.join("library.json")).unwrap();

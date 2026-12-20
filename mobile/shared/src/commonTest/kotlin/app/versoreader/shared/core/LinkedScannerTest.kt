@@ -70,6 +70,7 @@ class LinkedScannerTest {
         advanceUntilIdle()
 
         assertEquals(listOf(a), library.completed())
+        assertEquals(listOf(emptyList(), listOf("x"), listOf("y")), library.calls.last().single().directories)
         val documents = library.calls.last().single().documents
         assertEquals(listOf("1" to emptyList(), "2" to listOf("x")), documents.map { it.id to it.folders })
         assertEquals(LinkedProblem.Partial, scanner.state.value.folders.last().problem)
@@ -272,7 +273,7 @@ class LinkedScannerTest {
         runCurrent()
         assertTrue(scanner.state.value.running)
         val before = library.calls.size
-        val failure = runCatching { scanner.stopForUnlink { error("unlink failed") } }
+        val failure = runCatching { scanner.stopForEdit { error("unlink failed") } }
         assertTrue(failure.isFailure)
         assertFalse(scanner.state.value.running)
         gate.complete(Unit)
@@ -284,16 +285,37 @@ class LinkedScannerTest {
         advanceUntilIdle()
         assertEquals(2, scanner.state.value.unread)
         val afterRead = library.calls.size
-        scanner.stopForUnlink { }
+        scanner.stopForEdit { }
         advanceUntilIdle()
         assertTrue(library.calls.size > afterRead, "reading restarts with a scan after an unlink")
 
         scanner.onRead(0, emptyList())
         advanceUntilIdle()
         val idle = library.calls.size
-        scanner.stopForUnlink { }
+        scanner.stopForEdit { }
         advanceUntilIdle()
         assertEquals(idle, library.calls.size, "an idle scanner doesn't start one")
+    }
+
+    @Test
+    fun aWalkInFlightRestartsOnlyAfterTheEditReply() = runTest {
+        library.known += a
+        tree.put("a", dir("old"))
+        tree.gates["old"] = CompletableDeferred()
+        val scanner = scanner()
+        scanner.scan(null, retry = false)
+        runCurrent()
+        val reply = CompletableDeferred<Unit>()
+        scanner.stopForEdit(reply) { 42 }
+        tree.gates.getValue("old").complete(Unit)
+        runCurrent()
+        assertEquals(listOf("a", "old"), tree.asked)
+        assertTrue(library.calls.isEmpty())
+        tree.put("a", dir("new"), dir("bad", "a/b"))
+        tree.put("new")
+        reply.complete(Unit)
+        advanceUntilIdle()
+        assertEquals(listOf(emptyList(), listOf("new")), library.calls.single().single().directories)
     }
 
     @Test
@@ -302,7 +324,7 @@ class LinkedScannerTest {
         tree.put("a", file("1"))
         tree.put("b", file("2"))
         val scanner = scanner()
-        scanner.stopForUnlink {
+        scanner.stopForEdit {
             scanner.scan(null, retry = false)
             runCurrent()
             assertTrue(library.calls.isEmpty(), "nothing is listed while the unlink runs")
@@ -319,7 +341,7 @@ class LinkedScannerTest {
         tree.put("a", file("1"))
         tree.put("b", file("2"))
         val scanner = scanner()
-        scanner.stopForUnlink {
+        scanner.stopForEdit {
             scanner.scan(listOf(a, b), retry = false, automatic = true)
             runCurrent()
             library.known.remove(a)

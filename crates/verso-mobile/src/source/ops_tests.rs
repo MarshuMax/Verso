@@ -463,6 +463,7 @@ fn document(id: &str, node: &Node) -> ProviderDocument {
 
 fn listing(key: &str, provider: &FakeProvider) -> LinkedListing {
     LinkedListing {
+        directories: vec![vec![]],
         folder: LinkedFolder { uri: FakeProvider::uri(key), authority: "books".into(), label: key.into() },
         complete: true,
         documents: provider.documents(key),
@@ -1202,6 +1203,26 @@ fn delete_preview_counts_every_folder_but_never_authorizes_recursive_deletion() 
     provider.state.lock().unwrap().children.get_mut(&sub).unwrap().clear();
     assert_eq!(preview(vec![target]).1, Some(LinkedFileError::Unverifiable));
     assert_eq!(provider.mutations(), 0);
+}
+
+#[test]
+fn deleting_the_last_book_keeps_its_parent_even_with_a_sidecar() {
+    for nested in [false, true] {
+        let provider = FakeProvider::new();
+        let root = provider.add_root("a", full());
+        let parent = if nested { provider.add_folder(&root, "Shelf", full()) } else { root };
+        provider.add_book(&parent, "one.epub", "reader.epub", full());
+        provider.add_folder(&parent, "one.sdr", full());
+        let (_dir, app, library) = setup(provider.clone());
+        reconcile(&library, &provider, "a");
+        let book = linked_index(&app).books.remove(0);
+        let folder = core_source::folder(&book.path).unwrap().1;
+        let item = LinkedFileTarget::Book { id: book.id };
+        let preview = operation(&library, || library.preview_linked_delete(vec![item])).0.unwrap();
+        let token = preview.preview.unwrap().confirmation.unwrap();
+        assert_eq!(operation(&library, || library.confirm_linked_delete(token)).1, None);
+        assert!(linked_index(&app).empty_folders.contains(&folder));
+    }
 }
 
 #[test]

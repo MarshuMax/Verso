@@ -187,6 +187,8 @@ pub struct LinkedListing {
     pub folder: LinkedFolder,
     pub complete: bool,
     pub documents: Vec<LinkedDocument>,
+    /// Relative directory components, including [] for the chosen root on complete walks.
+    pub directories: Vec<Vec<String>>,
 }
 
 /// A listed document that didn't get into the library, or a known book whose

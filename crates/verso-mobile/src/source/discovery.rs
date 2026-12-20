@@ -174,8 +174,15 @@ impl Discovery {
             .filter(|b| b.available && source::is_linked(&b.path) && !routes.routes.contains_key(&b.path))
             .map(|b| b.path.clone())
             .collect();
-        if !unrouted.is_empty()
-            && let Err(error) = Self::save_books(&self.worker, Vec::new(), unrouted)
+        let roots: HashSet<_> = routes.folders.iter().map(|f| self.links.prefix.join(tree_key(&f.uri))).collect();
+        let orphaned: Vec<_> = index
+            .empty_folders
+            .iter()
+            .filter(|path| path.starts_with(&self.links.prefix) && !path.ancestors().any(|p| roots.contains(p)))
+            .cloned()
+            .collect();
+        if (!unrouted.is_empty() || !orphaned.is_empty())
+            && let Err(error) = Self::save_books_folders(&self.worker, Vec::new(), unrouted, orphaned, Vec::new())
         {
             log::warn!("retiring unrouted linked books: {error}");
             return;
@@ -312,6 +319,19 @@ impl Discovery {
         let sizes: HashSet<u64> = books.values().filter(|b| !b.fingerprint.is_empty()).map(|b| b.stamp.size).collect();
 
         let mut failures = Vec::new();
+        let mut leaves = HashSet::new();
+        let mut roots = HashSet::new();
+        for listing in listings.iter().filter(|l| l.complete) {
+            let root = links.prefix.join(tree_key(&listing.folder.uri));
+            roots.insert(root.clone());
+            for parts in &listing.directories {
+                if parts.iter().all(|part| intake::is_book_folder(part) && !part.trim().is_empty()) {
+                    let mut path = root.clone();
+                    path.extend(parts);
+                    leaves.insert(path);
+                }
+            }
+        }
         let (found, complete) = gather(listings, &mut directory, &mut failures)?;
         let routed: HashSet<PathBuf> = directory.routes.keys().cloned().collect();
         let routes: HashMap<Key, PathBuf> = directory.routes.iter().map(|(p, r)| (route_key(r), p.clone())).collect();
@@ -562,8 +582,26 @@ impl Discovery {
         // Covers that failed are tried again with the next change.
         let coverless = books.values().any(|b| b.available && !unread(b) && b.cover == Cover::Pending);
         let changed = **links.directory().map_err(invalid)?.lock_unpoisoned() != *directory;
-        if changed || coverless || !ready.is_empty() || !missing.is_empty() {
-            self.save(&directory, ready, missing)?;
+        let mut remove = Vec::new();
+        if halted || stopped() || roots.is_empty() {
+            leaves.clear();
+        } else {
+            // Earlier batches may already have added books. Only leaves without a visible
+            // book need a marker. Compare only against the trees that finished walking.
+            let current = self.worker.current();
+            let replaced: HashSet<_> = missing.iter().chain(ready.iter().filter_map(|(old, _)| old.as_ref())).collect();
+            let kept = current.books.iter().filter(|b| b.available && !replaced.contains(&b.path));
+            retain_empty(&mut leaves, kept.chain(ready.iter().map(|(_, b)| b)), &[]);
+            for marker in &current.empty_folders {
+                if !leaves.remove(marker) && marker.ancestors().any(|p| roots.contains(p)) {
+                    remove.push(marker.clone());
+                }
+            }
+        }
+        if changed || coverless || !ready.is_empty() || !missing.is_empty() || !remove.is_empty() || !leaves.is_empty()
+        {
+            Self::persist(&links, &directory)?;
+            Self::save_books_folders(&self.worker, ready, missing, remove, leaves.into_iter().collect())?;
         }
 
         let current = self.worker.current();
@@ -740,6 +778,27 @@ impl Links {
     }
 }
 
+/// A visible descendant already supplies all its parent folders.
+pub(super) fn retain_empty<'a>(
+    candidates: &mut HashSet<PathBuf>,
+    books: impl Iterator<Item = &'a Book>,
+    markers: &[PathBuf],
+) {
+    let parents: HashSet<_> = candidates.iter().chain(markers).flat_map(|path| path.ancestors().skip(1)).collect();
+    let nested: HashSet<_> = candidates.iter().filter(|p| parents.contains(p.as_path())).cloned().collect();
+    candidates.retain(|p| !nested.contains(p));
+    for book in books {
+        if candidates.is_empty() {
+            break;
+        }
+        if let Some((_, folder)) = source::folder(&book.path) {
+            for path in folder.ancestors() {
+                candidates.remove(path);
+            }
+        }
+    }
+}
+
 /// The listed documents, each once, and the folders listed completely.
 /// Records the folders in `directory`.
 fn gather(
@@ -749,7 +808,7 @@ fn gather(
 ) -> Result<(BTreeMap<Key, Found>, HashSet<String>), ImportError> {
     let mut complete = HashSet::new();
     let mut found: BTreeMap<Key, Found> = BTreeMap::new();
-    for LinkedListing { folder, complete: whole, documents } in listings {
+    for LinkedListing { folder, complete: whole, documents, .. } in listings {
         if folder.authority.is_empty() || !folder.uri.starts_with(&format!("content://{}/tree/", folder.authority)) {
             return Err(ImportError::InvalidName);
         }

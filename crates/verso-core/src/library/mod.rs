@@ -373,12 +373,26 @@ impl LibraryIndex {
         empty_remove: &[PathBuf],
         empty_add: &[PathBuf],
     ) -> Vec<String> {
-        self.empty_folders.retain(|p| !empty_remove.contains(p));
-        let ids = self.reconcile_links(incoming, missing);
+        // A walk may replace thousands of markers. Drop the parents supplied by
+        // books or deeper markers in one pass and sort the combined list once.
+        let mut remove: std::collections::HashSet<_> = empty_remove.iter().cloned().collect();
         for path in empty_add {
-            self.add_empty_folder(path.clone());
+            remove.extend(path.ancestors().skip(1).map(PathBuf::from));
         }
-        ids
+        if !self.empty_folders.is_empty() || !empty_add.is_empty() {
+            for (_, book) in incoming {
+                if let Some((_, folder)) = source::folder(&book.path) {
+                    remove.extend(folder.ancestors().map(PathBuf::from));
+                }
+            }
+            self.empty_folders.extend_from_slice(empty_add);
+            self.empty_folders.retain(|p| !remove.contains(p));
+            if !empty_add.is_empty() {
+                self.empty_folders.sort_unstable();
+                self.empty_folders.dedup();
+            }
+        }
+        self.reconcile_links(incoming, missing)
     }
 
     /// External sources own availability. Keep missing entries as tombstones,
@@ -389,15 +403,6 @@ impl LibraryIndex {
         use std::collections::{HashMap, HashSet};
         let mut retired: HashSet<_> = missing.iter().collect();
         retired.extend(incoming.iter().filter_map(|(old, _)| old.as_ref()));
-        // A linked empty folder that now holds a book is derived from its path.
-        self.empty_folders.retain(|p| {
-            if !source::is_linked(p) {
-                return true;
-            }
-            !incoming.iter().any(|(_, book)| {
-                source::folder(&book.path).is_some_and(|(_, folder)| folder == *p || folder.starts_with(p))
-            })
-        });
         // Pending books have no fingerprint to recover them later. Keep an
         // explicit move until it can reclaim its id below, but drop missing ones.
         let pending_moves: HashMap<_, _> = incoming

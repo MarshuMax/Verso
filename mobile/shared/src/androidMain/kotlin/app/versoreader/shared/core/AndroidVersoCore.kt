@@ -13,6 +13,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CancellableContinuation
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -171,6 +172,7 @@ class AndroidVersoCore(
     private val pendingScopeBooks = mutableMapOf<Long, CancellableContinuation<List<BookItem>?>>()
     private val pendingCovers = mutableMapOf<Long, CancellableContinuation<ByteArray?>>()
     private val pendingImports = mutableMapOf<Long, CancellableContinuation<ImportResult>>()
+    private val pendingEdits = mutableMapOf<Long, CompletableDeferred<Unit>>()
     private val pendingUnlinks = mutableMapOf<Long, CancellableContinuation<Boolean>>()
     private val pendingLinkedBooks = mutableMapOf<Long, CancellableContinuation<BookItem?>>()
     private val pendingLinkedChecks = mutableMapOf<Long, CancellableContinuation<LinkedBookCheck>>()
@@ -350,7 +352,7 @@ class AndroidVersoCore(
         val scanner = scanner ?: return unlinkOnDispatcher(uri)
         // Stop handing over batches before removing the folder on the import thread; a running
         // scan resumes afterwards.
-        return scanner.stopForUnlink {
+        return scanner.stopForEdit {
             val ok = unlinkOnDispatcher(uri)
             if (ok) scanner.forget(uri)
             ok
@@ -376,7 +378,24 @@ class AndroidVersoCore(
         if (!posted && continuation.isActive) continuation.resume(false)
     }
 
-    override suspend fun createLinkedFolder(parent: String, name: String): Long? = onDispatcher {
+    private suspend fun editOriginal(action: () -> Long?): Long? {
+        val scanner = scanner ?: return onDispatcher(action)
+        val finished = CompletableDeferred<Unit>()
+        return try {
+            scanner.stopForEdit(finished) {
+                onDispatcher { action()?.also { pendingEdits[it] = finished } }
+            }.also { if (it == null) finished.complete(Unit) }
+        } catch (error: Throwable) {
+            // Cancellation can race a successful enqueue. Only the worker reply
+            // may release a scan in that case.
+            dispatcher.post {
+                if (finished !in pendingEdits.values) finished.complete(Unit)
+            }
+            throw error
+        }
+    }
+
+    override suspend fun createLinkedFolder(parent: String, name: String): Long? = editOriginal {
         try {
             library?.createLinkedFolder(parent, name)?.toLong()
         } catch (e: MobileException) {
@@ -385,7 +404,7 @@ class AndroidVersoCore(
         }
     }
 
-    override suspend fun renameLinkedFolder(folder: String, name: String): Long? = onDispatcher {
+    override suspend fun renameLinkedFolder(folder: String, name: String): Long? = editOriginal {
         try {
             library?.renameLinkedFolder(folder, name)?.toLong()
         } catch (e: MobileException) {
@@ -394,7 +413,7 @@ class AndroidVersoCore(
         }
     }
 
-    override suspend fun moveLinkedItems(items: List<LinkedFileTarget>, destination: String): Long? = onDispatcher {
+    override suspend fun moveLinkedItems(items: List<LinkedFileTarget>, destination: String): Long? = editOriginal {
         try {
             library?.moveLinkedItems(items.map { it.toRust() }, destination)?.toLong()
         } catch (e: MobileException) {
@@ -412,7 +431,7 @@ class AndroidVersoCore(
         }
     }
 
-    override suspend fun confirmLinkedDelete(confirmation: Long): Long? = onDispatcher {
+    override suspend fun confirmLinkedDelete(confirmation: Long): Long? = editOriginal {
         try {
             library?.confirmLinkedDelete(confirmation.toULong())?.toLong()
         } catch (e: MobileException) {
@@ -421,7 +440,7 @@ class AndroidVersoCore(
         }
     }
 
-    override suspend fun undoLinkedFileAction(actionRequestId: Long): Long? = onDispatcher {
+    override suspend fun undoLinkedFileAction(actionRequestId: Long): Long? = editOriginal {
         try {
             library?.undoLinkedFileAction(actionRequestId.coerceAtLeast(0L).toULong())?.toLong()
         } catch (e: MobileException) {
@@ -1061,6 +1080,8 @@ class AndroidVersoCore(
             pendingImports.clear()
             pendingUnlinks.values.forEach { if (it.isActive) it.resume(false) }
             pendingUnlinks.clear()
+            pendingEdits.values.forEach { it.complete(Unit) }
+            pendingEdits.clear()
             pendingLinkedBooks.values.forEach { if (it.isActive) it.resume(null) }
             pendingLinkedBooks.clear()
             pendingLinkedChecks.values.forEach { if (it.isActive) it.resume(LinkedBookCheck.Open) }
@@ -1308,6 +1329,10 @@ class AndroidVersoCore(
                 is RustLibraryEvent.LinkedFolderSaved -> pendingFolderSaves.remove(event.requestId.toLong())?.let {
                     if (it.isActive) it.resume(event.error == null)
                 }
+                is RustLibraryEvent.LinkedFileEdited -> {
+                    pendingEdits.remove(event.requestId.toLong())?.complete(Unit)
+                    publish(event.toModel())
+                }
                 is RustLibraryEvent.Unlinked -> pendingUnlinks.remove(event.requestId.toLong())?.let {
                     if (it.isActive) it.resume(event.error == null)
                 }
@@ -1384,6 +1409,8 @@ class AndroidVersoCore(
                 pendingImports.clear()
                 pendingUnlinks.values.forEach { if (it.isActive) it.resume(false) }
                 pendingUnlinks.clear()
+                pendingEdits.values.forEach { it.complete(Unit) }
+                pendingEdits.clear()
                 pendingLinkedBooks.values.forEach { if (it.isActive) it.resume(null) }
                 pendingLinkedBooks.clear()
                 pendingLinkedChecks.values.forEach { if (it.isActive) it.resume(LinkedBookCheck.Open) }
@@ -1917,6 +1944,7 @@ private fun RustLinkFailure.toModel() = LinkedFailure(authority, id, name, error
 private fun LinkedListing.toRust() = RustLinkedListing(
     folder = RustLinkedFolder(uri = folder.uri, authority = folder.authority, label = folder.label),
     complete = complete,
+    directories = directories,
     documents = documents.map {
         RustLinkedDocument(it.id, it.folders, it.name, it.size?.toULong(), it.modifiedMs?.toULong(), it.mimeType)
     },

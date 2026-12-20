@@ -67,7 +67,7 @@ impl<'a> Check<'a> {
         Ok(())
     }
 
-    fn delete(&self, expected: &Original) -> OpResult<Option<PathBuf>> {
+    fn delete(&self, expected: &Original) -> OpResult<()> {
         // Remove matches a path prefix. A malformed index must never let a
         // confirmed book take another book's progress with it.
         if self.index.books.iter().any(|book| book.path.starts_with(&expected.path) && book.id != expected.id)
@@ -94,8 +94,7 @@ impl<'a> Check<'a> {
         {
             return Err(uncertain(LinkedFileError::Unverifiable));
         }
-        Ok(core_source::folder(&expected.path)
-            .and_then(|(root, folder)| (remaining.is_empty() && folder != root).then_some(folder)))
+        Ok(())
     }
 }
 
@@ -222,14 +221,16 @@ pub(super) fn confirm(discovery: &mut Discovery, plan: DeletePlan) -> OpResult<F
     for book in plan.books {
         match check.delete(&book) {
             Err(error) => failures.push(failure(LinkedFileTarget::Book { id: book.id }, error)),
-            Ok(empty) => {
-                if let Some(path) = empty {
-                    changes.push(PathChange::AddEmpty(path));
-                }
-                removed.push(book);
-            }
+            Ok(()) => removed.push(book),
         }
     }
+    // The parent stays visible even if the provider still lists a sidecar.
+    let mut parents: HashSet<_> =
+        removed.iter().filter_map(|b| core_source::folder(&b.path).map(|(_, path)| path)).collect();
+    let gone: HashSet<_> = removed.iter().map(|b| &b.path).collect();
+    let kept = index.books.iter().filter(|b| b.available && !gone.contains(&b.path));
+    crate::source::discovery::retain_empty(&mut parents, kept, &index.empty_folders);
+    changes.extend(parents.into_iter().map(PathChange::AddEmpty));
     let mut deleted_ids = Vec::new();
     for book in removed {
         Arc::make_mut(&mut directory).routes.remove(&book.path);

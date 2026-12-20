@@ -191,7 +191,7 @@ class LinkedFolderProbe {
                 DocumentsContract.getDocumentId(entry.uri), parts.dropLast(1), parts.last(),
                 entry.size.toULong(), entry.modified.toULong(), entry.mime,
             )
-            return library.reconcileLinks(listOf(LinkedListing(folder, false, listOf(document))), false)
+            return library.reconcileLinks(listOf(LinkedListing(folder, false, listOf(document), emptyList())), false)
         }
     }
 

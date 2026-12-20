@@ -46,7 +46,11 @@ data class LinkedDocument(
 )
 
 /** Every file a walk saw, each once. It is the whole folder only without a [problem]. */
-internal class Walked(val documents: List<LinkedDocument>, val problem: LinkedProblem?)
+internal data class Walked(
+    val documents: List<LinkedDocument>,
+    val problem: LinkedProblem?,
+    val directories: List<List<String>> = emptyList(),
+)
 
 /**
  * Walks one chosen folder. Folders are asked for [CALLS] at a time but taken in order, so a file
@@ -69,6 +73,7 @@ internal class TreeWalk(private val tree: LinkedTree, private val folder: Linked
             return@coroutineScope Walked(emptyList(), LinkedProblem.Unavailable)
         }
         seen += root
+        val directories = ArrayList<List<String>>()
         val waiting = ArrayDeque(listOf(Place(root, emptyList())))
         val asked = ArrayDeque<Pair<Place, Deferred<Answer>>>()
         while (true) {
@@ -88,10 +93,11 @@ internal class TreeWalk(private val tree: LinkedTree, private val folder: Linked
                 continue
             }
             listing.problem?.let(::note)
+            directories += place.folders
             take(listing, place, waiting, onFiles)
         }
         coroutineContext.cancelChildren()
-        Walked(documents, problem)
+        Walked(documents, problem, directories)
     }
 
     private fun take(
@@ -135,8 +141,9 @@ internal class TreeWalk(private val tree: LinkedTree, private val folder: Linked
         if (problem == null) problem = found
     }
 
-    /** The core's is_book_folder, except that it also refuses names no folder can have. Those are reported. */
-    private fun isSkipped(name: String) = name.startsWith('.') || name.endsWith(".sdr", ignoreCase = true)
+    private fun isSkipped(name: String) =
+        name.isBlank() || name.startsWith('.') || name.endsWith(".sdr", ignoreCase = true) ||
+            name.any { it == '/' || it == '\\' || it.isISOControl() }
 
     companion object {
         const val CALLS = 2
