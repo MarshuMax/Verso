@@ -99,6 +99,8 @@ pub trait BookSource: Send + Sync {
     fn root_document(&self, tree_uri: String) -> ProviderDocumentReply;
     /// The folder's direct children, with their capabilities.
     fn document_children(&self, tree_uri: String, document_id: String) -> ProviderListing;
+    /// Delete only an unchanged, non-directory document. Never delete a folder.
+    fn delete_original_book(&self, tree_uri: String, expected: ProviderDocument) -> ProviderMutation;
     /// Creates an empty folder below `parent_id`.
     fn create_folder(&self, tree_uri: String, parent_id: String, name: String) -> ProviderMutation;
     /// Renames one document in its current folder.
@@ -244,9 +246,19 @@ pub struct LinkedFileEdit {
     pub result: LinkedFileTarget,
 }
 
+/// A missing confirmation id means the provider cannot safely delete the selection.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct LinkedDeletePreview {
+    pub books: u32,
+    pub folders: u32,
+    pub confirmation: Option<u64>,
+}
+
 /// What a linked file operation actually changed.
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
 pub struct LinkedFileChange {
+    pub preview: Option<LinkedDeletePreview>,
+    pub deleted_ids: Vec<String>,
     pub edits: Vec<LinkedFileEdit>,
     pub failures: Vec<LinkedFileFailure>,
     /// The operation's request id while Undo is available for it.

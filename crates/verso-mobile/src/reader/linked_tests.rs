@@ -71,6 +71,9 @@ impl BookSource for Folder {
             problem: Some(crate::source::ProviderProblem::Unsupported),
         }
     }
+    fn delete_original_book(&self, _: String, _: crate::ProviderDocument) -> crate::ProviderMutation {
+        unreachable!()
+    }
     fn move_document(&self, _: String, _: String, _: String, _: String) -> crate::source::ProviderMutation {
         crate::source::ProviderMutation {
             document_id: None,

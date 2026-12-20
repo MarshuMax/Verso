@@ -368,6 +368,21 @@ impl BookSource for FakeProvider {
         }
     }
 
+    fn delete_original_book(&self, _: String, expected: ProviderDocument) -> ProviderMutation {
+        let mut state = self.state.lock().unwrap();
+        assert!(!expected.folder);
+        assert_eq!(expected, document(&expected.id, &state.nodes[&expected.id]));
+        state.mutations += 1;
+        if expected.name == "revoked.epub" {
+            return ProviderMutation { document_id: None, problem: Some(ProviderProblem::Access) };
+        }
+        state.nodes.remove(&expected.id);
+        for children in state.children.values_mut() {
+            children.retain(|id| id != &expected.id);
+        }
+        ProviderMutation { document_id: Some(expected.id), problem: None }
+    }
+
     fn move_document(
         &self,
         _: String,
@@ -1121,4 +1136,80 @@ fn capability_checks_roots_nesting_collisions_and_stale_undo_fail_safely() {
     // The recipe was consumed once; the next Undo is stale and changes nothing.
     let (change, error) = operation(&library, || library.undo_linked_file_action(undo_id));
     assert_eq!((change, error), (None, None));
+}
+
+#[test]
+fn delete_preview_counts_every_folder_but_never_authorizes_recursive_deletion() {
+    let provider = FakeProvider::new();
+    let root = provider.add_root("a", full());
+    let folder = provider.add_folder(&root, "Books", full());
+    let sub = provider.add_folder(&folder, "Sub", full());
+    provider.add_folder(&folder, "Empty", full());
+    provider.add_book(&sub, "one.epub", "reader.epub", full());
+    let (_dir, app, library) = setup(provider.clone());
+    reconcile(&library, &provider, "a");
+    let path = root_display(&app);
+    let target = LinkedFileTarget::Folder { path: format!("{path}/Books") };
+    let preview = |items| operation(&library, || library.preview_linked_delete(items));
+    assert_eq!(preview(vec![LinkedFileTarget::Folder { path }]).1, Some(LinkedFileError::RootProtected));
+    let counts = preview(vec![target.clone()]).0.unwrap().preview.unwrap();
+    assert_eq!(counts, LinkedDeletePreview { books: 1, folders: 3, confirmation: None });
+    let book = LinkedFileTarget::Book { id: linked_index(&app).books[0].id.clone() };
+    assert_eq!(preview(vec![book, target.clone()]).1, Some(LinkedFileError::Unverifiable));
+    for name in [".secret", "one.sdr", "unlisted.bin"] {
+        let extra = if name.ends_with(".sdr") {
+            provider.add_folder(&sub, name, full())
+        } else {
+            provider.add_book(&sub, name, "reader.epub", full())
+        };
+        assert_eq!(preview(vec![target.clone()]).1, Some(LinkedFileError::Unverifiable));
+        provider.state.lock().unwrap().children.get_mut(&sub).unwrap().retain(|id| id != &extra);
+    }
+    provider.state.lock().unwrap().children.get_mut(&sub).unwrap().clear();
+    assert_eq!(preview(vec![target]).1, Some(LinkedFileError::Unverifiable));
+    assert_eq!(provider.mutations(), 0);
+}
+
+#[test]
+fn delete_confirm_rechecks_content_and_only_clears_verified_successes() {
+    let provider = FakeProvider::new();
+    let root = provider.add_root("a", full());
+    for name in ["one.epub", "revoked.epub", "replaced.epub"] {
+        provider.add_book(&root, name, "reader.epub", full());
+    }
+    let (_dir, app, library) = setup(provider.clone());
+    reconcile(&library, &provider, "a");
+    let index = linked_index(&app);
+    assert_eq!(index.books.len(), 3);
+    let items = index
+        .books
+        .iter()
+        .map(|book| {
+            app.store.save_book(&book.id, &BookState { progress: 4200, ..Default::default() }).unwrap();
+            LinkedFileTarget::Book { id: book.id.clone() }
+        })
+        .collect();
+    let (change, error) = operation(&library, || library.preview_linked_delete(items));
+    assert_eq!(error, None);
+    let token = change.unwrap().preview.unwrap().confirmation.unwrap();
+    provider.add_book(&root, "new.epub", "reader.epub", full());
+    provider.add_folder(&root, "one.sdr", full());
+    provider.set_content_at("a", &["replaced.epub"], "library2.epub");
+    let confirm = || operation(&library, || library.confirm_linked_delete(token));
+    let (change, error) = confirm();
+    assert_eq!(error, None);
+    let result = change.unwrap();
+    assert_eq!(result.deleted_ids.len(), 1);
+    assert_eq!(result.failures.len(), 2);
+    assert!(result.failures.iter().any(|f| f.error == LinkedFileError::Access));
+    assert!(result.failures.iter().any(|f| f.error == LinkedFileError::Unverifiable));
+    for book in &index.books {
+        let deleted = book.path.ends_with("one.epub");
+        assert_eq!(result.deleted_ids.contains(&book.id), deleted);
+        assert_eq!(app.store.book(&book.id).progress, if deleted { 0 } else { 4200 });
+        assert_eq!(linked_index(&app).books.iter().any(|b| b.id == book.id), !deleted);
+    }
+    assert!(provider.has("a", &["new.epub"]) && provider.has("a", &["one.sdr"]));
+    assert_eq!(confirm().1, Some(LinkedFileError::Stale));
+    assert_eq!(provider.mutations(), 2);
 }

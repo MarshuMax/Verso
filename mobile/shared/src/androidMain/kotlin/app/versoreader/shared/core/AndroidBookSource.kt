@@ -216,6 +216,19 @@ class AndroidBookSource(internal val resolver: ContentResolver) : BookSource {
         canDelete = writable && flags and Document.FLAG_SUPPORTS_DELETE != 0,
     )
 
+    // Never pass a directory to deleteDocument. Providers can recursively
+    // delete new children between the last listing and this call.
+    override fun deleteOriginalBook(treeUri: String, expected: ProviderDocument): ProviderMutation =
+        mutation(treeUri) {
+            val tree = Uri.parse(treeUri)
+            if (expected.folder || expected.id == DocumentsContract.getTreeDocumentId(tree) ||
+                expected.mimeType.isNullOrBlank() || !expected.capabilities.canDelete ||
+                queryDocument(treeUri, expected.id, canWrite(treeUri)) != expected
+            ) return@mutation null
+            val uri = document(treeUri, expected.id)
+            uri.takeIf { DocumentsContract.deleteDocument(resolver, it) }
+        }
+
     override fun createFolder(treeUri: String, parentId: String, name: String): ProviderMutation =
         mutation(treeUri) {
             DocumentsContract.createDocument(resolver, document(treeUri, parentId), Document.MIME_TYPE_DIR, name)

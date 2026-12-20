@@ -46,6 +46,7 @@ pub(crate) struct Discovery {
     refused: HashMap<Key, (LinkedDocument, ImportError)>,
     /// Books added by name, still to be read.
     pub(super) queue: VecDeque<Unfinished>,
+    pub(super) pending_delete: Option<(u64, super::ops::DeletePlan)>,
     /// The last rename or move, kept for one immediate Undo.
     pub(super) last_file_undo: Option<(u64, super::ops::UndoRecipe)>,
     /// Books read, and ones that turned out not to be books, not yet saved.
@@ -101,6 +102,7 @@ impl Discovery {
             refused: HashMap::new(),
             queue: VecDeque::new(),
             last_file_undo: None,
+            pending_delete: None,
             read: Vec::new(),
             gone: Vec::new(),
             failures: Vec::new(),

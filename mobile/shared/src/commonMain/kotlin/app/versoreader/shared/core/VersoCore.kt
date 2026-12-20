@@ -87,6 +87,9 @@ interface VersoCore {
     /** Moves original folders and linked books within one chosen folder; returns the request id. */
     suspend fun moveLinkedItems(items: List<LinkedFileTarget>, destination: String): Long?
 
+    suspend fun previewLinkedDelete(items: List<LinkedFileTarget>): Long?
+    suspend fun confirmLinkedDelete(confirmation: Long): Long?
+
     /** Undoes the last linked rename or move if still latest; returns the request id. */
     suspend fun undoLinkedFileAction(actionRequestId: Long): Long?
 
@@ -510,8 +513,13 @@ data class LinkedFileFailure(val target: LinkedFileTarget, val error: LinkedFile
 /** Where one item started and where it actually ended up. */
 data class LinkedFileEdit(val target: LinkedFileTarget, val result: LinkedFileTarget)
 
+/** A null confirmation means the selection cannot be deleted safely. */
+data class LinkedDeletePreview(val books: Int, val folders: Int, val confirmation: Long?)
+
 /** What a linked file operation actually changed. */
 data class LinkedFileChange(
+    val preview: LinkedDeletePreview?,
+    val deletedIds: List<String>,
     val edits: List<LinkedFileEdit>,
     val failures: List<LinkedFileFailure>,
     /** The operation's request id while Undo is available for it. */

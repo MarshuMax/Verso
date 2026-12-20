@@ -47,6 +47,9 @@ impl BookSource for Provider {
     fn rename_document(&self, _: String, _: String, _: String) -> ProviderMutation {
         ProviderMutation { document_id: None, problem: Some(ProviderProblem::Unsupported) }
     }
+    fn delete_original_book(&self, _: String, _: crate::ProviderDocument) -> crate::ProviderMutation {
+        unreachable!()
+    }
     fn move_document(&self, _: String, _: String, _: String, _: String) -> ProviderMutation {
         ProviderMutation { document_id: None, problem: Some(ProviderProblem::Unsupported) }
     }
@@ -426,6 +429,9 @@ impl BookSource for Files {
     }
     fn rename_document(&self, _: String, _: String, _: String) -> ProviderMutation {
         ProviderMutation { document_id: None, problem: Some(ProviderProblem::Unsupported) }
+    }
+    fn delete_original_book(&self, _: String, _: crate::ProviderDocument) -> crate::ProviderMutation {
+        unreachable!()
     }
     fn move_document(&self, _: String, _: String, _: String, _: String) -> ProviderMutation {
         ProviderMutation { document_id: None, problem: Some(ProviderProblem::Unsupported) }

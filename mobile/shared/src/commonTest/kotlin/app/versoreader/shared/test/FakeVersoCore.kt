@@ -194,6 +194,9 @@ class FakeVersoCore : VersoCore {
         return ++nextRequest
     }
 
+    override suspend fun previewLinkedDelete(items: List<LinkedFileTarget>): Long = ++nextRequest
+    override suspend fun confirmLinkedDelete(confirmation: Long): Long = ++nextRequest
+
     override suspend fun undoLinkedFileAction(actionRequestId: Long): Long? {
         linkedFileUndos += actionRequestId
         return ++nextRequest

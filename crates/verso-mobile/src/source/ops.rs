@@ -29,6 +29,9 @@ use super::{
     LinkedFileFailure, LinkedFileTarget, LinkedFolder, Links, ProviderDocument, ProviderProblem, Route,
 };
 
+mod deletion;
+pub(super) use deletion::DeletePlan;
+
 type OpResult<T> = Result<T, LinkedFileError>;
 
 /// Bounds for paths and provider replies read during an operation.
@@ -40,6 +43,8 @@ pub(crate) enum FileAction {
     CreateFolder { parent: String, name: String },
     RenameFolder { folder: String, name: String },
     MoveItems { items: Vec<LinkedFileTarget>, destination: String },
+    PreviewDelete { items: Vec<LinkedFileTarget> },
+    ConfirmDelete { confirmation: u64 },
     Undo { action_request_id: u64 },
 }
 
@@ -752,6 +757,8 @@ fn create_folder(discovery: &mut Discovery, parent_path: &str, raw_name: &str) -
         return FileOutcome::error(error);
     }
     FileOutcome::changed(LinkedFileChange {
+        preview: None,
+        deleted_ids: Vec::new(),
         edits: vec![LinkedFileEdit { target: target.clone(), result: target }],
         failures: Vec::new(),
         undo: None,
@@ -864,6 +871,8 @@ fn rename_folder(discovery: &mut Discovery, request_id: u64, folder_path: &str, 
     if name == located.entry.name {
         let target = LinkedFileTarget::Folder { path: old_display.to_string_lossy().into_owned() };
         return FileOutcome::changed(LinkedFileChange {
+            preview: None,
+            deleted_ids: Vec::new(),
             edits: vec![LinkedFileEdit { target: target.clone(), result: target }],
             failures: Vec::new(),
             undo: None,
@@ -917,6 +926,8 @@ fn rename_folder(discovery: &mut Discovery, request_id: u64, folder_path: &str, 
         },
     ));
     FileOutcome::changed(LinkedFileChange {
+        preview: None,
+        deleted_ids: Vec::new(),
         edits: vec![LinkedFileEdit {
             target: LinkedFileTarget::Folder { path: old_display.to_string_lossy().into_owned() },
             result: LinkedFileTarget::Folder { path: new_display.to_string_lossy().into_owned() },
@@ -1363,7 +1374,16 @@ fn execute_move_plans(
     let undo_recipe =
         if can_undo { Some(UndoRecipe::Moves { tree_uri: chosen.uri.clone(), items: undo_items }) } else { None };
     let undo = if can_undo { undo_token } else { None };
-    Executed { outcome: FileOutcome::changed(LinkedFileChange { edits, failures, undo }), undo: undo_recipe }
+    Executed {
+        outcome: FileOutcome::changed(LinkedFileChange {
+            preview: None,
+            deleted_ids: Vec::new(),
+            edits,
+            failures,
+            undo,
+        }),
+        undo: undo_recipe,
+    }
 }
 
 fn move_items(
@@ -1606,6 +1626,8 @@ fn undo_rename(
     let old_display = display_folder(&links, &folder.uri, &old_rel);
     let new_display = display_folder(&links, &folder.uri, &done.new_rel);
     FileOutcome::changed(LinkedFileChange {
+        preview: None,
+        deleted_ids: Vec::new(),
         edits: vec![LinkedFileEdit {
             target: LinkedFileTarget::Folder { path: old_display.to_string_lossy().into_owned() },
             result: LinkedFileTarget::Folder { path: new_display.to_string_lossy().into_owned() },
@@ -1633,6 +1655,17 @@ fn undo(discovery: &mut Discovery, recipe: UndoRecipe) -> FileOutcome {
 impl Discovery {
     pub(crate) fn file_action(&mut self, request_id: u64, action: FileAction) -> FileOutcome {
         self.save_read();
+        let pending = self.pending_delete.take();
+        if let FileAction::PreviewDelete { items } = action {
+            return deletion::preview(self, request_id, items).unwrap_or_else(FileOutcome::error);
+        }
+        if let FileAction::ConfirmDelete { confirmation } = action {
+            let Some((_, plan)) = pending.filter(|(id, _)| *id == confirmation) else {
+                return FileOutcome::error(LinkedFileError::Stale);
+            };
+            self.last_file_undo = None;
+            return deletion::confirm(self, plan).unwrap_or_else(FileOutcome::error);
+        }
         if let FileAction::Undo { action_request_id } = action {
             let matches = self.last_file_undo.as_ref().is_some_and(|(id, _)| *id == action_request_id);
             if !matches {
@@ -1646,7 +1679,9 @@ impl Discovery {
             FileAction::CreateFolder { parent, name } => create_folder(self, &parent, &name),
             FileAction::RenameFolder { folder, name } => rename_folder(self, request_id, &folder, &name),
             FileAction::MoveItems { items, destination } => move_items(self, request_id, &items, &destination),
-            FileAction::Undo { .. } => unreachable!(),
+            FileAction::Undo { .. } | FileAction::PreviewDelete { .. } | FileAction::ConfirmDelete { .. } => {
+                unreachable!()
+            }
         }
     }
 }

@@ -1677,6 +1677,25 @@ impl Library {
         })
     }
 
+    /// Counts originals and checks every entry before offering confirmation.
+    pub fn preview_linked_delete(&self, items: Vec<LinkedFileTarget>) -> Result<u64, MobileError> {
+        self.guarded("Library::preview_linked_delete", || {
+            let request_id = self.next_request();
+            self.import_jobs.send(ImportJob::FileAction { request_id, action: FileAction::PreviewDelete { items } })?;
+            Ok(request_id)
+        })
+    }
+
+    /// Consumes the latest preview once. A new file action supersedes it.
+    pub fn confirm_linked_delete(&self, confirmation: u64) -> Result<u64, MobileError> {
+        self.guarded("Library::confirm_linked_delete", || {
+            let request_id = self.next_request();
+            self.import_jobs
+                .send(ImportJob::FileAction { request_id, action: FileAction::ConfirmDelete { confirmation } })?;
+            Ok(request_id)
+        })
+    }
+
     /// Undoes the last linked rename or move when `action_request_id` is the
     /// request id its event named. `LinkedFileEdited` follows; a stale id
     /// changes nothing and reports neither change nor error.

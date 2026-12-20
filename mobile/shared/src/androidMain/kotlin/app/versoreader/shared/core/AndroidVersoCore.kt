@@ -399,6 +399,24 @@ class AndroidVersoCore(
         }
     }
 
+    override suspend fun previewLinkedDelete(items: List<LinkedFileTarget>): Long? = onDispatcher {
+        try {
+            library?.previewLinkedDelete(items.map { it.toRust() })?.toLong()
+        } catch (e: MobileException) {
+            VersoLog.e("VersoCore", "preview_linked_delete failed: $e")
+            null
+        }
+    }
+
+    override suspend fun confirmLinkedDelete(confirmation: Long): Long? = onDispatcher {
+        try {
+            library?.confirmLinkedDelete(confirmation.toULong())?.toLong()
+        } catch (e: MobileException) {
+            VersoLog.e("VersoCore", "confirm_linked_delete failed: $e")
+            null
+        }
+    }
+
     override suspend fun undoLinkedFileAction(actionRequestId: Long): Long? = onDispatcher {
         try {
             library?.undoLinkedFileAction(actionRequestId.coerceAtLeast(0L).toULong())?.toLong()
@@ -1873,6 +1891,8 @@ private fun RustLinkedFileError.toModel(): LinkedFileError = when (this) {
 }
 
 private fun RustLinkedFileChange.toModel() = LinkedFileChange(
+    preview = preview?.let { LinkedDeletePreview(it.books.toInt(), it.folders.toInt(), it.confirmation?.toLong()) },
+    deletedIds = deletedIds,
     edits = edits.map { LinkedFileEdit(it.target.toModel(), it.result.toModel()) },
     failures = failures.map { LinkedFileFailure(it.target.toModel(), it.error.toModel()) },
     undo = undo?.toLong(),
