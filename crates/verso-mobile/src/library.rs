@@ -14,10 +14,11 @@ use std::sync::{Arc, Mutex};
 use verso_core::library::collections::Collections;
 use verso_core::library::files::DeleteItem;
 use verso_core::library::format::BookFormat;
-use verso_core::library::groups::{self, Browse, Groups, ReadingStatus};
+use verso_core::library::groups::{Groups, ReadingStatus};
 use verso_core::library::home::Summary as HomeSummary;
-use verso_core::library::search::{self, Scope, SearchCache};
-use verso_core::library::sort::{self, Ranks, Sort};
+use verso_core::library::query::{self, GroupSort, Request as ListingRequest, Tab};
+use verso_core::library::search::SearchCache;
+use verso_core::library::sort::{Ranks, Sort};
 use verso_core::library::worker::{DeleteOperation, DeleteRequest, DeleteResult, Snapshot, Status, Worker};
 use verso_core::library::{Book, Cover, LibraryIndex, PathChange};
 use verso_core::lock::MutexExt;
@@ -29,7 +30,7 @@ use verso_core::store::collections::{
 };
 use verso_core::store::{BookEdit, BookEditRequest, BookState, StatusFields, Store};
 
-use crate::bridge::{self, Bridge, Waker};
+use crate::bridge::{self, Bridge, Lane, Waker};
 use crate::error::{ImportError, MobileError};
 use crate::import;
 use crate::jobs::JobWorker;
@@ -107,30 +108,80 @@ impl From<LibrarySort> for Sort {
     }
 }
 
-/// Which virtual shelf the phone shows.
+/// Which Library tab the phone shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
 pub enum LibraryBrowse {
     AllBooks,
+    Folders,
     Authors,
     Series,
+    Genres,
+    Status,
+    Collections,
 }
-impl From<LibraryBrowse> for Browse {
+impl From<LibraryBrowse> for Tab {
     fn from(browse: LibraryBrowse) -> Self {
         match browse {
-            LibraryBrowse::AllBooks => Browse::Books,
-            LibraryBrowse::Authors => Browse::Authors,
-            LibraryBrowse::Series => Browse::Series,
+            LibraryBrowse::AllBooks => Tab::Books,
+            LibraryBrowse::Folders => Tab::Folders,
+            LibraryBrowse::Authors => Tab::Authors,
+            LibraryBrowse::Series => Tab::Series,
+            LibraryBrowse::Genres => Tab::Genres,
+            LibraryBrowse::Status => Tab::Status,
+            LibraryBrowse::Collections => Tab::Collections,
         }
     }
 }
 
-/// A library listing request: search text, sort order and the view or group.
+/// How a view orders its top-level groups (except Status and Folders).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, uniffi::Enum)]
+pub enum LibraryGroupSort {
+    #[default]
+    Name,
+    RecentlyRead,
+    RecentlyAdded,
+    MostBooks,
+}
+impl From<LibraryGroupSort> for GroupSort {
+    fn from(sort: LibraryGroupSort) -> Self {
+        match sort {
+            LibraryGroupSort::Name => GroupSort::Name,
+            LibraryGroupSort::RecentlyRead => GroupSort::RecentlyRead,
+            LibraryGroupSort::RecentlyAdded => GroupSort::RecentlyAdded,
+            LibraryGroupSort::MostBooks => GroupSort::MostBooks,
+        }
+    }
+}
+
+/// Which caller a listing request belongs to, so Home and Library queries
+/// don't supersede each other.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum LibraryQuerySource {
+    Library,
+    Home,
+}
+impl LibraryQuerySource {
+    fn lane(self) -> Lane {
+        match self {
+            Self::Library => Lane::LibraryQuery,
+            Self::Home => Lane::HomeQuery,
+        }
+    }
+}
+
+/// A library listing request: search text, sort orders, tab and current path.
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
 pub struct LibraryQuery {
     pub query: String,
     pub sort: LibrarySort,
+    pub group_sort: LibraryGroupSort,
     pub browse: LibraryBrowse,
+    /// Folders: the open folder path, or None at the top.
+    pub folder: Option<String>,
+    /// Group tabs: the open group key, or None at the top.
     pub group: Option<String>,
+    /// Authors and Genres: the open series sub-folder key.
+    pub series: Option<String>,
 }
 
 /// One author or series group in the library.
@@ -147,6 +198,8 @@ pub struct LibraryGroup {
 pub struct LibraryListing {
     pub books: Vec<BookItem>,
     pub groups: Vec<LibraryGroup>,
+    /// Books stay in series order rather than the chosen book sort.
+    pub series_order: bool,
 }
 
 /// A book's reading status, from the core's rules.
@@ -627,6 +680,7 @@ enum LibraryJob {
     },
     Listing {
         request_id: u64,
+        lane: Lane,
         generation: u64,
         query: LibraryQuery,
         index: Arc<LibraryIndex>,
@@ -787,13 +841,41 @@ impl Library {
                     }
                     bridge.post_always(LibraryEvent::Undo { request_id, changed, error });
                 }
-                LibraryJob::Listing { request_id, generation, query, index, collections, groups } => {
+                LibraryJob::Listing { request_id, lane, generation, query, index, collections, groups } => {
                     if search_index.as_ref().is_none_or(|cached| !Arc::ptr_eq(cached, &index)) {
                         search.sync(&index);
                         search_index = Some(index.clone());
                     }
-                    let listing = build_listing(&index, &collections, &groups, &mut search, &ranks, &query);
-                    bridge.post(crate::bridge::Lane::Query, generation, LibraryEvent::Listing { request_id, listing });
+                    let user_collections = match store.collections() {
+                        Ok(collections) => collections,
+                        Err(error) => {
+                            log::warn!("reading collections for a listing: {error}");
+                            Vec::new()
+                        }
+                    };
+                    let statuses = if query.browse == LibraryBrowse::Status {
+                        load_statuses(&store, &index)
+                    } else {
+                        HashMap::new()
+                    };
+                    let status_of = |i: usize| {
+                        index
+                            .books
+                            .get(i)
+                            .and_then(|book| statuses.get(&book.id).copied())
+                            .unwrap_or(ReadingStatus::Unread)
+                    };
+                    let listing = build_listing(
+                        &index,
+                        &collections,
+                        &groups,
+                        &user_collections,
+                        &mut search,
+                        &ranks,
+                        &status_of,
+                        &query,
+                    );
+                    bridge.post(lane, generation, LibraryEvent::Listing { request_id, listing });
                 }
                 LibraryJob::Details { request_id, generation, book } => {
                     let state = store.book(&book.id);
@@ -1269,8 +1351,10 @@ impl Library {
         })
     }
 
-    /// Filters, groups and orders the library in memory for a query.
-    pub fn request_listing(&self, query: LibraryQuery) -> Result<u64, MobileError> {
+    /// Filters, groups and orders the library in memory for a query. A newer
+    /// request from the same source supersedes an older one; Home and Library
+    /// requests don't cancel each other.
+    pub fn request_listing(&self, query: LibraryQuery, source: LibraryQuerySource) -> Result<u64, MobileError> {
         self.guarded("Library::request_listing", || {
             let (index, collections, groups) = {
                 let state = self.state.lock_unpoisoned();
@@ -1280,8 +1364,9 @@ impl Library {
                 }
             };
             let request_id = self.next_request();
-            let generation = self.bridge.issue(crate::bridge::Lane::Query);
-            self.jobs.send(LibraryJob::Listing { request_id, generation, query, index, collections, groups })?;
+            let lane = source.lane();
+            let generation = self.bridge.issue(lane);
+            self.jobs.send(LibraryJob::Listing { request_id, lane, generation, query, index, collections, groups })?;
             Ok(request_id)
         })
     }
@@ -1735,56 +1820,49 @@ fn post_home_update(
     worker.refresh_home();
 }
 
+fn load_statuses(store: &Store, index: &LibraryIndex) -> HashMap<String, ReadingStatus> {
+    let saved = store.saved_book_ids();
+    let mut statuses = HashMap::new();
+    for book in index.books.iter().filter(|book| book.available && saved.contains(&book.id)) {
+        statuses.insert(book.id.clone(), ReadingStatus::of(&store.book(&book.id)));
+    }
+    statuses
+}
+
+#[allow(clippy::too_many_arguments)]
 fn build_listing(
     index: &LibraryIndex,
     collections: &Collections,
     groups: &Groups,
+    user_collections: &[StoredCollection],
     search: &mut SearchCache,
     ranks: &Ranks,
+    status_of: &dyn Fn(usize) -> ReadingStatus,
     query: &LibraryQuery,
 ) -> LibraryListing {
-    let books = &index.books;
-    let core_browse: Browse = query.browse.into();
-    let view_groups = if matches!(query.browse, LibraryBrowse::Authors | LibraryBrowse::Series) {
-        groups
-            .view(core_browse)
-            .iter()
-            .map(|group| LibraryGroup {
-                key: group.key.clone(),
-                name: group.name.clone(),
-                book_count: group.all_books().count() as u32,
-            })
-            .collect()
-    } else {
-        Vec::new()
+    let context = query::Context { index, collections, groups, user_collections, ranks, status_of };
+    let request = ListingRequest {
+        tab: query.browse.into(),
+        folder: query.folder.as_deref().map(std::path::Path::new),
+        group: query.group.as_deref(),
+        series: query.series.as_deref(),
+        query: &query.query,
+        sort: query.sort.into(),
+        group_sort: query.group_sort.into(),
     };
-    let folded = search::fold(query.query.trim());
-    let mut indices: Vec<usize> = if query.browse == LibraryBrowse::AllBooks {
-        if folded.is_empty() {
-            groups::members(collections)
-        } else {
-            (0..books.len())
-                .filter(|&i| books[i].available && search.matches(&books[i], &folded, &Scope::All))
-                .collect()
-        }
-    } else {
-        let Some(key) = query.group.as_deref() else {
-            return LibraryListing { books: Vec::new(), groups: view_groups };
-        };
-        let Some(group) = groups.find(core_browse, key, None) else {
-            return LibraryListing { books: Vec::new(), groups: view_groups };
-        };
-        let mut indices: Vec<usize> =
-            group.all_books().filter(|&i| books.get(i).is_some_and(|book| book.available)).collect();
-        if !folded.is_empty() {
-            indices.retain(|&i| search.matches(&books[i], &folded, &Scope::All));
-        }
-        indices
-    };
-    sort::order(books, &mut indices, query.sort.into(), ranks);
+    let result = query::listing(&context, &request, search);
     LibraryListing {
-        books: indices.into_iter().filter_map(|i| books.get(i).map(BookItem::from)).collect(),
-        groups: view_groups,
+        books: result.books.into_iter().filter_map(|i| index.books.get(i).map(BookItem::from)).collect(),
+        groups: result
+            .groups
+            .into_iter()
+            .map(|group| LibraryGroup {
+                key: group.key,
+                name: group.name,
+                book_count: u32::try_from(group.book_count).unwrap_or(u32::MAX),
+            })
+            .collect(),
+        series_order: result.series_order,
     }
 }
 
@@ -2620,12 +2698,18 @@ pub(crate) mod tests {
         // Let the import thread block reading the open pipe before listing.
         std::thread::sleep(Duration::from_millis(50));
         let request = library
-            .request_listing(LibraryQuery {
-                query: String::new(),
-                sort: LibrarySort::Title,
-                browse: LibraryBrowse::AllBooks,
-                group: None,
-            })
+            .request_listing(
+                LibraryQuery {
+                    query: String::new(),
+                    sort: LibrarySort::Title,
+                    group_sort: LibraryGroupSort::Name,
+                    browse: LibraryBrowse::AllBooks,
+                    folder: None,
+                    group: None,
+                    series: None,
+                },
+                LibraryQuerySource::Library,
+            )
             .unwrap();
         let events = wait_event(
             &library,
@@ -2842,6 +2926,58 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn library_and_home_queries_keep_separate_generations() {
+        let waker = TestWaker::new();
+        let (_dir, app) = test_app(waker);
+        let library = app.library().unwrap();
+        let listing = |id| LibraryEvent::Listing {
+            request_id: id,
+            listing: LibraryListing { books: Vec::new(), groups: Vec::new(), series_order: false },
+        };
+        let home = library.bridge.issue(Lane::HomeQuery);
+        let old_library = library.bridge.issue(Lane::LibraryQuery);
+        let new_library = library.bridge.issue(Lane::LibraryQuery);
+        assert!(!library.bridge.post(Lane::LibraryQuery, old_library, listing(1)));
+        assert!(library.bridge.post(Lane::HomeQuery, home, listing(2)), "a Library query doesn't drop Home's");
+        assert!(library.bridge.post(Lane::LibraryQuery, new_library, listing(3)));
+        let events = library.drain().unwrap();
+        assert!(events.contains(&listing(2)), "{events:?}");
+        assert!(events.contains(&listing(3)), "{events:?}");
+        assert!(!events.contains(&listing(1)), "{events:?}");
+
+        // A real pair of requests from different sources both answer; the older Library
+        // request from the same source is superseded.
+        wait_event(&library, |event| matches!(event, LibraryEvent::Snapshot { .. }));
+        let query = |browse| LibraryQuery {
+            query: String::new(),
+            sort: LibrarySort::Title,
+            group_sort: LibraryGroupSort::Name,
+            browse,
+            folder: None,
+            group: None,
+            series: None,
+        };
+        let old = library.request_listing(query(LibraryBrowse::AllBooks), LibraryQuerySource::Library).unwrap();
+        let new = library.request_listing(query(LibraryBrowse::Authors), LibraryQuerySource::Library).unwrap();
+        let home = library.request_listing(query(LibraryBrowse::AllBooks), LibraryQuerySource::Home).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let mut seen = HashSet::new();
+        let mut all = Vec::new();
+        while seen.len() < 2 {
+            for event in library.drain().unwrap() {
+                if let LibraryEvent::Listing { request_id, .. } = &event {
+                    seen.insert(*request_id);
+                }
+                all.push(event);
+            }
+            assert!(Instant::now() < deadline, "both unrelated listings answer: {all:?}");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(seen.contains(&new) && seen.contains(&home), "{all:?}");
+        assert!(!all.contains(&listing(old)), "the older Library query is dropped: {all:?}");
+    }
+
+    #[test]
     fn stale_replies_never_reach_drain() {
         let waker = TestWaker::new();
         let (_dir, app) = test_app(waker);
@@ -2980,48 +3116,165 @@ pub(crate) mod tests {
         let mut search = SearchCache::default();
         search.sync(&index);
         let ranks: Ranks = [("0".to_owned(), 2), ("1".to_owned(), 0), ("2".to_owned(), 1)].into_iter().collect();
-        let mut listing =
-            |query: &str, sort: LibrarySort, browse: LibraryBrowse, group: Option<&str>, ranks: &Ranks| {
-                build_listing(
-                    &index,
-                    &collections,
-                    &groups,
-                    &mut search,
-                    ranks,
-                    &LibraryQuery { query: query.to_owned(), sort, browse, group: group.map(str::to_owned) },
-                )
-            };
+        let status_of = |_| ReadingStatus::Unread;
+        let mut listing = |query: &str,
+                           sort: LibrarySort,
+                           browse: LibraryBrowse,
+                           group: Option<&str>,
+                           series: Option<&str>,
+                           ranks: &Ranks| {
+            build_listing(
+                &index,
+                &collections,
+                &groups,
+                &[],
+                &mut search,
+                ranks,
+                &status_of,
+                &LibraryQuery {
+                    query: query.to_owned(),
+                    sort,
+                    group_sort: LibraryGroupSort::Name,
+                    browse,
+                    folder: None,
+                    group: group.map(str::to_owned),
+                    series: series.map(str::to_owned),
+                },
+            )
+        };
         fn ids(listing: &LibraryListing) -> Vec<&str> {
             listing.books.iter().map(|book| book.id.as_str()).collect()
         }
 
-        let all = listing("", LibrarySort::Title, LibraryBrowse::AllBooks, None, &ranks);
+        let all = listing("", LibrarySort::Title, LibraryBrowse::AllBooks, None, None, &ranks);
         assert_eq!(ids(&all), ["2", "0", "1"]);
         assert_eq!(all.books[1].series_number, "2");
         assert!(all.groups.is_empty());
 
-        let found = listing("CAFE", LibrarySort::Title, LibraryBrowse::AllBooks, None, &ranks);
+        let found = listing("CAFE", LibrarySort::Title, LibraryBrowse::AllBooks, None, None, &ranks);
         assert_eq!(ids(&found), ["0"]);
-        let found = listing("ursula", LibrarySort::Title, LibraryBrowse::AllBooks, None, &ranks);
+        let found = listing("ursula", LibrarySort::Title, LibraryBrowse::AllBooks, None, None, &ranks);
         assert_eq!(ids(&found), ["0", "1"]);
+        let found = listing("1.epub", LibrarySort::Title, LibraryBrowse::AllBooks, None, None, &ranks);
+        assert_eq!(ids(&found), ["1"], "search matches filenames");
 
-        let authors = listing("", LibrarySort::Title, LibraryBrowse::Authors, None, &ranks);
+        let authors = listing("", LibrarySort::Title, LibraryBrowse::Authors, None, None, &ranks);
         assert_eq!(authors.groups.len(), 2);
         assert_eq!(authors.groups[0].book_count, 2);
         assert_eq!(authors.groups[1].key, "");
         assert_eq!(authors.groups[1].book_count, 1);
-        let in_author = listing("", LibrarySort::Series, LibraryBrowse::Authors, Some(&groups.authors[0].key), &ranks);
-        assert_eq!(ids(&in_author), ["1", "0"]);
+        let author_key = &groups.authors[0].key;
+        let in_author = listing("", LibrarySort::Series, LibraryBrowse::Authors, Some(author_key), None, &ranks);
+        assert_eq!(ids(&in_author), Vec::<&str>::new(), "nested series books aren't loose");
+        assert_eq!(in_author.groups.len(), 1, "the shared series is a sub-folder");
+        let in_series = listing(
+            "",
+            LibrarySort::Title,
+            LibraryBrowse::Authors,
+            Some(author_key),
+            Some(&in_author.groups[0].key),
+            &ranks,
+        );
+        assert_eq!(ids(&in_series), ["1", "0"], "books inside a series stay in series order");
+        assert!(in_series.series_order);
 
-        let series = listing("", LibrarySort::Title, LibraryBrowse::Series, None, &ranks);
+        let series = listing("", LibrarySort::Title, LibraryBrowse::Series, None, None, &ranks);
         assert_eq!(series.groups.len(), 2);
         assert_eq!(series.groups[0].book_count, 2);
         assert_eq!(series.groups[1].key, "");
 
-        let added = listing("", LibrarySort::RecentlyAdded, LibraryBrowse::AllBooks, None, &ranks);
+        let added = listing("", LibrarySort::RecentlyAdded, LibraryBrowse::AllBooks, None, None, &ranks);
         assert_eq!(ids(&added), ["2", "1", "0"]);
-        let recent = listing("", LibrarySort::RecentlyRead, LibraryBrowse::AllBooks, None, &ranks);
+        let recent = listing("", LibrarySort::RecentlyRead, LibraryBrowse::AllBooks, None, None, &ranks);
         assert_eq!(ids(&recent), ["1", "2", "0"]);
+    }
+
+    #[test]
+    fn listing_covers_status_collections_folders_and_group_sorts() {
+        let make = |id: usize, path: &str, title: &str, authors: &str, series: &str, index: &str| {
+            let mut book = verso_core::library::selection_tests::book(id);
+            book.path = path.into();
+            book.metadata = verso_core::library::Metadata {
+                title: title.into(),
+                authors: authors.into(),
+                series: series.into(),
+                series_index: index.into(),
+                ..Default::default()
+            };
+            book
+        };
+        let index = LibraryIndex {
+            version: LibraryIndex::VERSION,
+            books: vec![
+                make(0, "/books/Fiction/a.epub", "A", "Zed", "Saga", "1"),
+                make(1, "/books/Fiction/b.epub", "B", "Amy", "Saga", "2"),
+                make(2, "/books/Other/c.epub", "C", "Amy", "", ""),
+                make(3, "/books/Other/d.epub", "D", "", "", ""),
+            ],
+            empty_folders: Vec::new(),
+        };
+        let roots = [PathBuf::from("/books")];
+        let collections = Collections::from_index(&index, &roots);
+        let groups = Groups::build(&index, &collections);
+        let users: Vec<StoredCollection> = serde_json::from_value(serde_json::json!([
+            {"id": "f", "name": "Fav", "books": ["0", "2"]},
+            {"id": "e", "name": "Empty", "books": []}
+        ]))
+        .unwrap();
+        let statuses =
+            [ReadingStatus::Reading, ReadingStatus::Unread, ReadingStatus::Finished, ReadingStatus::DidNotFinish];
+        let status_of = |i: usize| statuses[i];
+        let mut search = SearchCache::default();
+        search.sync(&index);
+        let ranks = Ranks::new();
+        let list = |search: &mut SearchCache,
+                    browse: LibraryBrowse,
+                    group_sort: LibraryGroupSort,
+                    folder: Option<&str>,
+                    group: Option<&str>| {
+            build_listing(
+                &index,
+                &collections,
+                &groups,
+                &users,
+                search,
+                &ranks,
+                &status_of,
+                &LibraryQuery {
+                    query: String::new(),
+                    sort: LibrarySort::Title,
+                    group_sort,
+                    browse,
+                    folder: folder.map(str::to_owned),
+                    group: group.map(str::to_owned),
+                    series: None,
+                },
+            )
+        };
+
+        let authors = list(&mut search, LibraryBrowse::Authors, LibraryGroupSort::MostBooks, None, None);
+        assert_eq!(authors.groups.iter().map(|g| g.name.as_str()).collect::<Vec<_>>(), ["Amy", "Zed", ""]);
+        assert_eq!(authors.groups.iter().map(|g| g.book_count).collect::<Vec<_>>(), [2, 1, 1]);
+
+        let status = list(&mut search, LibraryBrowse::Status, LibraryGroupSort::Name, None, None);
+        assert_eq!(
+            status.groups.iter().map(|g| g.key.as_str()).collect::<Vec<_>>(),
+            ["reading", "unread", "finished", "did-not-finish"]
+        );
+        let reading = list(&mut search, LibraryBrowse::Status, LibraryGroupSort::Name, None, Some("reading"));
+        assert_eq!(reading.books.iter().map(|b| b.id.as_str()).collect::<Vec<_>>(), ["0"]);
+
+        let folders = list(&mut search, LibraryBrowse::Folders, LibraryGroupSort::Name, None, None);
+        assert_eq!(folders.groups.iter().map(|g| g.name.as_str()).collect::<Vec<_>>(), ["Fiction", "Other"]);
+        assert!(folders.books.is_empty());
+        let fiction = list(&mut search, LibraryBrowse::Folders, LibraryGroupSort::Name, Some("/books/Fiction"), None);
+        assert!(fiction.books.iter().all(|b| b.id == "0" || b.id == "1"));
+
+        let collections_list = list(&mut search, LibraryBrowse::Collections, LibraryGroupSort::MostBooks, None, None);
+        assert_eq!(collections_list.groups.iter().map(|g| g.key.as_str()).collect::<Vec<_>>(), ["f", "e"]);
+        assert_eq!(collections_list.groups.iter().map(|g| g.book_count).collect::<Vec<_>>(), [2, 0]);
+        let favorites = list(&mut search, LibraryBrowse::Collections, LibraryGroupSort::MostBooks, None, Some("f"));
+        assert_eq!(favorites.books.iter().map(|b| b.id.as_str()).collect::<Vec<_>>(), ["0", "2"]);
     }
 
     #[test]
@@ -3052,12 +3305,18 @@ pub(crate) mod tests {
             let _ = library.drain().unwrap();
         }
         let request = library
-            .request_listing(LibraryQuery {
-                query: "VERSO".into(),
-                sort: LibrarySort::Title,
-                browse: LibraryBrowse::AllBooks,
-                group: None,
-            })
+            .request_listing(
+                LibraryQuery {
+                    query: "VERSO".into(),
+                    sort: LibrarySort::Title,
+                    group_sort: LibraryGroupSort::Name,
+                    browse: LibraryBrowse::AllBooks,
+                    folder: None,
+                    group: None,
+                    series: None,
+                },
+                LibraryQuerySource::Library,
+            )
             .unwrap();
         let events = wait_event(
             &library,

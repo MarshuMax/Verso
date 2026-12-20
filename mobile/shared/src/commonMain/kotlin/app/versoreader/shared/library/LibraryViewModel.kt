@@ -7,6 +7,7 @@ import app.versoreader.shared.core.BookItem
 import app.versoreader.shared.core.LibraryBrowse
 import app.versoreader.shared.core.LibraryEvent
 import app.versoreader.shared.core.LibraryGroup
+import app.versoreader.shared.core.LibraryGroupSort
 import app.versoreader.shared.core.LibraryQuery
 import app.versoreader.shared.core.LibrarySort
 import app.versoreader.shared.core.VersoCore
@@ -29,6 +30,11 @@ data class LibraryUiState(
     val browse: LibraryBrowse = LibraryBrowse.AllBooks,
     val selectedGroup: LibraryGroup? = null,
     val sort: LibrarySort = LibrarySort.Title,
+    /** The current view's group sort; each tab keeps its own in [groupSorts]. */
+    val groupSort: LibraryGroupSort = LibraryGroupSort.Name,
+    val groupSorts: Map<LibraryBrowse, LibraryGroupSort> = emptyMap(),
+    /** Books are in series order rather than [sort]. */
+    val seriesOrder: Boolean = false,
     val searchActive: Boolean = false,
     val query: String = "",
     val detailsBook: BookItem? = null,
@@ -73,11 +79,18 @@ class LibraryViewModel(private val core: VersoCore) : ViewModel() {
 
     private fun queryFor(state: LibraryUiState): LibraryQuery =
         if (state.searchActive) {
-            LibraryQuery(query = state.query, sort = state.sort, browse = LibraryBrowse.AllBooks, group = null)
+            LibraryQuery(
+                query = state.query,
+                sort = state.sort,
+                groupSort = state.groupSort,
+                browse = LibraryBrowse.AllBooks,
+                group = null,
+            )
         } else {
             LibraryQuery(
                 query = "",
                 sort = state.sort,
+                groupSort = state.groupSort,
                 browse = state.browse,
                 group = state.selectedGroup?.key,
             )
@@ -103,13 +116,8 @@ class LibraryViewModel(private val core: VersoCore) : ViewModel() {
             if (sequence != listingSequence) return@launch
             val visible = listing.books.filterNot { pendingDeletes.containsKey(it.id) }
             _state.update { current ->
-                val selected = current.selectedGroup
-                val stillExists = current.searchActive || selected == null || listing.groups.any { it.key == selected.key }
-                current.copy(
-                    books = visible,
-                    groups = listing.groups,
-                    selectedGroup = if (stillExists) selected else null,
-                )
+                // A nested group's listing contains its series sub-folders, not the group itself.
+                current.copy(books = visible, groups = listing.groups, seriesOrder = listing.seriesOrder)
             }
         }
     }
@@ -122,7 +130,13 @@ class LibraryViewModel(private val core: VersoCore) : ViewModel() {
 
     fun setBrowse(browse: LibraryBrowse) {
         _state.update {
-            it.copy(browse = browse, selectedGroup = null, searchActive = false, query = "")
+            it.copy(
+                browse = browse,
+                selectedGroup = null,
+                searchActive = false,
+                query = "",
+                groupSort = it.groupSorts[browse] ?: LibraryGroupSort.Name,
+            )
         }
         refreshListing()
     }
@@ -139,6 +153,12 @@ class LibraryViewModel(private val core: VersoCore) : ViewModel() {
 
     fun setSort(sort: LibrarySort) {
         _state.update { it.copy(sort = sort) }
+        refreshListing()
+    }
+
+    /** Changes the group order for the current view; other views keep their own. */
+    fun setGroupSort(groupSort: LibraryGroupSort) {
+        _state.update { it.copy(groupSort = groupSort, groupSorts = it.groupSorts + (it.browse to groupSort)) }
         refreshListing()
     }
 

@@ -2,8 +2,8 @@
 use super::*;
 use crate::library::tests::{TestWaker, test_app, wait_event};
 use crate::{
-    App, AppConfig, BookAction, BookItem, HomeSnapshot, Library, LibraryBrowse, LibraryEvent, LibraryQuery,
-    LibrarySort, MobileError, SizeLimit,
+    App, AppConfig, BookAction, BookItem, HomeSnapshot, Library, LibraryBrowse, LibraryEvent, LibraryGroupSort,
+    LibraryQuery, LibraryQuerySource, LibrarySort, MobileError, SizeLimit,
 };
 use std::collections::{HashMap, VecDeque};
 use std::os::fd::IntoRawFd;
@@ -538,8 +538,16 @@ fn a_batch_joins_by_name_and_is_usable_while_the_rest_is_read() {
     // All books and the groups have them without a folder of ours.
     library.drain().unwrap();
     let listed = |browse| {
-        let query = LibraryQuery { query: String::new(), sort: LibrarySort::Title, browse, group: None };
-        let request = library.request_listing(query).unwrap();
+        let query = LibraryQuery {
+            query: String::new(),
+            sort: LibrarySort::Title,
+            group_sort: LibraryGroupSort::Name,
+            browse,
+            folder: None,
+            group: None,
+            series: None,
+        };
+        let request = library.request_listing(query, LibraryQuerySource::Library).unwrap();
         let events =
             wait_event(&library, |e| matches!(e, LibraryEvent::Listing { request_id, .. } if *request_id == request));
         let listing = events.into_iter().find_map(|event| match event {

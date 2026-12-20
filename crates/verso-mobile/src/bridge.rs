@@ -37,6 +37,10 @@ pub(crate) enum Lane {
     Finished,
     Query,
     Home,
+    /// A Library listing (browse or scoped search).
+    LibraryQuery,
+    /// A Home query; separate from Library listings so neither supersedes the other.
+    HomeQuery,
     Details,
     Test,
 }

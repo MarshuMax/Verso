@@ -52,9 +52,11 @@ import uniffi.verso_mobile.ImportException
 import uniffi.verso_mobile.LibraryBrowse as RustLibraryBrowse
 import uniffi.verso_mobile.LibraryEvent as RustLibraryEvent
 import uniffi.verso_mobile.LibraryGroup as RustLibraryGroup
+import uniffi.verso_mobile.LibraryGroupSort as RustLibraryGroupSort
 import uniffi.verso_mobile.LibraryHandle
 import uniffi.verso_mobile.LibraryListing as RustLibraryListing
 import uniffi.verso_mobile.LibraryQuery as RustLibraryQuery
+import uniffi.verso_mobile.LibraryQuerySource as RustLibraryQuerySource
 import uniffi.verso_mobile.LibrarySnapshot as RustLibrarySnapshot
 import uniffi.verso_mobile.LibrarySort as RustLibrarySort
 import uniffi.verso_mobile.LibraryStatus as RustLibraryStatus
@@ -154,7 +156,8 @@ class AndroidVersoCore(
     private val retiredStrings = mutableListOf<RustStrings>()
     override val reader: StateFlow<ReaderSession?> = activeReader.asStateFlow()
     private val closed = AtomicBoolean(false)
-    private val pendingListings = mutableMapOf<Long, CancellableContinuation<LibraryListing?>>()
+    private val pendingListings =
+        mutableMapOf<LibraryQuerySource, MutableMap<Long, CancellableContinuation<LibraryListing?>>>()
     private val pendingDetails = mutableMapOf<Long, CancellableContinuation<BookDetails?>>()
     private val pendingCovers = mutableMapOf<Long, CancellableContinuation<ByteArray?>>()
     private val pendingImports = mutableMapOf<Long, CancellableContinuation<ImportResult>>()
@@ -401,14 +404,15 @@ class AndroidVersoCore(
         }
     }
 
-    override suspend fun libraryListing(query: LibraryQuery): LibraryListing? =
+    override suspend fun libraryListing(query: LibraryQuery, source: LibraryQuerySource): LibraryListing? =
         suspendCancellableCoroutine { continuation ->
             val posted = dispatcher.post {
-                pendingListings.values.forEach { if (it.isActive) it.resume(null) }
-                pendingListings.clear()
+                val pending = pendingListings.getOrPut(source) { mutableMapOf() }
+                pending.values.forEach { if (it.isActive) it.resume(null) }
+                pending.clear()
                 if (!continuation.isActive) return@post
                 val request = try {
-                    library?.requestListing(query.toRust())?.toLong()
+                    library?.requestListing(query.toRust(), source.toRust())?.toLong()
                 } catch (e: MobileException) {
                     VersoLog.e("VersoCore", "request_listing failed: $e")
                     null
@@ -416,11 +420,25 @@ class AndroidVersoCore(
                 if (request == null) {
                     if (continuation.isActive) continuation.resume(null)
                 } else {
-                    pendingListings[request] = continuation
+                    pending[request] = continuation
                 }
             }
             if (!posted && continuation.isActive) continuation.resume(null)
         }
+
+    private fun resumeAllListings() {
+        pendingListings.values.forEach { pending ->
+            pending.values.forEach { if (it.isActive) it.resume(null) }
+        }
+        pendingListings.clear()
+    }
+
+    private fun takePendingListing(requestId: Long): CancellableContinuation<LibraryListing?>? {
+        for (pending in pendingListings.values) {
+            pending.remove(requestId)?.let { return it }
+        }
+        return null
+    }
 
     override suspend fun bookDetails(id: String): BookDetails? =
         suspendCancellableCoroutine { continuation ->
@@ -940,8 +958,7 @@ class AndroidVersoCore(
         scanner?.close()
         network?.stop()
         val posted = dispatcher.post {
-            pendingListings.values.forEach { if (it.isActive) it.resume(null) }
-            pendingListings.clear()
+            resumeAllListings()
             pendingDetails.values.forEach { if (it.isActive) it.resume(null) }
             pendingDetails.clear()
             pendingCovers.values.forEach { if (it.isActive) it.resume(null) }
@@ -1226,7 +1243,7 @@ class AndroidVersoCore(
             is LibraryEvent.Status -> status.value = event.status
             is LibraryEvent.Home -> home.value = event.home
             is LibraryEvent.Listing -> {
-                pendingListings.remove(event.requestId)?.let { if (it.isActive) it.resume(event.listing) }
+                takePendingListing(event.requestId)?.let { if (it.isActive) it.resume(event.listing) }
             }
             is LibraryEvent.Details -> {
                 pendingDetails.remove(event.requestId)?.let { if (it.isActive) it.resume(event.details) }
@@ -1258,8 +1275,7 @@ class AndroidVersoCore(
                 }
             }
             is LibraryEvent.WorkerGone -> {
-                pendingListings.values.forEach { if (it.isActive) it.resume(null) }
-                pendingListings.clear()
+                resumeAllListings()
                 pendingDetails.values.forEach { if (it.isActive) it.resume(null) }
                 pendingDetails.clear()
                 pendingCovers.values.forEach { if (it.isActive) it.resume(null) }
@@ -1561,15 +1577,34 @@ private fun LibrarySort.toRust(): RustLibrarySort = when (this) {
 
 private fun LibraryBrowse.toRust(): RustLibraryBrowse = when (this) {
     LibraryBrowse.AllBooks -> RustLibraryBrowse.ALL_BOOKS
+    LibraryBrowse.Folders -> RustLibraryBrowse.FOLDERS
     LibraryBrowse.Authors -> RustLibraryBrowse.AUTHORS
     LibraryBrowse.Series -> RustLibraryBrowse.SERIES
+    LibraryBrowse.Genres -> RustLibraryBrowse.GENRES
+    LibraryBrowse.Status -> RustLibraryBrowse.STATUS
+    LibraryBrowse.Collections -> RustLibraryBrowse.COLLECTIONS
+}
+
+private fun LibraryGroupSort.toRust(): RustLibraryGroupSort = when (this) {
+    LibraryGroupSort.Name -> RustLibraryGroupSort.NAME
+    LibraryGroupSort.RecentlyRead -> RustLibraryGroupSort.RECENTLY_READ
+    LibraryGroupSort.RecentlyAdded -> RustLibraryGroupSort.RECENTLY_ADDED
+    LibraryGroupSort.MostBooks -> RustLibraryGroupSort.MOST_BOOKS
+}
+
+private fun LibraryQuerySource.toRust(): RustLibraryQuerySource = when (this) {
+    LibraryQuerySource.Library -> RustLibraryQuerySource.LIBRARY
+    LibraryQuerySource.Home -> RustLibraryQuerySource.HOME
 }
 
 private fun LibraryQuery.toRust() = RustLibraryQuery(
     query = query,
     sort = sort.toRust(),
+    groupSort = groupSort.toRust(),
     browse = browse.toRust(),
+    folder = folder,
     group = group,
+    series = series,
 )
 
 private fun RustLibraryGroup.toModel() = LibraryGroup(
@@ -1581,6 +1616,7 @@ private fun RustLibraryGroup.toModel() = LibraryGroup(
 private fun RustLibraryListing.toModel() = LibraryListing(
     books = books.map { it.toModel() },
     groups = groups.map { it.toModel() },
+    seriesOrder = seriesOrder,
 )
 
 private fun RustBookStatus.toModel() = when (this) {

@@ -81,8 +81,15 @@ interface VersoCore {
     /** Reads a cached cover PNG off the bridge thread; null when unavailable. */
     suspend fun requestCover(key: String, small: Boolean): ByteArray?
 
-    /** Filters, sorts and groups the library on the bridge; null if not ready. */
-    suspend fun libraryListing(query: LibraryQuery): LibraryListing?
+    /**
+     * Filters, sorts and groups the library on the bridge; null if not ready.
+     * A newer request with the same [source] supersedes an older one, while Home
+     * and Library queries stay independent.
+     */
+    suspend fun libraryListing(
+        query: LibraryQuery,
+        source: LibraryQuerySource = LibraryQuerySource.Library,
+    ): LibraryListing?
 
     /** Reads a book's reading state for the details screen; null if it failed. */
     suspend fun bookDetails(id: String): BookDetails?
@@ -238,10 +245,16 @@ data class BookItem(
 /** How the library orders books, matching the core's sort orders. */
 enum class LibrarySort { Title, Author, Series, RecentlyRead, RecentlyAdded }
 
-/** Which library shelf or group view is shown. */
-enum class LibraryBrowse { AllBooks, Authors, Series }
+/** How a view orders its top-level groups; Status is fixed and Folders follow the book sort. */
+enum class LibraryGroupSort { Name, RecentlyRead, RecentlyAdded, MostBooks }
 
-/** One author or series group. */
+/** Which library tab is shown. */
+enum class LibraryBrowse { AllBooks, Folders, Authors, Series, Genres, Status, Collections }
+
+/** Which caller a listing belongs to, so Home and Library queries don't cancel each other. */
+enum class LibraryQuerySource { Library, Home }
+
+/** One folder, author, series, genre, status or collection group. */
 data class LibraryGroup(
     val key: String,
     /** Empty for Unknown author and Standalones, which the UI words. */
@@ -249,18 +262,26 @@ data class LibraryGroup(
     val bookCount: Int,
 )
 
-/** A library query: search text, sort order and view or group. */
+/** A library query: search text, sort orders, tab and current path. */
 data class LibraryQuery(
     val query: String = "",
     val sort: LibrarySort = LibrarySort.Title,
+    val groupSort: LibraryGroupSort = LibraryGroupSort.Name,
     val browse: LibraryBrowse = LibraryBrowse.AllBooks,
+    /** Folders: the open folder path, or null at the top. */
+    val folder: String? = null,
+    /** Group tabs: the open group key, or null at the top. */
     val group: String? = null,
+    /** Authors and Genres: the open series sub-folder key. */
+    val series: String? = null,
 )
 
 /** The ordered books and groups returned for one [LibraryQuery]. */
 data class LibraryListing(
     val books: List<BookItem>,
     val groups: List<LibraryGroup>,
+    /** Books stay in series order rather than the chosen book sort. */
+    val seriesOrder: Boolean = false,
 )
 
 /** A book's reading status, from the core's rules. */

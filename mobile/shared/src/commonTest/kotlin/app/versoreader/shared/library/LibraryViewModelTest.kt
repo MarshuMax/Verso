@@ -8,6 +8,8 @@ import app.versoreader.shared.core.HomeSnapshot
 import app.versoreader.shared.core.LibraryEvent
 import app.versoreader.shared.core.LibraryBrowse
 import app.versoreader.shared.core.LibraryGroup
+import app.versoreader.shared.core.LibraryGroupSort
+import app.versoreader.shared.core.LibraryQuerySource
 import app.versoreader.shared.core.LibrarySnapshot
 import app.versoreader.shared.core.LibrarySort
 import app.versoreader.shared.test.FakeReaderSession
@@ -149,6 +151,44 @@ class LibraryViewModelTest {
         assertEquals(immediate + 2, core.listingQueries.size)
         assertEquals(LibrarySort.Author, core.listingQueries.last().sort)
         viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun groupSortIsPerViewWhileBookSortIsShared() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        core.librarySnapshot.value = LibrarySnapshot(
+            revision = 1,
+            partial = false,
+            cached = false,
+            books = listOf(book("a", "First")),
+        )
+        val model = LibraryViewModel(core)
+        advanceUntilIdle()
+        assertEquals(LibraryQuerySource.Library, core.listingSources.last())
+
+        model.setBrowse(LibraryBrowse.Authors)
+        model.setGroupSort(LibraryGroupSort.MostBooks)
+        advanceUntilIdle()
+        assertEquals(LibraryGroupSort.MostBooks, core.listingQueries.last().groupSort)
+        assertEquals(LibraryBrowse.Authors, core.listingQueries.last().browse)
+
+        model.setBrowse(LibraryBrowse.Series)
+        advanceUntilIdle()
+        assertEquals(LibraryGroupSort.Name, model.state.value.groupSort)
+        assertEquals(LibraryGroupSort.Name, core.listingQueries.last().groupSort)
+        model.setGroupSort(LibraryGroupSort.RecentlyAdded)
+        model.setSort(LibrarySort.Author)
+        advanceUntilIdle()
+
+        model.setBrowse(LibraryBrowse.Authors)
+        advanceUntilIdle()
+        assertEquals(LibraryGroupSort.MostBooks, core.listingQueries.last().groupSort)
+        assertEquals(LibrarySort.Author, core.listingQueries.last().sort, "one book sort is shared by every view")
+        model.setBrowse(LibraryBrowse.Series)
+        advanceUntilIdle()
+        assertEquals(LibraryGroupSort.RecentlyAdded, core.listingQueries.last().groupSort)
+        assertEquals(LibrarySort.Author, core.listingQueries.last().sort)
+        model.viewModelScope.cancel()
     }
 
     @Test

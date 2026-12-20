@@ -25,6 +25,7 @@ import app.versoreader.shared.core.LibraryEvent
 import app.versoreader.shared.core.LibraryGroup
 import app.versoreader.shared.core.LibraryListing
 import app.versoreader.shared.core.LibraryQuery
+import app.versoreader.shared.core.LibraryQuerySource
 import app.versoreader.shared.core.LibrarySnapshot
 import app.versoreader.shared.core.LibraryStatus
 import app.versoreader.shared.core.LinkedBookCheck
@@ -72,7 +73,9 @@ class FakeVersoCore : VersoCore {
     val rescans = MutableStateFlow(0)
     var nextCoverRequest = 0L
     var groups: List<LibraryGroup> = emptyList()
+    var listingSeriesOrder = false
     val listingQueries = mutableListOf<LibraryQuery>()
+    val listingSources = mutableListOf<LibraryQuerySource>()
     val deletedBatches = mutableListOf<List<String>>()
     val finishedMarks = mutableListOf<Pair<List<String>, Boolean>>()
     val bookActions = mutableListOf<Pair<BookAction, List<String>>>()
@@ -173,11 +176,13 @@ class FakeVersoCore : VersoCore {
         return null
     }
 
-    override suspend fun libraryListing(query: LibraryQuery): LibraryListing {
+    override suspend fun libraryListing(query: LibraryQuery, source: LibraryQuerySource): LibraryListing {
         listingQueries += query
+        listingSources += source
         return LibraryListing(
             books = librarySnapshot.value?.books.orEmpty(),
             groups = groups,
+            seriesOrder = listingSeriesOrder,
         )
     }
 

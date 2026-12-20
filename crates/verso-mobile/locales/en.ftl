@@ -51,8 +51,12 @@ library-unknown-author = Unknown author
 library-standalones = Standalones
 
 browse-all-books = All books
+browse-folders = Folders
 browse-authors = Authors
 browse-series = Series
+browse-genres = Genres
+browse-status = Status
+browse-collections = Collections
 sort-title = Title
 sort-author = Author
 sort-series = Series

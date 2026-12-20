@@ -180,7 +180,8 @@ fun LibraryScreen(
                         .padding(horizontal = 16.dp, vertical = 8.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    LibraryBrowse.entries.forEach { browse ->
+                    // Browsing UI for the newer tabs arrives with Phase 18; keep the existing tabs for now.
+                    listOf(LibraryBrowse.AllBooks, LibraryBrowse.Authors, LibraryBrowse.Series).forEach { browse ->
                         FilterChip(
                             selected = state.browse == browse,
                             onClick = { onBrowseChange(browse) },
@@ -295,8 +296,13 @@ private fun GroupList(
             modifier = Modifier.fillMaxSize().padding(16.dp),
             contentAlignment = Alignment.Center,
         ) {
+            val key = when (browse) {
+                LibraryBrowse.Authors -> "library-empty-authors"
+                LibraryBrowse.Series -> "library-empty-series"
+                else -> "library-empty-group"
+            }
             Text(
-                text = tr(if (browse == LibraryBrowse.Authors) "library-empty-authors" else "library-empty-series"),
+                text = tr(key),
                 style = MaterialTheme.typography.bodyLarge,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -339,7 +345,11 @@ private fun groupName(group: LibraryGroup, browse: LibraryBrowse): String =
     if (group.name.isNotEmpty()) {
         group.name
     } else {
-        tr(if (browse == LibraryBrowse.Authors) "library-unknown-author" else "library-standalones")
+        when (browse) {
+            LibraryBrowse.Authors -> tr("library-unknown-author")
+            LibraryBrowse.Series -> tr("library-standalones")
+            else -> group.key
+        }
     }
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -441,6 +451,10 @@ private fun sortLabelId(sort: LibrarySort): String = when (sort) {
 
 private fun browseLabelId(browse: LibraryBrowse): String = when (browse) {
     LibraryBrowse.AllBooks -> "browse-all-books"
+    LibraryBrowse.Folders -> "browse-folders"
     LibraryBrowse.Authors -> "browse-authors"
     LibraryBrowse.Series -> "browse-series"
+    LibraryBrowse.Genres -> "browse-genres"
+    LibraryBrowse.Status -> "browse-status"
+    LibraryBrowse.Collections -> "browse-collections"
 }

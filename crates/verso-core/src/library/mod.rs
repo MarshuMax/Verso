@@ -25,6 +25,7 @@ pub mod language;
 pub mod pdf;
 pub mod preview;
 pub mod previews;
+pub mod query;
 pub mod search;
 pub mod sort;
 pub mod source;
