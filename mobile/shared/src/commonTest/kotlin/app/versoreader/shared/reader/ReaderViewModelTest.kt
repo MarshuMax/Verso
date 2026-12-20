@@ -1628,6 +1628,17 @@ class ReaderViewModelTest {
         assertEquals(Theme.Sepia, viewModel.state.value.paper)
         assertEquals(updatesAfterQuickControl, core.settingsUpdates.size)
         viewModel.viewModelScope.cancel()
+
+        // A recreated model adopting the live session waits for the app mode, then syncs it.
+        val recreated = ReaderViewModel(core, FakePageDecoder(), FakeSharing())
+        advanceUntilIdle()
+        assertEquals(listOf(false), session.appDarkChanges, "adopting does not push a default light mode")
+        recreated.setAppDark(true)
+        advanceUntilIdle()
+        assertEquals(listOf(false, true), session.appDarkChanges)
+        assertTrue(recreated.state.value.appDark)
+        assertEquals(Theme.Dark, recreated.state.value.paper)
+        recreated.viewModelScope.cancel()
     }
 
     @Test

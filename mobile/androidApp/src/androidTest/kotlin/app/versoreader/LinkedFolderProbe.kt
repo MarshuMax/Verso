@@ -304,7 +304,7 @@ class LinkedFolderProbe {
                 }
             }
             provider.opens.set(0)
-            val bound = ms { app.openReader(book.id, screen).let { it to firstPage(it) } }
+            val bound = ms { app.openReader(book.id, screen, false).let { it to firstPage(it) } }
             val (session, first) = bound.second
             val (times, last) = turns(session, first, 12, 60)
             until("annotations") { session.drain(); session.annotations().takeIf { it.ready && !it.resolving } }
@@ -312,7 +312,7 @@ class LinkedFolderProbe {
             session.toggleBookmark(null, false)
             until("bookmark") { session.drain(); session.annotations().takeIf { it.items.isNotEmpty() } }
             close(session)
-            val reopened = ms { app.openReader(book.id, screen).let { it to firstPage(it) } }
+            val reopened = ms { app.openReader(book.id, screen, false).let { it to firstPage(it) } }
             val kept = reopened.second.second.page
             close(reopened.second.first)
             read.append("$name\t${book.id}\t$kept\n")
@@ -350,7 +350,7 @@ class LinkedFolderProbe {
         until("library") { library.drain().firstOrNull { it is LibraryEvent.Snapshot && !it.snapshot.partial } }
         for (line in File(root, "read.tsv").readLines()) {
             val (name, id, page) = line.split('\t')
-            val session = app.openReader(id, ReaderScreen(1080u, 2200u, 440u))
+            val session = app.openReader(id, ReaderScreen(1080u, 2200u, 440u), false)
             if (name == args.getString("changed")) {
                 val failed = until("refusal") { session.drain().firstNotNullOfOrNull { it as? ReaderEvent.OpenFailed } }
                 check(failed.reason == ReaderFailure.LINKED_CHANGED) { "$name: $failed" }

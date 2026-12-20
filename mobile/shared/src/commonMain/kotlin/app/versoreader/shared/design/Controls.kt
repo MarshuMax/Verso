@@ -26,6 +26,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.selected
@@ -429,6 +430,7 @@ fun PaperPreviewChoices(
                 ) {
                     Text(
                         text = "Aa",
+                        modifier = Modifier.clearAndSetSemantics {},
                         color = colors.text,
                         fontSize = 14.sp,
                         lineHeight = 16.sp,

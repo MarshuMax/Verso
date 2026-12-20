@@ -202,7 +202,7 @@ class ReaderViewModel(
 
     private var latestScreen: ReaderScreen? = null
     private var sessionOpenedScreen: ReaderScreen? = null
-    private var latestAppDark = false
+    private var latestAppDark: Boolean? = null
     private var sessionAppDark: Boolean? = null
     private var pendingAppDark: Boolean? = null
     private var leaving = false
@@ -312,12 +312,12 @@ class ReaderViewModel(
     }
 
     /** Activity recreation keeps the live session. Only a fresh model needs the saved request. */
-    fun restore(bookId: String?, screen: ReaderScreen, appDark: Boolean = latestAppDark) {
+    fun restore(bookId: String?, screen: ReaderScreen, appDark: Boolean = latestAppDark ?: false) {
         if (bookId != null && requestedBookId == null) open(bookId, screen, appDark)
     }
 
     /** Opens [bookId], closing a different open book first. */
-    fun open(bookId: String, screen: ReaderScreen, appDark: Boolean = latestAppDark) {
+    fun open(bookId: String, screen: ReaderScreen, appDark: Boolean = latestAppDark ?: false) {
         latestScreen = screen
         latestAppDark = appDark
         val request = OpenRequest(bookId, screen)
@@ -380,7 +380,7 @@ class ReaderViewModel(
         var attempts = 0
         while (pendingOpen === request) {
             val screen = latestScreen ?: request.screen
-            val appDark = latestAppDark
+            val appDark = latestAppDark ?: false
             val result = core.openReader(request.bookId, screen, appDark)
             // The next queued request will close or reuse any superseded session.
             if (pendingOpen !== request) return
@@ -1159,7 +1159,7 @@ class ReaderViewModel(
 
     /** Changes the reading theme for the app mode in use, saves it and lays the book out again once. */
     fun setTheme(theme: Theme) {
-        val dark = sessionAppDark ?: latestAppDark
+        val dark = sessionAppDark ?: latestAppDark ?: false
         editSettings { it.withReadingTheme(theme, dark) }
     }
 
@@ -1376,8 +1376,15 @@ class ReaderViewModel(
         annotationController.bind(session)
         leaving = false
         sessionOpenedScreen = openedScreen
-        sessionAppDark = openedAppDark ?: latestAppDark
-        _state.update { it.copy(visible = true, barsVisible = false, sheet = null, appDark = sessionAppDark == true) }
+        sessionAppDark = openedAppDark
+        _state.update {
+            it.copy(
+                visible = true,
+                barsVisible = false,
+                sheet = null,
+                appDark = openedAppDark ?: latestAppDark ?: it.appDark,
+            )
+        }
         updateCovered()
         if (_state.value.settings == null) viewModelScope.launch { settingsStore.load() }
         resizeBoundToLatest(session)
@@ -1418,12 +1425,13 @@ class ReaderViewModel(
     }
 
     private fun applyPendingOrLatestAppDark(session: ReaderSession) {
-        if (sessionAppDark == latestAppDark) return
+        val dark = latestAppDark ?: return
+        if (sessionAppDark == dark) return
         if (themeChangeBlocked()) {
-            pendingAppDark = latestAppDark
+            pendingAppDark = dark
             return
         }
-        applyAppDark(session, latestAppDark)
+        applyAppDark(session, dark)
     }
 
     private fun teardownSession() {
