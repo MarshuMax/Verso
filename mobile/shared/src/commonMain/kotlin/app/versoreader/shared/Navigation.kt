@@ -38,6 +38,7 @@ import app.versoreader.shared.settings.SettingsPage
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 internal enum class Tab(val label: String) {
@@ -259,10 +260,24 @@ internal fun TabPager(
         lastTab = tab
         coordinator.onModelTab(tab, state.settledPage)
         if (state.currentPage != tab.ordinal || state.currentPageOffsetFraction != 0f) {
-            if (shouldSnapPager(firstSync, reduced)) {
-                state.scrollToPage(tab.ordinal)
-            } else {
-                state.animateScrollToPage(tab.ordinal, animationSpec = tween(STANDARD_MS))
+            val scrollJob = launch {
+                if (shouldSnapPager(firstSync, reduced)) {
+                    state.scrollToPage(tab.ordinal)
+                } else {
+                    state.animateScrollToPage(tab.ordinal, animationSpec = tween(STANDARD_MS))
+                }
+            }
+            scrollJob.join()
+            // A touch-stop or nested-scroll drag (e.g. an inner pager) cancels the scroll
+            // without emitting DragInteraction.Start on this pager; release pendingTarget.
+            if (scrollJob.isCancelled && isActive) {
+                coordinator.onUserDragStart()
+                if (!state.isScrollInProgress) {
+                    val next = coordinator.onPagerState(state.settledPage, false)
+                    if (next != null && next != latestTab) {
+                        latestOnTabSettled(next)
+                    }
+                }
             }
         }
     }
@@ -364,7 +379,11 @@ internal fun TabBar(
 ) {
     val colors = MaterialTheme.colorScheme
     val reduced = LocalReducedMotion.current
-    val animatedPosition by animateFloatAsState(tab.ordinal.toFloat(), tween(if (reduced) 0 else STANDARD_MS))
+    val fallbackPosition = if (position == null) {
+        animateFloatAsState(tab.ordinal.toFloat(), tween(if (reduced) 0 else STANDARD_MS))
+    } else {
+        null
+    }
     val fontScale = LocalDensity.current.fontScale
     Column(Modifier.navigationBarsPadding()) {
         HorizontalDivider(color = colors.outlineVariant)
@@ -375,7 +394,7 @@ internal fun TabBar(
                 Modifier.padding(horizontal = Layout.gutter(maxWidth))
                     .padding(top = 8.dp, bottom = 10.dp).widthIn(max = 680.dp)
                     .fillMaxWidth().selectableGroup().drawBehind {
-                        val pos = position?.invoke() ?: animatedPosition
+                        val pos = position?.invoke() ?: fallbackPosition?.value ?: tab.ordinal.toFloat()
                         val space = gap.toPx()
                         val width = (size.width - 2 * space) / 3
                         val step = tabBarStep(pos, Tab.entries.size, layoutDirection == LayoutDirection.Rtl)
