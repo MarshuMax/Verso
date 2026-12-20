@@ -69,6 +69,7 @@ import app.versoreader.shared.design.VersoIcons
 import app.versoreader.shared.design.VersoMenu
 import app.versoreader.shared.design.VersoRange
 import app.versoreader.shared.design.VersoRow
+import app.versoreader.shared.design.VersoScene
 import app.versoreader.shared.design.VersoSection
 import app.versoreader.shared.design.VersoStepper
 import app.versoreader.shared.design.VersoToggle
@@ -377,7 +378,7 @@ private fun ChoiceRow(row: SettingChoice, strings: Strings, actions: SettingsAct
                                 modifier = Modifier.fillMaxWidth().heightIn(min = sceneHeight, max = sceneHeight)
                                     .clip(RoundedCornerShape(12.dp)),
                             ) {
-                                ThemeScene(palette, Modifier.fillMaxSize())
+                                VersoScene(palette, Modifier.fillMaxSize())
                                 Text(
                                     text = "Verso",
                                     color = Color.White,
@@ -406,63 +407,6 @@ private fun ChoiceRow(row: SettingChoice, strings: Strings, actions: SettingsAct
             val selected = row.options.firstOrNull { it.value == row.selected } ?: row.options.firstOrNull() ?: return
             VersoControlLabel(row.name.resolve(strings), Modifier.padding(top = 12.dp, bottom = 4.dp))
             VersoChoices(row.options, selected, labels::getValue, select)
-        }
-    }
-}
-
-@Composable
-private fun ThemeScene(palette: AppearancePalette, modifier: Modifier) {
-    val sky = if (palette == AppearancePalette.Warm) Color(0xFFFFDBA7) else Color(0xFF9CE4DE)
-    val sun = if (palette == AppearancePalette.Warm) Color(0xFFFFF4CE) else Color(0xFFFFF2BA)
-    val far = if (palette == AppearancePalette.Warm) Color(0xFFFFB982) else Color(0xFF6BCACC)
-    val mid = if (palette == AppearancePalette.Warm) Color(0xFFE48C63) else Color(0xFF2C95AF)
-    val sea = if (palette == AppearancePalette.Warm) Color(0xFFB7603C) else Color(0xFF2262A4)
-    val deep = if (palette == AppearancePalette.Warm) Color(0xFF6F3226) else Color(0xFF152D67)
-    Canvas(modifier) {
-        scale(size.width / 360f, size.height / 270f, pivot = Offset.Zero) {
-            drawRect(sky, size = Size(360f, 270f))
-            drawCircle(sun, radius = 48f, center = Offset(268f, 89f))
-            val farPath = Path().apply {
-                moveTo(0f, 56f)
-                quadraticBezierTo(54f, 62f, 124f, 130f)
-                quadraticBezierTo(194f, 198f, 360f, 90f)
-                lineTo(360f, 270f)
-                lineTo(0f, 270f)
-                close()
-            }
-            drawPath(farPath, far)
-            val midPath = Path().apply {
-                moveTo(0f, 78f)
-                cubicTo(102f, 105f, 165f, 215f, 360f, 118f)
-                lineTo(360f, 270f)
-                lineTo(0f, 270f)
-                close()
-            }
-            drawPath(midPath, mid)
-            val seaPath = Path().apply {
-                moveTo(0f, 186f)
-                cubicTo(174f, 210f, 258f, 76f, 360f, 166f)
-                lineTo(360f, 270f)
-                lineTo(0f, 270f)
-                close()
-            }
-            drawPath(seaPath, sea)
-            val deepPath = Path().apply {
-                moveTo(0f, 147f)
-                cubicTo(139f, 108f, 158f, 225f, 360f, 178f)
-                lineTo(360f, 270f)
-                lineTo(0f, 270f)
-                close()
-            }
-            drawPath(deepPath, deep)
-            for (i in 0 until 8) {
-                val offset = i * 6f
-                val wave = Path().apply {
-                    moveTo(-1f, 132f + offset)
-                    cubicTo(122f, 87f + offset, 208f, 249f + offset, 361f, 135f + offset)
-                }
-                drawPath(wave, Color.White.copy(alpha = 0.26f), style = Stroke(width = 0.7f))
-            }
         }
     }
 }

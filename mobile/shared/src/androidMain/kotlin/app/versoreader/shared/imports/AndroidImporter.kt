@@ -6,7 +6,9 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.ParcelFileDescriptor
+import android.provider.DocumentsContract
 import android.provider.OpenableColumns
+import app.versoreader.shared.core.AndroidBookSource
 import app.versoreader.shared.core.VersoLog
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.resume
@@ -35,18 +37,22 @@ class AndroidImporter(context: Context) : Importer {
 
     private var pickerOwner: Any? = null
     private var pickerLauncher: (() -> Unit)? = null
+    private var folderLauncher: (() -> Unit)? = null
     private var pendingPick: CancellableContinuation<List<ImportSource>>? = null
+    private var pendingFolder: CancellableContinuation<Uri?>? = null
 
-    /** The activity registers its picker launcher here before it is started. */
-    fun attachPicker(owner: Any, launch: () -> Unit) {
+    /** The activity registers its picker launchers here before it is started. */
+    fun attachPicker(owner: Any, launch: () -> Unit, launchFolder: () -> Unit = {}) {
         pickerOwner = owner
         pickerLauncher = launch
+        folderLauncher = launchFolder
     }
 
     fun detachPicker(owner: Any) {
         if (pickerOwner === owner) {
             pickerOwner = null
             pickerLauncher = null
+            folderLauncher = null
         }
     }
 
@@ -63,13 +69,27 @@ class AndroidImporter(context: Context) : Importer {
             return
         }
         val sources = uris.map { uri ->
-            AndroidImportSource(uri, hintName(uri), mimeType = null, persistable = true)
+            AndroidImportSource(
+                uri = uri,
+                hintName = hintName(uri),
+                mimeType = null,
+                persistable = true,
+                temporary = false,
+                document = documentOf(uri),
+            )
         }
         if (continuation != null && continuation.isActive) {
             continuation.resume(sources)
         } else {
             incomingChannel.trySend(sources)
         }
+    }
+
+    /** The activity forwards the folder picker's result here. */
+    fun onFolderResult(uri: Uri?) {
+        val continuation = pendingFolder
+        pendingFolder = null
+        if (continuation != null && continuation.isActive) continuation.resume(uri)
     }
 
     /**
@@ -84,7 +104,7 @@ class AndroidImporter(context: Context) : Importer {
         val uris = when (intent.action) {
             Intent.ACTION_VIEW -> listOfNotNull(intent.data ?: clipUris(intent).firstOrNull())
             Intent.ACTION_SEND -> listOfNotNull(streamUri(intent) ?: clipUris(intent).firstOrNull())
-            Intent.ACTION_SEND_MULTIPLE -> streamUris(intent).ifEmpty { clipUris(intent) }.distinct()
+            Intent.ACTION_SEND_MULTIPLE -> (streamUris(intent) + clipUris(intent)).distinct()
             else -> emptyList()
         }
         val sources = uris
@@ -119,6 +139,71 @@ class AndroidImporter(context: Context) : Importer {
             if (pendingPick === continuation) pendingPick = null
             if (continuation.isActive) continuation.resume(emptyList())
         }
+    }
+
+    override suspend fun pickFolder(): FolderPick? {
+        val uri = pickTree() ?: return null
+        // Taking the grant and asking the folder's name both call out of the app.
+        return withContext(Dispatchers.IO) { folderPick(uri) }
+    }
+
+    private suspend fun pickTree(): Uri? = suspendCancellableCoroutine { continuation ->
+        if (!continuation.isActive) return@suspendCancellableCoroutine
+        if (pendingFolder != null) {
+            continuation.resume(null)
+            return@suspendCancellableCoroutine
+        }
+        val launch = folderLauncher
+        if (launch == null) {
+            continuation.resume(null)
+            return@suspendCancellableCoroutine
+        }
+        pendingFolder = continuation
+        continuation.invokeOnCancellation {
+            if (pendingFolder === continuation) pendingFolder = null
+        }
+        try {
+            launch()
+        } catch (e: Exception) {
+            VersoLog.e("Import", "launching the folder picker failed: $e")
+            if (pendingFolder === continuation) pendingFolder = null
+            if (continuation.isActive) continuation.resume(null)
+        }
+    }
+
+    private fun folderPick(uri: Uri): FolderPick? {
+        val label = treeLabel(uri)
+        return try {
+            FolderPick.Linked(AndroidBookSource(context.contentResolver).persist(uri, label))
+        } catch (e: SecurityException) {
+            VersoLog.w("Import", "no persistable read grant for $uri: $e")
+            FolderPick.Temporary(label)
+        } catch (e: Exception) {
+            VersoLog.e("Import", "using folder $uri failed: $e")
+            null
+        }
+    }
+
+    private fun treeLabel(uri: Uri): String {
+        val documentId = try {
+            DocumentsContract.getTreeDocumentId(uri)
+        } catch (_: Exception) {
+            null
+        }
+        if (documentId != null) {
+            try {
+                queryDisplayName(
+                    context.contentResolver,
+                    DocumentsContract.buildDocumentUriUsingTree(uri, documentId),
+                )?.let { return it }
+            } catch (_: Exception) {
+            }
+        }
+        return uri.lastPathSegment
+            ?.substringAfterLast(':')
+            ?.substringAfterLast('/')
+            ?.takeIf { it.isNotBlank() }
+            ?: uri.toString()
     }
 
     override suspend fun open(source: ImportSource): OpenedImport? {
@@ -206,7 +291,22 @@ class AndroidImporter(context: Context) : Importer {
             (flags and Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION) != 0 &&
                 (flags and Intent.FLAG_GRANT_READ_URI_PERMISSION) != 0
         val mimeType = intent.type?.takeIf { it.isNotBlank() && it != "*/*" }
-        return AndroidImportSource(uri, hintName(uri), mimeType, persistable)
+        return AndroidImportSource(
+            uri = uri,
+            hintName = hintName(uri),
+            mimeType = mimeType,
+            persistable = persistable,
+            temporary = !persistable,
+            document = documentOf(uri),
+        )
+    }
+
+    private fun documentOf(uri: Uri): ImportDocument? = try {
+        val id = DocumentsContract.getDocumentId(uri)
+        val authority = uri.authority
+        if (authority.isNullOrBlank() || id.isBlank()) null else ImportDocument(authority, id)
+    } catch (_: Exception) {
+        null
     }
 
     private fun hintName(uri: Uri): String =
@@ -270,6 +370,8 @@ private class AndroidImportSource(
     private val hintName: String,
     override val mimeType: String?,
     val persistable: Boolean,
+    override val temporary: Boolean = false,
+    override val document: ImportDocument? = null,
 ) : ImportSource {
     override val displayName: String get() = hintName
     val tookPersistable = AtomicBoolean(false)

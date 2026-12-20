@@ -1,0 +1,145 @@
+package app.versoreader.shared.firstlaunch
+
+import androidx.lifecycle.viewModelScope
+import app.versoreader.shared.core.BookItem
+import app.versoreader.shared.core.LibrarySnapshot
+import app.versoreader.shared.core.LinkedFolder
+import app.versoreader.shared.imports.FolderPick
+import app.versoreader.shared.settings.SettingsStore
+import app.versoreader.shared.test.FakeImporter
+import app.versoreader.shared.test.FakeVersoCore
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
+import kotlin.test.AfterTest
+import kotlin.test.BeforeTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class FirstLaunchViewModelTest {
+    private val dispatcher = StandardTestDispatcher()
+
+    @BeforeTest
+    fun setUp() {
+        Dispatchers.setMain(dispatcher)
+    }
+
+    @AfterTest
+    fun tearDown() {
+        Dispatchers.resetMain()
+    }
+
+    private fun book(id: String, title: String) = BookItem(
+        id = id,
+        title = title,
+        authors = "An Author",
+        series = "",
+        seriesIndex = "",
+        seriesNumber = "",
+        format = "EPUB",
+        coverKey = null,
+        available = true,
+    )
+
+    @Test
+    fun freshInstallShowsWelcomeAndSkipIsKept() = runTest(dispatcher) {
+        val core = FakeVersoCore().apply {
+            librarySnapshot.value = LibrarySnapshot(revision = 0, partial = false, cached = false, books = emptyList())
+        }
+        val importer = FakeImporter()
+        val store = SettingsStore(core)
+        val viewModel = FirstLaunchViewModel(core, importer, store)
+        advanceUntilIdle()
+        assertEquals(true, viewModel.state.value.show)
+
+        viewModel.skip()
+        advanceUntilIdle()
+        assertFalse(viewModel.state.value.show == true)
+        assertEquals(true, core.phoneSettings.firstLaunchDone)
+
+        val next = FirstLaunchViewModel(core, FakeImporter(), SettingsStore(core))
+        advanceUntilIdle()
+        assertEquals(false, next.state.value.show)
+        viewModel.viewModelScope.cancel()
+        next.viewModelScope.cancel()
+    }
+
+    @Test
+    fun existingManagedBooksAreNotShownAsFirstLaunch() = runTest(dispatcher) {
+        val core = FakeVersoCore().apply {
+            librarySnapshot.value = LibrarySnapshot(
+                revision = 1,
+                partial = false,
+                cached = false,
+                books = listOf(book("old", "Old Book")),
+            )
+        }
+        val viewModel = FirstLaunchViewModel(core, FakeImporter(), SettingsStore(core))
+        advanceUntilIdle()
+        assertEquals(false, viewModel.state.value.show)
+        assertEquals(true, core.phoneSettings.firstLaunchDone)
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun choosingAFolderLinksItAndStartsTheScan() = runTest(dispatcher) {
+        val core = FakeVersoCore().apply {
+            librarySnapshot.value = LibrarySnapshot(revision = 0, partial = false, cached = false, books = emptyList())
+        }
+        val folder = LinkedFolder("content://books/tree/root", "books", "Books")
+        val importer = FakeImporter().apply { folderPick = FolderPick.Linked(folder) }
+        val viewModel = FirstLaunchViewModel(core, importer, SettingsStore(core))
+        advanceUntilIdle()
+        var linked = false
+        viewModel.chooseFolder { linked = true }
+        advanceUntilIdle()
+        assertEquals(listOf<List<LinkedFolder>?>(listOf(folder)), core.linkedScans)
+        assertEquals(false, viewModel.state.value.show)
+        assertEquals(true, core.phoneSettings.firstLaunchDone)
+        assertTrue(linked)
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun aTemporaryFolderGrantExplainsWhyABookCopyWouldBeNeeded() = runTest(dispatcher) {
+        val core = FakeVersoCore().apply {
+            librarySnapshot.value = LibrarySnapshot(revision = 0, partial = false, cached = false, books = emptyList())
+        }
+        val importer = FakeImporter().apply { folderPick = FolderPick.Temporary("Downloads") }
+        val viewModel = FirstLaunchViewModel(core, importer, SettingsStore(core))
+        advanceUntilIdle()
+        viewModel.chooseFolder()
+        advanceUntilIdle()
+        assertEquals(true, viewModel.state.value.show)
+        assertEquals("Downloads", viewModel.state.value.temporaryFolder)
+        assertTrue(core.linkedScans.isEmpty())
+        assertFalse(core.phoneSettings.firstLaunchDone)
+
+        viewModel.dismissTemporary()
+        assertNull(viewModel.state.value.temporaryFolder)
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun openingFilesOrAnIncomingFileCompletesWelcome() = runTest(dispatcher) {
+        val core = FakeVersoCore().apply {
+            librarySnapshot.value = LibrarySnapshot(revision = 0, partial = false, cached = false, books = emptyList())
+        }
+        val viewModel = FirstLaunchViewModel(core, FakeImporter(), SettingsStore(core))
+        advanceUntilIdle()
+        viewModel.booksPicked()
+        advanceUntilIdle()
+        assertEquals(false, viewModel.state.value.show)
+        assertEquals(true, core.phoneSettings.firstLaunchDone)
+        viewModel.viewModelScope.cancel()
+    }
+}

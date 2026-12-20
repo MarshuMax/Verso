@@ -197,12 +197,14 @@ internal enum class DebugScenario(val canonicalName: String) {
     Home("home"),
     Empty("empty"),
     Single("single"),
+    FirstLaunch("first-launch"),
 }
 
 internal fun parseScenario(raw: String): DebugScenario? = when (raw.trim().lowercase(Locale.ROOT)) {
     "home", "default" -> DebugScenario.Home
     "empty" -> DebugScenario.Empty
     "single" -> DebugScenario.Single
+    "first-launch" -> DebugScenario.FirstLaunch
     else -> null
 }
 
@@ -233,6 +235,9 @@ internal class DebugScenarioSeeder(
         check(bookStatesDir.mkdirs() || bookStatesDir.isDirectory) { "cannot create $bookStatesDir" }
         check(cacheDir.mkdirs() || cacheDir.isDirectory) { "cannot create $cacheDir" }
 
+        if (scenario != DebugScenario.FirstLaunch) {
+            File(filesDir, "verso/settings.json").writeText("""{"first_launch_done":true}""")
+        }
         val specs = specsFor(scenario)
         val ids = mutableListOf<String>()
         for (spec in specs) {
@@ -257,7 +262,7 @@ internal class DebugScenarioSeeder(
     companion object {
         // Matches notes/mockups/android/explorations/data.js Home books.
         fun specsFor(scenario: DebugScenario): List<SeedBookSpec> = when (scenario) {
-            DebugScenario.Empty -> emptyList()
+            DebugScenario.Empty, DebugScenario.FirstLaunch -> emptyList()
             DebugScenario.Single -> listOf(
                 SeedBookSpec(
                     assetName = "the-waves.epub",

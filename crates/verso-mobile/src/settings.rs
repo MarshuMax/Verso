@@ -278,6 +278,7 @@ pub struct PhoneSettings {
     pub app_palette: AppearancePalette,
     pub app_mode: AppearanceMode,
     pub language: String,
+    pub first_launch_done: bool,
 }
 
 /// The file's shape: core settings plus phone-only fields. Unknown top-level
@@ -292,6 +293,7 @@ pub(crate) struct SettingsFile {
     pub app_palette: AppearancePalette,
     pub app_mode: AppearanceMode,
     pub language: String,
+    pub first_launch_done: bool,
     pub progress_sync: SyncConfig,
     /// What the daily reading goal counts, with the Kindle's key names; the
     /// other kind's value is kept. Read and written by `Stats`.
@@ -314,6 +316,7 @@ impl Default for SettingsFile {
             app_palette: AppearancePalette::default(),
             app_mode: AppearanceMode::default(),
             language: crate::strings::FOLLOW_PHONE.to_owned(),
+            first_launch_done: false,
             progress_sync: SyncConfig::default(),
             daily_goal_kind: GoalKind::default(),
             daily_reading_goal_mins: 0,
@@ -379,6 +382,7 @@ impl From<&SettingsFile> for PhoneSettings {
             app_palette: settings.app_palette,
             app_mode: settings.app_mode,
             language: settings.language.clone(),
+            first_launch_done: settings.first_launch_done,
         }
     }
 }
@@ -420,10 +424,11 @@ impl SettingsFile {
         self.app_palette = settings.app_palette;
         self.app_mode = settings.app_mode;
         self.language = settings.language.clone();
+        self.first_launch_done = settings.first_launch_done;
     }
 }
 
-const KNOWN_KEYS: [&str; 11] = [
+const KNOWN_KEYS: [&str; 12] = [
     "typography",
     "page_layout",
     "tap_zones",
@@ -431,6 +436,7 @@ const KNOWN_KEYS: [&str; 11] = [
     "app_palette",
     "app_mode",
     "language",
+    "first_launch_done",
     "progress_sync",
     "daily_goal_kind",
     "daily_reading_goal_mins",
@@ -459,6 +465,9 @@ pub(crate) fn read_settings(path: &std::path::Path) -> anyhow::Result<SettingsFi
                     "app_palette" => serde_json::from_value(value.clone()).map(|v| settings.app_palette = v).is_ok(),
                     "app_mode" => serde_json::from_value(value.clone()).map(|v| settings.app_mode = v).is_ok(),
                     "language" => serde_json::from_value(value.clone()).map(|v| settings.language = v).is_ok(),
+                    "first_launch_done" => {
+                        serde_json::from_value(value.clone()).map(|v| settings.first_launch_done = v).is_ok()
+                    }
                     "daily_goal_kind" => {
                         serde_json::from_value(value.clone()).map(|v| settings.daily_goal_kind = v).is_ok()
                     }

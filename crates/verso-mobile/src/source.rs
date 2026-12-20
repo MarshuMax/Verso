@@ -318,6 +318,17 @@ impl Links {
         Ok(directory.lock_unpoisoned().folders.clone())
     }
 
+    /// The display path of a document listed in a chosen folder, if any.
+    pub(crate) fn path_for_document(&self, authority: &str, document_id: &str) -> Option<PathBuf> {
+        let directory = self.directory().ok()?;
+        let directory = directory.lock_unpoisoned();
+        directory
+            .routes
+            .iter()
+            .find(|(_, route)| route.authority == authority && route.document.id == document_id)
+            .map(|(path, _)| path.clone())
+    }
+
     /// The chosen folders that reach the document shown at `path`.
     pub(crate) fn folders_of(&self, path: &Path) -> Vec<LinkedFolder> {
         let Some(Ok(directory)) = self.directory.get() else { return Vec::new() };

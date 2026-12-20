@@ -8,7 +8,7 @@
 #   scripts/android-dev.sh reset [--dry-run]
 #
 # Deterministic comparison options (for `run` and `capture`):
-#   --scenario <name>          debug scenario: home (default), empty, single, normal
+#   --scenario <name>          debug scenario: home (default), empty, single, first-launch, normal
 #   --no-reset                 keep existing scenario state instead of resetting it
 #   --locale <tag>             app locale tag (e.g. en, es, ru, system)
 #   --window <WxH[@dpi]>       usable dp size (e.g. 390x844 or 390x844@480, or reset)

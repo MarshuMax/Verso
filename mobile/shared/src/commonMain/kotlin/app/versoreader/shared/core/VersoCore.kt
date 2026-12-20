@@ -44,6 +44,9 @@ interface VersoCore {
     /** The folders books were linked from; empty until the library is ready. */
     suspend fun linkedFolders(): List<LinkedFolder>
 
+    /** The available linked book that shows the provider document, if any. */
+    suspend fun linkedBook(authority: String, documentId: String): BookItem?
+
     /**
      * Scans [folders] for books, or every known one for null; a folder not known yet is added.
      * Its platform permission must be held already. Scans also start by themselves with the app,

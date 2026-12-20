@@ -47,6 +47,8 @@ import app.versoreader.shared.design.VersoTheme
 import app.versoreader.shared.dictionaries.DictionariesActions
 import app.versoreader.shared.dictionaries.DictionariesScreen
 import app.versoreader.shared.dictionaries.DictionariesViewModel
+import app.versoreader.shared.firstlaunch.FirstLaunchScreen
+import app.versoreader.shared.firstlaunch.FirstLaunchViewModel
 import app.versoreader.shared.home.HomeScreen
 import app.versoreader.shared.home.HomeUiState
 import app.versoreader.shared.home.HomeViewModel
@@ -162,6 +164,14 @@ fun App(
                         key = "import:$coreKey",
                         factory = viewModelFactory { initializer { ImportViewModel(core, importer) } },
                     )
+                    val firstLaunchViewModel: FirstLaunchViewModel = viewModel(
+                        key = "first-launch:$coreKey",
+                        factory = viewModelFactory {
+                            initializer {
+                                FirstLaunchViewModel(core, importer, settingsViewModel.store)
+                            }
+                        },
+                    )
                     val readerViewModel: ReaderViewModel = viewModel(
                         key = "reader:$coreKey",
                         factory = viewModelFactory {
@@ -186,6 +196,7 @@ fun App(
                     val dictionariesState by dictionariesViewModel.state.collectAsState()
                     val libraryState by libraryViewModel.state.collectAsState()
                     val importState by importViewModel.state.collectAsState()
+                    val firstLaunchState by firstLaunchViewModel.state.collectAsState()
                     val readerState by readerViewModel.state.collectAsState()
                     val annotationState by readerViewModel.annotations.collectAsState()
                     val settingsState by settingsViewModel.state.collectAsState()
@@ -293,11 +304,16 @@ fun App(
                     )
                     val importing = importState.progress != null || importState.summary != null || importState.notice != null
                     val modal = importing || readerState.failure != null
-                    val covered = modal || target.destination == Destination.Dictionaries ||
+                    val firstLaunchShow = firstLaunchState.show
+                    val covered = modal || firstLaunchShow != false || target.destination == Destination.Dictionaries ||
                         target.destination.isSettings
                     SideEffect { readerViewModel.setAppScreenCovered(covered) }
                     readerDisplay.systemBarAppearance(
-                        if (target.destination == Destination.Reader) readerState.paper.isLight else !dark,
+                        when {
+                            firstLaunchShow != false -> !dark
+                            target.destination == Destination.Reader -> readerState.paper.isLight
+                            else -> !dark
+                        },
                     )
                     readerDisplay.immersive(
                         target.destination == Destination.Reader && !covered && !readerState.barsVisible,
@@ -326,6 +342,9 @@ fun App(
                     LaunchedEffect(readerState.visible, viewport.screen) {
                         if (readerState.visible) readerViewModel.resize(viewport.screen)
                     }
+                    LaunchedEffect(firstLaunchShow, importing) {
+                        if (firstLaunchShow == true && importing) firstLaunchViewModel.importStarted()
+                    }
                     LaunchedEffect(importState.openBook?.id) {
                         val book = importState.openBook ?: return@LaunchedEffect
                         tab = tab.returnTab(importState.externalEntry)
@@ -338,148 +357,170 @@ fun App(
                         openBook(book)
                         importViewModel.openBookHandled()
                     }
-                    NavigationSurface(target, modal, onBack = {
-                        when (target.destination) {
-                            Destination.Dictionaries -> dictionariesViewModel.close()
-                            Destination.Settings -> settingsViewModel.back()
-                            Destination.Reader -> readerViewModel.onSystemBack()
-                            Destination.Details -> libraryViewModel.closeDetails()
-                            Destination.Stats -> statsViewModel.close()
-                            Destination.Search -> libraryViewModel.closeSearch()
-                            Destination.Group -> libraryViewModel.closeGroup()
-                            else -> tab = Tab.Home
+                    when {
+                        firstLaunchShow == true && !importing -> {
+                            FirstLaunchScreen(
+                                palette = palette,
+                                darkTheme = dark,
+                                temporaryFolder = firstLaunchState.temporaryFolder,
+                                onChooseFolder = {
+                                    firstLaunchViewModel.chooseFolder(onLinked = { tab = Tab.Library })
+                                },
+                                onOpenBook = {
+                                    importViewModel.importFromPicker(
+                                        onPicked = { firstLaunchViewModel.booksPicked() },
+                                    )
+                                },
+                                onSkip = firstLaunchViewModel::skip,
+                                onDismissTemporary = firstLaunchViewModel::dismissTemporary,
+                            )
                         }
-                    }) { pageMotion ->
-                        when (target.destination) {
-                            Destination.Stats -> {
-                                val statsActions = remember(statsViewModel) {
-                                    StatsActions(
-                                        onBack = statsViewModel::close,
-                                        onRetry = statsViewModel::refresh,
-                                        onSpan = statsViewModel::setSpan,
-                                        onOlder = statsViewModel::older,
-                                        onNewer = statsViewModel::newer,
-                                        onBookFilter = statsViewModel::setBookFilter,
-                                        onBook = statsViewModel::showBook,
-                                        onBookDismiss = statsViewModel::dismissBook,
-                                        onEditGoal = statsViewModel::editGoal,
-                                        onGoalKind = statsViewModel::setGoalKind,
-                                        onGoalValue = statsViewModel::setGoalValue,
-                                        onGoalSave = statsViewModel::saveGoal,
-                                        onGoalDismiss = statsViewModel::dismissGoal,
-                                        onGoalSaveFailedShown = statsViewModel::goalSaveFailedShown,
-                                    )
+                        firstLaunchShow != null -> {
+                            NavigationSurface(target, modal, onBack = {
+                                when (target.destination) {
+                                    Destination.Dictionaries -> dictionariesViewModel.close()
+                                    Destination.Settings -> settingsViewModel.back()
+                                    Destination.Reader -> readerViewModel.onSystemBack()
+                                    Destination.Details -> libraryViewModel.closeDetails()
+                                    Destination.Stats -> statsViewModel.close()
+                                    Destination.Search -> libraryViewModel.closeSearch()
+                                    Destination.Group -> libraryViewModel.closeGroup()
+                                    else -> tab = Tab.Home
                                 }
-                                StatsScreen(state = statsState, actions = statsActions)
-                            }
-                            Destination.Details -> {
-                                requireNotNull(detailsBook)
-                                BookDetailsScreen(
-                                    book = detailsBook,
-                                    details = libraryState.details,
-                                    loading = libraryState.detailsLoading,
-                                    imageLoader = imageLoader,
-                                    onBack = libraryViewModel::closeDetails,
-                                    onRead = { readerViewModel.open(detailsBook.id, viewport.screen) },
-                                    onDelete = { libraryViewModel.deleteBook(detailsBook.id) },
-                                    onMarkFinished = libraryViewModel::markFinished,
-                                )
-                            }
-                            Destination.Reader -> {
-                                ReaderScreen(
-                                    state = readerState,
-                                    annotations = annotationState,
-                                    viewport = viewport,
-                                    actions = readerActions,
-                                    display = readerDisplay,
-                                )
-                            }
-                            Destination.Dictionaries -> {
-                                val dictionariesActions = remember(dictionariesViewModel) {
-                                    DictionariesActions(
-                                        onBack = dictionariesViewModel::close,
-                                        onRefresh = dictionariesViewModel::refresh,
-                                        onInstall = dictionariesViewModel::install,
-                                        onCancel = dictionariesViewModel::cancel,
-                                        onAskRemove = dictionariesViewModel::askRemove,
-                                        onConfirmRemove = dictionariesViewModel::confirmRemove,
-                                        onDismissRemove = dictionariesViewModel::dismissRemove,
-                                        onSetEnabled = dictionariesViewModel::setEnabled,
-                                        onNoticeShown = dictionariesViewModel::noticeShown,
-                                    )
-                                }
-                                DictionariesScreen(state = dictionariesState, actions = dictionariesActions)
-                            }
-                            Destination.Settings -> {
-                                val page = requireNotNull(target.page)
-                                val depth = requireNotNull(target.settings).depth
-                                val settingsActions = remember(settingsViewModel, dictionariesViewModel) {
-                                    SettingsActions(
-                                        onBack = settingsViewModel::back,
-                                        onOpenPage = settingsViewModel::openPage,
-                                        onOpenDictionaries = dictionariesViewModel::open,
-                                        onChoice = settingsViewModel::onChoice,
-                                        onRange = settingsViewModel::onRange,
-                                        onStep = settingsViewModel::onStep,
-                                        onOpenSearch = { settingsViewModel.openSearch() },
-                                        onSearchChange = settingsViewModel::setSearchQuery,
-                                        onSearchClear = settingsViewModel::clearSearch,
-                                        onOpenResult = { entry ->
-                                            when (entry.target) {
-                                                is SettingsTarget.Page ->
-                                                    settingsViewModel.openResult(entry.target, entry.rowId)
-                                                SettingsTarget.Dictionaries -> dictionariesViewModel.open()
+                            }) { pageMotion ->
+                                when (target.destination) {
+                                    Destination.Stats -> {
+                                        val statsActions = remember(statsViewModel) {
+                                            StatsActions(
+                                                onBack = statsViewModel::close,
+                                                onRetry = statsViewModel::refresh,
+                                                onSpan = statsViewModel::setSpan,
+                                                onOlder = statsViewModel::older,
+                                                onNewer = statsViewModel::newer,
+                                                onBookFilter = statsViewModel::setBookFilter,
+                                                onBook = statsViewModel::showBook,
+                                                onBookDismiss = statsViewModel::dismissBook,
+                                                onEditGoal = statsViewModel::editGoal,
+                                                onGoalKind = statsViewModel::setGoalKind,
+                                                onGoalValue = statsViewModel::setGoalValue,
+                                                onGoalSave = statsViewModel::saveGoal,
+                                                onGoalDismiss = statsViewModel::dismissGoal,
+                                                onGoalSaveFailedShown = statsViewModel::goalSaveFailedShown,
+                                            )
+                                        }
+                                        StatsScreen(state = statsState, actions = statsActions)
+                                    }
+                                    Destination.Details -> {
+                                        requireNotNull(detailsBook)
+                                        BookDetailsScreen(
+                                            book = detailsBook,
+                                            details = libraryState.details,
+                                            loading = libraryState.detailsLoading,
+                                            imageLoader = imageLoader,
+                                            onBack = libraryViewModel::closeDetails,
+                                            onRead = { readerViewModel.open(detailsBook.id, viewport.screen) },
+                                            onDelete = { libraryViewModel.deleteBook(detailsBook.id) },
+                                            onMarkFinished = libraryViewModel::markFinished,
+                                        )
+                                    }
+                                    Destination.Reader -> {
+                                        ReaderScreen(
+                                            state = readerState,
+                                            annotations = annotationState,
+                                            viewport = viewport,
+                                            actions = readerActions,
+                                            display = readerDisplay,
+                                        )
+                                    }
+                                    Destination.Dictionaries -> {
+                                        val dictionariesActions = remember(dictionariesViewModel) {
+                                            DictionariesActions(
+                                                onBack = dictionariesViewModel::close,
+                                                onRefresh = dictionariesViewModel::refresh,
+                                                onInstall = dictionariesViewModel::install,
+                                                onCancel = dictionariesViewModel::cancel,
+                                                onAskRemove = dictionariesViewModel::askRemove,
+                                                onConfirmRemove = dictionariesViewModel::confirmRemove,
+                                                onDismissRemove = dictionariesViewModel::dismissRemove,
+                                                onSetEnabled = dictionariesViewModel::setEnabled,
+                                                onNoticeShown = dictionariesViewModel::noticeShown,
+                                            )
+                                        }
+                                        DictionariesScreen(state = dictionariesState, actions = dictionariesActions)
+                                    }
+                                    Destination.Settings -> {
+                                        val page = requireNotNull(target.page)
+                                        val depth = requireNotNull(target.settings).depth
+                                        val settingsActions = remember(settingsViewModel, dictionariesViewModel) {
+                                            SettingsActions(
+                                                onBack = settingsViewModel::back,
+                                                onOpenPage = settingsViewModel::openPage,
+                                                onOpenDictionaries = dictionariesViewModel::open,
+                                                onChoice = settingsViewModel::onChoice,
+                                                onRange = settingsViewModel::onRange,
+                                                onStep = settingsViewModel::onStep,
+                                                onOpenSearch = { settingsViewModel.openSearch() },
+                                                onSearchChange = settingsViewModel::setSearchQuery,
+                                                onSearchClear = settingsViewModel::clearSearch,
+                                                onOpenResult = { entry ->
+                                                    when (entry.target) {
+                                                        is SettingsTarget.Page ->
+                                                            settingsViewModel.openResult(entry.target, entry.rowId)
+                                                        SettingsTarget.Dictionaries -> dictionariesViewModel.open()
+                                                    }
+                                                },
+                                                onToggle = settingsViewModel::onToggle,
+                                                onOpenLink = { url -> linkFailed = !linkOpener.open(url) },
+                                                onMarkFinished = settingsViewModel::finishMark,
+                                            )
+                                        }
+                                        pages.SaveableStateProvider(settingsScrollKey(page, depth)) {
+                                            if (page == SettingsPage.Search) {
+                                                SettingsSearchScreen(
+                                                    query = settingsState.searchQuery,
+                                                    focusToken = settingsState.searchFocusToken,
+                                                    settings = phoneSettings,
+                                                    fonts = availableFonts,
+                                                    origin = settingsState.origin,
+                                                    actions = settingsActions,
+                                                    language = language,
+                                                    version = appVersion,
+                                                )
+                                            } else {
+                                                SettingsScreen(
+                                                    page = page,
+                                                    settings = phoneSettings,
+                                                    fonts = availableFonts,
+                                                    actions = settingsActions,
+                                                    origin = settingsState.origin,
+                                                    language = language,
+                                                    version = appVersion,
+                                                    mark = settingsState.mark?.takeIf {
+                                                        it.page == page && it.depth == depth
+                                                    },
+                                                )
                                             }
-                                        },
-                                        onToggle = settingsViewModel::onToggle,
-                                        onOpenLink = { url -> linkFailed = !linkOpener.open(url) },
-                                        onMarkFinished = settingsViewModel::finishMark,
-                                    )
-                                }
-                                pages.SaveableStateProvider(settingsScrollKey(page, depth)) {
-                                    if (page == SettingsPage.Search) {
-                                        SettingsSearchScreen(
-                                            query = settingsState.searchQuery,
-                                            focusToken = settingsState.searchFocusToken,
-                                            settings = phoneSettings,
-                                            fonts = availableFonts,
-                                            origin = settingsState.origin,
-                                            actions = settingsActions,
-                                            language = language,
-                                            version = appVersion,
-                                        )
-                                    } else {
-                                        SettingsScreen(
-                                            page = page,
-                                            settings = phoneSettings,
-                                            fonts = availableFonts,
-                                            actions = settingsActions,
-                                            origin = settingsState.origin,
-                                            language = language,
-                                            version = appVersion,
-                                            mark = settingsState.mark?.takeIf {
-                                                it.page == page && it.depth == depth
-                                            },
-                                        )
+                                        }
                                     }
-                                }
-                            }
-                            else -> Scaffold(
-                                contentWindowInsets = WindowInsets(0, 0, 0, 0),
-                                bottomBar = { TabBar(tab) { tab = it } },
-                            ) { padding ->
-                                Box(Modifier.fillMaxSize().padding(padding).then(pageMotion)) {
-                                    pages.SaveableStateProvider(target.destination.name) {
-                                        TabContent(
-                                            tab, homeState, libraryState, imageLoader,
-                                            libraryViewModel, openBook, importViewModel::importFromPicker,
-                                            statsViewModel::open, dictionariesViewModel::open,
-                                            settingsViewModel::openRoot,
-                                        )
+                                    else -> Scaffold(
+                                        contentWindowInsets = WindowInsets(0, 0, 0, 0),
+                                        bottomBar = { TabBar(tab) { tab = it } },
+                                    ) { padding ->
+                                        Box(Modifier.fillMaxSize().padding(padding).then(pageMotion)) {
+                                            pages.SaveableStateProvider(target.destination.name) {
+                                                TabContent(
+                                                    tab, homeState, libraryState, imageLoader,
+                                                    libraryViewModel, openBook, importViewModel::importFromPicker,
+                                                    statsViewModel::open, dictionariesViewModel::open,
+                                                    settingsViewModel::openRoot,
+                                                )
+                                            }
+                                        }
                                     }
                                 }
                             }
                         }
+                        else -> Box(Modifier.fillMaxSize())
                     }
                     if (importing) {
                         ImportDialogs(

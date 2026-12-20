@@ -119,6 +119,7 @@ fn old_settings_files_keep_their_values_and_gain_defaulted_appearance() {
     assert_eq!(loaded.progress_sync.username, "alice");
     assert_eq!(loaded.app_palette, AppearancePalette::Modern);
     assert_eq!(loaded.app_mode, AppearanceMode::System);
+    assert!(!loaded.first_launch_done, "a file from before this key leaves the choice to the library check");
     assert_eq!(loaded.extra.get("future_key"), Some(&serde_json::json!([1, 2, 3])));
 
     // Saving an unrelated edit doesn't rewrite the old values.
@@ -149,6 +150,7 @@ fn appearance_settings_round_trip_and_language_choices_normalize() {
             file.app_palette = AppearancePalette::Warm;
             file.app_mode = AppearanceMode::Black;
             file.language = "PHONE".into();
+            file.first_launch_done = true;
         })
         .unwrap();
     let updated = saved.get();
@@ -156,12 +158,14 @@ fn appearance_settings_round_trip_and_language_choices_normalize() {
     assert_eq!(updated.app_mode, AppearanceMode::Black);
     assert_eq!(updated.language, "phone");
     assert_eq!(updated.theme, Theme::Light);
+    assert!(updated.first_launch_done);
     let raw: serde_json::Value =
         serde_json::from_slice(&std::fs::read(paths.data.join("settings.json")).unwrap()).unwrap();
     assert_eq!(raw["app_palette"], "warm");
     assert_eq!(raw["app_mode"], "black");
     assert_eq!(raw["language"], "phone");
     assert_eq!(raw["theme"], "light");
+    assert_eq!(raw["first_launch_done"], true);
     let reloaded = SavedSettings::load(paths).get();
     assert_eq!(reloaded, updated);
 }

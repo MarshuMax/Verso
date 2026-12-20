@@ -71,6 +71,7 @@ class DebugScenarioSeederTest {
         assertEquals(DebugScenario.Home, parseScenario("default"))
         assertEquals(DebugScenario.Empty, parseScenario("empty"))
         assertEquals(DebugScenario.Single, parseScenario("single"))
+        assertEquals(DebugScenario.FirstLaunch, parseScenario("first-launch"))
         assertNull(parseScenario("unknown"))
         assertTrue(DebugHarness.isScenarioControlAvailable)
 

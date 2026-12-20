@@ -27,6 +27,9 @@ class MainActivity : ComponentActivity() {
     private val openDocuments = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         (application as VersoApplication).importer.onPickerResult(uris)
     }
+    private val openFolder = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        (application as VersoApplication).importer.onFolderResult(uri)
+    }
     private var systemReducedMotion by mutableStateOf(false)
     private val readerDisplay by lazy { AndroidReaderDisplay(this) }
 
@@ -43,9 +46,11 @@ class MainActivity : ComponentActivity() {
             recreate()
             return
         }
-        app.importer.attachPicker(this) {
-            openDocuments.launch(AndroidImporter.MIME_TYPES)
-        }
+        app.importer.attachPicker(
+            this,
+            launch = { openDocuments.launch(AndroidImporter.MIME_TYPES) },
+            launchFolder = { openFolder.launch(null) },
+        )
         if (savedInstanceState == null && !launch.handled) {
             app.importer.onIntent(intent)
         }

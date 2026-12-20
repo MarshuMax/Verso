@@ -85,6 +85,15 @@ import-summary-skipped =
     }
 import-failure-line = { $name }: { $reason }
 import-nothing-shared = There's no book to import in what was shared.
+import-summary-copy = Verso saved a copy because another app only shared temporary access.
+
+first-launch-title = Find your books
+first-launch-body = Choose a folder to read its books in place. A book opened from another app is copied into Verso, because access to it is temporary.
+first-launch-choose-folder = Choose a folder
+first-launch-open-book = Open a book
+first-launch-skip = Skip
+first-launch-temporary-title = Can't keep this folder
+first-launch-temporary-body = A temporary grant can't be linked. To keep the books in “{ $name }”, Verso would have to import a copy. Open the books you want instead, or choose another folder.
 
 import-error-invalid-name = This file's name isn't valid. Try renaming it and importing it again.
 import-error-unsupported-format = Verso doesn't support this file type.

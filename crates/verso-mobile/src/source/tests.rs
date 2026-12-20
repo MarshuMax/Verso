@@ -187,6 +187,46 @@ fn same_name_and_content_stay_distinct_while_moves_keep_both_ids_and_replacement
 }
 
 #[test]
+fn an_incoming_document_resolves_to_its_linked_book_by_identity_not_name() {
+    let (_dir, app) = test_app(TestWaker::new());
+    let provider = Arc::new(Provider::default());
+    app.set_book_source(Some(provider)).unwrap();
+    let library = app.library().unwrap();
+    let books = update(&library, vec![listing("a", vec![doc("first", "same.epub"), doc("second", "same.epub")])]);
+    assert_eq!(books.len(), 2);
+    assert_eq!(books[0].path.file_name(), books[1].path.file_name());
+    let first = library.linked_book_for("books".into(), "first".into()).unwrap().unwrap();
+    let second = library.linked_book_for("books".into(), "second".into()).unwrap().unwrap();
+    assert_ne!(first.id, second.id);
+    assert_eq!((&first.id, &second.id), (&books[0].id, &books[1].id));
+    assert!(library.linked_book_for("books".into(), "missing".into()).unwrap().is_none());
+}
+
+#[test]
+fn an_identical_import_matches_a_linked_book_by_content() {
+    let (_dir, app) = test_app(TestWaker::new());
+    app.set_book_source(Some(Arc::new(Provider::default()))).unwrap();
+    let library = app.library().unwrap();
+    let linked = update(&library, vec![listing("a", vec![doc("only", "linked.epub")])]).remove(0);
+    let request =
+        library.import(File::open(fixture("reader.epub")).unwrap().into_raw_fd(), "other.epub".into(), None).unwrap();
+    let events = wait_event(&library, |event| match event {
+        LibraryEvent::Imported { request_id, .. } | LibraryEvent::ImportFailed { request_id, .. } => {
+            *request_id == request
+        }
+        _ => false,
+    });
+    assert!(
+        events.iter().any(|event| matches!(
+            event,
+            LibraryEvent::ImportFailed { request_id, error: ImportError::Duplicate { book_id } }
+                if *request_id == request && *book_id == linked.id
+        )),
+        "{events:?}"
+    );
+}
+
+#[test]
 fn a_return_to_the_same_place_must_be_unique_in_both_directions() {
     for (before, after) in [(2, 1), (1, 2)] {
         let (_dir, app) = test_app(TestWaker::new());

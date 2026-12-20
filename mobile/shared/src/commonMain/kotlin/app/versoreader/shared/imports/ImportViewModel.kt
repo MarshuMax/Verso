@@ -42,6 +42,8 @@ data class ImportSummary(
     val failures: List<ImportFailureItem>,
     /** Files left unprocessed because the batch was cancelled. */
     val skipped: Int = 0,
+    /** A new copy was saved because another app only granted temporary access. */
+    val copiedFromTemporary: Boolean = false,
 )
 
 data class ImportUiState(
@@ -91,10 +93,14 @@ class ImportViewModel(
         }
     }
 
-    fun importFromPicker() {
+    /** Runs the file picker and, when files were chosen, reports it before importing them. */
+    fun importFromPicker(onPicked: () -> Unit = {}) {
         viewModelScope.launch {
             val picked = importer.pickBooks()
-            if (picked.isNotEmpty()) batches.send(Batch(picked, external = false))
+            if (picked.isNotEmpty()) {
+                onPicked()
+                batches.send(Batch(picked, external = false))
+            }
         }
     }
 
@@ -127,6 +133,8 @@ class ImportViewModel(
         val total = sources.size
         var done = 0
         var skipped = 0
+        var copiedFromTemporary = false
+        var linkedBook: BookItem? = null
         val importedBooks = mutableListOf<BookItem>()
         val failures = mutableListOf<ImportFailureItem>()
         _state.value = _state.value.copy(
@@ -145,22 +153,31 @@ class ImportViewModel(
             var displayName = source.displayName
             var failure: ImportFailure? = null
             var imported: BookItem? = null
-            try {
-                val opened = importer.open(source)
-                if (opened == null) {
-                    failure = ImportFailure.Unreadable
-                } else {
-                    displayName = opened.displayName
-                    _state.value = _state.value.copy(
-                        progress = _state.value.progress?.copy(currentFile = opened.displayName),
-                    )
-                    when (val result = core.importBook(opened.fd, opened.displayName, opened.mimeType)) {
-                        is ImportResult.Imported -> imported = result.book
-                        is ImportResult.Failed -> failure = ImportFailure.Refused(result.error)
+            val alreadyLinked = source.document?.let { document -> core.linkedBook(document.authority, document.id) }
+            if (alreadyLinked != null) {
+                linkedBook = linkedBook ?: alreadyLinked
+                failure = ImportFailure.Refused(ImportError.Duplicate(alreadyLinked.id))
+            } else {
+                try {
+                    val opened = importer.open(source)
+                    if (opened == null) {
+                        failure = ImportFailure.Unreadable
+                    } else {
+                        displayName = opened.displayName
+                        _state.value = _state.value.copy(
+                            progress = _state.value.progress?.copy(currentFile = opened.displayName),
+                        )
+                        when (val result = core.importBook(opened.fd, opened.displayName, opened.mimeType)) {
+                            is ImportResult.Imported -> {
+                                imported = result.book
+                                if (source.temporary) copiedFromTemporary = true
+                            }
+                            is ImportResult.Failed -> failure = ImportFailure.Refused(result.error)
+                        }
                     }
+                } finally {
+                    importer.release(source)
                 }
-            } finally {
-                importer.release(source)
             }
             val book = imported
             if (book != null) {
@@ -186,6 +203,7 @@ class ImportViewModel(
         }
         val openBook = when {
             total == 1 && importedBooks.size == 1 -> importedBooks.single()
+            total == 1 && linkedBook != null -> linkedBook
             duplicateBookId != null -> core.bookDetails(duplicateBookId)?.book
             else -> null
         }
@@ -196,6 +214,7 @@ class ImportViewModel(
                 total = total,
                 failures = failures.toList(),
                 skipped = skipped,
+                copiedFromTemporary = copiedFromTemporary,
             ),
             openBook = openBook,
             externalEntry = batch.external,

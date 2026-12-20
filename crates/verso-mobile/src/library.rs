@@ -702,6 +702,18 @@ impl Library {
         self.guarded("Library::linked_folders", || self.links.folders())
     }
 
+    /// The available linked book that shows the provider document `authority`/`document_id`,
+    /// so an incoming copy of that document opens the linked book first.
+    pub fn linked_book_for(&self, authority: String, document_id: String) -> Result<Option<BookItem>, MobileError> {
+        self.guarded("Library::linked_book_for", || {
+            let Some(path) = self.links.path_for_document(&authority, &document_id) else {
+                return Ok(None);
+            };
+            let Some(index) = self.current_index() else { return Ok(None) };
+            Ok(index.books.iter().find(|book| book.available && book.path == path).map(BookItem::from))
+        })
+    }
+
     /// The chosen folders book `id` is in, to list them again when it changed.
     /// None for a book that isn't linked.
     pub fn linked_folders_of(&self, id: String) -> Result<Vec<LinkedFolder>, MobileError> {
@@ -1184,6 +1196,57 @@ pub(crate) mod tests {
             )),
             "{events:?}"
         );
+    }
+
+    #[test]
+    fn an_extensionless_duplicate_is_refused_using_the_mime_types_extension() {
+        let waker = TestWaker::new();
+        let (_dir, app) = test_app(waker);
+        let library = app.library().unwrap();
+        let (_first, events) = import_file(&library, fixture_book(), "one.epub", None);
+        let existing_id = events
+            .iter()
+            .find_map(|event| match event {
+                LibraryEvent::Imported { book, .. } => Some(book.id.clone()),
+                _ => None,
+            })
+            .expect("imported book");
+        let (second, events) = import_file(&library, fixture_book(), "Copy", Some("application/epub+zip"));
+        assert!(
+            events.iter().any(|event| matches!(
+                event,
+                LibraryEvent::ImportFailed { request_id, error: ImportError::Duplicate { book_id } }
+                    if *request_id == second && *book_id == existing_id
+            )),
+            "{events:?}"
+        );
+    }
+
+    #[test]
+    fn same_name_different_content_imports_a_second_copy() {
+        let waker = TestWaker::new();
+        let (dir, app) = test_app(waker);
+        let library = app.library().unwrap();
+        let (_first, events) = import_file(&library, fixture("reader.epub"), "same.epub", None);
+        let first_id = events
+            .iter()
+            .find_map(|event| match event {
+                LibraryEvent::Imported { book, .. } => Some(book.id.clone()),
+                _ => None,
+            })
+            .expect("first imported book");
+        let (_second, events) = import_file(&library, fixture("library2.epub"), "same.epub", None);
+        let second_id = events
+            .iter()
+            .find_map(|event| match event {
+                LibraryEvent::Imported { book, .. } => Some(book.id.clone()),
+                _ => None,
+            })
+            .expect("second imported book");
+        assert_ne!(first_id, second_id);
+        let books = dir.path().join("files/books");
+        assert!(books.join("same.epub").is_file());
+        assert!(books.join("same (2).epub").is_file());
     }
 
     #[test]

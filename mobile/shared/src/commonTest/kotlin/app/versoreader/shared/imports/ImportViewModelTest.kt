@@ -240,6 +240,88 @@ class ImportViewModelTest {
     }
 
     @Test
+    fun aSharedFileAlreadyLinkedOpensThatBookWithoutImporting() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val existing = book("linked", "Linked Book")
+        core.linkedBooks["books" to "doc-1"] = existing
+        val importer = FakeImporter()
+        val linked = FakeImportSource(
+            displayName = "Linked Book.epub",
+            document = ImportDocument("books", "doc-1"),
+            temporary = true,
+        )
+        val viewModel = ImportViewModel(core, importer)
+
+        importer.incoming.tryEmit(listOf(linked))
+        advanceUntilIdle()
+        assertEquals(listOf("books" to "doc-1"), core.linkedBookQueries)
+        assertEquals(emptyList(), core.importCalls)
+        assertEquals(emptyList(), importer.opened)
+        assertEquals(emptyList(), importer.released)
+        val state = viewModel.state.value
+        assertEquals("linked", state.openBook?.id)
+        assertEquals(true, state.externalEntry)
+        assertEquals(false, state.summary?.copiedFromTemporary)
+        assertEquals(
+            listOf(ImportFailureItem("Linked Book.epub", ImportFailure.Refused(ImportError.Duplicate("linked")))),
+            state.summary?.failures,
+        )
+        viewModel.openBookHandled()
+        advanceUntilIdle()
+        assertNull(viewModel.state.value.openBook)
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun aTemporaryGrantIsCopiedAndTheSummaryExplainsWhy() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val importer = FakeImporter()
+        val shared = FakeImportSource("shared.epub", temporary = true)
+        val viewModel = ImportViewModel(core, importer)
+        importer.incoming.tryEmit(listOf(shared))
+        advanceUntilIdle()
+        core.completeImport(core.importCalls.single().requestId, ImportResult.Imported(book("shared", "Shared")))
+        advanceUntilIdle()
+        val state = viewModel.state.value
+        assertEquals(1, state.summary?.imported)
+        assertEquals(true, state.summary?.copiedFromTemporary)
+        assertEquals("shared", state.openBook?.id)
+        assertEquals(true, state.externalEntry)
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun multipleIntentsAreEachImportedAndASharedBookOpensOnce() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val importer = FakeImporter()
+        val viewModel = ImportViewModel(core, importer)
+
+        importer.incoming.tryEmit(listOf(FakeImportSource("first.epub"), FakeImportSource("second.epub")))
+        advanceUntilIdle()
+        core.completeImport(core.importCalls[0].requestId, ImportResult.Imported(book("first", "First")))
+        advanceUntilIdle()
+        core.completeImport(core.importCalls[1].requestId, ImportResult.Imported(book("second", "Second")))
+        advanceUntilIdle()
+        val first = viewModel.state.value
+        assertEquals(2, first.summary?.imported)
+        assertNull(first.openBook)
+        viewModel.dismissSummary()
+        advanceUntilIdle()
+        assertEquals(2, core.importCalls.size)
+
+        importer.incoming.tryEmit(listOf(FakeImportSource("one.epub")))
+        advanceUntilIdle()
+        core.completeImport(core.importCalls[2].requestId, ImportResult.Imported(book("one", "One")))
+        advanceUntilIdle()
+        assertEquals("one", viewModel.state.value.openBook?.id)
+        assertEquals(1, viewModel.state.value.summary?.imported)
+        viewModel.openBookHandled()
+        advanceUntilIdle()
+        assertNull(viewModel.state.value.openBook)
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
     fun everyImportErrorHasItsOwnMessage() {
         val errors = listOf(
             ImportError.InvalidName,

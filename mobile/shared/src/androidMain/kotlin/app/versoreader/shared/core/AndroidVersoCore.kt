@@ -232,6 +232,15 @@ class AndroidVersoCore(
 
     override suspend fun linkedFolders(): List<LinkedFolder> = linkedLibrary.folders()
 
+    override suspend fun linkedBook(authority: String, documentId: String): BookItem? = onDispatcher {
+        try {
+            library?.linkedBookFor(authority, documentId)?.toModel()
+        } catch (e: MobileException) {
+            VersoLog.w("VersoCore", "linked_book_for failed: $e")
+            null
+        }
+    }
+
     override fun scanLinkedFolders(folders: List<LinkedFolder>?, retry: Boolean) {
         scanner?.scan(folders, retry)
     }
@@ -1336,6 +1345,7 @@ private fun RustPhoneSettings.toModel() = PhoneSettings(
     appPalette = appPalette.toModel(),
     appMode = appMode.toModel(),
     language = language,
+    firstLaunchDone = firstLaunchDone,
 )
 
 private fun PhoneSettings.toRust() = RustPhoneSettings(
@@ -1346,6 +1356,7 @@ private fun PhoneSettings.toRust() = RustPhoneSettings(
     appPalette = appPalette.toRust(),
     appMode = appMode.toRust(),
     language = language,
+    firstLaunchDone = firstLaunchDone,
 )
 
 private fun RustTypographySettings.toModel() = TypographySettings(

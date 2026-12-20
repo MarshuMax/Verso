@@ -6,6 +6,7 @@ import app.versoreader.shared.core.BarItem
 import app.versoreader.shared.core.BarSettings
 import app.versoreader.shared.core.BatteryReading
 import app.versoreader.shared.core.BookDetails
+import app.versoreader.shared.core.BookItem
 import app.versoreader.shared.core.DictionaryManageError
 import app.versoreader.shared.core.PacksSnapshot
 import app.versoreader.shared.core.StatsBookFilter
@@ -83,10 +84,21 @@ class FakeVersoCore : VersoCore {
     }
 
     override val linkedScan = MutableStateFlow(LinkedScan())
+    val linkedFoldersList = mutableListOf<LinkedFolder>()
+    val linkedBooks = mutableMapOf<Pair<String, String>, BookItem>()
+    val linkedBookQueries = mutableListOf<Pair<String, String>>()
+    val linkedScans = mutableListOf<List<LinkedFolder>?>()
 
-    override suspend fun linkedFolders(): List<LinkedFolder> = emptyList()
+    override suspend fun linkedFolders(): List<LinkedFolder> = linkedFoldersList.toList()
 
-    override fun scanLinkedFolders(folders: List<LinkedFolder>?, retry: Boolean) = Unit
+    override suspend fun linkedBook(authority: String, documentId: String): BookItem? {
+        linkedBookQueries += authority to documentId
+        return linkedBooks[authority to documentId]
+    }
+
+    override fun scanLinkedFolders(folders: List<LinkedFolder>?, retry: Boolean) {
+        linkedScans += folders
+    }
 
     override fun stopLinkedScan() = Unit
 

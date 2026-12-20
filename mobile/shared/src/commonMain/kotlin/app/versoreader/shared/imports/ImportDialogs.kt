@@ -113,6 +113,9 @@ fun ImportDialogs(
                     if (summary.imported > 0) {
                         Text(tr("import-summary-imported", summary.imported.toLong()))
                     }
+                    if (summary.copiedFromTemporary) {
+                        Text(tr("import-summary-copy"))
+                    }
                     if (summary.skipped > 0) {
                         Text(tr("import-summary-skipped", summary.skipped.toLong()))
                     }

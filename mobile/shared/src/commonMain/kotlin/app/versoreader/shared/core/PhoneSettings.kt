@@ -85,4 +85,6 @@ data class PhoneSettings(
     val appPalette: AppearancePalette,
     val appMode: AppearanceMode,
     val language: String,
+    /** Whether the first-launch screen was completed or skipped. */
+    val firstLaunchDone: Boolean = false,
 )

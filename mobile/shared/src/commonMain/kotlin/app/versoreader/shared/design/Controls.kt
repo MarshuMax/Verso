@@ -146,13 +146,19 @@ private fun RowContent(
 
 @Composable
 fun VersoButton(
-    label: String, enabled: Boolean = true, secondary: Boolean = false, onClick: () -> Unit,
+    label: String, enabled: Boolean = true, secondary: Boolean = false,
+    icon: ImageVector? = null, onClick: () -> Unit,
 ) {
     Button(
         onClick, controlTarget.fillMaxWidth(), enabled, shape = Layout.pill,
         colors = if (secondary) ButtonDefaults.filledTonalButtonColors() else ButtonDefaults.buttonColors(),
         contentPadding = PaddingValues(16.dp, 10.dp),
-    ) { Text(label) }
+    ) {
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (icon != null) Icon(icon, null)
+            Text(label)
+        }
+    }
 }
 
 @Composable

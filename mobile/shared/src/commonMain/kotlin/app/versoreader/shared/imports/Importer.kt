@@ -1,9 +1,22 @@
 package app.versoreader.shared.imports
 
+import app.versoreader.shared.core.LinkedFolder
 import kotlinx.coroutines.flow.Flow
 
 /** A one-off import notice shown until dismissed. */
 enum class ImportNotice { NothingShared }
+
+/** A provider document an incoming file comes from. */
+data class ImportDocument(val authority: String, val id: String)
+
+/** What the folder picker returned. */
+sealed interface FolderPick {
+    /** The persistent read grant was taken; the folder can be linked. */
+    data class Linked(val folder: LinkedFolder) : FolderPick
+
+    /** Only temporary access was granted, so keeping books would need imported copies. */
+    data class Temporary(val name: String) : FolderPick
+}
 
 /**
  * The platform side of importing books: the system picker, files shared or
@@ -18,6 +31,9 @@ interface Importer {
 
     /** Opens the system document picker for books; empty if the user cancelled. */
     suspend fun pickBooks(): List<ImportSource>
+
+    /** Opens the system folder picker; null if cancelled or unavailable. */
+    suspend fun pickFolder(): FolderPick?
 
     /**
      * Resolves the file's display name and MIME type and opens an owned read
@@ -34,6 +50,12 @@ interface ImportSource {
     /** A name to show until the file's real display name is resolved. */
     val displayName: String
     val mimeType: String?
+
+    /** The provider document identity, when the platform knows it. */
+    val document: ImportDocument? get() = null
+
+    /** Whether another app shared temporary access, so keeping the book needs an imported copy. */
+    val temporary: Boolean get() = false
 }
 
 /** A file descriptor opened for the core's import. */
