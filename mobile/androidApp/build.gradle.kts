@@ -84,6 +84,17 @@ android {
         }
     }
 
+    buildTypes {
+        create("optimized") {
+            initWith(getByName("release"))
+            isDebuggable = false
+            isMinifyEnabled = false
+            isShrinkResources = false
+            signingConfig = signingConfigs.getByName("debug")
+            matchingFallbacks += listOf("release")
+        }
+    }
+
     buildFeatures {
         compose = true
     }
@@ -105,6 +116,11 @@ androidComponents {
         val jniLibs = if (variant.buildType == "debug") sharedJniLibsDebug else sharedJniLibsRelease
         variant.sources.jniLibs?.addStaticSourceDirectory(jniLibs.get().asFile.absolutePath)
         variant.sources.assets?.addStaticSourceDirectory(engineAssetsDir.get().asFile.absolutePath)
+        if (variant.buildType == "optimized") {
+            variant.sources.kotlin?.addStaticSourceDirectory(
+                layout.projectDirectory.dir("src/release/kotlin").asFile.absolutePath,
+            )
+        }
     }
 }
 
@@ -124,7 +140,7 @@ tasks.named("preBuild") {
 tasks.matching { it.name == "preDebugBuild" }.configureEach {
     dependsOn(":shared:buildRustAndroidDebug")
 }
-tasks.matching { it.name == "preReleaseBuild" }.configureEach {
+tasks.matching { it.name == "preReleaseBuild" || it.name == "preOptimizedBuild" }.configureEach {
     dependsOn(":shared:buildRustAndroidRelease")
 }
 
@@ -143,12 +159,10 @@ dependencies {
 
 tasks.register("verifyReleaseHygiene") {
     group = "verification"
-    description = "Verifies that the release APK contains no debug scenario controls or sample fixtures"
-    dependsOn("assembleRelease")
+    description = "Verifies that the release and optimized APKs contain no debug scenario controls or sample fixtures"
+    dependsOn("assembleRelease", "assembleOptimized")
     doLast {
-        val apkDir = layout.buildDirectory.dir("outputs/apk/release").get().asFile
-        val apk = apkDir.listFiles()?.firstOrNull { it.extension == "apk" }
-            ?: error("no release APK found in $apkDir")
+        val buildTypes = listOf("release", "optimized")
         val forbiddenDexTokens = listOf(
             "DebugScenario",
             "GalleryActivity",
@@ -156,23 +170,28 @@ tasks.register("verifyReleaseHygiene") {
             "verso.debug.scenario",
             "debug-fixtures",
         )
-        ZipFile(apk).use { zip ->
-            val entries = zip.entries().asSequence().toList()
-            val fixtureAssets = entries.map { it.name }.filter { it.startsWith("assets/debug-fixtures/") }
-            if (fixtureAssets.isNotEmpty()) {
-                error("release APK must not contain debug fixtures: $fixtureAssets")
-            }
-            for (entry in entries.filter { it.name.endsWith("/libverso_mobile.so") }) {
-                val text = zip.getInputStream(entry).use { String(it.readBytes(), Charsets.ISO_8859_1) }
-                // "Continue reading" in the Spanish test locale.
-                if (text.contains("Seguir leyendo")) error("release ${entry.name} must not contain the fixture locale")
-            }
-            for (entry in entries.filter { it.name.endsWith(".dex") }) {
-                val bytes = zip.getInputStream(entry).use { it.readBytes() }
-                val text = String(bytes, Charsets.ISO_8859_1)
-                for (token in forbiddenDexTokens) {
-                    if (text.contains(token)) {
-                        error("release APK DEX ${entry.name} must not contain '$token'")
+        for (buildType in buildTypes) {
+            val apkDir = layout.buildDirectory.dir("outputs/apk/$buildType").get().asFile
+            val apk = apkDir.listFiles()?.firstOrNull { it.extension == "apk" }
+                ?: error("no $buildType APK found in $apkDir")
+            ZipFile(apk).use { zip ->
+                val entries = zip.entries().asSequence().toList()
+                val fixtureAssets = entries.map { it.name }.filter { it.startsWith("assets/debug-fixtures/") }
+                if (fixtureAssets.isNotEmpty()) {
+                    error("$buildType APK must not contain debug fixtures: $fixtureAssets")
+                }
+                for (entry in entries.filter { it.name.endsWith("/libverso_mobile.so") }) {
+                    val text = zip.getInputStream(entry).use { String(it.readBytes(), Charsets.ISO_8859_1) }
+                    // "Continue reading" in the Spanish test locale.
+                    if (text.contains("Seguir leyendo")) error("$buildType ${entry.name} must not contain the fixture locale")
+                }
+                for (entry in entries.filter { it.name.endsWith(".dex") }) {
+                    val bytes = zip.getInputStream(entry).use { it.readBytes() }
+                    val text = String(bytes, Charsets.ISO_8859_1)
+                    for (token in forbiddenDexTokens) {
+                        if (text.contains(token)) {
+                            error("$buildType APK DEX ${entry.name} must not contain '$token'")
+                        }
                     }
                 }
             }

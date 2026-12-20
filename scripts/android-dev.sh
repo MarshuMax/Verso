@@ -1,14 +1,18 @@
 #!/usr/bin/env bash
 # Builds, installs, runs and captures Verso's Android app on a device or emulator.
 #
-#   scripts/android-dev.sh build
-#   scripts/android-dev.sh install
+#   scripts/android-dev.sh build [--optimized]
+#   scripts/android-dev.sh install [--optimized]
 #   scripts/android-dev.sh run [options]
 #   scripts/android-dev.sh capture [options] [out]
 #   scripts/android-dev.sh reset [--dry-run]
 #
+# Build and install options:
+#   --optimized                use the optimized build type (release code, debug key)
+#
 # Deterministic comparison options (for `run` and `capture`):
 #   --scenario <name>          debug scenario: home (default), empty, single, first-launch, normal
+#                              (refused when the installed app isn't a debug build)
 #   --no-reset                 keep existing scenario state instead of resetting it
 #   --locale <tag>             app locale tag (e.g. en, es, ru, system)
 #   --window <WxH[@dpi]>       usable dp size (e.g. 390x844 or 390x844@480, or reset)
@@ -23,11 +27,13 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-APK="$ROOT/mobile/androidApp/build/outputs/apk/debug/androidApp-debug.apk"
+APK_DEBUG="$ROOT/mobile/androidApp/build/outputs/apk/debug/androidApp-debug.apk"
+APK_OPTIMIZED="$ROOT/mobile/androidApp/build/outputs/apk/optimized/androidApp-optimized.apk"
 PACKAGE=app.versoreader
 ACTIVITY="$PACKAGE/.MainActivity"
 
 DRY_RUN=0
+OPTIMIZED=0
 SCENARIO=""
 RESET_SCENARIO=1
 LOCALE=""
@@ -39,7 +45,7 @@ WAIT_SECS=""
 HAS_LAUNCH_OPTS=0
 
 usage() {
-    sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,26p' "$0" | sed 's/^# \{0,1\}//'
 }
 
 die() {
@@ -146,11 +152,20 @@ apply_env_settings() {
     fi
 }
 
+# Only debug builds have scenarios; others would open the real library instead.
+need_debug_app() {
+    [ "$DRY_RUN" -eq 1 ] && return
+    local package
+    package="$(adb_cmd shell dumpsys package "$PACKAGE")"
+    [[ "$package" == *DEBUGGABLE* ]] || die "--scenario needs the debug build; run scripts/android-dev.sh install first"
+}
+
 launch_app() {
     local args=(shell am start -W -S -n "$ACTIVITY")
     if [ -n "$SCENARIO" ]; then
         args+=(--es verso.debug.scenario "$SCENARIO")
         if [ "$SCENARIO" != "normal" ] && [ "$SCENARIO" != "none" ] && [ "$SCENARIO" != "off" ]; then
+            need_debug_app
             if [ "$RESET_SCENARIO" -eq 1 ]; then
                 args+=(--ez verso.debug.reset true)
             else
@@ -245,14 +260,36 @@ parse_launch_options() {
 
 case "${1:-}" in
     build)
-        [ $# -eq 1 ] || { usage >&2; exit 2; }
+        shift
+        while [ $# -gt 0 ]; do
+            case "$1" in
+                --optimized) OPTIMIZED=1; shift ;;
+                *) die "unknown option for build: $1" ;;
+            esac
+        done
+        if [ "$OPTIMIZED" -eq 1 ]; then
+            exec "$ROOT/mobile/gradlew" -p "$ROOT/mobile" :androidApp:assembleOptimized
+        fi
         exec "$ROOT/mobile/gradlew" -p "$ROOT/mobile" :androidApp:assembleDebug
         ;;
     install)
-        [ $# -eq 1 ] || { usage >&2; exit 2; }
-        [ -f "$APK" ] || die "no APK at $APK; run scripts/android-dev.sh build first"
+        shift
+        while [ $# -gt 0 ]; do
+            case "$1" in
+                --optimized) OPTIMIZED=1; shift ;;
+                *) die "unknown option for install: $1" ;;
+            esac
+        done
+        if [ "$OPTIMIZED" -eq 1 ]; then
+            apk="$APK_OPTIMIZED"
+            build_hint="scripts/android-dev.sh build --optimized"
+        else
+            apk="$APK_DEBUG"
+            build_hint="scripts/android-dev.sh build"
+        fi
+        [ -f "$apk" ] || die "no APK at $apk; run $build_hint first"
         need_device
-        adb_cmd install -r "$APK"
+        adb_cmd install -r "$apk"
         ;;
     run)
         shift
