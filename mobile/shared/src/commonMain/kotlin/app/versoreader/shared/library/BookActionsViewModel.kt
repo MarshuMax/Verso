@@ -14,7 +14,15 @@ import app.versoreader.shared.core.HomeSnapshot
 import app.versoreader.shared.core.LibraryBrowse
 import app.versoreader.shared.core.LibraryEvent
 import app.versoreader.shared.core.LibraryGroup
+import app.versoreader.shared.core.LibraryGroupSort
 import app.versoreader.shared.core.LibraryQuery
+import app.versoreader.shared.core.LibraryQuerySource
+import app.versoreader.shared.core.LibrarySort
+import app.versoreader.shared.core.LinkedDeletePreview
+import app.versoreader.shared.core.LinkedFileChange
+import app.versoreader.shared.core.LinkedFileEdit
+import app.versoreader.shared.core.LinkedFileError
+import app.versoreader.shared.core.LinkedFileTarget
 import app.versoreader.shared.core.VersoCore
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
@@ -89,13 +97,52 @@ sealed interface SelectionTitle {
 sealed interface UndoKind {
     data class Book(val requestId: Long) : UndoKind
     data class Collection(val requestId: Long) : UndoKind
+    data class File(val requestId: Long) : UndoKind
 }
 
 data class ActionNotice(
     val id: Long,
     val messageId: String,
     val args: Map<String, String> = emptyMap(),
+    val count: Long? = null,
     val undo: UndoKind? = null,
+)
+
+/** One original item the file manager can move, with its current parent folder. */
+data class MoveItem(
+    val target: LinkedFileTarget,
+    val parent: String?,
+    val name: String,
+)
+
+/** Counts of selected original and copied items for selection actions. */
+data class FileSelectionSummary(
+    val originalFolders: Int = 0,
+    val originalBooks: Int = 0,
+    val copyFolders: Int = 0,
+    val copyBooks: Int = 0,
+) {
+    val totalOriginal: Int get() = originalFolders + originalBooks
+    val totalCopy: Int get() = copyFolders + copyBooks
+    val hasAny: Boolean get() = totalOriginal + totalCopy > 0
+}
+
+/** Why moving a selection is unavailable. */
+enum class FileMoveBlock { Copies, Mixed, DifferentTrees, Root, NotFolders, NoItems }
+
+/** Why deleting a selection is unavailable. */
+enum class FileDeleteBlock { Mixed, Root }
+
+/** Which selected items are originals or copies, and which file actions apply. */
+data class FileSelectionInfo(
+    val linkedTargets: List<LinkedFileTarget> = emptyList(),
+    val moveItems: List<MoveItem> = emptyList(),
+    val moveRoot: String? = null,
+    val moveBlock: FileMoveBlock? = null,
+    val deleteBlock: FileDeleteBlock? = null,
+    val summary: FileSelectionSummary = FileSelectionSummary(),
+    val canDeleteOriginals: Boolean = false,
+    val hasFileActions: Boolean = false,
 )
 
 sealed interface ActionsSheet {
@@ -104,6 +151,7 @@ sealed interface ActionsSheet {
         val fromDetails: Boolean = false,
         val fromHome: Boolean = false,
         val collectionId: String? = null,
+        val folderPath: String? = null,
     ) : ActionsSheet
 
     data class GroupMenu(
@@ -113,6 +161,8 @@ sealed interface ActionsSheet {
         val books: List<BookItem>? = null,
         val loading: Boolean = true,
         val isCurrentOpen: Boolean = false,
+        val linkedFolder: Boolean = false,
+        val rootFolder: Boolean = false,
     ) : ActionsSheet
 
     data class BatchMenu(
@@ -122,6 +172,8 @@ sealed interface ActionsSheet {
         val collectionId: String? = null,
         val allowFileDelete: Boolean = false,
         val deleteCollection: LibraryGroup? = null,
+        val browse: LibraryBrowse = LibraryBrowse.AllBooks,
+        val files: FileSelectionInfo = FileSelectionInfo(),
     ) : ActionsSheet
 
     data class AddToCollection(
@@ -156,6 +208,56 @@ sealed interface ActionsSheet {
         val singleBookTitle: String? = null,
         val titlesById: Map<String, String> = emptyMap(),
     ) : ActionsSheet
+
+    data class NewFolder(
+        val parent: String,
+        val parentName: String? = null,
+        val name: String = "",
+        val error: LinkedFileError? = null,
+        val busy: Boolean = false,
+        val token: Long = 0,
+        val returnToMove: MoveItems? = null,
+    ) : ActionsSheet
+
+    data class RenameFolder(
+        val folder: String,
+        val originalName: String,
+        val name: String,
+        val error: LinkedFileError? = null,
+        val busy: Boolean = false,
+        val token: Long = 0,
+    ) : ActionsSheet
+
+    data class MoveItems(
+        val items: List<MoveItem>,
+        val title: SelectionTitle,
+        val treeRoot: String,
+        val destination: String,
+        val folders: List<LibraryGroup> = emptyList(),
+        val loading: Boolean = true,
+        val loadFailed: Boolean = false,
+        val error: LinkedFileError? = null,
+        val busy: Boolean = false,
+        val token: Long = 0,
+    ) : ActionsSheet
+
+    data class PendingDelete(
+        val targets: List<LinkedFileTarget>,
+        val title: SelectionTitle,
+        val token: Long = 0,
+    ) : ActionsSheet
+
+    data class ConfirmLinkedDelete(
+        val preview: LinkedDeletePreview,
+        val title: SelectionTitle,
+        val targets: List<LinkedFileTarget>,
+        val token: Long = 0,
+    ) : ActionsSheet
+
+    data class DeleteBlocked(
+        val preview: LinkedDeletePreview,
+        val title: SelectionTitle,
+    ) : ActionsSheet
 }
 
 data class BookActionsUiState(
@@ -185,15 +287,44 @@ internal fun groupScopeQuery(
 class BookActionsViewModel(
     private val core: VersoCore,
     private val onAfterMutation: (deletedCollectionId: String?) -> Unit = {},
+    private val onLinkedFilesChanged: (LinkedFileChange) -> Unit = {},
 ) : ViewModel() {
     private val _state = MutableStateFlow(BookActionsUiState(home = core.homeSnapshot.value))
     val state: StateFlow<BookActionsUiState> = _state.asStateFlow()
 
     private var scopeJob: Job? = null
     private var collectionsJob: Job? = null
+    private var fileBrowseJob: Job? = null
     private var noticeSeq = 0L
+    private var fileSheetSeq = 0L
+    private var moveLoadSeq = 0L
     private val pendingBookActions = mutableMapOf<Long, BookAction>()
     private val pendingCollectionEdits = mutableMapOf<Long, CollectionAction>()
+    private val pendingLinkedEdits = mutableMapOf<Long, PendingLinkedEdit>()
+    private val pendingPreviews = mutableMapOf<Long, PendingPreview>()
+    private val pendingConfirms = mutableMapOf<Long, PendingConfirm>()
+    private val pendingFileUndos = mutableSetOf<Long>()
+
+    private enum class LinkedEditKind { Create, Rename, Move }
+
+    private data class PendingLinkedEdit(
+        val kind: LinkedEditKind,
+        val token: Long,
+        val title: SelectionTitle,
+        val returnToMove: ActionsSheet.MoveItems? = null,
+    )
+
+    private data class PendingPreview(
+        val token: Long,
+        val title: SelectionTitle,
+        val targets: List<LinkedFileTarget>,
+    )
+
+    private data class PendingConfirm(
+        val targets: List<LinkedFileTarget>,
+    )
+
+    private fun nextFileToken(): Long = ++fileSheetSeq
 
     init {
         viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
@@ -211,6 +342,7 @@ class BookActionsViewModel(
         fromDetails: Boolean = false,
         fromHome: Boolean = false,
         collectionId: String? = null,
+        folderPath: String? = null,
     ) {
         scopeJob?.cancel()
         _state.update {
@@ -220,6 +352,7 @@ class BookActionsViewModel(
                     fromDetails = fromDetails,
                     fromHome = fromHome,
                     collectionId = collectionId,
+                    folderPath = folderPath,
                 ),
             )
         }
@@ -245,6 +378,8 @@ class BookActionsViewModel(
         } else {
             groupScopeQuery(browse, path, group)
         }
+        val isFolder = browse == LibraryBrowse.Folders
+        val linked = isFolder && isLinkedFolderPath(group.key)
         _state.update {
             it.copy(
                 sheet = ActionsSheet.GroupMenu(
@@ -254,6 +389,8 @@ class BookActionsViewModel(
                     books = null,
                     loading = true,
                     isCurrentOpen = isCurrentOpen,
+                    linkedFolder = linked,
+                    rootFolder = linked && linkedRootOf(group.key) == group.key,
                 ),
             )
         }
@@ -273,6 +410,7 @@ class BookActionsViewModel(
         selectedBooks: List<BookItem>,
         selectedGroups: List<LibraryGroup>,
         collectionId: String? = null,
+        folderKey: String? = null,
     ) {
         if (selectedBooks.isEmpty() && selectedGroups.isEmpty()) return
         scopeJob?.cancel()
@@ -285,6 +423,7 @@ class BookActionsViewModel(
         )
         if (selectedGroups.isEmpty()) {
             val uniqueBooks = selectedBooks.distinctBy { it.id }
+            val files = buildFileSelection(browse, uniqueBooks, emptyList(), emptyMap(), folderKey)
             _state.update {
                 it.copy(
                     sheet = ActionsSheet.BatchMenu(
@@ -293,6 +432,8 @@ class BookActionsViewModel(
                         loading = false,
                         collectionId = collectionId,
                         allowFileDelete = canDeleteBooks(uniqueBooks, selectedGroupsCount = 0, browse = browse),
+                        browse = browse,
+                        files = files,
                     ),
                 )
             }
@@ -316,14 +457,17 @@ class BookActionsViewModel(
                     collectionId = collectionId,
                     allowFileDelete = false,
                     deleteCollection = singleCollection,
+                    browse = browse,
                 ),
             )
         }
         scopeJob = viewModelScope.launch {
             val groupBookIds = linkedSetOf<String>()
             val resolved = linkedMapOf<String, BookItem>()
+            val groupBooks = linkedMapOf<String, List<BookItem>>()
             for (group in selectedGroups) {
                 val books = core.scopeBooks(groupScopeQuery(browse, path, group)).orEmpty()
+                groupBooks[group.key] = books
                 for (book in books) {
                     groupBookIds += book.id
                     resolved.putIfAbsent(book.id, book)
@@ -340,6 +484,7 @@ class BookActionsViewModel(
                 isFolders = isFolders,
             )
             val resolvedBooks = resolved.values.toList()
+            val files = buildFileSelection(browse, selectedBooks, selectedGroups, groupBooks, folderKey)
             _state.update { current ->
                 val sheet = current.sheet as? ActionsSheet.BatchMenu ?: return@update current
                 current.copy(
@@ -352,10 +497,120 @@ class BookActionsViewModel(
                             selectedGroupsCount = selectedGroups.size,
                             browse = browse,
                         ),
+                        files = files,
                     ),
                 )
             }
         }
+    }
+
+    private fun buildFileSelection(
+        browse: LibraryBrowse,
+        selectedBooks: List<BookItem>,
+        selectedGroups: List<LibraryGroup>,
+        groupBooks: Map<String, List<BookItem>>,
+        folderKey: String?,
+    ): FileSelectionInfo {
+        val isFolders = browse == LibraryBrowse.Folders
+        val linkedFolders = if (isFolders) selectedGroups.filter { isLinkedFolderPath(it.key) } else emptyList()
+        val copyFolders = if (isFolders) selectedGroups.filterNot { isLinkedFolderPath(it.key) } else emptyList()
+        val linkedBooks = selectedBooks.filter { it.linked }
+        val copyBooks = selectedBooks.filterNot { it.linked }
+        val copyFolderBookIds = if (isFolders) {
+            copyFolders.flatMap { group ->
+                groupBooks[group.key].orEmpty().filterNot { it.linked }.map { it.id }
+            }.distinct()
+        } else {
+            emptyList()
+        }
+        val copyBookIds = (copyBooks.map { it.id } + copyFolderBookIds).distinct()
+        val linkedTargets = buildList {
+            if (isFolders) {
+                linkedFolders.forEach { add(LinkedFileTarget.Folder(it.key)) }
+                linkedBooks.forEach { add(LinkedFileTarget.Book(it.id)) }
+            } else if (selectedGroups.isEmpty()) {
+                linkedBooks.forEach { add(LinkedFileTarget.Book(it.id)) }
+            }
+        }
+        val summary = FileSelectionSummary(
+            originalFolders = linkedFolders.size,
+            originalBooks = linkedBooks.size,
+            copyFolders = copyFolders.size,
+            copyBooks = copyBooks.size,
+        )
+        val hasCopy = copyBooks.isNotEmpty() || copyFolders.isNotEmpty() || copyBookIds.isNotEmpty()
+        val hasOriginal = linkedTargets.isNotEmpty()
+        val hasRootFolder = linkedFolders.any { linkedRootOf(it.key) == it.key }
+        val deleteBlock = when {
+            hasRootFolder && (hasOriginal || hasCopy) -> FileDeleteBlock.Root
+            hasOriginal && hasCopy -> FileDeleteBlock.Mixed
+            else -> null
+        }
+        val canDeleteOriginals = hasOriginal && !hasCopy && deleteBlock == null
+        var moveItems: List<MoveItem> = emptyList()
+        var moveRoot: String? = null
+        var moveBlock: FileMoveBlock? = null
+        if (summary.hasAny || linkedTargets.isNotEmpty() || copyBookIds.isNotEmpty()) {
+            moveBlock = when {
+                hasOriginal && hasCopy -> FileMoveBlock.Mixed
+                !hasOriginal && hasCopy -> FileMoveBlock.Copies
+                !isFolders -> FileMoveBlock.NotFolders
+                else -> null
+            }
+            if (moveBlock == null) {
+                val items = buildList {
+                    linkedFolders.forEach { folder ->
+                        add(
+                            MoveItem(
+                                target = LinkedFileTarget.Folder(folder.key),
+                                parent = folder.key.substringBeforeLast('/').takeIf { it.isNotEmpty() },
+                                name = folder.key.substringAfterLast('/'),
+                            ),
+                        )
+                    }
+                    linkedBooks.forEach { book ->
+                        add(
+                            MoveItem(
+                                target = LinkedFileTarget.Book(book.id),
+                                parent = folderKey,
+                                name = book.title,
+                            ),
+                        )
+                    }
+                }
+                val roots = items.map { item ->
+                    when (val target = item.target) {
+                        is LinkedFileTarget.Folder -> linkedRootOf(target.path)
+                        is LinkedFileTarget.Book -> linkedRootOf(item.parent)
+                    }
+                }
+                val rootFolder = items.any { item ->
+                    (item.target as? LinkedFileTarget.Folder)?.let { target ->
+                        linkedRootOf(target.path) == target.path
+                    } == true
+                }
+                when {
+                    items.isEmpty() -> moveBlock = FileMoveBlock.NoItems
+                    rootFolder -> moveBlock = FileMoveBlock.Root
+                    roots.any { it == null } -> moveBlock = FileMoveBlock.NotFolders
+                    roots.distinct().size > 1 -> moveBlock = FileMoveBlock.DifferentTrees
+                    else -> {
+                        moveItems = items
+                        moveRoot = roots.first()
+                    }
+                }
+            }
+        }
+        return FileSelectionInfo(
+            linkedTargets = linkedTargets,
+            moveItems = moveItems,
+            moveRoot = moveRoot,
+            moveBlock = moveBlock,
+            deleteBlock = deleteBlock,
+            summary = summary,
+            canDeleteOriginals = canDeleteOriginals,
+            hasFileActions = summary.hasAny || linkedTargets.isNotEmpty() || copyBookIds.isNotEmpty(),
+        )
     }
 
     fun openAddToCollection(bookIds: List<String>) {
@@ -437,6 +692,317 @@ class BookActionsViewModel(
                     titlesById = titlesById,
                 ),
             )
+        }
+    }
+
+    fun openNewFolder(parent: String, parentName: String? = null) {
+        if (!isLinkedFolderPath(parent)) return
+        _state.update {
+            it.copy(sheet = ActionsSheet.NewFolder(parent = parent, parentName = parentName, token = nextFileToken()))
+        }
+    }
+
+    fun updateNewFolderName(name: String) {
+        val trimmed = name.take(FILE_NAME_MAX_CHARS)
+        _state.update { current ->
+            val sheet = current.sheet as? ActionsSheet.NewFolder ?: return@update current
+            if (sheet.busy) current else current.copy(sheet = sheet.copy(name = trimmed, error = null))
+        }
+    }
+
+    fun submitNewFolder() {
+        val sheet = _state.value.sheet as? ActionsSheet.NewFolder ?: return
+        if (sheet.busy) return
+        val name = sheet.name.trim()
+        val token = sheet.token
+        if (name.isEmpty()) {
+            _state.update { current ->
+                val active = current.sheet as? ActionsSheet.NewFolder ?: return@update current
+                if (active.token != token) current else current.copy(sheet = active.copy(error = LinkedFileError.InvalidName))
+            }
+            return
+        }
+        _state.update { current ->
+            val active = current.sheet as? ActionsSheet.NewFolder ?: return@update current
+            if (active.token != token) current else current.copy(sheet = active.copy(busy = true, error = null))
+        }
+        viewModelScope.launch {
+            val requestId = core.createLinkedFolder(sheet.parent, name)
+            if (requestId == null) {
+                _state.update { current ->
+                    val active = current.sheet as? ActionsSheet.NewFolder ?: return@update current
+                    if (active.token != token) {
+                        current
+                    } else {
+                        current.copy(sheet = active.copy(busy = false, error = LinkedFileError.Failed("unavailable")))
+                    }
+                }
+            } else {
+                pendingLinkedEdits[requestId] = PendingLinkedEdit(
+                    kind = LinkedEditKind.Create,
+                    token = token,
+                    title = SelectionTitle.Single(name),
+                    returnToMove = sheet.returnToMove,
+                )
+            }
+        }
+    }
+
+    fun openRenameFolder(folder: String, currentName: String) {
+        if (!isLinkedFolderPath(folder) || folder == linkedRootOf(folder)) return
+        _state.update {
+            it.copy(
+                sheet = ActionsSheet.RenameFolder(
+                    folder = folder,
+                    originalName = currentName,
+                    name = currentName,
+                    token = nextFileToken(),
+                ),
+            )
+        }
+    }
+
+    fun updateRenameFolderName(name: String) {
+        val trimmed = name.take(FILE_NAME_MAX_CHARS)
+        _state.update { current ->
+            val sheet = current.sheet as? ActionsSheet.RenameFolder ?: return@update current
+            if (sheet.busy) current else current.copy(sheet = sheet.copy(name = trimmed, error = null))
+        }
+    }
+
+    fun submitRenameFolder() {
+        val sheet = _state.value.sheet as? ActionsSheet.RenameFolder ?: return
+        if (sheet.busy) return
+        val name = sheet.name.trim()
+        val token = sheet.token
+        if (name.isEmpty()) {
+            _state.update { current ->
+                val active = current.sheet as? ActionsSheet.RenameFolder ?: return@update current
+                if (active.token != token) current else current.copy(sheet = active.copy(error = LinkedFileError.InvalidName))
+            }
+            return
+        }
+        if (name == sheet.originalName) {
+            dismissSheet()
+            return
+        }
+        _state.update { current ->
+            val active = current.sheet as? ActionsSheet.RenameFolder ?: return@update current
+            if (active.token != token) current else current.copy(sheet = active.copy(busy = true, error = null))
+        }
+        viewModelScope.launch {
+            val requestId = core.renameLinkedFolder(sheet.folder, name)
+            if (requestId == null) {
+                _state.update { current ->
+                    val active = current.sheet as? ActionsSheet.RenameFolder ?: return@update current
+                    if (active.token != token) {
+                        current
+                    } else {
+                        current.copy(sheet = active.copy(busy = false, error = LinkedFileError.Failed("unavailable")))
+                    }
+                }
+            } else {
+                pendingLinkedEdits[requestId] = PendingLinkedEdit(
+                    kind = LinkedEditKind.Rename,
+                    token = token,
+                    title = SelectionTitle.Single(name),
+                )
+            }
+        }
+    }
+
+    fun openMoveFolder(folder: String, name: String) {
+        val root = linkedRootOf(folder) ?: return
+        if (folder == root) return
+        val parent = folder.substringBeforeLast('/')
+        openMoveSelection(
+            items = listOf(MoveItem(LinkedFileTarget.Folder(folder), parent, name)),
+            title = SelectionTitle.Single(name),
+            root = root,
+            initialDestination = parent,
+        )
+    }
+
+    fun openMoveBook(book: BookItem, folderPath: String) {
+        if (!book.linked) return
+        val root = linkedRootOf(folderPath) ?: return
+        openMoveSelection(
+            items = listOf(MoveItem(LinkedFileTarget.Book(book.id), folderPath, book.title)),
+            title = SelectionTitle.Single(book.title),
+            root = root,
+            initialDestination = folderPath,
+        )
+    }
+
+    fun openMoveSelection(
+        items: List<MoveItem>,
+        title: SelectionTitle,
+        root: String,
+        initialDestination: String? = null,
+    ) {
+        if (items.isEmpty()) return
+        val candidate = initialDestination ?: items.mapNotNull { it.parent }.distinct().singleOrNull() ?: root
+        val destination = if (candidate == root || candidate.startsWith("$root/")) candidate else root
+        val token = nextFileToken()
+        fileBrowseJob?.cancel()
+        _state.update {
+            it.copy(
+                sheet = ActionsSheet.MoveItems(
+                    items = items,
+                    title = title,
+                    treeRoot = root,
+                    destination = destination,
+                    loading = true,
+                    token = token,
+                ),
+            )
+        }
+        loadMoveFolders(destination, token)
+    }
+
+    fun navigateMoveTo(destination: String) {
+        val sheet = _state.value.sheet as? ActionsSheet.MoveItems ?: return
+        if (sheet.busy) return
+        if (destination != sheet.treeRoot && !destination.startsWith("${sheet.treeRoot}/")) return
+        val token = sheet.token
+        fileBrowseJob?.cancel()
+        moveLoadSeq++
+        _state.update { current ->
+            val active = current.sheet as? ActionsSheet.MoveItems ?: return@update current
+            if (active.token != token) {
+                current
+            } else {
+                current.copy(
+                    sheet = active.copy(
+                        destination = destination,
+                        folders = emptyList(),
+                        loading = true,
+                        loadFailed = false,
+                        error = null,
+                    ),
+                )
+            }
+        }
+        loadMoveFolders(destination, token)
+    }
+
+    fun openNewFolderFromMove() {
+        val move = _state.value.sheet as? ActionsSheet.MoveItems ?: return
+        if (move.busy) return
+        val parentName = move.destination
+            .takeIf { it != move.treeRoot }
+            ?.substringAfterLast('/')
+            ?.takeIf { it.isNotBlank() }
+        _state.update {
+            it.copy(
+                sheet = ActionsSheet.NewFolder(
+                    parent = move.destination,
+                    parentName = parentName,
+                    token = nextFileToken(),
+                    returnToMove = move,
+                ),
+            )
+        }
+    }
+
+    fun submitMove() {
+        val sheet = _state.value.sheet as? ActionsSheet.MoveItems ?: return
+        if (sheet.busy || sheet.loading) return
+        val moving = sheet.items.filter { it.parent != sheet.destination }
+        val insideItself = sheet.items.any { item ->
+            val folder = (item.target as? LinkedFileTarget.Folder)?.path ?: return@any false
+            sheet.destination == folder || sheet.destination.startsWith("$folder/")
+        }
+        if (moving.isEmpty() || insideItself) return
+        val token = sheet.token
+        _state.update { current ->
+            val active = current.sheet as? ActionsSheet.MoveItems ?: return@update current
+            if (active.token != token) current else current.copy(sheet = active.copy(busy = true, error = null))
+        }
+        viewModelScope.launch {
+            val requestId = core.moveLinkedItems(moving.map { it.target }, sheet.destination)
+            if (requestId == null) {
+                _state.update { current ->
+                    val active = current.sheet as? ActionsSheet.MoveItems ?: return@update current
+                    if (active.token != token) {
+                        current
+                    } else {
+                        current.copy(sheet = active.copy(busy = false, error = LinkedFileError.Failed("unavailable")))
+                    }
+                }
+            } else {
+                pendingLinkedEdits[requestId] = PendingLinkedEdit(
+                    kind = LinkedEditKind.Move,
+                    token = token,
+                    title = sheet.title,
+                )
+            }
+        }
+    }
+
+    private fun loadMoveFolders(destination: String, token: Long) {
+        fileBrowseJob?.cancel()
+        val sequence = ++moveLoadSeq
+        fileBrowseJob = viewModelScope.launch {
+            val listing = core.libraryListing(
+                LibraryQuery(
+                    sort = LibrarySort.Title,
+                    groupSort = LibraryGroupSort.Name,
+                    browse = LibraryBrowse.Folders,
+                    folder = destination,
+                ),
+                LibraryQuerySource.Files,
+            )
+            if (sequence != moveLoadSeq) return@launch
+            _state.update { current ->
+                val sheet = current.sheet as? ActionsSheet.MoveItems ?: return@update current
+                if (sheet.token != token || sheet.destination != destination) return@update current
+                val movingFolders = sheet.items.mapNotNull { item ->
+                    (item.target as? LinkedFileTarget.Folder)?.path
+                }.toSet()
+                current.copy(
+                    sheet = sheet.copy(
+                        folders = listing?.groups?.filterNot { it.key in movingFolders }.orEmpty(),
+                        loading = false,
+                        loadFailed = listing == null,
+                    ),
+                )
+            }
+        }
+    }
+
+    fun openDeleteLinked(targets: List<LinkedFileTarget>, title: SelectionTitle) {
+        if (targets.isEmpty()) return
+        val token = nextFileToken()
+        fileBrowseJob?.cancel()
+        _state.update {
+            it.copy(sheet = ActionsSheet.PendingDelete(targets = targets, title = title, token = token))
+        }
+        viewModelScope.launch {
+            val requestId = core.previewLinkedDelete(targets)
+            if (requestId == null) {
+                _state.update { current ->
+                    val active = current.sheet as? ActionsSheet.PendingDelete ?: return@update current
+                    if (active.token != token) current else current.copy(sheet = null)
+                }
+                postNotice("file-error-failed")
+            } else {
+                pendingPreviews[requestId] = PendingPreview(token = token, title = title, targets = targets)
+            }
+        }
+    }
+
+    fun confirmDeleteLinked() {
+        val sheet = _state.value.sheet as? ActionsSheet.ConfirmLinkedDelete ?: return
+        val confirmation = sheet.preview.confirmation ?: return
+        dismissSheet()
+        viewModelScope.launch {
+            val requestId = core.confirmLinkedDelete(confirmation)
+            if (requestId == null) {
+                postNotice("file-error-failed")
+            } else {
+                pendingConfirms[requestId] = PendingConfirm(sheet.targets)
+            }
         }
     }
 
@@ -554,9 +1120,12 @@ class BookActionsViewModel(
             val requestId = when (kind) {
                 is UndoKind.Book -> core.undoBookAction(kind.requestId)
                 is UndoKind.Collection -> core.undoCollectionAction(kind.requestId)
+                is UndoKind.File -> core.undoLinkedFileAction(kind.requestId)
             }
             if (requestId == null) {
-                postNotice("action-failed")
+                postNotice(if (kind is UndoKind.File) "file-error-failed" else "action-failed")
+            } else if (kind is UndoKind.File) {
+                pendingFileUndos += requestId
             }
         }
     }
@@ -564,7 +1133,25 @@ class BookActionsViewModel(
     fun dismissSheet() {
         scopeJob?.cancel()
         collectionsJob?.cancel()
-        _state.update { it.copy(sheet = null) }
+        fileBrowseJob?.cancel()
+        moveLoadSeq++
+        val sheet = _state.value.sheet
+        if (sheet is ActionsSheet.NewFolder && sheet.returnToMove != null) {
+            val move = sheet.returnToMove
+            val reload = move.loading || move.folders.isEmpty()
+            _state.update {
+                it.copy(
+                    sheet = if (reload) {
+                        move.copy(loading = true, loadFailed = false, error = null, busy = false)
+                    } else {
+                        move
+                    },
+                )
+            }
+            if (reload) loadMoveFolders(move.destination, move.token)
+        } else {
+            _state.update { it.copy(sheet = null) }
+        }
     }
 
     fun noticeShown(id: Long) {
@@ -627,21 +1214,175 @@ class BookActionsViewModel(
                     onAfterMutation(null)
                 }
             }
+            is LibraryEvent.LinkedFileEdited -> onLinkedFileEdited(event)
             else -> {}
+        }
+    }
+
+    private fun onLinkedFileEdited(event: LibraryEvent.LinkedFileEdited) {
+        val requestId = event.requestId
+        if (pendingFileUndos.remove(requestId)) {
+            when {
+                event.error != null -> postNotice(linkedErrorMessageId(event.error))
+                event.change != null -> {
+                    onLinkedFilesChanged(event.change)
+                    val failure = event.change.failures.firstOrNull()
+                    postNotice(if (failure != null) linkedErrorMessageId(failure.error) else "file-undone")
+                }
+                else -> Unit
+            }
+            return
+        }
+        pendingPreviews.remove(requestId)?.let { pending ->
+            handlePreviewEvent(pending, event)
+            return
+        }
+        pendingConfirms.remove(requestId)?.let { pending ->
+            handleConfirmEvent(pending, event)
+            return
+        }
+        val pendingEdit = pendingLinkedEdits.remove(requestId) ?: return
+        handleEditEvent(pendingEdit, event)
+    }
+
+    private fun handlePreviewEvent(pending: PendingPreview, event: LibraryEvent.LinkedFileEdited) {
+        val sheet = _state.value.sheet as? ActionsSheet.PendingDelete
+        val stillOpen = sheet != null && sheet.token == pending.token
+        val error = event.error
+        if (error != null) {
+            if (stillOpen) {
+                _state.update { it.copy(sheet = null) }
+                postNotice(linkedErrorMessageId(error))
+            }
+            return
+        }
+        val preview = event.change?.preview ?: return
+        if (!stillOpen) return
+        if (preview.confirmation == null || preview.folders > 0) {
+            _state.update { it.copy(sheet = ActionsSheet.DeleteBlocked(preview, pending.title)) }
+        } else {
+            _state.update {
+                it.copy(
+                    sheet = ActionsSheet.ConfirmLinkedDelete(
+                        preview = preview,
+                        title = pending.title,
+                        targets = pending.targets,
+                        token = pending.token,
+                    ),
+                )
+            }
+        }
+    }
+
+    private fun handleConfirmEvent(pending: PendingConfirm, event: LibraryEvent.LinkedFileEdited) {
+        val change = event.change
+        if (change != null) {
+            onLinkedFilesChanged(change)
+            val deleted = change.deletedIds.size
+            val failed = change.failures.size
+            when {
+                deleted > 0 && failed > 0 -> postNotice(
+                    "file-delete-partial",
+                    args = mapOf("deleted" to deleted.toString(), "total" to (deleted + failed).toString()),
+                )
+                deleted > 0 -> postNotice("file-deleted", count = deleted.toLong())
+                failed > 0 -> postNotice(linkedErrorMessageId(change.failures.first().error))
+                else -> Unit
+            }
+        } else if (event.error != null) {
+            postNotice(linkedErrorMessageId(event.error))
+        }
+    }
+
+    private fun handleEditEvent(pending: PendingLinkedEdit, event: LibraryEvent.LinkedFileEdited) {
+        val current = _state.value.sheet
+        val matching = when (pending.kind) {
+            LinkedEditKind.Create -> (current as? ActionsSheet.NewFolder)?.takeIf { it.token == pending.token }
+            LinkedEditKind.Rename -> (current as? ActionsSheet.RenameFolder)?.takeIf { it.token == pending.token }
+            LinkedEditKind.Move -> (current as? ActionsSheet.MoveItems)?.takeIf { it.token == pending.token }
+        }
+        val error = event.error
+        if (error != null) {
+            when (val sheet = matching) {
+                is ActionsSheet.NewFolder ->
+                    _state.update { it.copy(sheet = sheet.copy(busy = false, error = error)) }
+                is ActionsSheet.RenameFolder ->
+                    _state.update { it.copy(sheet = sheet.copy(busy = false, error = error)) }
+                is ActionsSheet.MoveItems ->
+                    _state.update { it.copy(sheet = sheet.copy(busy = false, error = error)) }
+                else -> Unit
+            }
+            return
+        }
+        val change = event.change ?: return
+        onLinkedFilesChanged(change)
+        when (pending.kind) {
+            LinkedEditKind.Create -> {
+                val newPath = (change.edits.firstOrNull()?.result as? LinkedFileTarget.Folder)?.path
+                    ?: (change.edits.firstOrNull()?.target as? LinkedFileTarget.Folder)?.path
+                val newFolder = matching as? ActionsSheet.NewFolder
+                val move = pending.returnToMove
+                if (newFolder != null && move != null && newPath != null) {
+                    val updated = move.copy(
+                        destination = newPath,
+                        folders = emptyList(),
+                        loading = true,
+                        loadFailed = false,
+                        error = null,
+                        busy = false,
+                    )
+                    _state.update { it.copy(sheet = updated) }
+                    loadMoveFolders(newPath, updated.token)
+                } else if (newFolder != null) {
+                    _state.update { it.copy(sheet = null) }
+                    postNotice("file-folder-created")
+                }
+            }
+            LinkedEditKind.Rename -> {
+                val renamed = matching as? ActionsSheet.RenameFolder
+                if (renamed != null) {
+                    _state.update { it.copy(sheet = null) }
+                    if (change.edits.any { it.target != it.result }) {
+                        postNotice("file-folder-renamed", undo = change.undo?.let(UndoKind::File))
+                    }
+                }
+            }
+            LinkedEditKind.Move -> {
+                val moved = matching as? ActionsSheet.MoveItems
+                if (moved != null) {
+                    _state.update { it.copy(sheet = null) }
+                    val done = change.edits.size
+                    val failed = change.failures.size
+                    val undo = change.undo?.let(UndoKind::File)
+                    when {
+                        failed > 0 && done > 0 -> postNotice(
+                            "file-move-partial",
+                            args = mapOf("moved" to done.toString(), "total" to (done + failed).toString()),
+                            undo = undo,
+                        )
+                        done > 0 -> postNotice("file-moved", undo = undo)
+                        failed > 0 -> postNotice(linkedErrorMessageId(change.failures.first().error))
+                    }
+                }
+            }
         }
     }
 
     private fun postNotice(
         messageId: String,
         args: Map<String, String> = emptyMap(),
+        count: Long? = null,
         undo: UndoKind? = null,
     ) {
         val id = ++noticeSeq
-        _state.update { it.copy(notice = ActionNotice(id = id, messageId = messageId, args = args, undo = undo)) }
+        _state.update {
+            it.copy(notice = ActionNotice(id = id, messageId = messageId, args = args, count = count, undo = undo))
+        }
     }
 
     private companion object {
         const val COLLECTION_NAME_MAX_CHARS = 50
+        const val FILE_NAME_MAX_CHARS = 60
     }
 }
 
@@ -688,3 +1429,53 @@ internal fun collectionErrorMessageId(error: CollectionError): String = when (er
     CollectionError.TooManyBooks -> "collection-error-too-many-books"
     CollectionError.NotFound, is CollectionError.Failed -> "collection-error-failed"
 }
+
+/** Whether a Folders tab key is an original in Verso's linked display space. */
+internal fun isLinkedFolderPath(path: String?): Boolean {
+    if (path == null) return false
+    val normalized = path.trimEnd('/')
+    return normalized == LINKED_ROOT || normalized.startsWith("$LINKED_ROOT/")
+}
+
+/** The chosen folder root key (`/verso-linked/<store>/<tree>`) containing [path], if any. */
+internal fun linkedRootOf(path: String?): String? {
+    if (!isLinkedFolderPath(path)) return null
+    val parts = path!!.trimEnd('/').split('/')
+    if (parts.size < 4 || parts[0].isNotEmpty() || parts[1] != "verso-linked" ||
+        parts[2].isEmpty() || parts[3].isEmpty()
+    ) {
+        return null
+    }
+    return parts.take(4).joinToString("/")
+}
+
+internal fun linkedErrorMessageId(error: LinkedFileError): String = when (error) {
+    LinkedFileError.NotLinked -> "file-error-not-linked"
+    LinkedFileError.InvalidName -> "file-error-invalid-name"
+    LinkedFileError.RootProtected -> "file-error-root"
+    LinkedFileError.AlreadyExists -> "file-error-exists"
+    LinkedFileError.AlreadyHere -> "file-error-already-here"
+    LinkedFileError.Unsupported -> "file-error-unsupported"
+    LinkedFileError.InsideItself -> "file-error-inside-itself"
+    LinkedFileError.NotFound -> "file-error-not-found"
+    LinkedFileError.Access -> "file-error-access"
+    LinkedFileError.Unverifiable -> "file-error-unverifiable"
+    LinkedFileError.Stale -> "file-error-stale"
+    is LinkedFileError.Failed -> "file-error-failed"
+}
+
+internal fun fileMoveBlockMessageId(block: FileMoveBlock): String = when (block) {
+    FileMoveBlock.Copies -> "file-move-copy-note"
+    FileMoveBlock.Mixed -> "file-move-mixed-note"
+    FileMoveBlock.DifferentTrees -> "file-move-tree-note"
+    FileMoveBlock.Root -> "file-move-root-note"
+    FileMoveBlock.NotFolders -> "file-move-folders-note"
+    FileMoveBlock.NoItems -> "file-move-no-items-note"
+}
+
+internal fun fileDeleteBlockMessageId(block: FileDeleteBlock): String = when (block) {
+    FileDeleteBlock.Mixed -> "file-delete-mixed-hint"
+    FileDeleteBlock.Root -> "file-root-note"
+}
+
+private const val LINKED_ROOT = "/verso-linked"

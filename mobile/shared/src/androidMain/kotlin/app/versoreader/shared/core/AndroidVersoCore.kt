@@ -1692,6 +1692,7 @@ private fun LibraryGroupSort.toRust(): RustLibraryGroupSort = when (this) {
 private fun LibraryQuerySource.toRust(): RustLibraryQuerySource = when (this) {
     LibraryQuerySource.Library -> RustLibraryQuerySource.LIBRARY
     LibraryQuerySource.Home -> RustLibraryQuerySource.HOME
+    LibraryQuerySource.Files -> RustLibraryQuerySource.FILES
 }
 
 private fun LibraryQuery.toRust() = RustLibraryQuery(
@@ -1714,12 +1715,14 @@ private fun RustLibraryGroup.toModel() = LibraryGroup(
     name = name,
     bookCount = bookCount.toInt(),
     covers = covers.map { it.toModel() },
+    linked = linked,
 )
 
 private fun RustLibraryListing.toModel() = LibraryListing(
     books = books.map { it.toModel() },
     groups = groups.map { it.toModel() },
     seriesOrder = seriesOrder,
+    folder = folder,
 )
 
 private fun RustBookStatus.toModel() = when (this) {

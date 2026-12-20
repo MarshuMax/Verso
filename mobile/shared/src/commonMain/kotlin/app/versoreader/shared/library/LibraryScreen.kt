@@ -113,6 +113,7 @@ fun LibraryScreen(
     onGroupActions: (LibraryGroup) -> Unit = {},
     onOpenCurrentGroupActions: () -> Unit = {},
     onNewCollection: () -> Unit = {},
+    onNewFolder: () -> Unit = {},
     onStartSelection: () -> Unit = {},
     onCancelSelection: () -> Unit = {},
     onToggleSelectBook: (String) -> Unit = {},
@@ -191,6 +192,7 @@ fun LibraryScreen(
                     onSortChange = onSortChange,
                     onGroupSortChange = onGroupSortChange,
                     onNewCollection = onNewCollection,
+                    onNewFolder = onNewFolder,
                     onStartSelection = onStartSelection,
                     onCancelSelection = onCancelSelection,
                     onSelectAll = onSelectAll,
@@ -440,6 +442,7 @@ private fun LibraryTools(
     onSortChange: (LibrarySort) -> Unit,
     onGroupSortChange: (LibraryGroupSort) -> Unit,
     onNewCollection: () -> Unit,
+    onNewFolder: () -> Unit,
     onStartSelection: () -> Unit,
     onCancelSelection: () -> Unit,
     onSelectAll: () -> Unit,
@@ -552,6 +555,13 @@ private fun LibraryTools(
                 Text(tr("library-new-collection"))
             }
         }
+        if (!state.searchActive && state.browse == LibraryBrowse.Folders &&
+            isLinkedFolderPath(state.currentFolder)
+        ) {
+            TextButton(onClick = onNewFolder) {
+                Text(tr("library-new-folder"))
+            }
+        }
         if (hasItems) {
             TextButton(onClick = onStartSelection) {
                 Text(tr("library-select"))
@@ -662,6 +672,11 @@ private fun LibraryContent(
                             imageLoader = imageLoader,
                             showSeriesBadges = showSeriesBadges,
                             showFormatBadges = showFormatBadges,
+                            originLabel = if (state.browse == LibraryBrowse.Folders) {
+                                tr(if (book.linked) "file-origin-original-short" else "file-origin-copy-short")
+                            } else {
+                                null
+                            },
                             selectionActive = state.selectionActive,
                             selected = book.id in state.selectedBookIds,
                             onClick = {
@@ -723,6 +738,11 @@ private fun LibraryContent(
                             book = book,
                             imageLoader = imageLoader,
                             showFormatBadges = showFormatBadges,
+                            originLabel = if (state.browse == LibraryBrowse.Folders) {
+                                tr(if (book.linked) "file-origin-original-short" else "file-origin-copy-short")
+                            } else {
+                                null
+                            },
                             selectionActive = state.selectionActive,
                             selected = book.id in state.selectedBookIds,
                             onClick = {
@@ -893,7 +913,7 @@ private fun GroupGridItem(
                 )
                 Spacer(Modifier.height(2.dp))
                 Text(
-                    text = groupCountText(group.bookCount),
+                    text = groupCountText(group, browse),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     style = MaterialTheme.typography.bodySmall,
                     maxLines = 1,
@@ -969,7 +989,7 @@ private fun GroupRow(
                 )
                 Spacer(Modifier.height(2.dp))
                 Text(
-                    text = groupCountText(group.bookCount),
+                    text = groupCountText(group, browse),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     style = MaterialTheme.typography.bodySmall,
                     maxLines = 1,
@@ -1147,6 +1167,7 @@ private fun BookGridItem(
     imageLoader: ImageLoader,
     showSeriesBadges: Boolean,
     showFormatBadges: Boolean,
+    originLabel: String?,
     selectionActive: Boolean,
     selected: Boolean,
     onClick: () -> Unit,
@@ -1240,7 +1261,7 @@ private fun BookGridItem(
                 modifier = Modifier.padding(top = 2.dp),
             )
         }
-        BookStatusLine(book)
+        BookStatusLine(book, originLabel)
     }
 }
 
@@ -1280,6 +1301,7 @@ internal fun BookRow(
     book: BookItem,
     imageLoader: ImageLoader,
     showFormatBadges: Boolean,
+    originLabel: String? = null,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
     selectionActive: Boolean = false,
@@ -1350,7 +1372,7 @@ internal fun BookRow(
                         modifier = Modifier.padding(top = 2.dp),
                     )
                 }
-                BookStatusLine(book)
+                BookStatusLine(book, originLabel)
             }
             if (selectionActive) {
                 Spacer(Modifier.width(8.dp))
@@ -1370,8 +1392,8 @@ internal fun BookRow(
 }
 
 @Composable
-private fun BookStatusLine(book: BookItem) {
-    val text = when (book.status) {
+private fun BookStatusLine(book: BookItem, originLabel: String? = null) {
+    val status = when (book.status) {
         BookStatus.Finished -> tr("book-status-finished")
         BookStatus.DidNotFinish -> tr("book-status-did-not-finish")
         BookStatus.Reading, BookStatus.Unread -> if (book.progress > 0) {
@@ -1380,7 +1402,9 @@ private fun BookStatusLine(book: BookItem) {
         } else {
             null
         }
-    } ?: return
+    }
+    val text = listOfNotNull(status, originLabel).joinToString(" · ")
+    if (text.isEmpty()) return
     Text(
         text = text,
         style = MaterialTheme.typography.labelSmall,
@@ -1428,8 +1452,12 @@ private fun displayGroupName(name: String, key: String, browse: LibraryBrowse): 
 }
 
 @Composable
-private fun groupCountText(count: Int): String =
-    if (count <= 0) tr("library-group-empty") else tr("library-book-count", count.toLong())
+private fun groupCountText(group: LibraryGroup, browse: LibraryBrowse): String {
+    val count = if (group.bookCount <= 0) tr("library-group-empty") else tr("library-book-count", group.bookCount.toLong())
+    if (browse != LibraryBrowse.Folders) return count
+    val origin = tr(if (group.linked) "file-origin-original-short" else "file-origin-copy-short")
+    return "$count · $origin"
+}
 
 private fun sortLabelId(sort: LibrarySort): String = when (sort) {
     LibrarySort.Title -> "sort-title"

@@ -285,6 +285,7 @@ class HomeViewModelTest {
                     withContext(NonCancellable) { libraryGate.await() }
                     LibraryListing(listOf(book("l", "Library match")), emptyList())
                 }
+                LibraryQuerySource.Files -> error("file manager queries don't belong to Home")
             }
         }
         val home = HomeViewModel(core)

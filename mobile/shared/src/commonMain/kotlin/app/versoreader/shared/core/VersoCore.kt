@@ -277,8 +277,8 @@ enum class LibraryGroupSort { Name, RecentlyRead, RecentlyAdded, MostBooks }
 /** Which library tab is shown. */
 enum class LibraryBrowse { AllBooks, Folders, Authors, Series, Genres, Status, Collections }
 
-/** Which caller a listing belongs to, so Home and Library queries don't cancel each other. */
-enum class LibraryQuerySource { Library, Home }
+/** Which caller a listing belongs to, so Home, Library and file manager queries don't cancel each other. */
+enum class LibraryQuerySource { Library, Home, Files }
 
 /** One sample book for a group's mosaic or stack preview. */
 data class LibraryGroupCover(
@@ -295,6 +295,8 @@ data class LibraryGroup(
     val bookCount: Int,
     /** Up to four sample books in group order, for mosaic and stack previews. */
     val covers: List<LibraryGroupCover> = emptyList(),
+    /** Folders: true for an original folder in a chosen folder; false for a copy or other group. */
+    val linked: Boolean = false,
 )
 
 /** A library query: search text, sort orders, tab and current path. */
@@ -317,6 +319,8 @@ data class LibraryListing(
     val groups: List<LibraryGroup>,
     /** Books stay in series order rather than the chosen book sort. */
     val seriesOrder: Boolean = false,
+    /** Folders: the open folder key, including a single chosen root shown at the top. */
+    val folder: String? = null,
 )
 
 /** A book's reading status, from the core's rules. */

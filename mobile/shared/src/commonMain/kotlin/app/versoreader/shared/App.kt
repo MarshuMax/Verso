@@ -43,6 +43,7 @@ import app.versoreader.shared.core.BookItem
 import app.versoreader.shared.core.CollectionPreviews
 import app.versoreader.shared.core.EnglishLanguagePlatform
 import app.versoreader.shared.core.LanguagePlatform
+import app.versoreader.shared.core.LibraryBrowse
 import app.versoreader.shared.core.LibraryGroup
 import app.versoreader.shared.core.Sharing
 import app.versoreader.shared.core.VersoCore
@@ -77,6 +78,7 @@ import app.versoreader.shared.library.BookDetailsScreen
 import app.versoreader.shared.library.LibraryScreen
 import app.versoreader.shared.library.LibraryUiState
 import app.versoreader.shared.library.LibraryViewModel
+import app.versoreader.shared.library.isLinkedFolderPath
 import app.versoreader.shared.reader.LinkOpener
 import app.versoreader.shared.reader.PageDecoder
 import app.versoreader.shared.reader.ReaderActions
@@ -184,6 +186,7 @@ fun App(
                                 BookActionsViewModel(
                                     core = core,
                                     onAfterMutation = libraryViewModel::onAfterMutation,
+                                    onLinkedFilesChanged = libraryViewModel::onLinkedFileChange,
                                 )
                             }
                         },
@@ -231,10 +234,10 @@ fun App(
                     val actionSnackbar = remember { SnackbarHostState() }
                     LaunchedEffect(bookActionsState.notice?.id) {
                         val notice = bookActionsState.notice ?: return@LaunchedEffect
-                        val message = if (notice.args.isEmpty()) {
-                            currentStrings.t(notice.messageId)
-                        } else {
-                            currentStrings.fmt(notice.messageId, notice.args)
+                        val message = when {
+                            notice.count != null -> currentStrings.count(notice.messageId, notice.count)
+                            notice.args.isEmpty() -> currentStrings.t(notice.messageId)
+                            else -> currentStrings.fmt(notice.messageId, notice.args)
                         }
                         val undo = notice.undo
                         if (undo != null) {
@@ -780,6 +783,22 @@ fun App(
                         onSubmitCreateCollection = bookActionsViewModel::submitCreateCollection,
                         onSubmitRenameCollection = bookActionsViewModel::submitRenameCollection,
                         onConfirmDeleteCollection = bookActionsViewModel::confirmDeleteCollection,
+                        onOpenDeleteLinked = bookActionsViewModel::openDeleteLinked,
+                        onNewFolder = bookActionsViewModel::openNewFolder,
+                        onRenameFolder = bookActionsViewModel::openRenameFolder,
+                        onOpenMoveFolder = bookActionsViewModel::openMoveFolder,
+                        onOpenMoveBook = bookActionsViewModel::openMoveBook,
+                        onOpenMoveSelection = { items, title, root ->
+                            bookActionsViewModel.openMoveSelection(items, title, root)
+                        },
+                        onNavigateMove = bookActionsViewModel::navigateMoveTo,
+                        onSubmitMove = bookActionsViewModel::submitMove,
+                        onNewFolderFromMove = bookActionsViewModel::openNewFolderFromMove,
+                        onUpdateNewFolderName = bookActionsViewModel::updateNewFolderName,
+                        onSubmitNewFolder = bookActionsViewModel::submitNewFolder,
+                        onUpdateRenameFolderName = bookActionsViewModel::updateRenameFolderName,
+                        onSubmitRenameFolder = bookActionsViewModel::submitRenameFolder,
+                        onConfirmLinkedDelete = bookActionsViewModel::confirmDeleteLinked,
                     )
                     Box(Modifier.fillMaxSize()) {
                         VersoNoticeHost(
@@ -866,6 +885,13 @@ private fun TabContent(
                 bookActions.openBookMenu(
                     book = book,
                     collectionId = libraryState.currentCollectionId,
+                    folderPath = if (
+                        libraryState.browse == LibraryBrowse.Folders && !libraryState.searchActive
+                    ) {
+                        libraryState.currentFolder
+                    } else {
+                        null
+                    },
                 )
             },
             onGroupActions = { group ->
@@ -891,6 +917,12 @@ private fun TabContent(
                 }
             },
             onNewCollection = { bookActions.openCreateCollection() },
+            onNewFolder = {
+                val parent = libraryState.currentFolder
+                if (parent != null && isLinkedFolderPath(parent)) {
+                    bookActions.openNewFolder(parent, libraryState.path.lastOrNull()?.name)
+                }
+            },
             onStartSelection = library::startSelection,
             onCancelSelection = library::cancelSelection,
             onToggleSelectBook = library::toggleSelectBook,
@@ -903,6 +935,13 @@ private fun TabContent(
                     selectedBooks = library.selectedBooks(),
                     selectedGroups = library.selectedGroups(),
                     collectionId = libraryState.currentCollectionId,
+                    folderKey = if (
+                        libraryState.browse == LibraryBrowse.Folders && !libraryState.searchActive
+                    ) {
+                        libraryState.currentFolder
+                    } else {
+                        null
+                    },
                 )
             },
             onImport = onImport,

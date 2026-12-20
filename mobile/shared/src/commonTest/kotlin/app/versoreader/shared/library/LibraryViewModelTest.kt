@@ -19,6 +19,9 @@ import app.versoreader.shared.core.LibraryQuery
 import app.versoreader.shared.core.LibraryQuerySource
 import app.versoreader.shared.core.LibrarySnapshot
 import app.versoreader.shared.core.LibrarySort
+import app.versoreader.shared.core.LinkedFileChange
+import app.versoreader.shared.core.LinkedFileEdit
+import app.versoreader.shared.core.LinkedFileTarget
 import app.versoreader.shared.test.FakeReaderSession
 import app.versoreader.shared.test.FakeVersoCore
 import kotlinx.coroutines.CompletableDeferred
@@ -789,6 +792,103 @@ class LibraryViewModelTest {
         model.rememberPosition("key-a", LibraryPosition(index = 7, offset = 40))
         assertEquals(LibraryPosition(7, 40), model.savedPosition("key-a"))
         assertEquals(LibraryPosition(0, 0), model.savedPosition("key-b"))
+        model.viewModelScope.cancel()
+    }
+
+    @Test
+    fun linkedFileChangesRewriteTheVisibleFolderPathAndRefreshListing() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val root = "/verso-linked/store/tree"
+        val a = "$root/A"
+        val b = "$a/B"
+        val moved = "$root/Moved/B2"
+        val queries = mutableListOf<LibraryQuery>()
+        core.onLibraryListing = { query, _ ->
+            queries += query
+            if (query.browse != LibraryBrowse.Folders) {
+                LibraryListing(emptyList(), emptyList())
+            } else {
+                when (query.folder) {
+                    null -> LibraryListing(
+                        emptyList(),
+                        listOf(LibraryGroup(a, "A", bookCount = 1, linked = true)),
+                        folder = root,
+                    )
+                    a -> LibraryListing(
+                        emptyList(),
+                        listOf(LibraryGroup(b, "B", bookCount = 1, linked = true)),
+                        folder = a,
+                    )
+                    else -> LibraryListing(emptyList(), emptyList(), folder = query.folder)
+                }
+            }
+        }
+        val model = LibraryViewModel(core)
+        model.setBrowse(LibraryBrowse.Folders)
+        advanceUntilIdle()
+        assertEquals(root, model.state.value.currentFolder)
+
+        // Creating a folder at the root keeps the single chosen root visible before the reply.
+        val created = LinkedFileEdit(
+            LinkedFileTarget.Folder("$root/New"),
+            LinkedFileTarget.Folder("$root/New"),
+        )
+        model.onLinkedFileChange(
+            LinkedFileChange(preview = null, deletedIds = emptyList(), edits = listOf(created), failures = emptyList(), undo = null),
+        )
+        assertEquals(root, model.state.value.currentFolder)
+        advanceUntilIdle()
+        assertEquals(root, model.state.value.currentFolder)
+
+        model.openGroup(LibraryGroup(a, "A", bookCount = 1, linked = true))
+        advanceUntilIdle()
+        model.openGroup(LibraryGroup(b, "B", bookCount = 1, linked = true))
+        advanceUntilIdle()
+        assertEquals(listOf(a, b), model.state.value.path.map { it.key })
+        assertEquals(b, model.state.value.currentFolder)
+        model.startSelection()
+        model.toggleSelectBook("x")
+        assertTrue(model.state.value.selectedBookIds.isNotEmpty())
+
+        model.onLinkedFileChange(
+            LinkedFileChange(
+                preview = null,
+                deletedIds = emptyList(),
+                edits = listOf(LinkedFileEdit(LinkedFileTarget.Folder(b), LinkedFileTarget.Folder(moved))),
+                failures = emptyList(),
+                undo = 1L,
+            ),
+        )
+        advanceUntilIdle()
+        assertEquals(listOf("$root/Moved", moved), model.state.value.path.map { it.key })
+        assertEquals(listOf("Moved", "B2"), model.state.value.path.map { it.name })
+        assertEquals(model.state.value.path, model.state.value.paths[LibraryBrowse.Folders])
+        assertEquals(moved, model.state.value.currentFolder)
+        assertFalse(model.state.value.selectionActive)
+        assertTrue(model.state.value.selectedBookIds.isEmpty())
+        assertEquals(moved, queries.last().folder)
+
+        // With multi-root breadcrumbs the chosen root stays in place while an ancestor moves.
+        val explicit = listOf(
+            LibrarySegment(root, "Store"),
+            LibrarySegment(a, "A"),
+            LibrarySegment(b, "B"),
+            LibrarySegment("$b/C", "C"),
+        )
+        val rewritten = rewriteFolderPath(
+            explicit,
+            listOf(LinkedFileEdit(LinkedFileTarget.Folder(a), LinkedFileTarget.Folder("$root/X/A"))),
+        )
+        assertEquals(
+            listOf(
+                LibrarySegment(root, "Store"),
+                LibrarySegment("$root/X", "X"),
+                LibrarySegment("$root/X/A", "A"),
+                LibrarySegment("$root/X/A/B", "B"),
+                LibrarySegment("$root/X/A/B/C", "C"),
+            ),
+            rewritten,
+        )
         model.viewModelScope.cancel()
     }
 

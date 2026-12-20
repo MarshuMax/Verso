@@ -188,6 +188,99 @@ action-collection-deleted = Collection deleted
 action-collection-added = Added to collection
 action-collection-removed = Removed from collection
 action-collection-undone = Undone
+library-new-folder = New folder
+file-origin-original = Original · in a chosen folder
+file-origin-copy = Copy · in Verso
+file-origin-original-folder = Original folder · in a chosen folder
+file-origin-copy-folder = Copy folder · in Verso
+file-origin-original-short = Original
+file-origin-copy-short = Copy
+file-copy-folder-note = Copies live in Verso. New folders, rename and move apply to original folders in chosen folders.
+file-root-note = Chosen folders can’t be renamed, moved or deleted here.
+file-folder-actions-new-inside = New folder inside
+file-folder-actions-rename = Rename…
+file-action-move = Move…
+file-action-delete = Delete…
+file-move-hint = Move within this chosen folder
+file-move-copy-note = Copies stay in Verso and can’t be moved.
+file-move-mixed-note = Copies stay in Verso. Move originals separately.
+file-move-tree-note = Move works within one chosen folder.
+file-move-root-note = Chosen folders can’t be moved.
+file-move-folders-note = Open Folders to move originals.
+file-move-no-items-note = There is nothing to move.
+file-move-open-folder = Open the book’s folder to move this original.
+file-delete-original-hint = Remove the original file from its folder
+file-delete-copy-hint = Remove Verso’s copy
+file-delete-mixed-hint = Delete originals and copies separately.
+file-delete-original-title = Delete original book?
+file-delete-originals-title = Delete original books?
+file-delete-original-body = “{ $title }” will be removed from its folder on this device. Its highlights and notes stay in Notebook.
+file-delete-originals-body =
+    { $count ->
+        [one] 1 original book will be removed from its folder on this device. Highlights and notes stay in Notebook.
+       *[other] { $count } original books will be removed from their folders on this device. Highlights and notes stay in Notebook.
+    }
+file-delete-checking = Counting selected items…
+file-delete-blocked-title = Can’t delete original folders
+file-delete-blocked-body = The selection holds { $folders } and { $books }. Verso can’t delete original folders here because another app could add files to them, so nothing was deleted.
+file-delete-blocked-hint = Select only books to delete them from their folders.
+file-delete-partial = Deleted { $deleted } of { $total } original files; the rest couldn’t be removed.
+file-deleted =
+    { $count ->
+        [one] Deleted 1 original file
+       *[other] Deleted { $count } original files
+    }
+file-folder-created = Folder created
+file-folder-renamed = Folder renamed
+file-moved = Moved
+file-undone = Undone
+file-move-partial = Moved { $moved } of { $total } items; the rest couldn’t be moved.
+file-move-title = Move { $target }
+file-move-root = Folders
+file-move-here = Move here
+file-move-already-here = Already here
+file-move-inside-itself = Can’t move a folder inside itself
+file-move-empty = No folders inside
+file-move-load-failed = Couldn’t list this folder’s subfolders.
+file-move-new-folder = New folder
+file-new-folder-title = New folder
+file-new-folder-in = New folder in { $name }
+file-new-folder-placeholder = Folder name
+file-create = Create
+file-rename-title = Rename folder
+file-rename = Rename
+file-error-not-linked = This item isn’t in a chosen folder any more.
+file-error-invalid-name = Enter a folder name without / \ or reserved characters, and don’t start with a dot or end in .sdr.
+file-error-root = Chosen folders can’t be renamed, moved or deleted here.
+file-error-exists = An item with that name already exists here.
+file-error-already-here = It’s already in this folder.
+file-error-unsupported = This folder doesn’t let Verso make that change.
+file-error-inside-itself = A folder can’t be moved inside itself.
+file-error-not-found = The item was moved or deleted. Refresh the folder.
+file-error-access = Verso can’t write to this folder any more. Reconnect it and try again.
+file-error-unverifiable = The folder’s contents couldn’t be checked safely. Try again.
+file-error-stale = Something changed. Check the folder and try again.
+file-error-failed = Couldn’t finish this file change.
+file-count-original-folders =
+    { $count ->
+        [one] { $count } original folder
+       *[other] { $count } original folders
+    }
+file-count-original-books =
+    { $count ->
+        [one] { $count } original book
+       *[other] { $count } original books
+    }
+file-count-copy-folders =
+    { $count ->
+        [one] { $count } copy folder
+       *[other] { $count } copy folders
+    }
+file-count-copy-books =
+    { $count ->
+        [one] { $count } copy book
+       *[other] { $count } copy books
+    }
 common-cancel = Cancel
 common-done = Done
 common-close = Close

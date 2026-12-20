@@ -131,7 +131,16 @@ class FakeVersoCore : VersoCore {
     val linkedFolderCreates = mutableListOf<Pair<String, String>>()
     val linkedFolderRenames = mutableListOf<Pair<String, String>>()
     val linkedItemMoves = mutableListOf<Pair<List<LinkedFileTarget>, String>>()
+    val linkedDeletePreviews = mutableListOf<List<LinkedFileTarget>>()
+    val linkedDeleteConfirms = mutableListOf<Long>()
     val linkedFileUndos = mutableListOf<Long>()
+    var linkedFileRequestsAvailable = true
+    var lastLinkedCreateRequest: Long? = null
+    var lastLinkedRenameRequest: Long? = null
+    var lastLinkedMoveRequest: Long? = null
+    var lastLinkedPreviewRequest: Long? = null
+    var lastLinkedConfirmRequest: Long? = null
+    var lastLinkedUndoRequest: Long? = null
 
     override suspend fun linkedFolders(): List<LinkedFolder> = linkedFoldersList.toList()
 
@@ -181,25 +190,38 @@ class FakeVersoCore : VersoCore {
 
     override suspend fun createLinkedFolder(parent: String, name: String): Long? {
         linkedFolderCreates += parent to name
-        return ++nextRequest
+        if (!linkedFileRequestsAvailable) return null
+        return (++nextRequest).also { lastLinkedCreateRequest = it }
     }
 
     override suspend fun renameLinkedFolder(folder: String, name: String): Long? {
         linkedFolderRenames += folder to name
-        return ++nextRequest
+        if (!linkedFileRequestsAvailable) return null
+        return (++nextRequest).also { lastLinkedRenameRequest = it }
     }
 
     override suspend fun moveLinkedItems(items: List<LinkedFileTarget>, destination: String): Long? {
         linkedItemMoves += items to destination
-        return ++nextRequest
+        if (!linkedFileRequestsAvailable) return null
+        return (++nextRequest).also { lastLinkedMoveRequest = it }
     }
 
-    override suspend fun previewLinkedDelete(items: List<LinkedFileTarget>): Long = ++nextRequest
-    override suspend fun confirmLinkedDelete(confirmation: Long): Long = ++nextRequest
+    override suspend fun previewLinkedDelete(items: List<LinkedFileTarget>): Long? {
+        linkedDeletePreviews += items
+        if (!linkedFileRequestsAvailable) return null
+        return (++nextRequest).also { lastLinkedPreviewRequest = it }
+    }
+
+    override suspend fun confirmLinkedDelete(confirmation: Long): Long? {
+        linkedDeleteConfirms += confirmation
+        if (!linkedFileRequestsAvailable) return null
+        return (++nextRequest).also { lastLinkedConfirmRequest = it }
+    }
 
     override suspend fun undoLinkedFileAction(actionRequestId: Long): Long? {
         linkedFileUndos += actionRequestId
-        return ++nextRequest
+        if (!linkedFileRequestsAvailable) return null
+        return (++nextRequest).also { lastLinkedUndoRequest = it }
     }
 
     override suspend fun requestCover(key: String, small: Boolean): ByteArray? {

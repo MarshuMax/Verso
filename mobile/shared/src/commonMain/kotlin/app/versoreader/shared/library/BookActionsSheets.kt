@@ -1,6 +1,7 @@
 package app.versoreader.shared.library
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -10,7 +11,9 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.CircularProgressIndicator
@@ -32,6 +35,7 @@ import app.versoreader.shared.core.BookAction
 import app.versoreader.shared.core.BookItem
 import app.versoreader.shared.core.LibraryBrowse
 import app.versoreader.shared.core.LibraryGroup
+import app.versoreader.shared.core.LinkedFileTarget
 import app.versoreader.shared.covers.BookCover
 import app.versoreader.shared.design.VersoButton
 import app.versoreader.shared.design.VersoConfirmation
@@ -65,6 +69,20 @@ fun BookActionsSheets(
     onSubmitCreateCollection: () -> Unit,
     onSubmitRenameCollection: () -> Unit,
     onConfirmDeleteCollection: () -> Unit,
+    onOpenDeleteLinked: (List<LinkedFileTarget>, SelectionTitle) -> Unit,
+    onNewFolder: (String, String?) -> Unit,
+    onRenameFolder: (String, String) -> Unit,
+    onOpenMoveFolder: (String, String) -> Unit,
+    onOpenMoveBook: (BookItem, String) -> Unit,
+    onOpenMoveSelection: (List<MoveItem>, SelectionTitle, String) -> Unit,
+    onNavigateMove: (String) -> Unit,
+    onSubmitMove: () -> Unit,
+    onNewFolderFromMove: () -> Unit,
+    onUpdateNewFolderName: (String) -> Unit,
+    onSubmitNewFolder: () -> Unit,
+    onUpdateRenameFolderName: (String) -> Unit,
+    onSubmitRenameFolder: () -> Unit,
+    onConfirmLinkedDelete: () -> Unit,
 ) {
     when (val sheet = state.sheet) {
         null -> Unit
@@ -107,6 +125,13 @@ fun BookActionsSheets(
                             text = book.authors.ifBlank { tr("book-author-unknown") },
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = tr(if (book.linked) "file-origin-original" else "file-origin-copy"),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = if (book.linked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
@@ -156,6 +181,7 @@ fun BookActionsSheets(
                         },
                     )
                 }
+                val folderPath = sheet.folderPath
                 BookManagementRows(
                     bookIds = listOf(book.id),
                     statusOptions = statusOptions,
@@ -163,7 +189,36 @@ fun BookActionsSheets(
                     onAddToCollection = { onOpenAddToCollection(listOf(book.id)) },
                     onRemoveFromCollection = { id -> onRemoveFromCollection(id, listOf(book.id)) },
                     onApplyBookAction = onApplyBookAction,
-                    onDelete = if (canDeleteBooks(listOf(book))) {
+                    beforeDelete = {
+                        if (book.linked) {
+                            val moveFolder = folderPath?.takeIf(::isLinkedFolderPath)
+                            VersoRow(
+                                title = tr("file-action-move"),
+                                hint = tr(if (moveFolder != null) "file-move-hint" else "file-move-open-folder"),
+                                icon = DesignIcons.Folder,
+                                showArrow = false,
+                                enabled = moveFolder != null,
+                                onClick = { moveFolder?.let { onOpenMoveBook(book, it) } },
+                            )
+                        } else {
+                            VersoRow(
+                                title = tr("file-action-move"),
+                                hint = tr("file-move-copy-note"),
+                                icon = DesignIcons.Folder,
+                                showArrow = false,
+                                enabled = false,
+                                onClick = {},
+                            )
+                        }
+                    },
+                    onDelete = if (book.linked) {
+                        {
+                            onOpenDeleteLinked(
+                                listOf(LinkedFileTarget.Book(book.id)),
+                                SelectionTitle.Single(book.title),
+                            )
+                        }
+                    } else if (canDeleteBooks(listOf(book))) {
                         {
                             onOpenDeleteBooks(
                                 SelectionTitle.Single(book.title),
@@ -175,6 +230,7 @@ fun BookActionsSheets(
                     } else {
                         null
                     },
+                    deleteHint = tr(if (book.linked) "file-delete-original-hint" else "file-delete-copy-hint"),
                 )
             }
         }
@@ -200,6 +256,17 @@ fun BookActionsSheets(
                         text = if (count <= 0) tr("library-group-empty") else tr("library-book-count", count.toLong()),
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                if (sheet.browse == LibraryBrowse.Folders) {
+                    Text(
+                        text = tr(if (sheet.linkedFolder) "file-origin-original-folder" else "file-origin-copy-folder"),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = if (sheet.linkedFolder) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
                     )
                 }
                 if (!sheet.isCurrentOpen) {
@@ -256,6 +323,64 @@ fun BookActionsSheets(
                         },
                     )
                 }
+                if (sheet.browse == LibraryBrowse.Folders) {
+                    if (sheet.linkedFolder) {
+                        VersoRow(
+                            title = tr("file-folder-actions-new-inside"),
+                            icon = DesignIcons.Plus,
+                            showArrow = false,
+                            onClick = {
+                                onDismiss()
+                                onNewFolder(group.key, displayName)
+                            },
+                        )
+                        if (sheet.rootFolder) {
+                            Text(
+                                text = tr("file-root-note"),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        } else {
+                            val leafName = group.key.substringAfterLast('/').ifEmpty { displayName }
+                            VersoRow(
+                                title = tr("file-folder-actions-rename"),
+                                icon = DesignIcons.Pencil,
+                                showArrow = false,
+                                onClick = {
+                                    onDismiss()
+                                    onRenameFolder(group.key, leafName)
+                                },
+                            )
+                            VersoRow(
+                                title = tr("file-action-move"),
+                                icon = DesignIcons.Folder,
+                                showArrow = false,
+                                onClick = {
+                                    onDismiss()
+                                    onOpenMoveFolder(group.key, displayName)
+                                },
+                            )
+                            VersoRow(
+                                title = tr("file-action-delete"),
+                                icon = DesignIcons.Trash,
+                                showArrow = false,
+                                onClick = {
+                                    onDismiss()
+                                    onOpenDeleteLinked(
+                                        listOf(LinkedFileTarget.Folder(group.key)),
+                                        SelectionTitle.Single(displayName),
+                                    )
+                                },
+                            )
+                        }
+                    } else {
+                        Text(
+                            text = tr("file-copy-folder-note"),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
                 if (sheet.browse == LibraryBrowse.Collections) {
                     VersoRow(
                         title = tr("group-actions-rename-collection"),
@@ -276,34 +401,72 @@ fun BookActionsSheets(
             val title = formatSelectionTitle(sheet.title)
             val bookIds = sheet.books.map { it.id }
             val statusOptions = statusMenuOptions(sheet.books)
+            val files = sheet.files
+            val moveRoot = files.moveRoot?.takeIf {
+                files.moveBlock == null && files.moveItems.isNotEmpty()
+            }
+            val moveHint = files.moveBlock?.let { tr(fileMoveBlockMessageId(it)) } ?: tr("file-move-hint")
+            val moveRow: @Composable () -> Unit = {
+                if (files.hasFileActions) {
+                    VersoRow(
+                        title = tr("file-action-move"),
+                        hint = moveHint,
+                        icon = DesignIcons.Folder,
+                        enabled = moveRoot != null,
+                        showArrow = false,
+                        onClick = {
+                            moveRoot?.let { root ->
+                                onOpenMoveSelection(files.moveItems, sheet.title, root)
+                            }
+                        },
+                    )
+                }
+            }
+            val linkedDelete = files.deleteBlock == null &&
+                files.canDeleteOriginals && files.linkedTargets.isNotEmpty()
+            val copyDelete = files.deleteBlock == null && files.linkedTargets.isEmpty() &&
+                sheet.allowFileDelete && bookIds.isNotEmpty()
+            val hasDeleteRow = files.deleteBlock != null || linkedDelete || copyDelete
+            val deleteHint = when {
+                files.deleteBlock != null -> tr(fileDeleteBlockMessageId(files.deleteBlock))
+                linkedDelete -> tr("file-delete-original-hint")
+                copyDelete -> tr("file-delete-copy-hint")
+                else -> null
+            }
+            val deleteEnabled = files.deleteBlock == null
+            val deleteAction: () -> Unit = {
+                if (linkedDelete) {
+                    onOpenDeleteLinked(files.linkedTargets, sheet.title)
+                } else if (copyDelete) {
+                    onOpenDeleteBooks(
+                        sheet.title,
+                        bookIds,
+                        sheet.books.singleOrNull()?.title,
+                        sheet.books.associate { it.id to it.title },
+                    )
+                }
+            }
             VersoSheet(
                 title = title,
                 closeLabel = tr("common-close"),
                 onDismiss = onDismiss,
             ) {
-                when {
-                    sheet.loading -> Box(
+                if (sheet.loading) {
+                    Box(
                         modifier = Modifier.fillMaxWidth().padding(vertical = 16.dp),
                         contentAlignment = Alignment.Center,
                     ) {
                         CircularProgressIndicator()
                     }
-                    bookIds.isEmpty() -> {
+                } else {
+                    if (files.summary.hasAny) {
                         Text(
-                            text = tr("library-empty-group"),
-                            style = MaterialTheme.typography.bodyMedium,
+                            text = fileSummaryText(files.summary),
+                            style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
-                        sheet.deleteCollection?.let { collection ->
-                            VersoRow(
-                                title = tr("group-actions-delete-collection"),
-                                icon = DesignIcons.Trash,
-                                showArrow = false,
-                                onClick = { onOpenDeleteCollection(collection.key, collection.name) },
-                            )
-                        }
                     }
-                    else -> {
+                    if (bookIds.isNotEmpty()) {
                         BookManagementRows(
                             bookIds = bookIds,
                             statusOptions = statusOptions,
@@ -311,27 +474,38 @@ fun BookActionsSheets(
                             onAddToCollection = { onOpenAddToCollection(bookIds) },
                             onRemoveFromCollection = { id -> onRemoveFromCollection(id, bookIds) },
                             onApplyBookAction = onApplyBookAction,
-                            onDelete = if (sheet.allowFileDelete) {
-                                {
-                                    onOpenDeleteBooks(
-                                        sheet.title,
-                                        bookIds,
-                                        sheet.books.singleOrNull()?.title,
-                                        sheet.books.associate { it.id to it.title },
-                                    )
-                                }
-                            } else {
-                                null
-                            },
+                            beforeDelete = if (files.hasFileActions) moveRow else null,
+                            onDelete = if (hasDeleteRow) deleteAction else null,
+                            deleteHint = deleteHint,
+                            deleteEnabled = deleteEnabled,
                         )
-                        sheet.deleteCollection?.let { collection ->
-                            VersoRow(
-                                title = tr("group-actions-delete-collection"),
-                                icon = DesignIcons.Trash,
-                                showArrow = false,
-                                onClick = { onOpenDeleteCollection(collection.key, collection.name) },
+                    } else {
+                        if (!files.hasFileActions || !files.summary.hasAny) {
+                            Text(
+                                text = tr("library-empty-group"),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
+                        moveRow()
+                        if (hasDeleteRow) {
+                            VersoRow(
+                                title = tr("file-action-delete"),
+                                hint = deleteHint,
+                                icon = DesignIcons.Trash,
+                                enabled = deleteEnabled,
+                                showArrow = false,
+                                onClick = { if (deleteEnabled) deleteAction() },
+                            )
+                        }
+                    }
+                    sheet.deleteCollection?.let { collection ->
+                        VersoRow(
+                            title = tr("group-actions-delete-collection"),
+                            icon = DesignIcons.Trash,
+                            showArrow = false,
+                            onClick = { onOpenDeleteCollection(collection.key, collection.name) },
+                        )
                     }
                 }
             }
@@ -488,6 +662,286 @@ fun BookActionsSheets(
                 },
             )
         }
+        is ActionsSheet.NewFolder -> {
+            val title = if (sheet.parentName != null) {
+                tr("file-new-folder-in", mapOf("name" to isolateBidi(sheet.parentName)))
+            } else {
+                tr("file-new-folder-title")
+            }
+            VersoSheet(
+                title = title,
+                closeLabel = tr("common-close"),
+                onDismiss = onDismiss,
+            ) {
+                val error = sheet.error
+                OutlinedTextField(
+                    value = sheet.name,
+                    onValueChange = onUpdateNewFolderName,
+                    modifier = Modifier.fillMaxWidth(),
+                    enabled = !sheet.busy,
+                    singleLine = true,
+                    placeholder = { Text(tr("file-new-folder-placeholder")) },
+                    isError = error != null,
+                    supportingText = if (error != null) {
+                        { Text(tr(linkedErrorMessageId(error))) }
+                    } else {
+                        null
+                    },
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = { onSubmitNewFolder() }),
+                )
+                VersoButton(
+                    label = tr("file-create"),
+                    enabled = !sheet.busy,
+                    onClick = onSubmitNewFolder,
+                )
+            }
+        }
+        is ActionsSheet.RenameFolder -> {
+            VersoSheet(
+                title = tr("file-rename-title"),
+                closeLabel = tr("common-close"),
+                onDismiss = onDismiss,
+            ) {
+                val error = sheet.error
+                OutlinedTextField(
+                    value = sheet.name,
+                    onValueChange = onUpdateRenameFolderName,
+                    modifier = Modifier.fillMaxWidth(),
+                    enabled = !sheet.busy,
+                    singleLine = true,
+                    placeholder = { Text(tr("file-new-folder-placeholder")) },
+                    isError = error != null,
+                    supportingText = if (error != null) {
+                        { Text(tr(linkedErrorMessageId(error))) }
+                    } else {
+                        null
+                    },
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = { onSubmitRenameFolder() }),
+                )
+                VersoButton(
+                    label = tr("file-rename"),
+                    enabled = !sheet.busy,
+                    onClick = onSubmitRenameFolder,
+                )
+            }
+        }
+        is ActionsSheet.MoveItems -> {
+            val title = tr(
+                "file-move-title",
+                mapOf("target" to isolateBidi(formatSelectionTitle(sheet.title))),
+            )
+            val relative = sheet.destination
+                .removePrefix(sheet.treeRoot)
+                .trim('/')
+                .split('/')
+                .filter { it.isNotEmpty() }
+            val insideItself = sheet.items.any { item ->
+                val folder = (item.target as? LinkedFileTarget.Folder)?.path ?: return@any false
+                sheet.destination == folder || sheet.destination.startsWith("$folder/")
+            }
+            val moving = sheet.items.count { it.parent != sheet.destination }
+            val alreadyHere = moving == 0 && !insideItself
+            VersoSheet(
+                title = title,
+                closeLabel = tr("common-close"),
+                onDismiss = onDismiss,
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    if (relative.isEmpty()) {
+                        Text(
+                            text = tr("file-move-root"),
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    } else {
+                        Box(
+                            modifier = Modifier.heightIn(min = 36.dp)
+                                .clickable(role = Role.Button) { onNavigateMove(sheet.treeRoot) }
+                                .padding(horizontal = 6.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = tr("file-move-root"),
+                                color = MaterialTheme.colorScheme.primary,
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                        }
+                        relative.forEachIndexed { index, name ->
+                            Icon(
+                                imageVector = DesignIcons.Next,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(14.dp),
+                            )
+                            val path = sheet.treeRoot + "/" + relative.take(index + 1).joinToString("/")
+                            if (index == relative.lastIndex) {
+                                Text(
+                                    text = name,
+                                    modifier = Modifier.padding(horizontal = 4.dp),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                )
+                            } else {
+                                Box(
+                                    modifier = Modifier.heightIn(min = 36.dp)
+                                        .clickable(role = Role.Button) { onNavigateMove(path) }
+                                        .padding(horizontal = 6.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        text = name,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+                when {
+                    sheet.loading -> Box(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        CircularProgressIndicator()
+                    }
+                    sheet.loadFailed -> Text(
+                        text = tr("file-move-load-failed"),
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    sheet.folders.isEmpty() -> Text(
+                        text = tr("file-move-empty"),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    else -> sheet.folders.forEach { folder ->
+                        val folderName = folder.name.ifEmpty { folder.key.substringAfterLast('/') }
+                        VersoRow(
+                            title = folderName,
+                            icon = DesignIcons.Folder,
+                            showArrow = true,
+                            enabled = !sheet.busy,
+                            onClick = { onNavigateMove(folder.key) },
+                        )
+                    }
+                }
+                val error = sheet.error
+                if (error != null) {
+                    Text(
+                        text = tr(linkedErrorMessageId(error)),
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                }
+                if (insideItself) {
+                    Text(
+                        text = tr("file-move-inside-itself"),
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                }
+                VersoRow(
+                    title = tr("file-move-new-folder"),
+                    icon = DesignIcons.Plus,
+                    showArrow = false,
+                    enabled = !sheet.busy,
+                    onClick = onNewFolderFromMove,
+                )
+                if (sheet.busy) {
+                    Box(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        CircularProgressIndicator()
+                    }
+                }
+                VersoButton(
+                    label = tr(if (alreadyHere) "file-move-already-here" else "file-move-here"),
+                    enabled = !alreadyHere && !insideItself && !sheet.loading && !sheet.busy,
+                    onClick = onSubmitMove,
+                )
+            }
+        }
+        is ActionsSheet.PendingDelete -> {
+            VersoSheet(
+                title = tr("file-action-delete"),
+                closeLabel = tr("common-close"),
+                onDismiss = onDismiss,
+            ) {
+                Box(
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    CircularProgressIndicator()
+                }
+                Text(
+                    text = tr("file-delete-checking"),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        is ActionsSheet.ConfirmLinkedDelete -> {
+            val single = sheet.title as? SelectionTitle.Single
+            val singleTitle = single?.name?.takeIf { sheet.preview.books == 1 && sheet.preview.folders == 0 }
+            val title = if (singleTitle != null) {
+                tr("file-delete-original-title")
+            } else {
+                tr("file-delete-originals-title")
+            }
+            val body = if (singleTitle != null) {
+                tr("file-delete-original-body", mapOf("title" to isolateBidi(singleTitle)))
+            } else {
+                tr("file-delete-originals-body", sheet.preview.books.toLong())
+            }
+            VersoConfirmation(
+                title = title,
+                message = body,
+                confirmLabel = tr("library-action-delete"),
+                cancelLabel = tr("common-cancel"),
+                onDismiss = onDismiss,
+                onConfirm = onConfirmLinkedDelete,
+            )
+        }
+        is ActionsSheet.DeleteBlocked -> {
+            VersoSheet(
+                title = tr("file-delete-blocked-title"),
+                closeLabel = tr("common-close"),
+                onDismiss = onDismiss,
+            ) {
+                Text(
+                    text = tr(
+                        "file-delete-blocked-body",
+                        mapOf(
+                            "folders" to tr("library-selection-folder-count", sheet.preview.folders.toLong()),
+                            "books" to tr("library-book-count", sheet.preview.books.toLong()),
+                        ),
+                    ),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(
+                    text = tr("file-delete-blocked-hint"),
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                VersoButton(
+                    label = tr("common-close"),
+                    secondary = true,
+                    onClick = onDismiss,
+                )
+            }
+        }
     }
 }
 
@@ -500,6 +954,9 @@ private fun BookManagementRows(
     onRemoveFromCollection: (String) -> Unit,
     onApplyBookAction: (BookAction, List<String>) -> Unit,
     onDelete: (() -> Unit)?,
+    deleteHint: String? = null,
+    deleteEnabled: Boolean = true,
+    beforeDelete: (@Composable () -> Unit)? = null,
 ) {
     VersoRow(
         title = tr("book-action-add-collection"),
@@ -543,14 +1000,28 @@ private fun BookManagementRows(
             },
         )
     }
+    beforeDelete?.invoke()
     if (onDelete != null) {
         VersoRow(
             title = tr("book-action-delete-ellipsis"),
+            hint = deleteHint,
             icon = DesignIcons.Trash,
             showArrow = false,
-            onClick = onDelete,
+            enabled = deleteEnabled,
+            onClick = { if (deleteEnabled) onDelete() },
         )
     }
+}
+
+@Composable
+private fun fileSummaryText(summary: FileSelectionSummary): String {
+    val parts = buildList {
+        if (summary.originalFolders > 0) add(tr("file-count-original-folders", summary.originalFolders.toLong()))
+        if (summary.originalBooks > 0) add(tr("file-count-original-books", summary.originalBooks.toLong()))
+        if (summary.copyFolders > 0) add(tr("file-count-copy-folders", summary.copyFolders.toLong()))
+        if (summary.copyBooks > 0) add(tr("file-count-copy-books", summary.copyBooks.toLong()))
+    }
+    return parts.joinToString(" · ")
 }
 
 @Composable

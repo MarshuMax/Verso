@@ -175,12 +175,15 @@ impl From<LibraryGroupSort> for GroupSort {
 pub enum LibraryQuerySource {
     Library,
     Home,
+    /// Destination folder lists for the file manager, separate from the main Library view.
+    Files,
 }
 impl LibraryQuerySource {
     fn lane(self) -> Lane {
         match self {
             Self::Library => Lane::LibraryQuery,
             Self::Home => Lane::HomeQuery,
+            Self::Files => Lane::FilesQuery,
         }
     }
 }
@@ -217,6 +220,8 @@ pub struct LibraryGroup {
     pub book_count: u32,
     /// Up to four sample books in group order, for mosaic and stack previews.
     pub covers: Vec<LibraryGroupCover>,
+    /// Folders: true for an original folder in a chosen folder; false for a copy or other group.
+    pub linked: bool,
 }
 
 /// The ordered books and groups for one library query.
@@ -226,6 +231,8 @@ pub struct LibraryListing {
     pub groups: Vec<LibraryGroup>,
     /// Books stay in series order rather than the chosen book sort.
     pub series_order: bool,
+    /// Folders: the open folder key, including a single chosen root shown at the top.
+    pub folder: Option<String>,
 }
 
 /// One Library group that holds a book, with its group key and display name.
@@ -2316,6 +2323,20 @@ fn build_listing(
         group_sort: query.group_sort.into(),
     };
     let result = query::listing(&context, &request, search);
+    let folder = if query.browse == LibraryBrowse::Folders {
+        match query.folder.as_deref() {
+            Some(raw) => {
+                let normalized = collections::normalize(std::path::Path::new(raw));
+                collections.folders.contains_key(&normalized).then(|| normalized.to_string_lossy().into_owned())
+            }
+            None if collections.roots.len() == 1 => {
+                collections.roots.iter().next().map(|root| root.to_string_lossy().into_owned())
+            }
+            None => None,
+        }
+    } else {
+        None
+    };
     LibraryListing {
         books: result
             .books
@@ -2330,6 +2351,8 @@ fn build_listing(
             .groups
             .into_iter()
             .map(|group| LibraryGroup {
+                linked: query.browse == LibraryBrowse::Folders
+                    && verso_core::library::source::linked_folder(std::path::Path::new(&group.key)).is_some(),
                 key: group.key,
                 name: group.name,
                 book_count: u32::try_from(group.book_count).unwrap_or(u32::MAX),
@@ -2341,6 +2364,7 @@ fn build_listing(
             })
             .collect(),
         series_order: result.series_order,
+        folder,
     }
 }
 
@@ -3441,7 +3465,7 @@ pub(crate) mod tests {
         let library = app.library().unwrap();
         let listing = |id| LibraryEvent::Listing {
             request_id: id,
-            listing: LibraryListing { books: Vec::new(), groups: Vec::new(), series_order: false },
+            listing: LibraryListing { books: Vec::new(), groups: Vec::new(), series_order: false, folder: None },
         };
         let home = library.bridge.issue(Lane::HomeQuery);
         let old_library = library.bridge.issue(Lane::LibraryQuery);

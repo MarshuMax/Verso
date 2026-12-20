@@ -12,6 +12,9 @@ import app.versoreader.shared.core.LibraryGroupSort
 import app.versoreader.shared.core.LibraryQuery
 import app.versoreader.shared.core.LibraryQuerySource
 import app.versoreader.shared.core.LibrarySort
+import app.versoreader.shared.core.LinkedFileChange
+import app.versoreader.shared.core.LinkedFileEdit
+import app.versoreader.shared.core.LinkedFileTarget
 import app.versoreader.shared.core.VersoCore
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
@@ -78,6 +81,8 @@ data class LibraryUiState(
     val path: List<LibrarySegment> = emptyList(),
     /** Each tab keeps its own nested path while another tab is open. */
     val paths: Map<LibraryBrowse, List<LibrarySegment>> = emptyMap(),
+    /** Folders: the core-resolved folder path, including a single root shown at the top. */
+    val currentFolder: String? = null,
     val sort: LibrarySort = LibrarySort.Title,
     /** The current view's group sort; each tab keeps its own in [groupSorts]. */
     val groupSort: LibraryGroupSort = LibraryGroupSort.Name,
@@ -269,6 +274,7 @@ class LibraryViewModel(private val core: VersoCore) : ViewModel() {
                     books = visible,
                     groups = listing.groups,
                     seriesOrder = listing.seriesOrder,
+                    currentFolder = listing.folder,
                     selectedBookIds = prunedBooks,
                     selectedGroupKeys = prunedGroups,
                 )
@@ -305,10 +311,12 @@ class LibraryViewModel(private val core: VersoCore) : ViewModel() {
         }
         _state.update { state ->
             val paths = state.paths + (state.browse to state.path)
+            val nextPath = paths[browse] ?: emptyList()
             state.copy(
                 browse = browse,
-                path = paths[browse] ?: emptyList(),
+                path = nextPath,
                 paths = paths,
+                currentFolder = if (browse == LibraryBrowse.Folders) nextPath.lastOrNull()?.key else null,
                 books = null,
                 groups = emptyList(),
                 seriesOrder = false,
@@ -330,6 +338,7 @@ class LibraryViewModel(private val core: VersoCore) : ViewModel() {
             state.copy(
                 path = path,
                 paths = state.paths + (state.browse to path),
+                currentFolder = if (state.browse == LibraryBrowse.Folders) path.lastOrNull()?.key else null,
                 books = null,
                 groups = emptyList(),
                 seriesOrder = false,
@@ -360,6 +369,7 @@ class LibraryViewModel(private val core: VersoCore) : ViewModel() {
             state.copy(
                 path = nextPath,
                 paths = state.paths + (state.browse to nextPath),
+                currentFolder = if (state.browse == LibraryBrowse.Folders) nextPath.lastOrNull()?.key else state.currentFolder,
                 books = null,
                 groups = emptyList(),
                 seriesOrder = false,
@@ -430,6 +440,67 @@ class LibraryViewModel(private val core: VersoCore) : ViewModel() {
         return state.groups.filter { it.key in keys }
     }
 
+    /** Applies a linked file edit: moves the visible path, closes deleted details and refreshes. */
+    fun onLinkedFileChange(change: LinkedFileChange) {
+        val deleted = change.deletedIds.toSet()
+        if (change.edits.isNotEmpty()) {
+            _state.update { current ->
+                val foldersPath = if (current.browse == LibraryBrowse.Folders) {
+                    current.path
+                } else {
+                    current.paths[LibraryBrowse.Folders].orEmpty()
+                }
+                val rewritten = rewriteFolderPath(foldersPath, change.edits)
+                val newPath = if (current.browse == LibraryBrowse.Folders) rewritten else current.path
+                val newPaths = if (current.browse == LibraryBrowse.Folders ||
+                    current.paths.containsKey(LibraryBrowse.Folders)
+                ) {
+                    current.paths + (LibraryBrowse.Folders to rewritten)
+                } else {
+                    current.paths
+                }
+                current.copy(
+                    path = newPath,
+                    paths = newPaths,
+                    currentFolder = if (current.browse == LibraryBrowse.Folders) {
+                        rewritten.lastOrNull()?.key ?: current.currentFolder
+                    } else {
+                        current.currentFolder
+                    },
+                )
+            }
+        }
+        if (deleted.isNotEmpty()) {
+            val openDetails = _state.value.detailsBook?.id
+            if (openDetails != null && openDetails in deleted) {
+                detailsSequence++
+                detailsOrigin = null
+                drill = null
+                _state.update { current ->
+                    if (current.detailsBook?.id == openDetails) {
+                        current.copy(
+                            detailsBook = null,
+                            details = null,
+                            detailsLoading = false,
+                            fromDetails = false,
+                        )
+                    } else {
+                        current
+                    }
+                }
+            }
+            _state.update { current ->
+                current.copy(books = current.books?.filterNot { it.id in deleted })
+            }
+        }
+        cancelSelection()
+        refreshListing()
+        val details = _state.value.detailsBook
+        if (details != null && details.id !in deleted) {
+            reloadDetails(details.id)
+        }
+    }
+
     /** Refreshes the listing and open details after a book or collection action. */
     fun onAfterMutation(deletedCollectionId: String? = null) {
         cancelSelection()
@@ -496,6 +567,7 @@ class LibraryViewModel(private val core: VersoCore) : ViewModel() {
                 browse = browse,
                 path = path,
                 paths = current.paths + (browse to path),
+                currentFolder = if (browse == LibraryBrowse.Folders) path.lastOrNull()?.key else null,
                 books = null,
                 groups = emptyList(),
                 seriesOrder = false,
@@ -521,6 +593,7 @@ class LibraryViewModel(private val core: VersoCore) : ViewModel() {
                 browse = restored.browse,
                 path = restored.path,
                 paths = restored.paths,
+                currentFolder = if (restored.browse == LibraryBrowse.Folders) restored.path.lastOrNull()?.key else null,
                 sort = restored.sort,
                 groupSort = restored.groupSort,
                 groupSorts = restored.groupSorts,
@@ -863,4 +936,38 @@ class LibraryViewModel(private val core: VersoCore) : ViewModel() {
     private companion object {
         const val QUERY_DEBOUNCE_MS = 150L
     }
+}
+
+/** Rewrites a visible Folders path when original folders are renamed or moved. */
+internal fun rewriteFolderPath(path: List<LibrarySegment>, edits: List<LinkedFileEdit>): List<LibrarySegment> {
+    var result = path
+    for (edit in edits) {
+        val target = edit.target as? LinkedFileTarget.Folder ?: continue
+        val moved = edit.result as? LinkedFileTarget.Folder ?: continue
+        val from = target.path.trimEnd('/')
+        val to = moved.path.trimEnd('/')
+        if (from.isEmpty() || from == to) continue
+        val rootKey = linkedRootOf(from) ?: continue
+        if (to != rootKey && !to.startsWith("$rootKey/")) continue
+        val match = result.indexOfFirst { it.key == from || it.key.startsWith("$from/") }
+        if (match < 0) continue
+        val byKey = result.associateBy { it.key }
+        val includeRoot = result.firstOrNull()?.key == rootKey
+        val newChain = buildList {
+            if (includeRoot) add(result.first())
+            if (to != rootKey) {
+                var key = rootKey
+                for (part in to.removePrefix("$rootKey/").split('/')) {
+                    if (part.isEmpty()) continue
+                    key = "$key/$part"
+                    add(LibrarySegment(key = key, name = byKey[key]?.name ?: part))
+                }
+            }
+        }
+        val tail = result.drop(match + 1).map { segment ->
+            segment.copy(key = to + segment.key.removePrefix(from))
+        }
+        result = newChain + tail
+    }
+    return result
 }

@@ -41,6 +41,8 @@ pub(crate) enum Lane {
     LibraryQuery,
     /// A Home query; separate from Library listings so neither supersedes the other.
     HomeQuery,
+    /// A folder query for the file manager's destination chooser.
+    FilesQuery,
     Details,
     Test,
 }

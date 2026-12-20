@@ -15,14 +15,25 @@ import app.versoreader.shared.core.LibraryBrowse
 import app.versoreader.shared.core.LibraryEvent
 import app.versoreader.shared.core.LibraryGroup
 import app.versoreader.shared.core.LibraryListing
+import app.versoreader.shared.core.LibraryQuerySource
 import app.versoreader.shared.core.LibrarySnapshot
+import app.versoreader.shared.core.LinkedDeletePreview
+import app.versoreader.shared.core.LinkedFileChange
+import app.versoreader.shared.core.LinkedFileEdit
+import app.versoreader.shared.core.LinkedFileError
+import app.versoreader.shared.core.LinkedFileFailure
+import app.versoreader.shared.core.LinkedFileTarget
 import app.versoreader.shared.test.FakeVersoCore
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import kotlin.test.AfterTest
@@ -359,6 +370,539 @@ class BookActionsViewModelTest {
         assertTrue(library.state.value.path.isEmpty())
         library.viewModelScope.cancel()
     }
+
+    @Test
+    fun fileSelectionsIdentifyOriginalsCopiesRootsAndMixedBlocks() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val local = book("l1", "Local Copy", linked = false)
+        val linked = book("k1", "Original", linked = true)
+        val rootKey = "/verso-linked/store/tree"
+        val copyFolder = LibraryGroup("/books/Copy", "Copy", bookCount = 1)
+        val linkedFolder = LibraryGroup("$rootKey/Alpha", "Alpha", bookCount = 1, linked = true)
+        val root = LibraryGroup(rootKey, "Store", bookCount = 1, linked = true)
+        core.onScopeBooks = { query ->
+            when (query.folder) {
+                "/books/Copy" -> listOf(local)
+                "$rootKey/Alpha", rootKey -> listOf(linked)
+                else -> emptyList()
+            }
+        }
+        val viewModel = BookActionsViewModel(core)
+
+        viewModel.openSelectionActions(LibraryBrowse.Folders, emptyList(), emptyList(), listOf(copyFolder))
+        advanceUntilIdle()
+        val copy = assertIs<ActionsSheet.BatchMenu>(viewModel.state.value.sheet)
+        assertEquals(FileSelectionSummary(copyFolders = 1), copy.files.summary)
+        assertEquals(FileMoveBlock.Copies, copy.files.moveBlock)
+        assertNull(copy.files.deleteBlock)
+        assertTrue(copy.files.hasFileActions)
+        assertFalse(copy.files.canDeleteOriginals)
+        assertEquals(emptyList(), copy.files.linkedTargets)
+        assertTrue(copy.allowFileDelete)
+        assertEquals(listOf("l1"), copy.books.map { it.id })
+
+        viewModel.openSelectionActions(LibraryBrowse.Folders, emptyList(), emptyList(), listOf(root))
+        advanceUntilIdle()
+        val rootSheet = assertIs<ActionsSheet.BatchMenu>(viewModel.state.value.sheet)
+        assertEquals(FileSelectionSummary(originalFolders = 1), rootSheet.files.summary)
+        assertEquals(FileMoveBlock.Root, rootSheet.files.moveBlock)
+        assertEquals(FileDeleteBlock.Root, rootSheet.files.deleteBlock)
+        assertFalse(rootSheet.files.canDeleteOriginals)
+
+        viewModel.openSelectionActions(LibraryBrowse.Folders, emptyList(), emptyList(), listOf(linkedFolder))
+        advanceUntilIdle()
+        val original = assertIs<ActionsSheet.BatchMenu>(viewModel.state.value.sheet)
+        assertEquals(FileSelectionSummary(originalFolders = 1), original.files.summary)
+        assertNull(original.files.moveBlock)
+        assertNull(original.files.deleteBlock)
+        assertTrue(original.files.canDeleteOriginals)
+        assertEquals(listOf(LinkedFileTarget.Folder(linkedFolder.key)), original.files.linkedTargets)
+
+        viewModel.openSelectionActions(
+            LibraryBrowse.Folders,
+            emptyList(),
+            emptyList(),
+            listOf(linkedFolder, copyFolder),
+        )
+        advanceUntilIdle()
+        val mixedGroups = assertIs<ActionsSheet.BatchMenu>(viewModel.state.value.sheet)
+        assertEquals(FileMoveBlock.Mixed, mixedGroups.files.moveBlock)
+        assertEquals(FileDeleteBlock.Mixed, mixedGroups.files.deleteBlock)
+        assertFalse(mixedGroups.files.canDeleteOriginals)
+
+        viewModel.openSelectionActions(
+            LibraryBrowse.AllBooks,
+            emptyList(),
+            listOf(linked, local),
+            emptyList(),
+        )
+        advanceUntilIdle()
+        val mixedBooks = assertIs<ActionsSheet.BatchMenu>(viewModel.state.value.sheet)
+        assertEquals(FileSelectionSummary(originalBooks = 1, copyBooks = 1), mixedBooks.files.summary)
+        assertEquals(FileMoveBlock.Mixed, mixedBooks.files.moveBlock)
+        assertEquals(FileDeleteBlock.Mixed, mixedBooks.files.deleteBlock)
+        assertFalse(mixedBooks.files.canDeleteOriginals)
+        assertFalse(mixedBooks.allowFileDelete)
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun linkedDeletePreviewBlocksFoldersCancelsSafelyAndHandlesConfirmErrors() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val changes = mutableListOf<LinkedFileChange>()
+        val viewModel = BookActionsViewModel(core, onLinkedFilesChanged = { changes += it })
+        val folder = LinkedFileTarget.Folder("/verso-linked/store/tree/Alpha")
+
+        // Dismissing while the preview is in flight ignores its later result.
+        viewModel.openDeleteLinked(listOf(folder), SelectionTitle.Single("Alpha"))
+        advanceUntilIdle()
+        val cancelledPreview = core.lastLinkedPreviewRequest!!
+        assertEquals(listOf(listOf<LinkedFileTarget>(folder)), core.linkedDeletePreviews)
+        assertIs<ActionsSheet.PendingDelete>(viewModel.state.value.sheet)
+        viewModel.dismissSheet()
+        core.libraryEvents.tryEmit(
+            LibraryEvent.LinkedFileEdited(
+                requestId = cancelledPreview,
+                change = linkedChange(preview = LinkedDeletePreview(books = 1, folders = 1, confirmation = null)),
+                error = null,
+            ),
+        )
+        advanceUntilIdle()
+        assertNull(viewModel.state.value.sheet)
+        assertNull(viewModel.state.value.notice)
+        assertTrue(changes.isEmpty())
+
+        // A preview with no confirmation explains why folders cannot be deleted.
+        viewModel.openDeleteLinked(listOf(folder), SelectionTitle.Single("Alpha"))
+        advanceUntilIdle()
+        val blockedPreview = core.lastLinkedPreviewRequest!!
+        core.libraryEvents.tryEmit(
+            LibraryEvent.LinkedFileEdited(
+                requestId = blockedPreview,
+                change = linkedChange(preview = LinkedDeletePreview(books = 1, folders = 1, confirmation = null)),
+                error = null,
+            ),
+        )
+        advanceUntilIdle()
+        val blocked = assertIs<ActionsSheet.DeleteBlocked>(viewModel.state.value.sheet)
+        assertEquals(1, blocked.preview.folders)
+        assertEquals(1, blocked.preview.books)
+        viewModel.confirmDeleteLinked()
+        assertTrue(core.linkedDeleteConfirms.isEmpty())
+        viewModel.dismissSheet()
+
+        // Preview errors surface a readable notice and close the pending sheet.
+        viewModel.openDeleteLinked(
+            listOf(LinkedFileTarget.Folder("/verso-linked/store/tree")),
+            SelectionTitle.Single("Store"),
+        )
+        advanceUntilIdle()
+        val failedPreview = core.lastLinkedPreviewRequest!!
+        core.libraryEvents.tryEmit(
+            LibraryEvent.LinkedFileEdited(
+                requestId = failedPreview,
+                change = null,
+                error = LinkedFileError.RootProtected,
+            ),
+        )
+        advanceUntilIdle()
+        assertNull(viewModel.state.value.sheet)
+        assertEquals("file-error-root", viewModel.state.value.notice?.messageId)
+
+        // Dismissing a confirmation posts nothing.
+        val target = LinkedFileTarget.Book("k1")
+        viewModel.openDeleteLinked(listOf(target), SelectionTitle.Single("Original"))
+        advanceUntilIdle()
+        val previewReq = core.lastLinkedPreviewRequest!!
+        core.libraryEvents.tryEmit(
+            LibraryEvent.LinkedFileEdited(
+                requestId = previewReq,
+                change = linkedChange(preview = LinkedDeletePreview(books = 1, folders = 0, confirmation = 77L)),
+                error = null,
+            ),
+        )
+        advanceUntilIdle()
+        assertEquals(77L, assertIs<ActionsSheet.ConfirmLinkedDelete>(viewModel.state.value.sheet).preview.confirmation)
+        viewModel.dismissSheet()
+        assertTrue(core.linkedDeleteConfirms.isEmpty())
+
+        // Confirming deletes one original book and reports its count.
+        viewModel.openDeleteLinked(listOf(target), SelectionTitle.Single("Original"))
+        advanceUntilIdle()
+        val previewReq2 = core.lastLinkedPreviewRequest!!
+        core.libraryEvents.tryEmit(
+            LibraryEvent.LinkedFileEdited(
+                requestId = previewReq2,
+                change = linkedChange(preview = LinkedDeletePreview(books = 1, folders = 0, confirmation = 78L)),
+                error = null,
+            ),
+        )
+        advanceUntilIdle()
+        viewModel.confirmDeleteLinked()
+        advanceUntilIdle()
+        assertEquals(listOf(78L), core.linkedDeleteConfirms)
+        assertNull(viewModel.state.value.sheet)
+        val confirmReq = core.lastLinkedConfirmRequest!!
+        val deleted = linkedChange(deletedIds = listOf("k1"))
+        core.libraryEvents.tryEmit(LibraryEvent.LinkedFileEdited(confirmReq, deleted, null))
+        advanceUntilIdle()
+        assertEquals(listOf(deleted), changes)
+        assertEquals("file-deleted", viewModel.state.value.notice?.messageId)
+        assertEquals(1L, viewModel.state.value.notice?.count)
+        assertNull(viewModel.state.value.notice?.undo)
+
+        // A confirm that cannot start or fails reports it without pretending success.
+        viewModel.openDeleteLinked(listOf(target), SelectionTitle.Single("Original"))
+        advanceUntilIdle()
+        val previewReq3 = core.lastLinkedPreviewRequest!!
+        core.libraryEvents.tryEmit(
+            LibraryEvent.LinkedFileEdited(
+                requestId = previewReq3,
+                change = linkedChange(preview = LinkedDeletePreview(books = 1, folders = 0, confirmation = 79L)),
+                error = null,
+            ),
+        )
+        advanceUntilIdle()
+        core.linkedFileRequestsAvailable = false
+        viewModel.confirmDeleteLinked()
+        advanceUntilIdle()
+        assertEquals("file-error-failed", viewModel.state.value.notice?.messageId)
+        core.linkedFileRequestsAvailable = true
+
+        viewModel.openDeleteLinked(listOf(target), SelectionTitle.Single("Original"))
+        advanceUntilIdle()
+        val previewReq4 = core.lastLinkedPreviewRequest!!
+        core.libraryEvents.tryEmit(
+            LibraryEvent.LinkedFileEdited(
+                requestId = previewReq4,
+                change = linkedChange(preview = LinkedDeletePreview(books = 1, folders = 0, confirmation = 80L)),
+                error = null,
+            ),
+        )
+        advanceUntilIdle()
+        viewModel.confirmDeleteLinked()
+        advanceUntilIdle()
+        val failedConfirm = core.lastLinkedConfirmRequest!!
+        core.libraryEvents.tryEmit(
+            LibraryEvent.LinkedFileEdited(failedConfirm, null, LinkedFileError.Access),
+        )
+        advanceUntilIdle()
+        assertEquals("file-error-access", viewModel.state.value.notice?.messageId)
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun newFolderAndRenameShowInlineErrorsAndRefreshEvenAfterCancel() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val changes = mutableListOf<LinkedFileChange>()
+        val viewModel = BookActionsViewModel(core, onLinkedFilesChanged = { changes += it })
+        val root = "/verso-linked/store/tree"
+        val alpha = "$root/Alpha"
+
+        viewModel.openNewFolder(root, "Store")
+        viewModel.updateNewFolderName("   ")
+        viewModel.submitNewFolder()
+        assertTrue(core.linkedFolderCreates.isEmpty())
+        assertEquals(
+            LinkedFileError.InvalidName,
+            assertIs<ActionsSheet.NewFolder>(viewModel.state.value.sheet).error,
+        )
+        viewModel.updateNewFolderName("Fresh")
+        assertNull(assertIs<ActionsSheet.NewFolder>(viewModel.state.value.sheet).error)
+        viewModel.submitNewFolder()
+        advanceUntilIdle()
+        assertEquals(listOf(root to "Fresh"), core.linkedFolderCreates)
+        val createReq = core.lastLinkedCreateRequest!!
+
+        // Dismissed create still refreshes the listing when it succeeds, without reopening UI.
+        viewModel.dismissSheet()
+        val created = linkedChange(
+            edits = listOf(
+                LinkedFileEdit(
+                    LinkedFileTarget.Folder("$root/Fresh"),
+                    LinkedFileTarget.Folder("$root/Fresh"),
+                ),
+            ),
+        )
+        core.libraryEvents.tryEmit(LibraryEvent.LinkedFileEdited(createReq, created, null))
+        advanceUntilIdle()
+        assertNull(viewModel.state.value.sheet)
+        assertEquals(listOf(created), changes)
+        assertNull(viewModel.state.value.notice)
+
+        // Backend conflicts stay inline until the name changes.
+        viewModel.openNewFolder(root, "Store")
+        viewModel.updateNewFolderName("Fresh")
+        viewModel.submitNewFolder()
+        advanceUntilIdle()
+        val duplicateReq = core.lastLinkedCreateRequest!!
+        core.libraryEvents.tryEmit(LibraryEvent.LinkedFileEdited(duplicateReq, null, LinkedFileError.AlreadyExists))
+        advanceUntilIdle()
+        val duplicateSheet = assertIs<ActionsSheet.NewFolder>(viewModel.state.value.sheet)
+        assertFalse(duplicateSheet.busy)
+        assertEquals(LinkedFileError.AlreadyExists, duplicateSheet.error)
+        viewModel.dismissSheet()
+
+        // Unchanged rename closes without a request; root rename is unavailable.
+        viewModel.openRenameFolder(alpha, "Alpha")
+        viewModel.submitRenameFolder()
+        assertNull(viewModel.state.value.sheet)
+        assertTrue(core.linkedFolderRenames.isEmpty())
+        viewModel.openRenameFolder(root, "Store")
+        assertNull(viewModel.state.value.sheet)
+
+        viewModel.openRenameFolder(alpha, "Alpha")
+        viewModel.updateRenameFolderName("Beta")
+        viewModel.submitRenameFolder()
+        advanceUntilIdle()
+        assertEquals(listOf(alpha to "Beta"), core.linkedFolderRenames)
+        val renameReq = core.lastLinkedRenameRequest!!
+        core.libraryEvents.tryEmit(LibraryEvent.LinkedFileEdited(renameReq, null, LinkedFileError.AlreadyExists))
+        advanceUntilIdle()
+        assertEquals(
+            LinkedFileError.AlreadyExists,
+            assertIs<ActionsSheet.RenameFolder>(viewModel.state.value.sheet).error,
+        )
+        viewModel.updateRenameFolderName("Gamma")
+        viewModel.submitRenameFolder()
+        advanceUntilIdle()
+        val renameReq2 = core.lastLinkedRenameRequest!!
+        val renamed = linkedChange(
+            edits = listOf(
+                LinkedFileEdit(LinkedFileTarget.Folder(alpha), LinkedFileTarget.Folder("$root/Gamma")),
+            ),
+            undo = renameReq2,
+        )
+        core.libraryEvents.tryEmit(LibraryEvent.LinkedFileEdited(renameReq2, renamed, null))
+        advanceUntilIdle()
+        assertNull(viewModel.state.value.sheet)
+        assertEquals(renamed, changes.last())
+        assertEquals("file-folder-renamed", viewModel.state.value.notice?.messageId)
+        assertEquals(UndoKind.File(renameReq2), viewModel.state.value.notice?.undo)
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun moveChooserCancelsStaleListingsMovesAndUndoes() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val changes = mutableListOf<LinkedFileChange>()
+        val root = "/verso-linked/store/tree"
+        val alpha = "$root/Alpha"
+        val target = "$root/Target"
+        val gate = CompletableDeferred<LibraryListing>()
+        var holdListing = false
+        core.onLibraryListing = { query, source ->
+            assertEquals(LibraryQuerySource.Files, source)
+            if (holdListing) {
+                holdListing = false
+                withContext(NonCancellable) { gate.await() }
+            }
+            when (query.folder) {
+                root -> LibraryListing(
+                    books = emptyList(),
+                    groups = listOf(
+                        LibraryGroup(alpha, "Alpha", bookCount = 0, linked = true),
+                        LibraryGroup(target, "Target", bookCount = 0, linked = true),
+                    ),
+                )
+                target -> LibraryListing(
+                    books = emptyList(),
+                    groups = listOf(LibraryGroup("$target/Child", "Child", bookCount = 0, linked = true)),
+                )
+                else -> LibraryListing(emptyList(), emptyList())
+            }
+        }
+        val viewModel = BookActionsViewModel(core, onLinkedFilesChanged = { changes += it })
+
+        holdListing = true
+        viewModel.openMoveFolder(alpha, "Alpha")
+        runCurrent()
+        val loadingSheet = assertIs<ActionsSheet.MoveItems>(viewModel.state.value.sheet)
+        assertEquals(root, loadingSheet.destination)
+        assertTrue(loadingSheet.loading)
+        viewModel.dismissSheet()
+        gate.complete(LibraryListing(emptyList(), emptyList()))
+        advanceUntilIdle()
+        assertNull(viewModel.state.value.sheet)
+
+        viewModel.openMoveFolder(alpha, "Alpha")
+        advanceUntilIdle()
+        val atRoot = assertIs<ActionsSheet.MoveItems>(viewModel.state.value.sheet)
+        assertFalse(atRoot.loading)
+        assertEquals(listOf(target), atRoot.folders.map { it.key })
+        viewModel.submitMove()
+        assertTrue(core.linkedItemMoves.isEmpty())
+
+        viewModel.navigateMoveTo(target)
+        advanceUntilIdle()
+        val atTarget = assertIs<ActionsSheet.MoveItems>(viewModel.state.value.sheet)
+        assertEquals(target, atTarget.destination)
+        assertEquals(listOf("$target/Child"), atTarget.folders.map { it.key })
+        viewModel.submitMove()
+        advanceUntilIdle()
+        assertEquals(
+            listOf<Pair<List<LinkedFileTarget>, String>>(listOf(LinkedFileTarget.Folder(alpha)) to target),
+            core.linkedItemMoves,
+        )
+        assertTrue(assertIs<ActionsSheet.MoveItems>(viewModel.state.value.sheet).busy)
+        viewModel.submitMove()
+        advanceUntilIdle()
+        assertEquals(1, core.linkedItemMoves.size)
+        val moveReq = core.lastLinkedMoveRequest!!
+        val moved = linkedChange(
+            edits = listOf(
+                LinkedFileEdit(LinkedFileTarget.Folder(alpha), LinkedFileTarget.Folder("$target/Alpha")),
+            ),
+            undo = moveReq,
+        )
+        core.libraryEvents.tryEmit(LibraryEvent.LinkedFileEdited(moveReq, moved, null))
+        advanceUntilIdle()
+        assertNull(viewModel.state.value.sheet)
+        assertEquals(listOf(moved), changes)
+        assertEquals("file-moved", viewModel.state.value.notice?.messageId)
+        assertEquals(UndoKind.File(moveReq), viewModel.state.value.notice?.undo)
+
+        viewModel.undo(UndoKind.File(moveReq))
+        advanceUntilIdle()
+        assertEquals(listOf(moveReq), core.linkedFileUndos)
+        val undoReq = core.lastLinkedUndoRequest!!
+        val undone = linkedChange(
+            edits = listOf(
+                LinkedFileEdit(LinkedFileTarget.Folder("$target/Alpha"), LinkedFileTarget.Folder(alpha)),
+            ),
+        )
+        core.libraryEvents.tryEmit(LibraryEvent.LinkedFileEdited(undoReq, undone, null))
+        advanceUntilIdle()
+        assertEquals(undone, changes.last())
+        assertEquals("file-undone", viewModel.state.value.notice?.messageId)
+        assertNull(viewModel.state.value.notice?.undo)
+
+        viewModel.undo(UndoKind.File(moveReq))
+        advanceUntilIdle()
+        val staleUndo = core.lastLinkedUndoRequest!!
+        val changesBeforeStale = changes.size
+        core.libraryEvents.tryEmit(LibraryEvent.LinkedFileEdited(staleUndo, null, null))
+        advanceUntilIdle()
+        assertEquals("file-undone", viewModel.state.value.notice?.messageId)
+        assertEquals(changesBeforeStale, changes.size)
+
+        // A move that reports only a conflict failure surfaces that error and offers no Undo.
+        viewModel.openMoveFolder(alpha, "Alpha")
+        advanceUntilIdle()
+        viewModel.navigateMoveTo(target)
+        advanceUntilIdle()
+        viewModel.submitMove()
+        advanceUntilIdle()
+        val conflictReq = core.lastLinkedMoveRequest!!
+        core.libraryEvents.tryEmit(
+            LibraryEvent.LinkedFileEdited(
+                conflictReq,
+                linkedChange(
+                    failures = listOf(
+                        LinkedFileFailure(LinkedFileTarget.Folder(alpha), LinkedFileError.AlreadyExists),
+                    ),
+                ),
+                null,
+            ),
+        )
+        advanceUntilIdle()
+        assertNull(viewModel.state.value.sheet)
+        assertEquals("file-error-exists", viewModel.state.value.notice?.messageId)
+        assertNull(viewModel.state.value.notice?.undo)
+
+        // New folder inside the chooser returns there, and creating one defers to the new destination.
+        viewModel.openMoveFolder(alpha, "Alpha")
+        advanceUntilIdle()
+        viewModel.openNewFolderFromMove()
+        assertEquals(root, assertIs<ActionsSheet.NewFolder>(viewModel.state.value.sheet).parent)
+        viewModel.dismissSheet()
+        assertEquals(root, assertIs<ActionsSheet.MoveItems>(viewModel.state.value.sheet).destination)
+        viewModel.openNewFolderFromMove()
+        viewModel.updateNewFolderName("Created")
+        viewModel.submitNewFolder()
+        advanceUntilIdle()
+        val createReq = core.lastLinkedCreateRequest!!
+        core.libraryEvents.tryEmit(
+            LibraryEvent.LinkedFileEdited(
+                createReq,
+                linkedChange(
+                    edits = listOf(
+                        LinkedFileEdit(
+                            LinkedFileTarget.Folder("$root/Created"),
+                            LinkedFileTarget.Folder("$root/Created"),
+                        ),
+                    ),
+                ),
+                null,
+            ),
+        )
+        advanceUntilIdle()
+        val movedDestination = assertIs<ActionsSheet.MoveItems>(viewModel.state.value.sheet)
+        assertEquals("$root/Created", movedDestination.destination)
+        assertFalse(movedDestination.loading)
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun linkedFileErrorsAndUnavailableRequestsAreExplained() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val viewModel = BookActionsViewModel(core)
+        val root = "/verso-linked/store/tree"
+
+        core.linkedFileRequestsAvailable = false
+        viewModel.openNewFolder(root, null)
+        viewModel.updateNewFolderName("X")
+        viewModel.submitNewFolder()
+        advanceUntilIdle()
+        val failedNew = assertIs<ActionsSheet.NewFolder>(viewModel.state.value.sheet)
+        assertFalse(failedNew.busy)
+        assertEquals(LinkedFileError.Failed("unavailable"), failedNew.error)
+        viewModel.dismissSheet()
+
+        viewModel.openDeleteLinked(
+            listOf(LinkedFileTarget.Book("k1")),
+            SelectionTitle.Single("Book"),
+        )
+        advanceUntilIdle()
+        assertNull(viewModel.state.value.sheet)
+        assertEquals("file-error-failed", viewModel.state.value.notice?.messageId)
+
+        assertEquals("file-error-not-linked", linkedErrorMessageId(LinkedFileError.NotLinked))
+        assertEquals("file-error-invalid-name", linkedErrorMessageId(LinkedFileError.InvalidName))
+        assertEquals("file-error-root", linkedErrorMessageId(LinkedFileError.RootProtected))
+        assertEquals("file-error-exists", linkedErrorMessageId(LinkedFileError.AlreadyExists))
+        assertEquals("file-error-already-here", linkedErrorMessageId(LinkedFileError.AlreadyHere))
+        assertEquals("file-error-unsupported", linkedErrorMessageId(LinkedFileError.Unsupported))
+        assertEquals("file-error-inside-itself", linkedErrorMessageId(LinkedFileError.InsideItself))
+        assertEquals("file-error-not-found", linkedErrorMessageId(LinkedFileError.NotFound))
+        assertEquals("file-error-access", linkedErrorMessageId(LinkedFileError.Access))
+        assertEquals("file-error-unverifiable", linkedErrorMessageId(LinkedFileError.Unverifiable))
+        assertEquals("file-error-stale", linkedErrorMessageId(LinkedFileError.Stale))
+        assertEquals("file-error-failed", linkedErrorMessageId(LinkedFileError.Failed("x")))
+        assertEquals("file-move-copy-note", fileMoveBlockMessageId(FileMoveBlock.Copies))
+        assertEquals("file-move-mixed-note", fileMoveBlockMessageId(FileMoveBlock.Mixed))
+        assertEquals("file-move-tree-note", fileMoveBlockMessageId(FileMoveBlock.DifferentTrees))
+        assertEquals("file-move-root-note", fileMoveBlockMessageId(FileMoveBlock.Root))
+        assertEquals("file-move-folders-note", fileMoveBlockMessageId(FileMoveBlock.NotFolders))
+        assertEquals("file-move-no-items-note", fileMoveBlockMessageId(FileMoveBlock.NoItems))
+        assertEquals("file-delete-mixed-hint", fileDeleteBlockMessageId(FileDeleteBlock.Mixed))
+        assertEquals("file-root-note", fileDeleteBlockMessageId(FileDeleteBlock.Root))
+        viewModel.viewModelScope.cancel()
+    }
+
+    private fun linkedChange(
+        preview: LinkedDeletePreview? = null,
+        deletedIds: List<String> = emptyList(),
+        edits: List<LinkedFileEdit> = emptyList(),
+        failures: List<LinkedFileFailure> = emptyList(),
+        undo: Long? = null,
+    ) = LinkedFileChange(
+        preview = preview,
+        deletedIds = deletedIds,
+        edits = edits,
+        failures = failures,
+        undo = undo,
+    )
 
     private fun book(
         id: String,
