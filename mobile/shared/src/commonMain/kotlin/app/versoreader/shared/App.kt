@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -371,10 +372,12 @@ fun App(
                     }
                     var tab by rememberSaveable { mutableStateOf(Tab.Home) }
                     val pages = rememberSaveableStateHolder()
-                    // Going up a level drops its scroll, so the next group or search starts at the top.
-                    LaunchedEffect(libraryState.path.isEmpty(), libraryState.searchActive) {
-                        if (libraryState.path.isEmpty()) pages.removeState(Destination.Group.name)
-                        if (!libraryState.searchActive) pages.removeState(Destination.Search.name)
+                    val selectTab: (Tab) -> Unit = { next ->
+                        if (next != tab) {
+                            if (next != Tab.Library) libraryViewModel.dismissDrill()
+                            if (next != Tab.Home) homeViewModel.closeSearch()
+                        }
+                        tab = next
                     }
                     LaunchedEffect(homeState.search.active) {
                         if (!homeState.search.active) pages.removeState(Destination.HomeSearch.name)
@@ -485,9 +488,9 @@ fun App(
                                     }
                                     Destination.Library -> {
                                         if (libraryState.selectionActive) libraryViewModel.cancelSelection()
-                                        else if (!libraryViewModel.leaveLibrary()) tab = Tab.Home
+                                        else if (!libraryViewModel.leaveLibrary()) selectTab(Tab.Home)
                                     }
-                                    else -> tab = Tab.Home
+                                    else -> selectTab(Tab.Home)
                                 }
                             }) { pageMotion ->
                                 when (target.destination) {
@@ -635,61 +638,88 @@ fun App(
                                             }
                                         }
                                     }
-                                    else -> Scaffold(
-                                        contentWindowInsets = WindowInsets(0, 0, 0, 0),
-                                        bottomBar = {
-                                            TabBar(tab) { next ->
-                                                if (next != tab) {
-                                                    if (next != Tab.Library) libraryViewModel.dismissDrill()
-                                                    if (next != Tab.Home) homeViewModel.closeSearch()
-                                                }
-                                                tab = next
-                                            }
-                                        },
-                                    ) { padding ->
-                                        Box(Modifier.fillMaxSize().padding(padding).then(pageMotion)) {
-                                            pages.SaveableStateProvider(target.destination.name) {
-                                                if (target.destination == Destination.HomeSearch) {
-                                                    HomeSearchScreen(
-                                                        search = homeState.search,
-                                                        imageLoader = imageLoader,
-                                                        showFormatBadges = phoneSettings?.formatBadges ?: true,
-                                                        onBack = homeViewModel::closeSearch,
-                                                        onQueryChange = homeViewModel::setSearchQuery,
-                                                        onOpenBook = openBook,
-                                                        onShowDetails = { book ->
-                                                            bookActionsViewModel.openBookMenu(
-                                                                book = book,
-                                                                fromHome = true,
+                                    else -> {
+                                        val pagerState = rememberPagerState(initialPage = tab.ordinal) { Tab.entries.size }
+                                        Scaffold(
+                                            contentWindowInsets = WindowInsets(0, 0, 0, 0),
+                                            bottomBar = {
+                                                TabBar(
+                                                    tab = tab,
+                                                    position = if (target.destination == Destination.HomeSearch) {
+                                                        null
+                                                    } else {
+                                                        {
+                                                            pagerTabPosition(
+                                                                pagerState.currentPage,
+                                                                pagerState.currentPageOffsetFraction,
+                                                                Tab.entries.size,
                                                             )
-                                                        },
-                                                    )
+                                                        }
+                                                    },
+                                                    select = selectTab,
+                                                )
+                                            },
+                                        ) { padding ->
+                                            Box(Modifier.fillMaxSize().padding(padding).then(pageMotion)) {
+                                                if (target.destination == Destination.HomeSearch) {
+                                                    pages.SaveableStateProvider(Destination.HomeSearch.name) {
+                                                        HomeSearchScreen(
+                                                            search = homeState.search,
+                                                            imageLoader = imageLoader,
+                                                            showFormatBadges = phoneSettings?.formatBadges ?: true,
+                                                            onBack = homeViewModel::closeSearch,
+                                                            onQueryChange = homeViewModel::setSearchQuery,
+                                                            onOpenBook = openBook,
+                                                            onShowDetails = { book ->
+                                                                bookActionsViewModel.openBookMenu(
+                                                                    book = book,
+                                                                    fromHome = true,
+                                                                )
+                                                            },
+                                                        )
+                                                    }
                                                 } else {
-                                                    TabContent(
-                                                        tab, homeState, libraryState, discoveryState.importStatus, imageLoader,
-                                                        palette = palette,
-                                                        showReadingStats = phoneSettings?.showReadingStats ?: true,
-                                                        collectionPreviews = phoneSettings?.collectionPreviews ?: CollectionPreviews.Mosaics,
-                                                        showSeriesBadges = phoneSettings?.seriesBadges ?: true,
-                                                        showFormatBadges = phoneSettings?.formatBadges ?: true,
-                                                        library = libraryViewModel,
-                                                        bookActions = bookActionsViewModel,
-                                                        openBook = openBook,
-                                                        onRefreshReading = homeViewModel::refreshReading,
-                                                        onImport = importViewModel::importFromPicker,
-                                                        onChooseFolder = discoveryViewModel::addFolder,
-                                                        onOpenLibrary = { tab = Tab.Library },
-                                                        onSetShowReadingStats = settingsViewModel::setShowReadingStats,
-                                                        onOpenHomeAndLibrary = settingsViewModel::openHomeAndLibrary,
-                                                        onOpenStats = statsViewModel::open,
-                                                        onOpenDictionaries = dictionariesViewModel::open,
-                                                        onOpenSettings = settingsViewModel::openRoot,
-                                                        onOpenDiscovery = {
-                                                            homeViewModel.onDiscoveryOpened()
-                                                            settingsViewModel.openFilesAndDiscovery()
-                                                        },
-                                                        onOpenHomeSearch = homeViewModel::openSearch,
-                                                    )
+                                                    TabPager(
+                                                        state = pagerState,
+                                                        tab = tab,
+                                                        userScrollEnabled = canSwipeTabs(
+                                                            tab = tab,
+                                                            homeSearchActive = homeState.search.active,
+                                                            libraryPathNotEmpty = libraryState.path.isNotEmpty(),
+                                                            librarySearchActive = libraryState.searchActive,
+                                                            librarySelectionActive = libraryState.selectionActive,
+                                                            modal = modal,
+                                                        ),
+                                                        onTabSettled = selectTab,
+                                                    ) { page ->
+                                                        pages.SaveableStateProvider(page.name) {
+                                                            TabContent(
+                                                                page, homeState, libraryState, discoveryState.importStatus, imageLoader,
+                                                                palette = palette,
+                                                                showReadingStats = phoneSettings?.showReadingStats ?: true,
+                                                                collectionPreviews = phoneSettings?.collectionPreviews ?: CollectionPreviews.Mosaics,
+                                                                showSeriesBadges = phoneSettings?.seriesBadges ?: true,
+                                                                showFormatBadges = phoneSettings?.formatBadges ?: true,
+                                                                library = libraryViewModel,
+                                                                bookActions = bookActionsViewModel,
+                                                                openBook = openBook,
+                                                                onRefreshReading = homeViewModel::refreshReading,
+                                                                onImport = importViewModel::importFromPicker,
+                                                                onChooseFolder = discoveryViewModel::addFolder,
+                                                                onOpenLibrary = { selectTab(Tab.Library) },
+                                                                onSetShowReadingStats = settingsViewModel::setShowReadingStats,
+                                                                onOpenHomeAndLibrary = settingsViewModel::openHomeAndLibrary,
+                                                                onOpenStats = statsViewModel::open,
+                                                                onOpenDictionaries = dictionariesViewModel::open,
+                                                                onOpenSettings = settingsViewModel::openRoot,
+                                                                onOpenDiscovery = {
+                                                                    homeViewModel.onDiscoveryOpened()
+                                                                    settingsViewModel.openFilesAndDiscovery()
+                                                                },
+                                                                onOpenHomeSearch = homeViewModel::openSearch,
+                                                            )
+                                                        }
+                                                    }
                                                 }
                                             }
                                         }

@@ -705,6 +705,36 @@ class LibraryViewModelTest {
     }
 
     @Test
+    fun switchingTabsAfterOpeningAGroupFromDetailsClearsTheDrill() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val item = book("a", "Top book")
+        core.librarySnapshot.value = LibrarySnapshot(1, partial = false, cached = false, books = listOf(item))
+        val model = LibraryViewModel(core)
+        core.detailsById["a"] = BookDetails(
+            item,
+            BookStatus.Unread,
+            progress = 0,
+            lastOpened = 0,
+            finished = false,
+            folder = BookFolder("", emptyList()),
+        )
+        advanceUntilIdle()
+        model.openBook(item)
+        advanceUntilIdle()
+        model.openFromDetails(LibraryBrowse.Authors, listOf(LibrarySegment("auth-1", "Frank Herbert")))
+        advanceUntilIdle()
+        assertTrue(model.state.value.fromDetails)
+        model.goToPath(0)
+        advanceUntilIdle()
+        assertTrue(model.state.value.path.isEmpty())
+        assertTrue(model.state.value.fromDetails)
+        model.dismissDrill()
+        assertFalse(model.state.value.fromDetails)
+        assertFalse(model.leaveLibrary())
+        model.viewModelScope.cancel()
+    }
+
+    @Test
     fun setPathPersistsNewPathPrunesStaleSelectionClosesVanishedDetailsAndUpdatesRenamedCollection() = runTest(dispatcher) {
         val core = FakeVersoCore()
         val a = book("a", "Alpha")

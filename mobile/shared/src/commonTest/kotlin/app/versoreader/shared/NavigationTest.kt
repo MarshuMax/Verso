@@ -8,6 +8,9 @@ import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 class NavigationTest {
     @Test
@@ -93,16 +96,21 @@ class NavigationTest {
     }
 
     @Test
-    fun motionFollowsDepthAndReducedMotionSuppressesEveryDirection() {
+    fun motionFollowsDepthPagersOwnTabsAndReducedMotionSuppressesEveryDirection() {
         val path = listOf(
             Destination.Home, Destination.Search, Destination.Details, Destination.Reader,
             Destination.Dictionaries, Destination.Reader, Destination.Library, Destination.Library,
         ).map(::navTarget)
         assertEquals(
-            listOf(Motion.Tab, Motion.Push, Motion.Book, Motion.Push, Motion.Pop, Motion.Book, Motion.None),
+            listOf(Motion.None, Motion.Push, Motion.Book, Motion.Push, Motion.Pop, Motion.Book, Motion.None),
             path.zipWithNext { a, b -> a.motionTo(b, reduced = false) },
         )
+        assertEquals(Motion.None, navTarget(Destination.Home).motionTo(navTarget(Destination.Library), reduced = false))
+        assertEquals(Motion.None, navTarget(Destination.Library).motionTo(navTarget(Destination.Notes), reduced = false))
         path.zipWithNext().forEach { (a, b) -> assertEquals(Motion.None, a.motionTo(b, reduced = true)) }
+        assertTrue(shouldSnapPager(firstSync = true, reduced = false))
+        assertTrue(shouldSnapPager(firstSync = false, reduced = true))
+        assertFalse(shouldSnapPager(firstSync = false, reduced = false))
     }
 
     @Test
@@ -114,5 +122,112 @@ class NavigationTest {
             listOf(Motion.Push, Motion.Push, Motion.Pop, Motion.Pop),
             listOf(root, one, two, one, root).zipWithNext { a, b -> a.motionTo(b, reduced = false) },
         )
+    }
+
+    @Test
+    fun interruptedSwipeHasNoSideEffectsAndSettledSwipeReportsOnce() {
+        val coordinator = TabPagerCoordinator(Tab.Home)
+        coordinator.onUserDragStart()
+        assertNull(coordinator.onPagerState(settledPage = 0, isScrollInProgress = true))
+        assertNull(coordinator.onPagerState(settledPage = 0, isScrollInProgress = false))
+        assertEquals(Tab.Home, coordinator.selectedTab)
+
+        coordinator.onUserDragStart()
+        assertNull(coordinator.onPagerState(settledPage = 0, isScrollInProgress = true))
+        assertEquals(Tab.Library, coordinator.onPagerState(settledPage = 1, isScrollInProgress = false))
+        assertNull(coordinator.onPagerState(settledPage = 1, isScrollInProgress = false))
+        assertEquals(Tab.Library, coordinator.selectedTab)
+
+        coordinator.onModelTab(Tab.Library, settledPage = 1)
+        coordinator.onUserDragStart()
+        assertNull(coordinator.onPagerState(settledPage = 1, isScrollInProgress = true))
+        assertNull(coordinator.onPagerState(settledPage = 1, isScrollInProgress = false))
+        assertEquals(Tab.Library, coordinator.selectedTab)
+    }
+
+    @Test
+    fun rapidTapsStayWithTheModelAndUserDragInterruptsProgrammaticScroll() {
+        val coordinator = TabPagerCoordinator(Tab.Home)
+        coordinator.onModelTab(Tab.Notes, settledPage = 0)
+        coordinator.onModelTab(Tab.Library, settledPage = 0)
+        assertNull(coordinator.onPagerState(settledPage = 2, isScrollInProgress = false))
+        assertEquals(Tab.Library, coordinator.selectedTab)
+        assertNull(coordinator.onPagerState(settledPage = 1, isScrollInProgress = false))
+
+        coordinator.onModelTab(Tab.Notes, settledPage = 1)
+        coordinator.onModelTab(Tab.Home, settledPage = 1)
+        assertNull(coordinator.onPagerState(settledPage = 2, isScrollInProgress = false))
+        assertNull(coordinator.onPagerState(settledPage = 0, isScrollInProgress = false))
+        assertEquals(Tab.Home, coordinator.selectedTab)
+
+        coordinator.onModelTab(Tab.Notes, settledPage = 0)
+        coordinator.onUserDragStart()
+        assertEquals(Tab.Home, coordinator.onPagerState(settledPage = 0, isScrollInProgress = false))
+        assertEquals(Tab.Home, coordinator.selectedTab)
+    }
+
+    @Test
+    fun processRestoreNeverLetsAStalePagerOverrideTheModelTab() {
+        val restored = TabPagerCoordinator(Tab.Notes).apply {
+            onModelTab(Tab.Notes, settledPage = 0)
+        }
+        assertNull(restored.onPagerState(settledPage = 0, isScrollInProgress = false))
+        assertEquals(Tab.Notes, restored.selectedTab)
+        assertNull(restored.onPagerState(settledPage = 2, isScrollInProgress = false))
+        assertEquals(Tab.Notes, restored.selectedTab)
+
+        restored.onUserDragStart()
+        assertEquals(Tab.Library, restored.onPagerState(settledPage = 1, isScrollInProgress = false))
+    }
+
+    @Test
+    fun swipingIsDisabledInGroupsSearchSelectionAndModals() {
+        assertTrue(canSwipeTabs(Tab.Home, false, false, false, false))
+        assertFalse(canSwipeTabs(Tab.Home, homeSearchActive = true, false, false, false))
+        assertFalse(canSwipeTabs(Tab.Home, false, false, false, false, modal = true))
+
+        assertTrue(canSwipeTabs(Tab.Library, false, false, false, false))
+        assertFalse(canSwipeTabs(Tab.Library, false, libraryPathNotEmpty = true, false, false))
+        assertFalse(canSwipeTabs(Tab.Library, false, false, librarySearchActive = true, false))
+        assertFalse(canSwipeTabs(Tab.Library, false, false, false, librarySelectionActive = true))
+        assertFalse(canSwipeTabs(Tab.Library, false, false, false, false, modal = true))
+
+        assertTrue(canSwipeTabs(Tab.Notes, false, false, false, false))
+        assertFalse(canSwipeTabs(Tab.Notes, false, false, false, false, modal = true))
+    }
+
+    @Test
+    fun tabIndicatorFollowsFingerInLtrAndRtlAndClampsToEnds() {
+        assertEquals(0f, pagerTabPosition(0, -0.3f, 3))
+        assertEquals(0.4f, pagerTabPosition(0, 0.4f, 3), 1e-4f)
+        assertEquals(2f, pagerTabPosition(2, 0.5f, 3))
+
+        assertEquals(0f, tabBarStep(0f, 3, rtl = false))
+        assertEquals(0.4f, tabBarStep(0.4f, 3, rtl = false), 1e-4f)
+        assertEquals(2f, tabBarStep(2f, 3, rtl = false))
+
+        assertEquals(2f, tabBarStep(0f, 3, rtl = true))
+        assertEquals(1.6f, tabBarStep(0.4f, 3, rtl = true), 1e-4f)
+        assertEquals(1f, tabBarStep(1f, 3, rtl = true))
+        assertEquals(0f, tabBarStep(2f, 3, rtl = true))
+        assertEquals(2f, tabBarStep(-0.5f, 3, rtl = true))
+        assertEquals(0f, tabBarStep(2.5f, 3, rtl = true))
+    }
+
+    @Test
+    fun onlyTheSelectedSettledPageIsActiveForFocusAndTalkBack() {
+        assertTrue(isPagerPageActive(0, Tab.Home, settledPage = 0))
+        assertFalse(isPagerPageActive(1, Tab.Home, settledPage = 0))
+        assertFalse(isPagerPageActive(2, Tab.Home, settledPage = 0))
+
+        // While animating to Notes, neither the outgoing nor incoming page takes focus.
+        assertFalse(isPagerPageActive(0, Tab.Notes, settledPage = 0))
+        assertFalse(isPagerPageActive(1, Tab.Notes, settledPage = 0))
+        assertFalse(isPagerPageActive(2, Tab.Notes, settledPage = 0))
+
+        // Once settled on Notes, only Notes is active.
+        assertFalse(isPagerPageActive(0, Tab.Notes, settledPage = 2))
+        assertFalse(isPagerPageActive(1, Tab.Notes, settledPage = 2))
+        assertTrue(isPagerPageActive(2, Tab.Notes, settledPage = 2))
     }
 }

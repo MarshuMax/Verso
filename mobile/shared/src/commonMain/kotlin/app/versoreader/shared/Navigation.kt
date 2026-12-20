@@ -2,8 +2,13 @@ package app.versoreader.shared
 
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PagerDefaults
+import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material3.*
@@ -13,16 +18,17 @@ import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.backhandler.PredictiveBackHandler
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.layer.drawLayer
-import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import app.versoreader.shared.design.Layout
@@ -30,7 +36,9 @@ import app.versoreader.shared.design.VersoIcons
 import app.versoreader.shared.i18n.tr
 import app.versoreader.shared.settings.SettingsPage
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 
 internal enum class Tab(val label: String) {
     Home("nav-home"), Library("nav-library"), Notes("nav-notes");
@@ -76,7 +84,8 @@ internal data class NavTarget(
         next.destination == Destination.Settings -> Motion.Push
         destination == Destination.Settings -> Motion.Pop
         destination == Destination.Reader || next.destination == Destination.Reader -> Motion.Book
-        tab != null && next.tab != null && tab != next.tab -> Motion.Tab
+        // Pagers own tab-to-tab movement; NavigationSurface handles push/pop/book transitions.
+        tab != null && next.tab != null && tab != next.tab -> Motion.None
         destination == Destination.Group && next.destination == Destination.Group && libraryDepth != next.libraryDepth ->
             if (libraryDepth > next.libraryDepth) Motion.Pop else Motion.Push
         destination.depth > next.destination.depth -> Motion.Pop
@@ -121,7 +130,180 @@ internal const val STANDARD_MS = 220
 internal const val LONG_MS = 280
 
 internal enum class Motion(val duration: Int, val offset: Float = 0f) {
-    None(0), Tab(STANDARD_MS), Book(STANDARD_MS), Push(LONG_MS, .32f), Pop(STANDARD_MS, -.12f)
+    None(0), Book(STANDARD_MS), Push(LONG_MS, .32f), Pop(STANDARD_MS, -.12f)
+}
+
+/** Whether horizontal swiping between Home, Library and Notes is enabled on the current view. */
+internal fun canSwipeTabs(
+    tab: Tab,
+    homeSearchActive: Boolean,
+    libraryPathNotEmpty: Boolean,
+    librarySearchActive: Boolean,
+    librarySelectionActive: Boolean,
+    modal: Boolean = false,
+): Boolean = !modal && when (tab) {
+    Tab.Home -> !homeSearchActive
+    Tab.Library -> !libraryPathNotEmpty && !librarySearchActive && !librarySelectionActive
+    Tab.Notes -> true
+}
+
+/** Clamped continuous tab position read from a pager's current page and offset fraction. */
+internal fun pagerTabPosition(
+    currentPage: Int,
+    currentPageOffsetFraction: Float,
+    tabCount: Int,
+): Float {
+    val max = (tabCount - 1).coerceAtLeast(0).toFloat()
+    return (currentPage + currentPageOffsetFraction).coerceIn(0f, max)
+}
+
+/** Maps a logical tab position to a visual step along the bottom bar in LTR or RTL. */
+internal fun tabBarStep(position: Float, tabCount: Int, rtl: Boolean): Float {
+    val max = (tabCount - 1).coerceAtLeast(0).toFloat()
+    val clamped = position.coerceIn(0f, max)
+    return if (rtl) max - clamped else clamped
+}
+
+/** Only the selected, settled page takes focus and remains reachable to TalkBack. */
+internal fun isPagerPageActive(page: Int, selectedTab: Tab, settledPage: Int): Boolean =
+    page == selectedTab.ordinal && page == settledPage
+
+/** Initial syncs and reduced motion jump directly instead of animating across pages. */
+internal fun shouldSnapPager(firstSync: Boolean, reduced: Boolean): Boolean = firstSync || reduced
+
+/**
+ * Coordinates a model-owned [Tab] with a [HorizontalPager] so programmatic changes
+ * (taps, Back, links, process restore) are never overridden by intermediate settled pages,
+ * and interrupted user swipes emit nothing.
+ */
+internal class TabPagerCoordinator(initialTab: Tab) {
+    var selectedTab: Tab = initialTab
+        private set
+    private var pendingTarget: Tab? = null
+
+    fun onModelTab(tab: Tab, settledPage: Int) {
+        selectedTab = tab
+        pendingTarget = if (settledPage == tab.ordinal) null else tab
+    }
+
+    fun onUserDragStart() {
+        pendingTarget = null
+    }
+
+    /**
+     * Returns the new [Tab] only when a non-programmatic scroll has settled on a page
+     * different from [selectedTab].
+     */
+    fun onPagerState(settledPage: Int, isScrollInProgress: Boolean): Tab? {
+        if (isScrollInProgress) return null
+        val target = pendingTarget
+        if (target != null) {
+            if (settledPage == target.ordinal) {
+                pendingTarget = null
+            }
+            return null
+        }
+        val settled = Tab.entries.getOrNull(settledPage) ?: return null
+        return if (settled != selectedTab) {
+            selectedTab = settled
+            settled
+        } else {
+            null
+        }
+    }
+}
+
+/** Keeps an offscreen or unsettled pager page out of keyboard focus and TalkBack reach. */
+internal fun Modifier.pagerPageActive(active: Boolean): Modifier =
+    if (active) {
+        this
+    } else {
+        this.focusProperties {
+            canFocus = false
+            onEnter = { cancelFocusChange() }
+        }.clearAndSetSemantics {
+            hideFromAccessibility()
+        }
+    }
+
+@Composable
+internal fun TabPager(
+    state: PagerState,
+    tab: Tab,
+    userScrollEnabled: Boolean,
+    onTabSettled: (Tab) -> Unit,
+    modifier: Modifier = Modifier,
+    pageContent: @Composable (Tab) -> Unit,
+) {
+    val reduced = LocalReducedMotion.current
+    val focusManager = LocalFocusManager.current
+    val coordinator = remember(state) {
+        TabPagerCoordinator(tab).also { it.onModelTab(tab, state.settledPage) }
+    }
+    var initialized by remember(state) { mutableStateOf(false) }
+    var lastTab by remember(state) { mutableStateOf(tab) }
+    val latestOnTabSettled by rememberUpdatedState(onTabSettled)
+    val latestTab by rememberUpdatedState(tab)
+
+    SideEffect {
+        if (tab != coordinator.selectedTab) {
+            coordinator.onModelTab(tab, state.settledPage)
+        }
+    }
+    LaunchedEffect(state, tab, reduced) {
+        val firstSync = !initialized
+        initialized = true
+        if (!firstSync && lastTab != tab) {
+            focusManager.clearFocus()
+        }
+        lastTab = tab
+        coordinator.onModelTab(tab, state.settledPage)
+        if (state.currentPage != tab.ordinal || state.currentPageOffsetFraction != 0f) {
+            if (shouldSnapPager(firstSync, reduced)) {
+                state.scrollToPage(tab.ordinal)
+            } else {
+                state.animateScrollToPage(tab.ordinal, animationSpec = tween(STANDARD_MS))
+            }
+        }
+    }
+    LaunchedEffect(state) {
+        launch {
+            state.interactionSource.interactions.collect { interaction ->
+                if (interaction is DragInteraction.Start) {
+                    coordinator.onUserDragStart()
+                }
+            }
+        }
+        snapshotFlow { state.settledPage to state.isScrollInProgress }
+            .distinctUntilChanged()
+            .collect { (settledPage, scrolling) ->
+                val next = coordinator.onPagerState(settledPage, scrolling)
+                if (next != null && next != latestTab) {
+                    latestOnTabSettled(next)
+                }
+            }
+    }
+
+    val flingBehavior = if (reduced) {
+        PagerDefaults.flingBehavior(state = state, snapAnimationSpec = snap())
+    } else {
+        PagerDefaults.flingBehavior(state = state)
+    }
+
+    HorizontalPager(
+        state = state,
+        modifier = modifier.fillMaxSize(),
+        userScrollEnabled = userScrollEnabled,
+        beyondViewportPageCount = 1,
+        flingBehavior = flingBehavior,
+        key = { Tab.entries[it].name },
+    ) { page ->
+        val item = Tab.entries[page]
+        val active = isPagerPageActive(page, tab, state.settledPage)
+        Box(Modifier.fillMaxSize().pagerPageActive(active)) {
+            pageContent(item)
+        }
+    }
 }
 
 // Android cancels the flow when the finger retreats. Never pop from finally.
@@ -151,21 +333,13 @@ internal fun NavigationSurface(
         }
     }
 
-    // Keep only the last tab's drawing for the crossfade. Never keep an
-    // outgoing composition (including its dialogs, input and page callbacks).
-    val first = rememberGraphicsLayer()
-    val second = rememberGraphicsLayer()
     val previous = remember { PreviousSurface(target) }
     val motion = remember(target, reduced) { previous.target.motionTo(target, reduced) }
-    val index = remember(target) { 1 - previous.layer }
-    val current = if (index == 0) first else second
-    val outgoing = if (index == 0) second else first
+    // Between tab destinations only the page area moves (push/pop inside a tab). The tab bar stays put.
+    val pageOnly = remember(target) { previous.target.tab != null && target.tab != null }
     SideEffect {
         previous.target = target
-        previous.layer = index
     }
-    // Between tab destinations only the page moves. The tab bar stays put.
-    val pageOnly = remember(target) { previous.target.tab != null && target.tab != null }
     val progress = remember(target, reduced) { Animatable(if (motion == Motion.None) 1f else 0f) }
     LaunchedEffect(progress) {
         if (progress.value < 1f) progress.animateTo(1f, tween(motion.duration))
@@ -173,33 +347,24 @@ internal fun NavigationSurface(
     fun Modifier.travel(entering: Boolean, leaving: Boolean) = graphicsLayer {
         val remaining = if (entering) 1f - progress.value else 0f
         val gesture = if (leaving && !reduced) preview else 0f
-        alpha = (if (motion == Motion.Tab) 1f else 1f - remaining) * (1f - gesture * .15f)
+        alpha = (1f - remaining) * (1f - gesture * .15f)
         translationX = direction * size.width * (motion.offset * remaining + .08f * gesture)
     }
-    val page = Modifier.travel(entering = pageOnly, leaving = target.tab != null).drawWithContent {
-        val fraction = progress.value
-        if (motion == Motion.Tab && fraction < 1f) {
-            outgoing.alpha = 1f - fraction
-            drawLayer(outgoing)
-        }
-        if (target.tab != null && !reduced) {
-            current.record { this@drawWithContent.drawContent() }
-            current.alpha = if (motion == Motion.Tab) fraction else 1f
-            drawLayer(current)
-        } else {
-            drawContent()
-        }
-    }
+    val page = Modifier.travel(entering = pageOnly, leaving = target.tab != null)
     Box(Modifier.fillMaxSize().travel(entering = !pageOnly, leaving = target.tab == null)) { content(page) }
 }
 
-private class PreviousSurface(var target: NavTarget, var layer: Int = 0)
+private class PreviousSurface(var target: NavTarget)
 
 @Composable
-internal fun TabBar(tab: Tab, select: (Tab) -> Unit) {
+internal fun TabBar(
+    tab: Tab,
+    position: (() -> Float)? = null,
+    select: (Tab) -> Unit,
+) {
     val colors = MaterialTheme.colorScheme
     val reduced = LocalReducedMotion.current
-    val position by animateFloatAsState(tab.ordinal.toFloat(), tween(if (reduced) 0 else STANDARD_MS))
+    val animatedPosition by animateFloatAsState(tab.ordinal.toFloat(), tween(if (reduced) 0 else STANDARD_MS))
     val fontScale = LocalDensity.current.fontScale
     Column(Modifier.navigationBarsPadding()) {
         HorizontalDivider(color = colors.outlineVariant)
@@ -210,9 +375,10 @@ internal fun TabBar(tab: Tab, select: (Tab) -> Unit) {
                 Modifier.padding(horizontal = Layout.gutter(maxWidth))
                     .padding(top = 8.dp, bottom = 10.dp).widthIn(max = 680.dp)
                     .fillMaxWidth().selectableGroup().drawBehind {
+                        val pos = position?.invoke() ?: animatedPosition
                         val space = gap.toPx()
                         val width = (size.width - 2 * space) / 3
-                        val step = if (layoutDirection == LayoutDirection.Rtl) 2 - position else position
+                        val step = tabBarStep(pos, Tab.entries.size, layoutDirection == LayoutDirection.Rtl)
                         drawRoundRect(
                             colors.primaryContainer, Offset(step * (width + space), 0f),
                             Size(width, size.height), CornerRadius(size.height / 2),
