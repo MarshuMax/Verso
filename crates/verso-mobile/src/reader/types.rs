@@ -509,7 +509,6 @@ pub enum ReaderEvent {
     WorkerGone,
 }
 
-/// The colours a theme draws books in; `None` is the engine's black on white.
 /// Why the reader jumps to a position, which decides what the return
 /// history keeps of the place it leaves.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
@@ -539,6 +538,7 @@ pub struct ReturnHistory {
     pub turns: u32,
 }
 
+/// The colours a theme draws books in; `None` is the engine's black on white.
 /// Dark and Black override the book's own CSS text and link colours so dark
 /// text or navy links stay readable; Light and Sepia leave book CSS alone.
 pub(super) fn theme_colors(theme: Theme) -> Option<ThemeColors> {

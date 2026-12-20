@@ -80,6 +80,9 @@ pub(super) struct History {
     turns: u32,
     /// The search whose trip has its place already.
     search: Option<u64>,
+    /// A seek group is open: no turn, return, other jump or reached place
+    /// since the last seek.
+    seeking: bool,
 }
 
 impl History {
@@ -87,13 +90,17 @@ impl History {
     /// the history is unchanged.
     pub(super) fn remember(&mut self, mut here: Place, how: Leave) -> bool {
         let grouped = match how {
-            Leave::Search(id) => self.search.replace(id) == Some(id),
+            Leave::Search(id) => {
+                self.seeking = false;
+                self.search.replace(id) == Some(id)
+            }
             Leave::Seek => {
                 self.search = None;
-                self.turns == 0 && self.places.last().is_some_and(|last| last.seek)
+                std::mem::replace(&mut self.seeking, true) && self.places.last().is_some_and(|last| last.seek)
             }
             Leave::Jump => {
                 self.search = None;
+                self.seeking = false;
                 false
             }
         };
@@ -119,6 +126,7 @@ impl History {
     pub(super) fn turned(&mut self) {
         self.turns = self.turns.saturating_add(1);
         self.search = None;
+        self.seeking = false;
     }
 
     /// The search trip is over (its matches were cleared).
@@ -135,6 +143,7 @@ impl History {
         match self.places.iter().position(|place| place.on(spot)) {
             Some(index) => {
                 self.places.truncate(index);
+                self.seeking = false;
                 true
             }
             None => false,
@@ -145,6 +154,7 @@ impl History {
     pub(super) fn pop(&mut self) -> Option<Place> {
         self.turns = 0;
         self.search = None;
+        self.seeking = false;
         self.places.pop()
     }
 

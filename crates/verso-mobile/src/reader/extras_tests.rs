@@ -304,6 +304,26 @@ fn a_jump_that_fails_leaves_no_way_back() {
 }
 
 #[test]
+fn quick_turns_that_skip_a_page_still_count_as_turns() {
+    let shelf = Shelf::new(&["reader.epub"]);
+    let session = shelf.open("reader.epub");
+    let (_, page) = laid_out(&session);
+    assert!(present(&session, &page));
+    assert!(session.go_to_page(2).unwrap());
+    let sought = current_page(&session);
+    assert!(present(&session, &sought));
+    // Two turns, and only the second page reaches the screen.
+    assert!(session.turn(true).unwrap());
+    current_page(&session);
+    assert!(session.turn(true).unwrap());
+    let skipped = current_page(&session);
+    assert!(present(&session, &skipped));
+    assert_eq!(session.return_history().unwrap().turns, 1);
+    assert!(session.go_to_page(0).unwrap());
+    assert_eq!(session.return_history().unwrap().places, 2, "the turn ended the seek group");
+}
+
+#[test]
 fn inspecting_a_page_image_returns_valid_rgba_pixels() {
     let shelf = Shelf::new(&["images.epub"]);
     let session = shelf.open("images.epub");

@@ -34,6 +34,8 @@ fn jumps_nest_seeks_group_until_a_turn_and_a_search_counts_once() {
     assert!(!history.remember(place(7), Leave::Seek), "a seek straight after a seek");
     history.turned();
     assert!(history.remember(place(8), Leave::Seek), "a turn ends the group");
+    history.pop();
+    assert!(history.remember(place(8), Leave::Seek), "so does returning, though the place before is a seek");
     assert!(history.remember(place(20), Leave::Jump));
     assert!(history.remember(place(30), Leave::Jump), "links push separately");
     assert!(history.remember(place(40), Leave::Search(5)));

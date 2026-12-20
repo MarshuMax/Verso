@@ -66,8 +66,11 @@ impl Session {
             // Gone from the cache: newer turns have already passed it.
             let Some(page) = self.cache.get(number, part) else { return false };
             self.clear_selection_state();
+            // Quick turns can skip presenting a page, which `step_between` reads
+            // as a jump; for the return history they are still turns.
+            let stepped = self.stepping && self.shown.as_ref().is_some_and(|from| from.generation == generation);
             let turn = match self.shown.as_deref() {
-                Some(from) if self.stepping && from.generation == generation => step_between(from, &page),
+                Some(from) if stepped => step_between(from, &page),
                 _ => Turn::Jump,
             };
             if self.target == (page.number, page.part) {
@@ -85,7 +88,7 @@ impl Session {
             }
             self.shown = Some(page);
             self.save_pending = true;
-            self.history_presented(turn != Turn::Jump);
+            self.history_presented(stepped);
         } else if let Some(page) = self.cache.get(number, part) {
             // The same page drawn again (contrast or annotations): keep the
             // latest pixels while still counting it as the same reading page.
