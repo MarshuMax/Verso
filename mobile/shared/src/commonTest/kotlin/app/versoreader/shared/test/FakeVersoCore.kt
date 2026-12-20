@@ -15,6 +15,7 @@ import app.versoreader.shared.core.StatsEvent
 import app.versoreader.shared.core.StatsGoal
 import app.versoreader.shared.core.StatsSpan
 import app.versoreader.shared.core.BookStatus
+import app.versoreader.shared.core.CollectionSummary
 import app.versoreader.shared.core.HomeSnapshot
 import app.versoreader.shared.core.ImportError
 import app.versoreader.shared.core.ImportResult
@@ -73,6 +74,16 @@ class FakeVersoCore : VersoCore {
     val finishedMarks = mutableListOf<Pair<List<String>, Boolean>>()
     val bookActions = mutableListOf<Pair<BookAction, List<String>>>()
     val undoRequests = mutableListOf<Long>()
+    var collectionList: List<CollectionSummary> = emptyList()
+    var collectionsHoldingResult: List<String> = emptyList()
+    val collectionQueries = mutableListOf<List<String>>()
+    val collectionCreates = mutableListOf<Pair<String, List<String>>>()
+    val collectionRenames = mutableListOf<Pair<String, String>>()
+    val collectionDeletes = mutableListOf<String>()
+    val collectionAdds = mutableListOf<Pair<String, List<String>>>()
+    val collectionRemoves = mutableListOf<Pair<String, List<String>>>()
+    val collectionMoves = mutableListOf<Triple<String, String, List<String>>>()
+    val collectionUndoRequests = mutableListOf<Long>()
     var lastDeleteRequest: Long? = null
     var lastFinishRequest: Long? = null
     var lastActionRequest: Long? = null
@@ -217,6 +228,48 @@ class FakeVersoCore : VersoCore {
         val request = ++nextRequest
         lastUndoRequest = request
         return request
+    }
+
+    override suspend fun collections(): List<CollectionSummary>? = collectionList.toList()
+
+    override suspend fun collectionsHolding(bookIds: List<String>): List<String>? {
+        collectionQueries += bookIds
+        return collectionsHoldingResult
+    }
+
+    override suspend fun createCollection(name: String, bookIds: List<String>): Long? {
+        collectionCreates += name to bookIds
+        return ++nextRequest
+    }
+
+    override suspend fun renameCollection(id: String, name: String): Long? {
+        collectionRenames += id to name
+        return ++nextRequest
+    }
+
+    override suspend fun deleteCollection(id: String): Long? {
+        collectionDeletes += id
+        return ++nextRequest
+    }
+
+    override suspend fun addToCollection(id: String, bookIds: List<String>): Long? {
+        collectionAdds += id to bookIds
+        return ++nextRequest
+    }
+
+    override suspend fun removeFromCollection(id: String, bookIds: List<String>): Long? {
+        collectionRemoves += id to bookIds
+        return ++nextRequest
+    }
+
+    override suspend fun moveToCollection(fromId: String, toId: String, bookIds: List<String>): Long? {
+        collectionMoves += Triple(fromId, toId, bookIds)
+        return ++nextRequest
+    }
+
+    override suspend fun undoCollectionAction(actionRequestId: Long): Long? {
+        collectionUndoRequests += actionRequestId
+        return ++nextRequest
     }
 
     override suspend fun importBook(fd: Int, displayName: String, mimeType: String?): ImportResult {

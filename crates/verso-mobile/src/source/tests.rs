@@ -980,3 +980,78 @@ fn an_unlink_cut_short_between_linked_json_and_library_json_retires_the_book_on_
     assert_eq!(back.id, book.id);
     assert_eq!(back.annotation_id, book.annotation_id);
 }
+
+#[test]
+fn collections_follow_a_linked_books_id_through_a_move_and_unlink_reconnect() {
+    let (_dir, app) = test_app(TestWaker::new());
+    let files = Files::new();
+    app.set_book_source(Some(files.clone())).unwrap();
+    let library = app.library().unwrap();
+    let root_a = listing("a", vec![files.book("book.epub", "reader.epub")]);
+    let book = update(&library, vec![root_a]).remove(0);
+    let request = library.create_collection("Linked".into(), vec![book.id.clone()]).unwrap();
+    let events = wait_event(
+        &library,
+        |event| matches!(event, LibraryEvent::CollectionEdited { request_id, .. } if *request_id == request),
+    );
+    let collection_id = events
+        .iter()
+        .find_map(|event| match event {
+            LibraryEvent::CollectionEdited { request_id, change: Some(change), error: None }
+                if *request_id == request =>
+            {
+                Some(change.id.clone())
+            }
+            _ => None,
+        })
+        .expect("collection created");
+    let summaries = |library: &Library| {
+        let request = library.request_collections().unwrap();
+        let events = wait_event(
+            library,
+            |event| matches!(event, LibraryEvent::Collections { request_id, .. } if *request_id == request),
+        );
+        events
+            .into_iter()
+            .rev()
+            .find_map(|event| match event {
+                LibraryEvent::Collections { request_id, collections, error }
+                    if request_id == request && error.is_none() =>
+                {
+                    Some(collections)
+                }
+                _ => None,
+            })
+            .unwrap()
+    };
+    assert_eq!(summaries(&library)[0].available_count, 1);
+
+    // Moving the linked document keeps its id, so its collection membership follows.
+    let moved_doc = LinkedDocument {
+        name: "renamed.epub".into(),
+        ..files.put("moved", &std::fs::read(fixture("reader.epub")).unwrap(), 500)
+    };
+    let root_b = listing("b", vec![moved_doc]);
+    let moved = update(&library, vec![root_b.clone(), listing("a", vec![])]).remove(0);
+    assert_eq!(moved.id, book.id);
+    assert_eq!(summaries(&library)[0].available_count, 1);
+    assert_eq!(app.store.collections().unwrap()[0].books, vec![book.id.clone()]);
+
+    // Unlink keeps the membership but doesn't count the unavailable book.
+    let request = library.unlink_folder(root_b.folder.uri.clone()).unwrap();
+    wait_event(
+        &library,
+        |event| matches!(event, LibraryEvent::Unlinked { request_id, error: None } if *request_id == request),
+    );
+    assert!(library.worker().current().books.iter().find(|b| b.id == book.id).is_some_and(|b| !b.available));
+    assert_eq!(summaries(&library)[0].id, collection_id);
+    assert_eq!(summaries(&library)[0].available_count, 0);
+    assert_eq!(app.store.collections().unwrap()[0].books, vec![book.id.clone()]);
+
+    // Reconnecting brings the same id back into the collection.
+    let back = update(&library, vec![root_b]).remove(0);
+    assert_eq!(back.id, book.id);
+    assert_eq!(summaries(&library)[0].id, collection_id);
+    assert_eq!(summaries(&library)[0].available_count, 1);
+    assert_eq!(app.store.collections().unwrap()[0].books, vec![book.id]);
+}

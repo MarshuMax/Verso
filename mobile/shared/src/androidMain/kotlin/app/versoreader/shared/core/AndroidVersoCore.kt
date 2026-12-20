@@ -32,6 +32,10 @@ import uniffi.verso_mobile.BookDetails as RustBookDetails
 import uniffi.verso_mobile.BookItem as RustBookItem
 import uniffi.verso_mobile.BookStatus as RustBookStatus
 import uniffi.verso_mobile.BatteryReading as RustBatteryReading
+import uniffi.verso_mobile.CollectionAction as RustCollectionAction
+import uniffi.verso_mobile.CollectionChange as RustCollectionChange
+import uniffi.verso_mobile.CollectionError as RustCollectionError
+import uniffi.verso_mobile.CollectionSummary as RustCollectionSummary
 import uniffi.verso_mobile.Dictionary as RustDictionary
 import uniffi.verso_mobile.DictionaryManageError as RustDictionaryManageError
 import uniffi.verso_mobile.InstalledDictionary as RustInstalledDictionary
@@ -151,6 +155,8 @@ class AndroidVersoCore(
     private val pendingCovers = mutableMapOf<Long, CancellableContinuation<ByteArray?>>()
     private val pendingImports = mutableMapOf<Long, CancellableContinuation<ImportResult>>()
     private val pendingUnlinks = mutableMapOf<Long, CancellableContinuation<Boolean>>()
+    private val pendingCollections = mutableMapOf<Long, CancellableContinuation<List<CollectionSummary>?>>()
+    private val pendingCollectionsHolding = mutableMapOf<Long, CancellableContinuation<List<String>?>>()
 
     private val linkReplies = LinkReplies<LinkedReply>(LinkedReply.Failed(ImportError.WorkerGone))
 
@@ -277,7 +283,7 @@ class AndroidVersoCore(
                 if (continuation.isActive) continuation.resume(false)
             } else {
                 pendingUnlinks[request] = continuation
-                continuation.invokeOnCancellation { pendingUnlinks.remove(request) }
+                continuation.invokeOnCancellation { dispatcher.post { pendingUnlinks.remove(request) } }
             }
         }
         if (!posted && continuation.isActive) continuation.resume(false)
@@ -399,6 +405,109 @@ class AndroidVersoCore(
             library?.undoBookAction(actionRequestId.coerceAtLeast(0L).toULong())?.toLong()
         } catch (e: MobileException) {
             VersoLog.e("VersoCore", "undo_book_action failed: $e")
+            null
+        }
+    }
+
+    override suspend fun collections(): List<CollectionSummary>? =
+        suspendCancellableCoroutine { continuation ->
+            val posted = dispatcher.post {
+                if (!continuation.isActive) return@post
+                val request = try {
+                    library?.requestCollections()?.toLong()
+                } catch (e: MobileException) {
+                    VersoLog.e("VersoCore", "request_collections failed: $e")
+                    null
+                }
+                if (request == null) {
+                    if (continuation.isActive) continuation.resume(null)
+                } else {
+                    pendingCollections[request] = continuation
+                    continuation.invokeOnCancellation { dispatcher.post { pendingCollections.remove(request) } }
+                }
+            }
+            if (!posted && continuation.isActive) continuation.resume(null)
+        }
+
+    override suspend fun collectionsHolding(bookIds: List<String>): List<String>? =
+        suspendCancellableCoroutine { continuation ->
+            val posted = dispatcher.post {
+                if (!continuation.isActive) return@post
+                val request = try {
+                    library?.requestCollectionsHolding(bookIds)?.toLong()
+                } catch (e: MobileException) {
+                    VersoLog.e("VersoCore", "request_collections_holding failed: $e")
+                    null
+                }
+                if (request == null) {
+                    if (continuation.isActive) continuation.resume(null)
+                } else {
+                    pendingCollectionsHolding[request] = continuation
+                    continuation.invokeOnCancellation { dispatcher.post { pendingCollectionsHolding.remove(request) } }
+                }
+            }
+            if (!posted && continuation.isActive) continuation.resume(null)
+        }
+
+    override suspend fun createCollection(name: String, bookIds: List<String>): Long? = onDispatcher {
+        try {
+            library?.createCollection(name, bookIds)?.toLong()
+        } catch (e: MobileException) {
+            VersoLog.e("VersoCore", "create_collection failed: $e")
+            null
+        }
+    }
+
+    override suspend fun renameCollection(id: String, name: String): Long? = onDispatcher {
+        try {
+            library?.renameCollection(id, name)?.toLong()
+        } catch (e: MobileException) {
+            VersoLog.e("VersoCore", "rename_collection failed: $e")
+            null
+        }
+    }
+
+    override suspend fun deleteCollection(id: String): Long? = onDispatcher {
+        try {
+            library?.deleteCollection(id)?.toLong()
+        } catch (e: MobileException) {
+            VersoLog.e("VersoCore", "delete_collection failed: $e")
+            null
+        }
+    }
+
+    override suspend fun addToCollection(id: String, bookIds: List<String>): Long? = onDispatcher {
+        try {
+            library?.addToCollection(id, bookIds)?.toLong()
+        } catch (e: MobileException) {
+            VersoLog.e("VersoCore", "add_to_collection failed: $e")
+            null
+        }
+    }
+
+    override suspend fun removeFromCollection(id: String, bookIds: List<String>): Long? = onDispatcher {
+        try {
+            library?.removeFromCollection(id, bookIds)?.toLong()
+        } catch (e: MobileException) {
+            VersoLog.e("VersoCore", "remove_from_collection failed: $e")
+            null
+        }
+    }
+
+    override suspend fun moveToCollection(fromId: String, toId: String, bookIds: List<String>): Long? = onDispatcher {
+        try {
+            library?.moveToCollection(fromId, toId, bookIds)?.toLong()
+        } catch (e: MobileException) {
+            VersoLog.e("VersoCore", "move_to_collection failed: $e")
+            null
+        }
+    }
+
+    override suspend fun undoCollectionAction(actionRequestId: Long): Long? = onDispatcher {
+        try {
+            library?.undoCollectionAction(actionRequestId.coerceAtLeast(0L).toULong())?.toLong()
+        } catch (e: MobileException) {
+            VersoLog.e("VersoCore", "undo_collection_action failed: $e")
             null
         }
     }
@@ -1029,6 +1138,18 @@ class AndroidVersoCore(
             is LibraryEvent.Details -> {
                 pendingDetails.remove(event.requestId)?.let { if (it.isActive) it.resume(event.details) }
             }
+            is LibraryEvent.Collections -> {
+                if (event.error != null) VersoLog.w("VersoCore", "reading collections failed: ${event.error}")
+                pendingCollections.remove(event.requestId)?.let {
+                    if (it.isActive) it.resume(if (event.error == null) event.collections else null)
+                }
+            }
+            is LibraryEvent.CollectionsHolding -> {
+                if (event.error != null) VersoLog.w("VersoCore", "reading collections failed: ${event.error}")
+                pendingCollectionsHolding.remove(event.requestId)?.let {
+                    if (it.isActive) it.resume(if (event.error == null) event.ids else null)
+                }
+            }
             is LibraryEvent.WorkerGone -> {
                 pendingListings.values.forEach { if (it.isActive) it.resume(null) }
                 pendingListings.clear()
@@ -1042,6 +1163,10 @@ class AndroidVersoCore(
                 pendingImports.clear()
                 pendingUnlinks.values.forEach { if (it.isActive) it.resume(false) }
                 pendingUnlinks.clear()
+                pendingCollections.values.forEach { if (it.isActive) it.resume(null) }
+                pendingCollections.clear()
+                pendingCollectionsHolding.values.forEach { if (it.isActive) it.resume(null) }
+                pendingCollectionsHolding.clear()
                 linkReplies.failAll()
             }
             else -> {}
@@ -1402,6 +1527,41 @@ private fun RustBookActionError.toModel(): BookActionError = when (this) {
     is RustBookActionError.Failed -> BookActionError.Failed(message)
 }
 
+private fun RustCollectionAction.toModel(): CollectionAction = when (this) {
+    RustCollectionAction.CREATE -> CollectionAction.Create
+    RustCollectionAction.RENAME -> CollectionAction.Rename
+    RustCollectionAction.DELETE -> CollectionAction.Delete
+    RustCollectionAction.ADD_BOOKS -> CollectionAction.AddBooks
+    RustCollectionAction.REMOVE_BOOKS -> CollectionAction.RemoveBooks
+    RustCollectionAction.MOVE_BOOKS -> CollectionAction.MoveBooks
+    RustCollectionAction.UNDO -> CollectionAction.Undo
+}
+
+private fun RustCollectionError.toModel(): CollectionError = when (this) {
+    is RustCollectionError.InvalidName -> CollectionError.InvalidName
+    is RustCollectionError.DuplicateName -> CollectionError.DuplicateName
+    is RustCollectionError.NotFound -> CollectionError.NotFound
+    is RustCollectionError.TooManyCollections -> CollectionError.TooManyCollections
+    is RustCollectionError.TooManyBooks -> CollectionError.TooManyBooks
+    is RustCollectionError.Failed -> CollectionError.Failed(message)
+}
+
+private fun RustCollectionSummary.toModel() = CollectionSummary(
+    id = id,
+    name = name,
+    availableCount = availableCount.toInt(),
+    coverKeys = coverKeys,
+)
+
+private fun RustCollectionChange.toModel() = CollectionChange(
+    action = action.toModel(),
+    id = id,
+    otherId = otherId,
+    name = name,
+    books = books,
+    collections = collections.map { it.toModel() },
+)
+
 private fun RustLibraryStatus.toModel() = LibraryStatus(
     scanning = scanning,
     working = working,
@@ -1472,6 +1632,26 @@ private fun RustLibraryEvent.toModel(): LibraryEvent = when (this) {
     is RustLibraryEvent.Undo -> LibraryEvent.Undo(
         requestId = requestId.toLong(),
         changed = changed,
+        error = error?.toModel(),
+    )
+    is RustLibraryEvent.Collections -> LibraryEvent.Collections(
+        requestId = requestId.toLong(),
+        collections = collections.map { it.toModel() },
+        error = error?.toModel(),
+    )
+    is RustLibraryEvent.CollectionsHolding -> LibraryEvent.CollectionsHolding(
+        requestId = requestId.toLong(),
+        ids = ids,
+        error = error?.toModel(),
+    )
+    is RustLibraryEvent.CollectionEdited -> LibraryEvent.CollectionEdited(
+        requestId = requestId.toLong(),
+        change = change?.toModel(),
+        error = error?.toModel(),
+    )
+    is RustLibraryEvent.CollectionUndo -> LibraryEvent.CollectionUndo(
+        requestId = requestId.toLong(),
+        change = change?.toModel(),
         error = error?.toModel(),
     )
     is RustLibraryEvent.Contents -> LibraryEvent.Contents(

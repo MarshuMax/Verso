@@ -3,7 +3,7 @@
 //! The core [`Store`] owns paths under `<data>/` (`library.json`,
 //! `home.json`, `opened.json`, `reading-speed.json`, `books/<id>.json`,
 //! `covers/`, `annotations/`, `dictionaries.json`, `dictionary-folders.json`,
-//! `catalogs.json`) and the services that work on them, started on first use
+//! `catalogs.json`, `collections.json`) and the services that work on them, started on first use
 //! (`Services`). Settings and device state are the app's (`app_store`).
 //! Atomic counters (`catalog_saves`, `book_saves`, `bulk_saves`) keep cached
 //! readers/writers coherent without polling FUSE. Worker clones hold no
@@ -11,6 +11,7 @@
 //! writes before `EXIT_RESTART` after developer live-data edits.
 pub mod atomic;
 mod catalogs;
+pub mod collections;
 mod dictionary_folders;
 mod home;
 pub mod position;
@@ -296,6 +297,8 @@ pub struct Store {
     catalogs_cache: std::sync::Arc<std::sync::Mutex<Option<Vec<Catalog>>>>,
     /// Serializes `catalogs.json` writes and read-modify-write updates.
     catalogs_write: std::sync::Arc<std::sync::Mutex<()>>,
+    /// Serializes whole-file collection edits and delete cleanup.
+    pub(crate) collections_write: std::sync::Arc<std::sync::Mutex<()>>,
     /// Counts catalogue saves through this store and its clones, like
     /// `settings_saves`.
     catalog_saves: std::sync::Arc<std::sync::atomic::AtomicU64>,
@@ -356,6 +359,7 @@ impl Store {
             opened_leader: Default::default(),
             catalogs_cache: Default::default(),
             catalogs_write: Default::default(),
+            collections_write: Default::default(),
             catalog_saves: Default::default(),
             catalog_auths: Default::default(),
             book_saves: Default::default(),
@@ -475,7 +479,7 @@ impl Store {
         read_to_edit(&self.book_path(id))
     }
     /// Changes whenever an external caller writes or removes a book record.
-    pub(crate) fn book_saves(&self) -> u64 {
+    pub fn book_saves(&self) -> u64 {
         self.book_saves.load(std::sync::atomic::Ordering::Acquire)
     }
     /// Writes `books/<id>.json` and updates Home (an external write: the
@@ -736,31 +740,39 @@ impl Store {
     pub fn remove_books<'a>(&self, ids: impl IntoIterator<Item = &'a str>) -> Result<()> {
         #[cfg(any(test, feature = "test-support"))]
         REMOVE_BOOKS_CALLS.with(|n| n.set(n.get() + 1));
+        let ids: Vec<String> = ids.into_iter().map(str::to_owned).collect();
         let books = self.paths.data.join("books");
         if frozen(&books) {
             return Ok(());
         }
-        let _lock = self.lock_books();
-        let (mut removed, mut error) = (false, None);
-        for id in ids {
-            match std::fs::remove_file(self.book_path(id)) {
-                Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
-                    error.get_or_insert(anyhow::Error::from(e).context(format!("removing the state of {id}")));
-                    continue;
+        let result = {
+            let _lock = self.lock_books();
+            let (mut removed, mut error) = (false, None);
+            for id in &ids {
+                match std::fs::remove_file(self.book_path(id)) {
+                    Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                        error.get_or_insert(anyhow::Error::from(e).context(format!("removing the state of {id}")));
+                        continue;
+                    }
+                    result => removed |= result.is_ok(),
                 }
-                result => removed |= result.is_ok(),
+                let saves = self.book_saves.fetch_add(1, std::sync::atomic::Ordering::Release) + 1;
+                self.removed_books.lock_unpoisoned().insert(id.clone(), saves);
             }
-            let saves = self.book_saves.fetch_add(1, std::sync::atomic::Ordering::Release) + 1;
-            self.removed_books.lock_unpoisoned().insert(id.to_owned(), saves);
+            // Only an actual removal: the worker repeats them for deleted books.
+            if removed {
+                sync_removals(&books)?;
+            }
+            error.map_or(Ok(()), Err)
+        };
+        // The books are gone either way: an unreadable collections file is left as it is.
+        if let Err(e) = self.remove_books_from_collections(&ids) {
+            log::warn!("removing deleted books from collections: {e}");
         }
-        // Only an actual removal: the worker repeats them for deleted books.
-        if removed {
-            sync_removals(&books)?;
-        }
-        error.map_or(Ok(()), Err)
+        result
     }
     /// Whether `id`'s record was removed after `book_saves` read `since`.
-    pub(crate) fn book_removed_since(&self, id: &str, since: u64) -> bool {
+    pub fn book_removed_since(&self, id: &str, since: u64) -> bool {
         self.removed_books.lock_unpoisoned().get(id).is_some_and(|&at| at > since)
     }
     /// The library index to show; anything but a readable current index is

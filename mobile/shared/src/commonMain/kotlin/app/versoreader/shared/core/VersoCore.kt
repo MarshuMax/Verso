@@ -90,6 +90,33 @@ interface VersoCore {
     /** Undoes the action request, doing nothing if a newer action is latest; returns the request id. */
     suspend fun undoBookAction(actionRequestId: Long): Long?
 
+    /** Lists user collections with current available counts and ready cover keys; null if unreadable. */
+    suspend fun collections(): List<CollectionSummary>?
+
+    /** The collections that contain every one of [bookIds], in saved order; null if unreadable. */
+    suspend fun collectionsHolding(bookIds: List<String>): List<String>?
+
+    /** Creates a collection with [bookIds] as one durable edit; returns the request id. */
+    suspend fun createCollection(name: String, bookIds: List<String>): Long?
+
+    /** Renames the collection [id]; returns the request id. */
+    suspend fun renameCollection(id: String, name: String): Long?
+
+    /** Deletes the collection [id]; its books stay on disk; returns the request id. */
+    suspend fun deleteCollection(id: String): Long?
+
+    /** Adds [bookIds] to the collection [id]; returns the request id. */
+    suspend fun addToCollection(id: String, bookIds: List<String>): Long?
+
+    /** Removes [bookIds] from the collection [id]; returns the request id. */
+    suspend fun removeFromCollection(id: String, bookIds: List<String>): Long?
+
+    /** Moves [bookIds] from collection [fromId] to [toId]; returns the request id. */
+    suspend fun moveToCollection(fromId: String, toId: String, bookIds: List<String>): Long?
+
+    /** Undoes the collection edit request if still latest; returns the request id. */
+    suspend fun undoCollectionAction(actionRequestId: Long): Long?
+
     /**
      * Imports a file descriptor opened by the platform importer, suspending
      * until the core answers. The descriptor belongs to the core once this is
@@ -281,6 +308,43 @@ sealed interface BookActionError {
     data class Failed(val message: String) : BookActionError
 }
 
+/** One edit of a user collection, for the event that reports it. */
+enum class CollectionAction { Create, Rename, Delete, AddBooks, RemoveBooks, MoveBooks, Undo }
+
+/** Why a collection edit or query didn't happen. */
+sealed interface CollectionError {
+    data object InvalidName : CollectionError
+    data object DuplicateName : CollectionError
+    data object NotFound : CollectionError
+    data object TooManyCollections : CollectionError
+    data object TooManyBooks : CollectionError
+    data class Failed(val message: String) : CollectionError
+}
+
+/** A collection as the phone lists it. */
+data class CollectionSummary(
+    val id: String,
+    val name: String,
+    val availableCount: Int,
+    /** Up to four ready cover keys, in collection order. */
+    val coverKeys: List<String>,
+)
+
+/** What one collection edit or its Undo changed. */
+data class CollectionChange(
+    val action: CollectionAction,
+    /** The created, changed or deleted collection; for a move, the source. */
+    val id: String,
+    /** The destination collection of a move. */
+    val otherId: String?,
+    /** The resulting name of a create or rename. */
+    val name: String?,
+    /** Book ids whose membership actually changed. */
+    val books: List<String>,
+    /** The touched collections that still exist, with fresh counts and covers. */
+    val collections: List<CollectionSummary>,
+)
+
 /** Scan/cover progress and errors. */
 data class LibraryStatus(
     val scanning: Boolean,
@@ -346,6 +410,30 @@ sealed interface LibraryEvent {
         val requestId: Long,
         val changed: List<String>,
         val error: BookActionError?,
+    ) : LibraryEvent
+    /** A collection list reply; [error] when the file couldn't be read. */
+    data class Collections(
+        val requestId: Long,
+        val collections: List<CollectionSummary>,
+        val error: CollectionError?,
+    ) : LibraryEvent
+    /** Collections containing every requested book id. */
+    data class CollectionsHolding(
+        val requestId: Long,
+        val ids: List<String>,
+        val error: CollectionError?,
+    ) : LibraryEvent
+    /** One collection edit finished. */
+    data class CollectionEdited(
+        val requestId: Long,
+        val change: CollectionChange?,
+        val error: CollectionError?,
+    ) : LibraryEvent
+    /** The latest collection edit was undone. */
+    data class CollectionUndo(
+        val requestId: Long,
+        val change: CollectionChange?,
+        val error: CollectionError?,
     ) : LibraryEvent
     data class Contents(
         val requestId: Long,

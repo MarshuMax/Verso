@@ -23,6 +23,10 @@ use verso_core::library::{Book, Cover, LibraryIndex, PathChange};
 use verso_core::lock::MutexExt;
 use verso_core::paths::CorePaths;
 use verso_core::stats::Title;
+use verso_core::store::collections::{
+    Collection as StoredCollection, CollectionChange as CoreCollectionChange, CollectionError as CoreCollectionError,
+    CollectionUndo,
+};
 use verso_core::store::{BookEdit, BookEditRequest, BookState, StatusFields, Store};
 
 use crate::bridge::{self, Bridge, Waker};
@@ -252,6 +256,70 @@ pub enum BookActionError {
     },
 }
 
+/// One edit of a user collection, for the event that reports it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum CollectionAction {
+    Create,
+    Rename,
+    Delete,
+    AddBooks,
+    RemoveBooks,
+    MoveBooks,
+    Undo,
+}
+
+/// Why a collection edit or query didn't happen. A file that doesn't parse,
+/// breaks a limit or is from a newer Verso stays untouched.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum CollectionError {
+    InvalidName,
+    DuplicateName,
+    NotFound,
+    TooManyCollections,
+    TooManyBooks,
+    Failed { message: String },
+}
+impl From<CoreCollectionError> for CollectionError {
+    fn from(error: CoreCollectionError) -> Self {
+        match error {
+            CoreCollectionError::InvalidName => Self::InvalidName,
+            CoreCollectionError::DuplicateName => Self::DuplicateName,
+            CoreCollectionError::NotFound => Self::NotFound,
+            CoreCollectionError::TooManyCollections => Self::TooManyCollections,
+            CoreCollectionError::TooManyBooks => Self::TooManyBooks,
+            CoreCollectionError::Failed { message } => Self::Failed { message },
+        }
+    }
+}
+
+/// A collection as the phone lists it: its id and name, how many of its
+/// books are currently available, and up to four ready cover keys.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct CollectionSummary {
+    pub id: String,
+    pub name: String,
+    pub available_count: u32,
+    pub cover_keys: Vec<String>,
+}
+
+/// What one collection edit or its Undo changed.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct CollectionChange {
+    pub action: CollectionAction,
+    /// The created, changed or deleted collection; for a move, the source.
+    pub id: String,
+    /// The destination collection of a move.
+    pub other_id: Option<String>,
+    /// The resulting name of a create or rename.
+    pub name: Option<String>,
+    /// Book ids whose membership actually changed.
+    pub books: Vec<String>,
+    /// The touched collections that still exist, with fresh counts and covers.
+    pub collections: Vec<CollectionSummary>,
+}
+
+const COLLECTION_COVER_KEYS: usize = 4;
+
 /// Scan/cover progress and errors.
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
 pub struct LibraryStatus {
@@ -360,6 +428,31 @@ pub enum LibraryEvent {
         changed: Vec<String>,
         error: Option<BookActionError>,
     },
+    /// The collection list with current availability counts and covers, or
+    /// why the collections file couldn't be read.
+    Collections {
+        request_id: u64,
+        collections: Vec<CollectionSummary>,
+        error: Option<CollectionError>,
+    },
+    /// Collections that contain every requested book id, in saved order.
+    CollectionsHolding {
+        request_id: u64,
+        ids: Vec<String>,
+        error: Option<CollectionError>,
+    },
+    /// One collection edit finished: one durable file change, and what changed.
+    CollectionEdited {
+        request_id: u64,
+        change: Option<CollectionChange>,
+        error: Option<CollectionError>,
+    },
+    /// The latest collection edit was undone by its notice.
+    CollectionUndo {
+        request_id: u64,
+        change: Option<CollectionChange>,
+        error: Option<CollectionError>,
+    },
     Contents {
         request_id: u64,
         books: u64,
@@ -381,6 +474,34 @@ enum ImportJob {
 struct UndoEntry {
     id: String,
     fields: StatusFields,
+}
+
+enum CollectionOp {
+    Create { name: String, books: Vec<String> },
+    Rename { id: String, name: String },
+    Delete { id: String },
+    AddBooks { id: String, books: Vec<String> },
+    RemoveBooks { id: String, books: Vec<String> },
+    MoveBooks { from: String, to: String, books: Vec<String> },
+}
+impl CollectionOp {
+    fn action(&self) -> CollectionAction {
+        match self {
+            Self::Create { .. } => CollectionAction::Create,
+            Self::Rename { .. } => CollectionAction::Rename,
+            Self::Delete { .. } => CollectionAction::Delete,
+            Self::AddBooks { .. } => CollectionAction::AddBooks,
+            Self::RemoveBooks { .. } => CollectionAction::RemoveBooks,
+            Self::MoveBooks { .. } => CollectionAction::MoveBooks,
+        }
+    }
+}
+
+struct CollectionUndoRecord {
+    request_id: u64,
+    undo: Option<CollectionUndo>,
+    /// `Store::book_saves` before the edit: books deleted since stay out of an Undo.
+    since: u64,
 }
 
 enum LibraryJob {
@@ -422,6 +543,21 @@ enum LibraryJob {
         request_id: u64,
         generation: u64,
         book: BookItem,
+    },
+    Collections {
+        request_id: u64,
+    },
+    CollectionsHolding {
+        request_id: u64,
+        ids: Vec<String>,
+    },
+    CollectionEdit {
+        request_id: u64,
+        op: CollectionOp,
+    },
+    CollectionUndo {
+        request_id: u64,
+        action_request_id: u64,
     },
 }
 
@@ -481,6 +617,7 @@ impl Library {
             let mut search = SearchCache::default();
             let mut search_index: Option<Arc<LibraryIndex>> = None;
             let mut last_action: Option<(u64, Vec<UndoEntry>)> = None;
+            let mut last_collection_action: Option<CollectionUndoRecord> = None;
             let worker = worker.clone();
             JobWorker::spawn("verso-mobile-library", bridge.clone(), LibraryEvent::WorkerGone, move |job| match job {
                 LibraryJob::Cover { request_id, key, small } => {
@@ -582,6 +719,89 @@ impl Library {
                         generation,
                         LibraryEvent::Details { request_id, details },
                     );
+                }
+                LibraryJob::Collections { request_id } => {
+                    let (collections, error) = match store.collections() {
+                        Ok(collections) => {
+                            let index = worker.current();
+                            let books = available_books(&index);
+                            let summaries = collections.iter().map(|c| collection_summary(c, &books)).collect();
+                            (summaries, None)
+                        }
+                        Err(error) => (Vec::new(), Some(error.into())),
+                    };
+                    bridge.post_always(LibraryEvent::Collections { request_id, collections, error });
+                }
+                LibraryJob::CollectionsHolding { request_id, ids } => match store.collections() {
+                    Ok(collections) => {
+                        let held = collections_holding(&collections, &ids);
+                        bridge.post_always(LibraryEvent::CollectionsHolding { request_id, ids: held, error: None });
+                    }
+                    Err(error) => bridge.post_always(LibraryEvent::CollectionsHolding {
+                        request_id,
+                        ids: Vec::new(),
+                        error: Some(error.into()),
+                    }),
+                },
+                LibraryJob::CollectionEdit { request_id, op } => {
+                    let action = op.action();
+                    let since = store.book_saves();
+                    match run_collection_op(&store, &op) {
+                        Ok(core) => {
+                            let undo = core.undo.clone();
+                            let index = worker.current();
+                            let change = collection_change(&store, &index, action, core);
+                            last_collection_action = Some(CollectionUndoRecord { request_id, undo, since });
+                            bridge.post_always(LibraryEvent::CollectionEdited {
+                                request_id,
+                                change: Some(change),
+                                error: None,
+                            });
+                        }
+                        Err(error) => bridge.post_always(LibraryEvent::CollectionEdited {
+                            request_id,
+                            change: None,
+                            error: Some(error.into()),
+                        }),
+                    }
+                }
+                LibraryJob::CollectionUndo { request_id, action_request_id } => {
+                    let record = last_collection_action.take();
+                    match record {
+                        Some(record) if record.request_id == action_request_id => match record.undo {
+                            Some(undo) => {
+                                let index = worker.current();
+                                let keep = |id: &str| !store.book_removed_since(id, record.since);
+                                match store.undo_collection(&undo, &keep) {
+                                    Ok(core) => {
+                                        let change = collection_change(&store, &index, CollectionAction::Undo, core);
+                                        bridge.post_always(LibraryEvent::CollectionUndo {
+                                            request_id,
+                                            change: Some(change),
+                                            error: None,
+                                        });
+                                    }
+                                    Err(error) => bridge.post_always(LibraryEvent::CollectionUndo {
+                                        request_id,
+                                        change: None,
+                                        error: Some(error.into()),
+                                    }),
+                                }
+                            }
+                            None => bridge.post_always(LibraryEvent::CollectionUndo {
+                                request_id,
+                                change: None,
+                                error: None,
+                            }),
+                        },
+                        Some(record) => {
+                            last_collection_action = Some(record);
+                            bridge.post_always(LibraryEvent::CollectionUndo { request_id, change: None, error: None });
+                        }
+                        None => {
+                            bridge.post_always(LibraryEvent::CollectionUndo { request_id, change: None, error: None })
+                        }
+                    }
                 }
             })
             .map_err(|e| MobileError::Io { message: format!("starting the library worker: {e}") })?
@@ -1036,6 +1256,91 @@ impl Library {
             Ok(request_id)
         })
     }
+
+    /// Lists user collections (id, name, available count, a few cover keys)
+    /// on the job thread. The file is never read on the bridge dispatcher.
+    pub fn request_collections(&self) -> Result<u64, MobileError> {
+        self.guarded("Library::request_collections", || {
+            let request_id = self.next_request();
+            self.jobs.send(LibraryJob::Collections { request_id })?;
+            Ok(request_id)
+        })
+    }
+
+    /// The collections that contain every one of `ids`, on the job thread.
+    pub fn request_collections_holding(&self, ids: Vec<String>) -> Result<u64, MobileError> {
+        self.guarded("Library::request_collections_holding", || {
+            let request_id = self.next_request();
+            self.jobs.send(LibraryJob::CollectionsHolding { request_id, ids })?;
+            Ok(request_id)
+        })
+    }
+
+    /// Creates a collection with `books` (trimmed, unique name) as one durable
+    /// edit on the job thread.
+    pub fn create_collection(&self, name: String, books: Vec<String>) -> Result<u64, MobileError> {
+        self.guarded("Library::create_collection", || {
+            self.validate_book_ids(&books)?;
+            let request_id = self.next_request();
+            self.jobs.send(LibraryJob::CollectionEdit { request_id, op: CollectionOp::Create { name, books } })?;
+            Ok(request_id)
+        })
+    }
+
+    pub fn rename_collection(&self, id: String, name: String) -> Result<u64, MobileError> {
+        self.guarded("Library::rename_collection", || {
+            let request_id = self.next_request();
+            self.jobs.send(LibraryJob::CollectionEdit { request_id, op: CollectionOp::Rename { id, name } })?;
+            Ok(request_id)
+        })
+    }
+
+    pub fn delete_collection(&self, id: String) -> Result<u64, MobileError> {
+        self.guarded("Library::delete_collection", || {
+            let request_id = self.next_request();
+            self.jobs.send(LibraryJob::CollectionEdit { request_id, op: CollectionOp::Delete { id } })?;
+            Ok(request_id)
+        })
+    }
+
+    pub fn add_to_collection(&self, id: String, books: Vec<String>) -> Result<u64, MobileError> {
+        self.guarded("Library::add_to_collection", || {
+            self.validate_book_ids(&books)?;
+            let request_id = self.next_request();
+            self.jobs.send(LibraryJob::CollectionEdit { request_id, op: CollectionOp::AddBooks { id, books } })?;
+            Ok(request_id)
+        })
+    }
+
+    pub fn remove_from_collection(&self, id: String, books: Vec<String>) -> Result<u64, MobileError> {
+        self.guarded("Library::remove_from_collection", || {
+            self.validate_book_ids(&books)?;
+            let request_id = self.next_request();
+            self.jobs.send(LibraryJob::CollectionEdit { request_id, op: CollectionOp::RemoveBooks { id, books } })?;
+            Ok(request_id)
+        })
+    }
+
+    /// Moves `books` from `from` to `to` in one durable edit.
+    pub fn move_to_collection(&self, from: String, to: String, books: Vec<String>) -> Result<u64, MobileError> {
+        self.guarded("Library::move_to_collection", || {
+            self.validate_book_ids(&books)?;
+            let request_id = self.next_request();
+            self.jobs
+                .send(LibraryJob::CollectionEdit { request_id, op: CollectionOp::MoveBooks { from, to, books } })?;
+            Ok(request_id)
+        })
+    }
+
+    /// Undoes `action_request_id`'s collection edit if it is still the latest;
+    /// an older notice does nothing.
+    pub fn undo_collection_action(&self, action_request_id: u64) -> Result<u64, MobileError> {
+        self.guarded("Library::undo_collection_action", || {
+            let request_id = self.next_request();
+            self.jobs.send(LibraryJob::CollectionUndo { request_id, action_request_id })?;
+            Ok(request_id)
+        })
+    }
 }
 
 struct ActionRun {
@@ -1180,6 +1485,82 @@ fn run_undo(store: &Store, index: &LibraryIndex, entries: Vec<UndoEntry>) -> (Ve
     let changed = outcomes.into_iter().map(|outcome| outcome.id).collect();
     let error = error.map(|error| BookActionError::Failed { message: format!("{error:#}") });
     (changed, error)
+}
+
+fn run_collection_op(store: &Store, op: &CollectionOp) -> Result<CoreCollectionChange, CoreCollectionError> {
+    match op {
+        CollectionOp::Create { name, books } => store.create_collection(name, books),
+        CollectionOp::Rename { id, name } => store.rename_collection(id, name),
+        CollectionOp::Delete { id } => store.delete_collection(id),
+        CollectionOp::AddBooks { id, books } => store.add_to_collection(id, books),
+        CollectionOp::RemoveBooks { id, books } => store.remove_from_collection(id, books),
+        CollectionOp::MoveBooks { from, to, books } => store.move_to_collection(from, to, books),
+    }
+}
+
+fn available_books(index: &LibraryIndex) -> HashMap<&str, &Book> {
+    let mut books = HashMap::new();
+    for book in index.books.iter().filter(|book| book.available) {
+        books.entry(book.id.as_str()).or_insert(book);
+    }
+    books
+}
+
+fn collection_summary(collection: &StoredCollection, books: &HashMap<&str, &Book>) -> CollectionSummary {
+    let mut seen = HashSet::new();
+    let mut available_count = 0u32;
+    let mut cover_keys = Vec::new();
+    for id in &collection.books {
+        if !seen.insert(id.as_str()) {
+            continue;
+        }
+        let Some(book) = books.get(id.as_str()) else { continue };
+        available_count = available_count.saturating_add(1);
+        if cover_keys.len() < COLLECTION_COVER_KEYS
+            && let Cover::Ready(key) = &book.cover
+        {
+            cover_keys.push(key.clone());
+        }
+    }
+    CollectionSummary { id: collection.id.clone(), name: collection.name.clone(), available_count, cover_keys }
+}
+
+fn collections_holding(collections: &[StoredCollection], ids: &[String]) -> Vec<String> {
+    if ids.is_empty() {
+        return Vec::new();
+    }
+    collections
+        .iter()
+        .filter(|collection| {
+            let members: HashSet<&str> = collection.books.iter().map(String::as_str).collect();
+            ids.iter().all(|id| members.contains(id.as_str()))
+        })
+        .map(|collection| collection.id.clone())
+        .collect()
+}
+
+fn collection_change(
+    store: &Store,
+    index: &LibraryIndex,
+    action: CollectionAction,
+    core: CoreCollectionChange,
+) -> CollectionChange {
+    let stored = match store.collections() {
+        Ok(collections) => collections,
+        Err(error) => {
+            log::warn!("summarizing collections after an edit: {error}");
+            Vec::new()
+        }
+    };
+    let books = available_books(index);
+    let by_id: HashMap<&str, &StoredCollection> =
+        stored.iter().map(|collection| (collection.id.as_str(), collection)).collect();
+    let collections = core
+        .touched
+        .iter()
+        .filter_map(|id| by_id.get(id.as_str()).map(|collection| collection_summary(collection, &books)))
+        .collect();
+    CollectionChange { action, id: core.id, other_id: core.other, name: core.name, books: core.books, collections }
 }
 
 fn post_home_update(store: &Store, worker: &Worker, bridge: &Bridge<LibraryEvent>) {
@@ -1486,6 +1867,96 @@ pub(crate) mod tests {
             })
             .flatten();
         (request, events, error)
+    }
+
+    fn wait_collection_edits(library: &Library, requests: &[u64]) -> Vec<LibraryEvent> {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let mut all = Vec::new();
+        loop {
+            all.extend(library.drain().unwrap());
+            if requests.iter().all(|request| {
+                all.iter().any(
+                    |event| matches!(event, LibraryEvent::CollectionEdited { request_id, .. } if request_id == request),
+                )
+            }) {
+                return all;
+            }
+            assert!(Instant::now() < deadline, "timed out waiting for collection edits; got {all:?}");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    fn collection_edit(library: &Library, request: u64) -> (Option<CollectionChange>, Option<CollectionError>) {
+        let events = wait_collection_edits(library, &[request]);
+        events
+            .iter()
+            .rev()
+            .find_map(|event| match event {
+                LibraryEvent::CollectionEdited { request_id, change, error } if *request_id == request => {
+                    Some((change.clone(), error.clone()))
+                }
+                _ => None,
+            })
+            .unwrap()
+    }
+
+    fn collection_edit_ok(library: &Library, request: u64) -> CollectionChange {
+        let (change, error) = collection_edit(library, request);
+        assert!(error.is_none(), "unexpected collection error: {error:?}");
+        change.expect("collection change")
+    }
+
+    fn collection_undo(library: &Library, request: u64) -> (Option<CollectionChange>, Option<CollectionError>) {
+        let events = wait_event(
+            library,
+            |event| matches!(event, LibraryEvent::CollectionUndo { request_id, .. } if *request_id == request),
+        );
+        events
+            .iter()
+            .rev()
+            .find_map(|event| match event {
+                LibraryEvent::CollectionUndo { request_id, change, error } if *request_id == request => {
+                    Some((change.clone(), error.clone()))
+                }
+                _ => None,
+            })
+            .unwrap()
+    }
+
+    fn listed_collections(library: &Library) -> (Vec<CollectionSummary>, Option<CollectionError>) {
+        let request = library.request_collections().unwrap();
+        let events = wait_event(
+            library,
+            |event| matches!(event, LibraryEvent::Collections { request_id, .. } if *request_id == request),
+        );
+        events
+            .iter()
+            .rev()
+            .find_map(|event| match event {
+                LibraryEvent::Collections { request_id, collections, error } if *request_id == request => {
+                    Some((collections.clone(), error.clone()))
+                }
+                _ => None,
+            })
+            .unwrap()
+    }
+
+    fn holding_collections(library: &Library, ids: Vec<String>) -> (Vec<String>, Option<CollectionError>) {
+        let request = library.request_collections_holding(ids).unwrap();
+        let events = wait_event(
+            library,
+            |event| matches!(event, LibraryEvent::CollectionsHolding { request_id, .. } if *request_id == request),
+        );
+        events
+            .iter()
+            .rev()
+            .find_map(|event| match event {
+                LibraryEvent::CollectionsHolding { request_id, ids, error } if *request_id == request => {
+                    Some((ids.clone(), error.clone()))
+                }
+                _ => None,
+            })
+            .unwrap()
     }
 
     fn undo_action(library: &Library, action_request_id: u64) -> (Vec<LibraryEvent>, Option<BookActionError>) {
@@ -2321,6 +2792,265 @@ pub(crate) mod tests {
             .unwrap();
         assert_eq!(details.status, BookStatus::Finished);
         assert!(details.finished);
+    }
+
+    #[test]
+    fn collection_queries_count_available_books_take_ready_covers_and_hold_sets() {
+        let (_dir, app) = test_app(TestWaker::new());
+        let library = app.library().unwrap();
+        wait_event(&library, |event| matches!(event, LibraryEvent::Snapshot { .. }));
+        let a = import_fixture(&library, "reader.epub", "a.epub");
+        let b = import_fixture(&library, "library2.epub", "b.epub");
+        wait_event(&library, |event| {
+            matches!(
+                event,
+                LibraryEvent::Snapshot { snapshot }
+                    if [&a, &b].iter().all(|id| snapshot.books.iter().any(|book| &book.id == *id))
+            )
+        });
+        let first = collection_edit(
+            &library,
+            library.create_collection("Favorites".into(), vec![a.clone(), b.clone()]).unwrap(),
+        )
+        .0
+        .unwrap();
+        let second =
+            collection_edit(&library, library.create_collection("Overlap".into(), vec![b.clone(), b.clone()]).unwrap())
+                .0
+                .unwrap();
+        assert_eq!(second.books, vec![b.clone()], "creating deduplicates books");
+        let (listed, error) = listed_collections(&library);
+        assert!(error.is_none());
+        assert_eq!(listed.len(), 2);
+        assert_eq!((listed[0].id.as_str(), listed[0].available_count), (first.id.as_str(), 2));
+        assert_eq!((listed[1].id.as_str(), listed[1].available_count), (second.id.as_str(), 1));
+        assert!(listed[0].cover_keys.len() <= COLLECTION_COVER_KEYS);
+
+        // Cover keys come from available member books in collection order, up to four.
+        let mut index = (*library.worker().current()).clone();
+        for book in &mut index.books {
+            if book.id == a {
+                book.cover = Cover::Ready("cover-a".into());
+            } else if book.id == b {
+                book.cover = Cover::Ready("cover-b".into());
+            }
+        }
+        let stored = app.store.collections().unwrap();
+        let books = available_books(&index);
+        let summary = collection_summary(&stored[0], &books);
+        assert_eq!(summary.cover_keys, vec!["cover-a", "cover-b"]);
+        assert_eq!(collection_summary(&stored[1], &books).cover_keys, vec!["cover-b"]);
+        for book in &mut index.books {
+            if book.id == a {
+                book.available = false;
+            }
+        }
+        let books = available_books(&index);
+        let hidden = collection_summary(&stored[0], &books);
+        assert_eq!(hidden.available_count, 1);
+        assert_eq!(hidden.cover_keys, vec!["cover-b"]);
+
+        let (ids, error) = holding_collections(&library, vec![a.clone(), b.clone()]);
+        assert!(error.is_none());
+        assert_eq!(ids, vec![first.id.clone()]);
+        let (ids, _) = holding_collections(&library, vec![b.clone()]);
+        assert_eq!(ids, vec![first.id.clone(), second.id.clone()], "saved order");
+        collection_edit(&library, library.add_to_collection(second.id.clone(), vec![a.clone()]).unwrap());
+        let (ids, _) = holding_collections(&library, vec![a.clone(), b.clone()]);
+        assert_eq!(ids, vec![first.id, second.id]);
+    }
+
+    #[test]
+    fn collection_edits_are_single_changes_undo_latest_and_survive_restart_without_moving_files() {
+        let waker = TestWaker::new();
+        let dir = tempfile::tempdir().unwrap();
+        let config = crate::app::AppConfig {
+            files_dir: dir.path().join("files").display().to_string(),
+            cache_dir: dir.path().join("cache").display().to_string(),
+        };
+        let (a, b, first_id, second_id, third_id) = {
+            let app = crate::app::App::new(config.clone(), waker.clone()).unwrap();
+            let library = app.library().unwrap();
+            wait_event(&library, |event| matches!(event, LibraryEvent::Snapshot { .. }));
+            let a = import_fixture(&library, "reader.epub", "a.epub");
+            let b = import_fixture(&library, "library2.epub", "b.epub");
+            wait_event(&library, |event| {
+                matches!(
+                    event,
+                    LibraryEvent::Snapshot { snapshot }
+                        if [&a, &b].iter().all(|id| snapshot.books.iter().any(|book| &book.id == *id))
+                )
+            });
+
+            // Two quick edits back to back both land.
+            let r1 = library.create_collection("One".into(), vec![a.clone()]).unwrap();
+            let r2 = library.create_collection("Two".into(), vec![b.clone()]).unwrap();
+            let events = wait_collection_edits(&library, &[r1, r2]);
+            let change_of = |request: u64| {
+                events
+                    .iter()
+                    .find_map(|event| match event {
+                        LibraryEvent::CollectionEdited { request_id, change, error } if *request_id == request => {
+                            assert!(error.is_none());
+                            change.clone()
+                        }
+                        _ => None,
+                    })
+                    .unwrap()
+            };
+            let first = change_of(r1);
+            let second = change_of(r2);
+            assert_eq!((first.action, first.name.as_deref()), (CollectionAction::Create, Some("One")));
+            assert_eq!(first.books, vec![a.clone()]);
+            assert_eq!(first.collections.len(), 1);
+            assert_eq!(first.collections[0].available_count, 1);
+            assert_eq!((second.action, second.name.as_deref()), (CollectionAction::Create, Some("Two")));
+            assert_eq!(second.books, vec![b.clone()]);
+            let one = first.id.clone();
+            let two = second.id.clone();
+
+            // Adding a member twice changes nothing and has nothing to undo.
+            let duplicate =
+                collection_edit_ok(&library, library.add_to_collection(one.clone(), vec![a.clone()]).unwrap());
+            assert_eq!(duplicate.action, CollectionAction::AddBooks);
+            assert!(duplicate.books.is_empty() && duplicate.collections.is_empty());
+            let duplicate_request = library.add_to_collection(one.clone(), vec![a.clone()]).unwrap();
+            collection_edit_ok(&library, duplicate_request);
+            let undo_duplicate = library.undo_collection_action(duplicate_request).unwrap();
+            let (change, error) = collection_undo(&library, undo_duplicate);
+            assert!(change.is_none() && error.is_none());
+
+            // An older Undo notice cannot undo a newer edit; the latest Undo does.
+            let rename_request = library.rename_collection(one.clone(), "First".into()).unwrap();
+            let renamed = collection_edit_ok(&library, rename_request);
+            assert_eq!((renamed.action, renamed.name.as_deref()), (CollectionAction::Rename, Some("First")));
+            let add_b = library.add_to_collection(one.clone(), vec![b.clone()]).unwrap();
+            let added = collection_edit_ok(&library, add_b);
+            assert_eq!(added.books, vec![b.clone()]);
+            assert_eq!(added.collections[0].available_count, 2);
+            let old_undo = library.undo_collection_action(rename_request).unwrap();
+            let (old_change, old_error) = collection_undo(&library, old_undo);
+            assert!(old_change.is_none() && old_error.is_none(), "an older notice does nothing");
+            assert_eq!(listed_collections(&library).0[0].name, "First");
+            assert_eq!(listed_collections(&library).0[0].available_count, 2);
+            let undo_add = library.undo_collection_action(add_b).unwrap();
+            let (undone, error) = collection_undo(&library, undo_add);
+            assert!(error.is_none());
+            let undone = undone.unwrap();
+            assert_eq!(undone.action, CollectionAction::Undo);
+            assert_eq!(undone.books, vec![b.clone()]);
+            assert_eq!(undone.collections[0].name, "First");
+            assert_eq!(undone.collections[0].available_count, 1);
+            assert_eq!(app.store.collections().unwrap()[0].books, vec![a.clone()]);
+
+            // Move a from One to Three, then undo it.
+            let r3 = library.create_collection("Three".into(), vec![]).unwrap();
+            let third = collection_edit_ok(&library, r3);
+            let three = third.id.clone();
+            let r_move = library.move_to_collection(one.clone(), three.clone(), vec![a.clone()]).unwrap();
+            let moved = collection_edit_ok(&library, r_move);
+            assert_eq!(
+                (moved.action, moved.id.as_str(), moved.other_id.as_deref()),
+                (CollectionAction::MoveBooks, one.as_str(), Some(three.as_str()))
+            );
+            assert_eq!(moved.books, vec![a.clone()]);
+            let counts: Vec<_> = moved.collections.iter().map(|c| (c.id.clone(), c.available_count)).collect();
+            assert_eq!(counts, vec![(one.clone(), 0), (three.clone(), 1)]);
+            let undo_move = library.undo_collection_action(r_move).unwrap();
+            let (undone_move, error) = collection_undo(&library, undo_move);
+            assert!(error.is_none());
+            let undone_move = undone_move.unwrap();
+            assert_eq!(undone_move.books, vec![a.clone()]);
+            assert_eq!(app.store.collections().unwrap()[0].books, vec![a.clone()]);
+            assert!(app.store.collections().unwrap()[2].books.is_empty());
+
+            // Delete Three and undo it; it returns in saved order.
+            let delete_request = library.delete_collection(three.clone()).unwrap();
+            let deleted = collection_edit_ok(&library, delete_request);
+            assert_eq!((deleted.action, deleted.name.as_deref()), (CollectionAction::Delete, Some("Three")));
+            assert!(listed_collections(&library).0.iter().all(|c| c.id != three));
+            let undo_delete = library.undo_collection_action(delete_request).unwrap();
+            let (undone_delete, error) = collection_undo(&library, undo_delete);
+            assert!(error.is_none());
+            let undone_delete = undone_delete.unwrap();
+            assert_eq!(undone_delete.collections.len(), 1);
+            assert_eq!(undone_delete.collections[0].id, three);
+            assert_eq!(undone_delete.collections[0].name, "Three");
+            assert_eq!(
+                listed_collections(&library).0.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(),
+                ["First", "Two", "Three"]
+            );
+            (a, b, one, two, three)
+        };
+        let app = crate::app::App::new(config, waker).unwrap();
+        let library = app.library().unwrap();
+        let (listed, error) = listed_collections(&library);
+        assert!(error.is_none());
+        assert_eq!(listed.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), ["First", "Two", "Three"]);
+        let stored = app.store.collections().unwrap();
+        assert_eq!((stored[0].id.as_str(), stored[0].books.clone()), (first_id.as_str(), vec![a.clone()]));
+        assert_eq!((stored[1].id.as_str(), stored[1].books.clone()), (second_id.as_str(), vec![b.clone()]));
+        assert_eq!((stored[2].id.as_str(), stored[2].books.len()), (third_id.as_str(), 0));
+        let text = std::fs::read_to_string(app.paths.data.join("collections.json")).unwrap();
+        assert!(!text.contains(".epub") && !text.contains("books/"), "only ids, no paths: {text}");
+        assert!(std::fs::read_dir(&app.paths.library_folders[0]).unwrap().count() >= 2);
+    }
+
+    #[test]
+    fn deleting_a_book_removes_it_from_collections_but_a_missing_file_keeps_membership() {
+        let (_dir, app) = test_app(TestWaker::new());
+        let library = app.library().unwrap();
+        wait_event(&library, |event| matches!(event, LibraryEvent::Snapshot { .. }));
+        let a = import_fixture(&library, "reader.epub", "a.epub");
+        let b = import_fixture(&library, "library2.epub", "b.epub");
+        wait_event(&library, |event| {
+            matches!(
+                event,
+                LibraryEvent::Snapshot { snapshot }
+                    if [&a, &b].iter().all(|id| snapshot.books.iter().any(|book| &book.id == *id))
+            )
+        });
+        let collection =
+            collection_edit_ok(&library, library.create_collection("Keep".into(), vec![a.clone(), b.clone()]).unwrap());
+        let path_of =
+            |id: &str| library.worker().current().books.iter().find(|book| book.id == id).unwrap().path.clone();
+        let path = path_of(&a);
+        let bytes = std::fs::read(&path).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        let _ = library.rescan();
+        wait_event(&library, |event| {
+            matches!(
+                event,
+                LibraryEvent::Snapshot { snapshot }
+                    if snapshot.books.iter().any(|book| book.id == a && !book.available)
+            )
+        });
+        let stored = app.store.collections().unwrap();
+        assert_eq!(stored[0].books, vec![a.clone(), b.clone()], "a missing file keeps membership");
+        assert_eq!(listed_collections(&library).0[0].available_count, 1);
+        std::fs::write(&path, bytes).unwrap();
+        let _ = library.rescan();
+        wait_event(&library, |event| {
+            matches!(
+                event,
+                LibraryEvent::Snapshot { snapshot }
+                    if snapshot.books.iter().any(|book| book.id == a && book.available)
+            )
+        });
+        assert_eq!(listed_collections(&library).0[0].available_count, 2);
+
+        let request = library.delete(vec![a.clone()]).unwrap();
+        wait_event(
+            &library,
+            |event| matches!(event, LibraryEvent::Deleted { request_id, .. } if *request_id == request),
+        );
+        let stored = app.store.collections().unwrap();
+        assert_eq!(stored[0].id, collection.id);
+        assert_eq!(stored[0].books, vec![b.clone()]);
+        let (listed, _) = listed_collections(&library);
+        assert_eq!(listed[0].available_count, 1);
+        let (holding, _) = holding_collections(&library, vec![a]);
+        assert!(holding.is_empty());
     }
 
     #[test]
