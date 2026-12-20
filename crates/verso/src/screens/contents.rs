@@ -18,6 +18,7 @@ use crate::ui::widgets::{List, ListEvent, MenuEvent, Pager, PopupMenu, Row, Togg
 use std::sync::Arc;
 use verso_core::document::{PageNumbering, Position, TocEntry};
 use verso_core::geom::Rect;
+use verso_core::reader::contents;
 use verso_core::store::HiddenSection;
 
 /// Nesting deeper than this draws at this depth: deep tables would push
@@ -112,22 +113,9 @@ impl Contents {
         list.place(area, t.row, pad);
         let per = (area.h / t.row).max(1) as usize;
 
-        let (parent, has_children, depths) = tree(&toc);
-        let mut open = vec![toc.len() <= 2 * per; toc.len()];
+        let (parent, has_children, depths) = contents::tree(&toc);
+        let open = contents::initial_open(&toc, current, per);
         let current_entry = toc.iter().rposition(|e| e.page <= current);
-        let mut ancestor = current_entry.and_then(|i| parent[i]);
-        while let Some(a) = ancestor {
-            open[a] = true;
-            ancestor = parent[a];
-        }
-        // A lone root (the book's own title, say) would hide everything.
-        let mut level: Vec<usize> = (0..toc.len()).filter(|&i| parent[i].is_none()).collect();
-        while let [only] = level[..]
-            && has_children[only]
-        {
-            open[only] = true;
-            level = (only + 1..toc.len()).filter(|&i| parent[i] == Some(only)).collect();
-        }
 
         let labels = entry_labels(numbering, &toc, text);
         let position = format_position(numbering, current, current_offset, pages, pages_stale, l10n);
@@ -453,28 +441,6 @@ fn format_position(
     numbering
         .position_label(current, current_offset, pages)
         .map_or_else(String::new, |label| l10n.fmt("contents-page-position", &[("label", label.into())]))
-}
-
-/// Each entry's parent (the nearest earlier entry with a lower level),
-/// whether any entry has it as parent, and its depth (how many parents it
-/// has). Levels may skip (1 → 3).
-fn tree(toc: &[TocEntry]) -> (Vec<Option<usize>>, Vec<bool>, Vec<usize>) {
-    let mut parent = vec![None; toc.len()];
-    let mut has_children = vec![false; toc.len()];
-    let mut depths = vec![0; toc.len()];
-    let mut stack: Vec<usize> = Vec::new();
-    for (i, e) in toc.iter().enumerate() {
-        while stack.last().is_some_and(|&s| toc[s].level >= e.level) {
-            stack.pop();
-        }
-        if let Some(&p) = stack.last() {
-            parent[i] = Some(p);
-            has_children[p] = true;
-            depths[i] = depths[p] + 1;
-        }
-        stack.push(i);
-    }
-    (parent, has_children, depths)
 }
 
 #[cfg(test)]

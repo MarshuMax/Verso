@@ -12,6 +12,7 @@ use verso_core::document::thread::{Command, SearchRequest, SelectionRequest};
 use verso_core::document::{Position, SearchBatch, SearchStatus, Selection, SelectionQuery};
 use verso_core::geom::Rect;
 use verso_core::reader::chapter_title;
+use verso_core::reader::hidden::PageNumber;
 use verso_core::reader::search::Search;
 
 use super::history::Leave;
@@ -293,6 +294,8 @@ impl Session {
                 .iter()
                 .map(|hit| SearchMatch {
                     page: hit.page as u32,
+                    label: self.hidden.point_label(hit.page),
+                    excluded: matches!(self.hidden.page_number(hit.page), PageNumber::Hidden { .. }),
                     chapter: chapter_title(&self.toc, hit.page).map(|name| name.into_owned()).unwrap_or_default(),
                     before: hit.before.clone(),
                     matched: hit.matched.clone(),

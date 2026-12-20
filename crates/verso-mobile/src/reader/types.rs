@@ -73,6 +73,8 @@ pub struct ReaderLayout {
     pub title: String,
     pub authors: String,
     pub pages: u32,
+    /// Pages that count toward progress (main pages) in this layout.
+    pub main_pages: u32,
     /// Book pages side by side on each page: 2 with two pages, else 1.
     pub columns: u32,
     /// A PDF or comic: text settings and themes don't apply.
@@ -98,6 +100,16 @@ pub struct ContentsEntry {
     pub page: u32,
     /// For `go_to_position`.
     pub position: String,
+    /// Index of the enclosing entry in `entries`; `None` at the top level.
+    pub parent: Option<u32>,
+    /// Whether entries sit under it.
+    pub has_children: bool,
+    /// The page number shown for it: main page number, or `"[i]"` on an excluded page.
+    pub label: String,
+    /// This entry is in the book's left-out list.
+    pub left_out: bool,
+    /// Its page counts toward progress now.
+    pub counted: bool,
 }
 
 /// The table of contents, with the layout's page numbers.
@@ -107,6 +119,25 @@ pub struct ReaderContents {
     /// A huge book's contents are still being worked out and follow.
     pub pending: bool,
     pub entries: Vec<ContentsEntry>,
+    /// Pages that count toward progress.
+    pub main_pages: u32,
+    /// Marked notes are left out of progress now (the book's choice or the default).
+    pub hide_notes: bool,
+    /// The book has marked non-linear notes that can be left out (not fixed).
+    pub hide_notes_available: bool,
+}
+
+/// What changing what counts toward progress did.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum ExclusionChange {
+    /// The book's state changed; `Contents`, `Layout` and `Page` events follow.
+    Changed,
+    /// It already was that way, or nothing changed.
+    Unchanged,
+    /// The change would leave no page counting toward progress.
+    RefusedLast,
+    /// Fixed pages have no exclusions, the entry doesn't resolve, or the book has no marked notes.
+    Unavailable,
 }
 
 /// A drawn page, without its pixels.
@@ -124,6 +155,10 @@ pub struct ReaderPage {
     pub progress: u32,
     /// The percentage to show: 100 from the last main page on.
     pub percent: u32,
+    /// The page number shown: `"12 / 340"`, or `"[1 / 5]"` on an excluded page.
+    pub label: String,
+    /// True when this page is left out of progress (marked notes or a left-out section).
+    pub excluded: bool,
 }
 
 /// A page's opaque RGBA pixels, without row padding.
@@ -351,6 +386,10 @@ pub struct ReaderSelection {
 pub struct SearchMatch {
     /// 0-based page in the search's layout.
     pub page: u32,
+    /// The page number shown in results: main number, or `"[i]"` when excluded.
+    pub label: String,
+    /// True when the hit's page is left out of progress.
+    pub excluded: bool,
     /// The chapter the page is in, or empty when the book has no contents entry.
     pub chapter: String,
     pub before: String,

@@ -6,10 +6,9 @@ use std::sync::Arc;
 use verso_core::document::Refused;
 use verso_core::document::thread::{Page, Reply};
 use verso_core::document::typography::Typography;
-use verso_core::reader::hidden::{Laid, left_out};
 use verso_core::reader::shows;
 
-use super::types::{ContentsEntry, ReaderContents, ReaderEvent, ReaderFailure};
+use super::types::{ReaderEvent, ReaderFailure};
 use super::{Phase, Session};
 
 impl Session {
@@ -101,8 +100,9 @@ impl Session {
             }
             Reply::TextMap { generation, map } if generation >= self.opened => {
                 self.annotations.offsets = map.annotations.clone();
+                let available_before = self.hide_notes_available();
                 self.text = Some(map);
-                self.recount();
+                self.recount_from(available_before);
             }
             Reply::Page(page) if page.generation == current => {
                 if !self.page_current(&page) {
@@ -233,58 +233,6 @@ impl Session {
         self.events.push(ReaderEvent::Failed { detail });
         if self.cache.get(self.target.0, self.target.1).is_none() {
             self.request_target();
-        }
-    }
-
-    fn announce_contents(&mut self) {
-        let entries = self.toc.iter().map(|entry| ContentsEntry {
-            title: entry.title.clone(),
-            level: entry.level as u32,
-            page: entry.page as u32,
-            position: entry.position.0.clone(),
-        });
-        let contents = ReaderContents {
-            generation: self.cache.generation,
-            pending: self.contents_pending,
-            entries: entries.collect(),
-        };
-        self.events.push(ReaderEvent::Contents { contents });
-    }
-
-    /// Works out again what progress leaves out; true when it changed.
-    fn rebuild_hidden(&mut self) -> bool {
-        let laid = Laid {
-            toc: &self.toc,
-            text: self.text.as_deref(),
-            flows: &self.flows,
-            starts: &self.starts,
-            pages: self.pages,
-            columns: self.columns as usize,
-            fixed: self.fixed,
-        };
-        let (hidden, pruned) = left_out(self.hide_notes, &self.hidden_sections, &laid);
-        if let Some(kept) = pruned {
-            self.hidden_sections = kept;
-            self.sections_pruned = true;
-        }
-        let changed = self.hidden != hidden;
-        self.hidden = hidden;
-        changed
-    }
-
-    /// The contents or text offsets arrived: with something left out, main
-    /// progress changes for the page already shown, so its save is owed again.
-    fn recount(&mut self) {
-        let changed = self.rebuild_hidden();
-        if changed || self.sections_pruned {
-            self.save_pending |= self.shown.is_some();
-        }
-        if changed
-            && !self.laying_out
-            && let Some(page) = self.cache.get(self.target.0, self.target.1)
-        {
-            let page = self.describe(&page);
-            self.events.push(ReaderEvent::Page { page });
         }
     }
 }

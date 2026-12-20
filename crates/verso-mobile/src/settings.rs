@@ -308,6 +308,10 @@ pub struct PhoneSettings {
     pub keep_screen_on: bool,
     /// Turn pages with the volume buttons while reading.
     pub volume_buttons: bool,
+    /// Leave marked non-linear notes out of progress for books without their own choice.
+    pub hide_notes: bool,
+    /// Page turns jump over sections left out of progress.
+    pub skip_hidden: bool,
 }
 
 /// The file's shape: core settings plus phone-only fields. Unknown top-level
@@ -333,6 +337,8 @@ pub(crate) struct SettingsFile {
     pub rotation: Rotation,
     pub keep_screen_on: bool,
     pub volume_buttons: bool,
+    pub hide_notes: bool,
+    pub skip_hidden: bool,
     pub progress_sync: SyncConfig,
     /// What the daily reading goal counts, with the Kindle's key names; the
     /// other kind's value is kept. Read and written by `Stats`.
@@ -366,6 +372,8 @@ impl Default for SettingsFile {
             rotation: Rotation::default(),
             keep_screen_on: true,
             volume_buttons: false,
+            hide_notes: false,
+            skip_hidden: false,
             progress_sync: SyncConfig::default(),
             daily_goal_kind: GoalKind::default(),
             daily_reading_goal_mins: 0,
@@ -447,6 +455,8 @@ impl From<&SettingsFile> for PhoneSettings {
             rotation: settings.rotation,
             keep_screen_on: settings.keep_screen_on,
             volume_buttons: settings.volume_buttons,
+            hide_notes: settings.hide_notes,
+            skip_hidden: settings.skip_hidden,
         }
     }
 }
@@ -499,10 +509,12 @@ impl SettingsFile {
         self.rotation = settings.rotation;
         self.keep_screen_on = settings.keep_screen_on;
         self.volume_buttons = settings.volume_buttons;
+        self.hide_notes = settings.hide_notes;
+        self.skip_hidden = settings.skip_hidden;
     }
 }
 
-const KNOWN_KEYS: [&str; 22] = [
+const KNOWN_KEYS: [&str; 24] = [
     "typography",
     "page_layout",
     "tap_zones",
@@ -521,6 +533,8 @@ const KNOWN_KEYS: [&str; 22] = [
     "rotation",
     "keep_screen_on",
     "volume_buttons",
+    "hide_notes",
+    "skip_hidden",
     "progress_sync",
     "daily_goal_kind",
     "daily_reading_goal_mins",
@@ -591,6 +605,8 @@ pub(crate) fn read_settings(path: &std::path::Path) -> anyhow::Result<SettingsFi
                     "volume_buttons" => {
                         serde_json::from_value(value.clone()).map(|v| settings.volume_buttons = v).is_ok()
                     }
+                    "hide_notes" => serde_json::from_value(value.clone()).map(|v| settings.hide_notes = v).is_ok(),
+                    "skip_hidden" => serde_json::from_value(value.clone()).map(|v| settings.skip_hidden = v).is_ok(),
                     "daily_goal_kind" => {
                         serde_json::from_value(value.clone()).map(|v| settings.daily_goal_kind = v).is_ok()
                     }

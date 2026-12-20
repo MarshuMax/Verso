@@ -39,10 +39,11 @@ pub use library::{
     LibrarySnapshot, LibrarySort, LibraryStatus, LinkedBookCheck,
 };
 pub use reader::{
-    AnnotationItem, AnnotationKind, AnnotationsSnapshot, BookmarkToggle, ContentsEntry, HighlightColor, HighlightStyle,
-    PagePixels, ReaderContents, ReaderEvent, ReaderFailure, ReaderFootnote, ReaderImage, ReaderJump, ReaderLayout,
-    ReaderPage, ReaderScreen, ReaderSelection, ReaderSession, ReaderTap, ReadingDirection, ReturnHistory,
-    SearchHitMark, SearchMatch, SearchSnapshot, SelectionHandle, SelectionHandleGeometry, SelectionRect, note_limit,
+    AnnotationItem, AnnotationKind, AnnotationsSnapshot, BookmarkToggle, ContentsEntry, ExclusionChange,
+    HighlightColor, HighlightStyle, PagePixels, ReaderContents, ReaderEvent, ReaderFailure, ReaderFootnote,
+    ReaderImage, ReaderJump, ReaderLayout, ReaderPage, ReaderScreen, ReaderSelection, ReaderSession, ReaderTap,
+    ReadingDirection, ReturnHistory, SearchHitMark, SearchMatch, SearchSnapshot, SelectionHandle,
+    SelectionHandleGeometry, SelectionRect, note_limit,
 };
 pub use settings::{
     AppearanceMode, AppearancePalette, BarItem, BarSettings, CollectionPreviews, PageLayoutSettings, ParagraphsMode,

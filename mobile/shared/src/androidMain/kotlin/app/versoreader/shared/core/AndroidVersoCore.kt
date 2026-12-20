@@ -2061,6 +2061,8 @@ private fun RustPhoneSettings.toModel() = PhoneSettings(
     rotation = rotation.toModel(),
     keepScreenOn = keepScreenOn,
     volumeButtons = volumeButtons,
+    hideNotes = hideNotes,
+    skipHidden = skipHidden,
 )
 
 private fun PhoneSettings.toRust() = RustPhoneSettings(
@@ -2082,6 +2084,8 @@ private fun PhoneSettings.toRust() = RustPhoneSettings(
     rotation = rotation.toRust(),
     keepScreenOn = keepScreenOn,
     volumeButtons = volumeButtons,
+    hideNotes = hideNotes,
+    skipHidden = skipHidden,
 )
 
 private fun RustTypographySettings.toModel() = TypographySettings(

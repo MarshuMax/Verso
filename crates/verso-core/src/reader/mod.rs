@@ -1,6 +1,7 @@
 //! Reader logic shared by every Verso app.
 pub mod annotations;
 mod chapter;
+pub mod contents;
 pub mod hidden;
 pub mod language;
 pub mod offer;

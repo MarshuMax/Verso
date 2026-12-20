@@ -114,4 +114,8 @@ data class PhoneSettings(
     val keepScreenOn: Boolean = true,
     /** Turn pages with the volume buttons while reading. */
     val volumeButtons: Boolean = false,
+    /** Leave marked non-linear notes out of progress for books without their own choice. */
+    val hideNotes: Boolean = false,
+    /** Page turns jump over sections left out of progress. */
+    val skipHidden: Boolean = false,
 )

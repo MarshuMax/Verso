@@ -6,6 +6,7 @@ use std::sync::Arc;
 use verso_core::document::Position;
 use verso_core::document::thread::{Command, Page, Paint};
 use verso_core::gfx::Canvas;
+use verso_core::reader::hidden::PageNumber;
 use verso_core::reader::offer::page_by_progress;
 use verso_core::reader::{Turning, book_percent, main_progress};
 
@@ -20,8 +21,12 @@ impl Session {
     }
 
     fn turning(&self) -> Turning<'_> {
-        // Skipping left-out sections is a Kindle setting, off by default.
-        Turning { hidden: &self.hidden, pages: self.pages, skip_hidden: false, parts: self.fixed }
+        Turning {
+            hidden: &self.hidden,
+            pages: self.pages,
+            skip_hidden: self.skip_hidden && !self.fixed,
+            parts: self.fixed,
+        }
     }
 
     pub(super) fn turn(&mut self, forward: bool) -> bool {
@@ -167,8 +172,14 @@ impl Session {
     }
 
     fn prefetch(&mut self) {
-        let turning = Turning { hidden: &self.hidden, pages: self.pages, skip_hidden: false, parts: self.fixed };
-        for (number, part) in self.cache.prefetch(self.target, &turning) {
+        let turning = Turning {
+            hidden: &self.hidden,
+            pages: self.pages,
+            skip_hidden: self.skip_hidden && !self.fixed,
+            parts: self.fixed,
+        };
+        let ahead = self.cache.prefetch(self.target, &turning);
+        for (number, part) in ahead {
             self.ask(number, part, true);
         }
     }
@@ -224,6 +235,8 @@ impl Session {
             parts: page.parts as u32,
             progress,
             percent: book_percent(page.number, self.hidden.last_main_page(self.pages), progress),
+            label: self.hidden.label(page.number, self.pages),
+            excluded: matches!(self.hidden.page_number(page.number), PageNumber::Hidden { .. }),
         }
     }
 }

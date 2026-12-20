@@ -97,6 +97,7 @@ impl Session {
             title: if title.is_empty() { self.book.title() } else { title.to_owned() },
             authors: self.metadata.authors.clone(),
             pages: self.pages as u32,
+            main_pages: self.hidden.main_total(self.pages) as u32,
             columns: self.columns,
             fixed: self.fixed,
             rtl: self.turns_rtl(),
@@ -173,7 +174,8 @@ impl Session {
         if self.phase != Phase::Open {
             return false;
         }
-        let before = std::mem::replace(&mut self.applied, TextSettings::of(&self.settings.get(), self.app_dark));
+        let file = self.settings.get();
+        let before = std::mem::replace(&mut self.applied, TextSettings::of(&file, self.app_dark));
         let now = &self.applied;
         let contrast_changed = !self.fixed && now.typography.contrast != before.typography.contrast;
         let moves = if self.fixed {
@@ -186,10 +188,21 @@ impl Session {
                 || now.theme != before.theme
                 || now.page_layout.moves_text(&before.page_layout, width, height, font_px, self.book_rtl())
         };
+        let default_changed = std::mem::replace(&mut self.hide_notes_default, file.hide_notes) != file.hide_notes;
+        let skip_changed = std::mem::replace(&mut self.skip_hidden, file.skip_hidden) != file.skip_hidden;
         if moves {
             self.relayout();
-            true
-        } else if contrast_changed {
+            return true;
+        }
+        if self.hide_notes.is_none() && default_changed {
+            let main_before = self.hidden.main_total(self.pages);
+            let changed = self.rebuild_hidden();
+            self.exclusion_changed(changed, main_before);
+        }
+        if skip_changed {
+            self.prefetch_settled();
+        }
+        if contrast_changed {
             self.contrast_changed();
             true
         } else {

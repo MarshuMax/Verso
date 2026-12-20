@@ -160,6 +160,7 @@ fn old_settings_files_keep_their_values_and_gain_defaulted_appearance() {
     assert_eq!(loaded.rotation, Rotation::FollowPhone, "older files follow the phone");
     assert!(loaded.keep_screen_on, "older files keep the screen on while reading");
     assert!(!loaded.volume_buttons, "older files leave volume keys to the system");
+    assert!(!loaded.hide_notes && !loaded.skip_hidden, "older files count everything and don't skip");
     assert_eq!(loaded.extra.get("future_key"), Some(&serde_json::json!([1, 2, 3])));
 
     // Saving an unrelated edit doesn't rewrite the old values.
@@ -351,3 +352,27 @@ fn invalid_appearance_field_resets_only_that_field() {
     assert_eq!(loaded.extra.get("future_key"), Some(&serde_json::json!(9)));
 }
 
+#[test]
+fn progress_settings_default_off_and_round_trip() {
+    let dir = tempfile::tempdir().unwrap();
+    let paths = phone_test_paths(dir.path());
+    std::fs::create_dir_all(&paths.data).unwrap();
+    let saved = SavedSettings::load(paths.clone());
+    let fresh = saved.get();
+    assert!(!fresh.hide_notes, "new installs count marked notes");
+    assert!(!fresh.skip_hidden, "new installs walk through left-out pages");
+
+    saved
+        .update(|file| {
+            file.hide_notes = true;
+            file.skip_hidden = true;
+        })
+        .unwrap();
+    let updated = saved.get();
+    assert!(updated.hide_notes && updated.skip_hidden);
+    let raw: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(paths.data.join("settings.json")).unwrap()).unwrap();
+    assert_eq!(raw["hide_notes"], true);
+    assert_eq!(raw["skip_hidden"], true);
+    assert_eq!(SavedSettings::load(paths).get(), updated);
+}

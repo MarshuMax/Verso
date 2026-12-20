@@ -435,7 +435,9 @@ impl ReaderSession {
             pdf: None,
             saved_pdf: None,
             reading_direction: None,
-            hide_notes: false,
+            hide_notes: None,
+            hide_notes_default: false,
+            skip_hidden: false,
             hidden_sections: Vec::new(),
             sections_pruned: false,
             hidden: Default::default(),
@@ -514,12 +516,15 @@ impl Session {
         self.anchor = saved.position;
         self.dictionary_set = saved.dictionary_set.clone();
         self.language.detected = saved.language;
-        self.hide_notes = saved.hide_notes.unwrap_or(false);
+        self.hide_notes = saved.hide_notes;
         self.hidden_sections = saved.hidden_sections;
         self.saved_pdf = saved.pdf.clone();
         self.pdf = saved.pdf;
         self.reading_direction = saved.reading_direction;
-        self.applied = TextSettings::of(&self.settings.get(), self.app_dark);
+        let settings = self.settings.get();
+        self.hide_notes_default = settings.hide_notes;
+        self.skip_hidden = settings.skip_hidden;
+        self.applied = TextSettings::of(&settings, self.app_dark);
         self.send_open();
         self.opened = self.cache.generation;
     }

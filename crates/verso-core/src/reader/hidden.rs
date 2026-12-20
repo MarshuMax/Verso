@@ -456,6 +456,24 @@ pub fn left_out(marked: bool, sections: &[HiddenSection], laid: &Laid) -> (Hidde
     (hidden, pruned)
 }
 
+/// Whether `marked` notes and `sections` would hide every page of the
+/// layout `laid` describes. Readers refuse a change that gets here so the
+/// last section counting toward progress stays; `left_out` still treats the
+/// same state as nothing hidden, as a safety net.
+pub fn hides_all(marked: bool, sections: &[HiddenSection], laid: &Laid) -> bool {
+    if laid.pages == 0 || laid.fixed {
+        return false;
+    }
+    let text = laid.text.filter(|t| t.length > 0);
+    let manual = manual_sections(sections, laid.toc, text, laid.starts, laid.pages, laid.columns);
+    let end = laid.pages as u64;
+    let marked_runs = if marked { marked_pages(laid.flows) } else { Vec::new() };
+    let pages = Spans::new(
+        manual.pages.into_iter().chain(marked_runs).map(|r| ((r.start as u64).min(end), (r.end as u64).min(end))),
+    );
+    pages.prefix.last().is_some_and(|&n| n >= end)
+}
+
 /// The runs of pages in a non-linear flow (`flows[page] > 0`), for
 /// `Hidden::with_pages`.
 pub fn marked_pages(flows: &[u16]) -> Vec<Range<usize>> {
@@ -704,5 +722,42 @@ mod tests {
             assert_eq!(hidden.main_total(4), 4);
             assert_eq!(hidden.last_main_page(4), 3);
         }
+    }
+
+    #[test]
+    fn hides_all_reports_whether_a_change_would_leave_no_main_page() {
+        let starts: Vec<u16> = (0..4).map(|p| p * 2_500).collect();
+        let toc: Vec<TocEntry> =
+            [("one", "one", 0, Some(0)), ("two", "two", 2, Some(5_000)), ("notes", "notes", 3, Some(7_500))]
+                .into_iter()
+                .map(|(title, position, page, y)| TocEntry {
+                    title: title.into(),
+                    level: 1,
+                    page,
+                    position: crate::document::Position(position.into()),
+                    y,
+                })
+                .collect();
+        let text = TextMap {
+            length: 4_000,
+            starts: [("one", 0), ("two", 2_000), ("notes", 3_000)].into_iter().map(|(p, o)| (p.into(), o)).collect(),
+            ..Default::default()
+        };
+        let flows = [0, 0, 0, 1];
+        let section = |position: &str| HiddenSection { position: position.into(), level: 1 };
+        let laid =
+            |fixed| Laid { toc: &toc, text: Some(&text), flows: &flows, starts: &starts, pages: 4, columns: 1, fixed };
+        // The notes switch and "notes" hide only the last page: main text stays.
+        assert!(!hides_all(true, &[], &laid(false)));
+        assert!(!hides_all(false, &[section("notes")], &laid(false)));
+        // "one" covers pages 0–1, "two" page 2 and "notes" page 3: each leaves
+        // main pages until all three are left out.
+        assert!(!hides_all(false, &[section("one"), section("two")], &laid(false)));
+        assert!(hides_all(false, &[section("one"), section("two"), section("notes")], &laid(false)));
+        // With "notes" hidden by the switch, "one" and "two" hide every page.
+        assert!(hides_all(true, &[section("one"), section("two")], &laid(false)));
+        // A fixed layout and an empty one never hide everything.
+        assert!(!hides_all(true, &[section("one"), section("two"), section("notes")], &laid(true)));
+        assert!(!hides_all(false, &[], &Laid { pages: 0, ..laid(false) }));
     }
 }

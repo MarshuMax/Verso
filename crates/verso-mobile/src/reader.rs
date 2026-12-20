@@ -41,6 +41,9 @@ mod linked_tests;
 mod links;
 mod open;
 mod presented;
+mod progress;
+#[cfg(test)]
+mod progress_tests;
 mod replies;
 mod search;
 mod selection;
@@ -78,10 +81,10 @@ use layout::TextSettings;
 pub(crate) use open::{BookThread, OpenBook};
 use open::{Job, Note};
 pub use types::{
-    AnnotationItem, AnnotationKind, AnnotationsSnapshot, BookmarkToggle, ContentsEntry, HighlightColor, HighlightStyle,
-    PagePixels, ReaderContents, ReaderEvent, ReaderFailure, ReaderFootnote, ReaderImage, ReaderJump, ReaderLayout,
-    ReaderPage, ReaderScreen, ReaderSelection, ReaderTap, ReadingDirection, ReturnHistory, SearchHitMark, SearchMatch,
-    SearchSnapshot, SelectionHandle, SelectionHandleGeometry, SelectionRect,
+    AnnotationItem, AnnotationKind, AnnotationsSnapshot, BookmarkToggle, ContentsEntry, ExclusionChange,
+    HighlightColor, HighlightStyle, PagePixels, ReaderContents, ReaderEvent, ReaderFailure, ReaderFootnote,
+    ReaderImage, ReaderJump, ReaderLayout, ReaderPage, ReaderScreen, ReaderSelection, ReaderTap, ReadingDirection,
+    ReturnHistory, SearchHitMark, SearchMatch, SearchSnapshot, SelectionHandle, SelectionHandleGeometry, SelectionRect,
 };
 
 /// An open book. Dropping it without `close_book` still saves, but waits for it.
@@ -159,8 +162,12 @@ struct Session {
     saved_pdf: Option<PdfView>,
     /// This book's reading direction override in `books/<id>.json`; None is Automatic.
     reading_direction: Option<PageProgression>,
-    /// The book's own leave-notes-out-of-progress switch, set on a Kindle.
-    hide_notes: bool,
+    /// The book's own leave-notes-out-of-progress switch; `None` follows the phone default.
+    hide_notes: Option<bool>,
+    /// The phone's default for books without their own switch.
+    hide_notes_default: bool,
+    /// Phone setting: page turns jump over sections left out of progress.
+    skip_hidden: bool,
     hidden_sections: Vec<HiddenSection>,
     sections_pruned: bool,
     hidden: Hidden,
@@ -360,6 +367,26 @@ impl ReaderSession {
     /// saves it. True when it changed; a layout event follows when open.
     pub fn set_reading_direction(&self, direction: ReadingDirection) -> Result<bool, MobileError> {
         self.with("ReaderSession::set_reading_direction", |s| s.set_reading_direction(direction))
+    }
+
+    /// Sets this book's leave-notes-out-of-progress switch, saving it with the
+    /// book. Refused when it would leave no page counting toward progress;
+    /// fixed pages and books with no marked notes are unavailable.
+    pub fn set_hide_notes(&self, on: bool) -> Result<ExclusionChange, MobileError> {
+        self.with("ReaderSession::set_hide_notes", |s| s.set_hide_notes(on))
+    }
+
+    /// Leaves a Contents entry out of progress (`left_out`), or counts it in
+    /// again, saving the book's list. Refused when leaving it out would leave
+    /// no page counting toward progress; fixed pages and unresolved entries are
+    /// unavailable.
+    pub fn set_section_left_out(
+        &self,
+        position: String,
+        level: u32,
+        left_out: bool,
+    ) -> Result<ExclusionChange, MobileError> {
+        self.with("ReaderSession::set_section_left_out", |s| s.set_section_left_out(position, level, left_out))
     }
 
     /// The app switched between light and dark (including black) mode. Uses
