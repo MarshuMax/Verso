@@ -82,7 +82,7 @@ fun HomeScreen(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            val resume = state.continueReading
+            val resume = state.current
             if (resume == null) {
                 Text(
                     text = tr("home-empty"),

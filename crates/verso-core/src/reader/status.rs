@@ -134,4 +134,42 @@ mod tests {
         assert_eq!(status.turned_forward_onto(4, true, 4, "book", 7), Some(Status::Finished(7)));
         assert!(status.finished());
     }
+
+    #[test]
+    fn opening_or_cancelled_pages_keep_given_up_until_a_forward_page_is_presented() {
+        let saved = BookState { did_not_finish: true, ..Default::default() };
+        let mut status = ReadStatus::opened(&saved);
+        status.turned(false);
+        assert_eq!(status.presented(None, 5, "book", 10), None);
+        status.turned(true);
+        status.turned(false);
+        assert_eq!(status.presented(None, 5, "book", 10), None);
+
+        let page = Page {
+            generation: 1,
+            number: 0,
+            part: 0,
+            parts: 1,
+            color: crate::gfx::ColorMode::Gray8,
+            pixels: vec![0; 1].into(),
+            position: crate::document::Position::default(),
+            progress: 0,
+            offset: None,
+            images: false,
+            panels: false,
+            grid: false,
+            part_at: None,
+            annotation_revision: 0,
+            contrast: 0,
+            hinting: Default::default(),
+            dark: false,
+            annotations: Vec::new(),
+            painted: Vec::new(),
+            links: Vec::new(),
+            image_rects: Vec::new(),
+        };
+        status.turned(true);
+        assert_eq!(status.presented(Some(&page), 5, "book", 20), Some(Status::Resumed(20)));
+        assert_eq!(status.presented(Some(&page), 5, "book", 21), None);
+    }
 }

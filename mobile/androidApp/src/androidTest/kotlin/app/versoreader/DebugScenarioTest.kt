@@ -35,7 +35,7 @@ class DebugScenarioTest {
                     val app = activity.application as VersoApplication
                     val home = runBlocking {
                         withTimeout(15_000) {
-                            app.core.homeSnapshot.filterNotNull().first { it.continueReading != null }
+                            app.core.homeSnapshot.filterNotNull().first { it.current != null }
                         }
                     }
                     val library = runBlocking {
@@ -43,8 +43,8 @@ class DebugScenarioTest {
                             app.core.librarySnapshot.filterNotNull().first { it.books.size == 4 }
                         }
                     }
-                    assertEquals("The Waves", home.continueReading?.book?.title)
-                    assertEquals(4200, home.continueReading?.progress)
+                    assertEquals("The Waves", home.current?.book?.title)
+                    assertEquals(4200, home.current?.progress)
                     assertEquals(4, library.books.size)
                     assertTrue(DebugHarness.resolveStorage(context).isolated)
                 }

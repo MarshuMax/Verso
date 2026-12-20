@@ -5,6 +5,7 @@ import app.versoreader.shared.core.AppearancePalette
 import app.versoreader.shared.core.BarItem
 import app.versoreader.shared.core.BarSettings
 import app.versoreader.shared.core.BatteryReading
+import app.versoreader.shared.core.BookAction
 import app.versoreader.shared.core.BookDetails
 import app.versoreader.shared.core.BookItem
 import app.versoreader.shared.core.DictionaryManageError
@@ -70,8 +71,12 @@ class FakeVersoCore : VersoCore {
     val listingQueries = mutableListOf<LibraryQuery>()
     val deletedBatches = mutableListOf<List<String>>()
     val finishedMarks = mutableListOf<Pair<List<String>, Boolean>>()
+    val bookActions = mutableListOf<Pair<BookAction, List<String>>>()
+    val undoRequests = mutableListOf<Long>()
     var lastDeleteRequest: Long? = null
     var lastFinishRequest: Long? = null
+    var lastActionRequest: Long? = null
+    var lastUndoRequest: Long? = null
     val importCalls = mutableListOf<ImportCall>()
     var importStarts = true
     val detailsById = mutableMapOf<String, BookDetails>()
@@ -197,6 +202,20 @@ class FakeVersoCore : VersoCore {
         finishedMarks += ids to finished
         val request = ++nextRequest
         lastFinishRequest = request
+        return request
+    }
+
+    override suspend fun applyBookAction(action: BookAction, ids: List<String>): Long? {
+        bookActions += action to ids
+        val request = ++nextRequest
+        lastActionRequest = request
+        return request
+    }
+
+    override suspend fun undoBookAction(actionRequestId: Long): Long? {
+        undoRequests += actionRequestId
+        val request = ++nextRequest
+        lastUndoRequest = request
         return request
     }
 

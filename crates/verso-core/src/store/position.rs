@@ -1960,4 +1960,38 @@ mod tests {
         })
         .check();
     }
+
+    #[test]
+    fn a_menu_edit_between_position_saves_keeps_both() -> Result<()> {
+        use crate::store::{BookEdit, BookEditRequest};
+
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::at(dir.path().to_path_buf());
+        let writer = Writer::new(store.clone(), "book".into(), Waker::new(|| {}));
+        writer.save(presented(1))?;
+        writer.flush()?;
+        let first = store.book("book");
+        assert_eq!((first.page, first.position.0.as_str(), first.progress), (1, "page-1", 1234));
+
+        let request = BookEditRequest { id: "book", edit: BookEdit::Pinned { pinned: true, at: 60 }, book: None };
+        let (outcomes, error) = store.edit_books(&[request], &|_| None);
+        assert!(error.is_none());
+        assert_eq!(outcomes.len(), 1);
+        assert!(outcomes[0].before.pinned_at == 0 && outcomes[0].after.pinned_at == 60);
+        assert!(store.book("book").pinned());
+
+        let mut second = presented(2);
+        second.progress = 4321;
+        writer.save(second)?;
+        writer.flush()?;
+        let state = store.book("book");
+        assert!(state.pinned(), "the menu edit survived the next position save");
+        assert_eq!(
+            (state.page, state.position.0.as_str(), state.progress),
+            (2, "page-2", 4321),
+            "the position save survived the menu edit"
+        );
+        drop(writer);
+        Ok(())
+    }
 }

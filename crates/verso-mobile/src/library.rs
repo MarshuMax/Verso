@@ -1,9 +1,10 @@
-//! The phone library object: snapshots, covers, book import, delete and
-//! finished-state writes, all off the bridge thread through the core library
-//! worker and two small mobile job threads (imports have their own so a large
-//! import does not stall listings, covers or Home loads).
+//! The phone library object: snapshots, covers, book import, delete and shared
+//! book actions, all off the bridge thread through the core library worker,
+//! the core store for menu edits, and two small mobile job threads (imports
+//! have their own so a large import does not stall listings, covers or Home
+//! loads).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs::File;
 use std::os::fd::FromRawFd;
 use std::path::PathBuf;
@@ -17,14 +18,12 @@ use verso_core::library::groups::{self, Browse, Groups, ReadingStatus};
 use verso_core::library::home::Summary as HomeSummary;
 use verso_core::library::search::{self, Scope, SearchCache};
 use verso_core::library::sort::{self, Ranks, Sort};
-use verso_core::library::worker::{
-    DeleteOperation, DeleteRequest, DeleteResult, MarkFinishedRequest, Snapshot, Status, Worker,
-};
+use verso_core::library::worker::{DeleteOperation, DeleteRequest, DeleteResult, Snapshot, Status, Worker};
 use verso_core::library::{Book, Cover, LibraryIndex, PathChange};
 use verso_core::lock::MutexExt;
 use verso_core::paths::CorePaths;
 use verso_core::stats::Title;
-use verso_core::store::Store;
+use verso_core::store::{BookEdit, BookEditRequest, BookState, StatusFields, Store};
 
 use crate::bridge::{self, Bridge, Waker};
 use crate::error::{ImportError, MobileError};
@@ -181,31 +180,76 @@ impl LibrarySnapshot {
     }
 }
 
-/// The Continue reading book and its progress, chosen by the core's Home rules.
+/// Maximum number of books a reader can pin to Home.
+pub const HOME_PIN_LIMIT: usize = 3;
+
+/// A book shown on Home with its progress and shared menu state.
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
 pub struct HomeBook {
     pub book: BookItem,
     /// Progress in basis points (`0..=10_000`).
     pub progress: u32,
     pub last_opened: u64,
+    /// Pinned to Home's row under the current book.
+    pub pinned: bool,
+    /// Finished and not being re-read.
+    pub finished: bool,
+    /// Opened or has a reading place; false for an unopened book offered to start.
+    pub started: bool,
 }
 
 /// The parts of Home the phone shows, derived from the core's Home summary.
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
 pub struct HomeSnapshot {
-    pub continue_reading: Option<HomeBook>,
+    /// The book most recently read (Continue reading), or an unopened book to
+    /// start when nothing is in progress, if any.
+    pub current: Option<HomeBook>,
+    /// Books under the current one, pins first then recent, at most three,
+    /// never repeating the current book.
+    pub others: Vec<HomeBook>,
 }
 
 impl HomeSnapshot {
     fn from_summary(summary: &HomeSummary) -> Self {
-        Self {
-            continue_reading: summary.resume().map(|entry| HomeBook {
-                book: BookItem::from(&entry.book),
-                progress: entry.status.progress,
-                last_opened: entry.status.last_opened,
-            }),
-        }
+        let current =
+            summary.resume().map(home_book_of).or_else(|| summary.shelf(1).first().copied().map(home_book_of));
+        let others = summary.recents(3).into_iter().map(home_book_of).collect();
+        Self { current, others }
     }
+}
+
+fn home_book_of(entry: &verso_core::library::home::Entry) -> HomeBook {
+    HomeBook {
+        book: BookItem::from(&entry.book),
+        progress: entry.status.progress.min(10_000),
+        last_opened: entry.status.last_opened,
+        pinned: entry.is_pinned(),
+        finished: entry.status.finished && !entry.status.rereading,
+        started: entry.status.has_position || entry.status.last_opened > 0,
+    }
+}
+
+/// A shared book menu action, handled by the same rules on Home, Library and
+/// search. Menu labels follow the book's displayed state; these apply it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum BookAction {
+    MarkFinished,
+    MarkUnfinished,
+    MarkDidNotFinish,
+    Pin,
+    Unpin,
+    HideFromHome,
+    ShowOnHome,
+}
+
+/// Why a shared book action or its Undo didn't apply.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum BookActionError {
+    /// All three pins are already used.
+    PinLimit,
+    Failed {
+        message: String,
+    },
 }
 
 /// Scan/cover progress and errors.
@@ -302,6 +346,20 @@ pub enum LibraryEvent {
         changed: Vec<String>,
         error: Option<String>,
     },
+    /// A shared book menu action finished changing the same status, hidden
+    /// and pin fields every menu uses.
+    BookAction {
+        request_id: u64,
+        action: BookAction,
+        changed: Vec<String>,
+        error: Option<BookActionError>,
+    },
+    /// The last book action was undone.
+    Undo {
+        request_id: u64,
+        changed: Vec<String>,
+        error: Option<BookActionError>,
+    },
     Contents {
         request_id: u64,
         books: u64,
@@ -319,6 +377,12 @@ enum ImportJob {
     Unlink { request_id: u64, uri: String },
 }
 
+#[derive(Clone)]
+struct UndoEntry {
+    id: String,
+    fields: StatusFields,
+}
+
 enum LibraryJob {
     Cover {
         request_id: u64,
@@ -331,6 +395,21 @@ enum LibraryJob {
         rebuild: bool,
     },
     LoadOpened,
+    Finished {
+        request_id: u64,
+        ids: Vec<String>,
+        finished: bool,
+    },
+    Action {
+        request_id: u64,
+        action: BookAction,
+        ids: Vec<String>,
+    },
+    Undo {
+        request_id: u64,
+        /// The action request a toast's Undo belongs to; older ones do nothing.
+        action_request_id: u64,
+    },
     Listing {
         request_id: u64,
         generation: u64,
@@ -381,8 +460,7 @@ impl Library {
         links: Arc<Links>,
     ) -> Result<Arc<Self>, MobileError> {
         let bridge = Arc::new(Bridge::new(waker.clone()));
-        let core_waker = bridge::core_waker(waker);
-        let worker = store.library_worker_with(core_waker, || None);
+        let worker = store.library_worker_with(bridge::core_waker(waker), || None);
         let books_dir = paths
             .library_folders
             .first()
@@ -398,6 +476,7 @@ impl Library {
             let mut ranks: Ranks = HashMap::new();
             let mut search = SearchCache::default();
             let mut search_index: Option<Arc<LibraryIndex>> = None;
+            let mut last_action: Option<(u64, Vec<UndoEntry>)> = None;
             let worker = worker.clone();
             JobWorker::spawn("verso-mobile-library", bridge.clone(), LibraryEvent::WorkerGone, move |job| match job {
                 LibraryJob::Cover { request_id, key, small } => {
@@ -421,6 +500,56 @@ impl Library {
                 }
                 LibraryJob::LoadOpened => {
                     ranks = store.opened().map(|opened| opened.ranks()).unwrap_or_default();
+                }
+                LibraryJob::Finished { request_id, ids, finished } => {
+                    let action = if finished { BookAction::MarkFinished } else { BookAction::MarkUnfinished };
+                    let index = worker.current();
+                    let run = run_book_action(&store, &index, action, &ids);
+                    last_action = Some((request_id, run.undo));
+                    post_home_update(&store, &worker, &bridge);
+                    bridge.post_always(LibraryEvent::Finished {
+                        request_id,
+                        finished,
+                        changed: run.changed,
+                        error: run.error.map(|error| match error {
+                            BookActionError::PinLimit => "up to three books can be pinned".into(),
+                            BookActionError::Failed { message } => message,
+                        }),
+                    });
+                }
+                LibraryJob::Action { request_id, action, ids } => {
+                    let index = worker.current();
+                    let run = run_book_action(&store, &index, action, &ids);
+                    last_action = Some((request_id, run.undo));
+                    post_home_update(&store, &worker, &bridge);
+                    bridge.post_always(LibraryEvent::BookAction {
+                        request_id,
+                        action,
+                        changed: run.changed,
+                        error: run.error,
+                    });
+                }
+                LibraryJob::Undo { request_id, action_request_id } => {
+                    let (attempted, changed, error) = match last_action.take() {
+                        Some((id, entries)) if id == action_request_id => {
+                            let attempted = !entries.is_empty();
+                            let (changed, error) = if attempted {
+                                let index = worker.current();
+                                run_undo(&store, &index, entries)
+                            } else {
+                                (Vec::new(), None)
+                            };
+                            (attempted, changed, error)
+                        }
+                        other => {
+                            last_action = other;
+                            (false, Vec::new(), None)
+                        }
+                    };
+                    if attempted {
+                        post_home_update(&store, &worker, &bridge);
+                    }
+                    bridge.post_always(LibraryEvent::Undo { request_id, changed, error });
                 }
                 LibraryJob::Listing { request_id, generation, query, index, collections, groups } => {
                     if search_index.as_ref().is_none_or(|cached| !Arc::ptr_eq(cached, &index)) {
@@ -570,6 +699,17 @@ impl Library {
     fn current_index(&self) -> Option<Arc<LibraryIndex>> {
         self.state.lock_unpoisoned().index.clone().or_else(|| self.worker.current_nowait())
     }
+
+    fn validate_book_ids(&self, ids: &[String]) -> Result<(), MobileError> {
+        let index = self.current_index().ok_or(MobileError::NotReady)?;
+        let known: HashSet<&str> = index.books.iter().map(|book| book.id.as_str()).collect();
+        for id in ids {
+            if !known.contains(id.as_str()) {
+                return Err(MobileError::UnknownBook { id: id.clone() });
+            }
+        }
+        Ok(())
+    }
 }
 
 impl Drop for Library {
@@ -648,16 +788,6 @@ impl Library {
                 if let Some(event) = apply_delete(&self.worker, result) {
                     events.push(event);
                 }
-            }
-            while let Some(result) = self.worker.take_mark_finished() {
-                let error = result.error.map(|e| format!("{e:#}"));
-                let changed = result.changed.into_iter().map(|(id, _)| id).collect();
-                events.push(LibraryEvent::Finished {
-                    request_id: result.seq,
-                    finished: result.finished,
-                    changed,
-                    error,
-                });
             }
             let home_update = self.worker.take_home();
             let opened_changed = self.worker.take_opened_changed();
@@ -851,23 +981,189 @@ impl Library {
         })
     }
 
-    /// Marks books finished (or unfinished) through the library worker.
+    /// Marks books finished (or unfinished) through the shared book action rules.
     pub fn mark_finished(&self, ids: Vec<String>, finished: bool) -> Result<u64, MobileError> {
         self.guarded("Library::mark_finished", || {
-            let index = self.current_index().ok_or(MobileError::NotReady)?;
-            let mut titles: HashMap<String, Title> = HashMap::new();
-            for id in &ids {
-                let book = index
-                    .books
-                    .iter()
-                    .find(|book| &book.id == id)
-                    .ok_or_else(|| MobileError::UnknownBook { id: id.clone() })?;
-                titles.insert(id.clone(), Title::of(book));
-            }
-            let seq = self.next_request();
-            self.worker.mark_finished(MarkFinishedRequest { seq, name: String::new(), ids, finished, titles });
-            Ok(seq)
+            self.validate_book_ids(&ids)?;
+            let request_id = self.next_request();
+            self.jobs.send(LibraryJob::Finished { request_id, ids, finished })?;
+            Ok(request_id)
         })
+    }
+
+    /// Applies one shared status/Home action to `ids` on the same rules every
+    /// menu calls. Status rules skip finished books for did-not-finish, hiding
+    /// or giving up clears a pin, and finishing keeps it.
+    pub fn apply_book_action(&self, action: BookAction, ids: Vec<String>) -> Result<u64, MobileError> {
+        self.guarded("Library::apply_book_action", || {
+            self.validate_book_ids(&ids)?;
+            let request_id = self.next_request();
+            self.jobs.send(LibraryJob::Action { request_id, action, ids })?;
+            Ok(request_id)
+        })
+    }
+
+    /// Undoes `action_request_id`'s shared book action if it is still the
+    /// latest, restoring its status, hidden and pin fields (including pin
+    /// order) without overwriting a newer place. An older request does nothing.
+    pub fn undo_book_action(&self, action_request_id: u64) -> Result<u64, MobileError> {
+        self.guarded("Library::undo_book_action", || {
+            let request_id = self.next_request();
+            self.jobs.send(LibraryJob::Undo { request_id, action_request_id })?;
+            Ok(request_id)
+        })
+    }
+}
+
+struct ActionRun {
+    changed: Vec<String>,
+    undo: Vec<UndoEntry>,
+    error: Option<BookActionError>,
+}
+
+fn book_index(index: &LibraryIndex) -> HashMap<&str, &Book> {
+    index.books.iter().map(|book| (book.id.as_str(), book)).collect()
+}
+
+fn ready_pin_count(store: &Store, index: &LibraryIndex) -> usize {
+    if let Some(summary) = store.home_summary().filter(|summary| summary.complete) {
+        let available: HashSet<&str> =
+            index.books.iter().filter(|book| book.available).map(|book| book.id.as_str()).collect();
+        return summary
+            .books
+            .iter()
+            .filter(|entry| entry.is_pinned() && available.contains(entry.book.id.as_str()))
+            .count();
+    }
+    index.books.iter().filter(|book| book.available).filter(|book| store.book(&book.id).pinned()).count()
+}
+
+fn max_pinned_at(store: &Store, states: &[BookState]) -> u64 {
+    let from_summary = store
+        .home_summary()
+        .and_then(|summary| summary.books.iter().map(|entry| entry.status.pinned_at).max())
+        .unwrap_or(0);
+    let from_states = states.iter().map(|state| state.pinned_at).max().unwrap_or(0);
+    from_summary.max(from_states)
+}
+
+fn apply_requests(store: &Store, books: &HashMap<&str, &Book>, requests: &[BookEditRequest<'_>]) -> ActionRun {
+    let (outcomes, error) = store.edit_books(requests, &|id| books.get(id).map(|book| Title::of(book)));
+    let changed = outcomes.iter().map(|outcome| outcome.id.clone()).collect();
+    let undo = outcomes.into_iter().map(|outcome| UndoEntry { id: outcome.id, fields: outcome.before }).collect();
+    ActionRun { changed, undo, error: error.map(|error| BookActionError::Failed { message: format!("{error:#}") }) }
+}
+
+fn run_book_action(store: &Store, index: &LibraryIndex, action: BookAction, ids: &[String]) -> ActionRun {
+    let books_by_id = book_index(index);
+    let mut seen = HashSet::new();
+    let mut targets: Vec<&Book> = Vec::with_capacity(ids.len());
+    for id in ids {
+        if !seen.insert(id.as_str()) {
+            continue;
+        }
+        let Some(book) = books_by_id.get(id.as_str()) else {
+            return ActionRun {
+                changed: Vec::new(),
+                undo: Vec::new(),
+                error: Some(BookActionError::Failed { message: format!("unknown book {id}") }),
+            };
+        };
+        targets.push(*book);
+    }
+    let now = verso_core::clock::unix_now();
+    let requests: Vec<BookEditRequest<'_>> = match action {
+        BookAction::MarkFinished | BookAction::MarkUnfinished => {
+            let finished = action == BookAction::MarkFinished;
+            targets
+                .iter()
+                .map(|book| BookEditRequest {
+                    id: book.id.as_str(),
+                    edit: BookEdit::Finished { finished, at: now },
+                    book: Some(*book),
+                })
+                .collect()
+        }
+        BookAction::MarkDidNotFinish => targets
+            .iter()
+            .map(|book| BookEditRequest {
+                id: book.id.as_str(),
+                edit: BookEdit::DidNotFinish { did_not_finish: true, at: now },
+                book: Some(*book),
+            })
+            .collect(),
+        BookAction::Pin => {
+            let states: Vec<BookState> = targets.iter().map(|book| store.book(&book.id)).collect();
+            let already = ready_pin_count(store, index);
+            let adding = targets
+                .iter()
+                .zip(&states)
+                .filter(|(book, state)| book.available && !state.did_not_finish && !state.pinned())
+                .count();
+            if already + adding > HOME_PIN_LIMIT {
+                return ActionRun { changed: Vec::new(), undo: Vec::new(), error: Some(BookActionError::PinLimit) };
+            }
+            let mut at = now.max(max_pinned_at(store, &states).saturating_add(1));
+            let mut requests = Vec::new();
+            for (book, state) in targets.iter().zip(&states) {
+                if state.did_not_finish || state.pinned() {
+                    continue;
+                }
+                requests.push(BookEditRequest {
+                    id: book.id.as_str(),
+                    edit: BookEdit::Pinned { pinned: true, at },
+                    book: Some(*book),
+                });
+                at = at.saturating_add(1);
+            }
+            requests
+        }
+        BookAction::Unpin => targets
+            .iter()
+            .map(|book| BookEditRequest {
+                id: book.id.as_str(),
+                edit: BookEdit::Pinned { pinned: false, at: now },
+                book: Some(*book),
+            })
+            .collect(),
+        BookAction::HideFromHome => targets
+            .iter()
+            .map(|book| BookEditRequest { id: book.id.as_str(), edit: BookEdit::Hidden(true), book: Some(*book) })
+            .collect(),
+        BookAction::ShowOnHome => targets
+            .iter()
+            .map(|book| BookEditRequest { id: book.id.as_str(), edit: BookEdit::Hidden(false), book: Some(*book) })
+            .collect(),
+    };
+    if requests.is_empty() {
+        return ActionRun { changed: Vec::new(), undo: Vec::new(), error: None };
+    }
+    apply_requests(store, &books_by_id, &requests)
+}
+
+fn run_undo(store: &Store, index: &LibraryIndex, entries: Vec<UndoEntry>) -> (Vec<String>, Option<BookActionError>) {
+    let books_by_id = book_index(index);
+    let requests: Vec<BookEditRequest<'_>> = entries
+        .into_iter()
+        .filter_map(|entry| {
+            let book = books_by_id.get(entry.id.as_str()).copied()?;
+            Some(BookEditRequest { id: book.id.as_str(), edit: BookEdit::Restore(entry.fields), book: Some(book) })
+        })
+        .collect();
+    if requests.is_empty() {
+        return (Vec::new(), None);
+    }
+    let (outcomes, error) = store.edit_books(&requests, &|id| books_by_id.get(id).map(|book| Title::of(book)));
+    let changed = outcomes.into_iter().map(|outcome| outcome.id).collect();
+    let error = error.map(|error| BookActionError::Failed { message: format!("{error:#}") });
+    (changed, error)
+}
+
+fn post_home_update(store: &Store, worker: &Worker, bridge: &Bridge<LibraryEvent>) {
+    if let Some(summary) = store.home_summary() {
+        bridge.post_always(LibraryEvent::Home { home: HomeSnapshot::from_summary(&summary) });
+    } else {
+        worker.refresh_home();
     }
 }
 
@@ -1104,10 +1400,10 @@ pub(crate) mod tests {
             matches!(
                 event,
                 LibraryEvent::Home { home }
-                    if home.continue_reading.as_ref().is_some_and(|book| book.book.id == id_b)
+                    if home.current.as_ref().is_some_and(|book| book.book.id == id_b)
             )
         });
-        assert_eq!(home(&events).unwrap().continue_reading.unwrap().progress, 5000);
+        assert_eq!(home(&events).unwrap().current.unwrap().progress, 5000);
 
         app.store.save_book(&id_a, &state(30, 7500)).unwrap();
         library.worker.refresh_home();
@@ -1115,10 +1411,390 @@ pub(crate) mod tests {
             matches!(
                 event,
                 LibraryEvent::Home { home }
-                    if home.continue_reading.as_ref().is_some_and(|book| book.book.id == id_a)
+                    if home.current.as_ref().is_some_and(|book| book.book.id == id_a)
             )
         });
-        assert_eq!(home(&events).unwrap().continue_reading.unwrap().progress, 7500);
+        assert_eq!(home(&events).unwrap().current.unwrap().progress, 7500);
+    }
+
+    fn import_fixture(library: &Library, fixture_name: &str, name: &str) -> String {
+        let (_request, events) = import_file(library, fixture(fixture_name), name, None);
+        events
+            .iter()
+            .find_map(|event| match event {
+                LibraryEvent::Imported { book, .. } => Some(book.id.clone()),
+                _ => None,
+            })
+            .expect("imported book")
+    }
+
+    fn test_state(position: &str, last_opened: u64, progress: u32) -> BookState {
+        BookState {
+            position: verso_core::document::Position(position.into()),
+            last_opened,
+            progress,
+            ..Default::default()
+        }
+    }
+
+    fn latest_home(events: &[LibraryEvent]) -> Option<HomeSnapshot> {
+        events.iter().rev().find_map(|event| match event {
+            LibraryEvent::Home { home } => Some(home.clone()),
+            _ => None,
+        })
+    }
+
+    fn apply_action(
+        library: &Library,
+        action: BookAction,
+        ids: &[String],
+    ) -> (u64, Vec<LibraryEvent>, Option<BookActionError>) {
+        let request = library.apply_book_action(action, ids.to_vec()).unwrap();
+        let events = wait_event(
+            library,
+            |event| matches!(event, LibraryEvent::BookAction { request_id, .. } if *request_id == request),
+        );
+        let error = events
+            .iter()
+            .rev()
+            .find_map(|event| match event {
+                LibraryEvent::BookAction { request_id, error, .. } if *request_id == request => Some(error.clone()),
+                _ => None,
+            })
+            .flatten();
+        (request, events, error)
+    }
+
+    fn undo_action(library: &Library, action_request_id: u64) -> (Vec<LibraryEvent>, Option<BookActionError>) {
+        let request = library.undo_book_action(action_request_id).unwrap();
+        let events = wait_event(
+            library,
+            |event| matches!(event, LibraryEvent::Undo { request_id, .. } if *request_id == request),
+        );
+        let error = events
+            .iter()
+            .rev()
+            .find_map(|event| match event {
+                LibraryEvent::Undo { request_id, error, .. } if *request_id == request => Some(error.clone()),
+                _ => None,
+            })
+            .flatten();
+        (events, error)
+    }
+
+    #[test]
+    fn home_orders_current_pins_and_recent_without_repeats() {
+        let waker = TestWaker::new();
+        let (_dir, app) = test_app(waker);
+        let library = app.library().unwrap();
+        let a = import_fixture(&library, "reader.epub", "a.epub");
+        let b = import_fixture(&library, "library2.epub", "b.epub");
+        let c = import_fixture(&library, "library3.epub", "c.epub");
+        let d = import_fixture(&library, "lookup.epub", "d.epub");
+        let e = import_fixture(&library, "search.epub", "e.epub");
+
+        let mut state_b = test_state("b", 55, 100);
+        state_b.pinned_at = 10;
+        let mut state_c = test_state("c", 45, 200);
+        state_c.pinned_at = 30;
+        state_c.finished = true;
+        app.store.save_book(&a, &test_state("a", 100, 1234)).unwrap();
+        app.store.save_book(&b, &state_b).unwrap();
+        app.store.save_book(&c, &state_c).unwrap();
+        app.store.save_book(&d, &test_state("d", 65, 300)).unwrap();
+        app.store.save_book(&e, &test_state("e", 80, 4321)).unwrap();
+        library.worker.refresh_home();
+        let events = wait_event(&library, |event| {
+            matches!(
+                event,
+                LibraryEvent::Home { home }
+                    if home.current.as_ref().is_some_and(|book| book.book.id == a)
+            )
+        });
+        let home = latest_home(&events).expect("home update");
+        let ids = |books: &[HomeBook]| books.iter().map(|book| book.book.id.clone()).collect::<Vec<_>>();
+        assert_eq!(home.current.as_ref().map(|book| book.book.id.as_str()), Some(a.as_str()));
+        assert_eq!(home.current.as_ref().unwrap().progress, 1234);
+        assert!(!home.current.as_ref().unwrap().pinned);
+        assert!(home.current.as_ref().unwrap().started);
+        // Pins lead (newest pin first), then recents; the row stops at three
+        // and never repeats the current book.
+        assert_eq!(ids(&home.others), [c.clone(), b.clone(), e.clone()]);
+        let c_entry = home.others.iter().find(|book| book.book.id == c).unwrap();
+        assert!(c_entry.pinned && c_entry.finished && c_entry.started);
+        let b_entry = home.others.iter().find(|book| book.book.id == b).unwrap();
+        assert!(b_entry.pinned && !b_entry.finished);
+        let e_entry = home.others.iter().find(|book| book.book.id == e).unwrap();
+        assert!(!e_entry.pinned && !e_entry.finished && e_entry.progress == 4321);
+        assert!(!home.others.iter().any(|book| book.book.id == a));
+
+        // Without the older pin, recents follow by last opened.
+        let mut state_b = app.store.book(&b);
+        state_b.pinned_at = 0;
+        app.store.save_book(&b, &state_b).unwrap();
+        library.worker.refresh_home();
+        let events = wait_event(&library, |event| {
+            matches!(
+                event,
+                LibraryEvent::Home { home }
+                    if home.others.iter().map(|book| book.book.id.clone()).collect::<Vec<_>>() == [c.clone(), e.clone(), d.clone()]
+            )
+        });
+        assert_eq!(ids(&latest_home(&events).unwrap().others), [c.clone(), e.clone(), d.clone()]);
+
+        // A pinned current book shows in the hero only, not repeated in others.
+        let mut pinned_current = app.store.book(&a);
+        pinned_current.pinned_at = 40;
+        app.store.save_book(&a, &pinned_current).unwrap();
+        library.worker.refresh_home();
+        let events = wait_event(&library, |event| {
+            matches!(
+                event,
+                LibraryEvent::Home { home }
+                    if home.current.as_ref().is_some_and(|book| book.book.id == a && book.pinned)
+            )
+        });
+        let home = latest_home(&events).expect("home update");
+        assert!(home.current.as_ref().unwrap().pinned);
+        assert_eq!(ids(&home.others), [c, e, d.clone()]);
+        assert!(!home.others.iter().any(|book| book.book.id == a));
+    }
+
+    #[test]
+    fn home_offers_an_unopened_book_to_start_when_nothing_is_in_progress() {
+        let waker = TestWaker::new();
+        let (_dir, app) = test_app(waker);
+        let library = app.library().unwrap();
+        let a = import_fixture(&library, "reader.epub", "a.epub");
+        library.worker.refresh_home();
+        let events =
+            wait_event(&library, |event| matches!(event, LibraryEvent::Home { home } if home.current.is_some()));
+        let home = latest_home(&events).expect("home update");
+        let current = home.current.expect("start reading book");
+        assert_eq!(current.book.id, a);
+        assert!(!current.started);
+        assert_eq!((current.progress, current.last_opened), (0, 0));
+        assert!(!current.pinned && !current.finished);
+        assert!(home.others.is_empty());
+    }
+
+    #[test]
+    fn shared_actions_follow_status_pin_rules_and_undo_keeps_new_positions() {
+        let waker = TestWaker::new();
+        let (_dir, app) = test_app(waker);
+        let library = app.library().unwrap();
+        let a = import_fixture(&library, "reader.epub", "a.epub");
+        let b = import_fixture(&library, "library2.epub", "b.epub");
+        let c = import_fixture(&library, "library3.epub", "c.epub");
+        let d = import_fixture(&library, "lookup.epub", "d.epub");
+        app.store.save_book(&a, &test_state("a", 10, 100)).unwrap();
+        app.store.save_book(&b, &test_state("b", 20, 200)).unwrap();
+        app.store.save_book(&c, &test_state("c", 30, 300)).unwrap();
+        app.store.save_book(&d, &test_state("d", 40, 400)).unwrap();
+        library.worker.refresh_home();
+        wait_event(&library, |event| matches!(event, LibraryEvent::Home { .. }));
+
+        apply_action(&library, BookAction::Pin, std::slice::from_ref(&a));
+        apply_action(&library, BookAction::Pin, std::slice::from_ref(&b));
+        let (_, _, error) = apply_action(&library, BookAction::Pin, std::slice::from_ref(&c));
+        assert_eq!(error, None);
+        let before_a = app.store.book(&a);
+        assert!(before_a.pinned());
+        let (_, events, error) = apply_action(&library, BookAction::Pin, std::slice::from_ref(&d));
+        assert_eq!(error, Some(BookActionError::PinLimit));
+        assert!(!app.store.book(&d).pinned());
+        let other_ids = |home: &HomeSnapshot| home.others.iter().map(|book| book.book.id.clone()).collect::<Vec<_>>();
+        let home = latest_home(&events).unwrap();
+        assert_eq!(other_ids(&home), [c.clone(), b.clone(), a.clone()]);
+
+        // Hiding clears the pin; Undo restores hidden and the exact pin order.
+        let (hide_request, events, _) = apply_action(&library, BookAction::HideFromHome, std::slice::from_ref(&a));
+        let hidden = app.store.book(&a);
+        assert!(hidden.hidden_from_continue && hidden.pinned_at == 0);
+        assert_eq!(other_ids(&latest_home(&events).unwrap()), [c.clone(), b.clone()]);
+        let (events, error) = undo_action(&library, hide_request);
+        assert_eq!(error, None);
+        assert!(events.iter().any(|event| matches!(
+            event,
+            LibraryEvent::Undo { changed, .. } if changed.as_slice() == std::slice::from_ref(&a)
+        )));
+        let restored = app.store.book(&a);
+        assert_eq!(restored.status_fields(), before_a.status_fields());
+        assert_eq!(other_ids(&latest_home(&events).unwrap()), [c.clone(), b.clone(), a.clone()]);
+
+        // Finishing keeps a pin; giving up clears it and skips finished books
+        // in a batch. Undo restores status and pins without touching a newer place.
+        apply_action(&library, BookAction::MarkFinished, std::slice::from_ref(&c));
+        let finished = app.store.book(&c);
+        assert!(finished.finished && finished.pinned());
+        let (dnf_request, events, error) =
+            apply_action(&library, BookAction::MarkDidNotFinish, &[c.clone(), a.clone()]);
+        assert_eq!(error, None);
+        assert!(events.iter().any(|event| matches!(
+            event,
+            LibraryEvent::BookAction { changed, .. } if changed.as_slice() == std::slice::from_ref(&a)
+        )));
+        let given_up = app.store.book(&a);
+        assert!(given_up.did_not_finish && given_up.pinned_at == 0);
+        assert!(app.store.book(&c).finished && app.store.book(&c).pinned());
+
+        let mut moved = given_up.clone();
+        moved.position = verso_core::document::Position("moved on".into());
+        moved.page = 9;
+        moved.progress = 9999;
+        moved.last_opened = 500;
+        app.store.save_book(&a, &moved).unwrap();
+        let (events, error) = undo_action(&library, dnf_request);
+        assert_eq!(error, None);
+        let after = app.store.book(&a);
+        assert_eq!(after.status_fields(), before_a.status_fields());
+        assert_eq!(
+            (after.position.0.as_str(), after.page, after.progress, after.last_opened),
+            ("moved on", 9, 9999, 500)
+        );
+        let home = latest_home(&events).unwrap();
+        assert_eq!(home.current.as_ref().map(|book| book.book.id.as_str()), Some(a.as_str()));
+        assert!(home.current.as_ref().unwrap().pinned);
+        assert_eq!(other_ids(&home), [c, b, d]);
+        assert!(!home.others.iter().any(|book| book.book.id == a));
+    }
+
+    #[test]
+    fn undo_restores_every_book_of_a_batch_and_their_pin_order() {
+        let waker = TestWaker::new();
+        let (_dir, app) = test_app(waker);
+        let library = app.library().unwrap();
+        let a = import_fixture(&library, "reader.epub", "a.epub");
+        let b = import_fixture(&library, "library2.epub", "b.epub");
+        let c = import_fixture(&library, "library3.epub", "c.epub");
+        app.store.save_book(&a, &test_state("a", 30, 100)).unwrap();
+        app.store.save_book(&b, &test_state("b", 20, 200)).unwrap();
+        app.store.save_book(&c, &test_state("c", 10, 300)).unwrap();
+        library.worker.refresh_home();
+        wait_event(&library, |event| matches!(event, LibraryEvent::Home { .. }));
+
+        apply_action(&library, BookAction::Pin, std::slice::from_ref(&b));
+        apply_action(&library, BookAction::Pin, std::slice::from_ref(&c));
+        let before_b = app.store.book(&b).status_fields();
+        let before_c = app.store.book(&c).status_fields();
+        let (unpin_request, events, error) = apply_action(&library, BookAction::Unpin, &[b.clone(), c.clone()]);
+        assert_eq!(error, None);
+        let changed: Vec<String> = events
+            .iter()
+            .rev()
+            .find_map(|event| match event {
+                LibraryEvent::BookAction { changed, .. } => Some(changed.clone()),
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(changed, [b.clone(), c.clone()]);
+        assert!(!app.store.book(&b).pinned());
+        assert!(!app.store.book(&c).pinned());
+        let home = latest_home(&events).unwrap();
+        assert_eq!(home.others.iter().map(|book| book.book.id.clone()).collect::<Vec<_>>(), [b.clone(), c.clone()]);
+        assert!(home.others.iter().all(|book| !book.pinned));
+
+        let (events, error) = undo_action(&library, unpin_request);
+        assert_eq!(error, None);
+        assert_eq!(app.store.book(&b).status_fields(), before_b);
+        assert_eq!(app.store.book(&c).status_fields(), before_c);
+        let changed: Vec<String> = events
+            .iter()
+            .rev()
+            .find_map(|event| match event {
+                LibraryEvent::Undo { changed, .. } => Some(changed.clone()),
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(changed, [b.clone(), c.clone()]);
+        let home = latest_home(&events).unwrap();
+        assert_eq!(home.others.iter().map(|book| book.book.id.clone()).collect::<Vec<_>>(), [c, b]);
+        assert!(home.others.iter().all(|book| book.pinned));
+    }
+
+    #[test]
+    fn undo_for_an_older_action_does_nothing() {
+        let waker = TestWaker::new();
+        let (_dir, app) = test_app(waker);
+        let library = app.library().unwrap();
+        let a = import_fixture(&library, "reader.epub", "a.epub");
+        let b = import_fixture(&library, "library2.epub", "b.epub");
+        app.store.save_book(&a, &test_state("a", 20, 100)).unwrap();
+        app.store.save_book(&b, &test_state("b", 10, 200)).unwrap();
+        library.worker.refresh_home();
+        wait_event(&library, |event| matches!(event, LibraryEvent::Home { .. }));
+
+        let (pin_a, _, error) = apply_action(&library, BookAction::Pin, std::slice::from_ref(&a));
+        assert_eq!(error, None);
+        let (pin_b, _, error) = apply_action(&library, BookAction::Pin, std::slice::from_ref(&b));
+        assert_eq!(error, None);
+
+        // A toast for the older pin cannot undo the newer one, and leaves the
+        // newer toast's Undo usable.
+        let (events, error) = undo_action(&library, pin_a);
+        assert_eq!(error, None);
+        let changed = events.iter().rev().find_map(|event| match event {
+            LibraryEvent::Undo { changed, .. } => Some(changed.clone()),
+            _ => None,
+        });
+        assert_eq!(changed, Some(Vec::new()));
+        assert!(app.store.book(&a).pinned() && app.store.book(&b).pinned());
+
+        let (events, error) = undo_action(&library, pin_b);
+        assert_eq!(error, None);
+        assert_eq!(app.store.book(&b).pinned_at, 0);
+        assert!(app.store.book(&a).pinned());
+        let changed = events.iter().rev().find_map(|event| match event {
+            LibraryEvent::Undo { changed, .. } => Some(changed.clone()),
+            _ => None,
+        });
+        assert_eq!(changed, Some(vec![b]));
+    }
+
+    #[test]
+    fn home_and_action_state_survive_restart() {
+        let waker = TestWaker::new();
+        let dir = tempfile::tempdir().unwrap();
+        let config = crate::app::AppConfig {
+            files_dir: dir.path().join("files").display().to_string(),
+            cache_dir: dir.path().join("cache").display().to_string(),
+        };
+        let (a, b, c, d) = {
+            let app = crate::app::App::new(config.clone(), waker.clone()).unwrap();
+            let library = app.library().unwrap();
+            let a = import_fixture(&library, "reader.epub", "a.epub");
+            let b = import_fixture(&library, "library2.epub", "b.epub");
+            let c = import_fixture(&library, "library3.epub", "c.epub");
+            let d = import_fixture(&library, "lookup.epub", "d.epub");
+            app.store.save_book(&a, &test_state("a", 40, 1000)).unwrap();
+            app.store.save_book(&b, &test_state("b", 30, 2000)).unwrap();
+            app.store.save_book(&c, &test_state("c", 20, 3000)).unwrap();
+            app.store.save_book(&d, &test_state("d", 10, 4000)).unwrap();
+            library.worker.refresh_home();
+            wait_event(&library, |event| matches!(event, LibraryEvent::Home { .. }));
+
+            apply_action(&library, BookAction::Pin, std::slice::from_ref(&c));
+            apply_action(&library, BookAction::Pin, std::slice::from_ref(&d));
+            apply_action(&library, BookAction::MarkFinished, std::slice::from_ref(&d));
+            apply_action(&library, BookAction::HideFromHome, std::slice::from_ref(&c));
+            apply_action(&library, BookAction::MarkDidNotFinish, std::slice::from_ref(&a));
+            (a, b, c, d)
+        };
+
+        let app = crate::app::App::new(config, waker).unwrap();
+        let library = app.library().unwrap();
+        let events =
+            wait_event(&library, |event| matches!(event, LibraryEvent::Home { home } if home.current.is_some()));
+        let home = latest_home(&events).expect("home after restart");
+        let ids = |books: &[HomeBook]| books.iter().map(|book| book.book.id.clone()).collect::<Vec<_>>();
+        assert_eq!(home.current.as_ref().map(|book| book.book.id.as_str()), Some(b.as_str()));
+        assert_eq!(home.current.as_ref().unwrap().progress, 2000);
+        assert_eq!(ids(&home.others), vec![d.clone()]);
+        assert!(home.others[0].pinned && home.others[0].finished && home.others[0].started);
+        assert!(app.store.book(&a).did_not_finish);
+        assert!(app.store.book(&c).hidden_from_continue);
+        assert!(!app.store.book(&c).pinned());
+        assert!(app.store.book(&d).finished && app.store.book(&d).pinned());
     }
 
     #[test]

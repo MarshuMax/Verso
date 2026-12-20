@@ -161,7 +161,7 @@ class LibraryViewModelTest {
         model.openBook(item)
         advanceUntilIdle()
         core.detailsById["a"] = before.copy(status = BookStatus.Reading, progress = 4200)
-        core.libraryEvents.tryEmit(LibraryEvent.Home(HomeSnapshot(null)))
+        core.libraryEvents.tryEmit(LibraryEvent.Home(HomeSnapshot()))
         advanceUntilIdle()
         assertEquals(4200, model.state.value.details?.progress)
         model.viewModelScope.cancel()
@@ -179,7 +179,7 @@ class LibraryViewModelTest {
 
         val listed = core.listingQueries.size
         core.librarySnapshot.value = library("a", "b")
-        repeat(3) { core.libraryEvents.tryEmit(LibraryEvent.Home(HomeSnapshot(null))) }
+        repeat(3) { core.libraryEvents.tryEmit(LibraryEvent.Home(HomeSnapshot())) }
         advanceUntilIdle()
         assertEquals(listed, core.listingQueries.size)
 

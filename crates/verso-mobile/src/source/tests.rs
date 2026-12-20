@@ -2,7 +2,8 @@
 use super::*;
 use crate::library::tests::{TestWaker, test_app, wait_event};
 use crate::{
-    App, AppConfig, BookItem, Library, LibraryBrowse, LibraryEvent, LibraryQuery, LibrarySort, MobileError, SizeLimit,
+    App, AppConfig, BookAction, BookItem, HomeSnapshot, Library, LibraryBrowse, LibraryEvent, LibraryQuery,
+    LibrarySort, MobileError, SizeLimit,
 };
 use std::collections::{HashMap, VecDeque};
 use std::os::fd::IntoRawFd;
@@ -732,6 +733,156 @@ fn unlinking_a_folder_keeps_its_files_state_and_restores_the_same_books_when_lin
     assert_eq!(back.annotation_id, book.annotation_id);
     assert!(source::open(&back.path).is_ok());
     assert_eq!(std::fs::read(&state_file).unwrap(), state);
+}
+
+#[test]
+fn an_unlinked_pinned_book_leaves_home_but_returns_with_its_status_and_pin() {
+    let (_dir, app) = test_app(TestWaker::new());
+    let files = Files::new();
+    app.set_book_source(Some(files.clone())).unwrap();
+    let library = app.library().unwrap();
+    let root = listing("a", vec![files.book("book.epub", "reader.epub")]);
+    let book = update(&library, vec![root.clone()]).remove(0);
+    let wait_action = |action: BookAction| {
+        let request = library.apply_book_action(action, vec![book.id.clone()]).unwrap();
+        wait_event(&library, |event| {
+            matches!(
+                event,
+                LibraryEvent::BookAction { request_id, changed, error: None, .. }
+                    if *request_id == request && changed.contains(&book.id)
+            )
+        });
+    };
+    wait_action(BookAction::Pin);
+    wait_action(BookAction::MarkFinished);
+    library.worker().refresh_home();
+    wait_event(&library, |event| {
+        matches!(
+            event,
+            LibraryEvent::Home { home }
+                if home.others.iter().any(|entry| entry.book.id == book.id && entry.pinned && entry.finished)
+        )
+    });
+
+    let request = library.unlink_folder(root.folder.uri.clone()).unwrap();
+    let events = wait_event(
+        &library,
+        |event| matches!(event, LibraryEvent::Unlinked { request_id, error: None } if *request_id == request),
+    );
+    let home_of = |events: &[LibraryEvent]| {
+        events.iter().rev().find_map(|event| match event {
+            LibraryEvent::Home { home } => Some(home.clone()),
+            _ => None,
+        })
+    };
+    let empty_home = |home: &HomeSnapshot| home.current.is_none() && home.others.is_empty();
+    if !home_of(&events).is_some_and(|home| empty_home(&home)) {
+        wait_event(&library, |event| matches!(event, LibraryEvent::Home { home } if empty_home(home)));
+    }
+    let state = app.store.book(&book.id);
+    assert!(state.finished && state.pinned(), "unlinking keeps status and pin for its return");
+
+    let back = update(&library, vec![root]).remove(0);
+    assert_eq!(back.id, book.id);
+    library.worker().refresh_home();
+    let events = wait_event(&library, |event| {
+        matches!(
+            event,
+            LibraryEvent::Home { home } if home.others.iter().any(|entry| entry.book.id == book.id)
+        )
+    });
+    let home = home_of(&events).expect("home after relinking");
+    assert!(!home.current.as_ref().is_some_and(|entry| entry.book.id == book.id));
+    assert!(home.others.iter().any(|entry| entry.book.id == book.id));
+    let pinned = home.others.iter().find(|entry| entry.book.id == book.id).expect("pinned again");
+    assert!(pinned.pinned && pinned.finished);
+}
+
+#[test]
+fn unavailable_pins_do_not_count_toward_the_limit_and_returning_pins_stay_within_three() {
+    let (_dir, app) = test_app(TestWaker::new());
+    let files = Files::new();
+    app.set_book_source(Some(files.clone())).unwrap();
+    let library = app.library().unwrap();
+    let gone = listing("gone", vec![files.book("a.epub", "reader.epub")]);
+    let keep = listing(
+        "keep",
+        vec![
+            files.book("b1.epub", "library2.epub"),
+            files.book("b2.epub", "library3.epub"),
+            files.book("b3.epub", "lookup.epub"),
+            files.book("b4.epub", "search.epub"),
+        ],
+    );
+    let books = update(&library, vec![gone.clone(), keep.clone()]);
+    let hidden = books
+        .iter()
+        .find(|book| library.linked_folders_of(book.id.clone()).unwrap().contains(&gone.folder))
+        .expect("book in the folder to unlink")
+        .id
+        .clone();
+    let available: Vec<String> = books.iter().filter(|book| book.id != hidden).map(|book| book.id.clone()).collect();
+    assert_eq!(available.len(), 4);
+
+    let pin = |ids: Vec<String>| {
+        let request = library.apply_book_action(BookAction::Pin, ids.clone()).unwrap();
+        let events = wait_event(&library, |event| {
+            matches!(
+                event,
+                LibraryEvent::BookAction { request_id, changed, .. }
+                    if *request_id == request && ids.iter().all(|id| changed.contains(id))
+            )
+        });
+        events
+            .iter()
+            .rev()
+            .find_map(|event| match event {
+                LibraryEvent::BookAction { request_id, error, .. } if *request_id == request => Some(error.clone()),
+                _ => None,
+            })
+            .flatten()
+    };
+    assert_eq!(pin(vec![hidden.clone()]), None);
+    assert!(app.store.book(&hidden).pinned());
+
+    let request = library.unlink_folder(gone.folder.uri.clone()).unwrap();
+    let events = wait_event(
+        &library,
+        |event| matches!(event, LibraryEvent::Unlinked { request_id, error: None } if *request_id == request),
+    );
+    let home_of = |events: &[LibraryEvent]| {
+        events.iter().rev().find_map(|event| match event {
+            LibraryEvent::Home { home } => Some(home.clone()),
+            _ => None,
+        })
+    };
+    let hides_unavailable = |home: &HomeSnapshot| {
+        home.current.as_ref().is_none_or(|book| book.book.id != hidden)
+            && home.others.iter().all(|book| book.book.id != hidden)
+    };
+    if !home_of(&events).is_some_and(|home| hides_unavailable(&home)) {
+        wait_event(&library, |event| matches!(event, LibraryEvent::Home { home } if hides_unavailable(home)));
+    }
+
+    // The pinned unavailable book doesn't count: three available pins fit.
+    assert_eq!(pin(available[..3].to_vec()), None);
+    assert!(available[..3].iter().all(|id| app.store.book(id).pinned()));
+    library.worker().refresh_home();
+    let events = wait_event(&library, |event| matches!(event, LibraryEvent::Home { home } if home.others.len() == 3));
+    let home = home_of(&events).expect("home before return");
+    assert!(home.others.iter().all(|book| book.pinned));
+    assert_eq!(home.others.iter().map(|book| book.book.id.clone()).collect::<std::collections::HashSet<_>>().len(), 3);
+
+    // The unavailable book returns pinned; the row still stays at three.
+    let linked = update(&library, vec![gone, keep]);
+    assert!(linked.iter().any(|book| book.id == hidden));
+    assert!(app.store.book(&hidden).pinned());
+    library.worker().refresh_home();
+    let events = wait_event(&library, |event| matches!(event, LibraryEvent::Home { home } if home.others.len() == 3));
+    let home = home_of(&events).expect("home after return");
+    assert_eq!(home.others.len(), 3);
+    assert!(home.others.iter().all(|book| book.pinned));
+    assert_eq!(home.others.iter().map(|book| book.book.id.clone()).collect::<std::collections::HashSet<_>>().len(), 3);
 }
 
 #[test]

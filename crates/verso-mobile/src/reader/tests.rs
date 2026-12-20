@@ -333,9 +333,7 @@ fn one_book_is_open_at_a_time_and_closing_leads_home() {
     assert!(ends.ends_with(&[ReaderEvent::Flushed { request_id, saved: true }, ReaderEvent::Closed { saved: true }]));
     assert!(!present(&session, &page), "a closed session saves nothing more");
     wait_event(&shelf.app.library().unwrap(), |event| match event {
-        LibraryEvent::Home { home } => {
-            home.continue_reading.as_ref().is_some_and(|book| book.book.id == session.book_id())
-        }
+        LibraryEvent::Home { home } => home.current.as_ref().is_some_and(|book| book.book.id == session.book_id()),
         _ => false,
     });
 

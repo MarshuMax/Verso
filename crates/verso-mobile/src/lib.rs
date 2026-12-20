@@ -31,8 +31,8 @@ pub use dictionary::{
 };
 pub use error::{ImportError, MobileError, SizeLimit};
 pub use library::{
-    BookDetails, BookItem, BookStatus, HomeBook, HomeSnapshot, Library, LibraryBrowse, LibraryEvent, LibraryGroup,
-    LibraryListing, LibraryQuery, LibrarySnapshot, LibrarySort, LibraryStatus,
+    BookAction, BookActionError, BookDetails, BookItem, BookStatus, HomeBook, HomeSnapshot, Library, LibraryBrowse,
+    LibraryEvent, LibraryGroup, LibraryListing, LibraryQuery, LibrarySnapshot, LibrarySort, LibraryStatus,
 };
 pub use reader::{
     AnnotationItem, AnnotationKind, AnnotationsSnapshot, BookmarkToggle, ContentsEntry, HighlightColor, HighlightStyle,

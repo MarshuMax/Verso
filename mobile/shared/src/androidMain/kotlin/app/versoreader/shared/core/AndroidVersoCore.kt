@@ -26,6 +26,8 @@ import uniffi.verso_mobile.AppearanceMode as RustAppearanceMode
 import uniffi.verso_mobile.AppearancePalette as RustAppearancePalette
 import uniffi.verso_mobile.BarItem as RustBarItem
 import uniffi.verso_mobile.BarSettings as RustBarSettings
+import uniffi.verso_mobile.BookAction as RustBookAction
+import uniffi.verso_mobile.BookActionError as RustBookActionError
 import uniffi.verso_mobile.BookDetails as RustBookDetails
 import uniffi.verso_mobile.BookItem as RustBookItem
 import uniffi.verso_mobile.BookStatus as RustBookStatus
@@ -355,6 +357,24 @@ class AndroidVersoCore(
             library?.markFinished(ids, finished)?.toLong()
         } catch (e: MobileException) {
             VersoLog.e("VersoCore", "mark_finished failed: $e")
+            null
+        }
+    }
+
+    override suspend fun applyBookAction(action: BookAction, ids: List<String>): Long? = onDispatcher {
+        try {
+            library?.applyBookAction(action.toRust(), ids)?.toLong()
+        } catch (e: MobileException) {
+            VersoLog.e("VersoCore", "apply_book_action failed: $e")
+            null
+        }
+    }
+
+    override suspend fun undoBookAction(actionRequestId: Long): Long? = onDispatcher {
+        try {
+            library?.undoBookAction(actionRequestId.coerceAtLeast(0L).toULong())?.toLong()
+        } catch (e: MobileException) {
+            VersoLog.e("VersoCore", "undo_book_action failed: $e")
             null
         }
     }
@@ -1303,11 +1323,40 @@ private fun RustHomeBook.toModel() = HomeBook(
     book = book.toModel(),
     progress = progress.toInt(),
     lastOpened = lastOpened.toLong(),
+    pinned = pinned,
+    finished = finished,
+    started = started,
 )
 
 private fun RustHomeSnapshot.toModel() = HomeSnapshot(
-    continueReading = continueReading?.toModel(),
+    current = current?.toModel(),
+    others = others.map { it.toModel() },
 )
+
+private fun BookAction.toRust(): RustBookAction = when (this) {
+    BookAction.MarkFinished -> RustBookAction.MARK_FINISHED
+    BookAction.MarkUnfinished -> RustBookAction.MARK_UNFINISHED
+    BookAction.MarkDidNotFinish -> RustBookAction.MARK_DID_NOT_FINISH
+    BookAction.Pin -> RustBookAction.PIN
+    BookAction.Unpin -> RustBookAction.UNPIN
+    BookAction.HideFromHome -> RustBookAction.HIDE_FROM_HOME
+    BookAction.ShowOnHome -> RustBookAction.SHOW_ON_HOME
+}
+
+private fun RustBookAction.toModel(): BookAction = when (this) {
+    RustBookAction.MARK_FINISHED -> BookAction.MarkFinished
+    RustBookAction.MARK_UNFINISHED -> BookAction.MarkUnfinished
+    RustBookAction.MARK_DID_NOT_FINISH -> BookAction.MarkDidNotFinish
+    RustBookAction.PIN -> BookAction.Pin
+    RustBookAction.UNPIN -> BookAction.Unpin
+    RustBookAction.HIDE_FROM_HOME -> BookAction.HideFromHome
+    RustBookAction.SHOW_ON_HOME -> BookAction.ShowOnHome
+}
+
+private fun RustBookActionError.toModel(): BookActionError = when (this) {
+    is RustBookActionError.PinLimit -> BookActionError.PinLimit
+    is RustBookActionError.Failed -> BookActionError.Failed(message)
+}
 
 private fun RustLibraryStatus.toModel() = LibraryStatus(
     scanning = scanning,
@@ -1369,6 +1418,17 @@ private fun RustLibraryEvent.toModel(): LibraryEvent = when (this) {
         finished = finished,
         changed = changed,
         error = error,
+    )
+    is RustLibraryEvent.BookAction -> LibraryEvent.Action(
+        requestId = requestId.toLong(),
+        action = action.toModel(),
+        changed = changed,
+        error = error?.toModel(),
+    )
+    is RustLibraryEvent.Undo -> LibraryEvent.Undo(
+        requestId = requestId.toLong(),
+        changed = changed,
+        error = error?.toModel(),
     )
     is RustLibraryEvent.Contents -> LibraryEvent.Contents(
         requestId = requestId.toLong(),

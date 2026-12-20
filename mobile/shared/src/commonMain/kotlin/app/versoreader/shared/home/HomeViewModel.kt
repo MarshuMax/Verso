@@ -2,6 +2,7 @@ package app.versoreader.shared.home
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import app.versoreader.shared.core.BookAction
 import app.versoreader.shared.core.HomeBook
 import app.versoreader.shared.core.LinkedScan
 import app.versoreader.shared.core.VersoCore
@@ -22,12 +23,18 @@ data class HomeDiscovery(
 )
 
 data class HomeUiState(
-    val continueReading: HomeBook? = null,
+    val current: HomeBook? = null,
+    val others: List<HomeBook> = emptyList(),
     val discovery: HomeDiscovery? = null,
 )
 
-class HomeViewModel(core: VersoCore) : ViewModel() {
-    private val _state = MutableStateFlow(HomeUiState(continueReading = core.homeSnapshot.value?.continueReading))
+class HomeViewModel(private val core: VersoCore) : ViewModel() {
+    private val _state = MutableStateFlow(
+        HomeUiState(
+            current = core.homeSnapshot.value?.current,
+            others = core.homeSnapshot.value?.others.orEmpty(),
+        ),
+    )
     val state: StateFlow<HomeUiState> = _state.asStateFlow()
 
     private var scan: LinkedScan? = null
@@ -38,11 +45,31 @@ class HomeViewModel(core: VersoCore) : ViewModel() {
     init {
         viewModelScope.launch {
             core.homeSnapshot.collect { home ->
-                _state.update { it.copy(continueReading = home?.continueReading) }
+                _state.update {
+                    it.copy(
+                        current = home?.current,
+                        others = home?.others.orEmpty(),
+                    )
+                }
             }
         }
         viewModelScope.launch {
             core.linkedScan.collect(::onScan)
+        }
+    }
+
+    /** Applies one shared status, pin or hide action through the core. */
+    fun applyBookAction(action: BookAction, ids: List<String>) {
+        if (ids.isEmpty()) return
+        viewModelScope.launch {
+            core.applyBookAction(action, ids)
+        }
+    }
+
+    /** Undoes the action request through the core; an older request does nothing. */
+    fun undoBookAction(actionRequestId: Long) {
+        viewModelScope.launch {
+            core.undoBookAction(actionRequestId)
         }
     }
 

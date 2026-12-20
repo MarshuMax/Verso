@@ -81,8 +81,14 @@ interface VersoCore {
     /** Deletes books by id through the library worker; returns the request id. */
     suspend fun deleteBooks(ids: List<String>): Long?
 
-    /** Marks books finished (or unfinished) through the library worker; returns the request id. */
+    /** Marks books finished (or unfinished) through the shared book actions; returns the request id. */
     suspend fun markFinished(ids: List<String>, finished: Boolean): Long?
+
+    /** Applies a shared status, pin or hide action to [ids]; returns the request id. */
+    suspend fun applyBookAction(action: BookAction, ids: List<String>): Long?
+
+    /** Undoes the action request, doing nothing if a newer action is latest; returns the request id. */
+    suspend fun undoBookAction(actionRequestId: Long): Long?
 
     /**
      * Imports a file descriptor opened by the platform importer, suspending
@@ -239,18 +245,38 @@ data class LibrarySnapshot(
     val books: List<BookItem>,
 )
 
-/** A book on Home with its reading progress. */
+/** A book on Home with its reading progress and shared menu state. */
 data class HomeBook(
     val book: BookItem,
     /** Progress in basis points (0..10000). */
     val progress: Int,
     val lastOpened: Long,
+    val pinned: Boolean = false,
+    /** Finished and not being re-read. */
+    val finished: Boolean = false,
+    /** Opened or has a reading place; false for an unopened book offered to start. */
+    val started: Boolean = true,
 )
 
 /** The parts of Home the phone shows. */
 data class HomeSnapshot(
-    val continueReading: HomeBook?,
+    /** The most recently read book, or an unopened book to start, if any. */
+    val current: HomeBook? = null,
+    /** Books under the current one, pins first then recent, at most three, never repeating it. */
+    val others: List<HomeBook> = emptyList(),
 )
+
+/** A shared book menu action, applied by the same rules on Home, Library and search. */
+enum class BookAction {
+    MarkFinished, MarkUnfinished, MarkDidNotFinish, Pin, Unpin, HideFromHome, ShowOnHome,
+}
+
+/** Why a shared book action or its Undo didn't apply. */
+sealed interface BookActionError {
+    /** All three pins are already used. */
+    data object PinLimit : BookActionError
+    data class Failed(val message: String) : BookActionError
+}
 
 /** Scan/cover progress and errors. */
 data class LibraryStatus(
@@ -306,6 +332,17 @@ sealed interface LibraryEvent {
         val finished: Boolean,
         val changed: List<String>,
         val error: String?,
+    ) : LibraryEvent
+    data class Action(
+        val requestId: Long,
+        val action: BookAction,
+        val changed: List<String>,
+        val error: BookActionError?,
+    ) : LibraryEvent
+    data class Undo(
+        val requestId: Long,
+        val changed: List<String>,
+        val error: BookActionError?,
     ) : LibraryEvent
     data class Contents(
         val requestId: Long,

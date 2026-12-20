@@ -110,6 +110,63 @@ pub struct BookState {
     #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "lenient_mark")]
     pub reading_mark: Option<ReadingMark>,
 }
+/// The status and Home-visibility fields of a [`BookState`], without its place
+/// in the book. Menu actions edit these fields and Undo restores them without
+/// touching a position that moved on in the meantime.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct StatusFields {
+    pub finished: bool,
+    pub status_at: u64,
+    pub rereading: bool,
+    pub did_not_finish: bool,
+    pub hidden_from_continue: bool,
+    pub pinned_at: u64,
+}
+/// A menu edit to one book's status or Home visibility, applied in one durable
+/// batch by [`Store::edit_books`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BookEdit {
+    /// Finished or unfinished at this time (Unix seconds).
+    Finished { finished: bool, at: u64 },
+    /// Did not finish (skipping finished books) or clear it at this time.
+    DidNotFinish { did_not_finish: bool, at: u64 },
+    /// Pinned at this time (clearing any hide) or unpinned.
+    Pinned { pinned: bool, at: u64 },
+    /// Hidden from Home (clearing a pin) or shown again.
+    Hidden(bool),
+    /// Restore fields captured before an action, keeping the position.
+    Restore(StatusFields),
+}
+/// One book a menu action edits, with the library metadata Home needs to add
+/// or update its entry without touching the slot used by an opening book.
+pub struct BookEditRequest<'a> {
+    pub id: &'a str,
+    pub edit: BookEdit,
+    pub book: Option<&'a crate::library::Book>,
+}
+/// One changed book's status fields before and after its edit.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BookEditOutcome {
+    pub id: String,
+    pub before: StatusFields,
+    pub after: StatusFields,
+}
+/// One saved edit: its book id, new state and status fields before and after.
+type EditedBook = (String, BookState, StatusFields, StatusFields);
+
+/// Applies one edit to a book state in memory. False when it changed nothing.
+fn apply_edit(state: &mut BookState, edit: &BookEdit) -> bool {
+    match edit {
+        BookEdit::Finished { finished, at } => state.mark_finished(*finished, *at),
+        BookEdit::DidNotFinish { did_not_finish: true, at } => !state.finished && state.mark_did_not_finish(true, *at),
+        BookEdit::DidNotFinish { did_not_finish: false, at } => state.mark_did_not_finish(false, *at),
+        BookEdit::Pinned { pinned: true, at } => state.pin(*at),
+        BookEdit::Pinned { pinned: false, .. } => state.unpin(),
+        BookEdit::Hidden(true) => state.hide_from_home(),
+        BookEdit::Hidden(false) => state.show_on_home(),
+        BookEdit::Restore(fields) => state.restore_status_fields(*fields),
+    }
+}
 /// Which side margin holds a temporary reading mark.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -464,16 +521,46 @@ impl Store {
         finished: bool,
         title: &dyn Fn(&str) -> Option<crate::stats::Title>,
     ) -> (Vec<(String, BookState)>, Option<anyhow::Error>) {
+        let saved = (!finished).then(|| self.saved_book_ids());
+        let now = crate::clock::unix_now();
+        let entries = ids
+            .iter()
+            .filter(|id| saved.as_ref().is_none_or(|saved| saved.contains(id.as_str())))
+            .map(|id| (id.as_str(), BookEdit::Finished { finished, at: now }, None));
+        let (rows, error) = self.apply_book_edits(entries, title);
+        let changed = rows.into_iter().map(|(id, state, _, _)| (id, state)).collect();
+        (changed, error)
+    }
+    /// Applies menu edits to many books in one durable batch. Writes every
+    /// changed `books/<id>.json` under the book lock, then updates Home and the
+    /// finish history once. Returns the changed books' fields and the error
+    /// that stopped the rest.
+    pub fn edit_books(
+        &self,
+        edits: &[BookEditRequest<'_>],
+        title: &dyn Fn(&str) -> Option<crate::stats::Title>,
+    ) -> (Vec<BookEditOutcome>, Option<anyhow::Error>) {
+        let entries = edits.iter().map(|request| (request.id, request.edit, request.book));
+        let (rows, error) = self.apply_book_edits(entries, title);
+        let outcomes =
+            rows.into_iter().map(|(id, _state, before, after)| BookEditOutcome { id, before, after }).collect();
+        (outcomes, error)
+    }
+    fn apply_book_edits<'a>(
+        &self,
+        entries: impl IntoIterator<Item = (&'a str, BookEdit, Option<&'a crate::library::Book>)>,
+        title: &dyn Fn(&str) -> Option<crate::stats::Title>,
+    ) -> (Vec<EditedBook>, Option<anyhow::Error>) {
         let mut changed = Vec::new();
+        let mut fields = Vec::new();
         let mut files = Vec::new();
         let mut finishes = Vec::new();
+        let mut staged = std::collections::HashMap::new();
         let mut error = None;
-        let now = crate::clock::unix_now();
         let lock = self.lock_books();
-        let saved = (!finished).then(|| self.saved_book_ids());
-        for id in ids {
-            if saved.as_ref().is_some_and(|saved| !saved.contains(id)) {
-                continue;
+        for (id, edit, book) in entries {
+            if let Some(book) = book {
+                staged.insert(id, book);
             }
             let mut state = match self.book_to_edit(id) {
                 Ok(state) => state,
@@ -483,9 +570,11 @@ impl Store {
                 }
             };
             let old = state.clone();
-            if !state.mark_finished(finished, now) {
+            let before = old.status_fields();
+            if !apply_edit(&mut state, &edit) {
                 continue;
             }
+            let after = state.status_fields();
             match serde_json::to_vec(&state) {
                 Ok(bytes) => files.push((format!("{id}.json"), bytes)),
                 Err(e) => {
@@ -497,7 +586,8 @@ impl Store {
                 crate::stats::store::Finish::between(id, &old, &state, crate::clock::utc_offset)
                     .map(|f| (f, title(id))),
             );
-            changed.push((id.clone(), state));
+            changed.push((id.to_owned(), state));
+            fields.push((before, after));
         }
         // One data sync for them all; a failure keeps those renamed before it.
         let (written, failed) = atomic_batch(self.paths.sync_storage, &self.paths.data.join("books"), &files);
@@ -505,16 +595,24 @@ impl Store {
             error = Some(e);
         }
         changed.truncate(written);
+        fields.truncate(written);
         finishes.truncate(written);
         if !changed.is_empty() {
             self.book_saves.fetch_add(1, std::sync::atomic::Ordering::Release);
         }
         drop(lock);
         self.record_finished(&finishes.into_iter().flatten().collect::<Vec<_>>());
-        if let Err(e) = self.update_shown_after_saves(&changed) {
+        let shown = if staged.is_empty() {
+            self.update_shown_after_saves(&changed)
+        } else {
+            self.update_shown_after_saves_with_books(&changed, &staged)
+        };
+        if let Err(e) = shown {
             log::warn!("updating Home summary: {e:#}");
         }
-        (changed, error)
+        let rows =
+            changed.into_iter().zip(fields).map(|((id, state), (before, after))| (id, state, before, after)).collect();
+        (rows, error)
     }
     /// `write_books` under its own lock.
     #[cfg(any(test, feature = "test-support"))]
@@ -1110,6 +1208,67 @@ impl BookState {
     /// Finished and not being re-read: the solid 100% bar.
     pub fn done(&self) -> bool {
         self.finished && !self.rereading
+    }
+    /// The fields a menu action may change, without the reading position.
+    pub fn status_fields(&self) -> StatusFields {
+        StatusFields {
+            finished: self.finished,
+            status_at: self.status_at,
+            rereading: self.rereading,
+            did_not_finish: self.did_not_finish,
+            hidden_from_continue: self.hidden_from_continue,
+            pinned_at: self.pinned_at,
+        }
+    }
+    /// Restores exactly the captured status fields, keeping the position and
+    /// every other field. False when they were already equal.
+    pub fn restore_status_fields(&mut self, fields: StatusFields) -> bool {
+        let current = self.status_fields();
+        if current == fields {
+            return false;
+        }
+        self.finished = fields.finished;
+        self.status_at = fields.status_at;
+        self.rereading = fields.rereading;
+        self.did_not_finish = fields.did_not_finish;
+        self.hidden_from_continue = fields.hidden_from_continue;
+        self.pinned_at = fields.pinned_at;
+        true
+    }
+    /// Pins the book at `at` and clears any hide-from-Home flag. Already
+    /// pinned books keep their place and order.
+    pub fn pin(&mut self, at: u64) -> bool {
+        if self.did_not_finish || (self.pinned() && !self.hidden_from_continue) {
+            return false;
+        }
+        self.pinned_at = at;
+        self.hidden_from_continue = false;
+        true
+    }
+    /// Clears the pin, keeping status and visibility. False when not pinned.
+    pub fn unpin(&mut self) -> bool {
+        if self.pinned_at == 0 {
+            return false;
+        }
+        self.pinned_at = 0;
+        true
+    }
+    /// Hides the book from Home and clears its pin.
+    pub fn hide_from_home(&mut self) -> bool {
+        if self.hidden_from_continue && self.pinned_at == 0 {
+            return false;
+        }
+        self.hidden_from_continue = true;
+        self.pinned_at = 0;
+        true
+    }
+    /// Shows a hidden book on Home again; a cleared pin isn't restored.
+    pub fn show_on_home(&mut self) -> bool {
+        if !self.hidden_from_continue {
+            return false;
+        }
+        self.hidden_from_continue = false;
+        true
     }
 }
 

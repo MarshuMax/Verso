@@ -10,6 +10,7 @@ use crate::library::{
     previews::Opened,
 };
 use anyhow::{Result, ensure};
+use std::collections::HashMap;
 use std::sync::Mutex;
 
 // There is one app process and one ordered position writer. This also covers
@@ -305,27 +306,36 @@ impl Store {
         *guard += 1;
         self.update_opened_after_saves([(id, state)]);
         let selected = self.selected_home.lock().unwrap();
-        self.update_home_locked([(id, state)], selected.as_ref().filter(|book| book.id == id))
+        self.update_home_locked(std::iter::once((id, state, selected.as_ref().filter(|book| book.id == id))))
     }
 
     /// Many books' saved states (marking a folder finished): the entries of
     /// those Home shows, in one write.
     pub(super) fn update_shown_after_saves(&self, saved: &[(String, BookState)]) -> Result<()> {
+        self.update_shown_after_saves_with_books(saved, &HashMap::new())
+    }
+
+    /// Many books' saved states with library metadata for the books a menu
+    /// action changed, so Home can add or update their entries directly.
+    pub(super) fn update_shown_after_saves_with_books(
+        &self,
+        saved: &[(String, BookState)],
+        books: &HashMap<&str, &Book>,
+    ) -> Result<()> {
         if saved.is_empty() {
             return Ok(());
         }
         let mut guard = SUMMARY_WRITE.lock().unwrap();
         *guard += 1;
         self.update_opened_after_saves(saved.iter().map(|(id, state)| (id.as_str(), state)));
-        self.update_home_locked(saved.iter().map(|(id, state)| (id.as_str(), state)), None)
+        self.update_home_locked(saved.iter().map(|(id, state)| (id.as_str(), state, books.get(id.as_str()).copied())))
     }
 
     /// Replaces the entries of the books saved that Home shows, or adds
-    /// `staged`, the book opened, when it is among them.
+    /// `staged` metadata when it is among them.
     fn update_home_locked<'a>(
         &self,
-        saved: impl IntoIterator<Item = (&'a str, &'a BookState)>,
-        staged: Option<&Book>,
+        saved: impl IntoIterator<Item = (&'a str, &'a BookState, Option<&'a Book>)>,
     ) -> Result<()> {
         let existing = self.home_summary();
         let (complete, counts, scope, mut books) = match &existing {
@@ -338,10 +348,8 @@ impl Store {
             None => (false, (0, 0, 0), None, Vec::new()),
         };
         let mut changed = false;
-        for (id, state) in saved {
-            let source = staged
-                .filter(|book| book.id == id)
-                .or_else(|| books.iter().find(|entry| entry.book.id == id).map(|entry| &entry.book));
+        for (id, state, staged) in saved {
+            let source = staged.or_else(|| books.iter().find(|entry| entry.book.id == id).map(|entry| &entry.book));
             let Some(book) = source else { continue };
             let entry = Entry::new(book, state);
             books.retain(|entry| entry.book.id != id);
