@@ -410,7 +410,7 @@ fun App(
                     SideEffect { readerViewModel.setAppDark(dark) }
                     readerDisplay.systemBarAppearance(
                         when {
-                            firstLaunchShow != false -> true
+                            firstLaunchShow == true && !importing -> true
                             target.destination == Destination.Reader -> readerState.paper.isLight
                             else -> !dark
                         },

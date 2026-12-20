@@ -4,7 +4,6 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import app.versoreader.shared.core.AnnotationItem
-import app.versoreader.shared.core.BookFont
 import app.versoreader.shared.core.ContentsEntry
 import app.versoreader.shared.core.HighlightColor
 import app.versoreader.shared.core.HighlightStyle
@@ -123,8 +122,6 @@ data class ReaderUiState(
     val settings: PhoneSettings? = null,
     /** Whether the open reader is using dark mode's saved reading paper (dark or black). */
     val appDark: Boolean = false,
-    /** The book fonts the engine can list for this book, sorted. */
-    val availableFonts: List<BookFont> = emptyList(),
     val failure: ReaderFailure? = null,
     val notice: ReaderNotice? = null,
 )
@@ -282,11 +279,6 @@ class ReaderViewModel(
         viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
             settingsStore.settings.collect { loaded ->
                 _state.update { if (it.settings == loaded) it else it.copy(settings = loaded) }
-            }
-        }
-        viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
-            settingsStore.fonts.collect { fonts ->
-                _state.update { if (it.availableFonts == fonts) it else it.copy(availableFonts = fonts) }
             }
         }
         var seenSaves = settingsStore.saves.value
@@ -1490,7 +1482,6 @@ class ReaderViewModel(
                 externalLink = null,
                 viewer = null,
                 contents = null,
-                availableFonts = emptyList(),
                 notice = null,
             )
         }
@@ -1704,7 +1695,7 @@ class ReaderViewModel(
             fontsLanguage = language
             settingsStore.setBookLanguage(language)
             refreshFonts()
-        } else if (_state.value.availableFonts.isEmpty()) {
+        } else if (settingsStore.fonts.value.isEmpty()) {
             refreshFonts()
         }
     }

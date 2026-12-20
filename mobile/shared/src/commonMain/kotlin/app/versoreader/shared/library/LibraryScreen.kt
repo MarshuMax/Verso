@@ -946,12 +946,13 @@ private fun LibraryContent(
 @Composable
 private fun ResetScrollAfterSort(state: LibraryUiState, scrollToTop: suspend () -> Unit) {
     val latestScrollToTop by rememberUpdatedState(scrollToTop)
-    var seenSortRevision by remember { mutableStateOf(state.sortRevision) }
+    val sortRevision = state.sortRevisionFor(state.browse)
+    var seenSortRevision by remember { mutableStateOf(sortRevision) }
     var seenListing by remember { mutableStateOf(state.listingRevision) }
     var pending by remember { mutableStateOf(false) }
-    LaunchedEffect(state.sortRevision, state.listingRevision) {
-        if (state.sortRevision != seenSortRevision) {
-            seenSortRevision = state.sortRevision
+    LaunchedEffect(sortRevision, state.listingRevision) {
+        if (sortRevision != seenSortRevision) {
+            seenSortRevision = sortRevision
             pending = true
         }
         if (state.listingRevision != seenListing) {

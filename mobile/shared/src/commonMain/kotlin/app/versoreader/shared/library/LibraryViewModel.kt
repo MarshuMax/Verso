@@ -95,8 +95,10 @@ data class LibraryUiState(
     val groups: List<LibraryGroup> = emptyList(),
     /** Counts listing replies adopted by the active view, even when the rows are unchanged. */
     val listingRevision: Long = 0,
-    /** Counts sort or group-sort changes, so the UI can reset scroll even after a quick second change. */
+    /** Counts book-sort changes across tabs, so the UI can reset scroll after a sort reply. */
     val sortRevision: Long = 0,
+    /** Counts per-tab group-sort changes so sorting one tab doesn't scroll neighbouring pager tabs. */
+    val groupSortRevisions: Map<LibraryBrowse, Long> = emptyMap(),
     /** Each tab's cached top-level listing, keyed by tab, for instant switching and the Library pager. */
     val tabListings: Map<LibraryBrowse, LibraryTabListing> = emptyMap(),
     /** Layout for views that contain groups; independent from [bookLayout]. */
@@ -146,6 +148,9 @@ data class LibraryUiState(
     /** The cached top-level listing for [tab], or an unloaded placeholder if not loaded yet. */
     fun tabListing(tab: LibraryBrowse): LibraryTabListing =
         tabListings[tab] ?: LibraryTabListing()
+
+    /** Combined sort revision affecting [tab]: book sorts affect all tabs, group sorts only [tab]. */
+    fun sortRevisionFor(tab: LibraryBrowse): Long = sortRevision + (groupSortRevisions[tab] ?: 0L)
 
     /** This state projected to [tab]'s top-level page for the Library tab pager. */
     fun pageState(tab: LibraryBrowse): LibraryUiState {
@@ -889,10 +894,11 @@ class LibraryViewModel(private val core: VersoCore) : ViewModel() {
         }
         staleTabs += _state.value.browse
         _state.update {
+            val nextGroupRev = (it.groupSortRevisions[it.browse] ?: 0L) + if (changed) 1 else 0
             it.copy(
                 groupSort = groupSort,
                 groupSorts = it.groupSorts + (it.browse to groupSort),
-                sortRevision = it.sortRevision + if (changed) 1 else 0,
+                groupSortRevisions = it.groupSortRevisions + (it.browse to nextGroupRev),
             )
         }
         refreshListing()
