@@ -58,7 +58,6 @@ import app.versoreader.shared.core.BookFont
 import app.versoreader.shared.design.Layout
 import app.versoreader.shared.design.VersoHeader
 import app.versoreader.shared.design.VersoIcons
-import app.versoreader.shared.design.controlTarget
 import app.versoreader.shared.design.rememberBookFontFamily
 import app.versoreader.shared.i18n.isolateBidi
 import app.versoreader.shared.i18n.tr

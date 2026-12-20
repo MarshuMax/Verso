@@ -35,7 +35,7 @@ fun LinkedScan.importStatus(): ImportStatus? {
     if (stopped) return null
     if (running) return ImportStatus.Listing
     if (unread > 0) {
-        val total = maxOf(this.total, read + unread.coerceAtMost(Int.MAX_VALUE.toLong()).toInt())
+        val total = maxOf(this.total, (read.toLong() + unread).coerceAtMost(Int.MAX_VALUE.toLong()).toInt())
         return ImportStatus.Reading(read = read.coerceIn(0, total), total = total)
     }
     if (error != null) return null

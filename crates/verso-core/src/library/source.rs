@@ -210,17 +210,18 @@ impl Provider {
                 Err(mpsc::SendError(unsent)) => job = unsent,
             }
         }
-        let idle = self.idle.clone();
+        let idle = Arc::downgrade(&self.idle);
         std::thread::Builder::new().name("verso-source".into()).spawn(move || {
             job();
-            let (tx, rx) = mpsc::channel::<ProviderJob>();
             loop {
+                let (tx, rx) = mpsc::channel::<ProviderJob>();
                 {
+                    let Some(idle) = idle.upgrade() else { return };
                     let mut pool = idle.lock_unpoisoned();
                     if pool.len() >= CALLS {
                         return;
                     }
-                    pool.push(tx.clone());
+                    pool.push(tx);
                 }
                 let Ok(next) = rx.recv() else { return };
                 next();

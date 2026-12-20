@@ -884,7 +884,8 @@ class LibraryViewModel(private val core: VersoCore) : ViewModel() {
     fun setGroupSort(groupSort: LibraryGroupSort) {
         val changed = groupSort != _state.value.groupSort
         if (changed) {
-            scrollPositions.clear()
+            val prefix = "${_state.value.browse.name}|"
+            scrollPositions.keys.removeAll { it.startsWith(prefix) }
         }
         staleTabs += _state.value.browse
         _state.update {
