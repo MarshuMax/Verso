@@ -67,6 +67,11 @@ import uniffi.verso_mobile.LibraryStatus as RustLibraryStatus
 import uniffi.verso_mobile.LinkFailure as RustLinkFailure
 import uniffi.verso_mobile.LinkedBookCheck as RustLinkedBookCheck
 import uniffi.verso_mobile.LinkedDocument as RustLinkedDocument
+import uniffi.verso_mobile.LinkedFileChange as RustLinkedFileChange
+import uniffi.verso_mobile.LinkedFileEdit as RustLinkedFileEdit
+import uniffi.verso_mobile.LinkedFileError as RustLinkedFileError
+import uniffi.verso_mobile.LinkedFileFailure as RustLinkedFileFailure
+import uniffi.verso_mobile.LinkedFileTarget as RustLinkedFileTarget
 import uniffi.verso_mobile.LinkedFolder as RustLinkedFolder
 import uniffi.verso_mobile.LanguageResolution as RustLanguageResolution
 import uniffi.verso_mobile.LinkedListing as RustLinkedListing
@@ -365,6 +370,42 @@ class AndroidVersoCore(
             }
         }
         if (!posted && continuation.isActive) continuation.resume(false)
+    }
+
+    override suspend fun createLinkedFolder(parent: String, name: String): Long? = onDispatcher {
+        try {
+            library?.createLinkedFolder(parent, name)?.toLong()
+        } catch (e: MobileException) {
+            VersoLog.e("VersoCore", "create_linked_folder failed: $e")
+            null
+        }
+    }
+
+    override suspend fun renameLinkedFolder(folder: String, name: String): Long? = onDispatcher {
+        try {
+            library?.renameLinkedFolder(folder, name)?.toLong()
+        } catch (e: MobileException) {
+            VersoLog.e("VersoCore", "rename_linked_folder failed: $e")
+            null
+        }
+    }
+
+    override suspend fun moveLinkedItems(items: List<LinkedFileTarget>, destination: String): Long? = onDispatcher {
+        try {
+            library?.moveLinkedItems(items.map { it.toRust() }, destination)?.toLong()
+        } catch (e: MobileException) {
+            VersoLog.e("VersoCore", "move_linked_items failed: $e")
+            null
+        }
+    }
+
+    override suspend fun undoLinkedFileAction(actionRequestId: Long): Long? = onDispatcher {
+        try {
+            library?.undoLinkedFileAction(actionRequestId.coerceAtLeast(0L).toULong())?.toLong()
+        } catch (e: MobileException) {
+            VersoLog.e("VersoCore", "undo_linked_file_action failed: $e")
+            null
+        }
     }
 
     override suspend fun requestCover(key: String, small: Boolean): ByteArray? =
@@ -1806,6 +1847,37 @@ private fun ImportException.toModel(): ImportError = when (this) {
 
 private fun RustLinkedFolder.toModel() = LinkedFolder(uri = uri, authority = authority, label = label)
 
+private fun LinkedFileTarget.toRust(): RustLinkedFileTarget = when (this) {
+    is LinkedFileTarget.Folder -> RustLinkedFileTarget.Folder(path)
+    is LinkedFileTarget.Book -> RustLinkedFileTarget.Book(id)
+}
+
+private fun RustLinkedFileTarget.toModel(): LinkedFileTarget = when (this) {
+    is RustLinkedFileTarget.Folder -> LinkedFileTarget.Folder(path)
+    is RustLinkedFileTarget.Book -> LinkedFileTarget.Book(id)
+}
+
+private fun RustLinkedFileError.toModel(): LinkedFileError = when (this) {
+    RustLinkedFileError.NotLinked -> LinkedFileError.NotLinked
+    RustLinkedFileError.InvalidName -> LinkedFileError.InvalidName
+    RustLinkedFileError.RootProtected -> LinkedFileError.RootProtected
+    RustLinkedFileError.AlreadyExists -> LinkedFileError.AlreadyExists
+    RustLinkedFileError.AlreadyHere -> LinkedFileError.AlreadyHere
+    RustLinkedFileError.Unsupported -> LinkedFileError.Unsupported
+    RustLinkedFileError.InsideItself -> LinkedFileError.InsideItself
+    RustLinkedFileError.NotFound -> LinkedFileError.NotFound
+    RustLinkedFileError.Access -> LinkedFileError.Access
+    RustLinkedFileError.Unverifiable -> LinkedFileError.Unverifiable
+    RustLinkedFileError.Stale -> LinkedFileError.Stale
+    is RustLinkedFileError.Failed -> LinkedFileError.Failed(message)
+}
+
+private fun RustLinkedFileChange.toModel() = LinkedFileChange(
+    edits = edits.map { LinkedFileEdit(it.target.toModel(), it.result.toModel()) },
+    failures = failures.map { LinkedFileFailure(it.target.toModel(), it.error.toModel()) },
+    undo = undo?.toLong(),
+)
+
 private fun RustLinkedBookCheck.toModel(): LinkedBookCheck = when (this) {
     RustLinkedBookCheck.Open -> LinkedBookCheck.Open
     is RustLinkedBookCheck.Changed -> LinkedBookCheck.Changed(folders.map { it.toModel() })
@@ -1834,6 +1906,11 @@ private fun RustLibraryEvent.toModel(): LibraryEvent = when (this) {
     is RustLibraryEvent.LinkedCheck, is RustLibraryEvent.LinkedFolderSaved,
     -> error("import replies are handled directly")
     is RustLibraryEvent.Cover -> error("cover replies are handled directly")
+    is RustLibraryEvent.LinkedFileEdited -> LibraryEvent.LinkedFileEdited(
+        requestId = requestId.toLong(),
+        change = change?.toModel(),
+        error = error?.toModel(),
+    )
     is RustLibraryEvent.Deleted -> LibraryEvent.Deleted(
         requestId = requestId.toLong(),
         deleted = deleted.toLong(),

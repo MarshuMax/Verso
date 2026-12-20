@@ -46,7 +46,11 @@ pub use settings::{
     AppearanceMode, AppearancePalette, BarItem, BarSettings, CollectionPreviews, PageLayoutSettings, ParagraphsMode,
     PhoneSettings, ProgressLineMode, TapZone, TextAlignment, Theme, TypographySettings,
 };
-pub use source::{BookSource, LinkFailure, LinkedDocument, LinkedFolder, LinkedListing};
+pub use source::{
+    BookSource, DocumentCapabilities, LinkFailure, LinkedDocument, LinkedFileChange, LinkedFileEdit, LinkedFileError,
+    LinkedFileFailure, LinkedFileTarget, LinkedFolder, LinkedListing, ProviderDocument, ProviderDocumentReply,
+    ProviderListing, ProviderMutation, ProviderProblem,
+};
 pub use stats::{
     Stats, StatsBar, StatsBook, StatsBookFilter, StatsEvent, StatsGoal, StatsGoalKind, StatsHome, StatsOverview,
     StatsSpan, StatsTotals,

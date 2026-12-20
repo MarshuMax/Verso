@@ -29,6 +29,7 @@ import app.versoreader.shared.core.LibraryQuerySource
 import app.versoreader.shared.core.LibrarySnapshot
 import app.versoreader.shared.core.LibraryStatus
 import app.versoreader.shared.core.LinkedBookCheck
+import app.versoreader.shared.core.LinkedFileTarget
 import app.versoreader.shared.core.LinkedFolder
 import app.versoreader.shared.core.LinkedScan
 import app.versoreader.shared.core.LocaleInfo
@@ -127,6 +128,10 @@ class FakeVersoCore : VersoCore {
     val unlinkCalls = mutableListOf<String>()
     var unlinkResult = true
     var unlinkGate: CompletableDeferred<Unit>? = null
+    val linkedFolderCreates = mutableListOf<Pair<String, String>>()
+    val linkedFolderRenames = mutableListOf<Pair<String, String>>()
+    val linkedItemMoves = mutableListOf<Pair<List<LinkedFileTarget>, String>>()
+    val linkedFileUndos = mutableListOf<Long>()
 
     override suspend fun linkedFolders(): List<LinkedFolder> = linkedFoldersList.toList()
 
@@ -172,6 +177,26 @@ class FakeVersoCore : VersoCore {
         unlinkGate?.await()
         if (unlinkResult) linkedFoldersList.removeAll { it.uri == uri }
         return unlinkResult
+    }
+
+    override suspend fun createLinkedFolder(parent: String, name: String): Long? {
+        linkedFolderCreates += parent to name
+        return ++nextRequest
+    }
+
+    override suspend fun renameLinkedFolder(folder: String, name: String): Long? {
+        linkedFolderRenames += folder to name
+        return ++nextRequest
+    }
+
+    override suspend fun moveLinkedItems(items: List<LinkedFileTarget>, destination: String): Long? {
+        linkedItemMoves += items to destination
+        return ++nextRequest
+    }
+
+    override suspend fun undoLinkedFileAction(actionRequestId: Long): Long? {
+        linkedFileUndos += actionRequestId
+        return ++nextRequest
     }
 
     override suspend fun requestCover(key: String, small: Boolean): ByteArray? {

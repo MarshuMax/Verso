@@ -514,8 +514,11 @@ impl Background {
         // `Store::add_to_home`); `None` rebuilds Home in full.
         let only_adds = changes.iter().all(|(_, c, _)| match c {
             PathChange::Add(_) | PathChange::AddEmpty(_) => true,
-            PathChange::Linked { incoming, missing, .. } => {
-                missing.is_empty() && incoming.iter().all(|(old, _)| old.is_none())
+            PathChange::Linked { incoming, missing, empty_remove, empty_add, .. } => {
+                missing.is_empty()
+                    && empty_remove.is_empty()
+                    && empty_add.is_empty()
+                    && incoming.iter().all(|(old, _)| old.is_none())
             }
             PathChange::Move(..) | PathChange::Remove(_) => false,
         });
@@ -550,8 +553,8 @@ impl Background {
                         self.pending_covers.push_back(added.id);
                     }
                 }
-                PathChange::Linked { incoming, missing, .. } => {
-                    let ids = self.index.reconcile_links(incoming, missing);
+                PathChange::Linked { incoming, missing, empty_remove, empty_add, .. } => {
+                    let ids = self.index.apply_linked_change(incoming, missing, empty_remove, empty_add);
                     if let Some(touched) = &mut touched {
                         touched.extend(ids);
                     }

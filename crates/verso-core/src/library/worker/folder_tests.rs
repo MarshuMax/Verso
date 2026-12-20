@@ -63,6 +63,25 @@ fn empty_rule_nested_hidden_sidecars_and_other_formats() -> Result<()> {
 }
 
 #[test]
+fn a_rescan_keeps_linked_empty_folder_markers() -> Result<()> {
+    let root = std::env::temp_dir().join(format!("verso-linked-empty-{}", std::process::id()));
+    let library = root.join("library");
+    std::fs::create_dir_all(library.join("Empty"))?;
+    let linked = PathBuf::from("/verso-linked/store/tree/To read/Inside");
+    let previous = LibraryIndex { empty_folders: vec![linked.clone()], ..Default::default() };
+    let scan =
+        scan_roots(std::slice::from_ref(&library), None, &Default::default(), &previous, false, &|| false, |_| {})
+            .unwrap();
+    assert!(scan.index.empty_folders.contains(&library.join("Empty")));
+    assert!(scan.index.empty_folders.contains(&linked));
+    let tree = Collections::from_index(&scan.index, &[library]);
+    assert!(tree.folders.contains_key(Path::new("/verso-linked/store/tree")));
+    assert!(tree.folders.contains_key(&linked));
+    std::fs::remove_dir_all(root)?;
+    Ok(())
+}
+
+#[test]
 fn an_edit_cancelling_a_scan_keeps_the_books_it_already_showed() -> Result<()> {
     use std::sync::OnceLock;
     use std::sync::atomic::{AtomicBool, Ordering};

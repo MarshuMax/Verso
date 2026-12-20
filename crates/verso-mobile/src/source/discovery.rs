@@ -37,15 +37,17 @@ const SAVE_EVERY: Duration = Duration::from_secs(1);
 type Key = (String, String);
 
 pub(crate) struct Discovery {
-    links: Arc<Links>,
-    worker: Worker,
+    pub(super) links: Arc<Links>,
+    pub(super) worker: Worker,
     text: TextFiles,
     post: Box<dyn Fn(LibraryEvent) + Send>,
     /// Documents refused since the app started, so a listing that still has
     /// them doesn't read or show them again.
     refused: HashMap<Key, (LinkedDocument, ImportError)>,
     /// Books added by name, still to be read.
-    queue: VecDeque<Unfinished>,
+    pub(super) queue: VecDeque<Unfinished>,
+    /// The last rename or move, kept for one immediate Undo.
+    pub(super) last_file_undo: Option<(u64, super::ops::UndoRecipe)>,
     /// Books read, and ones that turned out not to be books, not yet saved.
     read: Vec<Book>,
     gone: Vec<PathBuf>,
@@ -57,8 +59,8 @@ pub(crate) struct Discovery {
     stops: u64,
 }
 
-struct Unfinished {
-    path: PathBuf,
+pub(super) struct Unfinished {
+    pub(super) path: PathBuf,
     /// The provider already timed out on it.
     late: bool,
 }
@@ -98,6 +100,7 @@ impl Discovery {
             post: Box::new(post),
             refused: HashMap::new(),
             queue: VecDeque::new(),
+            last_file_undo: None,
             read: Vec::new(),
             gone: Vec::new(),
             failures: Vec::new(),
@@ -277,11 +280,14 @@ impl Discovery {
                 missing.push(book.path.clone());
             }
         }
-        if changed || !missing.is_empty() {
+        let tree_root = links.prefix.join(tree_key(uri));
+        let empty_remove: Vec<PathBuf> =
+            index.empty_folders.iter().filter(|path| path.starts_with(&tree_root)).cloned().collect();
+        if changed || !missing.is_empty() || !empty_remove.is_empty() {
             Self::persist(&links, &directory)?;
             // linked.json is saved, so the unlink is done. resume() retires books
             // whose index update was cut short the next time the app starts.
-            if let Err(error) = Self::save_books(&self.worker, Vec::new(), missing) {
+            if let Err(error) = Self::save_books_folders(&self.worker, Vec::new(), missing, empty_remove, Vec::new()) {
                 log::warn!("unlinking a folder: linked.json was saved but the library index was not: {error}");
             }
         }
@@ -637,7 +643,7 @@ impl Discovery {
     }
 
     /// Saves what [`Self::read_next`] read and says how much is left.
-    fn save_read(&mut self) {
+    pub(super) fn save_read(&mut self) {
         let (mut read, mut gone) = (std::mem::take(&mut self.read), std::mem::take(&mut self.gone));
         let failures = std::mem::take(&mut self.failures);
         let ended = self.queue.is_empty() && std::mem::take(&mut self.reading);
@@ -665,7 +671,7 @@ impl Discovery {
     }
 
     /// Writes the routes file when it changed and takes the new directory into use.
-    fn persist(links: &Links, directory: &Arc<Directory>) -> Result<(), ImportError> {
+    pub(super) fn persist(links: &Links, directory: &Arc<Directory>) -> Result<(), ImportError> {
         let live = links.directory().map_err(invalid)?;
         if **live.lock_unpoisoned() != **directory {
             atomic(&links.file, &**directory).map_err(invalid)?;
@@ -682,8 +688,24 @@ impl Discovery {
     }
 
     pub(crate) fn save_books(worker: &Worker, incoming: Incoming, missing: Vec<PathBuf>) -> Result<(), ImportError> {
+        Self::save_books_folders(worker, incoming, missing, Vec::new(), Vec::new())
+    }
+
+    pub(super) fn save_books_folders(
+        worker: &Worker,
+        incoming: Incoming,
+        missing: Vec<PathBuf>,
+        empty_remove: Vec<PathBuf>,
+        empty_add: Vec<PathBuf>,
+    ) -> Result<(), ImportError> {
         let saved = Arc::new(std::sync::atomic::AtomicBool::new(false));
-        worker.apply_sync(vec![PathChange::Linked { incoming, missing, saved: saved.clone() }]);
+        worker.apply_sync(vec![PathChange::Linked {
+            incoming,
+            missing,
+            empty_remove,
+            empty_add,
+            saved: saved.clone(),
+        }]);
         if !saved.load(std::sync::atomic::Ordering::Acquire) {
             return Err(invalid("library index was not saved"));
         }

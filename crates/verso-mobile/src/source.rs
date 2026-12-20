@@ -6,6 +6,8 @@
 //! old book. Only library.json assigns reading and annotation identities.
 //!
 //! `discovery` takes the listings: it adds documents by name, then reads them.
+//! `ops` changes original folders and files through the same provider, then
+//! reconciles the identities it actually finds with the library.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs::File;
@@ -26,10 +28,66 @@ use verso_core::store::read_checked;
 use crate::{ImportError, import};
 
 mod discovery;
+mod ops;
 pub(crate) use discovery::Discovery;
+pub(crate) use ops::FileAction;
+
+/// What the provider allows on one of its documents.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, uniffi::Record)]
+pub struct DocumentCapabilities {
+    pub can_create_folder: bool,
+    pub can_rename: bool,
+    pub can_move: bool,
+    pub can_delete: bool,
+}
+
+/// One document as the provider reports it now.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct ProviderDocument {
+    pub id: String,
+    pub name: String,
+    pub folder: bool,
+    pub size: Option<u64>,
+    pub modified_ms: Option<u64>,
+    pub mime_type: Option<String>,
+    pub capabilities: DocumentCapabilities,
+}
+
+/// Why a provider call didn't answer cleanly.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum ProviderProblem {
+    Access,
+    Missing,
+    Unavailable,
+    Loading,
+    Partial,
+    Unsupported,
+}
+
+/// The direct children of a folder.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct ProviderListing {
+    pub documents: Vec<ProviderDocument>,
+    pub problem: Option<ProviderProblem>,
+}
+
+/// One document looked up on its own.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct ProviderDocumentReply {
+    pub document: Option<ProviderDocument>,
+    pub problem: Option<ProviderProblem>,
+}
+
+/// The outcome of a provider mutation. The provider may return the resulting
+/// document ID; callers still list the folder to learn what actually changed.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct ProviderMutation {
+    pub document_id: Option<String>,
+    pub problem: Option<ProviderProblem>,
+}
 
 /// The only provider calls. The tree URI and document ID are opaque to Rust.
-/// Both may block and come from threads that may be left behind.
+/// All may block and are called from worker threads that may be left behind.
 #[uniffi::export(rust, foreign)]
 pub trait BookSource: Send + Sync {
     /// A detached read-only descriptor that Rust owns and closes, or a negative errno.
@@ -37,6 +95,22 @@ pub trait BookSource: Send + Sync {
     /// The document's modification time now, read as for a listing. None when
     /// the provider doesn't know it or doesn't say.
     fn modified_ms(&self, tree_uri: String, document_id: String) -> Option<u64>;
+    /// The chosen folder's own document and its capabilities.
+    fn root_document(&self, tree_uri: String) -> ProviderDocumentReply;
+    /// The folder's direct children, with their capabilities.
+    fn document_children(&self, tree_uri: String, document_id: String) -> ProviderListing;
+    /// Creates an empty folder below `parent_id`.
+    fn create_folder(&self, tree_uri: String, parent_id: String, name: String) -> ProviderMutation;
+    /// Renames one document in its current folder.
+    fn rename_document(&self, tree_uri: String, document_id: String, name: String) -> ProviderMutation;
+    /// Moves one document below another folder in the same chosen tree.
+    fn move_document(
+        &self,
+        tree_uri: String,
+        document_id: String,
+        from_parent_id: String,
+        to_parent_id: String,
+    ) -> ProviderMutation;
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
@@ -126,6 +200,59 @@ pub struct LinkFailure {
     pub error: ImportError,
 }
 
+/// One original folder or book selected for a file operation.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum LinkedFileTarget {
+    /// A folder's library path below its chosen folder (not the root itself).
+    Folder { path: String },
+    /// A linked book's library id.
+    Book { id: String },
+}
+
+/// Why a linked file operation (or part of it) didn't change an item.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum LinkedFileError {
+    NotLinked,
+    InvalidName,
+    RootProtected,
+    AlreadyExists,
+    AlreadyHere,
+    Unsupported,
+    InsideItself,
+    NotFound,
+    Access,
+    /// The provider's listing was incomplete or changed under the operation.
+    Unverifiable,
+    /// The thing to undo or continue with is no longer as it was left.
+    Stale,
+    Failed {
+        message: String,
+    },
+}
+
+/// One item that failed in a batch.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct LinkedFileFailure {
+    pub target: LinkedFileTarget,
+    pub error: LinkedFileError,
+}
+
+/// Where one item started and where it actually ended up.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct LinkedFileEdit {
+    pub target: LinkedFileTarget,
+    pub result: LinkedFileTarget,
+}
+
+/// What a linked file operation actually changed.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct LinkedFileChange {
+    pub edits: Vec<LinkedFileEdit>,
+    pub failures: Vec<LinkedFileFailure>,
+    /// The operation's request id while Undo is available for it.
+    pub undo: Option<u64>,
+}
+
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 struct Route {
     authority: String,
@@ -167,6 +294,8 @@ pub(crate) struct Links {
     /// again, even one with the old size and date.
     stale: Mutex<HashSet<PathBuf>>,
     registration: Mutex<Option<source::Registration>>,
+    /// The Android provider, also used for original file operations.
+    book_source: Mutex<Option<Arc<dyn BookSource>>>,
     /// Counts [`Links::stop`].
     stops: AtomicU64,
 }
@@ -266,6 +395,7 @@ impl Links {
             stale: Mutex::default(),
             directory: OnceLock::new(),
             registration: Mutex::new(None),
+            book_source: Mutex::new(None),
             stops: AtomicU64::new(0),
         })
     }
@@ -302,10 +432,15 @@ impl Links {
     pub(crate) fn install(self: &Arc<Self>, source: Option<Arc<dyn BookSource>>) -> io::Result<()> {
         let mut slot = self.registration.lock_unpoisoned();
         *slot = None;
+        *self.book_source.lock_unpoisoned() = source.clone();
         if let Some(source) = source {
             *slot = Some(source::register(self.prefix.clone(), Arc::new(PhoneOpener(Arc::downgrade(self), source)))?);
         }
         Ok(())
+    }
+
+    pub(crate) fn book_source(&self) -> Option<Arc<dyn BookSource>> {
+        self.book_source.lock_unpoisoned().clone()
     }
 
     pub(crate) fn folders(&self) -> Result<Vec<LinkedFolder>, crate::MobileError> {
@@ -380,5 +515,7 @@ impl Links {
     }
 }
 
+#[cfg(test)]
+mod ops_tests;
 #[cfg(test)]
 mod tests;

@@ -316,6 +316,8 @@ pub fn scan_roots(
             .filter(|p| roots.iter().any(|r| p.starts_with(r)) && uncertain.iter().any(|r| p.starts_with(r)))
             .cloned(),
     );
+    // Linked folders are outside the filesystem roots and kept by linked updates.
+    empty_folders.extend(previous.empty_folders.iter().filter(|p| super::super::source::is_linked(p)).cloned());
     empty_folders.sort();
     empty_folders.dedup();
     let mut index = LibraryIndex { books, empty_folders, ..LibraryIndex::default() };

@@ -50,6 +50,37 @@ impl BookSource for Folder {
     fn modified_ms(&self, _uri: String, _path: String) -> Option<u64> {
         None
     }
+    fn root_document(&self, _: String) -> crate::source::ProviderDocumentReply {
+        unsupported_document()
+    }
+    fn document_children(&self, _: String, _: String) -> crate::source::ProviderListing {
+        crate::source::ProviderListing {
+            documents: Vec::new(),
+            problem: Some(crate::source::ProviderProblem::Unsupported),
+        }
+    }
+    fn create_folder(&self, _: String, _: String, _: String) -> crate::source::ProviderMutation {
+        crate::source::ProviderMutation {
+            document_id: None,
+            problem: Some(crate::source::ProviderProblem::Unsupported),
+        }
+    }
+    fn rename_document(&self, _: String, _: String, _: String) -> crate::source::ProviderMutation {
+        crate::source::ProviderMutation {
+            document_id: None,
+            problem: Some(crate::source::ProviderProblem::Unsupported),
+        }
+    }
+    fn move_document(&self, _: String, _: String, _: String, _: String) -> crate::source::ProviderMutation {
+        crate::source::ProviderMutation {
+            document_id: None,
+            problem: Some(crate::source::ProviderProblem::Unsupported),
+        }
+    }
+}
+
+fn unsupported_document() -> crate::source::ProviderDocumentReply {
+    crate::source::ProviderDocumentReply { document: None, problem: Some(crate::source::ProviderProblem::Unsupported) }
 }
 
 /// Lists the file `id` under `name`, and returns its book's id.

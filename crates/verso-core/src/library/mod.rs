@@ -363,6 +363,24 @@ impl LibraryIndex {
     }
 }
 impl LibraryIndex {
+    /// Applies one linked-source update: removed and added empty folder
+    /// markers, books that moved or changed, and settled routes that are gone.
+    /// Returns the ids of books the incoming entries took over.
+    pub(crate) fn apply_linked_change(
+        &mut self,
+        incoming: &[(Option<PathBuf>, Book)],
+        missing: &[PathBuf],
+        empty_remove: &[PathBuf],
+        empty_add: &[PathBuf],
+    ) -> Vec<String> {
+        self.empty_folders.retain(|p| !empty_remove.contains(p));
+        let ids = self.reconcile_links(incoming, missing);
+        for path in empty_add {
+            self.add_empty_folder(path.clone());
+        }
+        ids
+    }
+
     /// External sources own availability. Keep missing entries as tombstones,
     /// so even a move across grants can recover the state. Never route through
     /// Remove, which means a deliberate deletion of the book and its state.
@@ -371,6 +389,15 @@ impl LibraryIndex {
         use std::collections::{HashMap, HashSet};
         let mut retired: HashSet<_> = missing.iter().collect();
         retired.extend(incoming.iter().filter_map(|(old, _)| old.as_ref()));
+        // A linked empty folder that now holds a book is derived from its path.
+        self.empty_folders.retain(|p| {
+            if !source::is_linked(p) {
+                return true;
+            }
+            !incoming.iter().any(|(_, book)| {
+                source::folder(&book.path).is_some_and(|(_, folder)| folder == *p || folder.starts_with(p))
+            })
+        });
         // Never read, so no content could ever bring it back.
         self.books.retain(|b| !(b.metadata_pending && b.fingerprint.is_empty() && retired.contains(&b.path)));
         let mut old_paths = HashMap::new();
@@ -426,8 +453,7 @@ impl LibraryIndex {
             });
             if let Some(i) = same
                 && !self.books[i].available
-                && !book.fingerprint.is_empty()
-                && self.books[i].fingerprint == book.fingerprint
+                && same_linked_bytes(old.as_deref(), &self.books[i], book)
             {
                 next.id = self.books[i].id.clone();
                 next.annotation_id = self.books[i].annotation_id.clone();
@@ -475,14 +501,17 @@ pub enum PathChange {
     Linked {
         incoming: Vec<(Option<PathBuf>, Book)>,
         missing: Vec<PathBuf>,
+        /// Linked empty-folder display paths to drop and keep before the batch.
+        empty_remove: Vec<PathBuf>,
+        empty_add: Vec<PathBuf>,
         saved: std::sync::Arc<std::sync::atomic::AtomicBool>,
     },
 }
 impl PathChange {
     pub fn apply(&self, index: &mut LibraryIndex) {
         match self {
-            Self::Linked { incoming, missing, .. } => {
-                index.reconcile_links(incoming, missing);
+            Self::Linked { incoming, missing, empty_remove, empty_add, .. } => {
+                index.apply_linked_change(incoming, missing, empty_remove, empty_add);
             }
             Self::Move(from, to) => index.move_path(from, to),
             Self::Remove(path) => index.remove_path(path),
@@ -558,6 +587,16 @@ impl PathChange {
             }
         }
     }
+}
+
+/// Whether a moved book still describes the bytes of the entry at its old
+/// path. A never-read book has no fingerprint; only the operation's explicit
+/// old-path hint and an unchanged stamp identify it.
+fn same_linked_bytes(old: Option<&std::path::Path>, existing: &Book, incoming: &Book) -> bool {
+    if !incoming.fingerprint.is_empty() || !existing.fingerprint.is_empty() {
+        return !incoming.fingerprint.is_empty() && existing.fingerprint == incoming.fingerprint;
+    }
+    old.is_some_and(|path| path == existing.path) && existing.stamp == incoming.stamp
 }
 
 fn fresh_id(b: &Book, used: &std::collections::HashSet<String>) -> String {

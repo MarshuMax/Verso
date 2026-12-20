@@ -78,6 +78,18 @@ interface VersoCore {
      */
     suspend fun unlinkLinkedFolder(uri: String): Boolean
 
+    /** Creates an empty folder in a chosen folder; returns the request id of its event. */
+    suspend fun createLinkedFolder(parent: String, name: String): Long?
+
+    /** Renames an original folder in a chosen folder; returns the request id of its event. */
+    suspend fun renameLinkedFolder(folder: String, name: String): Long?
+
+    /** Moves original folders and linked books within one chosen folder; returns the request id. */
+    suspend fun moveLinkedItems(items: List<LinkedFileTarget>, destination: String): Long?
+
+    /** Undoes the last linked rename or move if still latest; returns the request id. */
+    suspend fun undoLinkedFileAction(actionRequestId: Long): Long?
+
     /** Reads a cached cover PNG off the bridge thread; null when unavailable. */
     suspend fun requestCover(key: String, small: Boolean): ByteArray?
 
@@ -468,6 +480,44 @@ sealed interface ImportResult {
     data class Failed(val error: ImportError) : ImportResult
 }
 
+/** One original folder or linked book selected for a linked file operation. */
+sealed interface LinkedFileTarget {
+    /** A folder's library path below its chosen folder, never the root itself. */
+    data class Folder(val path: String) : LinkedFileTarget
+    /** A linked book's library id. */
+    data class Book(val id: String) : LinkedFileTarget
+}
+
+/** Why a linked file operation, an item in it or its Undo didn't apply. */
+sealed interface LinkedFileError {
+    data object NotLinked : LinkedFileError
+    data object InvalidName : LinkedFileError
+    data object RootProtected : LinkedFileError
+    data object AlreadyExists : LinkedFileError
+    data object AlreadyHere : LinkedFileError
+    data object Unsupported : LinkedFileError
+    data object InsideItself : LinkedFileError
+    data object NotFound : LinkedFileError
+    data object Access : LinkedFileError
+    data object Unverifiable : LinkedFileError
+    data object Stale : LinkedFileError
+    data class Failed(val message: String) : LinkedFileError
+}
+
+/** One item that failed in a batch. */
+data class LinkedFileFailure(val target: LinkedFileTarget, val error: LinkedFileError)
+
+/** Where one item started and where it actually ended up. */
+data class LinkedFileEdit(val target: LinkedFileTarget, val result: LinkedFileTarget)
+
+/** What a linked file operation actually changed. */
+data class LinkedFileChange(
+    val edits: List<LinkedFileEdit>,
+    val failures: List<LinkedFileFailure>,
+    /** The operation's request id while Undo is available for it. */
+    val undo: Long?,
+)
+
 /** Events returned by the library's drain on the bridge dispatcher. */
 sealed interface LibraryEvent {
     data class Snapshot(val snapshot: LibrarySnapshot) : LibraryEvent
@@ -498,6 +548,12 @@ sealed interface LibraryEvent {
         val requestId: Long,
         val changed: List<String>,
         val error: BookActionError?,
+    ) : LibraryEvent
+    /** An original folder/file operation (or its Undo) finished. */
+    data class LinkedFileEdited(
+        val requestId: Long,
+        val change: LinkedFileChange?,
+        val error: LinkedFileError?,
     ) : LibraryEvent
     /** A collection list reply; [error] when the file couldn't be read. */
     data class Collections(

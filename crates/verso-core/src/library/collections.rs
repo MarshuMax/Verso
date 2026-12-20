@@ -130,14 +130,25 @@ impl Collections {
         }
         for path in &index.empty_folders {
             let path = normalize_cow(path);
-            let Some(root) = roots.iter().find(|r| path.starts_with(r)) else { continue };
-            if path.strip_prefix(root).unwrap().components().any(|part| {
+            let linked;
+            let (root, folder) = if let Some(root) = roots.iter().find(|r| path.starts_with(r)) {
+                (root.as_path(), path.as_ref())
+            } else if let Some((root, folder)) = super::source::linked_folder(&path) {
+                linked = (root, folder);
+                (linked.0.as_path(), linked.1.as_path())
+            } else {
+                continue;
+            };
+            if !beneath(folder, root) {
+                continue;
+            }
+            if folder.strip_prefix(root).unwrap().components().any(|part| {
                 let name = part.as_os_str().to_string_lossy();
                 name.starts_with('.') || name.ends_with(".sdr")
             }) {
                 continue;
             }
-            result.link(&path, root);
+            result.link(folder, root);
         }
         // Each folder counts the books beneath it: add every folder's total to
         // its parent's, deepest folders first.
@@ -483,6 +494,23 @@ mod folder_action_tests {
         nav.browse = Browse::Folders;
         assert_eq!(nav.page(), 2, "folder pages stay apart");
     }
+    #[test]
+    fn linked_empty_folders_appear_under_their_chosen_root() {
+        let root = PathBuf::from("/a");
+        let mut index = LibraryIndex {
+            empty_folders: vec!["/verso-linked/store/tree/Empty".into(), "/verso-linked/store/tree/Outer/Inner".into()],
+            ..Default::default()
+        };
+        let tree = Collections::from_index(&index, std::slice::from_ref(&root));
+        assert!(tree.folders.contains_key(Path::new("/verso-linked/store/tree")));
+        assert!(tree.folders.contains_key(Path::new("/verso-linked/store/tree/Empty")));
+        assert!(tree.folders.contains_key(Path::new("/verso-linked/store/tree/Outer/Inner")));
+        assert_eq!(tree.folders[Path::new("/verso-linked/store/tree")].count, 0);
+        index.empty_folders.clear();
+        let empty = Collections::from_index(&index, &[root]);
+        assert!(empty.folders.is_empty());
+    }
+
     #[test]
     fn empty_ancestors_and_component_rewrites_keep_identities_and_pages() {
         let mut b = book(42);

@@ -109,6 +109,22 @@ pub fn folder(path: &Path) -> Option<(PathBuf, PathBuf)> {
     Some((root, folder))
 }
 
+/// A chosen folder's display root and the folder path for a linked
+/// directory display path (`/verso-linked/<store>/<tree>/Folder`, without a
+/// slot). None for paths outside the linked space or with non-normal parts.
+pub fn linked_folder(path: &Path) -> Option<(PathBuf, PathBuf)> {
+    let relative = path.strip_prefix(ROOT).ok()?;
+    let mut parts = relative.components();
+    let store = parts.next()?;
+    let tree = parts.next()?;
+    let normal = |c: &std::path::Component<'_>| matches!(c, std::path::Component::Normal(_));
+    if !normal(&store) || !normal(&tree) || !parts.all(|c| normal(&c)) {
+        return None;
+    }
+    let root = Path::new(ROOT).join(store.as_os_str()).join(tree.as_os_str());
+    Some((root, path.to_owned()))
+}
+
 struct HeldFile {
     id: u64,
     path: PathBuf,

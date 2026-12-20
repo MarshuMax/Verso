@@ -35,7 +35,10 @@ use crate::bridge::{self, Bridge, Lane, Waker};
 use crate::error::{ImportError, MobileError};
 use crate::import;
 use crate::jobs::JobWorker;
-use crate::source::{Discovery, LinkFailure, LinkedFolder, LinkedListing, Links};
+use crate::source::{
+    Discovery, FileAction, LinkFailure, LinkedFileChange, LinkedFileError, LinkedFileTarget, LinkedFolder,
+    LinkedListing, Links,
+};
 
 /// A book in a library snapshot.
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
@@ -600,6 +603,13 @@ pub enum LibraryEvent {
         request_id: u64,
         error: Option<ImportError>,
     },
+    /// An original folder/file operation (or its Undo) finished. `change` is
+    /// None when nothing changed; `error` is None for a stale Undo.
+    LinkedFileEdited {
+        request_id: u64,
+        change: Option<LinkedFileChange>,
+        error: Option<LinkedFileError>,
+    },
     ImportFailed {
         request_id: u64,
         error: ImportError,
@@ -692,6 +702,7 @@ enum ImportJob {
     LinkedBook { request_id: u64, authority: String, document_id: String },
     CheckLinkedBook { request_id: u64, book_id: String },
     AddLinkedFolder { request_id: u64, folder: LinkedFolder },
+    FileAction { request_id: u64, action: FileAction },
 }
 
 #[derive(Clone)]
@@ -1335,6 +1346,15 @@ impl Library {
                     bridge.post_always(LibraryEvent::LinkedFolderSaved { request_id, error });
                     true
                 }
+                Some(ImportJob::FileAction { request_id, action }) => {
+                    let outcome = discovery.file_action(request_id, action);
+                    bridge.post_always(LibraryEvent::LinkedFileEdited {
+                        request_id,
+                        change: outcome.change,
+                        error: outcome.error,
+                    });
+                    true
+                }
             })
             .map_err(|e| MobileError::Io { message: format!("starting the import worker: {e}") })?
         };
@@ -1621,6 +1641,51 @@ impl Library {
         self.guarded("Library::stop_linking", || {
             self.links.stop();
             Ok(())
+        })
+    }
+
+    /// Creates an empty folder named `name` below the linked folder display
+    /// path `parent`. `LinkedFileEdited` follows on the import thread.
+    pub fn create_linked_folder(&self, parent: String, name: String) -> Result<u64, MobileError> {
+        self.guarded("Library::create_linked_folder", || {
+            let request_id = self.next_request();
+            self.import_jobs
+                .send(ImportJob::FileAction { request_id, action: FileAction::CreateFolder { parent, name } })?;
+            Ok(request_id)
+        })
+    }
+
+    /// Renames the original folder at display path `folder` below a chosen
+    /// folder. Chosen folder roots cannot be renamed.
+    pub fn rename_linked_folder(&self, folder: String, name: String) -> Result<u64, MobileError> {
+        self.guarded("Library::rename_linked_folder", || {
+            let request_id = self.next_request();
+            self.import_jobs
+                .send(ImportJob::FileAction { request_id, action: FileAction::RenameFolder { folder, name } })?;
+            Ok(request_id)
+        })
+    }
+
+    /// Moves original folders and linked books to the folder at display path
+    /// `destination`. Items must be in the same chosen folder.
+    pub fn move_linked_items(&self, items: Vec<LinkedFileTarget>, destination: String) -> Result<u64, MobileError> {
+        self.guarded("Library::move_linked_items", || {
+            let request_id = self.next_request();
+            self.import_jobs
+                .send(ImportJob::FileAction { request_id, action: FileAction::MoveItems { items, destination } })?;
+            Ok(request_id)
+        })
+    }
+
+    /// Undoes the last linked rename or move when `action_request_id` is the
+    /// request id its event named. `LinkedFileEdited` follows; a stale id
+    /// changes nothing and reports neither change nor error.
+    pub fn undo_linked_file_action(&self, action_request_id: u64) -> Result<u64, MobileError> {
+        self.guarded("Library::undo_linked_file_action", || {
+            let request_id = self.next_request();
+            self.import_jobs
+                .send(ImportJob::FileAction { request_id, action: FileAction::Undo { action_request_id } })?;
+            Ok(request_id)
         })
     }
 

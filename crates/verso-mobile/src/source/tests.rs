@@ -35,6 +35,21 @@ impl BookSource for Provider {
     fn modified_ms(&self, _: String, id: String) -> Option<u64> {
         self.touched.lock_unpoisoned().get(&id).copied().unwrap_or(Some(500))
     }
+    fn root_document(&self, _: String) -> ProviderDocumentReply {
+        ProviderDocumentReply { document: None, problem: Some(ProviderProblem::Unsupported) }
+    }
+    fn document_children(&self, _: String, _: String) -> ProviderListing {
+        ProviderListing { documents: Vec::new(), problem: Some(ProviderProblem::Unsupported) }
+    }
+    fn create_folder(&self, _: String, _: String, _: String) -> ProviderMutation {
+        ProviderMutation { document_id: None, problem: Some(ProviderProblem::Unsupported) }
+    }
+    fn rename_document(&self, _: String, _: String, _: String) -> ProviderMutation {
+        ProviderMutation { document_id: None, problem: Some(ProviderProblem::Unsupported) }
+    }
+    fn move_document(&self, _: String, _: String, _: String, _: String) -> ProviderMutation {
+        ProviderMutation { document_id: None, problem: Some(ProviderProblem::Unsupported) }
+    }
 }
 
 fn doc(id: &str, name: &str) -> LinkedDocument {
@@ -399,6 +414,21 @@ impl BookSource for Files {
     }
     fn modified_ms(&self, _: String, _: String) -> Option<u64> {
         None
+    }
+    fn root_document(&self, _: String) -> ProviderDocumentReply {
+        ProviderDocumentReply { document: None, problem: Some(ProviderProblem::Unsupported) }
+    }
+    fn document_children(&self, _: String, _: String) -> ProviderListing {
+        ProviderListing { documents: Vec::new(), problem: Some(ProviderProblem::Unsupported) }
+    }
+    fn create_folder(&self, _: String, _: String, _: String) -> ProviderMutation {
+        ProviderMutation { document_id: None, problem: Some(ProviderProblem::Unsupported) }
+    }
+    fn rename_document(&self, _: String, _: String, _: String) -> ProviderMutation {
+        ProviderMutation { document_id: None, problem: Some(ProviderProblem::Unsupported) }
+    }
+    fn move_document(&self, _: String, _: String, _: String, _: String) -> ProviderMutation {
+        ProviderMutation { document_id: None, problem: Some(ProviderProblem::Unsupported) }
     }
 }
 
