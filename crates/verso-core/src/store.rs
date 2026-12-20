@@ -760,8 +760,8 @@ impl Store {
                 self.removed_books.lock_unpoisoned().insert(id.clone(), saves);
             }
             // Only an actual removal: the worker repeats them for deleted books.
-            if removed {
-                sync_removals(&books)?;
+            if removed && let Err(e) = sync_removals(&books) {
+                error = Some(e);
             }
             error.map_or(Ok(()), Err)
         };

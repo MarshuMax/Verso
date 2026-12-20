@@ -212,7 +212,8 @@ fn read_document(path: &Path) -> Result<Document, CollectionError> {
     }
     let document: Document =
         serde_json::from_slice(&bytes).map_err(|e| failed(format!("reading {}: {e}", path.display())))?;
-    validate(&document)?;
+    // About the file, not the edit in hand: never reported as a name or limit the user picked.
+    validate(&document).map_err(|e| failed(format!("invalid {}: {e}", path.display())))?;
     Ok(document)
 }
 
@@ -797,12 +798,13 @@ mod tests {
             r#"{"version":1,"collections":"bad"}"#.to_owned(),
             r#"{"version":1}"#.to_owned(),
             r#"{"version":2,"collections":[],"future":true}"#.to_owned(),
+            r#"{"version":1,"collections":[{"id":"a","name":"A"},{"id":"b","name":"a"}]}"#.to_owned(),
         ] {
             let dir = tempfile::tempdir().unwrap();
             std::fs::write(file(&dir), &bad).unwrap();
             let store = open_store(&dir);
             assert!(store.collections().is_err(), "{bad}");
-            assert!(store.create_collection("A", &[]).is_err(), "{bad}");
+            assert!(matches!(store.create_collection("New", &[]), Err(CollectionError::Failed { .. })), "{bad}");
             store.remove_books(["a"]).unwrap();
             assert_eq!(std::fs::read_to_string(file(&dir)).unwrap(), bad);
         }

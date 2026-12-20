@@ -882,6 +882,10 @@ class AndroidVersoCore(
             pendingImports.clear()
             pendingUnlinks.values.forEach { if (it.isActive) it.resume(false) }
             pendingUnlinks.clear()
+            pendingCollections.values.forEach { if (it.isActive) it.resume(null) }
+            pendingCollections.clear()
+            pendingCollectionsHolding.values.forEach { if (it.isActive) it.resume(null) }
+            pendingCollectionsHolding.clear()
             linkReplies.failAll()
             try {
                 // Saves the open book, if any.
