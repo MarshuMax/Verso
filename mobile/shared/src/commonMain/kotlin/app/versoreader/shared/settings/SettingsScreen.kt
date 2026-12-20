@@ -65,11 +65,13 @@ import app.versoreader.shared.core.LinkedFailure
 import app.versoreader.shared.core.LinkedFolder
 import app.versoreader.shared.core.PhoneSettings
 import app.versoreader.shared.core.Strings
+import app.versoreader.shared.core.TapZone
 import app.versoreader.shared.design.AccessibilityAnnouncement
 import app.versoreader.shared.design.Layout
 import app.versoreader.shared.core.Theme
 import app.versoreader.shared.design.PaperPreviewChoices
 import app.versoreader.shared.design.RowAction
+import app.versoreader.shared.design.TapZonePreviewChoices
 import app.versoreader.shared.design.VersoButton
 import app.versoreader.shared.design.VersoChoices
 import app.versoreader.shared.design.VersoControlLabel
@@ -539,6 +541,19 @@ private fun ChoiceRow(row: SettingChoice, strings: Strings, actions: SettingsAct
                 }
             }
         }
+        row.look == ChoiceLook.TapZones -> {
+            VersoSection(row.name.resolve(strings))
+            val zoneLabels = row.options.associate { option ->
+                val zone = tapZoneFromSettingValue(option.value) ?: TapZone.Standard
+                zone to labels.getValue(option)
+            }
+            val selectedZone = tapZoneFromSettingValue(row.selected) ?: TapZone.Standard
+            TapZonePreviewChoices(
+                selected = selectedZone,
+                label = { zone -> zoneLabels[zone].orEmpty() },
+                onSelect = { zone -> actions.onChoice(row.id, zone.settingValue()) },
+            )
+        }
         row.look == ChoiceLook.PaperPreviews -> {
             val themeLabels = row.options.mapNotNull { option ->
                 themeFromSettingValue(option.value)?.let { it to labels.getValue(option) }
@@ -582,4 +597,6 @@ internal fun SettingIcon.vector(): ImageVector = when (this) {
     SettingIcon.Trash -> VersoIcons.Trash
     SettingIcon.Close -> VersoIcons.Close
     SettingIcon.Chart -> VersoIcons.Chart
+    SettingIcon.ArrowRight -> VersoIcons.ArrowRight
+    SettingIcon.ArrowDownUp -> VersoIcons.ArrowDownUp
 }

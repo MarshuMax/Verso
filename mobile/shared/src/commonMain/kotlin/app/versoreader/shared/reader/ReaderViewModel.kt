@@ -24,10 +24,12 @@ import app.versoreader.shared.core.ReaderScreen
 import app.versoreader.shared.core.ReaderSelection
 import app.versoreader.shared.core.ReaderSession
 import app.versoreader.shared.core.ReaderTap
+import app.versoreader.shared.core.ReadingDirection
 import app.versoreader.shared.core.SearchHitMark
 import app.versoreader.shared.core.SearchSnapshot
 import app.versoreader.shared.core.SelectionHandle
 import app.versoreader.shared.core.Sharing
+import app.versoreader.shared.core.TapZone
 import app.versoreader.shared.core.Theme
 import app.versoreader.shared.core.VersoCore
 import app.versoreader.shared.settings.SettingsStore
@@ -181,7 +183,7 @@ class ReaderViewModel(
 
     private data class OpenRequest(val bookId: String, val screen: ReaderScreen)
 
-    private data class PageTap(val zoneFraction: Float, val pageX: Int, val pageY: Int)
+    private data class PageTap(val zoneX: Float, val zoneY: Float, val pageX: Int, val pageY: Int)
 
     private class PendingLongPress {
         var drag: Pair<Int, Int>? = null
@@ -471,15 +473,16 @@ class ReaderViewModel(
     }
 
     /**
-     * A tap across the page area. Taps are decided in order: an open
-     * selection, menu or popup closes; a highlight opens its menu; a link is
-     * followed; otherwise the left/right zones turn (mirrored for rtl) and
-     * the middle toggles bars. Deciding a tap reads only memory in Rust, so
-     * plain text still turns at once, and queued taps keep their order.
+     * A tap across the page area at [zoneX] and [zoneY] fractions from its
+     * left and top edges. Taps are decided in order: an open selection, menu
+     * or popup closes; a highlight opens its menu; a link is followed;
+     * otherwise the tap zones turn (book direction and tap layout separate)
+     * and the middle toggles bars. Deciding a tap reads only memory in Rust,
+     * so plain text still turns at once, and queued taps keep their order.
      */
-    fun onTap(zoneFraction: Float, pageX: Int, pageY: Int) {
+    fun onTap(zoneX: Float, zoneY: Float, pageX: Int, pageY: Int) {
         if (leaving || bound == null) return
-        pageTaps.trySend(PageTap(zoneFraction, pageX, pageY))
+        pageTaps.trySend(PageTap(zoneX, zoneY, pageX, pageY))
     }
 
     private suspend fun processTap(tap: PageTap) {
@@ -500,7 +503,7 @@ class ReaderViewModel(
         when (decision) {
             is ReaderTap.Highlight -> annotationController.openHighlightMenu(decision.id, tap.pageX, tap.pageY)
             ReaderTap.Link -> pendingLinkTap = tap.pageX to tap.pageY
-            ReaderTap.None -> performTap(tap.zoneFraction)
+            ReaderTap.None -> performTap(tap.zoneX, tap.zoneY)
         }
     }
 
@@ -537,17 +540,21 @@ class ReaderViewModel(
         return false
     }
 
-    private fun performTap(zoneFraction: Float) {
+    private fun performTap(zoneX: Float, zoneY: Float) {
         val layout = _state.value.layout
-        if (layout == null) {
-            if (zoneFraction >= 1f / 3f && zoneFraction <= 2f / 3f) toggleBars()
-            return
+        val tapZone = _state.value.settings?.tapZones ?: TapZone.Standard
+        when (readerTapAction(zoneX, zoneY, layout?.rtl == true, tapZone)) {
+            ReaderTapAction.Back -> turn(forward = false)
+            ReaderTapAction.Forward -> turn(forward = true)
+            ReaderTapAction.Menu -> toggleBars()
         }
-        when {
-            zoneFraction < 1f / 3f -> turn(forward = layout.rtl)
-            zoneFraction > 2f / 3f -> turn(forward = !layout.rtl)
-            else -> toggleBars()
-        }
+    }
+
+    /** Chooses this book's reading direction; the session saves it and sends a new layout. */
+    fun setReadingDirection(direction: ReadingDirection) {
+        val session = bound ?: return
+        if (leaving) return
+        session.setReadingDirection(direction)
     }
 
     /** A long press at page pixel (x, y): opens an image under it, else selects text. */

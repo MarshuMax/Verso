@@ -30,6 +30,9 @@ interface ReaderSession {
     /** Turns one page, or one part of a PDF page; false at either end of the book or while it is laid out. */
     suspend fun turn(forward: Boolean): Boolean
 
+    /** Chooses this book's reading direction and saves it; a new layout follows. */
+    fun setReadingDirection(direction: ReadingDirection)
+
     /** The page a turn would land on, once it is drawn. */
     suspend fun neighbour(forward: Boolean): ReaderPage?
 
@@ -164,6 +167,9 @@ sealed interface OpenReaderResult {
     data class Failed(val detail: String) : OpenReaderResult
 }
 
+/** This book's reading direction. Automatic follows the book's own direction. */
+enum class ReadingDirection { Automatic, LeftToRight, RightToLeft }
+
 /** The book as laid out now. */
 data class ReaderLayout(
     val generation: Long,
@@ -174,8 +180,12 @@ data class ReaderLayout(
     val columns: Int,
     /** A PDF or comic: text settings and themes don't apply. */
     val fixed: Boolean,
-    /** The book turns pages right to left. */
+    /** The book turns pages right to left now: its direction choice or its own direction. */
     val rtl: Boolean,
+    /** The reading direction chosen for this book. */
+    val direction: ReadingDirection = ReadingDirection.Automatic,
+    /** The book's own right-to-left direction when [direction] is Automatic. */
+    val autoRtl: Boolean = false,
     /** The book's language tag: metadata or detection, empty when unknown. */
     val language: String = "",
     /** The colours pages are drawn in, as 0xAARRGGBB. */

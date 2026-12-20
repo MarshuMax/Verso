@@ -8,6 +8,7 @@ import app.versoreader.shared.core.LinkedFolderScan
 import app.versoreader.shared.core.LinkedProblem
 import app.versoreader.shared.core.LinkedScan
 import app.versoreader.shared.core.LinkedStep
+import app.versoreader.shared.core.ReadingDirection
 import app.versoreader.shared.core.Strings
 import app.versoreader.shared.test.FakeVersoCore
 import kotlinx.coroutines.Dispatchers
@@ -41,10 +42,27 @@ class SettingsSearchTest {
         private val messages = mapOf(
             "settings-title" to "Settings",
             "settings-reading" to "Reading",
-            "settings-reading-hint" to "Text and page layout",
+            "settings-reading-hint" to "Text, page layout and page turns",
             "settings-dictionaries-hint" to "Download and manage dictionaries",
             "settings-text" to "Text",
             "settings-page-layout" to "Page layout",
+            "settings-page-turns" to "Page turns",
+            "settings-tap-zones" to "Tap zones",
+            "settings-tap-zones-edges" to "Edges",
+            "settings-tap-zones-left-handed" to "Left-handed",
+            "settings-tap-zones-halves" to "Halves",
+            "settings-tap-zones-swipe-only" to "Swipe only",
+            "settings-tap-zones-edges-note" to "Tap the left side to go back and the right side to go forward. Tap the middle to show controls.",
+            "settings-tap-zones-left-handed-note" to "Tap the right side to go back and the left side to go forward. Tap the middle to show controls.",
+            "settings-tap-zones-halves-note" to "Tap the left half to go back and the right half to go forward. Tap the middle to show controls.",
+            "settings-tap-zones-swipe-only-note" to "Swipe left or right to turn pages. Tap anywhere to show controls.",
+            "settings-reading-direction" to "Reading direction",
+            "settings-direction-automatic" to "Automatic",
+            "settings-direction-automatic-ltr" to "Left to right for this book",
+            "settings-direction-automatic-rtl" to "Right to left for this book",
+            "settings-direction-left-to-right" to "Left to right",
+            "settings-direction-right-to-left" to "Right to left",
+            "settings-direction-note" to "Changes page turns and progress in this book only.",
             "settings-reading-text-value" to "{ \$font } · { \$size }",
             "settings-reading-layout-value" to "Side margins · { \$mm } mm",
             "settings-section-page" to "Page",
@@ -72,6 +90,9 @@ class SettingsSearchTest {
             "settings-words-dictionaries" to "lookup, dictionary, dictionaries, definitions, language",
             "settings-words-text" to "font, size, paper, spacing, theme, typography, book styles",
             "settings-words-layout" to "margins, header, footer, page layout, spacing",
+            "settings-words-page-turns" to "page turns, tap, swipe, gestures, touch, direction",
+            "settings-words-tap-zones" to "standard, touch, turn pages, left-handed, halves, swipe, gestures",
+            "settings-words-reading-direction" to "direction, right to left, left to right, rtl, arabic, book",
             "settings-words-size" to "font size, bigger, smaller, text",
             "settings-words-paper" to "background, color, theme, paper, dark, night",
             "settings-words-typeface" to "font, typeface, serif, sans, letters",
@@ -196,6 +217,7 @@ class SettingsSearchTest {
             listOf(
                 "reading|", "text|", "text|text-size", "text|paper", "text|paper-dark", "typeface|",
                 "text|line-spacing", "layout|", "layout|margins",
+                "turns|", "turns|tap-zones",
                 "appearance|", "language|", "language|app-language", "appearance|theme", "appearance|mode",
                 "home-library|", "home-library|show-reading-stats", "home-library|collection-previews",
                 "home-library|series-badges", "home-library|format-badges", "storage|",
@@ -288,13 +310,36 @@ class SettingsSearchTest {
     }
 
     @Test
-    fun contextOriginIsKeptForLaterBookRowsWithoutInventingRowsToday() {
+    fun readingDirectionRowsAppearOnlyWhenOpenedFromReader() {
         val settings = FakeVersoCore().phoneSettings
         val app = settingsSearchEntries(TestStrings(), settings, origin = SettingsOrigin())
         val reader = settingsSearchEntries(
-            TestStrings(), settings, origin = SettingsOrigin(fromReader = true, fixedPage = true),
+            TestStrings(),
+            settings,
+            origin = SettingsOrigin(fromReader = true, fixedPage = true),
         )
-        assertEquals(app.map { it.key }, reader.map { it.key })
+        assertTrue("turns|" in app.map { it.key }, "Page turns is reachable from the app too")
+        assertTrue(app.none { it.key.startsWith("reading-direction|") })
+        assertEquals(
+            listOf("reading-direction|", "reading-direction|reading-direction"),
+            reader.map { it.key }.filter { it.startsWith("reading-direction|") },
+        )
+        assertEquals("Automatic · Left to right", reader.first { it.key == "reading-direction|" }.value)
+
+        val automaticRtl = settingsSearchEntries(
+            TestStrings(),
+            settings,
+            origin = SettingsOrigin(fromReader = true, automaticRtl = true),
+        )
+        assertEquals("Automatic · Right to left", automaticRtl.first { it.key == "reading-direction|" }.value)
+        val chosen = settingsSearchEntries(
+            TestStrings(),
+            settings,
+            origin = SettingsOrigin(fromReader = true, readingDirection = ReadingDirection.RightToLeft),
+        )
+        assertEquals("Right to left", chosen.first { it.key == "reading-direction|" }.value)
+        assertTrue("turns|tap-zones" in searchSettings(reader, "tap zones").map { it.key })
+        assertTrue("turns|" in searchSettings(reader, "swipe").map { it.key })
     }
 
     @Test
@@ -352,7 +397,10 @@ class SettingsSearchTest {
     @Test
     fun emptyQueryShowsOnlyExistingPopularChoicesAndUnknownQueriesHaveNoResults() {
         val entries = settingsSearchEntries(TestStrings(), FakeVersoCore().phoneSettings)
-        assertEquals(listOf("text|text-size", "appearance|mode"), popularSettings(entries).map { it.key })
+        assertEquals(
+            listOf("text|text-size", "appearance|mode", "turns|tap-zones"),
+            popularSettings(entries).map { it.key },
+        )
         assertTrue(searchSettings(entries, "").isEmpty())
         assertTrue(searchSettings(entries, "   ").isEmpty())
         assertTrue(searchSettings(entries, "!!!").isEmpty())

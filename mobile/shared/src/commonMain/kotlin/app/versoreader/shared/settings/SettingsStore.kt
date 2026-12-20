@@ -4,6 +4,7 @@ import app.versoreader.shared.core.AppearanceMode
 import app.versoreader.shared.core.AppearancePalette
 import app.versoreader.shared.core.BookFont
 import app.versoreader.shared.core.PhoneSettings
+import app.versoreader.shared.core.TapZone
 import app.versoreader.shared.core.Theme
 import app.versoreader.shared.core.VersoCore
 import kotlin.coroutines.cancellation.CancellationException
@@ -95,6 +96,8 @@ internal fun PhoneSettings.withAppPalette(palette: AppearancePalette) = copy(app
 internal fun PhoneSettings.withAppMode(mode: AppearanceMode) = copy(appMode = mode)
 
 internal fun PhoneSettings.withLanguage(language: String) = copy(language = language)
+
+internal fun PhoneSettings.withTapZones(zone: TapZone) = copy(tapZones = zone)
 
 internal fun PhoneSettings.withFont(font: String) = copy(typography = typography.copy(font = font))
 

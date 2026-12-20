@@ -12,8 +12,8 @@ enum class CollectionPreviews { Mosaics, Stacks }
 /** The app interface's light or dark appearance. */
 enum class AppearanceMode { System, Light, Dark, Black }
 
-/** Which reading direction a tap in the page does. */
-enum class TapZone { Standard, Mirrored, Halves }
+/** How the page is divided into tap zones. Book direction is separate. */
+enum class TapZone { Standard, Mirrored, Halves, SwipeOnly }
 
 /** How paragraphs are set apart. */
 enum class ParagraphsMode { Book, Indented, Spaced }

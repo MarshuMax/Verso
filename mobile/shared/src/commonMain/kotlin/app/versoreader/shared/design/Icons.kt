@@ -17,6 +17,8 @@ object VersoIcons {
     val Chart = outline("Chart", "M3 3v16a2 2 0 0 0 2 2h16M8 17v-3m5 3V5m5 12V9")
     val Goal = outline("Goal", "M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M8 12l3 3 5-6")
     val Check = outline("Check", "M20 6 9 17l-5-5")
+    val ArrowRight = outline("ArrowRight", "M5 12h14", "m12 5 7 7-7 7")
+    val ArrowDownUp = outline("ArrowDownUp", "m3 16 4 4 4-4", "M7 20V4", "m21 8-4-4-4 4", "M17 4v16")
     val More = outline("More", "M5 12h.1M12 12h.1M19 12h.1")
     val Home = outline(
         "House",

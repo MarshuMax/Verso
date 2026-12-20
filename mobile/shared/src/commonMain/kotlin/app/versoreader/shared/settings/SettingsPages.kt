@@ -12,7 +12,9 @@ import app.versoreader.shared.core.LinkedProblem
 import app.versoreader.shared.core.LinkedScan
 import app.versoreader.shared.core.LinkedStep
 import app.versoreader.shared.core.PhoneSettings
+import app.versoreader.shared.core.ReadingDirection
 import app.versoreader.shared.core.Strings
+import app.versoreader.shared.core.TapZone
 import app.versoreader.shared.core.Theme
 import app.versoreader.shared.i18n.isolateBidi
 import app.versoreader.shared.i18n.safeDisplayName
@@ -26,6 +28,8 @@ enum class SettingsPage(val id: String) {
     Text("text"),
     Typeface("typeface"),
     PageLayout("layout"),
+    Turns("turns"),
+    ReadingDirection("reading-direction"),
     Appearance("appearance"),
     Language("language"),
     HelpAndAbout("about"),
@@ -41,11 +45,12 @@ enum class SettingsPage(val id: String) {
 enum class SettingKind { Page, Switch, Choice, Range, Stepper, Heading, Note, Paragraph, Info, Link, Action, Folder }
 
 /** How a choice is drawn. */
-enum class ChoiceLook { Chips, List, ThemeCards, PaperPreviews }
+enum class ChoiceLook { Chips, List, ThemeCards, PaperPreviews, TapZones }
 
 enum class SettingIcon {
     BookOpen, Typeface, BookText, BookA, Palette, Languages, HelpCircle, Info, ScrollText, Heart,
     Sun, Moon, Smartphone, Monitor, ExternalLink, Library, Folder, File, Refresh, Trash, Close, Chart,
+    ArrowRight, ArrowDownUp,
 }
 
 /** A localized message, or a proper name such as a font family that is not translated. */
@@ -64,8 +69,16 @@ internal fun SettingText.resolve(strings: Strings): String = when (this) {
     is SettingText.Count -> strings.count(id, count.toLong())
 }
 
-/** Where Settings was opened from; later phases add rows for an open book when it came from the reader. */
-data class SettingsOrigin(val fromReader: Boolean = false, val fixedPage: Boolean = false)
+/**
+ * Where Settings was opened from. Rows for an open book appear when it came
+ * from the reader; [readingDirection] and [automaticRtl] describe that book.
+ */
+data class SettingsOrigin(
+    val fromReader: Boolean = false,
+    val fixedPage: Boolean = false,
+    val readingDirection: ReadingDirection = ReadingDirection.Automatic,
+    val automaticRtl: Boolean = false,
+)
 
 sealed interface SettingsTarget {
     data class Page(val page: SettingsPage) : SettingsTarget
@@ -261,6 +274,10 @@ internal object SettingIds {
     const val Paper = "paper"
     const val PaperDark = "paper-dark"
     const val Typeface = "typeface"
+    const val TapZones = "tap-zones"
+    const val TurnsNote = "turns-note"
+    const val ReadingDirection = "reading-direction"
+    const val ReadingDirectionNote = "reading-direction-note"
     const val LineSpacing = "line-spacing"
     const val Margins = "margins"
     const val AppTheme = "theme"
@@ -357,6 +374,66 @@ private fun AppearanceMode.nameKey(): String = when (this) {
     AppearanceMode.Black -> "settings-mode-black"
 }
 
+internal fun TapZone.settingValue(): String = when (this) {
+    TapZone.Standard -> "standard"
+    TapZone.Mirrored -> "mirrored"
+    TapZone.Halves -> "halves"
+    TapZone.SwipeOnly -> "swipe_only"
+}
+
+internal fun tapZoneFromSettingValue(value: String): TapZone? = when (value) {
+    "standard" -> TapZone.Standard
+    "mirrored", "reversed" -> TapZone.Mirrored
+    "halves" -> TapZone.Halves
+    "swipe_only" -> TapZone.SwipeOnly
+    else -> null
+}
+
+private fun TapZone.nameKey(): String = when (this) {
+    TapZone.Standard -> "settings-tap-zones-edges"
+    TapZone.Mirrored -> "settings-tap-zones-left-handed"
+    TapZone.Halves -> "settings-tap-zones-halves"
+    TapZone.SwipeOnly -> "settings-tap-zones-swipe-only"
+}
+
+private fun TapZone.noteKey(): String = when (this) {
+    TapZone.Standard -> "settings-tap-zones-edges-note"
+    TapZone.Mirrored -> "settings-tap-zones-left-handed-note"
+    TapZone.Halves -> "settings-tap-zones-halves-note"
+    TapZone.SwipeOnly -> "settings-tap-zones-swipe-only-note"
+}
+
+internal fun ReadingDirection.settingValue(): String = when (this) {
+    ReadingDirection.Automatic -> "automatic"
+    ReadingDirection.LeftToRight -> "ltr"
+    ReadingDirection.RightToLeft -> "rtl"
+}
+
+internal fun readingDirectionFromSettingValue(value: String): ReadingDirection? = when (value) {
+    "automatic" -> ReadingDirection.Automatic
+    "ltr" -> ReadingDirection.LeftToRight
+    "rtl" -> ReadingDirection.RightToLeft
+    else -> null
+}
+
+private fun ReadingDirection.nameKey(): String = when (this) {
+    ReadingDirection.Automatic -> "settings-direction-automatic"
+    ReadingDirection.LeftToRight -> "settings-direction-left-to-right"
+    ReadingDirection.RightToLeft -> "settings-direction-right-to-left"
+}
+
+private fun readingDirectionValue(direction: ReadingDirection, automaticRtl: Boolean): SettingText =
+    if (direction != ReadingDirection.Automatic) {
+        key(direction.nameKey())
+    } else {
+        SettingText.Combine(
+            listOf(
+                key("settings-direction-automatic"),
+                key(if (automaticRtl) "settings-direction-right-to-left" else "settings-direction-left-to-right"),
+            ),
+        )
+    }
+
 internal fun key(id: String, vararg args: Pair<String, String>): SettingText.Key =
     SettingText.Key(id, if (args.isEmpty()) emptyMap() else mapOf(*args))
 
@@ -380,7 +457,13 @@ fun settingsPage(
         )
         SettingsPage.SkippedFiles -> SettingsPageData(page, key("discovery-skipped-title"), emptyList())
         SettingsPage.Reading -> SettingsPageData(
-            page, key("settings-reading"), settings?.let(::readingRows).orEmpty(),
+            page, key("settings-reading"), settings?.let { readingRows(it, origin) }.orEmpty(),
+        )
+        SettingsPage.Turns -> SettingsPageData(
+            page, key("settings-page-turns"), settings?.let(::turnsRows).orEmpty(),
+        )
+        SettingsPage.ReadingDirection -> SettingsPageData(
+            page, key("settings-reading-direction"), readingDirectionRows(origin),
         )
         SettingsPage.Text -> SettingsPageData(
             page, key("settings-text"), settings?.let(::textRows).orEmpty(),
@@ -626,28 +709,101 @@ private fun filesAndDiscoveryRows(discovery: DiscoverySettings): List<SettingRow
     )
 }
 
-private fun readingRows(settings: PhoneSettings): List<SettingRow> {
+private fun readingRows(settings: PhoneSettings, origin: SettingsOrigin): List<SettingRow> {
     val font = settings.typography.font.ifBlank { "Lora" }
     val size = settings.typography.sizePt.roundToInt()
-    return listOf(
-        SettingPageRow(
-            id = SettingsPage.Text.id,
-            name = key("settings-text"),
-            value = key("settings-reading-text-value", "font" to font, "size" to size.toString()),
-            icon = SettingIcon.Typeface,
-            words = "settings-words-text",
-            target = SettingsTarget.Page(SettingsPage.Text),
-        ),
-        SettingPageRow(
-            id = SettingsPage.PageLayout.id,
-            name = key("settings-page-layout"),
-            value = key("settings-reading-layout-value", "mm" to settings.pageLayout.marginsSides.toString()),
-            icon = SettingIcon.BookText,
-            words = "settings-words-layout",
-            target = SettingsTarget.Page(SettingsPage.PageLayout),
-        ),
-    )
+    return buildList {
+        add(
+            SettingPageRow(
+                id = SettingsPage.Text.id,
+                name = key("settings-text"),
+                value = key("settings-reading-text-value", "font" to font, "size" to size.toString()),
+                icon = SettingIcon.Typeface,
+                words = "settings-words-text",
+                target = SettingsTarget.Page(SettingsPage.Text),
+            ),
+        )
+        add(
+            SettingPageRow(
+                id = SettingsPage.PageLayout.id,
+                name = key("settings-page-layout"),
+                value = key("settings-reading-layout-value", "mm" to settings.pageLayout.marginsSides.toString()),
+                icon = SettingIcon.BookText,
+                words = "settings-words-layout",
+                target = SettingsTarget.Page(SettingsPage.PageLayout),
+            ),
+        )
+        add(
+            SettingPageRow(
+                id = SettingsPage.Turns.id,
+                name = key("settings-page-turns"),
+                value = key(settings.tapZones.nameKey()),
+                icon = SettingIcon.ArrowRight,
+                words = "settings-words-page-turns",
+                target = SettingsTarget.Page(SettingsPage.Turns),
+            ),
+        )
+        if (origin.fromReader) {
+            add(
+                SettingPageRow(
+                    id = SettingIds.ReadingDirection,
+                    name = key("settings-reading-direction"),
+                    value = readingDirectionValue(origin.readingDirection, origin.automaticRtl),
+                    icon = SettingIcon.ArrowDownUp,
+                    words = "settings-words-reading-direction",
+                    target = SettingsTarget.Page(SettingsPage.ReadingDirection),
+                ),
+            )
+        }
+    }
 }
+
+private fun turnsRows(settings: PhoneSettings): List<SettingRow> = listOf(
+    SettingChoice(
+        id = SettingIds.TapZones,
+        name = key("settings-tap-zones"),
+        options = TapZone.entries.map { zone ->
+            SettingChoiceOption(zone.settingValue(), key(zone.nameKey()))
+        },
+        selected = settings.tapZones.settingValue(),
+        look = ChoiceLook.TapZones,
+        words = "settings-words-tap-zones",
+    ),
+    SettingNote(SettingIds.TurnsNote, key(settings.tapZones.noteKey())),
+)
+
+private fun readingDirectionRows(origin: SettingsOrigin): List<SettingRow> = listOf(
+    SettingChoice(
+        id = SettingIds.ReadingDirection,
+        name = key("settings-reading-direction"),
+        options = listOf(
+            SettingChoiceOption(
+                ReadingDirection.Automatic.settingValue(),
+                key(ReadingDirection.Automatic.nameKey()),
+                hint = key(
+                    if (origin.automaticRtl) {
+                        "settings-direction-automatic-rtl"
+                    } else {
+                        "settings-direction-automatic-ltr"
+                    },
+                ),
+            ),
+            SettingChoiceOption(
+                ReadingDirection.LeftToRight.settingValue(),
+                key(ReadingDirection.LeftToRight.nameKey()),
+            ),
+            SettingChoiceOption(
+                ReadingDirection.RightToLeft.settingValue(),
+                key(ReadingDirection.RightToLeft.nameKey()),
+            ),
+        ),
+        selected = origin.readingDirection.settingValue(),
+        look = ChoiceLook.List,
+        bare = true,
+        words = "settings-words-reading-direction",
+    ),
+    SettingNote(SettingIds.ReadingDirectionNote, key("settings-direction-note")),
+)
 
 private fun themeOptions(): List<SettingChoiceOption> = listOf(
     SettingChoiceOption(Theme.Light.settingValue(), key("reader-theme-light")),

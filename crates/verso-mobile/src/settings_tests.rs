@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use verso_core::paths::CorePaths;
 
-use crate::settings::{AppearanceMode, AppearancePalette, CollectionPreviews, SavedSettings, Theme};
+use crate::settings::{AppearanceMode, AppearancePalette, CollectionPreviews, SavedSettings, TapZone, Theme};
 
 fn phone_test_paths(root: &std::path::Path) -> Arc<CorePaths> {
     let config = crate::app::AppConfig {
@@ -38,7 +38,7 @@ fn phone_settings_round_trip_and_unknown_key_survives() {
     let loaded = saved.get();
     assert_eq!(loaded.theme, Theme::Sepia);
     assert_eq!(loaded.typography.font, "Literata");
-    assert_eq!(loaded.tap_zones, verso_core::reader::TapZones::Mirrored);
+    assert_eq!(loaded.tap_zones, TapZone::Mirrored);
     assert_eq!(loaded.language, "en");
     assert_eq!(loaded.typography.size_pt, 13.0);
     assert_eq!(loaded.page_layout.margins.sides, 4);
@@ -101,6 +101,21 @@ fn invalid_settings_field_only_resets_that_field_and_keeps_unknown_keys() {
     let loaded = SavedSettings::load(paths).get();
     assert_eq!(loaded.theme, Theme::Light, "unknown theme resets to default");
     assert_eq!(loaded.theme_dark, Theme::Dark, "missing theme_dark keeps its default when theme was invalid");
+}
+
+#[test]
+fn legacy_reversed_tap_zones_load_as_left_handed_and_swipe_only_round_trips() {
+    let dir = tempfile::tempdir().unwrap();
+    let paths = phone_test_paths(dir.path());
+    std::fs::create_dir_all(&paths.data).unwrap();
+    let path = paths.data.join("settings.json");
+    std::fs::write(&path, r#"{"language":"en","tap_zones":"reversed"}"#).unwrap();
+    let saved = SavedSettings::load(paths.clone());
+    assert_eq!(saved.get().tap_zones, TapZone::Mirrored, "old Reversed files load as Left-handed");
+    saved.update(|file| file.tap_zones = TapZone::SwipeOnly).unwrap();
+    let raw: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    assert_eq!(raw["tap_zones"], "swipe_only");
+    assert_eq!(SavedSettings::load(paths).get().tap_zones, TapZone::SwipeOnly);
 }
 
 #[test]

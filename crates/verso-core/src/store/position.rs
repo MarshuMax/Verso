@@ -71,6 +71,8 @@ enum Command {
     Title(Title),
     /// A PDF's view, crop and contrast, in order with positions.
     PdfView(PdfView),
+    /// This book's reading direction override, in order with positions.
+    Direction(Option<crate::library::PageProgression>),
     /// A lookup card choice, in order with positions; the sender gets the
     /// write's result, which the reader shows.
     Choice(Choice, mpsc::Sender<Result<()>>),
@@ -109,6 +111,9 @@ trait Backend: Send + 'static {
     /// Nothing is queued: deferred, derived writes may run.
     fn idle(&mut self) {}
     fn pdf_view(&mut self, _view: &PdfView) -> Result<()> {
+        Ok(())
+    }
+    fn direction(&mut self, _direction: Option<crate::library::PageProgression>) -> Result<()> {
         Ok(())
     }
     fn choice(&mut self, _choice: &Choice) -> Result<()> {
@@ -248,6 +253,9 @@ impl Backend for StoreBackend {
     }
     fn pdf_view(&mut self, view: &PdfView) -> Result<()> {
         self.edit_state(|state| state.pdf = Some(view.clone()))
+    }
+    fn direction(&mut self, direction: Option<crate::library::PageProgression>) -> Result<()> {
+        self.edit_state(|state| state.reading_direction = direction)
     }
     fn choice(&mut self, choice: &Choice) -> Result<()> {
         self.edit_state(|state| match choice {
@@ -469,6 +477,10 @@ impl Writer {
                         Command::Title(title) => backend.title(title),
                         // Best effort: without it the book opens in its last saved view.
                         Command::PdfView(view) => best_effort("the PDF view", backend.pdf_view(&view)),
+                        // Best effort: without it the book opens in its previous direction.
+                        Command::Direction(direction) => {
+                            best_effort("the reading direction", backend.direction(direction));
+                        }
                         Command::Choice(choice, done) => {
                             let _ = done.send(backend.choice(&choice));
                         }
@@ -540,6 +552,10 @@ impl Writer {
     /// Queues a PDF's view; nothing waits for it.
     pub fn save_pdf_view(&self, view: PdfView) {
         let _ = self.tx.send(Command::PdfView(view));
+    }
+    /// Queues this book's reading direction override; nothing waits for it.
+    pub fn save_direction(&self, direction: Option<crate::library::PageProgression>) {
+        let _ = self.tx.send(Command::Direction(direction));
     }
     /// Saves a lookup card choice after the positions before it, and waits
     /// for the write. A removed book stays removed.

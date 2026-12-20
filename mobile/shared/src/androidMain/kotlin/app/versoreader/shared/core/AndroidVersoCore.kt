@@ -2231,12 +2231,14 @@ private fun RustTapZone.toModel(): TapZone = when (this) {
     RustTapZone.STANDARD -> TapZone.Standard
     RustTapZone.MIRRORED -> TapZone.Mirrored
     RustTapZone.HALVES -> TapZone.Halves
+    RustTapZone.SWIPE_ONLY -> TapZone.SwipeOnly
 }
 
 private fun TapZone.toRust(): RustTapZone = when (this) {
     TapZone.Standard -> RustTapZone.STANDARD
     TapZone.Mirrored -> RustTapZone.MIRRORED
     TapZone.Halves -> RustTapZone.HALVES
+    TapZone.SwipeOnly -> RustTapZone.SWIPE_ONLY
 }
 
 private fun RustParagraphsMode.toModel(): ParagraphsMode = when (this) {

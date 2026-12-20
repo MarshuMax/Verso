@@ -20,6 +20,7 @@ import uniffi.verso_mobile.ReaderLayout as RustReaderLayout
 import uniffi.verso_mobile.ReaderPage as RustReaderPage
 import uniffi.verso_mobile.ReaderScreen as RustReaderScreen
 import uniffi.verso_mobile.ReaderSession as RustReaderSession
+import uniffi.verso_mobile.ReadingDirection as RustReadingDirection
 import uniffi.verso_mobile.SelectionHandle as RustSelectionHandle
 
 /**
@@ -50,6 +51,9 @@ internal class AndroidReaderSession(
     override val events: Flow<ReaderEvent> = eventChannel.receiveAsFlow()
 
     override suspend fun turn(forward: Boolean): Boolean = ask("turn", false) { it.turn(forward) }
+
+    override fun setReadingDirection(direction: ReadingDirection) =
+        run("set_reading_direction") { it.setReadingDirection(direction.toRust()) }
 
     override suspend fun neighbour(forward: Boolean): ReaderPage? =
         ask("neighbour", null) { it.neighbour(forward)?.toModel() }
@@ -265,10 +269,24 @@ private fun RustReaderLayout.toModel() = ReaderLayout(
     columns = columns.toInt(),
     fixed = fixed,
     rtl = rtl,
+    direction = direction.toModel(),
+    autoRtl = autoRtl,
     language = language,
     textColor = textColor.toLong(),
     backgroundColor = backgroundColor.toLong(),
 )
+
+private fun RustReadingDirection.toModel(): ReadingDirection = when (this) {
+    RustReadingDirection.AUTOMATIC -> ReadingDirection.Automatic
+    RustReadingDirection.LEFT_TO_RIGHT -> ReadingDirection.LeftToRight
+    RustReadingDirection.RIGHT_TO_LEFT -> ReadingDirection.RightToLeft
+}
+
+private fun ReadingDirection.toRust(): RustReadingDirection = when (this) {
+    ReadingDirection.Automatic -> RustReadingDirection.AUTOMATIC
+    ReadingDirection.LeftToRight -> RustReadingDirection.LEFT_TO_RIGHT
+    ReadingDirection.RightToLeft -> RustReadingDirection.RIGHT_TO_LEFT
+}
 
 private fun RustReaderContents.toModel() = ReaderContents(
     generation = generation.toLong(),

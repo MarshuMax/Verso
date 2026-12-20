@@ -11,6 +11,7 @@ import app.versoreader.shared.core.EnglishLanguagePlatform
 import app.versoreader.shared.core.FOLLOW_PHONE
 import app.versoreader.shared.core.LanguagePlatform
 import app.versoreader.shared.core.PhoneSettings
+import app.versoreader.shared.core.TapZone
 import app.versoreader.shared.core.Theme
 import app.versoreader.shared.core.VersoCore
 import app.versoreader.shared.core.resolveAppLanguage
@@ -208,6 +209,8 @@ class SettingsViewModel(
 
     fun setMargins(mm: Int) = edit { it.withMargins(mm) }
 
+    fun setTapZones(zone: TapZone) = edit { it.withTapZones(zone) }
+
     fun onChoice(rowId: String, value: String) {
         when (rowId) {
             SettingIds.Paper -> themeFromSettingValue(value)?.let(::setTheme)
@@ -216,6 +219,7 @@ class SettingsViewModel(
             SettingIds.AppMode -> appModeFromSettingValue(value)?.let(::setAppMode)
             SettingIds.AppLanguage -> setAppLanguage(value)
             SettingIds.CollectionPreviews -> collectionPreviewsFromSettingValue(value)?.let(::setCollectionPreviews)
+            SettingIds.TapZones -> tapZoneFromSettingValue(value)?.let(::setTapZones)
         }
     }
 

@@ -1,5 +1,6 @@
 package app.versoreader.shared.design
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -21,7 +22,16 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -40,6 +50,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import app.versoreader.shared.core.TapZone
 import app.versoreader.shared.core.Theme
 import kotlin.math.roundToInt
 
@@ -340,6 +351,139 @@ fun paperPreviewColors(theme: Theme): PaperPreviewColors = when (theme) {
     Theme.Sepia -> PaperPreviewColors(background = Color(0xFFF6ECD9), text = Color(0xFF4A3828))
     Theme.Dark -> PaperPreviewColors(background = Color(0xFF1C1B1A), text = Color(0xFFD6D3CE))
     Theme.Black -> PaperPreviewColors(background = Color(0xFF000000), text = Color(0xFFC4C4C4))
+}
+
+/** The four tap-zone layouts drawn as small pages, with the back zone shaded. */
+@Composable
+fun TapZonePreviewChoices(
+    selected: TapZone,
+    label: (TapZone) -> String,
+    onSelect: (TapZone) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val accents = MaterialTheme.colorScheme.primary
+    val base = MaterialTheme.colorScheme.surface
+    val ink = MaterialTheme.colorScheme.onSurface
+    BoxWithConstraints(modifier.fillMaxWidth()) {
+        val columns = if (maxWidth > 560.dp) 4 else 2
+        Column(
+            modifier = Modifier.fillMaxWidth().selectableGroup(),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            TapZone.entries.chunked(columns).forEach { rowZones ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    rowZones.forEach { zone ->
+                        val isSelected = zone == selected
+                        val shape = RoundedCornerShape(16.dp)
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 112.dp)
+                                .clip(shape)
+                                .background(
+                                    if (isSelected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+                                    else Color.Transparent,
+                                    shape,
+                                )
+                                .border(
+                                    width = if (isSelected) 2.dp else 1.dp,
+                                    color = if (isSelected) accents else MaterialTheme.colorScheme.outlineVariant,
+                                    shape = shape,
+                                )
+                                .selectable(
+                                    selected = isSelected,
+                                    role = Role.RadioButton,
+                                    onClick = { onSelect(zone) },
+                                )
+                                .padding(horizontal = 6.dp, vertical = 10.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(7.dp),
+                        ) {
+                            Canvas(Modifier.size(width = 50.dp, height = 64.dp)) {
+                                drawTapZone(zone, base, ink, accents)
+                            }
+                            Text(
+                                text = label(zone),
+                                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = if (isSelected) accents else MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                    repeat(columns - rowZones.size) { Spacer(Modifier.weight(1f)) }
+                }
+            }
+        }
+    }
+}
+
+private fun DrawScope.drawTapZone(zone: TapZone, base: Color, ink: Color, accent: Color) {
+    val sx = size.width / 60f
+    val sy = size.height / 76f
+    val stroke = Stroke(width = 1.8f * sx)
+    fun at(x: Float, y: Float) = Offset(x * sx, y * sy)
+    val page = Rect(at(2f, 2f), Size(56f * sx, 72f * sy))
+    val corner = CornerRadius(8f * sx, 8f * sy)
+    drawRoundRect(base, page.topLeft, page.size, corner)
+    if (zone != TapZone.SwipeOnly) {
+        val inner = Rect(at(3f, 3f), Size(54f * sx, 70f * sy))
+        clipPath(Path().apply { addRoundRect(RoundRect(inner, CornerRadius(7f * sx, 7f * sy))) }) {
+            drawRect(accent.copy(alpha = 0.12f), at(3f, 3f), Size(54f * sx, 70f * sy))
+            val backLeft = zone != TapZone.Mirrored
+            val width = (if (zone == TapZone.Halves) 27f else 17f) * sx
+            val left = (if (backLeft) 3f else 40f) * sx
+            drawRect(accent.copy(alpha = 0.28f), Offset(left, 3f * sy), Size(width, 70f * sy))
+        }
+        val menu = Rect(at(21f, 24f), Size(18f * sx, 28f * sy))
+        val menuCorner = CornerRadius(4f * sx, 4f * sy)
+        drawRoundRect(base, menu.topLeft, menu.size, menuCorner)
+        drawRoundRect(accent.copy(alpha = 0.55f), menu.topLeft, menu.size, menuCorner, style = Stroke(width = 1.2f * sx))
+        val backX = if (zone != TapZone.Mirrored) 11.5f else 48.5f
+        val forwardX = 60f - backX
+        drawPath(
+            Path().apply {
+                moveTo((backX + 2f) * sx, 35f * sy)
+                lineTo((backX - 2f) * sx, 40f * sy)
+                lineTo((backX + 2f) * sx, 45f * sy)
+            },
+            accent,
+            style = stroke,
+        )
+        drawPath(
+            Path().apply {
+                moveTo((forwardX - 2f) * sx, 35f * sy)
+                lineTo((forwardX + 2f) * sx, 40f * sy)
+                lineTo((forwardX - 2f) * sx, 45f * sy)
+            },
+            accent,
+            style = stroke,
+        )
+    } else {
+        drawPath(
+            Path().apply {
+                moveTo(18f * sx, 35f * sy)
+                lineTo(13f * sx, 40f * sy)
+                lineTo(18f * sx, 45f * sy)
+            },
+            accent,
+            style = stroke,
+        )
+        drawPath(
+            Path().apply {
+                moveTo(42f * sx, 35f * sy)
+                lineTo(47f * sx, 40f * sy)
+                lineTo(42f * sx, 45f * sy)
+            },
+            accent,
+            style = stroke,
+        )
+    }
+    drawRoundRect(ink.copy(alpha = 0.28f), page.topLeft, page.size, corner, style = Stroke(width = 1.5f * sx))
 }
 
 /** Four small page previews drawn in each reading theme's real paper and text colors. */

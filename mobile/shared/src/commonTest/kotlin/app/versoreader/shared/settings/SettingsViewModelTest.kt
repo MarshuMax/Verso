@@ -11,6 +11,7 @@ import app.versoreader.shared.core.FOLLOW_PHONE
 import app.versoreader.shared.core.LibrarySnapshot
 import app.versoreader.shared.core.LocaleInfo
 import app.versoreader.shared.core.ReaderScreen
+import app.versoreader.shared.core.TapZone
 import app.versoreader.shared.core.Theme
 import app.versoreader.shared.destination
 import app.versoreader.shared.reader.ReaderSheet
@@ -112,6 +113,38 @@ class SettingsViewModelTest {
         assertEquals(before + 4, core.settingsUpdates.size)
         assertTrue(session.settingsChanges > changesBefore, "the live book relayouts for the saved changes")
 
+        reader.viewModelScope.cancel()
+        settings.viewModelScope.cancel()
+    }
+
+    @Test
+    fun choosingTapZonesSavesTheSettingAndUpdatesTheOpenReader() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val settings = SettingsViewModel(core)
+        val reader = ReaderViewModel(
+            core, FakePageDecoder(), FakeSharing(), settingsStore = settings.store,
+        )
+        reader.open("book", screen)
+        advanceUntilIdle()
+        assertNotNull(reader.state.value.settings)
+
+        settings.onChoice(SettingIds.TapZones, "halves")
+        advanceUntilIdle()
+        assertEquals(TapZone.Halves, core.phoneSettings.tapZones)
+        assertEquals(TapZone.Halves, reader.state.value.settings?.tapZones)
+        val page = settingsPage(SettingsPage.Turns, settings.settings.value)
+        assertEquals("halves", page.rows.filterIsInstance<SettingChoice>().single().selected)
+        assertEquals(
+            "settings-tap-zones-halves-note",
+            (page.rows.filterIsInstance<SettingNote>().single().name as SettingText.Key).id,
+        )
+
+        // An unknown value is ignored without saving.
+        val saves = core.settingsUpdates.size
+        settings.onChoice(SettingIds.TapZones, "bogus")
+        advanceUntilIdle()
+        assertEquals(saves, core.settingsUpdates.size)
+        assertEquals(TapZone.Halves, core.phoneSettings.tapZones)
         reader.viewModelScope.cancel()
         settings.viewModelScope.cancel()
     }

@@ -37,6 +37,34 @@ impl ReaderScreen {
     }
 }
 
+/// This book's reading direction. Automatic follows the book's own declared
+/// progression, else its language's script.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, uniffi::Enum)]
+pub enum ReadingDirection {
+    #[default]
+    Automatic,
+    LeftToRight,
+    RightToLeft,
+}
+
+impl ReadingDirection {
+    pub(super) fn progression(self) -> Option<verso_core::library::PageProgression> {
+        match self {
+            Self::Automatic => None,
+            Self::LeftToRight => Some(verso_core::library::PageProgression::Ltr),
+            Self::RightToLeft => Some(verso_core::library::PageProgression::Rtl),
+        }
+    }
+
+    pub(super) fn of(progression: Option<verso_core::library::PageProgression>) -> Self {
+        match progression {
+            None => Self::Automatic,
+            Some(verso_core::library::PageProgression::Ltr) => Self::LeftToRight,
+            Some(verso_core::library::PageProgression::Rtl) => Self::RightToLeft,
+        }
+    }
+}
+
 /// The book as laid out now. Page numbers count from 0 and hold for this
 /// generation only.
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
@@ -49,8 +77,13 @@ pub struct ReaderLayout {
     pub columns: u32,
     /// A PDF or comic: text settings and themes don't apply.
     pub fixed: bool,
-    /// The book turns pages right to left.
+    /// The book turns pages right to left now: its direction override or
+    /// its own direction. Page-turn taps, swipes and progress follow this.
     pub rtl: bool,
+    /// The reading direction chosen for this book.
+    pub direction: ReadingDirection,
+    /// The book's own right-to-left direction when `direction` is Automatic.
+    pub auto_rtl: bool,
     /// The book's language tag: metadata or detection, empty when unknown.
     pub language: String,
     /// The colours pages are drawn in, as 0xAARRGGBB.

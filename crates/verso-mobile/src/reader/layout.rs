@@ -10,7 +10,7 @@ use verso_core::library::format::BookFormat;
 use verso_core::page_layout::PageLayout;
 use verso_core::reader::PageCache;
 
-use super::types::{ReaderEvent, ReaderLayout, ReaderScreen, argb, theme_colors};
+use super::types::{ReaderEvent, ReaderLayout, ReaderScreen, ReadingDirection, argb, theme_colors};
 use super::{Phase, Session};
 use crate::settings::{SettingsFile, Theme};
 
@@ -41,14 +41,44 @@ impl Session {
         book_is_rtl(self.book.metadata.page_progression, &self.language.resolve())
     }
 
-    /// Whether pages turn right to left: a comic's own direction, or the book's.
-    fn turns_rtl(&self) -> bool {
+    /// The book's own turning direction before this book's Reading direction
+    /// choice: a comic's view or declared direction, or the book's.
+    fn automatic_rtl(&self) -> bool {
         if BookFormat::from_path(&self.book.path) != Some(BookFormat::Comic) {
             return self.book_rtl();
         }
         let chosen = self.pdf.as_ref().and_then(|view| view.direction);
         let declared = self.metadata.page_progression.or(self.book.metadata.page_progression);
         chosen.or(declared) == Some(PageProgression::Rtl)
+    }
+
+    /// Whether pages turn right to left now: the book's Reading direction
+    /// override, else its own direction.
+    fn turns_rtl(&self) -> bool {
+        match self.reading_direction {
+            Some(PageProgression::Ltr) => false,
+            Some(PageProgression::Rtl) => true,
+            None => self.automatic_rtl(),
+        }
+    }
+
+    /// Chooses this book's reading direction and saves it through the
+    /// position writer. The text layout keeps the book's own direction;
+    /// turning and progress follow the choice.
+    pub(super) fn set_reading_direction(&mut self, direction: ReadingDirection) -> bool {
+        if self.phase != Phase::Open {
+            return false;
+        }
+        let wanted = direction.progression();
+        if self.reading_direction == wanted {
+            return false;
+        }
+        self.reading_direction = wanted;
+        if let Some(writer) = &self.writer {
+            writer.save_direction(wanted);
+        }
+        self.announce_layout();
+        true
     }
 
     fn two_pages(&self) -> bool {
@@ -70,6 +100,8 @@ impl Session {
             columns: self.columns,
             fixed: self.fixed,
             rtl: self.turns_rtl(),
+            direction: ReadingDirection::of(self.reading_direction),
+            auto_rtl: self.automatic_rtl(),
             language: self.language.resolve(),
             text_color: argb(colors.text),
             background_color: argb(colors.background),
@@ -200,12 +232,17 @@ impl Session {
         let Some(writer) = &self.writer else { return };
         writer.save_language(detected.clone());
         let look = |s: &Self| (s.language.shaping(TextShaping::default()), s.two_pages());
-        let (before, before_rtl, before_language) = (look(self), self.turns_rtl(), self.language.resolve());
+        let (before, before_rtl, before_auto_rtl, before_language) =
+            (look(self), self.turns_rtl(), self.automatic_rtl(), self.language.resolve());
         self.language.detected = Some(detected);
         if !self.fixed && look(self) != before {
             self.language.pending_relayout = true;
             self.relayout_for_language();
-        } else if (self.turns_rtl() != before_rtl || self.language.resolve() != before_language) && !self.laying_out {
+        } else if (self.turns_rtl() != before_rtl
+            || self.automatic_rtl() != before_auto_rtl
+            || self.language.resolve() != before_language)
+            && !self.laying_out
+        {
             self.announce_layout();
         }
         self.prepare_dictionary();

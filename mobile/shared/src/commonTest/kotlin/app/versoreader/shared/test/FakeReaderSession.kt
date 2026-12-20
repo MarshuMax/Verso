@@ -15,6 +15,7 @@ import app.versoreader.shared.core.ReaderScreen
 import app.versoreader.shared.core.ReaderSelection
 import app.versoreader.shared.core.ReaderSession
 import app.versoreader.shared.core.ReaderTap
+import app.versoreader.shared.core.ReadingDirection
 import app.versoreader.shared.core.SelectionHandle
 import app.versoreader.shared.core.SelectionHandleGeometry
 import app.versoreader.shared.core.SelectionRect
@@ -39,6 +40,8 @@ class FakeReaderSession(
             columns = 1,
             fixed = false,
             rtl = false,
+            direction = ReadingDirection.Automatic,
+            autoRtl = false,
             textColor = 0xFF000000,
             backgroundColor = 0xFFFFFFFF,
         ),
@@ -55,6 +58,8 @@ class FakeReaderSession(
     val sizes = mutableListOf<ReaderScreen>()
     val covered = mutableListOf<Boolean>()
     val neighbourCalls = mutableListOf<Boolean>()
+    val turnCalls = mutableListOf<Boolean>()
+    val directionCalls = mutableListOf<ReadingDirection>()
     val pixelRequests = mutableListOf<ReaderPage>()
     var settingsChanges = 0
     val appDarkChanges = mutableListOf<Boolean>()
@@ -386,6 +391,7 @@ class FakeReaderSession(
     }
 
     override suspend fun turn(forward: Boolean): Boolean {
+        turnCalls += forward
         val failure = failNextTurn
         if (failure != null) {
             failNextTurn = null
@@ -394,6 +400,19 @@ class FakeReaderSession(
         }
         page.value = neighbour(forward) ?: return false
         return true
+    }
+
+    override fun setReadingDirection(direction: ReadingDirection) {
+        directionCalls += direction
+        val current = layout.value ?: return
+        val rtl = when (direction) {
+            ReadingDirection.Automatic -> current.autoRtl
+            ReadingDirection.LeftToRight -> false
+            ReadingDirection.RightToLeft -> true
+        }
+        if (current.direction != direction || current.rtl != rtl) {
+            layout.value = current.copy(direction = direction, rtl = rtl)
+        }
     }
 
     override suspend fun neighbour(forward: Boolean): ReaderPage? {

@@ -19,13 +19,16 @@ import app.versoreader.shared.core.ReaderImage
 import app.versoreader.shared.core.ReaderScreen
 import app.versoreader.shared.core.ReaderSelection
 import app.versoreader.shared.core.ReaderTap
+import app.versoreader.shared.core.ReadingDirection
 import app.versoreader.shared.core.SearchHitMark
 import app.versoreader.shared.core.SearchMatch
 import app.versoreader.shared.core.SearchSnapshot
 import app.versoreader.shared.core.SelectionHandle
 import app.versoreader.shared.core.SelectionHandleGeometry
 import app.versoreader.shared.core.SelectionRect
+import app.versoreader.shared.core.TapZone
 import app.versoreader.shared.core.Theme
+import app.versoreader.shared.settings.SettingsStore
 import app.versoreader.shared.test.AddHighlightCall
 import app.versoreader.shared.test.FakeImageBitmap
 import app.versoreader.shared.test.FakeLinkOpener
@@ -121,6 +124,12 @@ class ReaderViewModelTest {
         advanceUntilIdle()
         assertEquals(listOf(0, 1), session.presented.map { it.page })
 
+        // Finishing the same slide again, or a stale slide id, saves nothing new.
+        viewModel.onSlideFinished(slide.id)
+        viewModel.onSlideFinished(slide.id - 1)
+        advanceUntilIdle()
+        assertEquals(listOf(0, 1), session.presented.map { it.page })
+
         // A relayout's new generation is presented once its first page is ready.
         val oldGeneration = session.layout.value!!.generation
         val nextGeneration = oldGeneration + 1
@@ -165,6 +174,103 @@ class ReaderViewModelTest {
     }
 
     @Test
+    fun tapZonesFollowBookDirectionAndLeftHandedSeparately() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val store = SettingsStore(core)
+        val viewModel = ReaderViewModel(core, FakePageDecoder(), FakeSharing(), settingsStore = store)
+        val session = open(core, viewModel)
+        advanceUntilIdle()
+        session.tapResult = ReaderTap.None
+        fun settle() {
+            viewModel.state.value.slide?.let { viewModel.onSlideFinished(it.id) }
+            advanceUntilIdle()
+        }
+
+        // The middle box shows controls; outside it the x middle turns forward.
+        viewModel.onTap(0.5f, 0.5f, 200, 300)
+        advanceUntilIdle()
+        assertTrue(viewModel.state.value.barsVisible)
+        viewModel.onTap(0.5f, 0.5f, 200, 300)
+        advanceUntilIdle()
+        assertFalse(viewModel.state.value.barsVisible)
+        viewModel.onTap(0.5f, 0.1f, 200, 60)
+        advanceUntilIdle()
+        assertEquals(1, viewModel.state.value.slide?.to?.page?.page)
+        settle()
+        assertEquals(1, viewModel.state.value.page?.page?.page)
+
+        // Standard left-to-right: the left edge goes back.
+        viewModel.onTap(0.1f, 0.5f, 40, 300)
+        advanceUntilIdle()
+        assertEquals(0, viewModel.state.value.slide?.to?.page?.page)
+        settle()
+
+        // Right-to-left for this book: the right edge goes back, the left forward.
+        viewModel.setReadingDirection(ReadingDirection.RightToLeft)
+        advanceUntilIdle()
+        assertEquals(listOf(ReadingDirection.RightToLeft), session.directionCalls)
+        assertEquals(true, viewModel.state.value.layout?.rtl)
+        viewModel.onTap(0.9f, 0.5f, 360, 300)
+        advanceUntilIdle()
+        assertNull(viewModel.state.value.slide, "back at the first page does not turn")
+        viewModel.onTap(0.1f, 0.5f, 40, 300)
+        advanceUntilIdle()
+        assertEquals(1, viewModel.state.value.slide?.to?.page?.page)
+        settle()
+
+        // Left-handed mirrors the book's direction: right goes forward in the RTL book.
+        store.edit { it.copy(tapZones = TapZone.Mirrored) }
+        advanceUntilIdle()
+        assertEquals(TapZone.Mirrored, viewModel.state.value.settings?.tapZones)
+        viewModel.onTap(0.9f, 0.5f, 360, 300)
+        advanceUntilIdle()
+        assertEquals(2, viewModel.state.value.slide?.to?.page?.page)
+        settle()
+
+        // Swipe only turns no tap, even on an edge; the middle still shows controls.
+        store.edit { it.copy(tapZones = TapZone.SwipeOnly) }
+        advanceUntilIdle()
+        viewModel.onTap(0.1f, 0.5f, 40, 300)
+        advanceUntilIdle()
+        assertNull(viewModel.state.value.slide)
+        assertTrue(viewModel.state.value.barsVisible)
+        viewModel.onTap(0.5f, 0.5f, 200, 300)
+        advanceUntilIdle()
+        assertFalse(viewModel.state.value.barsVisible)
+        assertEquals(2, viewModel.state.value.page?.page?.page)
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun aJumpInterruptsATurnAndOnlyTheLandedPageIsPresented() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val viewModel = ReaderViewModel(core, FakePageDecoder(), FakeSharing())
+        val session = open(core, viewModel)
+        advanceUntilIdle()
+        viewModel.turn(forward = true)
+        advanceUntilIdle()
+        val slide = viewModel.state.value.slide
+        assertNotNull(slide)
+        assertEquals(1, slide.to.page.page)
+        assertEquals(listOf(0), session.presented.map { it.page }, "the turn is still mid-slide")
+
+        viewModel.goToProgress(5_000)
+        advanceUntilIdle()
+        assertNull(viewModel.state.value.slide)
+        assertEquals(5, viewModel.state.value.page?.page?.page)
+        assertEquals(listOf(5_000), session.progressJumps)
+        assertEquals(listOf(0, 5), session.presented.map { it.page }, "the cancelled turn is not saved")
+
+        // A stale slide finish or a cover change cannot settle anything again.
+        viewModel.onSlideFinished(slide.id)
+        viewModel.setAppScreenCovered(true)
+        viewModel.setAppScreenCovered(false)
+        advanceUntilIdle()
+        assertEquals(listOf(0, 5), session.presented.map { it.page })
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
     fun openWithAnotherBookClosesTheFirst() = runTest(dispatcher) {
         val core = FakeVersoCore()
         val viewModel = ReaderViewModel(core, FakePageDecoder(), FakeSharing())
@@ -195,7 +301,7 @@ class ReaderViewModelTest {
         val session = open(core, viewModel)
         advanceUntilIdle()
 
-        viewModel.onTap(0.5f, 200, 300)
+        viewModel.onTap(0.5f, 0.5f, 200, 300)
         advanceUntilIdle()
         assertEquals(listOf(true), session.covered)
         assertTrue(viewModel.state.value.barsVisible)
@@ -209,7 +315,7 @@ class ReaderViewModelTest {
         viewModel.onSlideFinished(slide.id)
         advanceUntilIdle()
 
-        viewModel.onTap(0.5f, 200, 300)
+        viewModel.onTap(0.5f, 0.5f, 200, 300)
         advanceUntilIdle()
         assertTrue(viewModel.state.value.barsVisible)
         val coveredBefore = session.covered.size
@@ -587,7 +693,7 @@ class ReaderViewModelTest {
         session.updateAnnotations(snapshot(listOf(highlight(note = "old note"))))
         advanceUntilIdle()
         session.annotationAtResult = "h1"
-        viewModel.onTap(0.5f, 100, 100)
+        viewModel.onTap(0.5f, 0.5f, 100, 100)
         advanceUntilIdle()
         assertEquals("h1", viewModel.annotations.value.highlightMenu?.id)
 
@@ -635,7 +741,7 @@ class ReaderViewModelTest {
         assertEquals("word", viewModel.annotations.value.selection?.text)
         session.neighbourCalls.clear()
 
-        viewModel.onTap(0.1f, 100, 200)
+        viewModel.onTap(0.1f, 0.5f, 100, 200)
         advanceUntilIdle()
 
         assertEquals(1, session.clearSelectionCalls)
@@ -749,7 +855,7 @@ class ReaderViewModelTest {
         session.updateAnnotations(snapshot(listOf(highlight())))
         advanceUntilIdle()
         session.annotationAtResult = "h1"
-        viewModel.onTap(0.5f, 100, 100)
+        viewModel.onTap(0.5f, 0.5f, 100, 100)
         advanceUntilIdle()
         assertEquals("h1", viewModel.annotations.value.highlightMenu?.id)
 
@@ -783,20 +889,20 @@ class ReaderViewModelTest {
         advanceUntilIdle()
         session.annotationAtResult = "h1"
 
-        viewModel.onTap(0.5f, 100, 100)
+        viewModel.onTap(0.5f, 0.5f, 100, 100)
         advanceUntilIdle()
         viewModel.copyHighlight()
         assertEquals(listOf("quoted passage"), sharing.copied)
         assertNull(viewModel.annotations.value.highlightMenu)
         assertEquals(1, viewModel.annotations.value.annotations?.items?.size)
 
-        viewModel.onTap(0.5f, 100, 100)
+        viewModel.onTap(0.5f, 0.5f, 100, 100)
         advanceUntilIdle()
         viewModel.shareHighlight()
         assertEquals(listOf("quoted passage"), sharing.shared)
         assertNull(viewModel.annotations.value.highlightMenu)
 
-        viewModel.onTap(0.5f, 100, 100)
+        viewModel.onTap(0.5f, 0.5f, 100, 100)
         advanceUntilIdle()
         viewModel.deleteHighlight()
         advanceUntilIdle()
@@ -952,7 +1058,7 @@ class ReaderViewModelTest {
         session.updateAnnotations(snapshot(listOf(highlight(id = "h1", note = "old"))))
         advanceUntilIdle()
         session.annotationAtResult = "h1"
-        viewModel.onTap(0.5f, 100, 100)
+        viewModel.onTap(0.5f, 0.5f, 100, 100)
         advanceUntilIdle()
         viewModel.openHighlightNote()
         viewModel.updateNoteDraft("moved")
@@ -990,7 +1096,7 @@ class ReaderViewModelTest {
                     session.updateAnnotations(snapshot(listOf(highlight(note = "old"))))
                     advanceUntilIdle()
                     session.annotationAtResult = "h1"
-                    viewModel.onTap(0.5f, 100, 100)
+                    viewModel.onTap(0.5f, 0.5f, 100, 100)
                     advanceUntilIdle()
                     assertEquals("h1", viewModel.annotations.value.highlightMenu?.id)
                     viewModel.openHighlightNote()
@@ -1050,7 +1156,7 @@ class ReaderViewModelTest {
                     session.updateAnnotations(snapshot(listOf(highlight())))
                     advanceUntilIdle()
                     session.annotationAtResult = "h1"
-                    viewModel.onTap(0.5f, 100, 100)
+                    viewModel.onTap(0.5f, 0.5f, 100, 100)
                     advanceUntilIdle()
                     assertNotNull(viewModel.annotations.value.highlightMenu)
                 },
@@ -1309,7 +1415,7 @@ class ReaderViewModelTest {
         advanceUntilIdle()
         session.tapResult = ReaderTap.None
 
-        viewModel.onTap(0.9f, 320, 240)
+        viewModel.onTap(0.9f, 0.5f, 320, 240)
         advanceUntilIdle()
         assertEquals(listOf(320 to 240), session.tapCalls)
         val slide = viewModel.state.value.slide
@@ -1329,8 +1435,8 @@ class ReaderViewModelTest {
         advanceUntilIdle()
         session.tapResult = ReaderTap.None
 
-        viewModel.onTap(0.9f, 320, 240)
-        viewModel.onTap(0.9f, 320, 240)
+        viewModel.onTap(0.9f, 0.5f, 320, 240)
+        viewModel.onTap(0.9f, 0.5f, 320, 240)
         advanceUntilIdle()
         assertEquals(2, session.tapCalls.size, "both taps were decided in order")
         val slide = viewModel.state.value.slide
@@ -1391,7 +1497,7 @@ class ReaderViewModelTest {
         val session = open(core, viewModel)
         advanceUntilIdle()
         session.tapResult = ReaderTap.Link
-        viewModel.onTap(0.5f, 150, 250)
+        viewModel.onTap(0.5f, 0.5f, 150, 250)
         advanceUntilIdle()
 
         session.emit(

@@ -98,6 +98,7 @@ import app.versoreader.shared.settings.SettingsSearchScreen
 import app.versoreader.shared.settings.SettingsTarget
 import app.versoreader.shared.settings.SettingsViewModel
 import app.versoreader.shared.settings.TypefacePage
+import app.versoreader.shared.settings.readingDirectionFromSettingValue
 import app.versoreader.shared.stats.StatsActions
 import app.versoreader.shared.stats.StatsScreen
 import app.versoreader.shared.stats.StatsViewModel
@@ -581,14 +582,28 @@ fun App(
                                     Destination.Settings -> {
                                         val page = requireNotNull(target.page)
                                         val depth = requireNotNull(target.settings).depth
+                                        val settingsOrigin = settingsState.origin.copy(
+                                            readingDirection = readerState.layout?.direction
+                                                ?: settingsState.origin.readingDirection,
+                                            automaticRtl = readerState.layout?.autoRtl
+                                                ?: settingsState.origin.automaticRtl,
+                                        )
                                         val settingsActions = remember(
                                             settingsViewModel, dictionariesViewModel, discoveryViewModel,
+                                            readerViewModel,
                                         ) {
                                             SettingsActions(
                                                 onBack = settingsViewModel::back,
                                                 onOpenPage = settingsViewModel::openPage,
                                                 onOpenDictionaries = dictionariesViewModel::open,
-                                                onChoice = settingsViewModel::onChoice,
+                                                onChoice = { rowId, value ->
+                                                    if (rowId == SettingIds.ReadingDirection) {
+                                                        readingDirectionFromSettingValue(value)
+                                                            ?.let(readerViewModel::setReadingDirection)
+                                                    } else {
+                                                        settingsViewModel.onChoice(rowId, value)
+                                                    }
+                                                },
                                                 onRange = settingsViewModel::onRange,
                                                 onStep = settingsViewModel::onStep,
                                                 onOpenSearch = { settingsViewModel.openSearch() },
@@ -622,7 +637,7 @@ fun App(
                                                     focusToken = settingsState.searchFocusToken,
                                                     settings = phoneSettings,
                                                     fonts = availableFonts,
-                                                    origin = settingsState.origin,
+                                                    origin = settingsOrigin,
                                                     actions = settingsActions,
                                                     language = language,
                                                     version = appVersion,
@@ -639,7 +654,7 @@ fun App(
                                                     settings = phoneSettings,
                                                     fonts = availableFonts,
                                                     actions = settingsActions,
-                                                    origin = settingsState.origin,
+                                                    origin = settingsOrigin,
                                                     language = language,
                                                     version = appVersion,
                                                     mark = settingsState.mark?.takeIf {

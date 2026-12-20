@@ -7,6 +7,8 @@ import app.versoreader.shared.core.LinkedFolderScan
 import app.versoreader.shared.core.LinkedProblem
 import app.versoreader.shared.core.LinkedScan
 import app.versoreader.shared.core.LinkedStep
+import app.versoreader.shared.core.ReadingDirection
+import app.versoreader.shared.core.TapZone
 import app.versoreader.shared.test.FakeVersoCore
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -29,6 +31,116 @@ class SettingsPagesTest {
         val guide = settingsPage(SettingsPage.Guide, settings = null)
         assertTrue(guide.rows.count { it is SettingHeading } >= 3)
         assertTrue(guide.rows.count { it is SettingParagraph } >= 3)
+    }
+
+    @Test
+    fun pageTurnsShowsTapZoneChoicesAndANoteForTheChosenZone() {
+        val settings = FakeVersoCore().phoneSettings
+        val page = settingsPage(SettingsPage.Turns, settings)
+        assertEquals("settings-page-turns", (page.title as SettingText.Key).id)
+        val choice = page.rows.filterIsInstance<SettingChoice>().single()
+        assertEquals(SettingIds.TapZones, choice.id)
+        assertEquals(ChoiceLook.TapZones, choice.look)
+        assertEquals(listOf("standard", "mirrored", "halves", "swipe_only"), choice.options.map { it.value })
+        assertEquals(
+            listOf(
+                "settings-tap-zones-edges",
+                "settings-tap-zones-left-handed",
+                "settings-tap-zones-halves",
+                "settings-tap-zones-swipe-only",
+            ),
+            choice.options.map { (it.name as SettingText.Key).id },
+        )
+        assertEquals("standard", choice.selected)
+        val noteId = (page.rows.filterIsInstance<SettingNote>().single().name as SettingText.Key).id
+        assertEquals("settings-tap-zones-edges-note", noteId)
+
+        for ((zone, key) in listOf(
+            TapZone.Mirrored to "settings-tap-zones-left-handed-note",
+            TapZone.Halves to "settings-tap-zones-halves-note",
+            TapZone.SwipeOnly to "settings-tap-zones-swipe-only-note",
+        )) {
+            val chosen = settingsPage(SettingsPage.Turns, settings.copy(tapZones = zone))
+            val selected = chosen.rows.filterIsInstance<SettingChoice>().single().selected
+            assertEquals(zone.settingValue(), selected)
+            assertEquals(key, (chosen.rows.filterIsInstance<SettingNote>().single().name as SettingText.Key).id)
+        }
+        // An older Reversed value loads as Left-handed.
+        assertEquals(TapZone.Mirrored, tapZoneFromSettingValue("reversed"))
+        assertEquals(TapZone.SwipeOnly, tapZoneFromSettingValue("swipe_only"))
+    }
+
+    @Test
+    fun readingPageAddsTurnsAndBookDirectionRows() {
+        val settings = FakeVersoCore().phoneSettings.copy(tapZones = TapZone.Mirrored)
+        val app = settingsPage(SettingsPage.Reading, settings)
+        val appRows = app.rows.filterIsInstance<SettingPageRow>()
+        assertEquals(
+            listOf(SettingsPage.Text.id, SettingsPage.PageLayout.id, SettingsPage.Turns.id),
+            appRows.map { it.id },
+        )
+        val turns = appRows.last()
+        assertEquals(SettingsPage.Turns, (turns.target as SettingsTarget.Page).page)
+        assertEquals(SettingIcon.ArrowRight, turns.icon)
+        assertEquals("settings-tap-zones-left-handed", (turns.value as SettingText.Key).id)
+        assertTrue(app.rows.none { it.id == SettingIds.ReadingDirection })
+
+        val reader = settingsPage(
+            SettingsPage.Reading,
+            settings,
+            origin = SettingsOrigin(fromReader = true, automaticRtl = true),
+        ).rows.filterIsInstance<SettingPageRow>()
+        val direction = reader.single { it.id == SettingIds.ReadingDirection }
+        assertEquals(SettingIcon.ArrowDownUp, direction.icon)
+        assertEquals(SettingsPage.ReadingDirection, (direction.target as SettingsTarget.Page).page)
+        val value = direction.value as SettingText.Combine
+        assertEquals(
+            listOf("settings-direction-automatic", "settings-direction-right-to-left"),
+            value.parts.map { (it as SettingText.Key).id },
+        )
+    }
+
+    @Test
+    fun readingDirectionPageListsAutomaticHintAndBothDirections() {
+        val page = settingsPage(
+            SettingsPage.ReadingDirection,
+            settings = null,
+            origin = SettingsOrigin(fromReader = true, readingDirection = ReadingDirection.Automatic, automaticRtl = true),
+        )
+        assertEquals("settings-reading-direction", (page.title as SettingText.Key).id)
+        val choice = page.rows.filterIsInstance<SettingChoice>().single()
+        assertEquals(ChoiceLook.List, choice.look)
+        assertTrue(choice.bare)
+        assertEquals("automatic", choice.selected)
+        assertEquals(listOf("automatic", "ltr", "rtl"), choice.options.map { it.value })
+        assertEquals(
+            listOf(
+                "settings-direction-automatic",
+                "settings-direction-left-to-right",
+                "settings-direction-right-to-left",
+            ),
+            choice.options.map { (it.name as SettingText.Key).id },
+        )
+        assertEquals(
+            "settings-direction-automatic-rtl",
+            (choice.options.first().hint as SettingText.Key).id,
+        )
+        assertEquals(
+            "settings-direction-note",
+            (page.rows.filterIsInstance<SettingNote>().single().name as SettingText.Key).id,
+        )
+        val ltr = settingsPage(
+            SettingsPage.ReadingDirection,
+            settings = null,
+            origin = SettingsOrigin(fromReader = true, readingDirection = ReadingDirection.LeftToRight),
+        )
+        val ltrChoice = ltr.rows.filterIsInstance<SettingChoice>().single()
+        assertEquals("ltr", ltrChoice.selected)
+        assertEquals(
+            "settings-direction-automatic-ltr",
+            (ltrChoice.options.first().hint as SettingText.Key).id,
+        )
+        assertEquals(ReadingDirection.RightToLeft, readingDirectionFromSettingValue("rtl"))
     }
 
     @Test

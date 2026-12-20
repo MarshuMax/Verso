@@ -57,7 +57,7 @@ use std::sync::{Arc, Mutex};
 
 use verso_core::document::thread::{Command, Page};
 use verso_core::document::{Metadata, PageMap, Position, TocEntry, pdf::PdfView};
-use verso_core::library::Book;
+use verso_core::library::{Book, PageProgression};
 use verso_core::lock::MutexExt;
 use verso_core::reader::annotations::Annotations;
 use verso_core::reader::hidden::Hidden;
@@ -80,8 +80,8 @@ use open::{Job, Note};
 pub use types::{
     AnnotationItem, AnnotationKind, AnnotationsSnapshot, BookmarkToggle, ContentsEntry, HighlightColor, HighlightStyle,
     PagePixels, ReaderContents, ReaderEvent, ReaderFailure, ReaderFootnote, ReaderImage, ReaderJump, ReaderLayout,
-    ReaderPage, ReaderScreen, ReaderSelection, ReaderTap, ReturnHistory, SearchHitMark, SearchMatch, SearchSnapshot,
-    SelectionHandle, SelectionHandleGeometry, SelectionRect,
+    ReaderPage, ReaderScreen, ReaderSelection, ReaderTap, ReadingDirection, ReturnHistory, SearchHitMark, SearchMatch,
+    SearchSnapshot, SelectionHandle, SelectionHandleGeometry, SelectionRect,
 };
 
 /// An open book. Dropping it without `close_book` still saves, but waits for it.
@@ -157,6 +157,8 @@ struct Session {
     pdf: Option<PdfView>,
     /// The PDF view in `books/<id>.json`, or queued for it.
     saved_pdf: Option<PdfView>,
+    /// This book's reading direction override in `books/<id>.json`; None is Automatic.
+    reading_direction: Option<PageProgression>,
     /// The book's own leave-notes-out-of-progress switch, set on a Kindle.
     hide_notes: bool,
     hidden_sections: Vec<HiddenSection>,
@@ -352,6 +354,12 @@ impl ReaderSession {
     /// it. True when they do either.
     pub fn settings_changed(&self) -> Result<bool, MobileError> {
         self.with("ReaderSession::settings_changed", Session::settings_changed)
+    }
+
+    /// Chooses this book's reading direction (Automatic follows the book) and
+    /// saves it. True when it changed; a layout event follows when open.
+    pub fn set_reading_direction(&self, direction: ReadingDirection) -> Result<bool, MobileError> {
+        self.with("ReaderSession::set_reading_direction", |s| s.set_reading_direction(direction))
     }
 
     /// The app switched between light and dark (including black) mode. Uses

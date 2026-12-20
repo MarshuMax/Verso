@@ -395,6 +395,60 @@ fn turns_follow_the_pages_and_a_new_size_keeps_the_place() {
 }
 
 #[test]
+fn reading_direction_overrides_turns_for_one_book_and_is_saved() {
+    let shelf = Shelf::new(&["rtl.epub"]);
+    let session = shelf.open("rtl.epub");
+    let (layout, _) = laid_out(&session);
+    assert!(layout.rtl, "the Arabic book turns right to left by itself");
+    assert_eq!(layout.direction, ReadingDirection::Automatic);
+    assert!(layout.auto_rtl);
+
+    // Left to right for this book only: the book's own direction stays known.
+    assert!(session.set_reading_direction(ReadingDirection::LeftToRight).unwrap());
+    let events = wait(
+        &session,
+        |event| matches!(event, ReaderEvent::Layout { layout } if layout.direction == ReadingDirection::LeftToRight),
+    );
+    let layout = events
+        .iter()
+        .rev()
+        .find_map(|event| match event {
+            ReaderEvent::Layout { layout } => Some(layout.clone()),
+            _ => None,
+        })
+        .unwrap();
+    assert!(!layout.rtl);
+    assert!(layout.auto_rtl, "Automatic would still be right to left for this book");
+    assert!(flushed(&session));
+    assert_eq!(shelf.saved(&session).unwrap().reading_direction, Some(verso_core::library::PageProgression::Ltr));
+
+    // A new session keeps the choice; Automatic clears it and follows the book again.
+    session.close_book().unwrap();
+    closed(&session);
+    drop(session);
+    let session = shelf.open("rtl.epub");
+    let (layout, _) = laid_out(&session);
+    assert_eq!(layout.direction, ReadingDirection::LeftToRight);
+    assert!(!layout.rtl && layout.auto_rtl);
+    assert!(session.set_reading_direction(ReadingDirection::Automatic).unwrap());
+    let events = wait(
+        &session,
+        |event| matches!(event, ReaderEvent::Layout { layout } if layout.direction == ReadingDirection::Automatic),
+    );
+    let layout = events
+        .iter()
+        .rev()
+        .find_map(|event| match event {
+            ReaderEvent::Layout { layout } => Some(layout.clone()),
+            _ => None,
+        })
+        .unwrap();
+    assert!(layout.rtl && layout.auto_rtl);
+    assert!(flushed(&session));
+    assert_eq!(shelf.saved(&session).unwrap().reading_direction, None);
+}
+
+#[test]
 fn the_background_and_covers_stop_reading_time() {
     let shelf = Shelf::new(&["reader.epub"]);
     let session = shelf.open("reader.epub");

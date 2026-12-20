@@ -93,6 +93,10 @@ pub struct BookState {
     /// How a PDF is shown, with its computed crop; None for books.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pdf: Option<crate::document::pdf::PdfView>,
+    /// This book's chosen page-turn direction; None follows the book's own
+    /// direction (declared progression, else language script).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reading_direction: Option<crate::library::PageProgression>,
     /// Leave marked non-linear notes out of progress for this book; `None`
     /// follows `Settings::hide_notes`.
     #[serde(skip_serializing_if = "Option::is_none")]

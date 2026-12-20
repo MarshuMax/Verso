@@ -34,6 +34,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -56,6 +57,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.PointerEvent
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
@@ -63,6 +65,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import app.versoreader.shared.LocalReducedMotion
 import app.versoreader.shared.SHORT_MS
@@ -87,7 +90,7 @@ private const val LOADING_DELAY_MS = 300L
 
 /** The reader's callbacks, grouped to keep the screen signature short. */
 data class ReaderActions(
-    val onTap: (Float, Int, Int) -> Unit,
+    val onTap: (Float, Float, Int, Int) -> Unit,
     val onTurn: (forward: Boolean, initialProgress: Float) -> Unit,
     val onSlideFrame: (Long) -> Unit,
     val onSlideFinished: (Long) -> Unit,
@@ -219,6 +222,7 @@ private fun ReaderScreenBody(
     var dragAnimation by remember { mutableStateOf<Job?>(null) }
     val scope = rememberCoroutineScope()
     val pageWidth = viewport.screen.width.toFloat().coerceAtLeast(1f)
+    val pageHeight = viewport.screen.height.toFloat().coerceAtLeast(1f)
     val latestState = rememberUpdatedState(state)
     val latestOnTap = rememberUpdatedState(actions.onTap)
     val latestOnTurn = rememberUpdatedState(actions.onTurn)
@@ -356,7 +360,6 @@ private fun ReaderScreenBody(
                             }
                             return@awaitEachGesture
                         }
-                        val startX = down.position.x
                         var totalDx = 0f
                         var totalDy = 0f
                         var dragging = false
@@ -394,14 +397,20 @@ private fun ReaderScreenBody(
                                         latestActions.value.onSelectionEnd()
                                     } else if (!dragging) {
                                         if (abs(totalDx) < slop && abs(totalDy) < slop) {
-                                            val fraction = ((startX - viewport.left) / pageWidth).coerceIn(0f, 1f)
+                                            val fractionX = (downPage.first / pageWidth).coerceIn(0f, 1f)
+                                            val fractionY = (downPage.second / pageHeight).coerceIn(0f, 1f)
                                             val p = pagePoint(change.position, viewport)
-                                            latestOnTap.value(fraction, p.first.roundToInt(), p.second.roundToInt())
+                                            latestOnTap.value(
+                                                fractionX,
+                                                fractionY,
+                                                p.first.roundToInt(),
+                                                p.second.roundToInt(),
+                                            )
                                         }
                                     } else {
                                         val elapsed = (change.uptimeMillis - down.uptimeMillis).coerceAtLeast(1)
                                         val velocity = totalDx * 1000f / elapsed
-                                        val forward = if (rtl) totalDx > 0 else totalDx < 0
+                                        val forward = swipeTurnsForward(totalDx, rtl)
                                         val neighbour = if (forward) {
                                             latestState.value.next
                                         } else {
@@ -457,7 +466,7 @@ private fun ReaderScreenBody(
                                 }
                                 if (dragging) {
                                     change.consume()
-                                    val forward = if (rtl) totalDx > 0 else totalDx < 0
+                                    val forward = swipeTurnsForward(totalDx, rtl)
                                     val neighbour = if (forward) {
                                         latestState.value.next
                                     } else {
@@ -865,22 +874,26 @@ private fun ReaderBars(
                         )
                     }
                 }
-                Slider(
-                    value = sliderValue.coerceIn(0f, 10_000f),
-                    onValueChange = {
-                        sliderDragging = true
-                        sliderValue = it
-                    },
-                    onValueChangeFinished = {
-                        sliderDragging = false
-                        actions.onProgress(sliderValue.roundToInt().coerceIn(0, 10_000))
-                    },
-                    enabled = layout != null && layout.pages > 1,
-                    valueRange = 0f..10_000f,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .semantics { contentDescription = progressLabel },
-                )
+                CompositionLocalProvider(
+                    LocalLayoutDirection provides if (layout?.rtl == true) LayoutDirection.Rtl else LayoutDirection.Ltr,
+                ) {
+                    Slider(
+                        value = sliderValue.coerceIn(0f, 10_000f),
+                        onValueChange = {
+                            sliderDragging = true
+                            sliderValue = it
+                        },
+                        onValueChangeFinished = {
+                            sliderDragging = false
+                            actions.onProgress(sliderValue.roundToInt().coerceIn(0, 10_000))
+                        },
+                        enabled = layout != null && layout.pages > 1,
+                        valueRange = 0f..10_000f,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .semantics { contentDescription = progressLabel },
+                    )
+                }
             }
         }
     }

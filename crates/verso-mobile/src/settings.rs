@@ -60,33 +60,21 @@ pub enum AppearanceMode {
     Black,
 }
 
-/// Which reading direction a tap in the page does.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, uniffi::Enum)]
+/// How the page is divided into tap zones. Book direction is separate.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]
+#[serde(rename_all = "snake_case")]
 pub enum TapZone {
+    /// Edges: left 30% goes back in a left-to-right book.
     #[default]
     Standard,
+    /// Left-handed: the edges mirror, independently of the book's direction.
+    /// Older prototype files called this "reversed".
+    #[serde(alias = "reversed")]
     Mirrored,
+    /// Halves: left half goes back in a left-to-right book.
     Halves,
-}
-
-impl From<TapZone> for verso_core::reader::TapZones {
-    fn from(zone: TapZone) -> Self {
-        match zone {
-            TapZone::Standard => Self::Standard,
-            TapZone::Mirrored => Self::Mirrored,
-            TapZone::Halves => Self::Halves,
-        }
-    }
-}
-
-impl From<verso_core::reader::TapZones> for TapZone {
-    fn from(zone: verso_core::reader::TapZones) -> Self {
-        match zone {
-            verso_core::reader::TapZones::Standard => Self::Standard,
-            verso_core::reader::TapZones::Mirrored => Self::Mirrored,
-            verso_core::reader::TapZones::Halves => Self::Halves,
-        }
-    }
+    /// Swipe only: taps never turn pages.
+    SwipeOnly,
 }
 
 /// How paragraphs are set apart.
@@ -308,7 +296,7 @@ pub struct PhoneSettings {
 pub(crate) struct SettingsFile {
     pub typography: Typography,
     pub page_layout: PageLayout,
-    pub tap_zones: verso_core::reader::TapZones,
+    pub tap_zones: TapZone,
     pub theme: Theme,
     pub theme_dark: Theme,
     pub app_palette: AppearancePalette,
@@ -336,7 +324,7 @@ impl Default for SettingsFile {
         Self {
             typography: Typography { font: DEFAULT_BOOK_FONT.into(), ..Typography::default() },
             page_layout: PageLayout::default(),
-            tap_zones: verso_core::reader::TapZones::default(),
+            tap_zones: TapZone::default(),
             theme: Theme::Light,
             theme_dark: Theme::Dark,
             app_palette: AppearancePalette::default(),
@@ -412,7 +400,7 @@ impl From<&SettingsFile> for PhoneSettings {
                 margins_top: p.margins.top,
                 margins_bottom: p.margins.bottom,
             },
-            tap_zones: settings.tap_zones.into(),
+            tap_zones: settings.tap_zones,
             theme: settings.theme,
             theme_dark: settings.theme_dark,
             app_palette: settings.app_palette,
@@ -459,7 +447,7 @@ impl SettingsFile {
         self.page_layout.margins.sides = settings.page_layout.margins_sides;
         self.page_layout.margins.top = settings.page_layout.margins_top;
         self.page_layout.margins.bottom = settings.page_layout.margins_bottom;
-        self.tap_zones = settings.tap_zones.into();
+        self.tap_zones = settings.tap_zones;
         self.theme = settings.theme;
         self.theme_dark = settings.theme_dark;
         self.app_palette = settings.app_palette;

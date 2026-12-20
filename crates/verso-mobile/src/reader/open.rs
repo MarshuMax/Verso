@@ -434,6 +434,7 @@ impl ReaderSession {
             text: None,
             pdf: None,
             saved_pdf: None,
+            reading_direction: None,
             hide_notes: false,
             hidden_sections: Vec::new(),
             sections_pruned: false,
@@ -517,6 +518,7 @@ impl Session {
         self.hidden_sections = saved.hidden_sections;
         self.saved_pdf = saved.pdf.clone();
         self.pdf = saved.pdf;
+        self.reading_direction = saved.reading_direction;
         self.applied = TextSettings::of(&self.settings.get(), self.app_dark);
         self.send_open();
         self.opened = self.cache.generation;
