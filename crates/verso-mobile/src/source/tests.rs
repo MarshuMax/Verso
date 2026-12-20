@@ -104,6 +104,9 @@ fn overlapping_grants_reconnect_and_legacy_deletes_leave_managed_and_linked_book
     assert_eq!(added.len(), 1);
     let linked = &added[0];
     assert_ne!(linked.id, original);
+    let items: Vec<BookItem> = library.worker().current().books.iter().map(BookItem::from).collect();
+    assert!(!items.iter().find(|b| b.id == original).unwrap().linked);
+    assert!(items.iter().find(|b| b.id == linked.id).unwrap().linked);
     let both: Vec<_> = roots.iter().map(|listing| listing.folder.clone()).collect();
     assert_eq!(library.linked_folders_of(linked.id.clone()).unwrap(), both);
     assert!(library.linked_folders_of(original.clone()).unwrap().is_empty());
@@ -692,4 +695,137 @@ fn reading_is_tried_again_after_timeouts_and_goes_on_after_a_stop_or_a_restart()
     for id in [&id, &next] {
         assert!(!by_id(&library, id).fingerprint.is_empty());
     }
+}
+
+#[test]
+fn unlinking_a_folder_keeps_its_files_state_and_restores_the_same_books_when_linked_again() {
+    let (_dir, app) = test_app(TestWaker::new());
+    let files = Files::new();
+    app.set_book_source(Some(files.clone())).unwrap();
+    let library = app.library().unwrap();
+    let root = listing("a", vec![files.book("book.epub", "reader.epub")]);
+    let book = update(&library, vec![root.clone()]).remove(0);
+    let state_file = app.paths.data.join("books").join(format!("{}.json", book.id));
+    let state = br#"{"position":"anchor","progress":4200}"#;
+    std::fs::create_dir_all(state_file.parent().unwrap()).unwrap();
+    std::fs::write(&state_file, state).unwrap();
+    let bytes = std::fs::read(files.dir.path().join("book.epub")).unwrap();
+
+    let request = library.unlink_folder(root.folder.uri.clone()).unwrap();
+    let events = wait_event(
+        &library,
+        |event| matches!(event, LibraryEvent::Unlinked { request_id, .. } if *request_id == request),
+    );
+    assert!(events.iter().any(|event| matches!(
+        event,
+        LibraryEvent::Unlinked { request_id, error: None } if *request_id == request
+    )));
+    assert_eq!(std::fs::read(files.dir.path().join("book.epub")).unwrap(), bytes);
+    assert_eq!(std::fs::read(&state_file).unwrap(), state);
+    assert!(library.linked_folders().unwrap().is_empty());
+    let index = library.worker().current();
+    let tomb = index.books.iter().find(|b| b.id == book.id).expect("its state stays");
+    assert!(!tomb.available);
+
+    let back = update(&library, vec![root]).remove(0);
+    assert_eq!(back.id, book.id);
+    assert_eq!(back.annotation_id, book.annotation_id);
+    assert!(source::open(&back.path).is_ok());
+    assert_eq!(std::fs::read(&state_file).unwrap(), state);
+}
+
+#[test]
+fn unlinking_one_of_two_overlapping_folders_keeps_the_book_in_the_other() {
+    let (_dir, app) = test_app(TestWaker::new());
+    let files = Files::new();
+    app.set_book_source(Some(files.clone())).unwrap();
+    let library = app.library().unwrap();
+    let document = files.book("book.epub", "reader.epub");
+    let parent = listing("parent", vec![document.clone()]);
+    let child = listing("child", vec![document]);
+    let book = update(&library, vec![parent.clone(), child.clone()]).remove(0);
+
+    let request = library.unlink_folder(parent.folder.uri.clone()).unwrap();
+    let events = wait_event(
+        &library,
+        |event| matches!(event, LibraryEvent::Unlinked { request_id, .. } if *request_id == request),
+    );
+    assert!(matches!(
+        events
+            .iter()
+            .find(|event| matches!(event, LibraryEvent::Unlinked { request_id, .. } if *request_id == request)),
+        Some(LibraryEvent::Unlinked { error: None, .. })
+    ));
+    assert_eq!(library.linked_folders().unwrap(), vec![child.folder.clone()]);
+    assert!(by_id(&library, &book.id).available);
+    assert!(source::open(&book.path).is_ok());
+    assert_eq!(library.linked_folders_of(book.id.clone()).unwrap(), vec![child.folder.clone()]);
+
+    let request = library.unlink_folder(child.folder.uri.clone()).unwrap();
+    wait_event(&library, |event| matches!(event, LibraryEvent::Unlinked { request_id, .. } if *request_id == request));
+    assert!(!by_id(&library, &book.id).available);
+    let back = update(&library, vec![parent]).remove(0);
+    assert_eq!(back.id, book.id);
+    assert_eq!(back.annotation_id, book.annotation_id);
+}
+
+#[test]
+fn unlink_keeps_an_open_book_working_and_retires_it_after_it_closes() {
+    let (dir, app) = test_app(TestWaker::new());
+    let files = Files::new();
+    app.set_book_source(Some(files.clone())).unwrap();
+    let library = app.library().unwrap();
+    let root = listing("a", vec![files.book("book.epub", "reader.epub")]);
+    let book = update(&library, vec![root.clone()]).remove(0);
+    let staging = source::Staging { dir: dir.path(), space: app.store.space(), limit: u64::MAX };
+    let held = source::hold(&book.path, &staging, &std::sync::atomic::AtomicBool::new(false)).unwrap();
+
+    let request = library.unlink_folder(root.folder.uri.clone()).unwrap();
+    wait_event(
+        &library,
+        |event| matches!(event, LibraryEvent::Unlinked { request_id, error: None } if *request_id == request),
+    );
+    assert!(!by_id(&library, &book.id).available);
+    assert!(source::open(&book.path).is_ok(), "the held descriptor keeps the open book working");
+    drop(held);
+    assert!(source::open(&book.path).is_err());
+}
+
+#[test]
+fn an_unlink_cut_short_between_linked_json_and_library_json_retires_the_book_on_restart() {
+    let (dir, app) = test_app(TestWaker::new());
+    let files = Files::new();
+    app.set_book_source(Some(files.clone())).unwrap();
+    let library = app.library().unwrap();
+    let root = listing("a", vec![files.book("book.epub", "reader.epub")]);
+    let book = update(&library, vec![root.clone()]).remove(0);
+    let data = app.paths.data.clone();
+    let old_index = std::fs::read(data.join("library.json")).unwrap();
+    let request = library.unlink_folder(root.folder.uri.clone()).unwrap();
+    wait_event(
+        &library,
+        |event| matches!(event, LibraryEvent::Unlinked { request_id, error: None } if *request_id == request),
+    );
+    // Process death after linked.json was saved, before library.json was.
+    verso_core::store::atomic_bytes(&data.join("library.json"), &old_index).unwrap();
+    drop(library);
+    drop(app);
+
+    let app = App::new(
+        AppConfig {
+            files_dir: dir.path().join("files").display().to_string(),
+            cache_dir: dir.path().join("cache").display().to_string(),
+        },
+        TestWaker::new(),
+    )
+    .unwrap();
+    app.set_book_source(Some(files.clone())).unwrap();
+    let library = app.library().unwrap();
+    until("the unrouted linked book retired", || {
+        library.worker().current().books.iter().find(|b| b.id == book.id).is_some_and(|b| !b.available)
+    });
+    assert!(library.linked_folders().unwrap().is_empty());
+    let back = update(&library, vec![root]).remove(0);
+    assert_eq!(back.id, book.id);
+    assert_eq!(back.annotation_id, book.annotation_id);
 }

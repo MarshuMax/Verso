@@ -9,12 +9,16 @@ import android.os.ParcelFileDescriptor
 import android.provider.DocumentsContract
 import android.provider.OpenableColumns
 import app.versoreader.shared.core.AndroidBookSource
+import app.versoreader.shared.core.LinkedFolder
 import app.versoreader.shared.core.VersoLog
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.resume
 import kotlinx.coroutines.CancellableContinuation
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
@@ -31,9 +35,12 @@ class AndroidImporter(context: Context) : Importer {
     private val context = context.applicationContext
     private val incomingChannel = Channel<List<ImportSource>>(Channel.UNLIMITED)
     private val noticesChannel = Channel<ImportNotice>(Channel.UNLIMITED)
+    private val lateFolderChannel = Channel<FolderPick>(Channel.UNLIMITED)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     override val incoming: Flow<List<ImportSource>> = incomingChannel.receiveAsFlow()
     override val notices: Flow<ImportNotice> = noticesChannel.receiveAsFlow()
+    override val lateFolders: Flow<FolderPick> = lateFolderChannel.receiveAsFlow()
 
     private var pickerOwner: Any? = null
     private var pickerLauncher: (() -> Unit)? = null
@@ -85,11 +92,32 @@ class AndroidImporter(context: Context) : Importer {
         }
     }
 
-    /** The activity forwards the folder picker's result here. */
+    /**
+     * The activity forwards the folder picker's result here. With no pick waiting
+     * (the process died while the picker was open), a picked folder goes to
+     * [lateFolders] so the pick still links.
+     */
     fun onFolderResult(uri: Uri?) {
         val continuation = pendingFolder
         pendingFolder = null
-        if (continuation != null && continuation.isActive) continuation.resume(uri)
+        if (continuation != null && continuation.isActive) {
+            continuation.resume(uri)
+            return
+        }
+        if (uri == null) return
+        scope.launch {
+            try {
+                folderPick(uri)?.let { lateFolderChannel.trySend(it) }
+            } catch (e: Exception) {
+                VersoLog.w("Import", "handling a late folder pick for $uri failed: $e")
+            }
+        }
+    }
+
+    override suspend fun releaseFolder(folder: LinkedFolder) {
+        withContext(Dispatchers.IO) {
+            AndroidBookSource(context.contentResolver).releaseTree(Uri.parse(folder.uri))
+        }
     }
 
     /**

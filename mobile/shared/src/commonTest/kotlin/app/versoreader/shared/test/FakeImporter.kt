@@ -1,5 +1,6 @@
 package app.versoreader.shared.test
 
+import app.versoreader.shared.core.LinkedFolder
 import app.versoreader.shared.imports.FolderPick
 import app.versoreader.shared.imports.ImportDocument
 import app.versoreader.shared.imports.ImportNotice
@@ -19,19 +20,26 @@ class FakeImportSource(
 class FakeImporter : Importer {
     override val incoming = MutableSharedFlow<List<ImportSource>>(extraBufferCapacity = 16)
     override val notices = MutableSharedFlow<ImportNotice>(extraBufferCapacity = 16)
+    override val lateFolders = MutableSharedFlow<FolderPick>(extraBufferCapacity = 16)
     var picked: List<ImportSource> = emptyList()
     var folderPick: FolderPick? = null
+    val folderPickQueue = ArrayDeque<FolderPick?>()
     var folderPicksRequested = 0
     val unreadable = mutableSetOf<String>()
     val opened = mutableListOf<ImportSource>()
     val released = mutableListOf<ImportSource>()
+    val releasedFolders = mutableListOf<LinkedFolder>()
     private var nextFd = 10
 
     override suspend fun pickBooks(): List<ImportSource> = picked
 
     override suspend fun pickFolder(): FolderPick? {
         folderPicksRequested += 1
-        return folderPick
+        return if (folderPickQueue.isNotEmpty()) folderPickQueue.removeFirst() else folderPick
+    }
+
+    override suspend fun releaseFolder(folder: LinkedFolder) {
+        releasedFolders += folder
     }
 
     override suspend fun open(source: ImportSource): OpenedImport? {

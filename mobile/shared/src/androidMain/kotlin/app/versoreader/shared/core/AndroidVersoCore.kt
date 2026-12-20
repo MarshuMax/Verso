@@ -147,6 +147,7 @@ class AndroidVersoCore(
     private val pendingDetails = mutableMapOf<Long, CancellableContinuation<BookDetails?>>()
     private val pendingCovers = mutableMapOf<Long, CancellableContinuation<ByteArray?>>()
     private val pendingImports = mutableMapOf<Long, CancellableContinuation<ImportResult>>()
+    private val pendingUnlinks = mutableMapOf<Long, CancellableContinuation<Boolean>>()
 
     private val linkReplies = LinkReplies<LinkedReply>(LinkedReply.Failed(ImportError.WorkerGone))
 
@@ -241,12 +242,42 @@ class AndroidVersoCore(
         }
     }
 
-    override fun scanLinkedFolders(folders: List<LinkedFolder>?, retry: Boolean) {
-        scanner?.scan(folders, retry)
+    override fun scanLinkedFolders(folders: List<LinkedFolder>?, retry: Boolean, automatic: Boolean) {
+        scanner?.scan(folders, retry, automatic)
     }
 
     override fun stopLinkedScan() {
         scanner?.stop()
+    }
+
+    override suspend fun unlinkLinkedFolder(uri: String): Boolean {
+        val scanner = scanner ?: return unlinkOnDispatcher(uri)
+        // Stop handing over batches before removing the folder on the import thread; a running
+        // scan resumes afterwards.
+        return scanner.stopForUnlink {
+            val ok = unlinkOnDispatcher(uri)
+            if (ok) scanner.forget(uri)
+            ok
+        }
+    }
+
+    private suspend fun unlinkOnDispatcher(uri: String): Boolean = suspendCancellableCoroutine { continuation ->
+        val posted = dispatcher.post {
+            if (!continuation.isActive) return@post
+            val request = try {
+                library?.unlinkFolder(uri)?.toLong()
+            } catch (e: MobileException) {
+                VersoLog.e("VersoCore", "unlink_folder failed: $e")
+                null
+            }
+            if (request == null) {
+                if (continuation.isActive) continuation.resume(false)
+            } else {
+                pendingUnlinks[request] = continuation
+                continuation.invokeOnCancellation { pendingUnlinks.remove(request) }
+            }
+        }
+        if (!posted && continuation.isActive) continuation.resume(false)
     }
 
     override suspend fun requestCover(key: String, small: Boolean): ByteArray? =
@@ -626,7 +657,7 @@ class AndroidVersoCore(
             null
         }
         // Any of them may have it when its own isn't known.
-        scanner?.scan(folders?.takeIf { it.isNotEmpty() }, retry = false)
+        scanner?.scan(folders?.takeIf { it.isNotEmpty() }, retry = false, automatic = true)
     }
 
     /** Called for every wake: the folders are known once the import thread has read them. */
@@ -642,7 +673,7 @@ class AndroidVersoCore(
             emptyList()
         }
         scannedAtStart = true
-        if (folders.isNotEmpty()) scanner?.scan(null, retry = false)
+        if (folders.isNotEmpty()) scanner?.scan(null, retry = false, automatic = true)
     }
 
     private fun closeFd(fd: Int) {
@@ -687,6 +718,8 @@ class AndroidVersoCore(
                 if (it.isActive) it.resume(ImportResult.Failed(ImportError.WorkerGone))
             }
             pendingImports.clear()
+            pendingUnlinks.values.forEach { if (it.isActive) it.resume(false) }
+            pendingUnlinks.clear()
             linkReplies.failAll()
             try {
                 // Saves the open book, if any.
@@ -904,8 +937,15 @@ class AndroidVersoCore(
                 // The snapshot carries the resulting books.
                 is RustLibraryEvent.Linked -> linkReplies.answer(
                     event.requestId.toLong(),
-                    LinkedReply.Saved(event.failures.map { it.toModel() }, event.waiting.toInt()),
+                    LinkedReply.Saved(
+                        event.failures.map { it.toModel() },
+                        event.waiting.toInt(),
+                        event.found.toInt(),
+                    ),
                 )
+                is RustLibraryEvent.Unlinked -> pendingUnlinks.remove(event.requestId.toLong())?.let {
+                    if (it.isActive) it.resume(event.error == null)
+                }
                 is RustLibraryEvent.LinkedRead ->
                     scanner?.onRead(event.remaining.toLong(), event.failures.map { it.toModel() }, event.error?.toModel())
                 is RustLibraryEvent.Imported -> {
@@ -946,6 +986,8 @@ class AndroidVersoCore(
                     if (it.isActive) it.resume(ImportResult.Failed(ImportError.WorkerGone))
                 }
                 pendingImports.clear()
+                pendingUnlinks.values.forEach { if (it.isActive) it.resume(false) }
+                pendingUnlinks.clear()
                 linkReplies.failAll()
             }
             else -> {}
@@ -1200,6 +1242,7 @@ private fun RustBookItem.toModel() = BookItem(
     format = format,
     coverKey = coverKey,
     available = available,
+    linked = linked,
 )
 
 private fun LibrarySort.toRust(): RustLibrarySort = when (this) {
@@ -1312,7 +1355,7 @@ private fun RustLibraryEvent.toModel(): LibraryEvent = when (this) {
     is RustLibraryEvent.Listing -> LibraryEvent.Listing(requestId.toLong(), listing.toModel())
     is RustLibraryEvent.Details -> LibraryEvent.Details(requestId.toLong(), details.toModel())
     is RustLibraryEvent.Linked, is RustLibraryEvent.LinkedRead, is RustLibraryEvent.Imported,
-    is RustLibraryEvent.ImportFailed,
+    is RustLibraryEvent.ImportFailed, is RustLibraryEvent.Unlinked,
     -> error("import replies are handled directly")
     is RustLibraryEvent.Cover -> error("cover replies are handled directly")
     is RustLibraryEvent.Deleted -> LibraryEvent.Deleted(

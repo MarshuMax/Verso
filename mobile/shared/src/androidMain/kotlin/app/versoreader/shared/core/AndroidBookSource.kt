@@ -18,6 +18,15 @@ class AndroidBookSource(internal val resolver: ContentResolver) : BookSource {
         return LinkedFolder(tree.toString(), authority, label)
     }
 
+    /** Releases a folder's persisted read grant after the core saved its unlink. */
+    fun releaseTree(tree: Uri) {
+        try {
+            resolver.releasePersistableUriPermission(tree, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        } catch (e: Exception) {
+            VersoLog.w("BookSource", "releasing URI grant for $tree failed: $e")
+        }
+    }
+
     private fun document(treeUri: String, documentId: String): Uri {
         val tree = Uri.parse(treeUri)
         require(tree.scheme == ContentResolver.SCHEME_CONTENT && DocumentsContract.isTreeUri(tree))

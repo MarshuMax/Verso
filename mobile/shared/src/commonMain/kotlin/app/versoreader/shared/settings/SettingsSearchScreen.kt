@@ -113,10 +113,11 @@ internal fun SettingsSearchScreen(
     actions: SettingsActions,
     language: AppLanguageState = AppLanguageState(),
     version: String = "",
+    discovery: DiscoverySettings = DiscoverySettings(),
 ) {
     val strings = LocalStrings.current
-    val entries = remember(strings, settings, fonts, origin, language, version) {
-        settingsSearchEntries(strings, settings, fonts, origin, language, version)
+    val entries = remember(strings, settings, fonts, origin, language, version, discovery) {
+        settingsSearchEntries(strings, settings, fonts, origin, language, version, discovery)
     }
     val results = remember(entries, query) { searchSettings(entries, query) }
     val popular = remember(entries) { popularSettings(entries) }

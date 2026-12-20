@@ -163,6 +163,8 @@ internal fun SettingRow.searchValue(strings: Strings): String = when (this) {
     is SettingSwitch -> strings.t(if (checked) "settings-switch-on" else "settings-switch-off")
     is SettingInfo -> value.resolve(strings)
     is SettingLink -> hint?.resolve(strings) ?: url
+    is SettingAction -> value?.resolve(strings) ?: hint?.resolve(strings).orEmpty()
+    is SettingFolder -> hint?.resolve(strings).orEmpty()
     is SettingHeading, is SettingNote, is SettingParagraph -> ""
 }
 
@@ -173,6 +175,7 @@ internal fun settingsSearchEntries(
     origin: SettingsOrigin = SettingsOrigin(),
     language: AppLanguageState = AppLanguageState(),
     version: String = "",
+    discovery: DiscoverySettings = DiscoverySettings(),
 ): List<SettingsSearchEntry> {
     val entries = mutableListOf<SettingsSearchEntry>()
     val seen = mutableSetOf(SettingsPage.Root.id)
@@ -212,7 +215,7 @@ internal fun settingsSearchEntries(
 
     fun addPage(page: SettingsPage, parentPath: List<String>, groupIcon: SettingIcon?, linkRow: SettingPageRow) {
         if (!seen.add(page.id)) return
-        val data = settingsPage(page, settings, fonts, origin, language, version)
+        val data = settingsPage(page, settings, fonts, origin, language, version, discovery)
         pageEntry(SettingsTarget.Page(page), data.title, linkRow, parentPath, groupIcon)
         val childPath = parentPath + data.title.resolve(strings)
         for (row in data.rows) {
@@ -222,13 +225,14 @@ internal fun settingsSearchEntries(
                     SettingsTarget.Dictionaries -> pageEntry(target, row.name, row, childPath, groupIcon)
                 }
                 is SettingHeading, is SettingNote, is SettingParagraph -> Unit
-                is SettingChoice, is SettingRange, is SettingStepper, is SettingSwitch, is SettingInfo, is SettingLink ->
-                    rowEntry(page, row, childPath, groupIcon)
+                is SettingChoice, is SettingRange, is SettingStepper, is SettingSwitch, is SettingInfo, is SettingLink,
+                is SettingAction, is SettingFolder,
+                -> rowEntry(page, row, childPath, groupIcon)
             }
         }
     }
 
-    val root = settingsPage(SettingsPage.Root, settings, fonts, origin, language, version)
+    val root = settingsPage(SettingsPage.Root, settings, fonts, origin, language, version, discovery)
     for (row in root.rows) {
         if (row !is SettingPageRow) continue
         when (val target = row.target) {

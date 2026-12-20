@@ -47,13 +47,19 @@ import app.versoreader.shared.design.VersoTheme
 import app.versoreader.shared.dictionaries.DictionariesActions
 import app.versoreader.shared.dictionaries.DictionariesScreen
 import app.versoreader.shared.dictionaries.DictionariesViewModel
+import app.versoreader.shared.discovery.DiscoveryNotice
+import app.versoreader.shared.discovery.DiscoveryViewModel
+import app.versoreader.shared.design.VersoConfirmation
 import app.versoreader.shared.firstlaunch.FirstLaunchScreen
 import app.versoreader.shared.firstlaunch.FirstLaunchViewModel
 import app.versoreader.shared.home.HomeScreen
 import app.versoreader.shared.home.HomeUiState
 import app.versoreader.shared.home.HomeViewModel
 import app.versoreader.shared.i18n.LocalStrings
+import app.versoreader.shared.i18n.isolateBidi
+import app.versoreader.shared.i18n.safeDisplayName
 import app.versoreader.shared.i18n.tr
+import app.versoreader.shared.imports.FolderPick
 import app.versoreader.shared.imports.ImportDialogs
 import app.versoreader.shared.imports.ImportViewModel
 import app.versoreader.shared.imports.Importer
@@ -70,6 +76,7 @@ import app.versoreader.shared.reader.ReaderViewModel
 import app.versoreader.shared.reader.isLight
 import app.versoreader.shared.reader.paper
 import app.versoreader.shared.reader.readerFailureSpec
+import app.versoreader.shared.settings.SettingIds
 import app.versoreader.shared.settings.SettingsActions
 import app.versoreader.shared.settings.SettingsPage
 import app.versoreader.shared.settings.SettingsScreen
@@ -164,6 +171,10 @@ fun App(
                         key = "import:$coreKey",
                         factory = viewModelFactory { initializer { ImportViewModel(core, importer) } },
                     )
+                    val discoveryViewModel: DiscoveryViewModel = viewModel(
+                        key = "discovery:$coreKey",
+                        factory = viewModelFactory { initializer { DiscoveryViewModel(core, importer) } },
+                    )
                     val firstLaunchViewModel: FirstLaunchViewModel = viewModel(
                         key = "first-launch:$coreKey",
                         factory = viewModelFactory {
@@ -196,12 +207,30 @@ fun App(
                     val dictionariesState by dictionariesViewModel.state.collectAsState()
                     val libraryState by libraryViewModel.state.collectAsState()
                     val importState by importViewModel.state.collectAsState()
+                    val discoveryState by discoveryViewModel.state.collectAsState()
                     val firstLaunchState by firstLaunchViewModel.state.collectAsState()
                     val readerState by readerViewModel.state.collectAsState()
                     val annotationState by readerViewModel.annotations.collectAsState()
                     val settingsState by settingsViewModel.state.collectAsState()
                     val phoneSettings by settingsViewModel.settings.collectAsState()
                     val availableFonts by settingsViewModel.fonts.collectAsState()
+                    LaunchedEffect(importer) {
+                        importer.lateFolders.collect { pick ->
+                            when (pick) {
+                                is FolderPick.Linked -> {
+                                    discoveryViewModel.onFolderPicked(pick)
+                                    firstLaunchViewModel.folderLinked()
+                                }
+                                is FolderPick.Temporary -> {
+                                    if (firstLaunchViewModel.state.value.show == true) {
+                                        firstLaunchViewModel.folderTemporary(pick.name)
+                                    } else {
+                                        discoveryViewModel.onFolderPicked(pick)
+                                    }
+                                }
+                            }
+                        }
+                    }
                     val readerActions = remember(readerViewModel, dictionariesViewModel, settingsViewModel) {
                         ReaderActions(
                             onTap = readerViewModel::onTap,
@@ -451,7 +480,9 @@ fun App(
                                     Destination.Settings -> {
                                         val page = requireNotNull(target.page)
                                         val depth = requireNotNull(target.settings).depth
-                                        val settingsActions = remember(settingsViewModel, dictionariesViewModel) {
+                                        val settingsActions = remember(
+                                            settingsViewModel, dictionariesViewModel, discoveryViewModel,
+                                        ) {
                                             SettingsActions(
                                                 onBack = settingsViewModel::back,
                                                 onOpenPage = settingsViewModel::openPage,
@@ -472,6 +503,15 @@ fun App(
                                                 onToggle = settingsViewModel::onToggle,
                                                 onOpenLink = { url -> linkFailed = !linkOpener.open(url) },
                                                 onMarkFinished = settingsViewModel::finishMark,
+                                                onAction = { id ->
+                                                    when (id) {
+                                                        SettingIds.DiscoveryAddFolder -> discoveryViewModel.addFolder()
+                                                        SettingIds.DiscoveryRescan -> discoveryViewModel.rescan()
+                                                        SettingIds.DiscoveryStop -> discoveryViewModel.stop()
+                                                    }
+                                                },
+                                                onReconnectFolder = discoveryViewModel::reconnectFolder,
+                                                onUnlinkFolder = discoveryViewModel::askUnlink,
                                             )
                                         }
                                         pages.SaveableStateProvider(settingsScrollKey(page, depth)) {
@@ -485,6 +525,7 @@ fun App(
                                                     actions = settingsActions,
                                                     language = language,
                                                     version = appVersion,
+                                                    discovery = discoveryState.settings,
                                                 )
                                             } else {
                                                 SettingsScreen(
@@ -498,6 +539,7 @@ fun App(
                                                     mark = settingsState.mark?.takeIf {
                                                         it.page == page && it.depth == depth
                                                     },
+                                                    discovery = discoveryState.settings,
                                                 )
                                             }
                                         }
@@ -513,6 +555,10 @@ fun App(
                                                     libraryViewModel, openBook, importViewModel::importFromPicker,
                                                     statsViewModel::open, dictionariesViewModel::open,
                                                     settingsViewModel::openRoot,
+                                                    onOpenDiscovery = {
+                                                        homeViewModel.onDiscoveryOpened()
+                                                        settingsViewModel.openFilesAndDiscovery()
+                                                    },
                                                 )
                                             }
                                         }
@@ -536,6 +582,34 @@ fun App(
                             text = { Text(tr("reader-error-external-link-failed")) },
                             confirmButton = {
                                 TextButton(onClick = { linkFailed = false }) { Text(tr("common-done")) }
+                            },
+                        )
+                    }
+                    discoveryState.pendingUnlink?.let { folder ->
+                        val label = safeDisplayName(folder.label).ifBlank { tr("discovery-folder-unnamed") }
+                        VersoConfirmation(
+                            title = tr("discovery-unlink-title"),
+                            message = tr("discovery-unlink-body", mapOf("name" to isolateBidi(label))),
+                            confirmLabel = tr("discovery-unlink-confirm"),
+                            cancelLabel = tr("common-cancel"),
+                            onDismiss = discoveryViewModel::cancelUnlink,
+                            onConfirm = discoveryViewModel::confirmUnlink,
+                        )
+                    }
+                    discoveryState.notice?.let { notice ->
+                        val (title, body) = when (notice) {
+                            is DiscoveryNotice.TemporaryFolder -> tr("first-launch-temporary-title") to tr(
+                                "first-launch-temporary-body",
+                                mapOf("name" to isolateBidi(safeDisplayName(notice.name))),
+                            )
+                            DiscoveryNotice.UnlinkFailed -> null to tr("discovery-unlink-failed")
+                        }
+                        AlertDialog(
+                            onDismissRequest = discoveryViewModel::dismissNotice,
+                            title = title?.let { { Text(it) } },
+                            text = { Text(body) },
+                            confirmButton = {
+                                TextButton(onClick = discoveryViewModel::dismissNotice) { Text(tr("common-done")) }
                             },
                         )
                     }
@@ -578,6 +652,7 @@ private fun TabContent(
     onOpenStats: () -> Unit,
     onOpenDictionaries: () -> Unit,
     onOpenSettings: () -> Unit,
+    onOpenDiscovery: () -> Unit,
 ) {
     when (tab) {
         Tab.Home -> HomeScreen(
@@ -588,6 +663,7 @@ private fun TabContent(
             onOpenStats = onOpenStats,
             onOpenDictionaries = onOpenDictionaries,
             onOpenSettings = onOpenSettings,
+            onOpenDiscovery = onOpenDiscovery,
         )
         Tab.Library -> LibraryScreen(
             state = libraryState,

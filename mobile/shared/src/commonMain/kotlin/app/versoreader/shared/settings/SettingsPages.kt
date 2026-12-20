@@ -4,9 +4,17 @@ import app.versoreader.shared.core.AppLanguageState
 import app.versoreader.shared.core.AppearanceMode
 import app.versoreader.shared.core.AppearancePalette
 import app.versoreader.shared.core.FOLLOW_PHONE
+import app.versoreader.shared.core.LinkedFolder
+import app.versoreader.shared.core.LinkedFolderScan
+import app.versoreader.shared.core.LinkedProblem
+import app.versoreader.shared.core.LinkedScan
+import app.versoreader.shared.core.LinkedStep
 import app.versoreader.shared.core.PhoneSettings
 import app.versoreader.shared.core.Strings
 import app.versoreader.shared.core.Theme
+import app.versoreader.shared.i18n.isolateBidi
+import app.versoreader.shared.i18n.safeDisplayName
+import app.versoreader.shared.imports.importErrorSpec
 import kotlin.math.roundToInt
 
 /** Stable page ids; navigation and settings search address pages by these. */
@@ -22,16 +30,19 @@ enum class SettingsPage(val id: String) {
     License("license"),
     Credits("credits"),
     Search("search"),
+    HomeAndLibrary("home-library"),
+    FilesAndDiscovery("storage"),
+    SkippedFiles("skipped"),
 }
 
-enum class SettingKind { Page, Switch, Choice, Range, Stepper, Heading, Note, Paragraph, Info, Link }
+enum class SettingKind { Page, Switch, Choice, Range, Stepper, Heading, Note, Paragraph, Info, Link, Action, Folder }
 
 /** How a choice is drawn. [Menu] is for a list whose length isn't known, such as fonts. */
 enum class ChoiceLook { Chips, Menu, List, ThemeCards }
 
 enum class SettingIcon {
     BookOpen, Typeface, BookText, BookA, Palette, Languages, HelpCircle, Info, ScrollText, Heart,
-    Sun, Moon, Smartphone, Monitor, ExternalLink,
+    Sun, Moon, Smartphone, Monitor, ExternalLink, Library, Folder, File, Refresh, Trash, Close,
 }
 
 /** A localized message, or a proper name such as a font family that is not translated. */
@@ -39,12 +50,15 @@ sealed interface SettingText {
     data class Key(val id: String, val args: Map<String, String> = emptyMap()) : SettingText
     data class Raw(val value: String) : SettingText
     data class Combine(val parts: List<SettingText>, val separator: String = " · ") : SettingText
+    /** A localized plural message selected by its count. */
+    data class Count(val id: String, val count: Int) : SettingText
 }
 
 internal fun SettingText.resolve(strings: Strings): String = when (this) {
     is SettingText.Key -> if (args.isEmpty()) strings.t(id) else strings.fmt(id, args)
     is SettingText.Raw -> value
     is SettingText.Combine -> parts.joinToString(separator) { it.resolve(strings) }
+    is SettingText.Count -> strings.count(id, count.toLong())
 }
 
 /** Where Settings was opened from; later phases add rows for an open book when it came from the reader. */
@@ -193,6 +207,43 @@ data class SettingLink(
     override val kind: SettingKind = SettingKind.Link
 }
 
+/** A button-like settings row. [id] is the action key sent to the screen's actions. */
+data class SettingAction(
+    override val id: String,
+    override val name: SettingText,
+    val icon: SettingIcon? = null,
+    val value: SettingText? = null,
+    override val hint: SettingText? = null,
+    override val words: String? = null,
+    val primary: Boolean = false,
+    val enabled: Boolean = true,
+    val destructive: Boolean = false,
+) : SettingRow {
+    override val kind: SettingKind = SettingKind.Action
+}
+
+/** One chosen folder with its scan state; tapping opens reconnect and unlink actions. */
+data class SettingFolder(
+    override val id: String,
+    override val name: SettingText,
+    val folder: LinkedFolder,
+    override val hint: SettingText? = null,
+    val canReconnect: Boolean = false,
+    override val words: String? = null,
+) : SettingRow {
+    override val kind: SettingKind = SettingKind.Folder
+}
+
+/** The current chosen-folder and discovery state for building and searching its rows. */
+data class DiscoverySettings(
+    val folders: List<LinkedFolder> = emptyList(),
+    val scan: LinkedScan = LinkedScan(),
+    val bookCount: Int? = null,
+    val linkedBooks: Int? = null,
+    val managedBooks: Int? = null,
+    val busy: Boolean = false,
+)
+
 data class SettingsPageData(
     val page: SettingsPage,
     val title: SettingText,
@@ -220,6 +271,14 @@ internal object SettingIds {
     const val LayoutNote = "layout-note"
     const val AppearanceNote = "appearance-note"
     const val LanguageNote = "language-note"
+    const val DiscoveryAddFolder = "discovery-add-folder"
+    const val DiscoveryRescan = "discovery-rescan"
+    const val DiscoveryStop = "discovery-stop"
+    const val DiscoverySkipped = "discovery-skipped"
+    const val DiscoveryOriginals = "discovery-originals"
+    const val DiscoveryCopies = "discovery-copies"
+    const val DiscoveryScanError = "discovery-scan-error"
+    const val DiscoveryNoFolders = "discovery-no-folders"
 }
 
 internal const val SOURCE_URL = "https://github.com/ShaderCompilation/Verso"
@@ -288,9 +347,17 @@ fun settingsPage(
     origin: SettingsOrigin = SettingsOrigin(),
     language: AppLanguageState = AppLanguageState(),
     version: String = "",
+    discovery: DiscoverySettings = DiscoverySettings(),
 ): SettingsPageData =
     when (page) {
-        SettingsPage.Root -> SettingsPageData(page, key("settings-title"), rootRows(settings, language))
+        SettingsPage.Root -> SettingsPageData(page, key("settings-title"), rootRows(settings, language, discovery))
+        SettingsPage.HomeAndLibrary -> SettingsPageData(
+            page, key("settings-home-library"), homeAndLibraryRows(discovery),
+        )
+        SettingsPage.FilesAndDiscovery -> SettingsPageData(
+            page, key("discovery-title"), filesAndDiscoveryRows(discovery),
+        )
+        SettingsPage.SkippedFiles -> SettingsPageData(page, key("discovery-skipped-title"), emptyList())
         SettingsPage.Reading -> SettingsPageData(
             page, key("settings-reading"), settings?.let(::readingRows).orEmpty(),
         )
@@ -311,7 +378,11 @@ fun settingsPage(
         SettingsPage.Search -> SettingsPageData(page, key("settings-search"), emptyList())
     }
 
-private fun rootRows(settings: PhoneSettings?, language: AppLanguageState): List<SettingRow> = listOf(
+private fun rootRows(
+    settings: PhoneSettings?,
+    language: AppLanguageState,
+    discovery: DiscoverySettings,
+): List<SettingRow> = listOf(
     SettingPageRow(
         id = SettingsPage.Reading.id,
         name = key("settings-reading"),
@@ -337,6 +408,14 @@ private fun rootRows(settings: PhoneSettings?, language: AppLanguageState): List
         target = SettingsTarget.Page(SettingsPage.Appearance),
     ),
     SettingPageRow(
+        id = SettingsPage.HomeAndLibrary.id,
+        name = key("settings-home-library"),
+        hint = key("settings-home-library-hint"),
+        icon = SettingIcon.Library,
+        words = "settings-words-home-library",
+        target = SettingsTarget.Page(SettingsPage.HomeAndLibrary),
+    ),
+    SettingPageRow(
         id = SettingIds.Dictionaries,
         name = key("dictionaries-title"),
         hint = key("settings-dictionaries-hint"),
@@ -353,6 +432,137 @@ private fun rootRows(settings: PhoneSettings?, language: AppLanguageState): List
         target = SettingsTarget.Page(SettingsPage.HelpAndAbout),
     ),
 )
+
+private fun countText(id: String, count: Int): SettingText = SettingText.Count(id, count)
+
+private fun homeAndLibraryRows(discovery: DiscoverySettings): List<SettingRow> = listOf(
+    SettingHeading("home-library-books-heading", key("discovery-section-books")),
+    SettingPageRow(
+        id = SettingsPage.FilesAndDiscovery.id,
+        name = key("discovery-title"),
+        value = countText("discovery-books", discovery.bookCount ?: 0),
+        icon = SettingIcon.Folder,
+        words = "settings-words-files-discovery",
+        target = SettingsTarget.Page(SettingsPage.FilesAndDiscovery),
+    ),
+)
+
+private fun folderName(folder: LinkedFolder): SettingText {
+    val safe = safeDisplayName(folder.label)
+    return if (safe.isBlank()) key("discovery-folder-unnamed") else SettingText.Raw(isolateBidi(safe))
+}
+
+private fun folderStatus(scan: LinkedFolderScan?): SettingText = when {
+    scan == null -> key("discovery-folder-not-scanned")
+    scan.step == LinkedStep.Waiting -> key("discovery-folder-waiting")
+    scan.step == LinkedStep.Listing -> key("discovery-folder-listing", "count" to scan.files.toString())
+    scan.step == LinkedStep.Stopped -> key("discovery-folder-stopped")
+    scan.problem != null -> when (scan.problem) {
+        LinkedProblem.Access -> key("discovery-folder-access")
+        LinkedProblem.Missing -> key("discovery-folder-missing")
+        LinkedProblem.Unavailable -> key("discovery-folder-unavailable")
+        LinkedProblem.TimedOut -> key("discovery-folder-timed-out")
+        LinkedProblem.Loading -> key("discovery-folder-loading")
+        LinkedProblem.Partial -> key("discovery-folder-partial")
+        LinkedProblem.NotSaved -> key("discovery-folder-not-saved")
+    }
+    else -> key("discovery-folder-done")
+}
+
+private fun filesAndDiscoveryRows(discovery: DiscoverySettings): List<SettingRow> = buildList {
+    val scan = discovery.scan
+    val heading = if (scan.running) {
+        key("discovery-finding", "count" to scan.found.toString())
+    } else {
+        countText("discovery-books", discovery.bookCount ?: 0)
+    }
+    add(SettingHeading("discovery-status", heading))
+    if (scan.error != null) {
+        add(SettingNote(SettingIds.DiscoveryScanError, key("discovery-scan-error")))
+    }
+    if (scan.running) {
+        add(
+            SettingAction(
+                id = SettingIds.DiscoveryStop,
+                name = key("discovery-stop"),
+                icon = SettingIcon.Close,
+                words = "discovery-words-stop",
+            ),
+        )
+    } else if (discovery.folders.isNotEmpty()) {
+        add(
+            SettingAction(
+                id = SettingIds.DiscoveryRescan,
+                name = key("discovery-rescan"),
+                icon = SettingIcon.Refresh,
+                words = "discovery-words-rescan",
+                enabled = !discovery.busy,
+            ),
+        )
+    }
+    add(
+        SettingAction(
+            id = SettingIds.DiscoveryAddFolder,
+            name = key("discovery-add-folder"),
+            icon = SettingIcon.Folder,
+            words = "discovery-words-add-folder",
+            primary = discovery.folders.isEmpty(),
+            enabled = !discovery.busy,
+        ),
+    )
+    if (scan.failed > 0 || scan.failures.isNotEmpty()) {
+        add(
+            SettingPageRow(
+                id = SettingIds.DiscoverySkipped,
+                name = key("discovery-skipped-title"),
+                value = countText("discovery-skipped-count", scan.failed),
+                icon = SettingIcon.File,
+                words = "discovery-words-skipped",
+                target = SettingsTarget.Page(SettingsPage.SkippedFiles),
+            ),
+        )
+    }
+    add(SettingHeading("discovery-folders-heading", key("discovery-section-folders")))
+    if (discovery.folders.isEmpty()) {
+        add(SettingNote(SettingIds.DiscoveryNoFolders, key("discovery-no-folders")))
+    } else {
+        val scans = scan.folders.associateBy { it.folder.uri }
+        for (folder in discovery.folders) {
+            val info = scans[folder.uri]
+            add(
+                SettingFolder(
+                    id = "discovery-folder:${folder.uri}",
+                    name = folderName(folder),
+                    folder = folder,
+                    hint = folderStatus(info),
+                    canReconnect = info?.problem?.passing == false,
+                    words = "discovery-words-folder",
+                ),
+            )
+        }
+    }
+    add(SettingHeading("discovery-books-heading", key("discovery-section-books")))
+    add(
+        SettingInfo(
+            id = SettingIds.DiscoveryOriginals,
+            name = key("discovery-originals"),
+            value = countText("discovery-books", discovery.linkedBooks ?: 0),
+            icon = SettingIcon.Folder,
+            hint = key("discovery-originals-hint"),
+            words = "discovery-words-originals",
+        ),
+    )
+    add(
+        SettingInfo(
+            id = SettingIds.DiscoveryCopies,
+            name = key("discovery-copies"),
+            value = countText("discovery-books", discovery.managedBooks ?: 0),
+            icon = SettingIcon.File,
+            hint = key("discovery-copies-hint"),
+            words = "discovery-words-copies",
+        ),
+    )
+}
 
 private fun readingRows(settings: PhoneSettings): List<SettingRow> {
     val font = settings.typography.font.ifBlank { "Lora" }

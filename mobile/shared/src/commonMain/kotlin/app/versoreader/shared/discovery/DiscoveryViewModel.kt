@@ -1,0 +1,189 @@
+package app.versoreader.shared.discovery
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import app.versoreader.shared.core.LinkedFolder
+import app.versoreader.shared.core.VersoCore
+import app.versoreader.shared.imports.FolderPick
+import app.versoreader.shared.imports.Importer
+import app.versoreader.shared.settings.DiscoverySettings
+import kotlin.coroutines.cancellation.CancellationException
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/** A one-off message from choosing or unlinking a folder. */
+sealed interface DiscoveryNotice {
+    data class TemporaryFolder(val name: String) : DiscoveryNotice
+    data object UnlinkFailed : DiscoveryNotice
+}
+
+data class DiscoveryUiState(
+    val settings: DiscoverySettings = DiscoverySettings(),
+    val adding: Boolean = false,
+    val unlinking: String? = null,
+    /** A folder waiting for the unlink confirmation. */
+    val pendingUnlink: LinkedFolder? = null,
+    val notice: DiscoveryNotice? = null,
+)
+
+/**
+ * Owns the chosen folders, their scans, skipped files and unlinking for Files
+ * and discovery and Home's discovery notice. The core owns the durable state.
+ */
+class DiscoveryViewModel(
+    private val core: VersoCore,
+    private val importer: Importer,
+) : ViewModel() {
+    private val _state = MutableStateFlow(DiscoveryUiState())
+    val state: StateFlow<DiscoveryUiState> = _state.asStateFlow()
+
+    private fun edit(transform: (DiscoveryUiState) -> DiscoveryUiState) {
+        _state.update { current ->
+            val next = transform(current)
+            next.copy(settings = next.settings.copy(busy = next.adding || next.unlinking != null))
+        }
+    }
+
+    init {
+        viewModelScope.launch { refreshFolders() }
+        viewModelScope.launch {
+            core.linkedScan.collect { scan ->
+                val wasRunning = _state.value.settings.scan.running
+                edit { it.copy(settings = it.settings.copy(scan = scan)) }
+                if (wasRunning && !scan.running) refreshFolders()
+            }
+        }
+        viewModelScope.launch {
+            core.librarySnapshot.collect { snapshot ->
+                val books = snapshot?.books?.filter { it.available }
+                val linked = books?.count { it.linked }
+                val managed = books?.let { all -> all.count { !it.linked } }
+                edit {
+                    it.copy(
+                        settings = it.settings.copy(
+                            bookCount = books?.size,
+                            linkedBooks = linked,
+                            managedBooks = managed,
+                        ),
+                    )
+                }
+            }
+        }
+    }
+
+    private suspend fun refreshFolders() {
+        val folders = try {
+            core.linkedFolders()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Throwable) {
+            return
+        }
+        edit { it.copy(settings = it.settings.copy(folders = folders)) }
+    }
+
+    /** Opens the system folder picker and links the chosen folder. */
+    fun addFolder() = pickFolder()
+
+    /** Opens the system folder picker to give a folder access again. */
+    fun reconnectFolder(folder: LinkedFolder) {
+        if (folder.uri.isBlank()) return
+        pickFolder()
+    }
+
+    private fun pickFolder() {
+        if (_state.value.adding) return
+        edit { it.copy(adding = true) }
+        viewModelScope.launch {
+            val pick = try {
+                importer.pickFolder()
+            } catch (e: CancellationException) {
+                edit { it.copy(adding = false) }
+                throw e
+            } catch (_: Throwable) {
+                null
+            }
+            edit { it.copy(adding = false) }
+            onFolderPicked(pick)
+        }
+    }
+
+    /** Handles a folder pick, including one that returned after the app restarted. */
+    fun onFolderPicked(pick: FolderPick?) {
+        when (pick) {
+            is FolderPick.Linked -> {
+                // Show the new folder at once; the scan's first reply saves it in the core.
+                edit { state ->
+                    val folders = if (state.settings.folders.any { it.uri == pick.folder.uri }) {
+                        state.settings.folders
+                    } else {
+                        state.settings.folders + pick.folder
+                    }
+                    state.copy(settings = state.settings.copy(folders = folders))
+                }
+                core.scanLinkedFolders(listOf(pick.folder))
+            }
+            is FolderPick.Temporary -> edit {
+                it.copy(notice = DiscoveryNotice.TemporaryFolder(pick.name))
+            }
+            null -> Unit
+        }
+    }
+
+    /** Scans every chosen folder again. */
+    fun rescan() {
+        core.scanLinkedFolders()
+    }
+
+    /** Stops the running scan; books found so far stay. */
+    fun stop() {
+        core.stopLinkedScan()
+    }
+
+    fun askUnlink(folder: LinkedFolder) {
+        if (_state.value.unlinking != null) return
+        edit { it.copy(pendingUnlink = folder) }
+    }
+
+    fun cancelUnlink() {
+        edit { it.copy(pendingUnlink = null) }
+    }
+
+    /** Unlinks after confirmation, releasing the platform grant only once the core saved it. */
+    fun confirmUnlink() {
+        val folder = _state.value.pendingUnlink ?: return
+        if (_state.value.unlinking != null) return
+        edit { it.copy(pendingUnlink = null, unlinking = folder.uri) }
+        viewModelScope.launch {
+            // Once confirmed, the unlink and its grant release must finish even if the view model goes.
+            val saved = withContext(NonCancellable) {
+                val ok = try {
+                    core.unlinkLinkedFolder(folder.uri)
+                } catch (_: Throwable) {
+                    false
+                }
+                if (ok) {
+                    try {
+                        importer.releaseFolder(folder)
+                    } catch (_: Throwable) {
+                        // The unlink is saved; a grant that couldn't be released only leaves access open.
+                    }
+                }
+                ok
+            }
+            if (!saved) edit { it.copy(notice = DiscoveryNotice.UnlinkFailed) }
+            // The core may have saved part of the change even when the full unlink failed.
+            refreshFolders()
+            edit { it.copy(unlinking = null) }
+        }
+    }
+
+    fun dismissNotice() {
+        edit { it.copy(notice = null) }
+    }
+}

@@ -58,6 +58,7 @@ import app.versoreader.shared.design.VersoIcons
 import app.versoreader.shared.design.VersoScene
 import app.versoreader.shared.design.sceneColors
 import app.versoreader.shared.i18n.isolateBidi
+import app.versoreader.shared.i18n.safeDisplayName
 import app.versoreader.shared.i18n.tr
 
 /** First launch: choose a folder, open a book, or skip into the empty library. */
@@ -144,7 +145,7 @@ fun FirstLaunchScreen(
                 Text(
                     tr(
                         "first-launch-temporary-body",
-                        mapOf("name" to isolateBidi(temporaryFolder)),
+                        mapOf("name" to isolateBidi(safeDisplayName(temporaryFolder))),
                     ),
                 )
             },

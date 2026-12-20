@@ -93,6 +93,15 @@ class AndroidImporterTest {
     }
 
     @Test
+    fun aFolderPickReturningAfterTheCallerIsGoneIsDeliveredLate() = runBlocking {
+        val importer = AndroidImporter(InstrumentationRegistry.getInstrumentation().targetContext)
+        val tree = DocumentsContract.buildTreeDocumentUri("app.versoreader.test.documents", "late")
+        importer.onFolderResult(tree)
+        val pick = withTimeout(5_000) { importer.lateFolders.first() }
+        assertEquals(true, pick is FolderPick.Temporary)
+    }
+
+    @Test
     fun aCancelledFolderPickReturnsNull() = runBlocking {
         val importer = AndroidImporter(InstrumentationRegistry.getInstrumentation().targetContext)
         importer.attachPicker("test", launch = {}, launchFolder = { importer.onFolderResult(null) })

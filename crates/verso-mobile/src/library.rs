@@ -45,6 +45,8 @@ pub struct BookItem {
     pub format: String,
     pub cover_key: Option<String>,
     pub available: bool,
+    /// True for a book read in place from a chosen folder; false for Verso's own copy.
+    pub linked: bool,
 }
 
 impl From<&Book> for BookItem {
@@ -62,6 +64,7 @@ impl From<&Book> for BookItem {
                 Cover::Pending | Cover::Unavailable(_) => None,
             },
             available: book.available,
+            linked: verso_core::library::source::is_linked(&book.path),
         }
     }
 }
@@ -253,6 +256,13 @@ pub enum LibraryEvent {
         failures: Vec<LinkFailure>,
         waiting: u32,
         stopped: bool,
+        /// Books accepted in this batch, kept even when `books` is held back while reading.
+        found: u32,
+    },
+    /// A chosen folder was unlinked and the change saved. Its files weren't touched.
+    Unlinked {
+        request_id: u64,
+        error: Option<ImportError>,
     },
     /// Some books added by name were read, or couldn't be. One with 0
     /// `remaining` always ends it, also after a stop or a hanging provider.
@@ -306,6 +316,7 @@ enum ImportJob {
     Restore,
     Import { request_id: u64, file: File, display_name: String, mime_type: Option<String> },
     Link { request_id: u64, listings: Vec<LinkedListing>, retry: bool, stops: u64 },
+    Unlink { request_id: u64, uri: String },
 }
 
 enum LibraryJob {
@@ -470,6 +481,10 @@ impl Library {
                 }
                 Some(ImportJob::Link { request_id, listings, retry, stops }) => {
                     discovery.reconcile(request_id, listings, retry, stops);
+                    true
+                }
+                Some(ImportJob::Unlink { request_id, uri }) => {
+                    discovery.unlink(request_id, uri);
                     true
                 }
             })
@@ -744,6 +759,17 @@ impl Library {
         self.guarded("Library::stop_linking", || {
             self.links.stop();
             Ok(())
+        })
+    }
+
+    /// Unlinks the chosen folder `uri` without touching its files. Its books
+    /// leave the library; their reading state, annotations and history stay and
+    /// come back when the folder is linked again. `Unlinked` follows once saved.
+    pub fn unlink_folder(&self, uri: String) -> Result<u64, MobileError> {
+        self.guarded("Library::unlink_folder", || {
+            let request_id = self.next_request();
+            self.import_jobs.send(ImportJob::Unlink { request_id, uri })?;
+            Ok(request_id)
         })
     }
 

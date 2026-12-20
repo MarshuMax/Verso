@@ -109,6 +109,10 @@ class SettingsViewModel(
     fun openReading(fixed: Boolean = false) =
         show(SettingsPage.Reading, SettingsOrigin(fromReader = true, fixedPage = fixed))
 
+    /** Opens Files and discovery directly, used by Home's discovery notice. */
+    fun openFilesAndDiscovery() =
+        show(SettingsPage.FilesAndDiscovery, SettingsOrigin())
+
     fun openPage(page: SettingsPage) {
         if (page == SettingsPage.Root) return openRoot()
         if (page == SettingsPage.Search) return

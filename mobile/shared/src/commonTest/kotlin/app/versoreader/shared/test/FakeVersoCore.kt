@@ -88,6 +88,11 @@ class FakeVersoCore : VersoCore {
     val linkedBooks = mutableMapOf<Pair<String, String>, BookItem>()
     val linkedBookQueries = mutableListOf<Pair<String, String>>()
     val linkedScans = mutableListOf<List<LinkedFolder>?>()
+    val linkedScanAutomatic = mutableListOf<Boolean>()
+    var stopLinkedScans = 0
+    val unlinkCalls = mutableListOf<String>()
+    var unlinkResult = true
+    var unlinkGate: CompletableDeferred<Unit>? = null
 
     override suspend fun linkedFolders(): List<LinkedFolder> = linkedFoldersList.toList()
 
@@ -96,11 +101,21 @@ class FakeVersoCore : VersoCore {
         return linkedBooks[authority to documentId]
     }
 
-    override fun scanLinkedFolders(folders: List<LinkedFolder>?, retry: Boolean) {
+    override fun scanLinkedFolders(folders: List<LinkedFolder>?, retry: Boolean, automatic: Boolean) {
         linkedScans += folders
+        linkedScanAutomatic += automatic
     }
 
-    override fun stopLinkedScan() = Unit
+    override fun stopLinkedScan() {
+        stopLinkedScans += 1
+    }
+
+    override suspend fun unlinkLinkedFolder(uri: String): Boolean {
+        unlinkCalls += uri
+        unlinkGate?.await()
+        if (unlinkResult) linkedFoldersList.removeAll { it.uri == uri }
+        return unlinkResult
+    }
 
     override suspend fun requestCover(key: String, small: Boolean): ByteArray? {
         nextCoverRequest += 1

@@ -138,6 +138,29 @@ object VersoIcons {
         "M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z",
         "M14 2v4a2 2 0 0 0 2 2h4",
     )
+    val Refresh = outline(
+        "RefreshCw",
+        "M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8",
+        "M21 3v5h-5",
+        "M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16",
+        "M8 16H3v5",
+    )
+    val Trash = outline(
+        "Trash2",
+        "M3 6h18",
+        "M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6",
+        "M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2",
+        "M10 11v6",
+        "M14 11v6",
+    )
+    val Scan = outline(
+        "ScanLine",
+        "M3 7V5a2 2 0 0 1 2-2h2",
+        "M17 3h2a2 2 0 0 1 2 2v2",
+        "M21 17v2a2 2 0 0 1-2 2h-2",
+        "M7 21H5a2 2 0 0 1-2-2v-2",
+        "M7 12h10",
+    )
 
     private fun outline(name: String, vararg paths: String): ImageVector = icon(name, paths.toList())
 

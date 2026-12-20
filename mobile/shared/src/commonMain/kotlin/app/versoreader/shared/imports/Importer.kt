@@ -29,6 +29,9 @@ interface Importer {
     /** Notices such as a Share that arrived with no importable content URI. */
     val notices: Flow<ImportNotice>
 
+    /** Folder picks that returned after the waiting caller was gone, such as after a restart. */
+    val lateFolders: Flow<FolderPick>
+
     /** Opens the system document picker for books; empty if the user cancelled. */
     suspend fun pickBooks(): List<ImportSource>
 
@@ -43,6 +46,9 @@ interface Importer {
 
     /** Releases any grant taken for [source] after its import finishes. */
     fun release(source: ImportSource) {}
+
+    /** Releases the persisted grant for a folder after the core has saved its unlink. */
+    suspend fun releaseFolder(folder: LinkedFolder) {}
 }
 
 /** One picked, shared or opened file, opaque to commonMain. */

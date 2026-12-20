@@ -107,9 +107,25 @@ impl Discovery {
         }
     }
 
-    /// Goes on reading what the last run only added by name.
+    /// Goes on reading what the last run only added by name, and retires books whose
+    /// routes are gone (for example after an unlink whose index save was interrupted).
     pub(crate) fn resume(&mut self) {
-        if !self.links.directory().is_ok_and(|d| !d.lock_unpoisoned().routes.is_empty()) {
+        let Ok(directory) = self.links.directory() else { return };
+        let routes = directory.lock_unpoisoned().clone();
+        let Ok(index) = self.worker.current_for_edit() else { return };
+        let unrouted: Vec<PathBuf> = index
+            .books
+            .iter()
+            .filter(|b| b.available && source::is_linked(&b.path) && !routes.routes.contains_key(&b.path))
+            .map(|b| b.path.clone())
+            .collect();
+        if !unrouted.is_empty()
+            && let Err(error) = Self::save_books(&self.worker, Vec::new(), unrouted)
+        {
+            log::warn!("retiring unrouted linked books: {error}");
+            return;
+        }
+        if routes.routes.is_empty() {
             return;
         }
         let Ok(index) = self.worker.current_for_edit() else { return };
@@ -141,12 +157,77 @@ impl Discovery {
         let event = match taken {
             Ok((books, failures, waiting)) => {
                 let stopped = self.links.stops() != stops;
+                let found = books.len() as u32;
                 let books = books.iter().map(Into::into).collect();
-                LibraryEvent::Linked { request_id, books, failures, waiting, stopped }
+                LibraryEvent::Linked { request_id, books, failures, waiting, stopped, found }
             }
             Err(error) => LibraryEvent::ImportFailed { request_id, error },
         };
         (self.post)(event);
+    }
+
+    /// Unlinks a chosen folder without touching its files. Routes it still shares
+    /// with another chosen folder stay; the rest leave the library as tombstones.
+    pub(crate) fn unlink(&mut self, request_id: u64, uri: String) {
+        self.save_read();
+        self.forget_stopped();
+        let result = self.take_unlink(&uri);
+        match result {
+            Ok(()) => {
+                if let Ok(directory) = self.links.directory() {
+                    let live = directory.lock_unpoisoned().clone();
+                    self.queue.retain(|item| live.routes.contains_key(&item.path));
+                }
+                if self.queue.is_empty() && self.reading {
+                    self.save_read();
+                }
+                (self.post)(LibraryEvent::Unlinked { request_id, error: None });
+            }
+            Err(error) => (self.post)(LibraryEvent::Unlinked { request_id, error: Some(error) }),
+        }
+    }
+
+    fn take_unlink(&mut self, uri: &str) -> Result<(), ImportError> {
+        let links = self.links.clone();
+        let live = links.directory().map_err(invalid)?;
+        let mut directory = live.lock_unpoisoned().clone();
+        let mut changed = false;
+        let mut missing = Vec::new();
+        {
+            let dir = Arc::make_mut(&mut directory);
+            if let Some(index) = dir.folders.iter().position(|folder| folder.uri == uri) {
+                dir.folders.remove(index);
+                changed = true;
+            }
+            let mut removed = Vec::new();
+            for (path, route) in dir.routes.iter_mut() {
+                if let Some(index) = route.grants.iter().position(|grant| grant == uri) {
+                    route.grants.remove(index);
+                    changed = true;
+                    if route.grants.is_empty() {
+                        removed.push(path.clone());
+                    }
+                }
+            }
+            for path in removed {
+                dir.routes.remove(&path);
+                missing.push(path);
+            }
+        }
+        let index = self.worker.current_for_edit().map_err(invalid)?;
+        for book in &index.books {
+            if book.available
+                && source::is_linked(&book.path)
+                && !directory.routes.contains_key(&book.path)
+                && !missing.contains(&book.path)
+            {
+                missing.push(book.path.clone());
+            }
+        }
+        if changed || !missing.is_empty() {
+            self.save(&directory, Vec::new(), missing)?;
+        }
+        Ok(())
     }
 
     fn take(

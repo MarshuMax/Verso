@@ -75,16 +75,17 @@ class RowAction(val label: String, val invoke: () -> Unit)
 @Composable
 fun VersoRow(
     title: String, hint: String? = null, icon: ImageVector? = null, enabled: Boolean = true,
-    action: RowAction? = null, onClick: () -> Unit,
+    action: RowAction? = null, showArrow: Boolean = true, onClick: () -> Unit,
 ) = VersoRow(
     title = AnnotatedString(title), hint = hint, icon = icon, enabled = enabled,
-    action = action, onClick = onClick,
+    action = action, showArrow = showArrow, onClick = onClick,
 )
 
 @Composable
 fun VersoRow(
     title: AnnotatedString, hint: String? = null, icon: ImageVector? = null, enabled: Boolean = true,
-    action: RowAction? = null, modifier: Modifier = Modifier, minHeight: Dp = 76.dp, onClick: () -> Unit,
+    action: RowAction? = null, modifier: Modifier = Modifier, minHeight: Dp = 76.dp,
+    showArrow: Boolean = true, onClick: () -> Unit,
 ) {
     Row(modifier, verticalAlignment = Alignment.CenterVertically) {
         val click = if (action == null) Modifier.clickable(enabled, role = Role.Button, onClick = onClick)
@@ -95,7 +96,9 @@ fun VersoRow(
         RowContent(
             title, hint, icon, enabled, Modifier.weight(1f).heightIn(min = minHeight).then(click), minHeight,
         ) {
-            if (action == null) DirectionIcon(VersoIcons.Next, null, MaterialTheme.colorScheme.primary)
+            if (action == null && showArrow) {
+                DirectionIcon(VersoIcons.Next, null, MaterialTheme.colorScheme.primary)
+            }
         }
         if (action != null) {
             IconButton(action.invoke, controlTarget, enabled = enabled) { Icon(VersoIcons.More, action.label) }

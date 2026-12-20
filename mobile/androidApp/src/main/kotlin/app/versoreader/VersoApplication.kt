@@ -77,8 +77,16 @@ class VersoApplication : Application() {
         linkOpener = AndroidLinkOpener(this)
         _displayOverrides.value = DebugHarness.displayOverrides(this)
         ProcessLifecycleOwner.get().lifecycle.addObserver(object : DefaultLifecycleObserver {
+            private var startedOnce = false
+
             override fun onStart(owner: LifecycleOwner) {
-                androidCore?.reader?.value?.foreground()
+                val core = androidCore
+                // Returning to the app may find files changed or a folder's grant gone.
+                if (startedOnce && core != null && !core.linkedScan.value.running) {
+                    core.scanLinkedFolders(automatic = true)
+                }
+                startedOnce = true
+                core?.reader?.value?.foreground()
             }
 
             override fun onStop(owner: LifecycleOwner) {

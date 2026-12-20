@@ -1,0 +1,223 @@
+package app.versoreader.shared.discovery
+
+import androidx.lifecycle.viewModelScope
+import app.versoreader.shared.core.BookItem
+import app.versoreader.shared.core.LibrarySnapshot
+import app.versoreader.shared.core.LinkedFolder
+import app.versoreader.shared.core.LinkedFolderScan
+import app.versoreader.shared.core.LinkedProblem
+import app.versoreader.shared.core.LinkedScan
+import app.versoreader.shared.core.LinkedStep
+import app.versoreader.shared.imports.FolderPick
+import app.versoreader.shared.test.FakeImporter
+import app.versoreader.shared.test.FakeReaderSession
+import app.versoreader.shared.test.FakeVersoCore
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
+import kotlin.test.AfterTest
+import kotlin.test.BeforeTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class DiscoveryViewModelTest {
+    private val dispatcher = StandardTestDispatcher()
+    private val folder = LinkedFolder("content://books/tree/novels", "books", "Novels")
+
+    @BeforeTest
+    fun setUp() {
+        Dispatchers.setMain(dispatcher)
+    }
+
+    @AfterTest
+    fun tearDown() {
+        Dispatchers.resetMain()
+    }
+
+    private fun book(id: String, linked: Boolean) = BookItem(
+        id = id,
+        title = id,
+        authors = "",
+        series = "",
+        seriesIndex = "",
+        seriesNumber = "",
+        format = "EPUB",
+        coverKey = null,
+        available = true,
+        linked = linked,
+    )
+
+    @Test
+    fun foldersAndOriginalAndCopyCountsFollowTheCore() = runTest(dispatcher) {
+        val core = FakeVersoCore().apply {
+            linkedFoldersList += folder
+            librarySnapshot.value = LibrarySnapshot(
+                revision = 1,
+                partial = false,
+                cached = false,
+                books = listOf(book("original", linked = true), book("copy", linked = false)),
+            )
+        }
+        val viewModel = DiscoveryViewModel(core, FakeImporter())
+        advanceUntilIdle()
+        val settings = viewModel.state.value.settings
+        assertEquals(listOf(folder), settings.folders)
+        assertEquals(2, settings.bookCount)
+        assertEquals(1, settings.linkedBooks)
+        assertEquals(1, settings.managedBooks)
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun addingAFolderScansItAndTemporaryAccessExplainsWhyNoFolderWasLinked() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val importer = FakeImporter().apply {
+            folderPickQueue.add(FolderPick.Linked(folder))
+            folderPickQueue.add(FolderPick.Temporary("Downloads"))
+        }
+        val viewModel = DiscoveryViewModel(core, importer)
+        advanceUntilIdle()
+        viewModel.addFolder()
+        advanceUntilIdle()
+        assertEquals(listOf<List<LinkedFolder>?>(listOf(folder)), core.linkedScans)
+        assertEquals(listOf(false), core.linkedScanAutomatic)
+
+        viewModel.addFolder()
+        advanceUntilIdle()
+        assertEquals(2, importer.folderPicksRequested)
+        assertEquals(DiscoveryNotice.TemporaryFolder("Downloads"), viewModel.state.value.notice)
+        viewModel.dismissNotice()
+        assertNull(viewModel.state.value.notice)
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun aLateFolderPickIsLinkedLikeOneFromTheOpenPage() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val viewModel = DiscoveryViewModel(core, FakeImporter())
+        advanceUntilIdle()
+        viewModel.onFolderPicked(FolderPick.Linked(folder))
+        advanceUntilIdle()
+        assertEquals(listOf<List<LinkedFolder>?>(listOf(folder)), core.linkedScans)
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun reconnectingAFolderPicksAndScansItAgain() = runTest(dispatcher) {
+        val core = FakeVersoCore().apply {
+            linkedFoldersList += folder
+            linkedScan.value = LinkedScan(
+                folders = listOf(
+                    LinkedFolderScan(folder, LinkedStep.Done, problem = LinkedProblem.Access),
+                ),
+                failed = 0,
+            )
+        }
+        val importer = FakeImporter().apply { folderPickQueue.add(FolderPick.Linked(folder)) }
+        val viewModel = DiscoveryViewModel(core, importer)
+        advanceUntilIdle()
+        assertEquals(LinkedProblem.Access, viewModel.state.value.settings.scan.folders.single().problem)
+        viewModel.reconnectFolder(folder)
+        advanceUntilIdle()
+        assertEquals(1, importer.folderPicksRequested)
+        assertEquals(listOf<List<LinkedFolder>?>(listOf(folder)), core.linkedScans)
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun unlinkReleasesTheGrantOnlyAfterTheCoreSavedTheUnlink() = runTest(dispatcher) {
+        val core = FakeVersoCore().apply { linkedFoldersList += folder }
+        val importer = FakeImporter()
+        val gate = CompletableDeferred<Unit>()
+        core.unlinkGate = gate
+        val viewModel = DiscoveryViewModel(core, importer)
+        advanceUntilIdle()
+        viewModel.askUnlink(folder)
+        viewModel.confirmUnlink()
+        advanceUntilIdle()
+        assertEquals(listOf(folder.uri), core.unlinkCalls)
+        assertEquals(emptyList(), importer.releasedFolders, "the grant stays while the core hasn't saved")
+        assertEquals(folder.uri, viewModel.state.value.unlinking)
+
+        gate.complete(Unit)
+        advanceUntilIdle()
+        assertEquals(listOf(folder), importer.releasedFolders)
+        assertNull(viewModel.state.value.unlinking)
+        assertTrue(viewModel.state.value.settings.folders.isEmpty())
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun aConfirmedUnlinkAndGrantReleaseSurviveTheViewModelBeingCancelled() = runTest(dispatcher) {
+        val core = FakeVersoCore().apply { linkedFoldersList += folder }
+        val importer = FakeImporter()
+        val gate = CompletableDeferred<Unit>()
+        core.unlinkGate = gate
+        val viewModel = DiscoveryViewModel(core, importer)
+        advanceUntilIdle()
+        viewModel.askUnlink(folder)
+        viewModel.confirmUnlink()
+        runCurrent()
+        assertEquals(listOf(folder.uri), core.unlinkCalls)
+        viewModel.viewModelScope.cancel()
+        gate.complete(Unit)
+        advanceUntilIdle()
+        assertEquals(listOf(folder), importer.releasedFolders)
+    }
+
+    @Test
+    fun aFailedUnlinkKeepsTheGrantAndTellsTheUser() = runTest(dispatcher) {
+        val core = FakeVersoCore().apply {
+            linkedFoldersList += folder
+            unlinkResult = false
+        }
+        val importer = FakeImporter()
+        val viewModel = DiscoveryViewModel(core, importer)
+        advanceUntilIdle()
+        viewModel.askUnlink(folder)
+        viewModel.confirmUnlink()
+        advanceUntilIdle()
+        assertEquals(emptyList(), importer.releasedFolders)
+        assertEquals(DiscoveryNotice.UnlinkFailed, viewModel.state.value.notice)
+        assertEquals(listOf(folder), viewModel.state.value.settings.folders)
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun scanProgressUpdatesWhileAReaderIsOpen() = runTest(dispatcher) {
+        val core = FakeVersoCore().apply {
+            linkedFoldersList += folder
+            reader.value = FakeReaderSession("open-book")
+            linkedScan.value = LinkedScan(
+                running = true,
+                found = 1,
+                folders = listOf(LinkedFolderScan(folder, LinkedStep.Listing, files = 10)),
+            )
+        }
+        val viewModel = DiscoveryViewModel(core, FakeImporter())
+        advanceUntilIdle()
+        assertEquals(true, viewModel.state.value.settings.scan.running)
+        assertEquals(1, viewModel.state.value.settings.scan.found)
+
+        core.linkedScan.value = LinkedScan(
+            running = false,
+            found = 7,
+            folders = listOf(LinkedFolderScan(folder, LinkedStep.Done)),
+            failed = 1,
+        )
+        advanceUntilIdle()
+        assertEquals(7, viewModel.state.value.settings.scan.found)
+        assertEquals(1, viewModel.state.value.settings.scan.failed)
+        viewModel.viewModelScope.cancel()
+    }
+}

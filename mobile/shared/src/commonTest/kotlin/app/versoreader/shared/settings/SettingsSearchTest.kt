@@ -1,5 +1,12 @@
 package app.versoreader.shared.settings
 
+import app.versoreader.shared.core.ImportError
+import app.versoreader.shared.core.LinkedFailure
+import app.versoreader.shared.core.LinkedFolder
+import app.versoreader.shared.core.LinkedFolderScan
+import app.versoreader.shared.core.LinkedProblem
+import app.versoreader.shared.core.LinkedScan
+import app.versoreader.shared.core.LinkedStep
 import app.versoreader.shared.core.Strings
 import app.versoreader.shared.test.FakeVersoCore
 import kotlinx.coroutines.Dispatchers
@@ -101,6 +108,56 @@ class SettingsSearchTest {
             "settings-words-credits" to "fonts, lora, dm sans, literata, lucide, credits",
             "settings-license-source" to "Source code",
             "settings-words-source" to "source code, agpl, github, repository, license",
+            "settings-home-library" to "Home and Library",
+            "settings-home-library-hint" to "Statistics, daily goal, covers and files",
+            "settings-words-home-library" to "statistics, daily goal, covers, files, folders, books, storage, library",
+            "discovery-title" to "Files and discovery",
+            "settings-words-files-discovery" to "import, scan, add books, folder, storage, files, discovery, skipped, unlink, reconnect, originals, copies",
+            "discovery-finding" to "Finding books · { \$count } found",
+            "discovery-add-folder" to "Choose a folder",
+            "discovery-rescan" to "Scan folders again",
+            "discovery-stop" to "Stop discovery",
+            "discovery-words-add-folder" to "add, folder, choose, storage, import, link, scan",
+            "discovery-words-rescan" to "rescan, scan, refresh, update, find books, folder",
+            "discovery-words-stop" to "stop, cancel, discovery, scan",
+            "discovery-section-folders" to "Folders",
+            "discovery-section-books" to "Books",
+            "discovery-no-folders" to "No folders chosen yet.",
+            "discovery-folder-actions" to "Folder actions",
+            "discovery-folder-reconnect" to "Reconnect",
+            "discovery-folder-unlink" to "Unlink folder…",
+            "discovery-folder-unnamed" to "Chosen folder",
+            "discovery-folder-not-scanned" to "Not scanned yet",
+            "discovery-folder-waiting" to "Waiting to scan",
+            "discovery-folder-listing" to "Checking files… { \$count }",
+            "discovery-folder-stopped" to "Stopped",
+            "discovery-folder-done" to "Ready",
+            "discovery-folder-access" to "Needs reconnecting",
+            "discovery-folder-missing" to "Folder not found",
+            "discovery-folder-unavailable" to "Couldn't read this folder",
+            "discovery-folder-timed-out" to "Took too long to answer",
+            "discovery-folder-loading" to "Still loading",
+            "discovery-folder-partial" to "Some folders couldn't be read",
+            "discovery-folder-not-saved" to "Couldn't save the scan",
+            "discovery-words-folder" to "folder, unlink, reconnect, original, storage, link",
+            "discovery-skipped-title" to "Skipped files",
+            "discovery-skipped-none" to "No files were skipped.",
+            "discovery-skipped-more" to "Showing the first { \$shown } of { \$total } skipped files.",
+            "discovery-words-skipped" to "skipped, failed, refused, errors, files, discovery",
+            "discovery-scan-error" to "Verso couldn't save the scan results.",
+            "discovery-originals" to "Originals in folders",
+            "discovery-originals-hint" to "Books read where they are in the folders you chose. Verso never changes them.",
+            "discovery-copies" to "Copies in Verso",
+            "discovery-copies-hint" to "Books you opened from another app or picked as single files. Verso keeps its own copy of each.",
+            "discovery-words-originals" to "original, linked, folder, in place, file",
+            "discovery-words-copies" to "copy, copies, managed, imported, library, saved",
+            "discovery-unlink-title" to "Unlink folder?",
+            "discovery-unlink-body" to "“{ \$name }” leaves your library.",
+            "discovery-unlink-confirm" to "Unlink",
+            "discovery-unlink-failed" to "Couldn't unlink that folder. Try again.",
+            "home-discovery-skipped" to "One file skipped",
+            "home-discovery-error" to "Couldn't finish discovery",
+            "discovery-unnamed-file" to "Unnamed file",
         )
 
         override val code: String = "en"
@@ -114,7 +171,15 @@ class SettingsSearchTest {
             }
             return text
         }
-        override fun count(id: String, count: Long): String = t(id).replace("\$count", count.toString())
+        override fun count(id: String, count: Long): String {
+            val plural = when (id) {
+                "discovery-books" -> "1 book" to "{ \$count } books"
+                "discovery-skipped-count" -> "One file" to "{ \$count } files"
+                else -> return t(id).replace("\$count", count.toString())
+            }
+            val text = if (count == 1L) plural.first else plural.second
+            return text.replace("{ \$count }", count.toString()).replace("\$count", count.toString())
+        }
     }
 
     @Test
@@ -129,6 +194,8 @@ class SettingsSearchTest {
                 "reading|", "text|", "text|text-size", "text|paper", "text|typeface",
                 "text|line-spacing", "layout|", "layout|margins",
                 "appearance|", "language|", "language|app-language", "appearance|theme", "appearance|mode",
+                "home-library|", "storage|", "storage|discovery-add-folder",
+                "storage|discovery-originals", "storage|discovery-copies",
                 "dictionaries|", "about|", "guide|", "about|version", "license|", "license|source",
                 "credits|", "credits|source",
             ),
@@ -162,12 +229,50 @@ class SettingsSearchTest {
         val loading = settingsSearchEntries(TestStrings(), settings = null)
         assertEquals(
             listOf(
-                "reading|", "appearance|", "dictionaries|", "about|", "guide|", "about|version",
+                "reading|", "appearance|", "home-library|", "storage|",
+                "storage|discovery-add-folder", "storage|discovery-originals", "storage|discovery-copies",
+                "dictionaries|", "about|", "guide|", "about|version",
                 "license|", "license|source", "credits|", "credits|source",
             ),
             loading.map { it.key },
         )
         assertTrue(searchSettings(loading, "size").isEmpty())
+    }
+
+    @Test
+    fun filesAndDiscoveryRowsAndFolderStatesAreSearchable() {
+        val folder = LinkedFolder(
+            uri = "content://books/tree/a", authority = "books", label = "Novels",
+        )
+        val scan = LinkedScan(
+            folders = listOf(
+                LinkedFolderScan(
+                    folder = folder,
+                    step = LinkedStep.Done,
+                    problem = LinkedProblem.Access,
+                ),
+            ),
+            failed = 2,
+            failures = listOf(
+                LinkedFailure("books", "bad", "bad.epub", ImportError.InvalidBook("zip")),
+            ),
+        )
+        val discovery = DiscoverySettings(
+            folders = listOf(folder), scan = scan, bookCount = 3, linkedBooks = 2, managedBooks = 1,
+        )
+        val entries = settingsSearchEntries(
+            TestStrings(), FakeVersoCore().phoneSettings, discovery = discovery,
+        )
+        val keys = entries.map { it.key }
+        assertTrue("storage|discovery-folder:content://books/tree/a" in keys)
+        assertTrue("skipped|" in keys)
+        assertEquals("Needs reconnecting", entries.first { it.key.endsWith("discovery-folder:content://books/tree/a") }.value)
+        assertEquals("2 files", entries.first { it.key == "skipped|" }.value)
+        assertEquals("2 books", entries.first { it.key == "storage|discovery-originals" }.value)
+        assertEquals("1 book", entries.first { it.key == "storage|discovery-copies" }.value)
+        assertTrue("skipped|" in searchSettings(entries, "skipped").map { it.key })
+        assertTrue("storage|discovery-folder:content://books/tree/a" in searchSettings(entries, "unlink").map { it.key })
+        assertTrue("storage|discovery-originals" in searchSettings(entries, "original").map { it.key })
     }
 
     @Test

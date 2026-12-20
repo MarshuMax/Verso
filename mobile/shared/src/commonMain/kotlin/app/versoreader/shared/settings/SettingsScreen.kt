@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.selectable
@@ -52,16 +53,21 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import app.versoreader.shared.LocalReducedMotion
 import app.versoreader.shared.core.AppLanguageState
 import app.versoreader.shared.core.AppearancePalette
+import app.versoreader.shared.core.LinkedFailure
+import app.versoreader.shared.core.LinkedFolder
 import app.versoreader.shared.core.PhoneSettings
 import app.versoreader.shared.core.Strings
 import app.versoreader.shared.design.AccessibilityAnnouncement
 import app.versoreader.shared.design.Layout
+import app.versoreader.shared.design.RowAction
+import app.versoreader.shared.design.VersoButton
 import app.versoreader.shared.design.VersoChoices
 import app.versoreader.shared.design.VersoControlLabel
 import app.versoreader.shared.design.VersoHeader
@@ -72,10 +78,14 @@ import app.versoreader.shared.design.VersoRow
 import app.versoreader.shared.design.VersoScene
 import app.versoreader.shared.design.VersoSection
 import app.versoreader.shared.design.VersoStepper
+import app.versoreader.shared.design.VersoSheet
 import app.versoreader.shared.design.VersoToggle
 import app.versoreader.shared.design.controlTarget
 import app.versoreader.shared.i18n.LocalStrings
+import app.versoreader.shared.i18n.isolateBidi
+import app.versoreader.shared.i18n.safeDisplayName
 import app.versoreader.shared.i18n.tr
+import app.versoreader.shared.imports.importErrorSpec
 import kotlinx.coroutines.delay
 
 /** What the Settings screen asks of its view model. */
@@ -93,6 +103,9 @@ class SettingsActions(
     val onToggle: (String, Boolean) -> Unit,
     val onOpenLink: (String) -> Unit,
     val onMarkFinished: (SettingsMark) -> Unit,
+    val onAction: (String) -> Unit = {},
+    val onReconnectFolder: (LinkedFolder) -> Unit = {},
+    val onUnlinkFolder: (LinkedFolder) -> Unit = {},
 )
 
 /** Renders any settings page from its plain row data. */
@@ -106,10 +119,11 @@ fun SettingsScreen(
     language: AppLanguageState = AppLanguageState(),
     version: String = "",
     mark: SettingsMark? = null,
+    discovery: DiscoverySettings = DiscoverySettings(),
 ) {
     val strings = LocalStrings.current
-    val data = remember(page, settings, fonts, origin, language, version, strings) {
-        settingsPage(page, settings, fonts, origin, language, version)
+    val data = remember(page, settings, fonts, origin, language, version, strings, discovery) {
+        settingsPage(page, settings, fonts, origin, language, version, discovery)
     }
     val listState = rememberLazyListState()
     val reducedMotion = LocalReducedMotion.current
@@ -117,6 +131,7 @@ fun SettingsScreen(
     val tintAlpha = remember { Animatable(0f) }
     var tintRowId by remember { mutableStateOf<String?>(null) }
     var announcement by remember { mutableStateOf<String?>(null) }
+    var folderMenu by remember { mutableStateOf<SettingFolder?>(null) }
 
     LaunchedEffect(mark?.token) {
         val active = mark ?: return@LaunchedEffect
@@ -160,7 +175,40 @@ fun SettingsScreen(
                 modifier = Modifier.fillMaxWidth().weight(1f),
                 contentPadding = PaddingValues(start = gutter, end = gutter, bottom = 24.dp),
             ) {
-                if (settings == null && data.rows.isEmpty()) {
+                if (page == SettingsPage.SkippedFiles) {
+                    val failures = discovery.scan.failures
+                    val failed = discovery.scan.failed
+                    if (failures.isEmpty()) {
+                        item(key = "skipped-empty") {
+                            Text(
+                                text = tr("discovery-skipped-none"),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(top = 16.dp),
+                            )
+                        }
+                    } else {
+                        if (failed > failures.size) {
+                            item(key = "skipped-more") {
+                                Text(
+                                    text = tr(
+                                        "discovery-skipped-more",
+                                        mapOf(
+                                            "shown" to failures.size.toString(),
+                                            "total" to failed.toString(),
+                                        ),
+                                    ),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(top = 12.dp, bottom = 4.dp),
+                                )
+                            }
+                        }
+                        items(failures, key = { "${it.authority}/${it.id}" }) { failure ->
+                            SkippedFailureRow(failure)
+                        }
+                    }
+                } else if (settings == null && data.rows.isEmpty()) {
                     item(key = "loading") {
                         Column(
                             modifier = Modifier.fillMaxWidth().padding(top = 16.dp),
@@ -195,7 +243,7 @@ fun SettingsScreen(
                         } else Modifier
                         Column {
                             Column(Modifier.fillMaxWidth().then(tint)) {
-                                SettingRowView(row, actions)
+                                SettingRowView(row, actions, onFolderMenu = { folderMenu = it })
                             }
                             if (row is SettingPageRow && index != data.rows.lastIndex) {
                                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
@@ -206,12 +254,73 @@ fun SettingsScreen(
             }
         }
     }
+    folderMenu?.let { row ->
+        VersoSheet(
+            title = row.name.resolve(strings),
+            closeLabel = tr("common-close"),
+            onDismiss = { folderMenu = null },
+        ) {
+            if (row.canReconnect) {
+                VersoRow(
+                    title = tr("discovery-folder-reconnect"),
+                    icon = VersoIcons.Refresh,
+                    showArrow = false,
+                    onClick = {
+                        folderMenu = null
+                        actions.onReconnectFolder(row.folder)
+                    },
+                )
+            }
+            VersoRow(
+                title = tr("discovery-folder-unlink"),
+                icon = VersoIcons.Trash,
+                showArrow = false,
+                onClick = {
+                    folderMenu = null
+                    actions.onUnlinkFolder(row.folder)
+                },
+            )
+        }
+    }
+}
+
+@Composable
+private fun SkippedFailureRow(failure: LinkedFailure) {
+    val strings = LocalStrings.current
+    val name = safeDisplayName(failure.name).ifBlank { strings.t("discovery-unnamed-file") }
+    val spec = importErrorSpec(failure.error)
+    val reason = if (spec.args.isEmpty()) strings.t(spec.id) else strings.fmt(spec.id, spec.args)
+    Row(
+        modifier = Modifier.fillMaxWidth().heightIn(min = 62.dp).padding(vertical = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(Layout.gap),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(VersoIcons.File, null, tint = MaterialTheme.colorScheme.primary)
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(
+                text = isolateBidi(name),
+                style = MaterialTheme.typography.bodyLarge,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = reason,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 }
 
 private const val MARK_MS = 1500
 
 @Composable
-private fun SettingRowView(row: SettingRow, actions: SettingsActions) {
+private fun SettingRowView(
+    row: SettingRow,
+    actions: SettingsActions,
+    onFolderMenu: (SettingFolder) -> Unit,
+) {
     val strings = LocalStrings.current
     when (row) {
         is SettingPageRow -> {
@@ -290,6 +399,13 @@ private fun SettingRowView(row: SettingRow, actions: SettingsActions) {
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                    row.hint?.let {
+                        Text(
+                            it.resolve(strings),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
             }
         }
@@ -298,6 +414,30 @@ private fun SettingRowView(row: SettingRow, actions: SettingsActions) {
             hint = row.hint?.resolve(strings),
             icon = row.icon?.vector(),
             onClick = { actions.onOpenLink(row.url) },
+        )
+        is SettingAction -> if (row.primary) {
+            VersoButton(
+                label = row.name.resolve(strings),
+                enabled = row.enabled,
+                icon = row.icon?.vector(),
+                onClick = { actions.onAction(row.id) },
+            )
+        } else {
+            VersoRow(
+                title = row.name.resolve(strings),
+                hint = (row.value ?: row.hint)?.resolve(strings),
+                icon = row.icon?.vector(),
+                enabled = row.enabled,
+                showArrow = false,
+                onClick = { actions.onAction(row.id) },
+            )
+        }
+        is SettingFolder -> VersoRow(
+            title = row.name.resolve(strings),
+            hint = row.hint?.resolve(strings),
+            icon = VersoIcons.Folder,
+            action = RowAction(tr("discovery-folder-actions")) { onFolderMenu(row) },
+            onClick = { onFolderMenu(row) },
         )
     }
 }
@@ -427,4 +567,10 @@ internal fun SettingIcon.vector(): ImageVector = when (this) {
     SettingIcon.Smartphone -> VersoIcons.Smartphone
     SettingIcon.Monitor -> VersoIcons.Monitor
     SettingIcon.ExternalLink -> VersoIcons.ExternalLink
+    SettingIcon.Library -> VersoIcons.Library
+    SettingIcon.Folder -> VersoIcons.Folder
+    SettingIcon.File -> VersoIcons.File
+    SettingIcon.Refresh -> VersoIcons.Refresh
+    SettingIcon.Trash -> VersoIcons.Trash
+    SettingIcon.Close -> VersoIcons.Close
 }

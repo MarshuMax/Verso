@@ -486,3 +486,74 @@ settings-credits-fonts = DM Sans, Lora and Literata typefaces.
 settings-credits-icons = Lucide icons.
 settings-credits-source = Verso's source code is available under the GNU Affero General Public License.
 settings-words-source = source code, agpl, github, repository, license
+
+# Home and Library, Files and discovery.
+settings-home-library = Home and Library
+settings-home-library-hint = Statistics, daily goal, covers and files
+settings-words-home-library = statistics, daily goal, covers, files, folders, books, storage, library
+
+discovery-title = Files and discovery
+settings-words-files-discovery = import, scan, add books, folder, storage, files, discovery, skipped, unlink, reconnect, originals, copies
+discovery-finding = Finding books · { $count } found
+discovery-books =
+    { $count ->
+        [one] 1 book
+       *[other] { $count } books
+    }
+discovery-add-folder = Choose a folder
+discovery-rescan = Scan folders again
+discovery-stop = Stop discovery
+discovery-words-add-folder = add, folder, choose, storage, import, link, scan
+discovery-words-rescan = rescan, scan, refresh, update, find books, folder
+discovery-words-stop = stop, cancel, discovery, scan
+discovery-section-folders = Folders
+discovery-section-books = Books
+discovery-no-folders = No folders chosen yet. Choose a folder to read its books where they are.
+discovery-folder-actions = Folder actions
+discovery-folder-reconnect = Reconnect
+discovery-folder-unlink = Unlink folder…
+discovery-folder-unnamed = Chosen folder
+discovery-unnamed-file = Unnamed file
+discovery-folder-not-scanned = Not scanned yet
+discovery-folder-waiting = Waiting to scan
+discovery-folder-listing = Checking files… { $count }
+discovery-folder-stopped = Stopped
+discovery-folder-done = Ready
+discovery-folder-access = Needs reconnecting
+discovery-folder-missing = Folder not found
+discovery-folder-unavailable = Couldn't read this folder
+discovery-folder-timed-out = Took too long to answer
+discovery-folder-loading = Still loading
+discovery-folder-partial = Some folders couldn't be read
+discovery-folder-not-saved = Couldn't save the scan
+discovery-words-folder = folder, unlink, reconnect, original, storage, link
+
+discovery-skipped-title = Skipped files
+discovery-skipped-count =
+    { $count ->
+        [one] One file
+       *[other] { $count } files
+    }
+discovery-skipped-none = No files were skipped.
+discovery-skipped-more = Showing the first { $shown } of { $total } skipped files.
+discovery-words-skipped = skipped, failed, refused, errors, files, discovery
+discovery-scan-error = Verso couldn't save the scan results. Check free space and try again.
+
+discovery-originals = Originals in folders
+discovery-originals-hint = Books read where they are in the folders you chose. Verso never changes them.
+discovery-copies = Copies in Verso
+discovery-copies-hint = Books you opened from another app or picked as single files. Verso keeps its own copy of each.
+discovery-words-originals = original, linked, folder, in place, file
+discovery-words-copies = copy, copies, managed, imported, library, saved
+
+discovery-unlink-title = Unlink folder?
+discovery-unlink-body = “{ $name }” leaves your library. Its files stay where they are and aren't changed or deleted. Reading progress, notes and history are kept, and come back if you link the folder again. Copies in Verso aren't affected.
+discovery-unlink-confirm = Unlink
+discovery-unlink-failed = Couldn't unlink that folder. Try again.
+
+home-discovery-skipped =
+    { $count ->
+        [one] One file skipped
+       *[other] { $count } files skipped
+    }
+home-discovery-error = Couldn't finish discovery

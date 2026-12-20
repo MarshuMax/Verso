@@ -260,6 +260,114 @@ class LinkedScannerTest {
         assertFalse(state.running)
         assertFalse(library.calls.last().single().complete)
     }
+
+    @Test
+    fun stoppingForAnUnlinkRestartsAScanWhenOneWasRunningOrReading() = runTest {
+        library.known += a
+        tree.put("a", file("1"))
+        val gate = CompletableDeferred<Unit>()
+        tree.gates["a"] = gate
+        val scanner = scanner()
+        scanner.scan(null, retry = false, automatic = true)
+        runCurrent()
+        assertTrue(scanner.state.value.running)
+        val before = library.calls.size
+        val failure = runCatching { scanner.stopForUnlink { error("unlink failed") } }
+        assertTrue(failure.isFailure)
+        assertFalse(scanner.state.value.running)
+        gate.complete(Unit)
+        advanceUntilIdle()
+        assertTrue(library.calls.size > before, "a running scan restarts after an unlink")
+        assertEquals(true, scanner.state.value.automatic, "a resumed automatic scan stays automatic")
+
+        scanner.onRead(2, emptyList())
+        advanceUntilIdle()
+        assertEquals(2, scanner.state.value.unread)
+        val afterRead = library.calls.size
+        scanner.stopForUnlink { }
+        advanceUntilIdle()
+        assertTrue(library.calls.size > afterRead, "reading restarts with a scan after an unlink")
+
+        scanner.onRead(0, emptyList())
+        advanceUntilIdle()
+        val idle = library.calls.size
+        scanner.stopForUnlink { }
+        advanceUntilIdle()
+        assertEquals(idle, library.calls.size, "an idle scanner doesn't start one")
+    }
+
+    @Test
+    fun anAskedForScanQueuedBehindAnAutomaticOneCountsAsAskedFor() = runTest {
+        library.known += a
+        tree.put("a", file("1"))
+        val gate = CompletableDeferred<Unit>()
+        tree.gates["a"] = gate
+        val scanner = scanner()
+        scanner.scan(null, retry = false, automatic = true)
+        runCurrent()
+        scanner.scan(listOf(a), retry = false, automatic = false)
+        runCurrent()
+        gate.complete(Unit)
+        advanceUntilIdle()
+        assertEquals(false, scanner.state.value.automatic)
+    }
+
+    @Test
+    fun anAskedForScanMergedWithAnAutomaticOneCountsAsAskedFor() = runTest {
+        val c = folder("c")
+        library.known += listOf(a, b, c)
+        listOf(a, b, c).forEach { tree.put(it.label, file("in-${it.label}")) }
+        val gate = CompletableDeferred<Unit>()
+        tree.gates["a"] = gate
+        tree.gates["b"] = gate
+        val scanner = scanner()
+        scanner.scan(null, retry = false, automatic = true)
+        runCurrent()
+        assertEquals(true, scanner.state.value.automatic)
+        // c is still waiting for a folder slot, so asking for it merges into the running scan.
+        scanner.scan(listOf(c), retry = false, automatic = false)
+        runCurrent()
+        assertEquals(false, scanner.state.value.automatic)
+        gate.complete(Unit)
+        advanceUntilIdle()
+        assertEquals(false, scanner.state.value.automatic)
+    }
+
+    @Test
+    fun stopNowWaitsForTheStopAndForgetDropsTheUnlinkedFolder() = runTest {
+        library.known += listOf(a, b)
+        tree.put("a", file("1"))
+        tree.put("b", file("2"))
+        val scanner = scanner()
+        scanner.scan(null, retry = false)
+        runCurrent()
+        scanner.stopNow()
+        assertEquals(1, library.stops)
+        assertFalse(scanner.state.value.running)
+        val calls = library.calls.size
+        scanner.forget(a.uri)
+        advanceUntilIdle()
+        assertEquals(calls, library.calls.size)
+        assertEquals(listOf(b.uri), scanner.state.value.folders.map { it.folder.uri })
+    }
+
+    @Test
+    fun skippedFilesAreBoundedCountedInAllAndLongNamesAreCut() = runTest {
+        library.known += a
+        val entries = Array(250) { file("bad$it") } + arrayOf(file("0long", "x".repeat(300)))
+        tree.put("a", *entries)
+        for (entry in entries) library.refuses[entry.id] = ImportError.InvalidBook("zip")
+        val scanner = scanner()
+        scanner.scan(null, retry = false)
+        advanceUntilIdle()
+        val state = scanner.state.value
+        assertEquals(251, state.failed)
+        assertEquals(LinkedScan.MAX_FAILURES, state.failures.size)
+        assertTrue(state.failures.all { it.name.length <= LinkedScanner.MAX_NAME_CHARS + 1 })
+        val long = state.failures.first { it.id == "0long" }
+        assertTrue(long.name.endsWith("…"))
+        assertEquals(251, state.found)
+    }
 }
 
 private fun List<LinkedListing>.ids() = flatMap { listing -> listing.documents.map { it.id } }
@@ -315,7 +423,7 @@ private class FakeLinkedLibrary : LinkedLibrary {
             refuses[document.id]?.let { LinkedFailure("books", document.id, document.name, it) }
         }
         val waiting = listings.filter { !it.complete }.flatMap { it.documents }.count { it.id in waits }
-        return LinkedReply.Saved(failures, waiting)
+        return LinkedReply.Saved(failures, waiting, listings.sumOf { it.documents.size })
     }
 
     override fun stopReading() {

@@ -130,6 +130,24 @@ class FirstLaunchViewModelTest {
     }
 
     @Test
+    fun aLateFolderResultCompletesWelcomeOrExplainsTemporaryAccess() = runTest(dispatcher) {
+        val core = FakeVersoCore().apply {
+            librarySnapshot.value = LibrarySnapshot(revision = 0, partial = false, cached = false, books = emptyList())
+        }
+        val viewModel = FirstLaunchViewModel(core, FakeImporter(), SettingsStore(core))
+        advanceUntilIdle()
+        assertEquals(true, viewModel.state.value.show)
+        viewModel.folderTemporary("Downloads")
+        assertEquals("Downloads", viewModel.state.value.temporaryFolder)
+        viewModel.folderLinked()
+        advanceUntilIdle()
+        assertEquals(false, viewModel.state.value.show)
+        assertEquals(true, core.phoneSettings.firstLaunchDone)
+        assertNull(viewModel.state.value.temporaryFolder)
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
     fun openingFilesOrAnIncomingFileCompletesWelcome() = runTest(dispatcher) {
         val core = FakeVersoCore().apply {
             librarySnapshot.value = LibrarySnapshot(revision = 0, partial = false, cached = false, books = emptyList())

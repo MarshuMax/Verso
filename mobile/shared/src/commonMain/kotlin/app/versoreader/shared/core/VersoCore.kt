@@ -50,13 +50,24 @@ interface VersoCore {
     /**
      * Scans [folders] for books, or every known one for null; a folder not known yet is added.
      * Its platform permission must be held already. Scans also start by themselves with the app,
-     * and for the folder of a book that changed since it was listed. With [retry], files refused
-     * before are read again.
+     * and for the folder of a book that changed since it was listed; those pass [automatic].
+     * With [retry], files refused before are read again.
      */
-    fun scanLinkedFolders(folders: List<LinkedFolder>? = null, retry: Boolean = false)
+    fun scanLinkedFolders(
+        folders: List<LinkedFolder>? = null,
+        retry: Boolean = false,
+        automatic: Boolean = false,
+    )
 
     /** Stops scanning and reading what was found. The next scan or app start goes on. */
     fun stopLinkedScan()
+
+    /**
+     * Unlinks the chosen folder [uri] without touching its files. Its books leave the library;
+     * their reading state, annotations and history stay and come back if it is linked again.
+     * True once the core has saved the unlink.
+     */
+    suspend fun unlinkLinkedFolder(uri: String): Boolean
 
     /** Reads a cached cover PNG off the bridge thread; null when unavailable. */
     suspend fun requestCover(key: String, small: Boolean): ByteArray?
@@ -175,6 +186,8 @@ data class BookItem(
     val format: String,
     val coverKey: String?,
     val available: Boolean,
+    /** True for an original read in place from a chosen folder; false for Verso's own copy. */
+    val linked: Boolean = false,
 )
 
 /** How the library orders books, matching the core's sort orders. */

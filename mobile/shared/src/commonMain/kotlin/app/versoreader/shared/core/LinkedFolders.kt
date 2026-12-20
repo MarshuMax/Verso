@@ -24,6 +24,10 @@ data class LinkedScan(
     val failures: List<LinkedFailure> = emptyList(),
     /** How many failed in all. */
     val failed: Int = 0,
+    /** Books found so far in the running scan, or in the last one. */
+    val found: Int = 0,
+    /** True when the running or last scan was started automatically rather than asked for. */
+    val automatic: Boolean = true,
     /** Why the result couldn't be saved. */
     val error: ImportError? = null,
 ) {

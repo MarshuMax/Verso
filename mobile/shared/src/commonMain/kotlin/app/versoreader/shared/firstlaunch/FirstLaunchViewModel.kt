@@ -82,6 +82,15 @@ class FirstLaunchViewModel(
         }
     }
 
+    /** A folder arrived from a picker whose caller was gone (for example after a restart). */
+    fun folderLinked() {
+        viewModelScope.launch { complete() }
+    }
+
+    fun folderTemporary(name: String) {
+        _state.update { it.copy(temporaryFolder = name) }
+    }
+
     fun dismissTemporary() {
         _state.update { it.copy(temporaryFolder = null) }
     }

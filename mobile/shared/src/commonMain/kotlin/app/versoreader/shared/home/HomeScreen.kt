@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
@@ -26,6 +27,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
@@ -41,6 +43,7 @@ import androidx.compose.ui.unit.dp
 import app.versoreader.shared.core.BookItem
 import app.versoreader.shared.core.HomeBook
 import app.versoreader.shared.covers.BookCover
+import app.versoreader.shared.design.VersoIcons as DesignIcons
 import app.versoreader.shared.i18n.tr
 import app.versoreader.shared.ui.VersoIcons
 import coil3.ImageLoader
@@ -55,6 +58,7 @@ fun HomeScreen(
     onOpenStats: () -> Unit,
     onOpenDictionaries: () -> Unit,
     onOpenSettings: () -> Unit,
+    onOpenDiscovery: () -> Unit = {},
 ) {
     Scaffold(
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
@@ -97,6 +101,33 @@ fun HomeScreen(
                     onClick = { onOpenBook(resume.book) },
                     onShowDetails = { onShowDetails(resume.book) },
                 )
+            }
+            state.discovery?.let { discovery ->
+                val text = when {
+                    discovery.running -> tr("discovery-finding", mapOf("count" to discovery.found.toString()))
+                    discovery.skipped > 0 -> tr("home-discovery-skipped", discovery.skipped.toLong())
+                    else -> tr("home-discovery-error")
+                }
+                Surface(
+                    onClick = onOpenDiscovery,
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Icon(DesignIcons.Scan, null, tint = MaterialTheme.colorScheme.primary)
+                        Text(
+                            text = text,
+                            modifier = Modifier.weight(1f),
+                            style = MaterialTheme.typography.titleMedium,
+                        )
+                        Icon(DesignIcons.Next, null, tint = MaterialTheme.colorScheme.primary)
+                    }
+                }
             }
         }
     }
