@@ -6,6 +6,10 @@ import app.versoreader.shared.core.BookItem
 import app.versoreader.shared.core.HomeBook
 import app.versoreader.shared.core.HomeSnapshot
 import app.versoreader.shared.core.ImportError
+import app.versoreader.shared.core.LibraryBrowse
+import app.versoreader.shared.core.LibraryListing
+import app.versoreader.shared.core.LibraryQuery
+import app.versoreader.shared.core.LibraryQuerySource
 import app.versoreader.shared.core.LibrarySnapshot
 import app.versoreader.shared.core.LinkedScan
 import app.versoreader.shared.core.StatsEvent
@@ -13,9 +17,12 @@ import app.versoreader.shared.core.StatsGoal
 import app.versoreader.shared.core.StatsGoalKind
 import app.versoreader.shared.core.StatsHome
 import app.versoreader.shared.core.StatsTotals
+import app.versoreader.shared.library.LibraryViewModel
 import app.versoreader.shared.test.FakeVersoCore
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
@@ -24,10 +31,14 @@ import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
+import kotlinx.coroutines.withContext
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class HomeViewModelTest {
@@ -254,6 +265,95 @@ class HomeViewModelTest {
         advanceUntilIdle()
         assertEquals(false, viewModel.state.value.hasBooks)
         viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun homeSearchUsesHomeSourceIndependentlyOfLibrarySearch() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val homeGate = CompletableDeferred<LibraryListing>()
+        val libraryGate = CompletableDeferred<LibraryListing>()
+        val queries = mutableListOf<Pair<LibraryQuery, LibraryQuerySource>>()
+        core.onLibraryListing = { query, source ->
+            queries += query to source
+            when (source) {
+                LibraryQuerySource.Home -> {
+                    withContext(NonCancellable) { homeGate.await() }
+                    LibraryListing(listOf(book("h", "Home match")), emptyList())
+                }
+                LibraryQuerySource.Library -> {
+                    withContext(NonCancellable) { libraryGate.await() }
+                    LibraryListing(listOf(book("l", "Library match")), emptyList())
+                }
+            }
+        }
+        val home = HomeViewModel(core)
+        val library = LibraryViewModel(core)
+        home.openSearch()
+        library.openSearch()
+        advanceUntilIdle()
+        home.setSearchQuery("dune")
+        library.setQuery("dune")
+        advanceUntilIdle()
+
+        val homeQuery = queries.last { it.second == LibraryQuerySource.Home && it.first.query == "dune" }.first
+        assertEquals(LibraryBrowse.AllBooks, homeQuery.browse)
+        assertNull(homeQuery.group)
+        assertNull(homeQuery.folder)
+        assertNull(homeQuery.series)
+        assertTrue(queries.any { it.second == LibraryQuerySource.Library && it.first.query == "dune" })
+
+        homeGate.complete(LibraryListing(listOf(book("h", "Home match")), emptyList()))
+        advanceUntilIdle()
+        assertEquals(listOf("h"), home.state.value.search.books?.map { it.id })
+        assertNull(library.state.value.books, "Home's reply never resolves a Library query")
+        libraryGate.complete(LibraryListing(listOf(book("l", "Library match")), emptyList()))
+        advanceUntilIdle()
+        assertEquals(listOf("l"), library.state.value.books?.map { it.id })
+
+        home.closeSearch()
+        library.closeSearch()
+        advanceUntilIdle()
+        assertFalse(home.state.value.search.active)
+        assertNull(home.state.value.search.books)
+        home.viewModelScope.cancel()
+        library.viewModelScope.cancel()
+    }
+
+    @Test
+    fun homeSearchDropsStaleRepliesAndClosesCleanly() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val oldGate = CompletableDeferred<LibraryListing>()
+        core.onLibraryListing = { query, source ->
+            assertEquals(LibraryQuerySource.Home, source)
+            if (query.query == "old") {
+                withContext(NonCancellable) { oldGate.await() }
+                LibraryListing(listOf(book("old", "Old")), emptyList())
+            } else {
+                LibraryListing(
+                    if (query.query == "new") listOf(book("new", "New")) else emptyList(),
+                    emptyList(),
+                )
+            }
+        }
+        val model = HomeViewModel(core)
+        model.openSearch()
+        advanceUntilIdle()
+        assertTrue(model.state.value.search.active)
+        model.setSearchQuery("old")
+        advanceTimeBy(150)
+        runCurrent()
+        model.setSearchQuery("new")
+        advanceTimeBy(150)
+        advanceUntilIdle()
+        assertEquals(listOf("new"), model.state.value.search.books?.map { it.id })
+
+        oldGate.complete(LibraryListing(listOf(book("old", "Old")), emptyList()))
+        advanceUntilIdle()
+        assertEquals(listOf("new"), model.state.value.search.books?.map { it.id })
+        model.closeSearch()
+        assertFalse(model.state.value.search.active)
+        assertNull(model.state.value.search.books)
+        model.viewModelScope.cancel()
     }
 
     private fun book(id: String, title: String) = BookItem(

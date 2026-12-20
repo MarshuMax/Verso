@@ -300,6 +300,19 @@ data class LibraryListing(
 /** A book's reading status, from the core's rules. */
 enum class BookStatus { Reading, Unread, Finished, DidNotFinish }
 
+/** One Library group that holds a book, with its group key and display name. */
+data class BookLink(
+    val key: String,
+    val name: String,
+)
+
+/** A book's folder in the Folders tab: its display route and the tab's path segments. */
+data class BookFolder(
+    /** Empty for a book at the top level of a single library root. */
+    val name: String,
+    val segments: List<BookLink> = emptyList(),
+)
+
 /** A book's details and reading state for the details screen. */
 data class BookDetails(
     val book: BookItem,
@@ -308,6 +321,22 @@ data class BookDetails(
     val progress: Int,
     val lastOpened: Long,
     val finished: Boolean,
+    /** The synopsis read from the book file, when it has one. */
+    val synopsis: String? = null,
+    /** Author groups that hold the book; empty for Unknown author. */
+    val authors: List<BookLink> = emptyList(),
+    /** The series group that holds the book, when it has a series. */
+    val series: BookLink? = null,
+    /** Genre groups that hold the book. */
+    val genres: List<BookLink> = emptyList(),
+    /** The book's folder in the Folders tab. */
+    val folder: BookFolder? = null,
+    val fileName: String = "",
+    val fileSize: Long = 0,
+    /** The language tag from the book's metadata, empty when absent. */
+    val language: String = "",
+    /** The local day the book was added (YYYY-MM-DD), empty when unknown. */
+    val addedDay: String = "",
 )
 
 /** The library's current index content. */

@@ -1,30 +1,35 @@
 package app.versoreader.shared.library
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -32,17 +37,92 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.versoreader.shared.core.BookDetails
 import app.versoreader.shared.core.BookItem
+import app.versoreader.shared.core.BookLink
 import app.versoreader.shared.core.BookStatus
+import app.versoreader.shared.core.LibraryBrowse
 import app.versoreader.shared.covers.BookCover
+import app.versoreader.shared.design.Layout
+import app.versoreader.shared.design.VersoButton
+import app.versoreader.shared.design.VersoIcons as DesignIcons
+import app.versoreader.shared.design.VersoSection
+import app.versoreader.shared.i18n.LocalStrings
 import app.versoreader.shared.i18n.isolateBidi
 import app.versoreader.shared.i18n.tr
-import app.versoreader.shared.ui.VersoIcons
+import app.versoreader.shared.stats.date
 import coil3.ImageLoader
+
+internal enum class DetailsLinkKind { Author, Series, Folder }
+
+internal data class DetailsGroupLink(
+    val kind: DetailsLinkKind,
+    val label: String,
+    val browse: LibraryBrowse,
+    val path: List<LibrarySegment>,
+)
+
+/** The synopsis text when the book has one; empty markup is left out. */
+internal fun detailsSynopsis(details: BookDetails?): String? =
+    details?.synopsis?.trim()?.takeIf { it.isNotEmpty() }
+
+/** Genres that have a real Library group the details chip can open. */
+internal fun detailsGenres(details: BookDetails?): List<BookLink> =
+    details?.genres.orEmpty().filter { it.key.isNotBlank() && it.name.isNotBlank() }
+
+/** Metadata links from Book Details into Library groups, omitting missing values. */
+internal fun detailsGroupLinks(book: BookItem, details: BookDetails): List<DetailsGroupLink> = buildList {
+    details.authors.forEach { author ->
+        if (author.key.isNotBlank() && author.name.isNotBlank()) {
+            add(
+                DetailsGroupLink(
+                    kind = DetailsLinkKind.Author,
+                    label = author.name,
+                    browse = LibraryBrowse.Authors,
+                    path = listOf(LibrarySegment(author.key, author.name)),
+                ),
+            )
+        }
+    }
+    details.series?.takeIf { it.key.isNotBlank() && it.name.isNotBlank() }?.let { series ->
+        add(
+            DetailsGroupLink(
+                kind = DetailsLinkKind.Series,
+                label = series.name,
+                browse = LibraryBrowse.Series,
+                path = listOf(LibrarySegment(series.key, series.name)),
+            ),
+        )
+    }
+    details.folder?.let { folder ->
+        val segments = folder.segments
+            .filter { it.key.isNotBlank() && it.name.isNotBlank() }
+            .map { LibrarySegment(it.key, it.name) }
+        add(
+            DetailsGroupLink(
+                kind = DetailsLinkKind.Folder,
+                label = folder.name,
+                browse = LibraryBrowse.Folders,
+                path = segments,
+            ),
+        )
+    }
+}
+
+/** A file size in MB with one decimal place, without the unit. */
+internal fun fileSizeNumber(bytes: Long): String {
+    val tenths = (bytes.coerceAtLeast(0) * 10 + 524_288) / 1_048_576
+    return "${tenths / 10}.${tenths % 10}"
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -55,116 +135,224 @@ fun BookDetailsScreen(
     onRead: () -> Unit,
     onDelete: () -> Unit,
     onMarkFinished: (Boolean) -> Unit,
+    onOpenGroup: (LibraryBrowse, List<LibrarySegment>) -> Unit = { _, _ -> },
 ) {
     var confirmDelete by rememberSaveable(book.id) { mutableStateOf(false) }
-    Scaffold(
-        contentWindowInsets = WindowInsets(0, 0, 0, 0),
-        topBar = {
-            TopAppBar(
-                title = { Text(tr("book-details-title")) },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(VersoIcons.ArrowBack, contentDescription = tr("library-back"))
-                    }
-                },
-            )
-        },
-    ) { padding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding)
-                .verticalScroll(rememberScrollState())
-                .padding(16.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+    var synopsisExpanded by rememberSaveable(book.id) { mutableStateOf(false) }
+    val strings = LocalStrings.current
+    val screenHeight = LocalWindowInfo.current.containerDpSize.height
+    val headerHeight = (screenHeight * 0.09f).coerceIn(60.dp, 80.dp)
+    val status = details?.status ?: book.status
+    val progress = details?.progress ?: book.progress
+    val finished = details?.finished ?: (book.status == BookStatus.Finished)
+    val percent = ((progress + 50) / 100).coerceIn(0, 100)
+    val synopsis = detailsSynopsis(details)
+    val longSynopsis = synopsis != null && synopsis.length > 150
+    val genres = detailsGenres(details)
+    val links = details?.let { detailsGroupLinks(book, it) }.orEmpty()
+    val readLabel = if (progress > 0) {
+        tr("book-details-resume", mapOf("percent" to percent.toString()))
+    } else {
+        tr("home-start-reading")
+    }
+    Scaffold(contentWindowInsets = WindowInsets(0, 0, 0, 0)) { padding ->
+        BoxWithConstraints(
+            modifier = Modifier.fillMaxSize().padding(padding).statusBarsPadding(),
         ) {
-            BookCover(
-                coverKey = book.coverKey,
-                title = book.title,
-                imageLoader = imageLoader,
-                modifier = Modifier.width(160.dp).aspectRatio(2f / 3f),
-            )
-            Text(
-                text = book.title,
-                style = MaterialTheme.typography.headlineSmall,
-                fontWeight = FontWeight.SemiBold,
-                textAlign = TextAlign.Center,
-            )
-            Text(
-                text = book.authors.ifBlank { tr("book-author-unknown") },
-                style = MaterialTheme.typography.bodyLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.Center,
-            )
-            if (book.series.isNotBlank()) {
-                val series = if (book.seriesNumber.isNotBlank()) {
-                    tr(
-                        "book-series-number",
-                        mapOf("series" to book.series, "number" to book.seriesNumber),
-                    )
-                } else {
-                    book.series
-                }
-                Text(
-                    text = series,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    textAlign = TextAlign.Center,
-                )
-            }
-            if (book.format.isNotBlank()) {
-                Text(
-                    text = tr("book-details-format", mapOf("format" to book.format)),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            if (details != null) {
-                Text(
-                    text = tr("book-details-status", mapOf("status" to statusLabel(details.status))),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                if (details.progress > 0 || details.lastOpened > 0) {
-                    val fraction = (details.progress / 10_000f).coerceIn(0f, 1f)
-                    LinearProgressIndicator(
-                        progress = { fraction },
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    val percent = ((details.progress + 50) / 100).coerceIn(0, 100)
-                    Text(
-                        text = tr("reading-progress", mapOf("percent" to percent.toString())),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            } else if (loading) {
-                CircularProgressIndicator()
-            }
-            Spacer(Modifier.height(4.dp))
-            Button(
-                onClick = onRead,
-                modifier = Modifier.fillMaxWidth(),
+            val gutter = Layout.gutter(maxWidth)
+            Column(
+                modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState())
+                    .padding(bottom = 28.dp),
             ) {
-                Text(tr("book-read"))
-            }
-            if (details != null) {
-                val finished = details.finished
-                Button(
-                    onClick = { onMarkFinished(!finished) },
-                    modifier = Modifier.fillMaxWidth(),
+                Row(
+                    modifier = Modifier.fillMaxWidth().height(headerHeight)
+                        .padding(start = (gutter - 10.dp).coerceAtLeast(0.dp), end = gutter),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(tr(if (finished) "library-action-mark-unfinished" else "library-action-mark-finished"))
+                    IconButton(onClick = onBack) {
+                        Icon(DesignIcons.Back, contentDescription = tr("library-back"))
+                    }
+                    Text(
+                        text = tr("book-details-title"),
+                        modifier = Modifier.weight(1f),
+                        style = MaterialTheme.typography.headlineSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
-            }
-            OutlinedButton(
-                onClick = { confirmDelete = true },
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Icon(VersoIcons.Delete, contentDescription = null)
-                Spacer(Modifier.width(8.dp))
-                Text(tr("library-action-delete"))
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = gutter),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    ) {
+                        BookCover(
+                            coverKey = book.coverKey,
+                            title = book.title,
+                            imageLoader = imageLoader,
+                            modifier = Modifier.width(112.dp).aspectRatio(2f / 3f),
+                        )
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Text(
+                                text = book.title,
+                                style = MaterialTheme.typography.headlineSmall,
+                                fontWeight = FontWeight.Bold,
+                            )
+                            Text(
+                                text = book.authors.ifBlank { tr("book-author-unknown") },
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Text(
+                                text = statusLine(status, progress, finished, percent),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.primary,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                        }
+                    }
+                    VersoButton(label = readLabel, onClick = onRead)
+                    if (details == null && loading) {
+                        Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                            CircularProgressIndicator()
+                        }
+                    }
+                    if (synopsis != null) {
+                        VersoSection(tr("book-details-synopsis"))
+                        Text(
+                            text = synopsis,
+                            style = MaterialTheme.typography.bodyMedium,
+                            maxLines = if (longSynopsis && !synopsisExpanded) 3 else Int.MAX_VALUE,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        if (longSynopsis) {
+                            val expandedLabel = tr("book-details-show-less")
+                            val collapsedLabel = tr("book-details-show-more")
+                            TextButton(
+                                onClick = { synopsisExpanded = !synopsisExpanded },
+                                modifier = Modifier.heightIn(min = 44.dp).semantics {
+                                    stateDescription = if (synopsisExpanded) expandedLabel else collapsedLabel
+                                },
+                                contentPadding = PaddingValues(horizontal = 0.dp),
+                            ) {
+                                Text(
+                                    text = if (synopsisExpanded) expandedLabel else collapsedLabel,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                            }
+                        }
+                    }
+                    if (genres.isNotEmpty()) {
+                        VersoSection(tr("book-details-genres"))
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            genres.forEach { genre ->
+                                Surface(
+                                    modifier = Modifier.heightIn(min = 44.dp).clip(Layout.pill)
+                                        .clickable(role = Role.Button) {
+                                            onOpenGroup(
+                                                LibraryBrowse.Genres,
+                                                listOf(LibrarySegment(genre.key, genre.name)),
+                                            )
+                                        },
+                                    shape = Layout.pill,
+                                    color = MaterialTheme.colorScheme.primaryContainer,
+                                    contentColor = MaterialTheme.colorScheme.primary,
+                                ) {
+                                    Box(
+                                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Text(
+                                            text = genre.name,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if (links.isNotEmpty()) {
+                        VersoSection(tr("book-details-in-library"))
+                        links.forEach { link ->
+                            val title = when (link.kind) {
+                                DetailsLinkKind.Author -> link.label
+                                DetailsLinkKind.Series -> if (book.seriesNumber.isNotBlank() && link.label.isNotBlank()) {
+                                    tr(
+                                        "book-series-number",
+                                        mapOf("series" to link.label, "number" to book.seriesNumber),
+                                    )
+                                } else {
+                                    link.label
+                                }
+                                DetailsLinkKind.Folder -> link.label.ifBlank { tr("book-details-folder-top") }
+                            }
+                            val hint = when (link.kind) {
+                                DetailsLinkKind.Author -> tr("book-details-author-hint")
+                                DetailsLinkKind.Series -> tr("book-details-series-hint")
+                                DetailsLinkKind.Folder -> tr("book-details-folder-hint")
+                            }
+                            DetailsLinkRow(
+                                hint = hint,
+                                title = title,
+                                onClick = { onOpenGroup(link.browse, link.path) },
+                            )
+                        }
+                    }
+                    if (details != null) {
+                        val nameLabel = tr("book-details-name")
+                        val formatLabel = tr("book-details-label-format")
+                        val languageLabel = tr("book-details-label-language")
+                        val addedLabel = tr("book-details-label-added")
+                        val fileName = details.fileName.takeIf { it.isNotBlank() }
+                        val size = details.fileSize.takeIf { it > 0 }
+                        val formatValue = when {
+                            book.format.isNotBlank() && size != null -> tr(
+                                "book-details-format-size",
+                                mapOf("format" to book.format, "size" to fileSizeNumber(size)),
+                            )
+                            book.format.isNotBlank() -> book.format
+                            size != null -> tr("book-details-size", mapOf("size" to fileSizeNumber(size)))
+                            else -> null
+                        }
+                        val language = details.language.trim().takeIf { it.isNotEmpty() }
+                        val added = details.addedDay.trim().takeIf { it.isNotEmpty() }?.let { strings.date(it) }
+                        if (fileName != null || formatValue != null || language != null || added != null) {
+                            VersoSection(tr("book-details-file"))
+                            fileName?.let { DetailsFactRow(nameLabel, it) }
+                            formatValue?.let { DetailsFactRow(formatLabel, it) }
+                            language?.let { DetailsFactRow(languageLabel, it) }
+                            added?.let { DetailsFactRow(addedLabel, it) }
+                        }
+                    }
+                    if (details != null) {
+                        Spacer(Modifier.height(4.dp))
+                        VersoButton(
+                            label = tr(
+                                if (finished) "library-action-mark-unfinished" else "library-action-mark-finished",
+                            ),
+                            secondary = true,
+                            onClick = { onMarkFinished(!finished) },
+                        )
+                    }
+                    Spacer(Modifier.height(4.dp))
+                    VersoButton(
+                        label = tr("library-action-delete"),
+                        secondary = true,
+                        icon = DesignIcons.Trash,
+                        onClick = { confirmDelete = true },
+                    )
+                }
             }
         }
     }
@@ -189,6 +377,64 @@ fun BookDetailsScreen(
                 }
             },
         )
+    }
+}
+
+@Composable
+private fun DetailsLinkRow(hint: String, title: String, onClick: () -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth().heightIn(min = 60.dp)
+            .clickable(role = Role.Button, onClick = onClick).padding(vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Text(
+                text = hint,
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyLarge,
+            )
+        }
+        Icon(
+            imageVector = DesignIcons.Next,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.primary,
+        )
+    }
+}
+
+@Composable
+private fun DetailsFactRow(label: String, value: String) {
+    Column(
+        modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Text(
+            text = value,
+            style = MaterialTheme.typography.bodyLarge,
+        )
+    }
+}
+
+@Composable
+private fun statusLine(status: BookStatus, progress: Int, finished: Boolean, percent: Int): String {
+    val label = statusLabel(status)
+    return if (!finished && progress > 0) {
+        tr("book-details-status-progress", mapOf("status" to label, "percent" to percent.toString()))
+    } else {
+        label
     }
 }
 

@@ -84,6 +84,7 @@ import app.versoreader.shared.core.LibraryGroupSort
 import app.versoreader.shared.core.LibrarySort
 import app.versoreader.shared.covers.BookCover
 import app.versoreader.shared.design.Layout
+import app.versoreader.shared.design.VersoChip
 import app.versoreader.shared.design.VersoIcons as DesignIcons
 import app.versoreader.shared.i18n.isolateBidi
 import app.versoreader.shared.i18n.tr
@@ -104,6 +105,7 @@ fun LibraryScreen(
     onOpenSearch: () -> Unit,
     onCloseSearch: () -> Unit,
     onQueryChange: (String) -> Unit,
+    onSearchAllChange: (Boolean) -> Unit = {},
     onOpenBook: (BookItem) -> Unit,
     onShowDetails: (BookItem) -> Unit,
     onImport: () -> Unit,
@@ -164,6 +166,15 @@ fun LibraryScreen(
                             }
                         },
                     )
+                    if (state.path.isNotEmpty() || state.browse != LibraryBrowse.AllBooks) {
+                        SearchScopeRow(
+                            browse = state.browse,
+                            path = state.path,
+                            all = state.searchAll,
+                            gutter = gutter,
+                            onAllChange = onSearchAllChange,
+                        )
+                    }
                 } else if (state.path.isNotEmpty()) {
                     LibraryBreadcrumbs(
                         browse = state.browse,
@@ -217,6 +228,7 @@ private fun LibraryHeader(
     val screenHeight = LocalWindowInfo.current.containerDpSize.height
     val height = (screenHeight * 0.09f).coerceIn(60.dp, 80.dp)
     val nested = state.path.isNotEmpty()
+    val canGoBack = state.searchActive || nested || state.fromDetails
     val title = when {
         state.searchActive -> tr("library-search")
         nested -> segmentName(state.path.last(), state.browse)
@@ -226,17 +238,15 @@ private fun LibraryHeader(
         modifier = Modifier.fillMaxWidth().height(height).padding(start = (gutter - 10.dp).coerceAtLeast(0.dp), end = (gutter - 10.dp).coerceAtLeast(0.dp)),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (state.searchActive || nested) {
+        if (canGoBack) {
             IconButton(onClick = { if (state.searchActive) onCloseSearch() else onCloseGroup() }) {
-                Icon(
-                    UiIcons.ArrowBack,
-                    contentDescription = tr(if (state.searchActive) "library-back" else "library-go-up"),
-                )
+                val backLabel = if (state.searchActive || (state.fromDetails && !nested)) "library-back" else "library-go-up"
+                Icon(UiIcons.ArrowBack, contentDescription = tr(backLabel))
             }
         }
         Text(
             text = title,
-            modifier = Modifier.weight(1f).padding(start = if (state.searchActive || nested) 0.dp else 10.dp),
+            modifier = Modifier.weight(1f).padding(start = if (canGoBack) 0.dp else 10.dp),
             style = if (!state.searchActive && !nested) {
                 MaterialTheme.typography.displaySmall
             } else {
@@ -262,6 +272,44 @@ private fun LibraryHeader(
                 Icon(UiIcons.Add, contentDescription = tr("import-books"))
             }
         }
+    }
+}
+
+@Composable
+private fun SearchScopeRow(
+    browse: LibraryBrowse,
+    path: List<LibrarySegment>,
+    all: Boolean,
+    gutter: Dp,
+    onAllChange: (Boolean) -> Unit,
+) {
+    val scopeLabel = if (path.isEmpty()) {
+        tr(browseLabelId(browse))
+    } else {
+        when {
+            path.size >= 2 && (browse == LibraryBrowse.Authors || browse == LibraryBrowse.Genres) ->
+                tr("library-scope-series")
+            browse == LibraryBrowse.Folders -> tr("library-scope-folder")
+            browse == LibraryBrowse.Authors -> tr("library-scope-author")
+            browse == LibraryBrowse.Genres -> tr("library-scope-genre")
+            else -> tr("library-scope-group")
+        }
+    }
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = gutter, vertical = 2.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        VersoChip(
+            label = tr("library-search-all-books"),
+            selected = all,
+            onClick = { onAllChange(true) },
+        )
+        VersoChip(
+            label = scopeLabel,
+            selected = !all,
+            onClick = { onAllChange(false) },
+        )
     }
 }
 
@@ -1015,7 +1063,7 @@ private fun CoverBadge(text: String, description: String? = null) {
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun BookRow(
+internal fun BookRow(
     book: BookItem,
     imageLoader: ImageLoader,
     showFormatBadges: Boolean,

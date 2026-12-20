@@ -54,6 +54,7 @@ import app.versoreader.shared.design.VersoConfirmation
 import app.versoreader.shared.firstlaunch.FirstLaunchScreen
 import app.versoreader.shared.firstlaunch.FirstLaunchViewModel
 import app.versoreader.shared.home.HomeScreen
+import app.versoreader.shared.home.HomeSearchScreen
 import app.versoreader.shared.home.HomeUiState
 import app.versoreader.shared.home.HomeViewModel
 import app.versoreader.shared.i18n.LocalStrings
@@ -322,12 +323,16 @@ fun App(
                         if (libraryState.path.isEmpty()) pages.removeState(Destination.Group.name)
                         if (!libraryState.searchActive) pages.removeState(Destination.Search.name)
                     }
+                    LaunchedEffect(homeState.search.active) {
+                        if (!homeState.search.active) pages.removeState(Destination.HomeSearch.name)
+                    }
                     val detailsBook = libraryState.detailsBook
                     val target = navTarget(
                         destination(
                             tab, libraryState.path.isNotEmpty(), libraryState.searchActive,
                             statsState.visible, detailsBook != null, readerState.visible, dictionariesState.visible,
                             settingsState.page,
+                            homeSearch = tab == Tab.Home && homeState.search.active,
                         ),
                         settingsState.page,
                         settingsState.depth,
@@ -413,10 +418,16 @@ fun App(
                                     Destination.Dictionaries -> dictionariesViewModel.close()
                                     Destination.Settings -> settingsViewModel.back()
                                     Destination.Reader -> readerViewModel.onSystemBack()
-                                    Destination.Details -> libraryViewModel.closeDetails()
+                                    Destination.Details -> {
+                                        if (libraryViewModel.closeDetails()) tab = Tab.Home
+                                    }
                                     Destination.Stats -> statsViewModel.close()
                                     Destination.Search -> libraryViewModel.closeSearch()
+                                    Destination.HomeSearch -> homeViewModel.closeSearch()
                                     Destination.Group -> libraryViewModel.closeGroup()
+                                    Destination.Library -> {
+                                        if (!libraryViewModel.leaveLibrary()) tab = Tab.Home
+                                    }
                                     else -> tab = Tab.Home
                                 }
                             }) { pageMotion ->
@@ -449,10 +460,16 @@ fun App(
                                             details = libraryState.details,
                                             loading = libraryState.detailsLoading,
                                             imageLoader = imageLoader,
-                                            onBack = libraryViewModel::closeDetails,
+                                            onBack = {
+                                                if (libraryViewModel.closeDetails()) tab = Tab.Home
+                                            },
                                             onRead = { readerViewModel.open(detailsBook.id, viewport.screen) },
                                             onDelete = { libraryViewModel.deleteBook(detailsBook.id) },
                                             onMarkFinished = libraryViewModel::markFinished,
+                                            onOpenGroup = { browse, path ->
+                                                tab = Tab.Library
+                                                libraryViewModel.openFromDetails(browse, path)
+                                            },
                                         )
                                     }
                                     Destination.Reader -> {
@@ -549,33 +566,56 @@ fun App(
                                     }
                                     else -> Scaffold(
                                         contentWindowInsets = WindowInsets(0, 0, 0, 0),
-                                        bottomBar = { TabBar(tab) { tab = it } },
+                                        bottomBar = {
+                                            TabBar(tab) { next ->
+                                                if (next != tab) {
+                                                    if (next != Tab.Library) libraryViewModel.dismissDrill()
+                                                    if (next != Tab.Home) homeViewModel.closeSearch()
+                                                }
+                                                tab = next
+                                            }
+                                        },
                                     ) { padding ->
                                         Box(Modifier.fillMaxSize().padding(padding).then(pageMotion)) {
                                             pages.SaveableStateProvider(target.destination.name) {
-                                                TabContent(
-                                                    tab, homeState, libraryState, imageLoader,
-                                                    palette = palette,
-                                                    showReadingStats = phoneSettings?.showReadingStats ?: true,
-                                                    collectionPreviews = phoneSettings?.collectionPreviews ?: CollectionPreviews.Mosaics,
-                                                    showSeriesBadges = phoneSettings?.seriesBadges ?: true,
-                                                    showFormatBadges = phoneSettings?.formatBadges ?: true,
-                                                    library = libraryViewModel,
-                                                    openBook = openBook,
-                                                    onRefreshReading = homeViewModel::refreshReading,
-                                                    onImport = importViewModel::importFromPicker,
-                                                    onChooseFolder = discoveryViewModel::addFolder,
-                                                    onOpenLibrary = { tab = Tab.Library },
-                                                    onSetShowReadingStats = settingsViewModel::setShowReadingStats,
-                                                    onOpenHomeAndLibrary = settingsViewModel::openHomeAndLibrary,
-                                                    onOpenStats = statsViewModel::open,
-                                                    onOpenDictionaries = dictionariesViewModel::open,
-                                                    onOpenSettings = settingsViewModel::openRoot,
-                                                    onOpenDiscovery = {
-                                                        homeViewModel.onDiscoveryOpened()
-                                                        settingsViewModel.openFilesAndDiscovery()
-                                                    },
-                                                )
+                                                if (target.destination == Destination.HomeSearch) {
+                                                    HomeSearchScreen(
+                                                        search = homeState.search,
+                                                        imageLoader = imageLoader,
+                                                        showFormatBadges = phoneSettings?.formatBadges ?: true,
+                                                        onBack = homeViewModel::closeSearch,
+                                                        onQueryChange = homeViewModel::setSearchQuery,
+                                                        onOpenBook = openBook,
+                                                        onShowDetails = { book ->
+                                                            libraryViewModel.openBook(book, fromHome = true)
+                                                        },
+                                                    )
+                                                } else {
+                                                    TabContent(
+                                                        tab, homeState, libraryState, imageLoader,
+                                                        palette = palette,
+                                                        showReadingStats = phoneSettings?.showReadingStats ?: true,
+                                                        collectionPreviews = phoneSettings?.collectionPreviews ?: CollectionPreviews.Mosaics,
+                                                        showSeriesBadges = phoneSettings?.seriesBadges ?: true,
+                                                        showFormatBadges = phoneSettings?.formatBadges ?: true,
+                                                        library = libraryViewModel,
+                                                        openBook = openBook,
+                                                        onRefreshReading = homeViewModel::refreshReading,
+                                                        onImport = importViewModel::importFromPicker,
+                                                        onChooseFolder = discoveryViewModel::addFolder,
+                                                        onOpenLibrary = { tab = Tab.Library },
+                                                        onSetShowReadingStats = settingsViewModel::setShowReadingStats,
+                                                        onOpenHomeAndLibrary = settingsViewModel::openHomeAndLibrary,
+                                                        onOpenStats = statsViewModel::open,
+                                                        onOpenDictionaries = dictionariesViewModel::open,
+                                                        onOpenSettings = settingsViewModel::openRoot,
+                                                        onOpenDiscovery = {
+                                                            homeViewModel.onDiscoveryOpened()
+                                                            settingsViewModel.openFilesAndDiscovery()
+                                                        },
+                                                        onOpenHomeSearch = homeViewModel::openSearch,
+                                                    )
+                                                }
                                             }
                                         }
                                     }
@@ -681,6 +721,7 @@ private fun TabContent(
     onOpenDictionaries: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenDiscovery: () -> Unit,
+    onOpenHomeSearch: () -> Unit,
 ) {
     when (tab) {
         Tab.Home -> HomeScreen(
@@ -690,7 +731,8 @@ private fun TabContent(
             imageLoader = imageLoader,
             onRefreshReading = onRefreshReading,
             onOpenBook = openBook,
-            onShowDetails = library::openBook,
+            onShowDetails = { library.openBook(it, fromHome = true) },
+            onOpenSearch = onOpenHomeSearch,
             onOpenStats = onOpenStats,
             onOpenDictionaries = onOpenDictionaries,
             onOpenSettings = onOpenSettings,
@@ -712,6 +754,7 @@ private fun TabContent(
             onOpenSearch = library::openSearch,
             onCloseSearch = library::closeSearch,
             onQueryChange = library::setQuery,
+            onSearchAllChange = library::setSearchAll,
             onOpenBook = openBook,
             onShowDetails = library::openBook,
             onImport = onImport,

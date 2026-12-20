@@ -31,10 +31,10 @@ pub use dictionary::{
 };
 pub use error::{ImportError, MobileError, SizeLimit};
 pub use library::{
-    BookAction, BookActionError, BookDetails, BookItem, BookStatus, CollectionAction, CollectionChange,
-    CollectionError, CollectionSummary, HomeBook, HomeSnapshot, Library, LibraryBrowse, LibraryEvent, LibraryGroup,
-    LibraryGroupCover, LibraryGroupSort, LibraryListing, LibraryQuery, LibraryQuerySource, LibrarySnapshot,
-    LibrarySort, LibraryStatus, LinkedBookCheck,
+    BookAction, BookActionError, BookDetails, BookFolder, BookItem, BookLink, BookStatus, CollectionAction,
+    CollectionChange, CollectionError, CollectionSummary, HomeBook, HomeSnapshot, Library, LibraryBrowse, LibraryEvent,
+    LibraryGroup, LibraryGroupCover, LibraryGroupSort, LibraryListing, LibraryQuery, LibraryQuerySource,
+    LibrarySnapshot, LibrarySort, LibraryStatus, LinkedBookCheck,
 };
 pub use reader::{
     AnnotationItem, AnnotationKind, AnnotationsSnapshot, BookmarkToggle, ContentsEntry, HighlightColor, HighlightStyle,

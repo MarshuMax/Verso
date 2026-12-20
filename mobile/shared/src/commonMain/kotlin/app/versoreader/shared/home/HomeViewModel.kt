@@ -3,8 +3,13 @@ package app.versoreader.shared.home
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import app.versoreader.shared.core.BookAction
+import app.versoreader.shared.core.BookItem
 import app.versoreader.shared.core.HomeBook
+import app.versoreader.shared.core.LibraryBrowse
+import app.versoreader.shared.core.LibraryQuery
+import app.versoreader.shared.core.LibraryQuerySource
 import app.versoreader.shared.core.LibrarySnapshot
+import app.versoreader.shared.core.LibrarySort
 import app.versoreader.shared.core.LinkedScan
 import app.versoreader.shared.core.StatsEvent
 import app.versoreader.shared.core.StatsHome
@@ -16,6 +21,14 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+
+/** Home's global search over the library; its queries use the Home bridge lane. */
+data class HomeSearchState(
+    val active: Boolean = false,
+    val query: String = "",
+    /** Matching books; null while the first listing is in flight. */
+    val books: List<BookItem>? = null,
+)
 
 /** What Home's discovery notice says, or null when there is nothing to show. */
 data class HomeDiscovery(
@@ -33,6 +46,8 @@ data class HomeUiState(
     val hasBooks: Boolean? = null,
     /** Home's weekly statistics card, once loaded; null while the first request is in flight. */
     val reading: StatsHome? = null,
+    /** Home's global search state. */
+    val search: HomeSearchState = HomeSearchState(),
 )
 
 /** A partial listing may still be empty although the install has books. */
@@ -53,6 +68,9 @@ class HomeViewModel(private val core: VersoCore) : ViewModel() {
     private var dismissed = false
     private var findingJob: Job? = null
     private var latestReadingRequest = 0L
+    private var searchJob: Job? = null
+    private var searchListingJob: Job? = null
+    private var searchSequence = 0L
 
     init {
         viewModelScope.launch {
@@ -115,6 +133,66 @@ class HomeViewModel(private val core: VersoCore) : ViewModel() {
         }
     }
 
+    /** Opens Home's search, global across the library and independent of Library queries. */
+    fun openSearch() {
+        searchJob?.cancel()
+        searchJob = null
+        searchListingJob?.cancel()
+        searchListingJob = null
+        searchSequence++
+        _state.update { it.copy(search = HomeSearchState(active = true, books = null)) }
+        refreshSearch()
+    }
+
+    fun closeSearch() {
+        searchJob?.cancel()
+        searchJob = null
+        searchListingJob?.cancel()
+        searchListingJob = null
+        searchSequence++
+        _state.update { it.copy(search = HomeSearchState()) }
+    }
+
+    fun setSearchQuery(query: String) {
+        if (!_state.value.search.active) return
+        _state.update { it.copy(search = it.search.copy(query = query)) }
+        // Drop replies for the previous text at once, then debounce the next listing.
+        searchSequence++
+        searchListingJob?.cancel()
+        searchListingJob = null
+        searchJob?.cancel()
+        searchJob = viewModelScope.launch {
+            delay(QUERY_DEBOUNCE_MS)
+            searchJob = null
+            refreshSearch()
+        }
+    }
+
+    private fun refreshSearch() {
+        val search = _state.value.search
+        if (!search.active) return
+        searchJob?.cancel()
+        searchJob = null
+        searchListingJob?.cancel()
+        val sequence = ++searchSequence
+        val query = LibraryQuery(
+            query = search.query,
+            sort = LibrarySort.Title,
+            browse = LibraryBrowse.AllBooks,
+        )
+        searchListingJob = viewModelScope.launch {
+            val listing = core.libraryListing(query, LibraryQuerySource.Home) ?: return@launch
+            if (sequence != searchSequence) return@launch
+            _state.update { current ->
+                if (!current.search.active || current.search.query != query.query) {
+                    current
+                } else {
+                    current.copy(search = current.search.copy(books = listing.books))
+                }
+            }
+        }
+    }
+
     /** The user opened Files and discovery from Home's discovery notice. */
     fun onDiscoveryOpened() {
         dismissed = true
@@ -158,5 +236,6 @@ class HomeViewModel(private val core: VersoCore) : ViewModel() {
 
     private companion object {
         const val FINDING_DELAY_MS = 1_500L
+        const val QUERY_DEBOUNCE_MS = 150L
     }
 }

@@ -26,6 +26,20 @@ class NavigationTest {
     }
 
     @Test
+    fun homeSearchSitsOverHomeWhileLibrarySearchStaysOnLibrary() {
+        assertEquals(
+            Destination.HomeSearch,
+            destination(Tab.Home, false, false, false, false, false, false, homeSearch = true),
+        )
+        assertEquals(Tab.Home, Destination.HomeSearch.tab)
+        assertEquals(Tab.Library, Destination.Search.tab)
+        val home = navTarget(Destination.Home)
+        val search = navTarget(Destination.HomeSearch)
+        assertEquals(Motion.Push, home.motionTo(search, reduced = false))
+        assertEquals(Motion.Pop, search.motionTo(home, reduced = false))
+    }
+
+    @Test
     fun backOnlyCommitsOnCompletionAndCancellationResetsThePreview() = runTest {
         var pops = 0
         val frames = mutableListOf<Float>()

@@ -29,7 +29,9 @@ import uniffi.verso_mobile.BarSettings as RustBarSettings
 import uniffi.verso_mobile.BookAction as RustBookAction
 import uniffi.verso_mobile.BookActionError as RustBookActionError
 import uniffi.verso_mobile.BookDetails as RustBookDetails
+import uniffi.verso_mobile.BookFolder as RustBookFolder
 import uniffi.verso_mobile.BookItem as RustBookItem
+import uniffi.verso_mobile.BookLink as RustBookLink
 import uniffi.verso_mobile.BookStatus as RustBookStatus
 import uniffi.verso_mobile.BatteryReading as RustBatteryReading
 import uniffi.verso_mobile.CollectionAction as RustCollectionAction
@@ -1636,12 +1638,28 @@ private fun RustBookStatus.toModel() = when (this) {
     RustBookStatus.DID_NOT_FINISH -> BookStatus.DidNotFinish
 }
 
+private fun RustBookLink.toModel() = BookLink(key = key, name = name)
+
+private fun RustBookFolder.toModel() = BookFolder(
+    name = name,
+    segments = segments.map { it.toModel() },
+)
+
 private fun RustBookDetails.toModel() = BookDetails(
     book = book.toModel(),
     status = status.toModel(),
     progress = progress.toInt(),
     lastOpened = lastOpened.toLong(),
     finished = finished,
+    synopsis = synopsis,
+    authors = authors.map { it.toModel() },
+    series = series?.toModel(),
+    genres = genres.map { it.toModel() },
+    folder = folder?.toModel(),
+    fileName = fileName,
+    fileSize = fileSize.toLong(),
+    language = language,
+    addedDay = addedDay,
 )
 
 private fun RustLibrarySnapshot.toModel() = LibrarySnapshot(

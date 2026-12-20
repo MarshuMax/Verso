@@ -2,7 +2,9 @@ package app.versoreader.shared.library
 
 import androidx.lifecycle.viewModelScope
 import app.versoreader.shared.core.BookDetails
+import app.versoreader.shared.core.BookFolder
 import app.versoreader.shared.core.BookItem
+import app.versoreader.shared.core.BookLink
 import app.versoreader.shared.core.BookStatus
 import app.versoreader.shared.core.HomeSnapshot
 import app.versoreader.shared.core.LibraryEvent
@@ -19,17 +21,21 @@ import app.versoreader.shared.test.FakeVersoCore
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
+import kotlinx.coroutines.withContext
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -467,6 +473,214 @@ class LibraryViewModelTest {
         assertEquals(LibraryBrowse.Authors, model.state.value.browse)
         assertNull(model.state.value.books?.firstOrNull { it.id == "old" })
         assertEquals(0, core.nextCoverRequest)
+        model.viewModelScope.cancel()
+    }
+
+    @Test
+    fun librarySearchKeepsItsScopeAndCanBroadenToAllBooks() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val author = LibraryGroup("frank", "Frank Herbert", 2)
+        core.librarySnapshot.value = LibrarySnapshot(
+            revision = 1,
+            partial = false,
+            cached = false,
+            books = listOf(book("dune", "Dune")),
+        )
+        val model = LibraryViewModel(core)
+        advanceUntilIdle()
+        model.setBrowse(LibraryBrowse.Authors)
+        model.openGroup(author)
+        advanceUntilIdle()
+        model.openSearch()
+        advanceUntilIdle()
+        assertEquals(LibraryBrowse.Authors, core.listingQueries.last().browse)
+        assertEquals(author.key, core.listingQueries.last().group)
+        assertNull(core.listingQueries.last().series)
+        assertEquals(LibraryQuerySource.Library, core.listingSources.last())
+
+        model.setQuery("dune")
+        advanceUntilIdle()
+        assertEquals("dune", core.listingQueries.last().query)
+        assertEquals(LibraryBrowse.Authors, core.listingQueries.last().browse)
+        assertEquals(author.key, core.listingQueries.last().group)
+
+        model.setSearchAll(true)
+        advanceUntilIdle()
+        assertTrue(model.state.value.searchAll)
+        assertEquals("dune", core.listingQueries.last().query)
+        assertEquals(LibraryBrowse.AllBooks, core.listingQueries.last().browse)
+        assertNull(core.listingQueries.last().group)
+        assertNull(core.listingQueries.last().folder)
+
+        model.setSearchAll(false)
+        advanceUntilIdle()
+        assertFalse(model.state.value.searchAll)
+        assertEquals(LibraryBrowse.Authors, core.listingQueries.last().browse)
+        assertEquals(author.key, core.listingQueries.last().group)
+
+        // Folders and nested series keep their own scope too.
+        val fiction = LibraryGroup("/books/Fiction", "Fiction", 1)
+        model.closeSearch()
+        advanceUntilIdle()
+        model.setBrowse(LibraryBrowse.Folders)
+        model.openGroup(fiction)
+        model.openSearch()
+        model.setQuery("dune")
+        advanceUntilIdle()
+        assertEquals(fiction.key, core.listingQueries.last().folder)
+        assertEquals("dune", core.listingQueries.last().query)
+        model.viewModelScope.cancel()
+    }
+
+    @Test
+    fun staleSearchRepliesAreDropped() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val oldGate = CompletableDeferred<LibraryListing>()
+        core.librarySnapshot.value = LibrarySnapshot(
+            revision = 1,
+            partial = false,
+            cached = false,
+            books = listOf(book("new", "New")),
+        )
+        core.onLibraryListing = { query, _ ->
+            if (query.query == "old") {
+                withContext(NonCancellable) { oldGate.await() }
+                LibraryListing(listOf(book("old", "Old")), emptyList())
+            } else {
+                LibraryListing(
+                    if (query.query == "new") listOf(book("new", "New")) else emptyList(),
+                    emptyList(),
+                )
+            }
+        }
+        val model = LibraryViewModel(core)
+        advanceUntilIdle()
+        model.openSearch()
+        advanceUntilIdle()
+        model.setQuery("old")
+        advanceTimeBy(150)
+        runCurrent()
+        model.setQuery("new")
+        advanceTimeBy(150)
+        advanceUntilIdle()
+        assertEquals(listOf("new"), model.state.value.books?.map { it.id })
+
+        oldGate.complete(LibraryListing(listOf(book("old", "Old")), emptyList()))
+        advanceUntilIdle()
+        assertEquals(listOf("new"), model.state.value.books?.map { it.id }, "the stale reply is dropped")
+        model.viewModelScope.cancel()
+    }
+
+    @Test
+    fun detailsLinksRestoreOriginAfterDrillingIntoAGroup() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val item = book("dune", "Dune").copy(authors = "Frank Herbert", series = "Dune", seriesNumber = "1")
+        val author = BookLink("frank", "Frank Herbert")
+        val genre = BookLink("sf", "Science fiction")
+        val folder = BookFolder(
+            name = "Fiction › Science fiction",
+            segments = listOf(
+                BookLink("/books/Fiction", "Fiction"),
+                BookLink("/books/Fiction/Science fiction", "Science fiction"),
+            ),
+        )
+        core.detailsById["dune"] = BookDetails(
+            book = item,
+            status = BookStatus.Reading,
+            progress = 4200,
+            lastOpened = 10,
+            finished = false,
+            synopsis = "A desert planet.",
+            authors = listOf(author),
+            series = BookLink("dune-series", "Dune"),
+            genres = listOf(genre),
+            folder = folder,
+        )
+        core.onLibraryListing = { query, _ ->
+            if (query.query.isNotEmpty()) {
+                LibraryListing(listOf(item), emptyList())
+            } else if (query.browse == LibraryBrowse.Folders && query.folder == null) {
+                LibraryListing(emptyList(), listOf(LibraryGroup("/books/Fiction", "Fiction", 1)))
+            } else {
+                LibraryListing(listOf(item), emptyList())
+            }
+        }
+        val model = LibraryViewModel(core)
+        advanceUntilIdle()
+        model.setBrowse(LibraryBrowse.Folders)
+        val fiction = LibraryGroup("/books/Fiction", "Fiction", 1)
+        model.openGroup(fiction)
+        advanceUntilIdle()
+
+        // Open from Home, drill into an author, Back returns to Details and then Home.
+        model.openBook(item, fromHome = true)
+        advanceUntilIdle()
+        model.openFromDetails(LibraryBrowse.Authors, listOf(LibrarySegment(author.key, author.name)))
+        advanceUntilIdle()
+        assertNull(model.state.value.detailsBook)
+        assertEquals(LibraryBrowse.Authors, model.state.value.browse)
+        assertEquals(listOf(author.key), model.state.value.path.map { it.key })
+        assertTrue(model.state.value.fromDetails)
+        assertEquals(LibraryQuerySource.Library, core.listingSources.last())
+
+        model.closeGroup()
+        advanceUntilIdle()
+        assertEquals("dune", model.state.value.detailsBook?.id)
+        assertEquals("A desert planet.", model.state.value.details?.synopsis)
+        assertFalse(model.state.value.fromDetails)
+        assertEquals(LibraryBrowse.Folders, model.state.value.browse, "the prior Library view sits behind Details")
+        assertEquals(listOf(fiction.key), model.state.value.path.map { it.key })
+        assertTrue(model.closeDetails(), "closing returns to Home")
+        assertNull(model.state.value.detailsBook)
+
+        // Open from a scoped Library search, drill into a genre, and restore search.
+        model.openSearch()
+        model.setQuery("dune")
+        advanceUntilIdle()
+        model.openBook(item, fromHome = false)
+        advanceUntilIdle()
+        model.openFromDetails(LibraryBrowse.Genres, listOf(LibrarySegment(genre.key, genre.name)))
+        advanceUntilIdle()
+        assertEquals(LibraryBrowse.Genres, model.state.value.browse)
+        assertFalse(model.state.value.searchActive)
+        model.closeGroup()
+        advanceUntilIdle()
+        assertTrue(model.state.value.searchActive)
+        assertEquals("dune", model.state.value.query)
+        assertEquals(LibraryBrowse.Folders, model.state.value.browse)
+        assertEquals(listOf(fiction.key), model.state.value.path.map { it.key })
+        assertEquals("dune", core.listingQueries.last().query)
+        assertEquals(LibraryBrowse.Folders, core.listingQueries.last().browse)
+        assertEquals(fiction.key, core.listingQueries.last().folder)
+        assertFalse(model.closeDetails())
+        model.viewModelScope.cancel()
+    }
+
+    @Test
+    fun backFromATopLevelFolderLinkReturnsToDetails() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val item = book("a", "Top book")
+        core.librarySnapshot.value = LibrarySnapshot(1, partial = false, cached = false, books = listOf(item))
+        val model = LibraryViewModel(core)
+        core.detailsById["a"] = BookDetails(
+            item,
+            BookStatus.Unread,
+            progress = 0,
+            lastOpened = 0,
+            finished = false,
+            folder = BookFolder("", emptyList()),
+        )
+        advanceUntilIdle()
+        model.openBook(item)
+        advanceUntilIdle()
+        model.openFromDetails(LibraryBrowse.Folders, emptyList())
+        advanceUntilIdle()
+        assertTrue(model.state.value.path.isEmpty())
+        assertTrue(model.state.value.fromDetails)
+        assertTrue(model.leaveLibrary())
+        assertEquals("a", model.state.value.detailsBook?.id)
+        assertFalse(model.state.value.fromDetails)
+        assertFalse(model.closeDetails())
         model.viewModelScope.cancel()
     }
 

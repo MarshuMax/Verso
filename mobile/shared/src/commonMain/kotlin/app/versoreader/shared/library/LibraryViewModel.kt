@@ -9,6 +9,7 @@ import app.versoreader.shared.core.LibraryEvent
 import app.versoreader.shared.core.LibraryGroup
 import app.versoreader.shared.core.LibraryGroupSort
 import app.versoreader.shared.core.LibraryQuery
+import app.versoreader.shared.core.LibraryQuerySource
 import app.versoreader.shared.core.LibrarySort
 import app.versoreader.shared.core.VersoCore
 import kotlinx.coroutines.CoroutineStart
@@ -27,6 +28,41 @@ data class LibrarySegment(val key: String, val name: String)
 
 /** A list's remembered first visible item, used when returning to a view. */
 data class LibraryPosition(val index: Int = 0, val offset: Int = 0)
+
+private data class LibraryViewOrigin(
+    val browse: LibraryBrowse,
+    val path: List<LibrarySegment>,
+    val paths: Map<LibraryBrowse, List<LibrarySegment>>,
+    val sort: LibrarySort,
+    val groupSort: LibraryGroupSort,
+    val groupSorts: Map<LibraryBrowse, LibraryGroupSort>,
+    val searchActive: Boolean,
+    val query: String,
+    val searchAll: Boolean,
+)
+
+private data class DetailsOrigin(val fromHome: Boolean, val view: LibraryViewOrigin)
+
+private data class DetailsDrill(
+    val targetBrowse: LibraryBrowse,
+    val targetPath: List<LibrarySegment>,
+    val origin: DetailsOrigin,
+    val detailsBook: BookItem,
+    val details: BookDetails?,
+    val detailsLoading: Boolean,
+)
+
+private fun LibraryUiState.viewOrigin() = LibraryViewOrigin(
+    browse = browse,
+    path = path,
+    paths = paths,
+    sort = sort,
+    groupSort = groupSort,
+    groupSorts = groupSorts,
+    searchActive = searchActive,
+    query = query,
+    searchAll = searchAll,
+)
 
 data class LibraryUiState(
     /** The visible books; null until the first listing arrives. */
@@ -49,6 +85,10 @@ data class LibraryUiState(
     val seriesOrder: Boolean = false,
     val searchActive: Boolean = false,
     val query: String = "",
+    /** Search the whole library instead of the current tab/path scope. */
+    val searchAll: Boolean = false,
+    /** The Library view was opened from Book Details; Back returns to Details. */
+    val fromDetails: Boolean = false,
     val detailsBook: BookItem? = null,
     val details: BookDetails? = null,
     val detailsLoading: Boolean = false,
@@ -70,7 +110,8 @@ internal fun libraryUsesGroupSort(browse: LibraryBrowse, path: List<LibrarySegme
 internal fun LibraryUiState.viewKey(): String {
     val pathKey = path.joinToString("\u001f") { it.key }
     if (searchActive) {
-        return "search|${browse.name}|$pathKey|${bookLayout.name}|${sort.name}"
+        val scope = if (searchAll) "all" else "here"
+        return "search|${browse.name}|$pathKey|$scope|${bookLayout.name}|${sort.name}"
     }
     val hasGroups = groups.isNotEmpty()
     val scrollSort = if (libraryUsesGroupSort(browse, path)) "g:${groupSort.name}" else "b:${sort.name}"
@@ -87,6 +128,8 @@ class LibraryViewModel(private val core: VersoCore) : ViewModel() {
     private var queryJob: Job? = null
     private var listingSequence = 0L
     private var detailsSequence = 0L
+    private var detailsOrigin: DetailsOrigin? = null
+    private var drill: DetailsDrill? = null
 
     /** The library changed under an open book. */
     private var listingStale = false
@@ -115,8 +158,45 @@ class LibraryViewModel(private val core: VersoCore) : ViewModel() {
         }
     }
 
+    private fun scopedQuery(state: LibraryUiState, query: String): LibraryQuery {
+        val folder: String?
+        val group: String?
+        val series: String?
+        when (state.browse) {
+            LibraryBrowse.AllBooks -> {
+                folder = null
+                group = null
+                series = null
+            }
+            LibraryBrowse.Folders -> {
+                folder = state.path.lastOrNull()?.key
+                group = null
+                series = null
+            }
+            LibraryBrowse.Authors, LibraryBrowse.Genres -> {
+                folder = null
+                group = state.path.getOrNull(0)?.key
+                series = state.path.getOrNull(1)?.key
+            }
+            LibraryBrowse.Series, LibraryBrowse.Status, LibraryBrowse.Collections -> {
+                folder = null
+                group = state.path.getOrNull(0)?.key
+                series = null
+            }
+        }
+        return LibraryQuery(
+            query = query,
+            sort = state.sort,
+            groupSort = state.groupSort,
+            browse = state.browse,
+            folder = folder,
+            group = group,
+            series = series,
+        )
+    }
+
     private fun queryFor(state: LibraryUiState): LibraryQuery =
-        if (state.searchActive) {
+        if (state.searchActive && state.searchAll) {
             LibraryQuery(
                 query = state.query,
                 sort = state.sort,
@@ -125,40 +205,7 @@ class LibraryViewModel(private val core: VersoCore) : ViewModel() {
                 group = null,
             )
         } else {
-            val folder: String?
-            val group: String?
-            val series: String?
-            when (state.browse) {
-                LibraryBrowse.AllBooks -> {
-                    folder = null
-                    group = null
-                    series = null
-                }
-                LibraryBrowse.Folders -> {
-                    folder = state.path.lastOrNull()?.key
-                    group = null
-                    series = null
-                }
-                LibraryBrowse.Authors, LibraryBrowse.Genres -> {
-                    folder = null
-                    group = state.path.getOrNull(0)?.key
-                    series = state.path.getOrNull(1)?.key
-                }
-                LibraryBrowse.Series, LibraryBrowse.Status, LibraryBrowse.Collections -> {
-                    folder = null
-                    group = state.path.getOrNull(0)?.key
-                    series = null
-                }
-            }
-            LibraryQuery(
-                query = "",
-                sort = state.sort,
-                groupSort = state.groupSort,
-                browse = state.browse,
-                folder = folder,
-                group = group,
-                series = series,
-            )
+            scopedQuery(state, if (state.searchActive) state.query else "")
         }
 
     /**
@@ -177,7 +224,7 @@ class LibraryViewModel(private val core: VersoCore) : ViewModel() {
         val sequence = ++listingSequence
         listingJob?.cancel()
         listingJob = viewModelScope.launch {
-            val listing = core.libraryListing(query) ?: return@launch
+            val listing = core.libraryListing(query, LibraryQuerySource.Library) ?: return@launch
             if (sequence != listingSequence) return@launch
             val visible = listing.books.filterNot { pendingDeletes.containsKey(it.id) }
             _state.update { current ->
@@ -210,6 +257,10 @@ class LibraryViewModel(private val core: VersoCore) : ViewModel() {
     }
 
     fun setBrowse(browse: LibraryBrowse) {
+        if (drill != null) {
+            drill = null
+            detailsOrigin = null
+        }
         _state.update { state ->
             val paths = state.paths + (state.browse to state.path)
             state.copy(
@@ -221,6 +272,8 @@ class LibraryViewModel(private val core: VersoCore) : ViewModel() {
                 seriesOrder = false,
                 searchActive = false,
                 query = "",
+                searchAll = false,
+                fromDetails = false,
                 groupSort = state.groupSorts[browse] ?: LibraryGroupSort.Name,
             )
         }
@@ -231,12 +284,13 @@ class LibraryViewModel(private val core: VersoCore) : ViewModel() {
         _state.update { state ->
             state.copy(
                 path = path,
-                paths = state.paths + (state.browse to path),
+                paths = state.paths + (state.browse to state.path),
                 books = null,
                 groups = emptyList(),
                 seriesOrder = false,
                 searchActive = false,
                 query = "",
+                searchAll = false,
             )
         }
         refreshListing()
@@ -248,9 +302,96 @@ class LibraryViewModel(private val core: VersoCore) : ViewModel() {
 
     /** Goes up one level in the current tab; Back and the header arrow call this. */
     fun closeGroup() {
-        val path = _state.value.path
+        val state = _state.value
+        val active = drill
+        if (active != null && (state.path == active.targetPath || state.path.isEmpty())) {
+            exitDrillToDetails()
+            return
+        }
+        val path = state.path
         if (path.isEmpty()) return
         setPath(path.dropLast(1))
+    }
+
+    /** Back at a tab's top level: returns to Book Details when it was opened from there. */
+    fun leaveLibrary(): Boolean {
+        if (drill == null) return false
+        exitDrillToDetails()
+        return true
+    }
+
+    /** Leaves a Details drill-down when the user switches to another tab. */
+    fun dismissDrill() {
+        val active = drill != null || detailsOrigin != null || _state.value.fromDetails
+        if (!active) return
+        drill = null
+        detailsOrigin = null
+        detailsSequence++
+        _state.update {
+            it.copy(detailsBook = null, details = null, detailsLoading = false, fromDetails = false)
+        }
+    }
+
+    /** Opens a Library group from a Book Details metadata link. */
+    fun openFromDetails(browse: LibraryBrowse, path: List<LibrarySegment>) {
+        val state = _state.value
+        val book = state.detailsBook ?: return
+        val origin = detailsOrigin ?: DetailsOrigin(fromHome = false, view = state.viewOrigin())
+        detailsOrigin = origin
+        drill = DetailsDrill(
+            targetBrowse = browse,
+            targetPath = path,
+            origin = origin,
+            detailsBook = book,
+            details = state.details,
+            detailsLoading = state.detailsLoading,
+        )
+        _state.update { current ->
+            current.copy(
+                browse = browse,
+                path = path,
+                paths = current.paths + (browse to path),
+                books = null,
+                groups = emptyList(),
+                seriesOrder = false,
+                searchActive = false,
+                query = "",
+                searchAll = false,
+                groupSort = current.groupSorts[browse] ?: LibraryGroupSort.Name,
+                detailsBook = null,
+                details = null,
+                detailsLoading = false,
+                fromDetails = true,
+            )
+        }
+        refreshListing()
+    }
+
+    private fun exitDrillToDetails() {
+        val active = drill ?: return
+        drill = null
+        val restored = active.origin.view
+        _state.update { current ->
+            current.copy(
+                browse = restored.browse,
+                path = restored.path,
+                paths = restored.paths,
+                sort = restored.sort,
+                groupSort = restored.groupSort,
+                groupSorts = restored.groupSorts,
+                searchActive = restored.searchActive,
+                query = restored.query,
+                searchAll = restored.searchAll,
+                books = null,
+                groups = emptyList(),
+                seriesOrder = false,
+                detailsBook = active.detailsBook,
+                details = active.details,
+                detailsLoading = active.detailsLoading,
+                fromDetails = false,
+            )
+        }
+        refreshListing()
     }
 
     /** Jumps to [depth] steps from the tab's top, as a breadcrumb does. */
@@ -273,18 +414,33 @@ class LibraryViewModel(private val core: VersoCore) : ViewModel() {
     }
 
     fun openSearch() {
-        _state.update { it.copy(books = null, groups = emptyList(), searchActive = true, query = "") }
+        _state.update {
+            it.copy(books = null, groups = emptyList(), searchActive = true, query = "", searchAll = false)
+        }
         refreshListing()
     }
 
     fun closeSearch() {
         // A short result list would clamp the scroll restored for the page underneath.
-        _state.update { it.copy(books = null, groups = emptyList(), searchActive = false, query = "") }
+        _state.update {
+            it.copy(books = null, groups = emptyList(), searchActive = false, query = "", searchAll = false)
+        }
+        refreshListing()
+    }
+
+    /** Switches search between the current tab/path scope and the whole library. */
+    fun setSearchAll(all: Boolean) {
+        if (!_state.value.searchActive || _state.value.searchAll == all) return
+        _state.update { it.copy(books = null, searchAll = all) }
         refreshListing()
     }
 
     fun setQuery(query: String) {
         _state.update { it.copy(query = query) }
+        // Drop any reply for the previous text immediately, then debounce the next listing.
+        listingSequence++
+        listingJob?.cancel()
+        listingJob = null
         queryJob?.cancel()
         queryJob = viewModelScope.launch {
             delay(QUERY_DEBOUNCE_MS)
@@ -304,9 +460,13 @@ class LibraryViewModel(private val core: VersoCore) : ViewModel() {
         )
     }
 
-    fun openBook(book: BookItem) {
+    fun openBook(book: BookItem, fromHome: Boolean = false) {
         val sequence = ++detailsSequence
-        _state.update { it.copy(detailsBook = book, details = null, detailsLoading = true) }
+        detailsOrigin = DetailsOrigin(fromHome = fromHome, view = _state.value.viewOrigin())
+        drill = null
+        _state.update {
+            it.copy(detailsBook = book, details = null, detailsLoading = true, fromDetails = false)
+        }
         viewModelScope.launch {
             val details = core.bookDetails(book.id)
             if (sequence != detailsSequence) return@launch
@@ -320,9 +480,16 @@ class LibraryViewModel(private val core: VersoCore) : ViewModel() {
         }
     }
 
-    fun closeDetails() {
+    /** Closes Book Details; true when Back should return to the Home tab. */
+    fun closeDetails(): Boolean {
         detailsSequence++
-        _state.update { it.copy(detailsBook = null, details = null, detailsLoading = false) }
+        val fromHome = detailsOrigin?.fromHome == true
+        detailsOrigin = null
+        drill = null
+        _state.update {
+            it.copy(detailsBook = null, details = null, detailsLoading = false, fromDetails = false)
+        }
+        return fromHome
     }
 
     /** Removes the book from the visible list immediately, then asks the core to delete it. */
@@ -334,6 +501,11 @@ class LibraryViewModel(private val core: VersoCore) : ViewModel() {
             ?: ""
         pendingDeletes[id] = PendingDelete(null, title)
         detailsSequence++
+        val showsDeletedBefore = _state.value.detailsBook?.id == id || _state.value.details?.book?.id == id
+        if (showsDeletedBefore) {
+            detailsOrigin = null
+            drill = null
+        }
         _state.update { current ->
             val showsDeleted = current.detailsBook?.id == id || current.details?.book?.id == id
             current.copy(
@@ -341,6 +513,7 @@ class LibraryViewModel(private val core: VersoCore) : ViewModel() {
                 detailsBook = if (showsDeleted) null else current.detailsBook,
                 details = if (showsDeleted) null else current.details,
                 detailsLoading = if (showsDeleted) false else current.detailsLoading,
+                fromDetails = if (showsDeleted) false else current.fromDetails,
             )
         }
         viewModelScope.launch {

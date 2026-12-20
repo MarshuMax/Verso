@@ -8,11 +8,11 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::fs::File;
 use std::os::fd::FromRawFd;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
-use verso_core::library::collections::Collections;
+use verso_core::library::collections::{self, Collections};
 use verso_core::library::files::DeleteItem;
 use verso_core::library::format::BookFormat;
 use verso_core::library::groups::{Groups, ReadingStatus};
@@ -219,6 +219,22 @@ pub struct LibraryListing {
     pub series_order: bool,
 }
 
+/// One Library group that holds a book, with its group key and display name.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct BookLink {
+    pub key: String,
+    pub name: String,
+}
+
+/// A book's folder in the Folders tab: the folder names joined for display and
+/// the route of folder keys/names from the tab's top level.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct BookFolder {
+    /// Empty for books at the top level of a single library root.
+    pub name: String,
+    pub segments: Vec<BookLink>,
+}
+
 /// A book's reading status, from the core's rules.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
 pub enum BookStatus {
@@ -247,6 +263,22 @@ pub struct BookDetails {
     pub progress: u32,
     pub last_opened: u64,
     pub finished: bool,
+    /// The description text read from the book file, when it has one.
+    pub synopsis: Option<String>,
+    /// Author groups that hold the book; empty for Unknown author.
+    pub authors: Vec<BookLink>,
+    /// The series group that holds the book, when it has a series.
+    pub series: Option<BookLink>,
+    /// Genre groups that hold the book; empty when it has no linkable genres.
+    pub genres: Vec<BookLink>,
+    /// The book's folder in the Folders tab, when it is in the library.
+    pub folder: Option<BookFolder>,
+    pub file_name: String,
+    pub file_size: u64,
+    /// The language tag from the book's metadata, empty when absent.
+    pub language: String,
+    /// The local day the book was added (`YYYY-MM-DD`), empty when unknown.
+    pub added_day: String,
 }
 
 /// The library's current index content.
@@ -550,7 +582,7 @@ pub enum LibraryEvent {
     },
     Details {
         request_id: u64,
-        details: BookDetails,
+        details: Box<BookDetails>,
     },
     Cover {
         request_id: u64,
@@ -665,6 +697,58 @@ struct CollectionUndoRecord {
     since: u64,
 }
 
+/// Metadata collected for a book's details before the job thread reads its
+/// synopsis and reading state.
+struct DetailsExtras {
+    path: PathBuf,
+    wants_synopsis: bool,
+    authors: Vec<BookLink>,
+    series: Option<BookLink>,
+    genres: Vec<BookLink>,
+    folder: Option<BookFolder>,
+    file_name: String,
+    file_size: u64,
+    language: String,
+    added_day: String,
+}
+
+fn group_contains(group: &verso_core::library::groups::Group, index: usize) -> bool {
+    group.books.contains(&index) || group.series.iter().any(|series| series.books.contains(&index))
+}
+
+/// The Folders tab route for a book file: the root is omitted when there is a
+/// single root (the tab shows its children at the top level), and kept for
+/// multiple roots, matching `query::listing`.
+fn details_folder(collections: &Collections, book_path: &Path) -> Option<BookFolder> {
+    let folder = collections::normalize(book_path.parent()?);
+    if !collections.folders.contains_key(&folder) {
+        return None;
+    }
+    let mut roots: Vec<&PathBuf> =
+        collections.roots.iter().filter(|root| folder == **root || folder.starts_with(root)).collect();
+    roots.sort_by_key(|root| std::cmp::Reverse(root.as_os_str().len()));
+    let root = *roots.first()?;
+    let mut chain = Vec::new();
+    let mut current = folder;
+    loop {
+        chain.push(current.clone());
+        if current == *root {
+            break;
+        }
+        current = collections.folders.get(&current)?.parent.clone()?;
+    }
+    chain.reverse();
+    if collections.roots.len() == 1 && chain.first().is_some_and(|first| first == root) {
+        chain.remove(0);
+    }
+    let segments: Vec<BookLink> = chain
+        .iter()
+        .map(|path| BookLink { key: path.to_string_lossy().into_owned(), name: collections::name(path) })
+        .collect();
+    let name = segments.iter().map(|segment| segment.name.as_str()).collect::<Vec<_>>().join(" › ");
+    Some(BookFolder { name, segments })
+}
+
 enum LibraryJob {
     Cover {
         request_id: u64,
@@ -708,6 +792,7 @@ enum LibraryJob {
         request_id: u64,
         generation: u64,
         book: BookItem,
+        extras: Box<DetailsExtras>,
     },
     Collections {
         request_id: u64,
@@ -900,19 +985,51 @@ impl Library {
                     );
                     bridge.post(lane, generation, LibraryEvent::Listing { request_id, listing });
                 }
-                LibraryJob::Details { request_id, generation, book } => {
+                LibraryJob::Details { request_id, generation, book, extras } => {
+                    let DetailsExtras {
+                        path,
+                        wants_synopsis,
+                        authors,
+                        series,
+                        genres,
+                        folder,
+                        file_name,
+                        file_size,
+                        language,
+                        added_day,
+                    } = *extras;
                     let state = store.book(&book.id);
+                    let synopsis = if wants_synopsis {
+                        match verso_core::library::read_synopsis(&path) {
+                            Ok(text) => text,
+                            Err(error) => {
+                                log::debug!("reading synopsis for {}: {error}", path.display());
+                                None
+                            }
+                        }
+                    } else {
+                        None
+                    };
                     let details = BookDetails {
                         book,
                         status: ReadingStatus::of(&state).into(),
                         progress: state.progress.min(10_000),
                         last_opened: state.last_opened,
                         finished: state.finished,
+                        synopsis,
+                        authors,
+                        series,
+                        genres,
+                        folder,
+                        file_name,
+                        file_size,
+                        language,
+                        added_day,
                     };
                     bridge.post(
                         crate::bridge::Lane::Details,
                         generation,
-                        LibraryEvent::Details { request_id, details },
+                        LibraryEvent::Details { request_id, details: Box::new(details) },
                     );
                 }
                 LibraryJob::Collections { request_id } => {
@@ -1394,19 +1511,73 @@ impl Library {
         })
     }
 
-    /// Reads a book's reading state on the job thread for the details screen.
+    /// Reads a book's metadata, links and synopsis on the job thread for the details screen.
     pub fn request_details(&self, id: String) -> Result<u64, MobileError> {
         self.guarded("Library::request_details", || {
-            let index = self.current_index().ok_or(MobileError::NotReady)?;
-            let book = index
+            let (index, collections, groups) = {
+                let state = self.state.lock_unpoisoned();
+                match (state.index.clone(), state.collections.clone(), state.groups.clone()) {
+                    (Some(index), Some(collections), Some(groups)) => (index, collections, groups),
+                    _ => return Err(MobileError::NotReady),
+                }
+            };
+            let (position, book) = index
                 .books
                 .iter()
-                .find(|book| book.id == id)
+                .enumerate()
+                .find(|(_, book)| book.id == id)
                 .ok_or_else(|| MobileError::UnknownBook { id: id.clone() })?;
+            let mut authors: Vec<BookLink> = groups
+                .authors
+                .iter()
+                .filter(|group| !group.key.is_empty() && group_contains(group, position))
+                .map(|group| BookLink { key: group.key.clone(), name: group.name.clone() })
+                .collect();
+            let creator_order = |link: &BookLink| {
+                book.metadata
+                    .creators
+                    .iter()
+                    .position(|creator| creator.name == link.name)
+                    .or_else(|| book.metadata.authors.find(&link.name))
+                    .unwrap_or(usize::MAX)
+            };
+            authors.sort_by_key(creator_order);
+            let series = groups
+                .series
+                .iter()
+                .find(|group| !group.key.is_empty() && group_contains(group, position))
+                .map(|group| BookLink { key: group.key.clone(), name: group.name.clone() });
+            let genres = groups
+                .genres
+                .iter()
+                .filter(|group| !group.key.is_empty() && group_contains(group, position))
+                .map(|group| BookLink { key: group.key.clone(), name: group.name.clone() })
+                .collect();
+            let folder = details_folder(&collections, &book.path);
+            let file_name = book.path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+            let added_day = if book.stamp.modified_secs == 0 {
+                String::new()
+            } else {
+                verso_core::clock::LocalDateTime::at(book.stamp.modified_secs)
+                    .map(|time| format!("{:04}-{:02}-{:02}", time.year, time.month, time.day))
+                    .unwrap_or_default()
+            };
+            let extras = DetailsExtras {
+                path: book.path.clone(),
+                wants_synopsis: book.metadata.synopsis == Some(true),
+                authors,
+                series,
+                genres,
+                folder,
+                file_name,
+                file_size: book.stamp.size,
+                language: book.metadata.language.trim().to_owned(),
+                added_day,
+            };
             let book = BookItem::from(book);
             let request_id = self.next_request();
             let generation = self.bridge.issue(crate::bridge::Lane::Details);
-            self.jobs.send(LibraryJob::Details { request_id, generation, book })?;
+            self.jobs.send(LibraryJob::Details { request_id, generation, book, extras: Box::new(extras) })?;
             Ok(request_id)
         })
     }
@@ -3480,6 +3651,134 @@ pub(crate) mod tests {
             .unwrap();
         assert_eq!(details.status, BookStatus::Finished);
         assert!(details.finished);
+    }
+
+    fn wait_index_book(library: &Library, id: &str) {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            let _ = library.drain().unwrap();
+            if library.current_index().is_some_and(|index| index.books.iter().any(|book| book.id == id)) {
+                return;
+            }
+            assert!(Instant::now() < deadline, "timed out waiting for the library index to include {id}");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    fn request_details(library: &Library, id: String) -> BookDetails {
+        let request = library.request_details(id).unwrap();
+        let events = wait_event(
+            library,
+            |event| matches!(event, LibraryEvent::Details { request_id, .. } if *request_id == request),
+        );
+        events
+            .into_iter()
+            .rev()
+            .find_map(|event| match event {
+                LibraryEvent::Details { details, .. } => Some(*details),
+                _ => None,
+            })
+            .expect("details reply")
+    }
+
+    #[test]
+    fn details_include_synopsis_metadata_links_and_file_information() {
+        use std::io::Read;
+
+        let (dir, app) = test_app(TestWaker::new());
+        let library = app.library().unwrap();
+        wait_event(&library, |event| matches!(event, LibraryEvent::Snapshot { .. }));
+        let rich_id = import_fixture(&library, "rich.md", "Field Notes.md");
+        let mut bytes = Vec::new();
+        fixture("tale.fb2").read_to_end(&mut bytes).unwrap();
+        // A second copy differs only by trailing whitespace, so the library
+        // keeps both books and their shared Fantasy tag becomes a genre group.
+        bytes.push(b'\n');
+        let second = dir.path().join("tale-second.fb2");
+        std::fs::write(&second, bytes).unwrap();
+        let (_request, events) = import_file(&library, File::open(&second).unwrap(), "tale-second.fb2", None);
+        let tale_id = events
+            .iter()
+            .find_map(|event| match event {
+                LibraryEvent::Imported { book, .. } => Some(book.id.clone()),
+                _ => None,
+            })
+            .expect("imported second tale");
+        let _first_tale = import_fixture(&library, "tale.fb2", "tale-first.fb2");
+        wait_index_book(&library, &tale_id);
+
+        let details = request_details(&library, rich_id);
+        assert_eq!(
+            details.synopsis.as_deref(),
+            Some("Practical notes on layouts, tables, code blocks, task lists, and footnotes in Markdown.")
+        );
+        let authors: Vec<&str> = details.authors.iter().map(|author| author.name.as_str()).collect();
+        assert_eq!(authors, ["Ada Lovelace", "Charles Babbage"]);
+        assert!(details.authors.iter().all(|author| !author.key.is_empty()));
+        assert_eq!(details.series.as_ref().map(|series| series.name.as_str()), Some("Verso Guides"));
+        assert!(details.series.as_ref().is_some_and(|series| !series.key.is_empty()));
+        assert_eq!(details.file_name, "Field Notes.md");
+        assert!(details.file_size > 0);
+        assert_eq!(details.language, "en");
+        assert!(!details.added_day.is_empty());
+        assert!(details.folder.is_some(), "the imported book is in the library folder");
+
+        let tale = request_details(&library, tale_id);
+        assert!(tale.genres.iter().any(|genre| genre.name == "Fantasy" && !genre.key.is_empty()));
+        assert!(tale.synopsis.is_some(), "FB2 annotation is read as the synopsis");
+    }
+
+    #[test]
+    fn details_omit_missing_metadata_and_link_the_minimal_file() {
+        let (_dir, app) = test_app(TestWaker::new());
+        let library = app.library().unwrap();
+        wait_event(&library, |event| matches!(event, LibraryEvent::Snapshot { .. }));
+        let minimal_id = import_fixture(&library, "prose.txt", "minimal.txt");
+        wait_index_book(&library, &minimal_id);
+        let details = request_details(&library, minimal_id);
+        assert_eq!(details.synopsis, None);
+        assert!(details.authors.is_empty());
+        assert_eq!(details.series, None);
+        assert!(details.genres.is_empty());
+        assert_eq!(details.file_name, "minimal.txt");
+        assert!(details.file_size > 0);
+        assert!(details.folder.is_some(), "the folder row is still available");
+    }
+
+    #[test]
+    fn folder_routes_keep_root_rules_for_single_and_multiple_roots() {
+        let book = |path: &str| Book {
+            path: PathBuf::from(path),
+            id: path.to_owned(),
+            annotation_id: String::new(),
+            legacy_id: String::new(),
+            fingerprint: String::new(),
+            fingerprint_attempted: false,
+            stamp: Default::default(),
+            metadata: Default::default(),
+            error: None,
+            cover: Cover::Pending,
+            available: true,
+            metadata_pending: false,
+        };
+        let index = LibraryIndex {
+            version: LibraryIndex::VERSION,
+            books: vec![book("/books/Fiction/Science fiction/dune.epub"), book("/books/top.epub")],
+            empty_folders: Vec::new(),
+        };
+        let collections = Collections::from_index(&index, &[PathBuf::from("/books")]);
+        let nested = details_folder(&collections, Path::new("/books/Fiction/Science fiction/dune.epub")).unwrap();
+        assert_eq!(nested.name, "Fiction › Science fiction");
+        assert_eq!(
+            nested.segments,
+            vec![
+                BookLink { key: "/books/Fiction".into(), name: "Fiction".into() },
+                BookLink { key: "/books/Fiction/Science fiction".into(), name: "Science fiction".into() },
+            ]
+        );
+        let top = details_folder(&collections, Path::new("/books/top.epub")).unwrap();
+        assert!(top.name.is_empty());
+        assert!(top.segments.is_empty());
     }
 
     #[test]

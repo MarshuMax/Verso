@@ -99,6 +99,7 @@ fun HomeScreen(
     onRefreshReading: () -> Unit,
     onOpenBook: (BookItem) -> Unit,
     onShowDetails: (BookItem) -> Unit,
+    onOpenSearch: () -> Unit,
     onOpenStats: () -> Unit,
     onOpenDictionaries: () -> Unit,
     onOpenSettings: () -> Unit,
@@ -159,6 +160,7 @@ fun HomeScreen(
             ) {
                 HomeHeader(
                     height = headerHeight,
+                    onOpenSearch = onOpenSearch,
                     onOpenSettings = onOpenSettings,
                     onOpenStats = onOpenStats,
                     onOpenDictionaries = onOpenDictionaries,
@@ -379,6 +381,7 @@ fun HomeScreen(
 @Composable
 private fun HomeHeader(
     height: Dp,
+    onOpenSearch: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenStats: () -> Unit,
     onOpenDictionaries: () -> Unit,
@@ -394,10 +397,13 @@ private fun HomeHeader(
             color = MaterialTheme.colorScheme.primary,
             maxLines = 1,
         )
+        IconButton(onClick = onOpenSearch) {
+            Icon(DesignIcons.Search, contentDescription = tr("library-search"))
+        }
         IconButton(onClick = onOpenSettings) {
             Icon(LegacyIcons.Settings, contentDescription = tr("settings-title"))
         }
-        HomeMenu(onOpenStats, onOpenDictionaries)
+        HomeMenu(onOpenStats = onOpenStats, onOpenDictionaries = onOpenDictionaries)
     }
 }
 
