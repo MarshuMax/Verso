@@ -3,12 +3,17 @@ package app.versoreader.shared.discovery
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import app.versoreader.shared.core.LinkedFolder
+import app.versoreader.shared.core.LinkedScan
 import app.versoreader.shared.core.VersoCore
 import app.versoreader.shared.imports.FolderPick
+import app.versoreader.shared.imports.ImportStatus
 import app.versoreader.shared.imports.Importer
+import app.versoreader.shared.imports.importStatus
 import app.versoreader.shared.settings.DiscoverySettings
 import kotlin.coroutines.cancellation.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -24,6 +29,8 @@ sealed interface DiscoveryNotice {
 
 data class DiscoveryUiState(
     val settings: DiscoverySettings = DiscoverySettings(),
+    /** The import status line on Home and in Library; null when there is nothing to show. */
+    val importStatus: ImportStatus? = null,
     val adding: Boolean = false,
     val unlinking: String? = null,
     /** A folder waiting for the unlink confirmation. */
@@ -45,6 +52,10 @@ class DiscoveryViewModel(
     /** Picked folders whose core save is still under way, kept in every folder list until then. */
     private val pendingFolders = mutableMapOf<String, LinkedFolder>()
 
+    private var scan: LinkedScan? = null
+    private var statusVisible = false
+    private var statusDelay: Job? = null
+
     private fun edit(transform: (DiscoveryUiState) -> DiscoveryUiState) {
         _state.update { current ->
             val next = transform(current)
@@ -55,10 +66,11 @@ class DiscoveryViewModel(
     init {
         viewModelScope.launch { refreshFolders() }
         viewModelScope.launch {
-            core.linkedScan.collect { scan ->
+            core.linkedScan.collect { next ->
                 val wasRunning = _state.value.settings.scan.running
-                edit { it.copy(settings = it.settings.copy(scan = scan)) }
-                if (wasRunning && !scan.running) refreshFolders()
+                onScan(next)
+                edit { it.copy(settings = it.settings.copy(scan = next)) }
+                if (wasRunning && !next.running) refreshFolders()
             }
         }
         viewModelScope.launch {
@@ -77,6 +89,64 @@ class DiscoveryViewModel(
                 }
             }
         }
+    }
+
+    private fun onScan(next: LinkedScan) {
+        val previous = scan
+        scan = next
+        if (next.running && previous?.running != true) {
+            statusDelay?.cancel()
+            statusDelay = null
+            statusVisible = !next.automatic
+        } else if (!next.automatic && !statusVisible) {
+            statusDelay?.cancel()
+            statusDelay = null
+            statusVisible = true
+        }
+        publishImportStatus()
+    }
+
+    private fun publishImportStatus() {
+        val status = scan?.importStatus()
+        if (status == null) {
+            statusDelay?.cancel()
+            statusDelay = null
+            statusVisible = false
+            setImportStatus(null)
+            return
+        }
+        if (scan?.automatic == false) {
+            statusDelay?.cancel()
+            statusDelay = null
+            statusVisible = true
+        }
+        if (statusVisible) {
+            setImportStatus(status)
+            return
+        }
+        if (status is ImportStatus.Done) {
+            // A quick automatic rescan never shows a line, not even its result.
+            statusDelay?.cancel()
+            statusDelay = null
+            setImportStatus(null)
+            return
+        }
+        if (statusDelay == null) {
+            statusDelay = viewModelScope.launch {
+                delay(IMPORT_STATUS_DELAY_MS)
+                statusDelay = null
+                val current = scan?.importStatus()
+                if (current != null && current !is ImportStatus.Done) {
+                    statusVisible = true
+                    setImportStatus(current)
+                }
+            }
+        }
+        setImportStatus(null)
+    }
+
+    private fun setImportStatus(status: ImportStatus?) {
+        _state.update { if (it.importStatus == status) it else it.copy(importStatus = status) }
     }
 
     private suspend fun refreshFolders() {
@@ -202,5 +272,9 @@ class DiscoveryViewModel(
 
     fun dismissNotice() {
         edit { it.copy(notice = null) }
+    }
+
+    private companion object {
+        const val IMPORT_STATUS_DELAY_MS = 1_500L
     }
 }

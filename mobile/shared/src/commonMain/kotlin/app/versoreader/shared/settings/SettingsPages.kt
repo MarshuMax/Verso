@@ -527,7 +527,7 @@ private fun filesAndDiscoveryRows(discovery: DiscoverySettings): List<SettingRow
     val scan = discovery.scan
     val active = scan.running || scan.unread > 0
     val heading = when {
-        scan.running -> key("discovery-finding", "count" to scan.found.toString())
+        scan.running -> key("discovery-finding", "count" to scan.total.toString())
         scan.unread > 0 -> key("discovery-reading", "count" to scan.unread.toString())
         else -> countText("discovery-books", discovery.bookCount ?: 0)
     }

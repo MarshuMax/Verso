@@ -59,7 +59,7 @@ class SettingsPagesTest {
         )
         val scan = LinkedScan(
             running = true,
-            found = 4,
+            total = 4,
             folders = listOf(
                 LinkedFolderScan(
                     folder = folder,

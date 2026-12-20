@@ -32,11 +32,9 @@ data class HomeSearchState(
     val books: List<BookItem>? = null,
 )
 
-/** What Home's discovery notice says, or null when there is nothing to show. */
+/** What Home's skipped or failed discovery notice says, or null when there is nothing to show. */
 data class HomeDiscovery(
-    val running: Boolean,
-    val found: Int,
-    val skipped: Int,
+    val skipped: Int = 0,
     val failed: Boolean = false,
 )
 
@@ -66,9 +64,7 @@ class HomeViewModel(private val core: VersoCore) : ViewModel() {
     val state: StateFlow<HomeUiState> = _state.asStateFlow()
 
     private var scan: LinkedScan? = null
-    private var finding = false
     private var dismissed = false
-    private var findingJob: Job? = null
     private var latestReadingRequest = 0L
     private var searchJob: Job? = null
     private var searchListingJob: Job? = null
@@ -218,40 +214,23 @@ class HomeViewModel(private val core: VersoCore) : ViewModel() {
     private fun onScan(next: LinkedScan) {
         val wasRunning = scan?.running == true
         scan = next
-        if (next.running && !wasRunning) {
-            dismissed = false
-            finding = false
-            findingJob?.cancel()
-            findingJob = viewModelScope.launch {
-                delay(FINDING_DELAY_MS)
-                if (scan?.running == true) {
-                    finding = true
-                    publish()
-                }
-            }
-        } else if (!next.running && wasRunning) {
-            findingJob?.cancel()
-            findingJob = null
-            finding = false
-        }
+        if (next.running && !wasRunning) dismissed = false
         publish()
     }
 
     private fun publish() {
         val current = scan
         val notice = when {
-            current == null -> null
-            current.running -> if (finding) HomeDiscovery(running = true, found = current.found, skipped = 0) else null
+            current == null || current.running -> null
             current.automatic -> null
-            current.error != null && !dismissed -> HomeDiscovery(running = false, found = 0, skipped = 0, failed = true)
-            current.failed > 0 && !dismissed -> HomeDiscovery(running = false, found = 0, skipped = current.failed)
+            current.error != null && !dismissed -> HomeDiscovery(failed = true)
+            current.failed > 0 && !dismissed -> HomeDiscovery(skipped = current.failed)
             else -> null
         }
         _state.update { it.copy(discovery = notice) }
     }
 
     private companion object {
-        const val FINDING_DELAY_MS = 1_500L
         const val QUERY_DEBOUNCE_MS = 150L
     }
 }

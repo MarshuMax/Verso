@@ -27,7 +27,12 @@ internal class LinkedListing(
 )
 
 internal sealed interface LinkedReply {
-    class Saved(val failures: List<LinkedFailure>, val waiting: Int, val found: Int) : LinkedReply
+    class Saved(
+        val failures: List<LinkedFailure>,
+        val waiting: Int,
+        val found: Int,
+        val unread: Long = 0,
+    ) : LinkedReply
     class Failed(val error: ImportError) : LinkedReply
 }
 
@@ -197,6 +202,7 @@ internal class LinkedScanner(
         stateFlow.update { state ->
             state.copy(
                 running = false,
+                stopped = true,
                 folders = state.folders.map {
                     if (it.step == LinkedStep.Done) it else it.copy(step = LinkedStep.Stopped)
                 },
@@ -248,7 +254,16 @@ internal class LinkedScanner(
     fun onRead(remaining: Long, failed: List<LinkedFailure>, error: ImportError? = null) {
         scope.launch {
             failed.forEach(::add)
-            stateFlow.update { it.copy(unread = remaining, error = error ?: it.error) }
+            stateFlow.update {
+                val left = remaining.coerceIn(0, Int.MAX_VALUE.toLong()).toInt()
+                val total = maxOf(it.total, left)
+                it.copy(
+                    unread = remaining,
+                    total = total,
+                    read = (total - left).coerceIn(0, total),
+                    error = error ?: it.error,
+                )
+            }
             showFailures()
         }
     }
@@ -333,7 +348,15 @@ internal class LinkedScanner(
                 run.unreadable += reply.failures.count { it.error is ImportError.Io }
                 reply.failures.forEach(::add)
                 showFailures()
-                stateFlow.update { it.copy(found = it.found + reply.found) }
+                stateFlow.update {
+                    val left = reply.unread.coerceIn(0, Int.MAX_VALUE.toLong()).toInt()
+                    val total = maxOf(it.total + reply.found, left)
+                    it.copy(
+                        total = total,
+                        unread = reply.unread,
+                        read = (total - left).coerceIn(0, total),
+                    )
+                }
                 true
             }
             is LinkedReply.Failed -> {
@@ -368,8 +391,15 @@ internal class LinkedScanner(
                 reply.failures.forEach(::add)
                 showFailures()
                 stateFlow.update {
-                    val found = if (whole.size == run.walks.size) reply.found else maxOf(it.found, reply.found)
-                    it.copy(running = false, waiting = reply.waiting, found = found)
+                    val left = reply.unread.coerceIn(0, Int.MAX_VALUE.toLong()).toInt()
+                    val total = maxOf(it.total, reply.found, left)
+                    it.copy(
+                        running = false,
+                        waiting = reply.waiting,
+                        unread = reply.unread,
+                        total = total,
+                        read = (total - left).coerceIn(0, total),
+                    )
                 }
             }
             is LinkedReply.Failed -> stateFlow.update { it.copy(running = false, error = reply.error) }

@@ -121,27 +121,19 @@ class HomeViewModelTest {
     }
 
     @Test
-    fun findingBooksShowsOnlyAfterASlowScanUpdatesLiveAndDisappearsAtTheEnd() = runTest(dispatcher) {
+    fun aRunningScanLeavesHomeWithoutADiscoveryNotice() = runTest(dispatcher) {
         val core = FakeVersoCore()
         val viewModel = HomeViewModel(core)
         advanceUntilIdle()
         assertEquals(null, viewModel.state.value.discovery)
 
-        core.linkedScan.value = LinkedScan(running = true, found = 1, automatic = true)
+        core.linkedScan.value = LinkedScan(running = true, total = 1, automatic = false)
+        runCurrent()
+        advanceTimeBy(2_000)
         runCurrent()
         assertEquals(null, viewModel.state.value.discovery)
-        advanceTimeBy(1_499)
-        runCurrent()
-        assertEquals(null, viewModel.state.value.discovery)
-        advanceTimeBy(1)
-        runCurrent()
-        assertEquals(HomeDiscovery(running = true, found = 1, skipped = 0), viewModel.state.value.discovery)
 
-        core.linkedScan.value = LinkedScan(running = true, found = 7, automatic = true)
-        runCurrent()
-        assertEquals(HomeDiscovery(running = true, found = 7, skipped = 0), viewModel.state.value.discovery)
-
-        core.linkedScan.value = LinkedScan(running = false, found = 7, automatic = true)
+        core.linkedScan.value = LinkedScan(running = false, total = 7, automatic = false)
         runCurrent()
         assertEquals(null, viewModel.state.value.discovery)
         viewModel.viewModelScope.cancel()
@@ -162,7 +154,7 @@ class HomeViewModelTest {
 
         core.linkedScan.value = LinkedScan(running = false, failed = 2, automatic = false)
         runCurrent()
-        assertEquals(HomeDiscovery(running = false, found = 0, skipped = 2), viewModel.state.value.discovery)
+        assertEquals(HomeDiscovery(skipped = 2), viewModel.state.value.discovery)
 
         // A new scan clears the old notice before its own result is known.
         core.linkedScan.value = LinkedScan(running = true, automatic = false)
@@ -171,7 +163,7 @@ class HomeViewModelTest {
 
         core.linkedScan.value = LinkedScan(running = false, error = ImportError.Io("disk"), automatic = false)
         runCurrent()
-        assertEquals(HomeDiscovery(running = false, found = 0, skipped = 0, failed = true), viewModel.state.value.discovery)
+        assertEquals(HomeDiscovery(failed = true), viewModel.state.value.discovery)
         viewModel.viewModelScope.cancel()
     }
 
@@ -183,7 +175,7 @@ class HomeViewModelTest {
 
         core.linkedScan.value = LinkedScan(running = false, failed = 2, automatic = false)
         runCurrent()
-        assertEquals(HomeDiscovery(running = false, found = 0, skipped = 2), viewModel.state.value.discovery)
+        assertEquals(HomeDiscovery(skipped = 2), viewModel.state.value.discovery)
         viewModel.onDiscoveryOpened()
         runCurrent()
         assertEquals(null, viewModel.state.value.discovery)
@@ -197,7 +189,7 @@ class HomeViewModelTest {
         runCurrent()
         core.linkedScan.value = LinkedScan(running = false, failed = 1, automatic = false)
         runCurrent()
-        assertEquals(HomeDiscovery(running = false, found = 0, skipped = 1), viewModel.state.value.discovery)
+        assertEquals(HomeDiscovery(skipped = 1), viewModel.state.value.discovery)
         viewModel.onDiscoveryOpened()
         runCurrent()
         assertEquals(null, viewModel.state.value.discovery)
@@ -206,7 +198,7 @@ class HomeViewModelTest {
         runCurrent()
         core.linkedScan.value = LinkedScan(running = false, error = ImportError.Io("disk"), automatic = false)
         runCurrent()
-        assertEquals(HomeDiscovery(running = false, found = 0, skipped = 0, failed = true), viewModel.state.value.discovery)
+        assertEquals(HomeDiscovery(failed = true), viewModel.state.value.discovery)
         viewModel.onDiscoveryOpened()
         runCurrent()
         assertEquals(null, viewModel.state.value.discovery)

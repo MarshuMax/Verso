@@ -84,6 +84,8 @@ import app.versoreader.shared.design.sceneColors
 import app.versoreader.shared.design.showUndo
 import app.versoreader.shared.i18n.LocalStrings
 import app.versoreader.shared.i18n.tr
+import app.versoreader.shared.imports.ImportStatus
+import app.versoreader.shared.imports.ImportStatusLine
 import app.versoreader.shared.ui.VersoIcons as LegacyIcons
 import coil3.ImageLoader
 import kotlinx.coroutines.launch
@@ -93,6 +95,7 @@ import kotlinx.coroutines.launch
 @Composable
 fun HomeScreen(
     state: HomeUiState,
+    importStatus: ImportStatus?,
     showReadingStats: Boolean,
     palette: Palette,
     imageLoader: ImageLoader,
@@ -235,12 +238,14 @@ fun HomeScreen(
                             )
                         }
                     }
+                    Spacer(Modifier.height(rowGap))
+                    ImportStatusLine(importStatus)
                     state.discovery?.let { discovery ->
-                        Spacer(Modifier.height(rowGap + 12.dp))
+                        Spacer(Modifier.height(12.dp))
                         DiscoveryBanner(discovery, onOpenDiscovery)
                     }
                     if (showReadingStats && state.reading != null) {
-                        Spacer(Modifier.height(rowGap + statsMargin))
+                        Spacer(Modifier.height(statsMargin))
                         WeeklyStatsCard(
                             reading = state.reading,
                             compact = compactHeight,
@@ -295,6 +300,8 @@ fun HomeScreen(
                             onClick = { addBooksOpen = true },
                         )
                     }
+                    Spacer(Modifier.height(12.dp))
+                    ImportStatusLine(importStatus)
                     state.discovery?.let { discovery ->
                         Spacer(Modifier.height(12.dp))
                         DiscoveryBanner(discovery, onOpenDiscovery)
@@ -772,10 +779,10 @@ private fun HomeBanner(
 
 @Composable
 private fun DiscoveryBanner(discovery: HomeDiscovery, onClick: () -> Unit) {
-    val text = when {
-        discovery.running -> tr("discovery-finding", mapOf("count" to discovery.found.toString()))
-        discovery.skipped > 0 -> tr("home-discovery-skipped", discovery.skipped.toLong())
-        else -> tr("home-discovery-error")
+    val text = if (discovery.skipped > 0) {
+        tr("home-discovery-skipped", discovery.skipped.toLong())
+    } else {
+        tr("home-discovery-error")
     }
     HomeBanner(icon = DesignIcons.Scan, text = text, showChevron = true, onClick = onClick)
 }

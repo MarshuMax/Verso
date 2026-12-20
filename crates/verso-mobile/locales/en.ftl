@@ -809,3 +809,15 @@ home-discovery-skipped =
        *[other] { $count } files skipped
     }
 home-discovery-error = Couldn't finish discovery
+
+import-status-reading = Reading { $read } of { $total }
+import-status-ready =
+    { $count ->
+        [one] 1 book ready
+       *[other] { $count } books ready
+    }
+import-status-unreadable =
+    { $count ->
+        [one] 1 book couldn't be read yet
+       *[other] { $count } books couldn't be read yet
+    }

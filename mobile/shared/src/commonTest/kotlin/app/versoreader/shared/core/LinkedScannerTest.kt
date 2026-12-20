@@ -9,6 +9,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceUntilIdle
@@ -117,6 +118,47 @@ class LinkedScannerTest {
     }
 
     @Test
+    fun theTotalNeverGoesBackAsBatchesJoin() = runTest {
+        library.known += a
+        tree.put("a", *Array(250) { file("$it") })
+        library.reportedFound = { listings, complete ->
+            if (complete) 5 else listings.sumOf { it.documents.size }
+        }
+        val scanner = scanner()
+        val totals = mutableListOf<Int>()
+        val collector = launch { scanner.state.collect { totals += it.total } }
+        scanner.scan(null, retry = false)
+        advanceUntilIdle()
+        collector.cancel()
+        assertTrue(totals.zipWithNext().all { (before, after) -> after >= before }, "totals went back: $totals")
+        assertEquals(250, scanner.state.value.total)
+    }
+
+    @Test
+    fun readCountRisesAsContentsAreReadAndStaysShortWhileBooksAreUnread() = runTest {
+        library.known += a
+        tree.put("a", file("1"), file("2"), file("3"))
+        library.reportedUnread = 3
+        val scanner = scanner()
+        scanner.scan(null, retry = false)
+        advanceUntilIdle()
+        assertEquals(3, scanner.state.value.total)
+        assertEquals(0, scanner.state.value.read)
+        assertEquals(3L, scanner.state.value.unread)
+        assertFalse(scanner.state.value.running)
+
+        scanner.onRead(2, emptyList())
+        advanceUntilIdle()
+        assertEquals(1, scanner.state.value.read)
+        assertEquals(3, scanner.state.value.total)
+
+        scanner.onRead(0, emptyList())
+        advanceUntilIdle()
+        assertEquals(3, scanner.state.value.read)
+        assertEquals(0L, scanner.state.value.unread)
+    }
+
+    @Test
     fun aFileThatMayHaveMovedIsDecidedWithEveryFolderListed() = runTest {
         library.known += listOf(a, b)
         tree.put("a", file("new"))
@@ -164,12 +206,14 @@ class LinkedScannerTest {
         assertEquals(1, library.stops)
         assertEquals(LinkedStep.Stopped, scanner.state.value.folders.single().step)
         assertFalse(scanner.state.value.running)
+        assertTrue(scanner.state.value.stopped)
 
         tree.gates.clear()
         scanner.scan(null, retry = false)
         advanceUntilIdle()
         assertEquals(listOf("1", "2"), library.calls.last().ids())
         assertTrue(library.calls.last().single().complete)
+        assertFalse(scanner.state.value.stopped)
     }
 
     @Test
@@ -442,7 +486,7 @@ class LinkedScannerTest {
         assertTrue(state.failures.all { it.name.length <= LinkedScanner.MAX_NAME_CHARS + 1 })
         val long = state.failures.first { it.id == "0long" }
         assertTrue(long.name.endsWith("…"))
-        assertEquals(251, state.found)
+        assertEquals(251, state.total)
     }
 }
 
@@ -486,6 +530,9 @@ private class FakeLinkedLibrary : LinkedLibrary {
     val waits = mutableSetOf<String>()
     var fails: ImportError? = null
     var stops = 0
+    var reportedFound: (List<LinkedListing>, Boolean) -> Int =
+        { listings, _ -> listings.sumOf { it.documents.size } }
+    var reportedUnread: Long = 0
 
     fun completed() = calls.filter { it.first().complete }.flatMap { call -> call.map { it.folder } }
 
@@ -499,7 +546,12 @@ private class FakeLinkedLibrary : LinkedLibrary {
             refuses[document.id]?.let { LinkedFailure("books", document.id, document.name, it) }
         }
         val waiting = listings.filter { !it.complete }.flatMap { it.documents }.count { it.id in waits }
-        return LinkedReply.Saved(failures, waiting, listings.sumOf { it.documents.size })
+        return LinkedReply.Saved(
+            failures,
+            waiting,
+            reportedFound(listings, listings.any { it.complete }),
+            reportedUnread,
+        )
     }
 
     override fun stopReading() {

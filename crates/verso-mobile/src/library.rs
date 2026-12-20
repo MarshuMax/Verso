@@ -581,6 +581,8 @@ pub enum LibraryEvent {
         stopped: bool,
         /// Books accepted in this batch, kept even when `books` is held back while reading.
         found: u32,
+        /// Books still queued to have their contents read.
+        unread: u64,
     },
     /// A chosen folder was unlinked and the change saved. Its files weren't touched.
     Unlinked {

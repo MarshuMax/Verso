@@ -9,6 +9,7 @@ import app.versoreader.shared.core.LinkedProblem
 import app.versoreader.shared.core.LinkedScan
 import app.versoreader.shared.core.LinkedStep
 import app.versoreader.shared.imports.FolderPick
+import app.versoreader.shared.imports.ImportStatus
 import app.versoreader.shared.test.FakeImporter
 import app.versoreader.shared.test.FakeReaderSession
 import app.versoreader.shared.test.FakeVersoCore
@@ -17,6 +18,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runCurrent
@@ -233,24 +235,134 @@ class DiscoveryViewModelTest {
             reader.value = FakeReaderSession("open-book")
             linkedScan.value = LinkedScan(
                 running = true,
-                found = 1,
+                total = 1,
                 folders = listOf(LinkedFolderScan(folder, LinkedStep.Listing, files = 10)),
             )
         }
         val viewModel = DiscoveryViewModel(core, FakeImporter())
         advanceUntilIdle()
         assertEquals(true, viewModel.state.value.settings.scan.running)
-        assertEquals(1, viewModel.state.value.settings.scan.found)
+        assertEquals(1, viewModel.state.value.settings.scan.total)
 
         core.linkedScan.value = LinkedScan(
             running = false,
-            found = 7,
+            total = 7,
             folders = listOf(LinkedFolderScan(folder, LinkedStep.Done)),
             failed = 1,
         )
         advanceUntilIdle()
-        assertEquals(7, viewModel.state.value.settings.scan.found)
+        assertEquals(7, viewModel.state.value.settings.scan.total)
         assertEquals(1, viewModel.state.value.settings.scan.failed)
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun anAskedScanShowsListingReadingAndDoneStatus() = runTest(dispatcher) {
+        val core = FakeVersoCore().apply { linkedFoldersList += folder }
+        val viewModel = DiscoveryViewModel(core, FakeImporter())
+        advanceUntilIdle()
+        assertNull(viewModel.state.value.importStatus)
+
+        core.linkedScan.value = LinkedScan(
+            running = true,
+            automatic = false,
+            folders = listOf(LinkedFolderScan(folder, LinkedStep.Listing)),
+        )
+        runCurrent()
+        assertEquals(ImportStatus.Listing, viewModel.state.value.importStatus)
+
+        core.linkedScan.value = LinkedScan(
+            running = false,
+            automatic = false,
+            total = 800,
+            read = 120,
+            unread = 680,
+            folders = listOf(LinkedFolderScan(folder, LinkedStep.Done)),
+        )
+        runCurrent()
+        assertEquals(ImportStatus.Reading(read = 120, total = 800), viewModel.state.value.importStatus)
+
+        core.linkedScan.value = LinkedScan(
+            running = false,
+            automatic = false,
+            total = 800,
+            read = 800,
+            folders = listOf(LinkedFolderScan(folder, LinkedStep.Done)),
+        )
+        runCurrent()
+        assertEquals(ImportStatus.Done(ready = 800, failed = 0), viewModel.state.value.importStatus)
+
+        core.linkedScan.value = LinkedScan(
+            running = false,
+            automatic = false,
+            total = 797,
+            read = 797,
+            failed = 3,
+            folders = listOf(LinkedFolderScan(folder, LinkedStep.Done)),
+        )
+        runCurrent()
+        assertEquals(ImportStatus.Done(ready = 797, failed = 3), viewModel.state.value.importStatus)
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun aQuickAutomaticRescanShowsNoStatusLine() = runTest(dispatcher) {
+        val core = FakeVersoCore().apply { linkedFoldersList += folder }
+        val viewModel = DiscoveryViewModel(core, FakeImporter())
+        advanceUntilIdle()
+
+        core.linkedScan.value = LinkedScan(
+            running = true,
+            automatic = true,
+            folders = listOf(LinkedFolderScan(folder, LinkedStep.Listing)),
+        )
+        runCurrent()
+        assertNull(viewModel.state.value.importStatus)
+
+        core.linkedScan.value = LinkedScan(
+            running = false,
+            automatic = true,
+            total = 12,
+            read = 12,
+            folders = listOf(LinkedFolderScan(folder, LinkedStep.Done)),
+        )
+        runCurrent()
+        advanceTimeBy(2_000)
+        runCurrent()
+        assertNull(viewModel.state.value.importStatus)
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun aSlowAutomaticRescanShowsItsStatusAndStopClearsIt() = runTest(dispatcher) {
+        val core = FakeVersoCore().apply { linkedFoldersList += folder }
+        val viewModel = DiscoveryViewModel(core, FakeImporter())
+        advanceUntilIdle()
+
+        core.linkedScan.value = LinkedScan(
+            running = true,
+            automatic = true,
+            folders = listOf(LinkedFolderScan(folder, LinkedStep.Listing)),
+        )
+        runCurrent()
+        advanceTimeBy(1_499)
+        runCurrent()
+        assertNull(viewModel.state.value.importStatus)
+        advanceTimeBy(1)
+        runCurrent()
+        assertEquals(ImportStatus.Listing, viewModel.state.value.importStatus)
+
+        core.linkedScan.value = LinkedScan(
+            running = false,
+            automatic = true,
+            stopped = true,
+            unread = 3,
+            total = 10,
+            read = 7,
+            folders = listOf(LinkedFolderScan(folder, LinkedStep.Stopped)),
+        )
+        runCurrent()
+        assertNull(viewModel.state.value.importStatus)
         viewModel.viewModelScope.cancel()
     }
 }

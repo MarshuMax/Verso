@@ -35,10 +35,14 @@ data class LinkedScan(
     val failures: List<LinkedFailure> = emptyList(),
     /** How many failed in all. */
     val failed: Int = 0,
-    /** Books found so far in the running scan, or in the last one. */
-    val found: Int = 0,
+    /** Books found so far in the running scan, or in the last one. Never goes down as batches join. */
+    val total: Int = 0,
+    /** Books among [total] whose contents have been read. */
+    val read: Int = 0,
     /** True when the running or last scan was started automatically rather than asked for. */
     val automatic: Boolean = true,
+    /** The last scan was stopped before it finished. */
+    val stopped: Boolean = false,
     /** Why the result couldn't be saved. */
     val error: ImportError? = null,
 ) {

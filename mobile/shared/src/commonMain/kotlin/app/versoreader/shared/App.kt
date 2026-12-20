@@ -70,6 +70,7 @@ import app.versoreader.shared.i18n.safeDisplayName
 import app.versoreader.shared.i18n.tr
 import app.versoreader.shared.imports.FolderPick
 import app.versoreader.shared.imports.ImportDialogs
+import app.versoreader.shared.imports.ImportStatus
 import app.versoreader.shared.imports.ImportViewModel
 import app.versoreader.shared.imports.Importer
 import app.versoreader.shared.library.BookActionsSheets
@@ -665,7 +666,7 @@ fun App(
                                                     )
                                                 } else {
                                                     TabContent(
-                                                        tab, homeState, libraryState, imageLoader,
+                                                        tab, homeState, libraryState, discoveryState.importStatus, imageLoader,
                                                         palette = palette,
                                                         showReadingStats = phoneSettings?.showReadingStats ?: true,
                                                         collectionPreviews = phoneSettings?.collectionPreviews ?: CollectionPreviews.Mosaics,
@@ -824,6 +825,7 @@ private fun TabContent(
     tab: Tab,
     homeState: HomeUiState,
     libraryState: LibraryUiState,
+    importStatus: ImportStatus?,
     imageLoader: ImageLoader,
     palette: Palette,
     showReadingStats: Boolean,
@@ -848,6 +850,7 @@ private fun TabContent(
     when (tab) {
         Tab.Home -> HomeScreen(
             state = homeState,
+            importStatus = importStatus,
             showReadingStats = showReadingStats,
             palette = palette,
             imageLoader = imageLoader,
@@ -869,6 +872,7 @@ private fun TabContent(
         )
         Tab.Library -> LibraryScreen(
             state = libraryState,
+            importStatus = importStatus,
             imageLoader = imageLoader,
             onToggleViewMode = library::toggleViewMode,
             onSortChange = library::setSort,

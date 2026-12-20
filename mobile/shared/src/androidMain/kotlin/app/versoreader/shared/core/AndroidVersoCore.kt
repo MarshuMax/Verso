@@ -1338,6 +1338,7 @@ class AndroidVersoCore(
                         event.failures.map { it.toModel() },
                         event.waiting.toInt(),
                         event.found.toInt(),
+                        event.unread.toLong(),
                     ),
                 )
                 is RustLibraryEvent.LinkedBook -> pendingLinkedBooks.remove(event.requestId.toLong())?.let {

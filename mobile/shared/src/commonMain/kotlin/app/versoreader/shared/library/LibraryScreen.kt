@@ -90,6 +90,8 @@ import app.versoreader.shared.design.Layout
 import app.versoreader.shared.design.VersoChip
 import app.versoreader.shared.design.VersoIcons as DesignIcons
 import app.versoreader.shared.i18n.tr
+import app.versoreader.shared.imports.ImportStatus
+import app.versoreader.shared.imports.ImportStatusLine
 import app.versoreader.shared.ui.VersoIcons as UiIcons
 import coil3.ImageLoader
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -98,6 +100,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 @Composable
 fun LibraryScreen(
     state: LibraryUiState,
+    importStatus: ImportStatus?,
     imageLoader: ImageLoader,
     onToggleViewMode: () -> Unit,
     onSortChange: (LibrarySort) -> Unit,
@@ -186,6 +189,7 @@ fun LibraryScreen(
                         onBrowseChange = onBrowseChange,
                     )
                 }
+                ImportStatusLine(importStatus, Modifier.padding(horizontal = gutter))
                 LibraryTools(
                     state = state,
                     gutter = gutter,

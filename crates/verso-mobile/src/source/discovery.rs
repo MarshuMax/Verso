@@ -220,8 +220,9 @@ impl Discovery {
             Ok((books, failures, waiting)) => {
                 let stopped = self.links.stops() != stops;
                 let found = books.len() as u32;
+                let unread = self.queue.len() as u64;
                 let books = books.iter().map(Into::into).collect();
-                LibraryEvent::Linked { request_id, books, failures, waiting, stopped, found }
+                LibraryEvent::Linked { request_id, books, failures, waiting, stopped, found, unread }
             }
             Err(error) => LibraryEvent::ImportFailed { request_id, error },
         };
