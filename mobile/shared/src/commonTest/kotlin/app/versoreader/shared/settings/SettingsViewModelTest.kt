@@ -150,6 +150,38 @@ class SettingsViewModelTest {
     }
 
     @Test
+    fun bookmarkCornerAndPageAnimationToggleAndUpdateTheReader() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val settings = SettingsViewModel(core)
+        val reader = ReaderViewModel(
+            core, FakePageDecoder(), FakeSharing(), settingsStore = settings.store,
+        )
+        reader.open("book", screen)
+        advanceUntilIdle()
+        assertTrue(core.phoneSettings.bookmarkCorner)
+        assertTrue(core.phoneSettings.pageAnimation)
+
+        settings.onToggle(SettingIds.BookmarkCorner, false)
+        settings.onToggle(SettingIds.PageAnimation, false)
+        advanceUntilIdle()
+        assertEquals(false, core.phoneSettings.bookmarkCorner)
+        assertEquals(false, core.phoneSettings.pageAnimation)
+        assertEquals(false, reader.state.value.settings?.bookmarkCorner)
+        assertEquals(false, reader.state.value.settings?.pageAnimation)
+        val rows = settingsPage(SettingsPage.Turns, settings.settings.value).rows.filterIsInstance<SettingSwitch>()
+        assertTrue(rows.none { it.checked })
+
+        settings.onToggle(SettingIds.BookmarkCorner, true)
+        settings.onToggle(SettingIds.PageAnimation, true)
+        advanceUntilIdle()
+        assertTrue(core.phoneSettings.bookmarkCorner)
+        assertTrue(core.phoneSettings.pageAnimation)
+        assertTrue(settingsPage(SettingsPage.Turns, settings.settings.value).rows.filterIsInstance<SettingSwitch>().all { it.checked })
+        reader.viewModelScope.cancel()
+        settings.viewModelScope.cancel()
+    }
+
+    @Test
     fun homeStatisticsCanBeHiddenAndRestoredFromHomeAndLibrary() = runTest(dispatcher) {
         val core = FakeVersoCore()
         val settings = SettingsViewModel(core)

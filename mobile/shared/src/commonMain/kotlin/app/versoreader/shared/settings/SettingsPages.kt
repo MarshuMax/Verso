@@ -276,6 +276,8 @@ internal object SettingIds {
     const val Typeface = "typeface"
     const val TapZones = "tap-zones"
     const val TurnsNote = "turns-note"
+    const val BookmarkCorner = "bookmark-corner"
+    const val PageAnimation = "page-animation"
     const val ReadingDirection = "reading-direction"
     const val ReadingDirectionNote = "reading-direction-note"
     const val LineSpacing = "line-spacing"
@@ -770,6 +772,19 @@ private fun turnsRows(settings: PhoneSettings): List<SettingRow> = listOf(
         words = "settings-words-tap-zones",
     ),
     SettingNote(SettingIds.TurnsNote, key(settings.tapZones.noteKey())),
+    SettingSwitch(
+        id = SettingIds.BookmarkCorner,
+        name = key("settings-bookmark-corner"),
+        checked = settings.bookmarkCorner,
+        words = "settings-words-bookmark-corner",
+    ),
+    SettingSwitch(
+        id = SettingIds.PageAnimation,
+        name = key("settings-page-animation"),
+        hint = key("settings-page-animation-hint"),
+        checked = settings.pageAnimation,
+        words = "settings-words-page-animation",
+    ),
 )
 
 private fun readingDirectionRows(origin: SettingsOrigin): List<SettingRow> = listOf(

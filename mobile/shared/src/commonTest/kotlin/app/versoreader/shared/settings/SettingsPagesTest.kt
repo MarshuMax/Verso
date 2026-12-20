@@ -54,6 +54,20 @@ class SettingsPagesTest {
         assertEquals("standard", choice.selected)
         val noteId = (page.rows.filterIsInstance<SettingNote>().single().name as SettingText.Key).id
         assertEquals("settings-tap-zones-edges-note", noteId)
+        val switches = page.rows.filterIsInstance<SettingSwitch>()
+        assertEquals(listOf(SettingIds.BookmarkCorner, SettingIds.PageAnimation), switches.map { it.id })
+        assertEquals(
+            listOf("settings-bookmark-corner", "settings-page-animation"),
+            switches.map { (it.name as SettingText.Key).id },
+        )
+        assertEquals("settings-page-animation-hint", (switches[1].hint as SettingText.Key).id)
+        assertTrue(switches.all { it.checked }, "new users start with corner bookmark and animation on")
+
+        val quiet = settingsPage(
+            SettingsPage.Turns,
+            settings.copy(bookmarkCorner = false, pageAnimation = false),
+        ).rows.filterIsInstance<SettingSwitch>()
+        assertTrue(quiet.none { it.checked })
 
         for ((zone, key) in listOf(
             TapZone.Mirrored to "settings-tap-zones-left-handed-note",

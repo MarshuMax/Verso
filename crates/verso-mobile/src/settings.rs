@@ -287,6 +287,10 @@ pub struct PhoneSettings {
     pub series_badges: bool,
     /// Show non-EPUB formats on Library covers and lists.
     pub format_badges: bool,
+    /// Tap the top-right corner of a page to add or remove a bookmark.
+    pub bookmark_corner: bool,
+    /// Slide the page in the reading direction when turning.
+    pub page_animation: bool,
 }
 
 /// The file's shape: core settings plus phone-only fields. Unknown top-level
@@ -307,6 +311,8 @@ pub(crate) struct SettingsFile {
     pub collection_previews: CollectionPreviews,
     pub series_badges: bool,
     pub format_badges: bool,
+    pub bookmark_corner: bool,
+    pub page_animation: bool,
     pub progress_sync: SyncConfig,
     /// What the daily reading goal counts, with the Kindle's key names; the
     /// other kind's value is kept. Read and written by `Stats`.
@@ -335,6 +341,8 @@ impl Default for SettingsFile {
             collection_previews: CollectionPreviews::Mosaics,
             series_badges: true,
             format_badges: true,
+            bookmark_corner: true,
+            page_animation: true,
             progress_sync: SyncConfig::default(),
             daily_goal_kind: GoalKind::default(),
             daily_reading_goal_mins: 0,
@@ -411,6 +419,8 @@ impl From<&SettingsFile> for PhoneSettings {
             collection_previews: settings.collection_previews,
             series_badges: settings.series_badges,
             format_badges: settings.format_badges,
+            bookmark_corner: settings.bookmark_corner,
+            page_animation: settings.page_animation,
         }
     }
 }
@@ -458,10 +468,12 @@ impl SettingsFile {
         self.collection_previews = settings.collection_previews;
         self.series_badges = settings.series_badges;
         self.format_badges = settings.format_badges;
+        self.bookmark_corner = settings.bookmark_corner;
+        self.page_animation = settings.page_animation;
     }
 }
 
-const KNOWN_KEYS: [&str; 17] = [
+const KNOWN_KEYS: [&str; 19] = [
     "typography",
     "page_layout",
     "tap_zones",
@@ -475,6 +487,8 @@ const KNOWN_KEYS: [&str; 17] = [
     "collection_previews",
     "series_badges",
     "format_badges",
+    "bookmark_corner",
+    "page_animation",
     "progress_sync",
     "daily_goal_kind",
     "daily_reading_goal_mins",
@@ -531,6 +545,12 @@ pub(crate) fn read_settings(path: &std::path::Path) -> anyhow::Result<SettingsFi
                     }
                     "format_badges" => {
                         serde_json::from_value(value.clone()).map(|v| settings.format_badges = v).is_ok()
+                    }
+                    "bookmark_corner" => {
+                        serde_json::from_value(value.clone()).map(|v| settings.bookmark_corner = v).is_ok()
+                    }
+                    "page_animation" => {
+                        serde_json::from_value(value.clone()).map(|v| settings.page_animation = v).is_ok()
                     }
                     "daily_goal_kind" => {
                         serde_json::from_value(value.clone()).map(|v| settings.daily_goal_kind = v).is_ok()

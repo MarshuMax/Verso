@@ -1,8 +1,10 @@
 package app.versoreader.shared.reader
 
+import app.versoreader.shared.core.ContentsEntry
 import app.versoreader.shared.core.TapZone
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNull
 
 class ReaderTurnsTest {
     @Test
@@ -52,6 +54,22 @@ class ReaderTurnsTest {
                 )
             }
         }
+    }
+
+    @Test
+    fun chapterTargetsStepBetweenChapterStartsAndStopAtTheEdges() {
+        val entries = listOf(
+            ContentsEntry("One", 1, 0, "/c1"),
+            ContentsEntry("Two", 1, 20, "/c2"),
+            ContentsEntry("Three", 1, 40, "/c3"),
+        )
+        assertEquals(entries[1], chapterTarget(entries, 45, forward = false))
+        assertEquals(entries[0], chapterTarget(entries, 10, forward = false))
+        assertEquals(entries[2], chapterTarget(entries, 30, forward = true))
+        assertNull(chapterTarget(entries, 45, forward = true))
+        assertNull(chapterTarget(entries, 40, forward = true))
+        assertNull(chapterTarget(entries, 0, forward = false))
+        assertNull(chapterTarget(emptyList(), 0, forward = true))
     }
 
     @Test

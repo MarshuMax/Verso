@@ -211,6 +211,10 @@ class SettingsViewModel(
 
     fun setTapZones(zone: TapZone) = edit { it.withTapZones(zone) }
 
+    fun setBookmarkCorner(enabled: Boolean) = edit { it.withBookmarkCorner(enabled) }
+
+    fun setPageAnimation(enabled: Boolean) = edit { it.withPageAnimation(enabled) }
+
     fun onChoice(rowId: String, value: String) {
         when (rowId) {
             SettingIds.Paper -> themeFromSettingValue(value)?.let(::setTheme)
@@ -243,6 +247,8 @@ class SettingsViewModel(
             SettingIds.ShowReadingStats -> setShowReadingStats(value)
             SettingIds.SeriesBadges -> setSeriesBadges(value)
             SettingIds.FormatBadges -> setFormatBadges(value)
+            SettingIds.BookmarkCorner -> setBookmarkCorner(value)
+            SettingIds.PageAnimation -> setPageAnimation(value)
         }
     }
 

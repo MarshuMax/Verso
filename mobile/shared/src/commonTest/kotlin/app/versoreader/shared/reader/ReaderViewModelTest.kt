@@ -242,6 +242,63 @@ class ReaderViewModelTest {
     }
 
     @Test
+    fun pageAnimationOffSettlesTurnsAtOnceWithoutASlideOrDuplicateSettlement() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        core.phoneSettings = core.phoneSettings.copy(pageAnimation = false)
+        val viewModel = ReaderViewModel(
+            core, FakePageDecoder(), FakeSharing(), settingsStore = SettingsStore(core),
+        )
+        val session = open(core, viewModel)
+        advanceUntilIdle()
+        assertEquals(false, viewModel.state.value.settings?.pageAnimation)
+
+        viewModel.turn(forward = true)
+        advanceUntilIdle()
+        assertNull(viewModel.state.value.slide, "no slide is started with animation off")
+        assertEquals(1, viewModel.state.value.page?.page?.page)
+        assertEquals(listOf(0, 1), session.presented.map { it.page })
+
+        // A stale slide id cannot settle or save the page again.
+        viewModel.onSlideFinished(1L)
+        viewModel.onSlideFinished(99L)
+        advanceUntilIdle()
+        assertEquals(listOf(0, 1), session.presented.map { it.page })
+
+        // Rapid turns off still settle once per page and end on the last page.
+        viewModel.turn(forward = true)
+        viewModel.turn(forward = true)
+        advanceUntilIdle()
+        assertNull(viewModel.state.value.slide)
+        assertEquals(3, viewModel.state.value.page?.page?.page)
+        assertEquals(listOf(0, 1, 2, 3), session.presented.map { it.page })
+        assertEquals(session.presented.size, session.presented.map { it.page }.distinct().size, "no page settled twice")
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun aSwitchedOffPageAnimationStopsFurtherSlides() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val store = SettingsStore(core)
+        val viewModel = ReaderViewModel(core, FakePageDecoder(), FakeSharing(), settingsStore = store)
+        val session = open(core, viewModel)
+        advanceUntilIdle()
+        viewModel.turn(forward = true)
+        advanceUntilIdle()
+        assertNotNull(viewModel.state.value.slide, "animation defaults on")
+        viewModel.onSlideFinished(viewModel.state.value.slide!!.id)
+        advanceUntilIdle()
+
+        store.edit { it.copy(pageAnimation = false) }
+        advanceUntilIdle()
+        viewModel.turn(forward = true)
+        advanceUntilIdle()
+        assertNull(viewModel.state.value.slide)
+        assertEquals(2, viewModel.state.value.page?.page?.page)
+        assertEquals(listOf(0, 1, 2), session.presented.map { it.page })
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
     fun aJumpInterruptsATurnAndOnlyTheLandedPageIsPresented() = runTest(dispatcher) {
         val core = FakeVersoCore()
         val viewModel = ReaderViewModel(core, FakePageDecoder(), FakeSharing())
@@ -981,6 +1038,96 @@ class ReaderViewModelTest {
         advanceUntilIdle()
         assertEquals(listOf(4), session.pageJumps)
         assertNull(viewModel.state.value.sheet)
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun readerMoreDirectionAndAnnotationsSheetsAndChapterStepsWork() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val viewModel = ReaderViewModel(core, FakePageDecoder(), FakeSharing())
+        val session = open(core, viewModel)
+        advanceUntilIdle()
+        session.contents.value = ReaderContents(
+            generation = 1,
+            pending = false,
+            entries = listOf(
+                ContentsEntry("One", 1, 0, ""),
+                ContentsEntry("Two", 1, 4, ""),
+                ContentsEntry("Three", 1, 8, ""),
+            ),
+        )
+        advanceUntilIdle()
+
+        viewModel.toggleBars()
+        advanceUntilIdle()
+        assertTrue(viewModel.state.value.barsVisible)
+        viewModel.nextChapter()
+        advanceUntilIdle()
+        assertEquals(listOf(4), session.pageJumps)
+        assertEquals(4, viewModel.state.value.page?.page?.page)
+        assertTrue(viewModel.state.value.barsVisible, "chapter steps keep the controls open")
+        viewModel.previousChapter()
+        advanceUntilIdle()
+        assertEquals(listOf(4, 0), session.pageJumps)
+        assertEquals(0, viewModel.state.value.page?.page?.page)
+
+        viewModel.openMore()
+        advanceUntilIdle()
+        assertEquals(ReaderSheet.More, viewModel.state.value.sheet)
+        viewModel.openDirection()
+        advanceUntilIdle()
+        assertEquals(ReaderSheet.Direction, viewModel.state.value.sheet)
+        viewModel.setReadingDirection(ReadingDirection.RightToLeft)
+        advanceUntilIdle()
+        assertEquals(listOf(ReadingDirection.RightToLeft), session.directionCalls)
+        assertEquals(ReadingDirection.RightToLeft, viewModel.state.value.layout?.direction)
+        viewModel.openAnnotations()
+        advanceUntilIdle()
+        assertEquals(ReaderSheet.Annotations, viewModel.state.value.sheet)
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun cornerTapAddsAndRemovesABookmarkOnlyWhileTheSettingIsOn() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val store = SettingsStore(core)
+        val viewModel = ReaderViewModel(core, FakePageDecoder(), FakeSharing(), settingsStore = store)
+        val session = open(core, viewModel)
+        advanceUntilIdle()
+        assertTrue(viewModel.state.value.settings?.bookmarkCorner ?: false)
+        session.updateAnnotations(snapshot(emptyList()))
+        advanceUntilIdle()
+        session.tapResult = ReaderTap.None
+
+        // 400x600 px at 160 dpi: the top-right 48 px square is a 48 dp target.
+        viewModel.onTap(0.95f, 0.05f, 380, 30)
+        advanceUntilIdle()
+        assertEquals(listOf<Pair<Int?, Boolean>>(0 to false), session.bookmarkRequests)
+        assertEquals(listOf(0), viewModel.annotations.value.annotations?.bookmarkedPages)
+        assertNull(viewModel.state.value.slide, "the bookmark corner does not turn the page")
+
+        viewModel.onTap(0.95f, 0.05f, 380, 30)
+        advanceUntilIdle()
+        assertEquals(listOf<Pair<Int?, Boolean>>(0 to false, 0 to false), session.bookmarkRequests)
+        assertTrue(viewModel.annotations.value.annotations?.bookmarkedPages.isNullOrEmpty())
+
+        // Just outside the square is an ordinary tap zone, not a bookmark.
+        viewModel.onTap(0.8f, 0.05f, 320, 30)
+        advanceUntilIdle()
+        assertEquals(2, session.bookmarkRequests.size)
+        viewModel.state.value.slide?.let { viewModel.onSlideFinished(it.id) }
+        advanceUntilIdle()
+
+        // Turning the setting off turns the corner back into the tap zone.
+        store.edit { it.copy(bookmarkCorner = false) }
+        advanceUntilIdle()
+        val pageBefore = viewModel.state.value.page?.page?.page
+        viewModel.onTap(0.95f, 0.05f, 380, 30)
+        advanceUntilIdle()
+        assertEquals(2, session.bookmarkRequests.size)
+        viewModel.state.value.slide?.let { viewModel.onSlideFinished(it.id) }
+        advanceUntilIdle()
+        assertEquals((pageBefore ?: 0) + 1, viewModel.state.value.page?.page?.page)
         viewModel.viewModelScope.cancel()
     }
 

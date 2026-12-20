@@ -302,6 +302,12 @@ fun App(
                             onContents = readerViewModel::openContents,
                             onGoTo = readerViewModel::openGoTo,
                             onSettings = readerViewModel::openSettingsSheet,
+                            onMore = readerViewModel::openMore,
+                            onDirection = readerViewModel::openDirection,
+                            onSavedPassages = readerViewModel::openAnnotations,
+                            onPreviousChapter = readerViewModel::previousChapter,
+                            onNextChapter = readerViewModel::nextChapter,
+                            onReadingDirection = readerViewModel::setReadingDirection,
                             onAllReadingSettings = {
                                 readerViewModel.dismissSheet()
                                 settingsViewModel.openReading(

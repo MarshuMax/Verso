@@ -101,4 +101,8 @@ data class PhoneSettings(
     val seriesBadges: Boolean = true,
     /** Show non-EPUB formats on Library covers and lists. */
     val formatBadges: Boolean = true,
+    /** Tap the top-right corner of a page to add or remove a bookmark. */
+    val bookmarkCorner: Boolean = true,
+    /** Slide the page in the reading direction when turning. */
+    val pageAnimation: Boolean = true,
 )

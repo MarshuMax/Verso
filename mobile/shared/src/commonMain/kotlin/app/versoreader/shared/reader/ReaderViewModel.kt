@@ -78,8 +78,8 @@ enum class ReaderMessage {
 
 data class ReaderNotice(val id: Long, val message: ReaderMessage)
 
-/** A bottom sheet over the reader page. */
-enum class ReaderSheet { Contents, GoTo, Settings }
+/** A bottom sheet over the reader page. Annotations opens Contents on its highlights tab. */
+enum class ReaderSheet { Contents, Annotations, GoTo, Settings, More, Direction }
 
 /** A book footnote over its page, with the tapped marker point in page pixels. */
 data class ReaderFootnoteUi(
@@ -541,6 +541,10 @@ class ReaderViewModel(
     }
 
     private fun performTap(zoneX: Float, zoneY: Float) {
+        if (inBookmarkCorner(zoneX, zoneY)) {
+            toggleBookmark()
+            return
+        }
         val layout = _state.value.layout
         val tapZone = _state.value.settings?.tapZones ?: TapZone.Standard
         when (readerTapAction(zoneX, zoneY, layout?.rtl == true, tapZone)) {
@@ -549,6 +553,18 @@ class ReaderViewModel(
             ReaderTapAction.Menu -> toggleBars()
         }
     }
+
+    /** Whether a tap at page fractions [zoneX], [zoneY] falls in the top-right 48dp bookmark corner. */
+    private fun inBookmarkCorner(zoneX: Float, zoneY: Float): Boolean {
+        if (_state.value.settings?.bookmarkCorner == false) return false
+        val screen = latestScreen ?: return false
+        if (screen.width <= 0 || screen.height <= 0) return false
+        val corner = 48f * screen.dpi / 160f
+        return (1f - zoneX) * screen.width <= corner && zoneY * screen.height <= corner
+    }
+
+    /** Whether page turns slide; a fresh install and old files default to on. */
+    private fun pageAnimationEnabled(): Boolean = _state.value.settings?.pageAnimation != false
 
     /** Chooses this book's reading direction; the session saves it and sends a new layout. */
     fun setReadingDirection(direction: ReadingDirection) {
@@ -953,11 +969,37 @@ class ReaderViewModel(
 
     fun openContents() = openSheet(ReaderSheet.Contents)
 
+    fun openAnnotations() = openSheet(ReaderSheet.Annotations)
+
     fun openGoTo() = openSheet(ReaderSheet.GoTo)
 
     fun openSettingsSheet() {
         openSheet(ReaderSheet.Settings)
         refreshFonts()
+    }
+
+    fun openMore() = openSheet(ReaderSheet.More)
+
+    fun openDirection() = openSheet(ReaderSheet.Direction)
+
+    /** Jumps to the previous chapter's start, keeping the controls open. */
+    fun previousChapter() = stepChapter(forward = false)
+
+    /** Jumps to the next chapter's start, keeping the controls open. */
+    fun nextChapter() = stepChapter(forward = true)
+
+    private fun stepChapter(forward: Boolean) {
+        val state = _state.value
+        val page = state.page?.page ?: return
+        val contents = state.contents ?: return
+        if (contents.generation != page.generation) return
+        val target = chapterTarget(contents.entries, page.page, forward) ?: return
+        val session = prepareJump() ?: return
+        if (target.position.isNotEmpty()) {
+            session.goToPosition(target.position)
+        } else {
+            session.goToPage(target.page.coerceAtLeast(0))
+        }
     }
 
     fun dismissSheet() {
@@ -1774,23 +1816,33 @@ class ReaderViewModel(
                 cache[key] = loaded
                 if (slide != null) snapshotSlide()
                 val fromImage = current ?: from
-                val id = ++slideSequence
-                slide = ReaderSlide(
-                    id = id,
-                    from = fromImage,
-                    to = loaded.frame,
-                    forward = request?.forward ?: true,
-                    initialProgress = request?.initialProgress ?: 0f,
-                )
-                slideTiming = SlideTiming(
-                    tapMark = request?.tapMark ?: TimeSource.Monotonic.markNow(),
-                    copyNanos = loaded.copyNanos,
-                    decodeNanos = loaded.decodeNanos,
-                    page = page,
-                )
-                current = fromImage
-                publishState()
-                requestNeighbours(session, page)
+                if (pageAnimationEnabled()) {
+                    val id = ++slideSequence
+                    slide = ReaderSlide(
+                        id = id,
+                        from = fromImage,
+                        to = loaded.frame,
+                        forward = request?.forward ?: true,
+                        initialProgress = request?.initialProgress ?: 0f,
+                    )
+                    slideTiming = SlideTiming(
+                        tapMark = request?.tapMark ?: TimeSource.Monotonic.markNow(),
+                        copyNanos = loaded.copyNanos,
+                        decodeNanos = loaded.decodeNanos,
+                        page = page,
+                    )
+                    current = fromImage
+                    publishState()
+                    requestNeighbours(session, page)
+                } else {
+                    // Animation off: the turned page is current at once, with no slide to settle.
+                    slide = null
+                    slideTiming = null
+                    current = loaded.frame
+                    publishState()
+                    presentIfSettled()
+                    requestNeighbours(session, page)
+                }
             }
             turnWaiter = null
             turnWaiterBefore = null

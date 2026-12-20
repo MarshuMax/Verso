@@ -99,6 +99,10 @@ internal fun PhoneSettings.withLanguage(language: String) = copy(language = lang
 
 internal fun PhoneSettings.withTapZones(zone: TapZone) = copy(tapZones = zone)
 
+internal fun PhoneSettings.withBookmarkCorner(enabled: Boolean) = copy(bookmarkCorner = enabled)
+
+internal fun PhoneSettings.withPageAnimation(enabled: Boolean) = copy(pageAnimation = enabled)
+
 internal fun PhoneSettings.withFont(font: String) = copy(typography = typography.copy(font = font))
 
 internal fun PhoneSettings.withFontSize(sizePt: Float) = copy(

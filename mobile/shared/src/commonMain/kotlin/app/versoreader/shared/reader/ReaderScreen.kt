@@ -1,11 +1,20 @@
 package app.versoreader.shared.reader
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
@@ -20,9 +29,12 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -46,6 +58,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -54,30 +67,41 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEvent
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import app.versoreader.shared.LocalReducedMotion
 import app.versoreader.shared.SHORT_MS
+import app.versoreader.shared.STANDARD_MS
 import app.versoreader.shared.core.AnnotationItem
 import app.versoreader.shared.core.ContentsEntry
 import app.versoreader.shared.core.HighlightColor
 import app.versoreader.shared.core.HighlightStyle
+import app.versoreader.shared.core.ReaderLayout
+import app.versoreader.shared.core.ReaderContents
+import app.versoreader.shared.core.ReaderPage
+import app.versoreader.shared.core.ReadingDirection
 import app.versoreader.shared.core.SelectionHandle
 import app.versoreader.shared.core.Theme
+import app.versoreader.shared.design.VersoIcons
 import app.versoreader.shared.i18n.tr
 import app.versoreader.shared.settings.readingTheme
-import app.versoreader.shared.ui.VersoIcons
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Job
@@ -85,8 +109,9 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
-private const val SLIDE_MS = 200
+private const val SLIDE_MS = 220
 private const val LOADING_DELAY_MS = 300L
+private val StandardEasing = CubicBezierEasing(0.2f, 0f, 0f, 1f)
 
 /** The reader's callbacks, grouped to keep the screen signature short. */
 data class ReaderActions(
@@ -101,6 +126,12 @@ data class ReaderActions(
     val onContents: () -> Unit,
     val onGoTo: () -> Unit,
     val onSettings: () -> Unit,
+    val onMore: () -> Unit,
+    val onDirection: () -> Unit,
+    val onSavedPassages: () -> Unit,
+    val onPreviousChapter: () -> Unit,
+    val onNextChapter: () -> Unit,
+    val onReadingDirection: (ReadingDirection) -> Unit,
     val onAllReadingSettings: () -> Unit,
     val onSearch: () -> Unit,
     val onSearchClose: () -> Unit,
@@ -210,13 +241,15 @@ private fun ReaderScreenBody(
     val bookmarkHalo = MaterialTheme.colorScheme.surface
     val shownPageForMark = state.page?.page
     val markSnapshot = annotations.annotations
-    val showBookmarkMark = !state.barsVisible &&
-        shownPageForMark != null &&
+    val bookmarked = shownPageForMark != null &&
         markSnapshot != null &&
         markSnapshot.generation == shownPageForMark.generation &&
         markSnapshot.bookmarkedPages.contains(shownPageForMark.page)
+    val showBookmarkMark = !state.barsVisible && bookmarked
     val slide = state.slide
     val reducedMotion = LocalReducedMotion.current
+    val animateTurns = !reducedMotion && state.settings?.pageAnimation != false
+    val controlsVisible = state.barsVisible && state.sheet == null && state.search == null
     val slideProgress = remember { Animatable(1f) }
     var dragOffset by remember { mutableFloatStateOf(0f) }
     var dragAnimation by remember { mutableStateOf<Job?>(null) }
@@ -258,7 +291,7 @@ private fun ReaderScreenBody(
         }
     }
 
-    LaunchedEffect(slide?.id, reducedMotion) {
+    LaunchedEffect(slide?.id, animateTurns) {
         dragAnimation?.cancel()
         dragAnimation = null
         dragOffset = 0f
@@ -266,41 +299,43 @@ private fun ReaderScreenBody(
             slideProgress.snapTo(1f)
             return@LaunchedEffect
         }
-        val start = if (reducedMotion) 1f else slide.initialProgress.coerceIn(0f, 1f)
+        val start = if (!animateTurns) 1f else slide.initialProgress.coerceIn(0f, 1f)
         slideProgress.snapTo(start)
         withFrameNanos { }
         onSlideFrame(slide.id)
-        if (reducedMotion) {
+        if (!animateTurns) {
             onSlideFinished(slide.id)
             return@LaunchedEffect
         }
         val duration = ((1f - start) * SLIDE_MS).roundToInt().coerceAtLeast(1)
         slideProgress.animateTo(
             targetValue = 1f,
-            animationSpec = tween(durationMillis = duration, easing = FastOutSlowInEasing),
+            animationSpec = tween(durationMillis = duration, easing = StandardEasing),
         )
         onSlideFinished(slide.id)
     }
 
     val nextPageLabel = tr("reader-next-page")
     val previousPageLabel = tr("reader-previous-page")
+    val bookmarkLabel = tr(if (bookmarked) "reader-bookmark-remove" else "reader-bookmark-add")
     val loadingLabel = tr("reader-loading")
-    val pageActions = remember(nextPageLabel, previousPageLabel) {
+    val pageActions = remember(nextPageLabel, previousPageLabel, bookmarkLabel) {
         listOf(
             CustomAccessibilityAction(nextPageLabel) { latestOnTurn.value(true, 0f); true },
             CustomAccessibilityAction(previousPageLabel) { latestOnTurn.value(false, 0f); true },
+            CustomAccessibilityAction(bookmarkLabel) { latestActions.value.onBookmark(); true },
         )
     }
 
     Box(modifier = Modifier.fillMaxSize().background(background)) {
         val shownSlide = slide
-        val progress = if (reducedMotion) 1f else slideProgress.value
+        val progress = if (animateTurns) slideProgress.value else 1f
         val drag = dragOffset
         Canvas(
             modifier = Modifier
                 .fillMaxSize()
                 .semantics { customActions = pageActions }
-                .pointerInput(reducedMotion, rtl, viewport, handleGapPx, handleTargetPx) {
+                .pointerInput(animateTurns, rtl, viewport, handleGapPx, handleTargetPx) {
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false)
                         dragAnimation?.cancel()
@@ -473,7 +508,7 @@ private fun ReaderScreenBody(
                                         latestState.value.previous
                                     }
                                     val hasImage = neighbour?.bitmap != null
-                                    dragOffset = if (reducedMotion) 0f else if (hasImage) {
+                                    dragOffset = if (!animateTurns) 0f else if (hasImage) {
                                         totalDx.coerceIn(-pageWidth, pageWidth)
                                     } else {
                                         totalDx * 0.2f
@@ -551,7 +586,7 @@ private fun ReaderScreenBody(
             hostState = snackbarHostState,
             modifier = Modifier
                 .align(Alignment.BottomCenter)
-                .padding(bottom = if (state.barsVisible) 140.dp else 16.dp),
+                .padding(bottom = if (controlsVisible) 208.dp else 16.dp),
         )
         ReaderAnnotationOverlays(
             ui = annotations,
@@ -559,20 +594,19 @@ private fun ReaderScreenBody(
             currentPage = state.page?.page,
             actions = actions,
         )
-        if (state.barsVisible) {
-            ReaderBars(
-                state = state,
-                annotations = annotations,
-                viewport = viewport,
-                actions = actions,
-            )
-        }
+        ReaderBars(
+            visible = controlsVisible,
+            state = state,
+            annotations = annotations,
+            viewport = viewport,
+            actions = actions,
+        )
         val showBack = state.canGoBack && state.footnote == null && state.lookup == null && state.externalLink == null &&
             state.viewer == null && state.search == null && state.sheet == null
         if (showBack) {
             ReaderBackButton(
                 viewport = viewport,
-                barsVisible = state.barsVisible,
+                barsVisible = controlsVisible,
                 onClick = actions.onGoBack,
             )
         }
@@ -616,6 +650,8 @@ private fun ReaderScreenBody(
                 onMarginsChange = actions.onMarginsChange,
                 onLineSpacingChange = actions.onLineSpacingChange,
                 onAllSettings = actions.onAllReadingSettings,
+                onOpenDirection = actions.onDirection,
+                onReadingDirection = actions.onReadingDirection,
                 onAnnotationsExport = actions.onAnnotationsExport,
                 onAnnotationSelect = actions.onAnnotationSelect,
                 onAnnotationEditNote = actions.onAnnotationEditNote,
@@ -706,7 +742,7 @@ private fun BoxScope.ReaderBackButton(
     val density = LocalDensity.current
     val startInset = with(density) { viewport.left.toDp() }
     val bottomInset = with(density) { viewport.bottom.toDp() }
-    val bottom = bottomInset + if (barsVisible) 140.dp else 16.dp
+    val bottom = bottomInset + if (barsVisible) 208.dp else 16.dp
     val label = tr("reader-back")
     Surface(
         onClick = onClick,
@@ -724,7 +760,7 @@ private fun BoxScope.ReaderBackButton(
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Icon(VersoIcons.ArrowBack, contentDescription = null, modifier = Modifier.size(18.dp))
+            Icon(VersoIcons.Back, contentDescription = null, modifier = Modifier.size(18.dp))
             Spacer(Modifier.width(4.dp))
             Text(label, style = MaterialTheme.typography.labelLarge)
         }
@@ -772,8 +808,10 @@ private fun DrawScope.drawBookmarkMark(viewport: ReaderViewport, color: Color, h
     drawPath(path, color = color)
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ReaderBars(
+    visible: Boolean,
     state: ReaderUiState,
     annotations: ReaderAnnotationUi,
     viewport: ReaderViewport,
@@ -784,9 +822,25 @@ private fun ReaderBars(
     val endInset = with(density) { viewport.right.toDp() }
     val topInset = with(density) { viewport.top.toDp() }
     val bottomInset = with(density) { viewport.bottom.toDp() }
+    val gutter = with(density) { viewport.screen.width.toDp() } * 0.05f
+    val headOffset = with(density) { 70.dp.roundToPx() }
+    val toolsOffset = with(density) { 60.dp.roundToPx() }
+    val reducedMotion = LocalReducedMotion.current
+    val enterMs = if (reducedMotion) 0 else STANDARD_MS
+    val exitMs = if (reducedMotion) 0 else SHORT_MS
     val progressLabel = tr("reader-progress")
     val page = state.page?.page
     val layout = state.layout
+    val rtl = layout?.rtl == true
+    val bookDirection = if (rtl) LayoutDirection.Rtl else LayoutDirection.Ltr
+    val contents = state.contents?.takeIf { page != null && it.generation == page.generation }
+    val entries = contents?.entries.orEmpty()
+    val currentSection = if (page != null) entries.indexOfLast { it.page <= page.page } else -1
+    val chapterTitle = entries.getOrNull(currentSection)?.title?.takeIf { it.isNotBlank() }
+        ?: layout?.title?.takeIf { it.isNotBlank() }
+        ?: tr("reader-contents")
+    val hasPreviousChapter = page != null && chapterTarget(entries, page.page, forward = false) != null
+    val hasNextChapter = page != null && chapterTarget(entries, page.page, forward = true) != null
     val snapshot = annotations.annotations
     val bookmarked = snapshot != null && page != null &&
         snapshot.generation == page.generation &&
@@ -800,99 +854,258 @@ private fun ReaderBars(
         if (!sliderDragging) sliderValue = pageProgress.toFloat()
     }
     Box(modifier = Modifier.fillMaxSize()) {
-        Surface(
-            modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth().blockPointerInput(),
-            color = MaterialTheme.colorScheme.surface,
-            tonalElevation = 3.dp,
-            shadowElevation = 6.dp,
+        AnimatedVisibility(
+            visible = visible,
+            enter = slideInVertically(
+                animationSpec = tween(enterMs, easing = StandardEasing),
+                initialOffsetY = { -headOffset },
+            ) + fadeIn(tween(enterMs)),
+            exit = slideOutVertically(
+                animationSpec = tween(exitMs, easing = StandardEasing),
+                targetOffsetY = { -headOffset },
+            ) + fadeOut(tween(exitMs)),
+            modifier = Modifier.align(Alignment.TopCenter),
         ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = topInset, start = startInset, end = endInset)
-                    .height(56.dp)
-                    .padding(horizontal = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                IconButton(onClick = actions.onBack) {
-                    Icon(VersoIcons.ArrowBack, contentDescription = tr("reader-back"))
-                }
-                Text(
-                    text = layout?.title.orEmpty(),
-                    style = MaterialTheme.typography.titleMedium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f).padding(start = 4.dp),
-                )
-                IconButton(onClick = actions.onBookmark, enabled = canBookmark) {
-                    Icon(
-                        if (bookmarked) VersoIcons.Bookmark else VersoIcons.BookmarkBorder,
-                        contentDescription = tr(
-                            if (bookmarked) "reader-bookmark-remove" else "reader-bookmark-add",
-                        ),
-                    )
-                }
-                IconButton(onClick = actions.onContents) {
-                    Icon(VersoIcons.Contents, contentDescription = tr("reader-contents"))
-                }
-                IconButton(onClick = actions.onSearch) {
-                    Icon(VersoIcons.Search, contentDescription = tr("reader-search"))
-                }
-                IconButton(onClick = actions.onSettings) {
-                    Icon(VersoIcons.Settings, contentDescription = tr("reader-settings"))
-                }
-            }
-        }
-        Surface(
-            modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().blockPointerInput(),
-            color = MaterialTheme.colorScheme.surface,
-            tonalElevation = 3.dp,
-            shadowElevation = 6.dp,
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(bottom = bottomInset, start = startInset, end = endInset)
-                    .padding(horizontal = 16.dp, vertical = 8.dp),
+            Surface(
+                modifier = Modifier.fillMaxWidth().blockPointerInput(),
+                color = MaterialTheme.colorScheme.surface,
+                contentColor = MaterialTheme.colorScheme.onSurface,
             ) {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = topInset, start = startInset, end = endInset)
+                        .height(60.dp)
+                        .padding(horizontal = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    if (page != null && layout != null) {
-                        Text(
-                            text = tr(
-                                "reader-page-of",
-                                mapOf("page" to (page.page + 1).toString(), "pages" to layout.pages.toString()),
+                    IconButton(onClick = actions.onBack, modifier = Modifier.size(48.dp)) {
+                        Icon(VersoIcons.Back, contentDescription = tr("reader-back"))
+                    }
+                    Text(
+                        text = layout?.title.orEmpty(),
+                        style = MaterialTheme.typography.titleMedium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    IconButton(onClick = actions.onSearch, modifier = Modifier.size(48.dp)) {
+                        Icon(VersoIcons.Search, contentDescription = tr("reader-search"))
+                    }
+                    IconButton(
+                        onClick = actions.onBookmark,
+                        enabled = canBookmark,
+                        modifier = Modifier.size(48.dp),
+                    ) {
+                        Icon(
+                            if (bookmarked) VersoIcons.BookmarkFilled else VersoIcons.Bookmark,
+                            contentDescription = tr(
+                                if (bookmarked) "reader-bookmark-remove" else "reader-bookmark-add",
                             ),
-                            style = MaterialTheme.typography.labelLarge,
-                        )
-                        Text(
-                            text = tr("reading-progress", mapOf("percent" to page.percent.toString())),
-                            style = MaterialTheme.typography.labelLarge,
                         )
                     }
                 }
-                CompositionLocalProvider(
-                    LocalLayoutDirection provides if (layout?.rtl == true) LayoutDirection.Rtl else LayoutDirection.Ltr,
+            }
+        }
+        AnimatedVisibility(
+            visible = visible,
+            enter = slideInVertically(
+                animationSpec = tween(enterMs, easing = StandardEasing),
+                initialOffsetY = { toolsOffset },
+            ) + fadeIn(tween(enterMs)),
+            exit = slideOutVertically(
+                animationSpec = tween(exitMs, easing = StandardEasing),
+                targetOffsetY = { toolsOffset },
+            ) + fadeOut(tween(exitMs)),
+            modifier = Modifier.align(Alignment.BottomCenter),
+        ) {
+            Surface(
+                modifier = Modifier.fillMaxWidth().blockPointerInput(),
+                shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+                color = MaterialTheme.colorScheme.surface,
+                contentColor = MaterialTheme.colorScheme.onSurface,
+                tonalElevation = 0.dp,
+                shadowElevation = 8.dp,
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = startInset + gutter, end = endInset + gutter)
+                        .padding(top = 8.dp, bottom = bottomInset + 16.dp),
                 ) {
-                    Slider(
-                        value = sliderValue.coerceIn(0f, 10_000f),
-                        onValueChange = {
-                            sliderDragging = true
-                            sliderValue = it
-                        },
-                        onValueChangeFinished = {
-                            sliderDragging = false
-                            actions.onProgress(sliderValue.roundToInt().coerceIn(0, 10_000))
-                        },
-                        enabled = layout != null && layout.pages > 1,
-                        valueRange = 0f..10_000f,
+                    CompositionLocalProvider(LocalLayoutDirection provides bookDirection) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            IconButton(
+                                onClick = actions.onPreviousChapter,
+                                enabled = hasPreviousChapter,
+                                modifier = Modifier.size(48.dp),
+                            ) {
+                                Icon(
+                                    VersoIcons.ChevronLeft,
+                                    contentDescription = tr("reader-chapter-previous"),
+                                    modifier = Modifier.graphicsLayer { scaleX = if (rtl) -1f else 1f },
+                                )
+                            }
+                            TextButton(
+                                onClick = actions.onContents,
+                                modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                                contentPadding = PaddingValues(horizontal = 8.dp),
+                                colors = ButtonDefaults.textButtonColors(
+                                    contentColor = MaterialTheme.colorScheme.onSurface,
+                                ),
+                            ) {
+                                Text(
+                                    text = chapterTitle,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            }
+                            IconButton(
+                                onClick = actions.onNextChapter,
+                                enabled = hasNextChapter,
+                                modifier = Modifier.size(48.dp),
+                            ) {
+                                Icon(
+                                    VersoIcons.ChevronRight,
+                                    contentDescription = tr("reader-chapter-next"),
+                                    modifier = Modifier.graphicsLayer { scaleX = if (rtl) -1f else 1f },
+                                )
+                            }
+                        }
+                        val accent = MaterialTheme.colorScheme.primary
+                        val inactiveTrack = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
+                        Slider(
+                            value = sliderValue.coerceIn(0f, 10_000f),
+                            onValueChange = {
+                                sliderDragging = true
+                                sliderValue = it
+                            },
+                            onValueChangeFinished = {
+                                sliderDragging = false
+                                actions.onProgress(sliderValue.roundToInt().coerceIn(0, 10_000))
+                            },
+                            enabled = layout != null && layout.pages > 1,
+                            valueRange = 0f..10_000f,
+                            thumb = {
+                                Box(
+                                    Modifier
+                                        .size(16.dp)
+                                        .background(accent, CircleShape),
+                                )
+                            },
+                            track = { sliderState ->
+                                val fraction = (sliderState.value / 10_000f).coerceIn(0f, 1f)
+                                Canvas(Modifier.fillMaxWidth().height(6.dp)) {
+                                    val radius = size.height / 2f
+                                    val corners = CornerRadius(radius, radius)
+                                    drawRoundRect(color = inactiveTrack, size = size, cornerRadius = corners)
+                                    val activeWidth = size.width * fraction
+                                    if (activeWidth > 0f) {
+                                        val left = if (layoutDirection == LayoutDirection.Rtl) {
+                                            size.width - activeWidth
+                                        } else {
+                                            0f
+                                        }
+                                        drawRoundRect(
+                                            color = accent,
+                                            topLeft = Offset(left, 0f),
+                                            size = Size(activeWidth, size.height),
+                                            cornerRadius = corners,
+                                        )
+                                    }
+                                }
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .semantics { contentDescription = progressLabel },
+                        )
+                    }
+                    Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .semantics { contentDescription = progressLabel },
-                    )
+                            .heightIn(min = 48.dp)
+                            .clickable(
+                                onClickLabel = tr("reader-go-to"),
+                                role = Role.Button,
+                                onClick = actions.onGoTo,
+                            ),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (page != null && layout != null) {
+                            Text(
+                                text = tr(
+                                    "reader-page-of",
+                                    mapOf("page" to (page.page + 1).toString(), "pages" to layout.pages.toString()),
+                                ),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Text(
+                                text = tr("reading-progress", mapOf("percent" to page.percent.toString())),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        IconButton(onClick = actions.onContents, modifier = Modifier.size(48.dp)) {
+                            Icon(VersoIcons.List, contentDescription = tr("reader-contents"))
+                        }
+                        Surface(
+                            onClick = actions.onSettings,
+                            modifier = Modifier.heightIn(min = 48.dp),
+                            shape = RoundedCornerShape(26.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                            contentColor = MaterialTheme.colorScheme.primary,
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .padding(horizontal = 15.dp)
+                                    .heightIn(min = 48.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(7.dp),
+                            ) {
+                                Text(
+                                    text = "Aa",
+                                    style = MaterialTheme.typography.headlineSmall.copy(
+                                        fontFamily = FontFamily.Serif,
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = 20.sp,
+                                        lineHeight = 24.sp,
+                                    ),
+                                )
+                                Text(
+                                    text = tr("settings-text"),
+                                    style = MaterialTheme.typography.labelMedium.copy(
+                                        fontWeight = FontWeight(650),
+                                    ),
+                                )
+                            }
+                        }
+                        IconButton(onClick = actions.onSavedPassages, modifier = Modifier.size(48.dp)) {
+                            Icon(VersoIcons.Notes, contentDescription = tr("reader-saved-passages"))
+                        }
+                        IconButton(onClick = actions.onMore, modifier = Modifier.size(48.dp)) {
+                            Icon(VersoIcons.More, contentDescription = tr("reader-more"))
+                        }
+                    }
                 }
             }
         }

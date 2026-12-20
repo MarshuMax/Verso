@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -40,6 +41,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
@@ -50,7 +52,9 @@ import app.versoreader.shared.core.PhoneSettings
 import app.versoreader.shared.core.ReaderContents
 import app.versoreader.shared.core.ReaderLayout
 import app.versoreader.shared.core.ReaderPage
+import app.versoreader.shared.core.ReadingDirection
 import app.versoreader.shared.core.Theme
+import app.versoreader.shared.design.VersoIcons as DesignIcons
 import app.versoreader.shared.design.PaperPreviewChoices
 import app.versoreader.shared.design.VersoControlLabel
 import app.versoreader.shared.settings.readingTheme
@@ -79,6 +83,8 @@ internal fun ReaderSheetsHost(
     onMarginsChange: (Int) -> Unit,
     onLineSpacingChange: (Int) -> Unit,
     onAllSettings: () -> Unit,
+    onOpenDirection: () -> Unit,
+    onReadingDirection: (ReadingDirection) -> Unit,
     onAnnotationsExport: () -> Unit,
     onAnnotationSelect: (AnnotationItem) -> Unit,
     onAnnotationEditNote: (AnnotationItem) -> Unit,
@@ -95,6 +101,21 @@ internal fun ReaderSheetsHost(
                 contents = state.contents,
                 page = state.page?.page,
                 annotations = annotations,
+                initialTab = ContentsTab.Contents,
+                onGoTo = onGoTo,
+                onEntry = onContentsEntry,
+                onAnnotationsExport = onAnnotationsExport,
+                onAnnotationSelect = onAnnotationSelect,
+                onAnnotationEditNote = onAnnotationEditNote,
+                onAnnotationShare = onAnnotationShare,
+                onAnnotationDelete = onAnnotationDelete,
+                onDismiss = onDismiss,
+            )
+            ReaderSheet.Annotations -> ContentsSheet(
+                contents = state.contents,
+                page = state.page?.page,
+                annotations = annotations,
+                initialTab = ContentsTab.Annotations,
                 onGoTo = onGoTo,
                 onEntry = onContentsEntry,
                 onAnnotationsExport = onAnnotationsExport,
@@ -120,6 +141,17 @@ internal fun ReaderSheetsHost(
                 onMarginsChange = onMarginsChange,
                 onLineSpacingChange = onLineSpacingChange,
                 onAllSettings = onAllSettings,
+                onDismiss = onDismiss,
+            )
+            ReaderSheet.More -> MoreSheet(
+                layout = state.layout,
+                onDirection = onOpenDirection,
+                onReadingSettings = onAllSettings,
+                onDismiss = onDismiss,
+            )
+            ReaderSheet.Direction -> DirectionSheet(
+                layout = state.layout,
+                onChoose = onReadingDirection,
                 onDismiss = onDismiss,
             )
         }
@@ -151,6 +183,7 @@ private fun ContentsSheet(
     contents: ReaderContents?,
     page: ReaderPage?,
     annotations: ReaderAnnotationUi,
+    initialTab: ContentsTab,
     onGoTo: () -> Unit,
     onEntry: (ContentsEntry) -> Unit,
     onAnnotationsExport: () -> Unit,
@@ -160,7 +193,7 @@ private fun ContentsSheet(
     onAnnotationDelete: (AnnotationItem) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    var tab by remember { mutableStateOf(ContentsTab.Contents) }
+    var tab by remember(initialTab) { mutableStateOf(initialTab) }
     val canExport = annotations.annotations?.canExport == true && !annotations.exporting
     Column(
         modifier = Modifier
@@ -360,6 +393,125 @@ private fun GoToSheet(
         ) {
             Text(tr("reader-go-to-go"))
         }
+    }
+}
+
+@Composable
+private fun MoreSheet(
+    layout: ReaderLayout?,
+    onDirection: () -> Unit,
+    onReadingSettings: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 24.dp)
+            .padding(bottom = 24.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        SheetHeader(tr("reader-more"), onDismiss)
+        VersoRow(
+            title = tr("settings-reading-direction"),
+            hint = readingDirectionSummary(layout),
+            icon = DesignIcons.ArrowDownUp,
+            onClick = onDirection,
+        )
+        VersoRow(
+            title = tr("reader-settings"),
+            icon = DesignIcons.Settings,
+            onClick = onReadingSettings,
+        )
+    }
+}
+
+@Composable
+private fun DirectionSheet(
+    layout: ReaderLayout?,
+    onChoose: (ReadingDirection) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val direction = layout?.direction ?: ReadingDirection.Automatic
+    val autoRtl = layout?.autoRtl == true
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 24.dp)
+            .padding(bottom = 24.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        SheetHeader(tr("settings-reading-direction"), onDismiss)
+        DirectionChoice(
+            name = tr("settings-direction-automatic"),
+            hint = tr(if (autoRtl) "settings-direction-automatic-rtl" else "settings-direction-automatic-ltr"),
+            selected = direction == ReadingDirection.Automatic,
+            onClick = { onChoose(ReadingDirection.Automatic) },
+        )
+        DirectionChoice(
+            name = tr("settings-direction-left-to-right"),
+            selected = direction == ReadingDirection.LeftToRight,
+            onClick = { onChoose(ReadingDirection.LeftToRight) },
+        )
+        DirectionChoice(
+            name = tr("settings-direction-right-to-left"),
+            selected = direction == ReadingDirection.RightToLeft,
+            onClick = { onChoose(ReadingDirection.RightToLeft) },
+        )
+        Text(
+            text = tr("settings-direction-note"),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(top = 10.dp),
+        )
+    }
+}
+
+@Composable
+private fun DirectionChoice(
+    name: String,
+    hint: String? = null,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 56.dp)
+            .selectable(selected, role = Role.RadioButton, onClick = onClick)
+            .padding(vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(
+                text = name,
+                style = MaterialTheme.typography.bodyLarge,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+            )
+            if (hint != null) {
+                Text(
+                    text = hint,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        if (selected) {
+            Icon(DesignIcons.Check, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+        }
+    }
+}
+
+@Composable
+internal fun readingDirectionSummary(layout: ReaderLayout?): String {
+    val direction = layout?.direction ?: ReadingDirection.Automatic
+    return when (direction) {
+        ReadingDirection.LeftToRight -> tr("settings-direction-left-to-right")
+        ReadingDirection.RightToLeft -> tr("settings-direction-right-to-left")
+        ReadingDirection.Automatic -> tr("settings-direction-automatic") + " · " + tr(
+            if (layout?.autoRtl == true) "settings-direction-right-to-left" else "settings-direction-left-to-right",
+        )
     }
 }
 

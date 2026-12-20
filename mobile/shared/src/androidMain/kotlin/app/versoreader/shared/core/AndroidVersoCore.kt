@@ -2055,6 +2055,8 @@ private fun RustPhoneSettings.toModel() = PhoneSettings(
     collectionPreviews = collectionPreviews.toModel(),
     seriesBadges = seriesBadges,
     formatBadges = formatBadges,
+    bookmarkCorner = bookmarkCorner,
+    pageAnimation = pageAnimation,
 )
 
 private fun PhoneSettings.toRust() = RustPhoneSettings(
@@ -2071,6 +2073,8 @@ private fun PhoneSettings.toRust() = RustPhoneSettings(
     collectionPreviews = collectionPreviews.toRust(),
     seriesBadges = seriesBadges,
     formatBadges = formatBadges,
+    bookmarkCorner = bookmarkCorner,
+    pageAnimation = pageAnimation,
 )
 
 private fun RustTypographySettings.toModel() = TypographySettings(

@@ -153,6 +153,10 @@ fn old_settings_files_keep_their_values_and_gain_defaulted_appearance() {
     assert!(loaded.show_reading_stats, "older files show the Home statistics card");
     assert_eq!(loaded.collection_previews, CollectionPreviews::Mosaics);
     assert!(loaded.series_badges && loaded.format_badges, "older files show Library badges");
+    assert!(
+        loaded.bookmark_corner && loaded.page_animation,
+        "older files default bookmark corner and page animation on"
+    );
     assert_eq!(loaded.extra.get("future_key"), Some(&serde_json::json!([1, 2, 3])));
 
     // Saving an unrelated edit doesn't rewrite the old values.
@@ -215,22 +219,28 @@ fn library_preview_and_badge_settings_round_trip() {
     let default = saved.get();
     assert_eq!(default.collection_previews, CollectionPreviews::Mosaics);
     assert!(default.series_badges && default.format_badges);
+    assert!(default.bookmark_corner && default.page_animation);
 
     saved
         .update(|file| {
             file.collection_previews = CollectionPreviews::Stacks;
             file.series_badges = false;
             file.format_badges = false;
+            file.bookmark_corner = false;
+            file.page_animation = false;
         })
         .unwrap();
     let updated = saved.get();
     assert_eq!(updated.collection_previews, CollectionPreviews::Stacks);
     assert!(!updated.series_badges && !updated.format_badges);
+    assert!(!updated.bookmark_corner && !updated.page_animation);
     let raw: serde_json::Value =
         serde_json::from_slice(&std::fs::read(paths.data.join("settings.json")).unwrap()).unwrap();
     assert_eq!(raw["collection_previews"], "stacks");
     assert_eq!(raw["series_badges"], false);
     assert_eq!(raw["format_badges"], false);
+    assert_eq!(raw["bookmark_corner"], false);
+    assert_eq!(raw["page_animation"], false);
     assert_eq!(SavedSettings::load(paths).get(), updated);
 }
 
