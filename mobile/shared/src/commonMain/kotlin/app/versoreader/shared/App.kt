@@ -7,6 +7,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -40,11 +42,14 @@ import app.versoreader.shared.core.BookItem
 import app.versoreader.shared.core.CollectionPreviews
 import app.versoreader.shared.core.EnglishLanguagePlatform
 import app.versoreader.shared.core.LanguagePlatform
+import app.versoreader.shared.core.LibraryGroup
 import app.versoreader.shared.core.Sharing
 import app.versoreader.shared.core.VersoCore
 import app.versoreader.shared.design.InterfaceMode
 import app.versoreader.shared.design.Palette
+import app.versoreader.shared.design.VersoNoticeHost
 import app.versoreader.shared.design.VersoTheme
+import app.versoreader.shared.design.showUndo
 import app.versoreader.shared.dictionaries.DictionariesActions
 import app.versoreader.shared.dictionaries.DictionariesScreen
 import app.versoreader.shared.dictionaries.DictionariesViewModel
@@ -65,6 +70,8 @@ import app.versoreader.shared.imports.FolderPick
 import app.versoreader.shared.imports.ImportDialogs
 import app.versoreader.shared.imports.ImportViewModel
 import app.versoreader.shared.imports.Importer
+import app.versoreader.shared.library.BookActionsSheets
+import app.versoreader.shared.library.BookActionsViewModel
 import app.versoreader.shared.library.BookDetailsScreen
 import app.versoreader.shared.library.LibraryScreen
 import app.versoreader.shared.library.LibraryUiState
@@ -169,6 +176,17 @@ fun App(
                         key = "library:$coreKey",
                         factory = viewModelFactory { initializer { LibraryViewModel(core) } },
                     )
+                    val bookActionsViewModel: BookActionsViewModel = viewModel(
+                        key = "book-actions:$coreKey",
+                        factory = viewModelFactory {
+                            initializer {
+                                BookActionsViewModel(
+                                    core = core,
+                                    onAfterMutation = libraryViewModel::onAfterMutation,
+                                )
+                            }
+                        },
+                    )
                     val importViewModel: ImportViewModel = viewModel(
                         key = "import:$coreKey",
                         factory = viewModelFactory { initializer { ImportViewModel(core, importer) } },
@@ -208,6 +226,26 @@ fun App(
                     val statsState by statsViewModel.state.collectAsState()
                     val dictionariesState by dictionariesViewModel.state.collectAsState()
                     val libraryState by libraryViewModel.state.collectAsState()
+                    val bookActionsState by bookActionsViewModel.state.collectAsState()
+                    val actionSnackbar = remember { SnackbarHostState() }
+                    LaunchedEffect(bookActionsState.notice?.id) {
+                        val notice = bookActionsState.notice ?: return@LaunchedEffect
+                        val message = if (notice.args.isEmpty()) {
+                            currentStrings.t(notice.messageId)
+                        } else {
+                            currentStrings.fmt(notice.messageId, notice.args)
+                        }
+                        val undo = notice.undo
+                        if (undo != null) {
+                            if (actionSnackbar.showUndo(message, currentStrings.t("common-undo"))) {
+                                bookActionsViewModel.undo(undo)
+                            }
+                        } else {
+                            actionSnackbar.currentSnackbarData?.dismiss()
+                            actionSnackbar.showSnackbar(message, duration = SnackbarDuration.Short)
+                        }
+                        bookActionsViewModel.noticeShown(notice.id)
+                    }
                     val importState by importViewModel.state.collectAsState()
                     val discoveryState by discoveryViewModel.state.collectAsState()
                     val firstLaunchState by firstLaunchViewModel.state.collectAsState()
@@ -340,7 +378,7 @@ fun App(
                     )
                     val importing = importState.progress != null || importState.summary != null ||
                         importState.notice != null || importState.reconnect != null
-                    val modal = importing || readerState.failure != null
+                    val modal = importing || readerState.failure != null || bookActionsState.sheet != null
                     val firstLaunchShow = firstLaunchState.show
                     val covered = modal || firstLaunchShow != false || target.destination == Destination.Dictionaries ||
                         target.destination.isSettings
@@ -422,11 +460,18 @@ fun App(
                                         if (libraryViewModel.closeDetails()) tab = Tab.Home
                                     }
                                     Destination.Stats -> statsViewModel.close()
-                                    Destination.Search -> libraryViewModel.closeSearch()
+                                    Destination.Search -> {
+                                        if (libraryState.selectionActive) libraryViewModel.cancelSelection()
+                                        else libraryViewModel.closeSearch()
+                                    }
                                     Destination.HomeSearch -> homeViewModel.closeSearch()
-                                    Destination.Group -> libraryViewModel.closeGroup()
+                                    Destination.Group -> {
+                                        if (libraryState.selectionActive) libraryViewModel.cancelSelection()
+                                        else libraryViewModel.closeGroup()
+                                    }
                                     Destination.Library -> {
-                                        if (!libraryViewModel.leaveLibrary()) tab = Tab.Home
+                                        if (libraryState.selectionActive) libraryViewModel.cancelSelection()
+                                        else if (!libraryViewModel.leaveLibrary()) tab = Tab.Home
                                     }
                                     else -> tab = Tab.Home
                                 }
@@ -469,6 +514,13 @@ fun App(
                                             onOpenGroup = { browse, path ->
                                                 tab = Tab.Library
                                                 libraryViewModel.openFromDetails(browse, path)
+                                            },
+                                            onMoreActions = {
+                                                bookActionsViewModel.openBookMenu(
+                                                    book = libraryState.details?.book ?: detailsBook,
+                                                    fromDetails = true,
+                                                    collectionId = libraryState.currentCollectionId,
+                                                )
                                             },
                                         )
                                     }
@@ -587,7 +639,10 @@ fun App(
                                                         onQueryChange = homeViewModel::setSearchQuery,
                                                         onOpenBook = openBook,
                                                         onShowDetails = { book ->
-                                                            libraryViewModel.openBook(book, fromHome = true)
+                                                            bookActionsViewModel.openBookMenu(
+                                                                book = book,
+                                                                fromHome = true,
+                                                            )
                                                         },
                                                     )
                                                 } else {
@@ -599,6 +654,7 @@ fun App(
                                                         showSeriesBadges = phoneSettings?.seriesBadges ?: true,
                                                         showFormatBadges = phoneSettings?.formatBadges ?: true,
                                                         library = libraryViewModel,
+                                                        bookActions = bookActionsViewModel,
                                                         openBook = openBook,
                                                         onRefreshReading = homeViewModel::refreshReading,
                                                         onImport = importViewModel::importFromPicker,
@@ -685,6 +741,38 @@ fun App(
                             },
                         )
                     }
+                    BookActionsSheets(
+                        state = bookActionsState,
+                        imageLoader = imageLoader,
+                        onDismiss = bookActionsViewModel::dismissSheet,
+                        onOpenBook = openBook,
+                        onOpenDetails = { book, fromHome ->
+                            libraryViewModel.openBook(book, fromHome = fromHome)
+                        },
+                        onOpenGroup = libraryViewModel::openGroup,
+                        onSearchInGroup = libraryViewModel::searchInGroup,
+                        onApplyBookAction = bookActionsViewModel::applyBookAction,
+                        onOpenAddToCollection = bookActionsViewModel::openAddToCollection,
+                        onOpenCreateCollection = bookActionsViewModel::openCreateCollection,
+                        onOpenRenameCollection = bookActionsViewModel::openRenameCollection,
+                        onOpenDeleteCollection = bookActionsViewModel::openDeleteCollection,
+                        onOpenDeleteBooks = bookActionsViewModel::openDeleteBooks,
+                        onConfirmDeleteBooks = libraryViewModel::deleteBooks,
+                        onToggleCollectionMembership = bookActionsViewModel::toggleCollectionMembership,
+                        onRemoveFromCollection = bookActionsViewModel::removeFromCollection,
+                        onUpdateCollectionName = bookActionsViewModel::updateCollectionName,
+                        onSubmitCreateCollection = bookActionsViewModel::submitCreateCollection,
+                        onSubmitRenameCollection = bookActionsViewModel::submitRenameCollection,
+                        onConfirmDeleteCollection = bookActionsViewModel::confirmDeleteCollection,
+                        onActionCompleted = libraryViewModel::cancelSelection,
+                    )
+                    Box(Modifier.fillMaxSize()) {
+                        VersoNoticeHost(
+                            state = actionSnackbar,
+                            modifier = Modifier.align(Alignment.BottomCenter)
+                                .padding(horizontal = 16.dp, vertical = 88.dp),
+                        )
+                    }
                 }
                 }
             }
@@ -710,6 +798,7 @@ private fun TabContent(
     showSeriesBadges: Boolean,
     showFormatBadges: Boolean,
     library: LibraryViewModel,
+    bookActions: BookActionsViewModel,
     openBook: (BookItem) -> Unit,
     onRefreshReading: () -> Unit,
     onImport: () -> Unit,
@@ -731,7 +820,9 @@ private fun TabContent(
             imageLoader = imageLoader,
             onRefreshReading = onRefreshReading,
             onOpenBook = openBook,
-            onShowDetails = { library.openBook(it, fromHome = true) },
+            onShowDetails = { book ->
+                bookActions.openBookMenu(book = book, fromHome = true)
+            },
             onOpenSearch = onOpenHomeSearch,
             onOpenStats = onOpenStats,
             onOpenDictionaries = onOpenDictionaries,
@@ -756,7 +847,49 @@ private fun TabContent(
             onQueryChange = library::setQuery,
             onSearchAllChange = library::setSearchAll,
             onOpenBook = openBook,
-            onShowDetails = library::openBook,
+            onBookActions = { book ->
+                bookActions.openBookMenu(
+                    book = book,
+                    collectionId = libraryState.currentCollectionId,
+                )
+            },
+            onGroupActions = { group ->
+                bookActions.openGroupMenu(
+                    group = group,
+                    browse = libraryState.browse,
+                    path = libraryState.path,
+                )
+            },
+            onOpenCurrentGroupActions = {
+                val segment = libraryState.path.lastOrNull()
+                if (segment != null) {
+                    bookActions.openGroupMenu(
+                        group = LibraryGroup(
+                            key = segment.key,
+                            name = segment.name,
+                            bookCount = libraryState.books?.size ?: 0,
+                        ),
+                        browse = libraryState.browse,
+                        path = libraryState.path,
+                        isCurrentOpen = true,
+                    )
+                }
+            },
+            onNewCollection = { bookActions.openCreateCollection() },
+            onStartSelection = library::startSelection,
+            onCancelSelection = library::cancelSelection,
+            onToggleSelectBook = library::toggleSelectBook,
+            onToggleSelectGroup = library::toggleSelectGroup,
+            onSelectAll = library::selectAll,
+            onSelectionActions = {
+                bookActions.openSelectionActions(
+                    browse = libraryState.browse,
+                    path = libraryState.path,
+                    selectedBooks = library.selectedBooks(),
+                    selectedGroups = library.selectedGroups(),
+                    collectionId = libraryState.currentCollectionId,
+                )
+            },
             onImport = onImport,
             onDeleteFailureShown = library::deleteFailureShown,
             collectionPreviews = collectionPreviews,

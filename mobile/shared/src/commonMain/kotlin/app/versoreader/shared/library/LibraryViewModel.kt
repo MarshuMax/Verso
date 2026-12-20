@@ -92,12 +92,23 @@ data class LibraryUiState(
     val detailsBook: BookItem? = null,
     val details: BookDetails? = null,
     val detailsLoading: Boolean = false,
+    /** Select mode for batch actions on books and groups. */
+    val selectionActive: Boolean = false,
+    val selectedBookIds: Set<String> = emptySet(),
+    val selectedGroupKeys: Set<String> = emptySet(),
     /** Title of a book whose delete failed, shown in a snackbar until cleared. */
     val deleteFailedTitle: String? = null,
 ) {
     /** The layout the current listing uses: a view with groups uses the group layout. */
     val viewMode: LibraryViewMode
         get() = if (!searchActive && groups.isNotEmpty()) groupLayout else bookLayout
+
+    val selectedCount: Int
+        get() = selectedBookIds.size + selectedGroupKeys.size
+
+    /** The open collection's id when browsing inside a user collection. */
+    val currentCollectionId: String?
+        get() = if (browse == LibraryBrowse.Collections) path.firstOrNull()?.key else null
 }
 
 /** Whether the top of this tab orders groups by its own group sort rather than the book sort. */
@@ -273,6 +284,9 @@ class LibraryViewModel(private val core: VersoCore) : ViewModel() {
                 searchActive = false,
                 query = "",
                 searchAll = false,
+                selectionActive = false,
+                selectedBookIds = emptySet(),
+                selectedGroupKeys = emptySet(),
                 fromDetails = false,
                 groupSort = state.groupSorts[browse] ?: LibraryGroupSort.Name,
             )
@@ -291,6 +305,9 @@ class LibraryViewModel(private val core: VersoCore) : ViewModel() {
                 searchActive = false,
                 query = "",
                 searchAll = false,
+                selectionActive = false,
+                selectedBookIds = emptySet(),
+                selectedGroupKeys = emptySet(),
             )
         }
         refreshListing()
@@ -298,6 +315,102 @@ class LibraryViewModel(private val core: VersoCore) : ViewModel() {
 
     fun openGroup(group: LibraryGroup) {
         setPath(_state.value.path + LibrarySegment(group.key, group.name))
+    }
+
+    /** Opens search scoped to [group], navigating into it first if needed. */
+    fun searchInGroup(group: LibraryGroup, isCurrentOpen: Boolean) {
+        val current = _state.value
+        val nextPath = if (isCurrentOpen) {
+            current.path
+        } else {
+            current.path + LibrarySegment(group.key, group.name)
+        }
+        _state.update { state ->
+            state.copy(
+                path = nextPath,
+                paths = state.paths + (state.browse to nextPath),
+                books = null,
+                groups = emptyList(),
+                seriesOrder = false,
+                searchActive = true,
+                query = "",
+                searchAll = false,
+                selectionActive = false,
+                selectedBookIds = emptySet(),
+                selectedGroupKeys = emptySet(),
+            )
+        }
+        refreshListing()
+    }
+
+    fun startSelection() {
+        _state.update {
+            it.copy(selectionActive = true, selectedBookIds = emptySet(), selectedGroupKeys = emptySet())
+        }
+    }
+
+    fun cancelSelection() {
+        _state.update {
+            if (!it.selectionActive && it.selectedBookIds.isEmpty() && it.selectedGroupKeys.isEmpty()) {
+                it
+            } else {
+                it.copy(selectionActive = false, selectedBookIds = emptySet(), selectedGroupKeys = emptySet())
+            }
+        }
+    }
+
+    fun toggleSelectBook(id: String) {
+        _state.update { state ->
+            if (!state.selectionActive) return@update state
+            val next = if (id in state.selectedBookIds) state.selectedBookIds - id else state.selectedBookIds + id
+            state.copy(selectedBookIds = next)
+        }
+    }
+
+    fun toggleSelectGroup(key: String) {
+        _state.update { state ->
+            if (!state.selectionActive) return@update state
+            val next = if (key in state.selectedGroupKeys) state.selectedGroupKeys - key else state.selectedGroupKeys + key
+            state.copy(selectedGroupKeys = next)
+        }
+    }
+
+    fun selectAll() {
+        _state.update { state ->
+            if (!state.selectionActive) return@update state
+            val visibleGroups = if (state.searchActive) emptySet() else state.groups.mapTo(LinkedHashSet()) { it.key }
+            val visibleBooks = state.books.orEmpty().mapTo(LinkedHashSet()) { it.id }
+            state.copy(
+                selectedGroupKeys = state.selectedGroupKeys + visibleGroups,
+                selectedBookIds = state.selectedBookIds + visibleBooks,
+            )
+        }
+    }
+
+    fun selectedBooks(): List<BookItem> {
+        val state = _state.value
+        val ids = state.selectedBookIds
+        return state.books.orEmpty().filter { it.id in ids }
+    }
+
+    fun selectedGroups(): List<LibraryGroup> {
+        val state = _state.value
+        val keys = state.selectedGroupKeys
+        return state.groups.filter { it.key in keys }
+    }
+
+    /** Refreshes the listing and open details after a book or collection action. */
+    fun onAfterMutation(deletedCollectionId: String? = null) {
+        val current = _state.value
+        if (deletedCollectionId != null &&
+            current.browse == LibraryBrowse.Collections &&
+            current.path.firstOrNull()?.key == deletedCollectionId
+        ) {
+            setPath(emptyList())
+        } else {
+            refreshListing()
+        }
+        current.detailsBook?.let { reloadDetails(it.id) }
     }
 
     /** Goes up one level in the current tab; Back and the header arrow call this. */
@@ -415,7 +528,16 @@ class LibraryViewModel(private val core: VersoCore) : ViewModel() {
 
     fun openSearch() {
         _state.update {
-            it.copy(books = null, groups = emptyList(), searchActive = true, query = "", searchAll = false)
+            it.copy(
+                books = null,
+                groups = emptyList(),
+                searchActive = true,
+                query = "",
+                searchAll = false,
+                selectionActive = false,
+                selectedBookIds = emptySet(),
+                selectedGroupKeys = emptySet(),
+            )
         }
         refreshListing()
     }
@@ -423,7 +545,16 @@ class LibraryViewModel(private val core: VersoCore) : ViewModel() {
     fun closeSearch() {
         // A short result list would clamp the scroll restored for the page underneath.
         _state.update {
-            it.copy(books = null, groups = emptyList(), searchActive = false, query = "", searchAll = false)
+            it.copy(
+                books = null,
+                groups = emptyList(),
+                searchActive = false,
+                query = "",
+                searchAll = false,
+                selectionActive = false,
+                selectedBookIds = emptySet(),
+                selectedGroupKeys = emptySet(),
+            )
         }
         refreshListing()
     }
@@ -493,37 +624,54 @@ class LibraryViewModel(private val core: VersoCore) : ViewModel() {
     }
 
     /** Removes the book from the visible list immediately, then asks the core to delete it. */
-    fun deleteBook(id: String) {
-        if (pendingDeletes.containsKey(id)) return
-        val title = _state.value.books?.firstOrNull { it.id == id }?.title
-            ?: _state.value.details?.book?.takeIf { it.id == id }?.title
-            ?: _state.value.detailsBook?.takeIf { it.id == id }?.title
-            ?: ""
-        pendingDeletes[id] = PendingDelete(null, title)
-        detailsSequence++
-        val showsDeletedBefore = _state.value.detailsBook?.id == id || _state.value.details?.book?.id == id
+    fun deleteBook(id: String) = deleteBooks(listOf(id))
+
+    /** Removes [ids] from the visible list immediately, then asks the core to delete them. */
+    fun deleteBooks(ids: List<String>) {
+        val targets = ids.distinct().filterNot { pendingDeletes.containsKey(it) }
+        if (targets.isEmpty()) return
+        val state = _state.value
+        val titles = targets.associateWith { id ->
+            state.books?.firstOrNull { it.id == id }?.title
+                ?: state.details?.book?.takeIf { it.id == id }?.title
+                ?: state.detailsBook?.takeIf { it.id == id }?.title
+                ?: ""
+        }
+        for (id in targets) {
+            pendingDeletes[id] = PendingDelete(null, titles[id].orEmpty())
+        }
+        val targetSet = targets.toSet()
+        val showsDeletedBefore = state.detailsBook?.id in targetSet || state.details?.book?.id in targetSet
         if (showsDeletedBefore) {
+            detailsSequence++
             detailsOrigin = null
             drill = null
         }
         _state.update { current ->
-            val showsDeleted = current.detailsBook?.id == id || current.details?.book?.id == id
+            val showsDeleted = current.detailsBook?.id in targetSet || current.details?.book?.id in targetSet
             current.copy(
-                books = current.books?.filterNot { it.id == id },
+                books = current.books?.filterNot { it.id in targetSet },
                 detailsBook = if (showsDeleted) null else current.detailsBook,
                 details = if (showsDeleted) null else current.details,
                 detailsLoading = if (showsDeleted) false else current.detailsLoading,
                 fromDetails = if (showsDeleted) false else current.fromDetails,
+                selectionActive = false,
+                selectedBookIds = emptySet(),
+                selectedGroupKeys = emptySet(),
             )
         }
         viewModelScope.launch {
-            val requestId = core.deleteBooks(listOf(id))
+            val requestId = core.deleteBooks(targets)
             if (requestId == null) {
-                pendingDeletes.remove(id)
-                _state.update { it.copy(deleteFailedTitle = title) }
+                for (id in targets) pendingDeletes.remove(id)
+                _state.update { it.copy(deleteFailedTitle = titles[targets.first()].orEmpty()) }
                 refreshListing()
-            } else if (pendingDeletes.containsKey(id)) {
-                pendingDeletes[id] = PendingDelete(requestId, title)
+            } else {
+                for (id in targets) {
+                    if (pendingDeletes.containsKey(id)) {
+                        pendingDeletes[id] = PendingDelete(requestId, titles[id].orEmpty())
+                    }
+                }
             }
         }
     }
@@ -590,6 +738,13 @@ class LibraryViewModel(private val core: VersoCore) : ViewModel() {
                 libraryChanged()
                 // Reading moves the progress shown by the details under the reader.
                 _state.value.details?.let { reloadDetails(it.book.id) }
+            }
+            is LibraryEvent.Action, is LibraryEvent.Undo -> {
+                libraryChanged()
+                _state.value.detailsBook?.let { reloadDetails(it.id) }
+            }
+            is LibraryEvent.CollectionEdited, is LibraryEvent.CollectionUndo -> {
+                libraryChanged()
             }
             else -> {}
         }

@@ -56,6 +56,10 @@ pub struct BookItem {
     pub progress: u32,
     /// True for a book read in place from a chosen folder; false for Verso's own copy.
     pub linked: bool,
+    /// True when pinned to Home, from the book's saved state in listings and details.
+    pub pinned: bool,
+    /// True when hidden from Home, from the book's saved state in listings and details.
+    pub hidden: bool,
 }
 
 impl From<&Book> for BookItem {
@@ -76,6 +80,8 @@ impl From<&Book> for BookItem {
             status: BookStatus::Unread,
             progress: 0,
             linked: verso_core::library::source::is_linked(&book.path),
+            pinned: false,
+            hidden: false,
         }
     }
 }
@@ -263,6 +269,8 @@ pub struct BookDetails {
     pub progress: u32,
     pub last_opened: u64,
     pub finished: bool,
+    pub pinned: bool,
+    pub hidden: bool,
     /// The description text read from the book file, when it has one.
     pub synopsis: Option<String>,
     /// Author groups that hold the book; empty for Unknown author.
@@ -580,6 +588,11 @@ pub enum LibraryEvent {
         request_id: u64,
         listing: LibraryListing,
     },
+    /// Every available book inside a tab/folder/group/series scope, with current saved state.
+    ScopeBooks {
+        request_id: u64,
+        books: Vec<BookItem>,
+    },
     Details {
         request_id: u64,
         details: Box<BookDetails>,
@@ -788,6 +801,13 @@ enum LibraryJob {
         collections: Arc<Collections>,
         groups: Arc<Groups>,
     },
+    ScopeBooks {
+        request_id: u64,
+        query: LibraryQuery,
+        index: Arc<LibraryIndex>,
+        collections: Arc<Collections>,
+        groups: Arc<Groups>,
+    },
     Details {
         request_id: u64,
         generation: u64,
@@ -958,17 +978,23 @@ impl Library {
                     // Only saved books are read, and each once per listing: Status groups need
                     // every status, while other tabs only read the listed books' progress.
                     let saved = store.saved_book_ids();
-                    let states_cache: RefCell<HashMap<usize, (ReadingStatus, u32)>> = RefCell::new(HashMap::new());
-                    let states = |i: usize| -> (ReadingStatus, u32) {
+                    let states_cache: RefCell<HashMap<usize, (ReadingStatus, u32, bool, bool)>> =
+                        RefCell::new(HashMap::new());
+                    let states = |i: usize| -> (ReadingStatus, u32, bool, bool) {
                         if let Some(&found) = states_cache.borrow().get(&i) {
                             return found;
                         }
                         let value = match index.books.get(i).filter(|book| book.available) {
                             Some(book) => {
                                 let state = saved.book(&store, &book.id);
-                                (ReadingStatus::of(&state), state.progress.min(10_000))
+                                (
+                                    ReadingStatus::of(&state),
+                                    state.progress.min(10_000),
+                                    state.pinned(),
+                                    state.hidden_from_continue,
+                                )
                             }
-                            None => (ReadingStatus::Unread, 0),
+                            None => (ReadingStatus::Unread, 0, false, false),
                         };
                         states_cache.borrow_mut().insert(i, value);
                         value
@@ -985,7 +1011,41 @@ impl Library {
                     );
                     bridge.post(lane, generation, LibraryEvent::Listing { request_id, listing });
                 }
-                LibraryJob::Details { request_id, generation, book, extras } => {
+                LibraryJob::ScopeBooks { request_id, query, index, collections, groups } => {
+                    let user_collections = match store.collections() {
+                        Ok(collections) => collections,
+                        Err(error) => {
+                            log::warn!("reading collections for scope books: {error}");
+                            Vec::new()
+                        }
+                    };
+                    let saved = store.saved_book_ids();
+                    let states_cache: RefCell<HashMap<usize, (ReadingStatus, u32, bool, bool)>> =
+                        RefCell::new(HashMap::new());
+                    let states = |i: usize| -> (ReadingStatus, u32, bool, bool) {
+                        if let Some(&found) = states_cache.borrow().get(&i) {
+                            return found;
+                        }
+                        let value = match index.books.get(i).filter(|book| book.available) {
+                            Some(book) => {
+                                let state = saved.book(&store, &book.id);
+                                (
+                                    ReadingStatus::of(&state),
+                                    state.progress.min(10_000),
+                                    state.pinned(),
+                                    state.hidden_from_continue,
+                                )
+                            }
+                            None => (ReadingStatus::Unread, 0, false, false),
+                        };
+                        states_cache.borrow_mut().insert(i, value);
+                        value
+                    };
+                    let books =
+                        build_scope_books(&index, &collections, &groups, &user_collections, &ranks, &states, &query);
+                    bridge.post_always(LibraryEvent::ScopeBooks { request_id, books });
+                }
+                LibraryJob::Details { request_id, generation, mut book, extras } => {
                     let DetailsExtras {
                         path,
                         wants_synopsis,
@@ -999,6 +1059,14 @@ impl Library {
                         added_day,
                     } = *extras;
                     let state = store.book(&book.id);
+                    let status: BookStatus = ReadingStatus::of(&state).into();
+                    let progress = state.progress.min(10_000);
+                    let pinned = state.pinned();
+                    let hidden = state.hidden_from_continue;
+                    book.status = status;
+                    book.progress = progress;
+                    book.pinned = pinned;
+                    book.hidden = hidden;
                     let synopsis = if wants_synopsis {
                         match verso_core::library::read_synopsis(&path) {
                             Ok(text) => text,
@@ -1012,10 +1080,12 @@ impl Library {
                     };
                     let details = BookDetails {
                         book,
-                        status: ReadingStatus::of(&state).into(),
-                        progress: state.progress.min(10_000),
+                        status,
+                        progress,
                         last_opened: state.last_opened,
                         finished: state.finished,
+                        pinned,
+                        hidden,
                         synopsis,
                         authors,
                         series,
@@ -1507,6 +1577,23 @@ impl Library {
             let lane = source.lane();
             let generation = self.bridge.issue(lane);
             self.jobs.send(LibraryJob::Listing { request_id, lane, generation, query, index, collections, groups })?;
+            Ok(request_id)
+        })
+    }
+
+    /// Resolves every available book in a tab/folder/group/series scope,
+    /// including nested subfolders and series, for group actions and selection.
+    pub fn request_scope_books(&self, query: LibraryQuery) -> Result<u64, MobileError> {
+        self.guarded("Library::request_scope_books", || {
+            let (index, collections, groups) = {
+                let state = self.state.lock_unpoisoned();
+                match (state.index.clone(), state.collections.clone(), state.groups.clone()) {
+                    (Some(index), Some(collections), Some(groups)) => (index, collections, groups),
+                    _ => return Err(MobileError::NotReady),
+                }
+            };
+            let request_id = self.next_request();
+            self.jobs.send(LibraryJob::ScopeBooks { request_id, query, index, collections, groups })?;
             Ok(request_id)
         })
     }
@@ -2022,7 +2109,7 @@ fn build_listing(
     user_collections: &[StoredCollection],
     search: &mut SearchCache,
     ranks: &Ranks,
-    states: &dyn Fn(usize) -> (ReadingStatus, u32),
+    states: &dyn Fn(usize) -> (ReadingStatus, u32, bool, bool),
     query: &LibraryQuery,
 ) -> LibraryListing {
     let status_of = |i: usize| states(i).0;
@@ -2043,8 +2130,8 @@ fn build_listing(
             .into_iter()
             .filter_map(|i| {
                 let book = index.books.get(i)?;
-                let (status, progress) = states(i);
-                Some(BookItem { status: status.into(), progress, ..BookItem::from(book) })
+                let (status, progress, pinned, hidden) = states(i);
+                Some(BookItem { status: status.into(), progress, pinned, hidden, ..BookItem::from(book) })
             })
             .collect(),
         groups: result
@@ -2063,6 +2150,36 @@ fn build_listing(
             .collect(),
         series_order: result.series_order,
     }
+}
+
+fn build_scope_books(
+    index: &LibraryIndex,
+    collections: &Collections,
+    groups: &Groups,
+    user_collections: &[StoredCollection],
+    ranks: &Ranks,
+    states: &dyn Fn(usize) -> (ReadingStatus, u32, bool, bool),
+    query: &LibraryQuery,
+) -> Vec<BookItem> {
+    let status_of = |i: usize| states(i).0;
+    let context = query::Context { index, collections, groups, user_collections, ranks, status_of: &status_of };
+    let request = ListingRequest {
+        tab: query.browse.into(),
+        folder: query.folder.as_deref().map(std::path::Path::new),
+        group: query.group.as_deref(),
+        series: query.series.as_deref(),
+        query: "",
+        sort: query.sort.into(),
+        group_sort: query.group_sort.into(),
+    };
+    query::scope_books(&context, &request)
+        .into_iter()
+        .filter_map(|i| {
+            let book = index.books.get(i)?;
+            let (status, progress, pinned, hidden) = states(i);
+            Some(BookItem { status: status.into(), progress, pinned, hidden, ..BookItem::from(book) })
+        })
+        .collect()
 }
 
 fn apply_delete(worker: &Worker, result: DeleteResult) -> Option<LibraryEvent> {
@@ -3316,9 +3433,9 @@ pub(crate) mod tests {
         search.sync(&index);
         let ranks: Ranks = [("0".to_owned(), 2), ("1".to_owned(), 0), ("2".to_owned(), 1)].into_iter().collect();
         let states = |i: usize| match i {
-            0 => (ReadingStatus::Reading, 4200),
-            1 => (ReadingStatus::Finished, 10_000),
-            _ => (ReadingStatus::Unread, 0),
+            0 => (ReadingStatus::Reading, 4200, false, false),
+            1 => (ReadingStatus::Finished, 10_000, false, false),
+            _ => (ReadingStatus::Unread, 0, false, false),
         };
         let mut listing = |query: &str,
                            sort: LibrarySort,
@@ -3430,7 +3547,7 @@ pub(crate) mod tests {
         .unwrap();
         let statuses =
             [ReadingStatus::Reading, ReadingStatus::Unread, ReadingStatus::Finished, ReadingStatus::DidNotFinish];
-        let states = |i: usize| (statuses[i], 1000 * (i as u32 + 1));
+        let states = |i: usize| (statuses[i], 1000 * (i as u32 + 1), false, false);
         let mut search = SearchCache::default();
         search.sync(&index);
         let ranks = Ranks::new();
@@ -4098,5 +4215,105 @@ pub(crate) mod tests {
             std::thread::sleep(Duration::from_millis(2));
         }
         assert!(!library.drain().unwrap().contains(&LibraryEvent::WorkerGone), "WorkerGone is reported once");
+    }
+
+    #[test]
+    fn batch_status_undo_restores_prior_individual_statuses_and_pins() {
+        let waker = TestWaker::new();
+        let (_dir, app) = test_app(waker);
+        let library = app.library().unwrap();
+        let reading = import_fixture(&library, "reader.epub", "reading.epub");
+        let unread = import_fixture(&library, "library2.epub", "unread.epub");
+        let dnf = import_fixture(&library, "library3.epub", "dnf.epub");
+        let finished = import_fixture(&library, "lookup.epub", "finished.epub");
+
+        let mut reading_state = test_state("r", 100, 4200);
+        reading_state.pinned_at = 50;
+        app.store.save_book(&reading, &reading_state).unwrap();
+        let mut dnf_state = test_state("d", 80, 1500);
+        dnf_state.did_not_finish = true;
+        app.store.save_book(&dnf, &dnf_state).unwrap();
+        let mut finished_state = test_state("f", 90, 10_000);
+        finished_state.finished = true;
+        app.store.save_book(&finished, &finished_state).unwrap();
+
+        let batch = [reading.clone(), unread.clone(), dnf.clone(), finished.clone()];
+        let (finish_req, _, error) = apply_action(&library, BookAction::MarkFinished, &batch);
+        assert!(error.is_none());
+        for id in &batch {
+            assert_eq!(ReadingStatus::of(&app.store.book(id)), ReadingStatus::Finished);
+        }
+        assert!(app.store.book(&reading).pinned(), "finishing keeps a pin");
+
+        let (_, undo_error) = undo_action(&library, finish_req);
+        assert!(undo_error.is_none());
+        assert_eq!(ReadingStatus::of(&app.store.book(&reading)), ReadingStatus::Reading);
+        assert!(app.store.book(&reading).pinned());
+        assert_eq!(ReadingStatus::of(&app.store.book(&unread)), ReadingStatus::Unread);
+        assert_eq!(ReadingStatus::of(&app.store.book(&dnf)), ReadingStatus::DidNotFinish);
+        assert_eq!(ReadingStatus::of(&app.store.book(&finished)), ReadingStatus::Finished);
+
+        // Batch DidNotFinish skips already-finished books and clears pins on the rest; Undo restores pins too.
+        let (dnf_req, _, error) = apply_action(&library, BookAction::MarkDidNotFinish, &batch);
+        assert!(error.is_none());
+        assert_eq!(ReadingStatus::of(&app.store.book(&reading)), ReadingStatus::DidNotFinish);
+        assert!(!app.store.book(&reading).pinned());
+        assert_eq!(ReadingStatus::of(&app.store.book(&unread)), ReadingStatus::DidNotFinish);
+        assert_eq!(ReadingStatus::of(&app.store.book(&finished)), ReadingStatus::Finished);
+
+        let (_, undo_error) = undo_action(&library, dnf_req);
+        assert!(undo_error.is_none());
+        assert_eq!(ReadingStatus::of(&app.store.book(&reading)), ReadingStatus::Reading);
+        assert!(app.store.book(&reading).pinned());
+        assert_eq!(ReadingStatus::of(&app.store.book(&unread)), ReadingStatus::Unread);
+        assert_eq!(ReadingStatus::of(&app.store.book(&finished)), ReadingStatus::Finished);
+    }
+
+    #[test]
+    fn listing_details_and_scope_books_carry_pin_and_hidden_state() {
+        let waker = TestWaker::new();
+        let (_dir, app) = test_app(waker);
+        let library = app.library().unwrap();
+        let a = import_fixture(&library, "reader.epub", "a.epub");
+        let b = import_fixture(&library, "library2.epub", "b.epub");
+
+        let (_, _, error) = apply_action(&library, BookAction::Pin, std::slice::from_ref(&a));
+        assert!(error.is_none());
+        let (_, _, error) = apply_action(&library, BookAction::HideFromHome, std::slice::from_ref(&b));
+        assert!(error.is_none());
+
+        let req = library
+            .request_scope_books(LibraryQuery {
+                query: String::new(),
+                sort: LibrarySort::Title,
+                group_sort: LibraryGroupSort::Name,
+                browse: LibraryBrowse::AllBooks,
+                folder: None,
+                group: None,
+                series: None,
+            })
+            .unwrap();
+        let events = wait_event(
+            &library,
+            |event| matches!(event, LibraryEvent::ScopeBooks { request_id, .. } if *request_id == req),
+        );
+        let books = events
+            .into_iter()
+            .find_map(|event| match event {
+                LibraryEvent::ScopeBooks { request_id, books } if request_id == req => Some(books),
+                _ => None,
+            })
+            .expect("scope books");
+        let book_a = books.iter().find(|book| book.id == a).expect("book a");
+        let book_b = books.iter().find(|book| book.id == b).expect("book b");
+        assert!(book_a.pinned && !book_a.hidden);
+        assert!(!book_b.pinned && book_b.hidden);
+
+        let details_a = request_details(&library, a);
+        assert!(details_a.pinned && !details_a.hidden);
+        assert!(details_a.book.pinned && !details_a.book.hidden);
+        let details_b = request_details(&library, b);
+        assert!(!details_b.pinned && details_b.hidden);
+        assert!(!details_b.book.pinned && details_b.book.hidden);
     }
 }

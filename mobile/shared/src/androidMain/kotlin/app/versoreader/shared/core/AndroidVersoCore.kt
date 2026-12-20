@@ -163,6 +163,7 @@ class AndroidVersoCore(
     private val pendingListings =
         mutableMapOf<LibraryQuerySource, MutableMap<Long, CancellableContinuation<LibraryListing?>>>()
     private val pendingDetails = mutableMapOf<Long, CancellableContinuation<BookDetails?>>()
+    private val pendingScopeBooks = mutableMapOf<Long, CancellableContinuation<List<BookItem>?>>()
     private val pendingCovers = mutableMapOf<Long, CancellableContinuation<ByteArray?>>()
     private val pendingImports = mutableMapOf<Long, CancellableContinuation<ImportResult>>()
     private val pendingUnlinks = mutableMapOf<Long, CancellableContinuation<Boolean>>()
@@ -443,6 +444,28 @@ class AndroidVersoCore(
         }
         return null
     }
+
+    override suspend fun scopeBooks(query: LibraryQuery): List<BookItem>? =
+        suspendCancellableCoroutine { continuation ->
+            val posted = dispatcher.post {
+                if (!continuation.isActive) return@post
+                val request = try {
+                    library?.requestScopeBooks(query.toRust())?.toLong()
+                } catch (e: MobileException) {
+                    VersoLog.e("VersoCore", "request_scope_books failed: $e")
+                    null
+                }
+                if (request == null) {
+                    if (continuation.isActive) continuation.resume(null)
+                } else {
+                    pendingScopeBooks[request] = continuation
+                    continuation.invokeOnCancellation {
+                        dispatcher.post { pendingScopeBooks.remove(request) }
+                    }
+                }
+            }
+            if (!posted && continuation.isActive) continuation.resume(null)
+        }
 
     override suspend fun bookDetails(id: String): BookDetails? =
         suspendCancellableCoroutine { continuation ->
@@ -965,6 +988,8 @@ class AndroidVersoCore(
             resumeAllListings()
             pendingDetails.values.forEach { if (it.isActive) it.resume(null) }
             pendingDetails.clear()
+            pendingScopeBooks.values.forEach { if (it.isActive) it.resume(null) }
+            pendingScopeBooks.clear()
             pendingCovers.values.forEach { if (it.isActive) it.resume(null) }
             pendingCovers.clear()
             pendingImports.values.forEach {
@@ -1249,6 +1274,9 @@ class AndroidVersoCore(
             is LibraryEvent.Listing -> {
                 takePendingListing(event.requestId)?.let { if (it.isActive) it.resume(event.listing) }
             }
+            is LibraryEvent.ScopeBooks -> {
+                pendingScopeBooks.remove(event.requestId)?.let { if (it.isActive) it.resume(event.books) }
+            }
             is LibraryEvent.Details -> {
                 pendingDetails.remove(event.requestId)?.let { if (it.isActive) it.resume(event.details) }
             }
@@ -1282,6 +1310,8 @@ class AndroidVersoCore(
                 resumeAllListings()
                 pendingDetails.values.forEach { if (it.isActive) it.resume(null) }
                 pendingDetails.clear()
+                pendingScopeBooks.values.forEach { if (it.isActive) it.resume(null) }
+                pendingScopeBooks.clear()
                 pendingCovers.values.forEach { if (it.isActive) it.resume(null) }
                 pendingCovers.clear()
                 pendingImports.values.forEach {
@@ -1571,6 +1601,8 @@ private fun RustBookItem.toModel() = BookItem(
     status = status.toModel(),
     progress = progress.toInt(),
     linked = linked,
+    pinned = pinned,
+    hidden = hidden,
 )
 
 private fun LibrarySort.toRust(): RustLibrarySort = when (this) {
@@ -1651,6 +1683,8 @@ private fun RustBookDetails.toModel() = BookDetails(
     progress = progress.toInt(),
     lastOpened = lastOpened.toLong(),
     finished = finished,
+    pinned = pinned,
+    hidden = hidden,
     synopsis = synopsis,
     authors = authors.map { it.toModel() },
     series = series?.toModel(),
@@ -1793,6 +1827,7 @@ private fun RustLibraryEvent.toModel(): LibraryEvent = when (this) {
     is RustLibraryEvent.Status -> LibraryEvent.Status(status.toModel())
     is RustLibraryEvent.Home -> LibraryEvent.Home(home.toModel())
     is RustLibraryEvent.Listing -> LibraryEvent.Listing(requestId.toLong(), listing.toModel())
+    is RustLibraryEvent.ScopeBooks -> LibraryEvent.ScopeBooks(requestId.toLong(), books.map { it.toModel() })
     is RustLibraryEvent.Details -> LibraryEvent.Details(requestId.toLong(), details.toModel())
     is RustLibraryEvent.Linked, is RustLibraryEvent.LinkedRead, is RustLibraryEvent.Imported,
     is RustLibraryEvent.ImportFailed, is RustLibraryEvent.Unlinked, is RustLibraryEvent.LinkedBook,

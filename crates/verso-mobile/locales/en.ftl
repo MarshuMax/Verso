@@ -110,10 +110,84 @@ book-status-did-not-finish = Did not finish
 
 library-action-mark-finished = Mark finished
 library-action-mark-unfinished = Mark unfinished
+library-action-mark-dnf = Mark did not finish
 library-action-delete = Delete
 library-delete-book-title = Delete book?
 library-delete-book-body = “{ $title }” and its reading progress will be removed from this device.
+library-delete-books-title = Delete { $target }?
+library-delete-books-body =
+    { $count ->
+        [one] The file and its reading progress will be removed from this phone. This can’t be undone.
+       *[other] The files and their reading progress will be removed from this phone. This can’t be undone.
+    }
 library-delete-failed = Couldn't delete “{ $title }”.
+book-actions-title = Book actions
+book-actions-for = Actions for { $title }
+book-action-details = Details
+book-action-pin = Pin to Home
+book-action-unpin = Unpin from Home
+book-action-hide = Hide from Home
+book-action-show = Show on Home
+book-action-add-collection = Add to collection
+book-action-remove-collection = Remove from collection
+book-action-delete-ellipsis = Delete…
+group-actions-for = Actions for { $name }
+group-actions-open = Open
+group-actions-search-folder = Search in this folder
+group-actions-search-collection = Search in this collection
+group-actions-search-group = Search in this group
+group-actions-add-collection = Add all to collection
+group-actions-mark-finished = Mark all finished
+group-actions-mark-unfinished = Mark all unfinished
+group-actions-rename-collection = Rename…
+group-actions-delete-collection = Delete collection
+library-select = Select
+library-select-all = Select all
+library-select-cancel = End selection
+library-selected-count = { $count } selected
+library-actions = Actions
+library-new-collection = New collection
+library-selection-folders-and-books = { $folders } and { $books }
+library-selection-groups-and-books = { $groups } and { $books }
+library-selection-folder-count =
+    { $count ->
+        [one] { $count } folder
+       *[other] { $count } folders
+    }
+library-selection-group-count =
+    { $count ->
+        [one] { $count } group
+       *[other] { $count } groups
+    }
+collection-add-title = Add to collection
+collection-new-title = New collection
+collection-rename-title = Rename collection
+collection-name-placeholder = Collection name
+collection-create = Create
+collection-rename = Rename
+collection-delete-title = Delete “{ $name }”?
+collection-delete-body = Its books stay in your library.
+collection-error-empty = Enter a collection name.
+collection-error-duplicate = A collection with that name already exists.
+collection-error-too-many = You’ve reached the collection limit.
+collection-error-too-many-books = This collection is full.
+collection-error-failed = Couldn’t update collections.
+collection-in-collection = In collection
+action-pinned = Pinned to Home
+action-unpinned = Unpinned from Home
+action-pin-limit = Up to 3 books can be pinned. Unpin one first.
+action-hidden = Hidden until you open it again
+action-shown = Shown on Home
+action-marked-finished = Marked finished
+action-marked-unfinished = Marked unfinished
+action-marked-dnf = Marked did not finish
+action-failed = Couldn’t update this book.
+action-collection-created = Collection created
+action-collection-renamed = Collection renamed
+action-collection-deleted = Collection deleted
+action-collection-added = Added to collection
+action-collection-removed = Removed from collection
+action-collection-undone = Undone
 common-cancel = Cancel
 common-done = Done
 common-close = Close

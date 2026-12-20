@@ -81,6 +81,7 @@ class HomeViewModel(private val core: VersoCore) : ViewModel() {
                         others = home?.others.orEmpty(),
                     )
                 }
+                if (_state.value.search.active) refreshSearch()
             }
         }
         viewModelScope.launch {

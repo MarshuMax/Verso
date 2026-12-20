@@ -119,6 +119,7 @@ fun HomeSearchScreen(
                                 showFormatBadges = showFormatBadges,
                                 onClick = { onOpenBook(book) },
                                 onLongClick = { onShowDetails(book) },
+                                onMoreClick = { onShowDetails(book) },
                             )
                         }
                     }

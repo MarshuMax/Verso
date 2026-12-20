@@ -98,6 +98,7 @@ class FakeVersoCore : VersoCore {
     var lastFinishRequest: Long? = null
     var lastActionRequest: Long? = null
     var lastUndoRequest: Long? = null
+    var lastCollectionRequest: Long? = null
     val importCalls = mutableListOf<ImportCall>()
     var importStarts = true
     val detailsById = mutableMapOf<String, BookDetails>()
@@ -187,6 +188,15 @@ class FakeVersoCore : VersoCore {
             groups = groups,
             seriesOrder = listingSeriesOrder,
         )
+    }
+
+    var onScopeBooks: (suspend (LibraryQuery) -> List<BookItem>?)? = null
+    val scopeBookQueries = mutableListOf<LibraryQuery>()
+
+    override suspend fun scopeBooks(query: LibraryQuery): List<BookItem>? {
+        scopeBookQueries += query
+        onScopeBooks?.let { return it(query) }
+        return librarySnapshot.value?.books.orEmpty()
     }
 
     override suspend fun settings(): PhoneSettings? = phoneSettings
@@ -285,32 +295,32 @@ class FakeVersoCore : VersoCore {
 
     override suspend fun createCollection(name: String, bookIds: List<String>): Long? {
         collectionCreates += name to bookIds
-        return ++nextRequest
+        return (++nextRequest).also { lastCollectionRequest = it }
     }
 
     override suspend fun renameCollection(id: String, name: String): Long? {
         collectionRenames += id to name
-        return ++nextRequest
+        return (++nextRequest).also { lastCollectionRequest = it }
     }
 
     override suspend fun deleteCollection(id: String): Long? {
         collectionDeletes += id
-        return ++nextRequest
+        return (++nextRequest).also { lastCollectionRequest = it }
     }
 
     override suspend fun addToCollection(id: String, bookIds: List<String>): Long? {
         collectionAdds += id to bookIds
-        return ++nextRequest
+        return (++nextRequest).also { lastCollectionRequest = it }
     }
 
     override suspend fun removeFromCollection(id: String, bookIds: List<String>): Long? {
         collectionRemoves += id to bookIds
-        return ++nextRequest
+        return (++nextRequest).also { lastCollectionRequest = it }
     }
 
     override suspend fun moveToCollection(fromId: String, toId: String, bookIds: List<String>): Long? {
         collectionMoves += Triple(fromId, toId, bookIds)
-        return ++nextRequest
+        return (++nextRequest).also { lastCollectionRequest = it }
     }
 
     override suspend fun undoCollectionAction(actionRequestId: Long): Long? {

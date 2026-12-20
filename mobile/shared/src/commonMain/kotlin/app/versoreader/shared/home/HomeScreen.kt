@@ -453,7 +453,7 @@ private fun HomeHero(
             .combinedClickable(
                 onClick = onClick,
                 onLongClick = onLongClick,
-                onLongClickLabel = tr("book-show-details"),
+                onLongClickLabel = tr("book-actions-for", mapOf("title" to entry.book.title)),
                 role = Role.Button,
             )
             .semantics(mergeDescendants = true) {},
@@ -676,7 +676,7 @@ private fun OtherBookItem(
             .combinedClickable(
                 onClick = onClick,
                 onLongClick = onLongClick,
-                onLongClickLabel = tr("book-show-details"),
+                onLongClickLabel = tr("book-actions-for", mapOf("title" to entry.book.title)),
                 role = Role.Button,
             )
             .semantics(mergeDescendants = true) {},

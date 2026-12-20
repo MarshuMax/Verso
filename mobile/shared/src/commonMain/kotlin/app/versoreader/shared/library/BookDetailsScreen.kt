@@ -136,6 +136,7 @@ fun BookDetailsScreen(
     onDelete: () -> Unit,
     onMarkFinished: (Boolean) -> Unit,
     onOpenGroup: (LibraryBrowse, List<LibrarySegment>) -> Unit = { _, _ -> },
+    onMoreActions: (() -> Unit)? = null,
 ) {
     var confirmDelete by rememberSaveable(book.id) { mutableStateOf(false) }
     var synopsisExpanded by rememberSaveable(book.id) { mutableStateOf(false) }
@@ -180,6 +181,14 @@ fun BookDetailsScreen(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
+                    if (onMoreActions != null) {
+                        IconButton(onClick = onMoreActions) {
+                            Icon(
+                                imageVector = DesignIcons.More,
+                                contentDescription = tr("book-actions-for", mapOf("title" to book.title)),
+                            )
+                        }
+                    }
                 }
                 Column(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = gutter),

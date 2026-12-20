@@ -91,6 +91,9 @@ interface VersoCore {
         source: LibraryQuerySource = LibraryQuerySource.Library,
     ): LibraryListing?
 
+    /** Resolves every available book in a tab/folder/group/series scope, recursively. */
+    suspend fun scopeBooks(query: LibraryQuery): List<BookItem>?
+
     /** Reads a book's reading state for the details screen; null if it failed. */
     suspend fun bookDetails(id: String): BookDetails?
 
@@ -244,6 +247,10 @@ data class BookItem(
     val progress: Int = 0,
     /** True for an original read in place from a chosen folder; false for Verso's own copy. */
     val linked: Boolean = false,
+    /** True when pinned to Home, from the book's saved state in listings and details. */
+    val pinned: Boolean = false,
+    /** True when hidden from Home, from the book's saved state in listings and details. */
+    val hidden: Boolean = false,
 )
 
 /** How the library orders books, matching the core's sort orders. */
@@ -321,6 +328,8 @@ data class BookDetails(
     val progress: Int,
     val lastOpened: Long,
     val finished: Boolean,
+    val pinned: Boolean = false,
+    val hidden: Boolean = false,
     /** The synopsis read from the book file, when it has one. */
     val synopsis: String? = null,
     /** Author groups that hold the book; empty for Unknown author. */
@@ -465,6 +474,7 @@ sealed interface LibraryEvent {
     data class Status(val status: LibraryStatus) : LibraryEvent
     data class Home(val home: HomeSnapshot) : LibraryEvent
     data class Listing(val requestId: Long, val listing: LibraryListing) : LibraryEvent
+    data class ScopeBooks(val requestId: Long, val books: List<BookItem>) : LibraryEvent
     data class Details(val requestId: Long, val details: BookDetails) : LibraryEvent
     data class Deleted(
         val requestId: Long,

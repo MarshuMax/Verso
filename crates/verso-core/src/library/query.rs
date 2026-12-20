@@ -553,6 +553,118 @@ pub fn listing(context: &Context<'_>, request: &Request<'_>, search: &mut Search
     }
 }
 
+/// Every available book position inside the requested tab/folder/group/series
+/// scope, including nested subfolders and nested series. Used by group actions
+/// and mixed selection without flattening the visible listing.
+pub fn scope_books(context: &Context<'_>, request: &Request<'_>) -> Vec<usize> {
+    match request.tab {
+        Tab::Books => available_members(context),
+        Tab::Folders => {
+            let single_root = (context.collections.roots.len() == 1)
+                .then(|| context.collections.roots.iter().next().expect("one root").clone());
+            let current: Option<PathBuf> = match request.folder {
+                Some(raw) => {
+                    let path = collections::normalize(Path::new(raw));
+                    if !context.collections.folders.contains_key(&path) {
+                        return Vec::new();
+                    }
+                    Some(path)
+                }
+                None => single_root,
+            };
+            match &current {
+                Some(path) => folder_subtree(context.collections, path)
+                    .into_iter()
+                    .filter(|&i| available(context.index, i))
+                    .collect(),
+                None => available_members(context),
+            }
+        }
+        Tab::Authors | Tab::Series | Tab::Genres => {
+            let tab = request.tab;
+            let browse = tab.browse().expect("a grouped tab");
+            let Some(group_key) = request.group else {
+                if request.series.is_some() {
+                    return Vec::new();
+                }
+                return match tab {
+                    Tab::Genres => {
+                        let mut seen = HashSet::new();
+                        let mut indices = Vec::new();
+                        for group in context.groups.view(browse) {
+                            for i in group.all_books() {
+                                if available(context.index, i) && seen.insert(i) {
+                                    indices.push(i);
+                                }
+                            }
+                        }
+                        indices
+                    }
+                    _ => available_members(context),
+                };
+            };
+            let Some(group) = context.groups.find(browse, group_key, None) else {
+                return Vec::new();
+            };
+            match tab {
+                Tab::Series => {
+                    if request.series.is_some() {
+                        return Vec::new();
+                    }
+                    group.books.iter().copied().filter(|&i| available(context.index, i)).collect()
+                }
+                Tab::Authors | Tab::Genres => {
+                    if let Some(series_key) = request.series {
+                        let Some(series) = group.series.iter().find(|series| series.key == series_key) else {
+                            return Vec::new();
+                        };
+                        series.books.iter().copied().filter(|&i| available(context.index, i)).collect()
+                    } else {
+                        group.all_books().filter(|&i| available(context.index, i)).collect()
+                    }
+                }
+                _ => unreachable!(),
+            }
+        }
+        Tab::Status => {
+            if request.series.is_some() {
+                return Vec::new();
+            }
+            let members = available_members(context);
+            let Some(key) = request.group else {
+                return members;
+            };
+            let status_groups = Groups::status(&members, |i| (context.status_of)(i));
+            let Some(group) = status_groups.iter().find(|group| group.key == key) else {
+                return Vec::new();
+            };
+            group.books.iter().copied().filter(|&i| available(context.index, i)).collect()
+        }
+        Tab::Collections => {
+            if request.series.is_some() {
+                return Vec::new();
+            }
+            let by_id = collections_by_id(context.index);
+            let Some(key) = request.group else {
+                let mut seen = HashSet::new();
+                let mut scope = Vec::new();
+                for collection in context.user_collections {
+                    for i in collection_indices(collection, &by_id, &context.index.books) {
+                        if seen.insert(i) {
+                            scope.push(i);
+                        }
+                    }
+                }
+                return scope;
+            };
+            let Some(collection) = context.user_collections.iter().find(|collection| collection.id == key) else {
+                return Vec::new();
+            };
+            collection_indices(collection, &by_id, &context.index.books)
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1054,5 +1166,85 @@ mod tests {
             run(&index, &[], &ranks, &statuses, Tab::Authors, None, None, None, "", Sort::Title, GroupSort::Name);
         assert_eq!(authors.groups[0].covers.len(), 4);
         assert_eq!(authors.groups[0].covers[0].title, "Book 0");
+    }
+
+    #[test]
+    fn scope_books_collects_nested_folders_and_series_across_tabs() {
+        let index = LibraryIndex {
+            books: vec![
+                book(
+                    0,
+                    "/books/Fiction/SciFi/dune.epub",
+                    "Dune",
+                    "Frank Herbert",
+                    "Dune",
+                    "1",
+                    &["Science fiction"],
+                    10,
+                ),
+                book(
+                    1,
+                    "/books/Fiction/SciFi/messiah.epub",
+                    "Dune Messiah",
+                    "Frank Herbert",
+                    "Dune",
+                    "2",
+                    &["Science fiction"],
+                    20,
+                ),
+                book(
+                    2,
+                    "/books/Fiction/standalone.epub",
+                    "The Dosadi Experiment",
+                    "Frank Herbert",
+                    "",
+                    "",
+                    &["Science fiction"],
+                    30,
+                ),
+                book(3, "/books/Classics/odyssey.epub", "The Odyssey", "Homer", "", "", &["Classics"], 40),
+            ],
+            ..Default::default()
+        };
+        let collections = Collections::from_index(&index, &[PathBuf::from("/books")]);
+        let groups = Groups::build(&index, &collections);
+        let user_collections = vec![collection("fav", "Favorites", &[0, 3])];
+        let ranks = Ranks::new();
+        let statuses =
+            [ReadingStatus::Reading, ReadingStatus::Finished, ReadingStatus::Unread, ReadingStatus::DidNotFinish];
+        let status_of = |i: usize| statuses[i];
+        let context = Context {
+            index: &index,
+            collections: &collections,
+            groups: &groups,
+            user_collections: &user_collections,
+            ranks: &ranks,
+            status_of: &status_of,
+        };
+        let ids = |tab: Tab, folder: Option<&str>, group: Option<&str>, series: Option<&str>| {
+            let mut found = scope_books(
+                &context,
+                &Request {
+                    tab,
+                    folder: folder.map(Path::new),
+                    group,
+                    series,
+                    query: "",
+                    sort: Sort::Title,
+                    group_sort: GroupSort::Name,
+                },
+            );
+            found.sort_unstable();
+            found
+        };
+
+        assert_eq!(ids(Tab::Folders, Some("/books/Fiction"), None, None), vec![0, 1, 2]);
+        assert_eq!(ids(Tab::Folders, Some("/books/Fiction/SciFi"), None, None), vec![0, 1]);
+        assert_eq!(ids(Tab::Authors, None, Some("frank herbert"), None), vec![0, 1, 2]);
+        assert_eq!(ids(Tab::Authors, None, Some("frank herbert"), Some("dune")), vec![0, 1]);
+        assert_eq!(ids(Tab::Series, None, Some("dune"), None), vec![0, 1]);
+        assert_eq!(ids(Tab::Genres, None, Some("science fiction"), None), vec![0, 1, 2]);
+        assert_eq!(ids(Tab::Status, None, Some("finished"), None), vec![1]);
+        assert_eq!(ids(Tab::Collections, None, Some("fav"), None), vec![0, 3]);
     }
 }
