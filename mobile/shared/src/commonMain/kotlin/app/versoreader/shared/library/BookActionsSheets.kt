@@ -57,15 +57,14 @@ fun BookActionsSheets(
     onOpenCreateCollection: (List<String>) -> Unit,
     onOpenRenameCollection: (String, String) -> Unit,
     onOpenDeleteCollection: (String, String) -> Unit,
-    onOpenDeleteBooks: (SelectionTitle, List<String>, String?) -> Unit,
-    onConfirmDeleteBooks: (List<String>) -> Unit,
+    onOpenDeleteBooks: (SelectionTitle, List<String>, String?, Map<String, String>) -> Unit,
+    onConfirmDeleteBooks: (List<String>, Map<String, String>) -> Unit,
     onToggleCollectionMembership: (String) -> Unit,
     onRemoveFromCollection: (String, List<String>) -> Unit,
     onUpdateCollectionName: (String) -> Unit,
     onSubmitCreateCollection: () -> Unit,
     onSubmitRenameCollection: () -> Unit,
     onConfirmDeleteCollection: () -> Unit,
-    onActionCompleted: () -> Unit = {},
 ) {
     when (val sheet = state.sheet) {
         null -> Unit
@@ -164,12 +163,17 @@ fun BookActionsSheets(
                     onAddToCollection = { onOpenAddToCollection(listOf(book.id)) },
                     onRemoveFromCollection = { id -> onRemoveFromCollection(id, listOf(book.id)) },
                     onApplyBookAction = onApplyBookAction,
-                    onDelete = {
-                        onOpenDeleteBooks(
-                            SelectionTitle.Single(book.title),
-                            listOf(book.id),
-                            book.title,
-                        )
+                    onDelete = if (canDeleteBooks(listOf(book))) {
+                        {
+                            onOpenDeleteBooks(
+                                SelectionTitle.Single(book.title),
+                                listOf(book.id),
+                                book.title,
+                                mapOf(book.id to book.title),
+                            )
+                        }
+                    } else {
+                        null
                     },
                 )
             }
@@ -191,11 +195,13 @@ fun BookActionsSheets(
                 closeLabel = tr("common-close"),
                 onDismiss = onDismiss,
             ) {
-                Text(
-                    text = if (count <= 0) tr("library-group-empty") else tr("library-book-count", count.toLong()),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                if (!sheet.loading || count > 0) {
+                    Text(
+                        text = if (count <= 0) tr("library-group-empty") else tr("library-book-count", count.toLong()),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
                 if (!sheet.isCurrentOpen) {
                     VersoRow(
                         title = tr("group-actions-open"),
@@ -218,7 +224,7 @@ fun BookActionsSheets(
                         },
                     )
                 }
-                if (sheet.loading && count > 0) {
+                if (sheet.loading) {
                     Box(
                         modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
                         contentAlignment = Alignment.Center,
@@ -282,32 +288,51 @@ fun BookActionsSheets(
                     ) {
                         CircularProgressIndicator()
                     }
-                    bookIds.isEmpty() -> Text(
-                        text = tr("library-empty-group"),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    else -> BookManagementRows(
-                        bookIds = bookIds,
-                        statusOptions = statusOptions,
-                        collectionId = sheet.collectionId,
-                        onAddToCollection = { onOpenAddToCollection(bookIds) },
-                        onRemoveFromCollection = { id ->
-                            onRemoveFromCollection(id, bookIds)
-                            onActionCompleted()
-                        },
-                        onApplyBookAction = { action, ids ->
-                            onApplyBookAction(action, ids)
-                            onActionCompleted()
-                        },
-                        onDelete = {
-                            onOpenDeleteBooks(
-                                sheet.title,
-                                bookIds,
-                                sheet.books.singleOrNull()?.title,
+                    bookIds.isEmpty() -> {
+                        Text(
+                            text = tr("library-empty-group"),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        sheet.deleteCollection?.let { collection ->
+                            VersoRow(
+                                title = tr("group-actions-delete-collection"),
+                                icon = DesignIcons.Trash,
+                                showArrow = false,
+                                onClick = { onOpenDeleteCollection(collection.key, collection.name) },
                             )
-                        },
-                    )
+                        }
+                    }
+                    else -> {
+                        BookManagementRows(
+                            bookIds = bookIds,
+                            statusOptions = statusOptions,
+                            collectionId = sheet.collectionId,
+                            onAddToCollection = { onOpenAddToCollection(bookIds) },
+                            onRemoveFromCollection = { id -> onRemoveFromCollection(id, bookIds) },
+                            onApplyBookAction = onApplyBookAction,
+                            onDelete = if (sheet.allowFileDelete) {
+                                {
+                                    onOpenDeleteBooks(
+                                        sheet.title,
+                                        bookIds,
+                                        sheet.books.singleOrNull()?.title,
+                                        sheet.books.associate { it.id to it.title },
+                                    )
+                                }
+                            } else {
+                                null
+                            },
+                        )
+                        sheet.deleteCollection?.let { collection ->
+                            VersoRow(
+                                title = tr("group-actions-delete-collection"),
+                                icon = DesignIcons.Trash,
+                                showArrow = false,
+                                onClick = { onOpenDeleteCollection(collection.key, collection.name) },
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -342,7 +367,6 @@ fun BookActionsSheets(
                                 .semantics { selected = held }
                                 .clickable(role = Role.Button) {
                                     onToggleCollectionMembership(collection.id)
-                                    onActionCompleted()
                                 }
                                 .padding(vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
@@ -396,10 +420,7 @@ fun BookActionsSheets(
                 )
                 VersoButton(
                     label = tr("collection-create"),
-                    onClick = {
-                        onSubmitCreateCollection()
-                        onActionCompleted()
-                    },
+                    onClick = onSubmitCreateCollection,
                 )
             }
         }
@@ -456,8 +477,14 @@ fun BookActionsSheets(
                 onDismiss = onDismiss,
                 onConfirm = {
                     onDismiss()
-                    onConfirmDeleteBooks(sheet.bookIds)
-                    onActionCompleted()
+                    val titles = sheet.titlesById.ifEmpty {
+                        if (single != null && sheet.bookIds.size == 1) {
+                            mapOf(sheet.bookIds.first() to single)
+                        } else {
+                            emptyMap()
+                        }
+                    }
+                    onConfirmDeleteBooks(sheet.bookIds, titles)
                 },
             )
         }
@@ -472,7 +499,7 @@ private fun BookManagementRows(
     onAddToCollection: () -> Unit,
     onRemoveFromCollection: (String) -> Unit,
     onApplyBookAction: (BookAction, List<String>) -> Unit,
-    onDelete: () -> Unit,
+    onDelete: (() -> Unit)?,
 ) {
     VersoRow(
         title = tr("book-action-add-collection"),
@@ -516,12 +543,14 @@ private fun BookManagementRows(
             },
         )
     }
-    VersoRow(
-        title = tr("book-action-delete-ellipsis"),
-        icon = DesignIcons.Trash,
-        showArrow = false,
-        onClick = onDelete,
-    )
+    if (onDelete != null) {
+        VersoRow(
+            title = tr("book-action-delete-ellipsis"),
+            icon = DesignIcons.Trash,
+            showArrow = false,
+            onClick = onDelete,
+        )
+    }
 }
 
 @Composable

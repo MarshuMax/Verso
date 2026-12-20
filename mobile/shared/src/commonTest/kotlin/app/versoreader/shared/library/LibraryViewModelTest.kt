@@ -6,6 +6,9 @@ import app.versoreader.shared.core.BookFolder
 import app.versoreader.shared.core.BookItem
 import app.versoreader.shared.core.BookLink
 import app.versoreader.shared.core.BookStatus
+import app.versoreader.shared.core.CollectionAction
+import app.versoreader.shared.core.CollectionChange
+import app.versoreader.shared.core.CollectionSummary
 import app.versoreader.shared.core.HomeSnapshot
 import app.versoreader.shared.core.LibraryEvent
 import app.versoreader.shared.core.LibraryBrowse
@@ -681,6 +684,111 @@ class LibraryViewModelTest {
         assertEquals("a", model.state.value.detailsBook?.id)
         assertFalse(model.state.value.fromDetails)
         assertFalse(model.closeDetails())
+        model.viewModelScope.cancel()
+    }
+
+    @Test
+    fun setPathPersistsNewPathPrunesStaleSelectionClosesVanishedDetailsAndUpdatesRenamedCollection() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val a = book("a", "Alpha")
+        val b = book("b", "Beta")
+        val col = LibraryGroup("c1", "Favorites", bookCount = 2)
+        var visibleBooks = listOf(a, b)
+        val visibleGroups = listOf(col)
+        core.librarySnapshot.value = LibrarySnapshot(1, partial = false, cached = false, books = listOf(a, b))
+        core.detailsById["a"] = BookDetails(a, BookStatus.Unread, progress = 0, lastOpened = 0, finished = false)
+        core.onLibraryListing = { query, _ ->
+            if (query.browse == LibraryBrowse.Collections && query.group == null) {
+                LibraryListing(emptyList(), visibleGroups)
+            } else {
+                LibraryListing(visibleBooks, emptyList())
+            }
+        }
+        val model = LibraryViewModel(core)
+        advanceUntilIdle()
+
+        // setPath stores the new path in paths[browse] immediately.
+        model.setBrowse(LibraryBrowse.Collections)
+        advanceUntilIdle()
+        model.openGroup(col)
+        advanceUntilIdle()
+        assertEquals(listOf(LibrarySegment("c1", "Favorites")), model.state.value.paths[LibraryBrowse.Collections])
+
+        // Renaming the open collection updates path and paths; Undo restores the old name.
+        core.libraryEvents.emit(
+            LibraryEvent.CollectionEdited(
+                requestId = 10L,
+                change = CollectionChange(
+                    action = CollectionAction.Rename,
+                    id = "c1",
+                    otherId = null,
+                    name = "Best Books",
+                    books = emptyList(),
+                    collections = listOf(CollectionSummary("c1", "Best Books", 2, emptyList())),
+                ),
+                error = null,
+            ),
+        )
+        advanceUntilIdle()
+        assertEquals("Best Books", model.state.value.path.single().name)
+        assertEquals("Best Books", model.state.value.paths[LibraryBrowse.Collections]?.single()?.name)
+
+        core.libraryEvents.emit(
+            LibraryEvent.CollectionUndo(
+                requestId = 11L,
+                change = CollectionChange(
+                    action = CollectionAction.Undo,
+                    id = "c1",
+                    otherId = null,
+                    name = "Favorites",
+                    books = emptyList(),
+                    collections = listOf(CollectionSummary("c1", "Favorites", 2, emptyList())),
+                ),
+                error = null,
+            ),
+        )
+        advanceUntilIdle()
+        assertEquals("Favorites", model.state.value.path.single().name)
+
+        // Selection prunes vanished books on listing refresh.
+        model.startSelection()
+        model.toggleSelectBook("a")
+        model.toggleSelectBook("b")
+        assertEquals(setOf("a", "b"), model.state.value.selectedBookIds)
+        visibleBooks = listOf(a)
+        core.librarySnapshot.value = LibrarySnapshot(2, partial = false, cached = false, books = listOf(a))
+        advanceUntilIdle()
+        assertEquals(setOf("a"), model.state.value.selectedBookIds)
+
+        // Closing Book Details when detailsBook disappears from librarySnapshot.
+        model.openBook(a)
+        advanceUntilIdle()
+        assertEquals("a", model.state.value.detailsBook?.id)
+        visibleBooks = emptyList()
+        core.librarySnapshot.value = LibrarySnapshot(3, partial = false, cached = false, books = emptyList())
+        advanceUntilIdle()
+        assertNull(model.state.value.detailsBook)
+        assertNull(model.state.value.details)
+
+        // Delete failure preserves caller-supplied title even when book is not in current listing.
+        model.deleteBooks(listOf("ghost"), mapOf("ghost" to "Home Book"))
+        advanceUntilIdle()
+        val deleteReq = core.lastDeleteRequest!!
+        core.libraryEvents.emit(
+            LibraryEvent.Deleted(
+                requestId = deleteReq,
+                deleted = 0,
+                removedBooks = emptyList(),
+                errors = listOf("cannot delete"),
+            ),
+        )
+        advanceUntilIdle()
+        assertEquals("Home Book", model.state.value.deleteFailedTitle)
+
+        // Explicit viewKey scroll position storage does not bleed into a different viewKey.
+        model.rememberPosition("key-a", LibraryPosition(index = 7, offset = 40))
+        assertEquals(LibraryPosition(7, 40), model.savedPosition("key-a"))
+        assertEquals(LibraryPosition(0, 0), model.savedPosition("key-b"))
         model.viewModelScope.cancel()
     }
 

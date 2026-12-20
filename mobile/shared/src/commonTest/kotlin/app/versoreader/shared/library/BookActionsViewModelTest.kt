@@ -49,28 +49,62 @@ class BookActionsViewModelTest {
     }
 
     @Test
-    fun holdGestureCancelsOnScrollAndFiresWhenStationary() {
-        val tracker = HoldGestureTracker(touchSlopPx = 12f)
+    fun deleteProtectionBlocksNonFolderGroupsAndLinkedBooks() = runTest(dispatcher) {
+        val local = book("l1", "Local Book", linked = false)
+        val linked = book("k1", "Linked Book", linked = true)
 
-        // Scrolling past touch slop cancels the hold.
-        tracker.onDown(100f, 200f)
-        assertTrue(tracker.onMove(102f, 205f))
-        assertFalse(tracker.onMove(100f, 225f))
-        assertFalse(tracker.isActive)
-        assertFalse(tracker.onTimeout())
-        assertFalse(tracker.consumePostHoldClick())
+        assertTrue(canDeleteBooks(listOf(local)))
+        assertFalse(canDeleteBooks(listOf(linked)))
+        assertFalse(canDeleteBooks(listOf(local, linked)))
+        assertTrue(canDeleteBooks(listOf(local), selectedGroupsCount = 1, browse = LibraryBrowse.Folders))
+        assertFalse(canDeleteBooks(listOf(linked), selectedGroupsCount = 1, browse = LibraryBrowse.Folders))
+        assertFalse(canDeleteBooks(listOf(local), selectedGroupsCount = 1, browse = LibraryBrowse.Collections))
+        assertFalse(canDeleteBooks(listOf(local), selectedGroupsCount = 1, browse = LibraryBrowse.Authors))
+        assertFalse(canDeleteBooks(listOf(local), selectedGroupsCount = 1, browse = LibraryBrowse.Series))
+        assertFalse(canDeleteBooks(listOf(local), selectedGroupsCount = 1, browse = LibraryBrowse.Genres))
+        assertFalse(canDeleteBooks(listOf(local), selectedGroupsCount = 1, browse = LibraryBrowse.Status))
 
-        // Releasing before timeout cancels the hold.
-        tracker.onDown(50f, 50f)
-        tracker.onUpOrCancel()
-        assertFalse(tracker.onTimeout())
+        val core = FakeVersoCore()
+        core.onScopeBooks = { listOf(local) }
+        val viewModel = BookActionsViewModel(core)
 
-        // Staying within touch slop triggers the hold and suppresses the lift click.
-        tracker.onDown(100f, 200f)
-        assertTrue(tracker.onMove(104f, 204f))
-        assertTrue(tracker.onTimeout())
-        assertTrue(tracker.consumePostHoldClick())
-        assertFalse(tracker.consumePostHoldClick())
+        // Single selected Collection omits file deletion and offers collection deletion instead.
+        val col = LibraryGroup(key = "c1", name = "Favorites", bookCount = 1)
+        viewModel.openSelectionActions(
+            browse = LibraryBrowse.Collections,
+            path = emptyList(),
+            selectedBooks = emptyList(),
+            selectedGroups = listOf(col),
+        )
+        advanceUntilIdle()
+        val colSheet = assertIs<ActionsSheet.BatchMenu>(viewModel.state.value.sheet)
+        assertFalse(colSheet.allowFileDelete)
+        assertEquals(col, colSheet.deleteCollection)
+
+        // Selected Folder with only local books allows file deletion; adding a linked book disables it.
+        val folder = LibraryGroup(key = "/books/SciFi", name = "SciFi", bookCount = 1)
+        viewModel.openSelectionActions(
+            browse = LibraryBrowse.Folders,
+            path = emptyList(),
+            selectedBooks = emptyList(),
+            selectedGroups = listOf(folder),
+        )
+        advanceUntilIdle()
+        val folderSheet = assertIs<ActionsSheet.BatchMenu>(viewModel.state.value.sheet)
+        assertTrue(folderSheet.allowFileDelete)
+        assertNull(folderSheet.deleteCollection)
+
+        core.onScopeBooks = { listOf(local, linked) }
+        viewModel.openSelectionActions(
+            browse = LibraryBrowse.Folders,
+            path = emptyList(),
+            selectedBooks = emptyList(),
+            selectedGroups = listOf(folder),
+        )
+        advanceUntilIdle()
+        val linkedFolderSheet = assertIs<ActionsSheet.BatchMenu>(viewModel.state.value.sheet)
+        assertFalse(linkedFolderSheet.allowFileDelete)
+        viewModel.viewModelScope.cancel()
     }
 
     @Test
@@ -333,6 +367,7 @@ class BookActionsViewModelTest {
         progress: Int = 0,
         pinned: Boolean = false,
         hidden: Boolean = false,
+        linked: Boolean = false,
     ) = BookItem(
         id = id,
         title = title,
@@ -345,6 +380,7 @@ class BookActionsViewModelTest {
         available = true,
         status = status,
         progress = progress,
+        linked = linked,
         pinned = pinned,
         hidden = hidden,
     )

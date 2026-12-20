@@ -7,6 +7,7 @@ import app.versoreader.shared.core.HomeBook
 import app.versoreader.shared.core.HomeSnapshot
 import app.versoreader.shared.core.ImportError
 import app.versoreader.shared.core.LibraryBrowse
+import app.versoreader.shared.core.LibraryEvent
 import app.versoreader.shared.core.LibraryListing
 import app.versoreader.shared.core.LibraryQuery
 import app.versoreader.shared.core.LibraryQuerySource
@@ -353,6 +354,50 @@ class HomeViewModelTest {
         model.closeSearch()
         assertFalse(model.state.value.search.active)
         assertNull(model.state.value.search.books)
+        model.viewModelScope.cancel()
+    }
+
+    @Test
+    fun homeSearchRefreshesOnLibrarySnapshotAndBookActionEvents() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        var currentBooks = listOf(book("b1", "Dune"))
+        core.onLibraryListing = { _, _ -> LibraryListing(currentBooks, emptyList()) }
+        val model = HomeViewModel(core)
+        model.openSearch()
+        advanceUntilIdle()
+        assertEquals(listOf("Dune"), model.state.value.search.books?.map { it.title })
+
+        // Updating librarySnapshot (without homeSnapshot changing) refreshes active Home search.
+        currentBooks = listOf(book("b1", "Dune"), book("b2", "Dune Messiah"))
+        core.librarySnapshot.value = LibrarySnapshot(1, partial = false, cached = false, books = currentBooks)
+        advanceUntilIdle()
+        assertEquals(listOf("b1", "b2"), model.state.value.search.books?.map { it.id })
+
+        // A book action event refreshes active Home search even for books not in HomeSnapshot.
+        currentBooks = listOf(book("b1", "Dune Updated"))
+        core.libraryEvents.emit(
+            LibraryEvent.Action(
+                requestId = 1L,
+                action = BookAction.MarkFinished,
+                changed = listOf("b1"),
+                error = null,
+            ),
+        )
+        advanceUntilIdle()
+        assertEquals(listOf("Dune Updated"), model.state.value.search.books?.map { it.title })
+
+        // A deletion event refreshes active Home search.
+        currentBooks = emptyList()
+        core.libraryEvents.emit(
+            LibraryEvent.Deleted(
+                requestId = 2L,
+                deleted = 1,
+                removedBooks = listOf("b1"),
+                errors = emptyList(),
+            ),
+        )
+        advanceUntilIdle()
+        assertEquals(emptyList(), model.state.value.search.books)
         model.viewModelScope.cancel()
     }
 

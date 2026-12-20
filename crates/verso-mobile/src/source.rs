@@ -7,7 +7,7 @@
 //!
 //! `discovery` takes the listings: it adds documents by name, then reads them.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs::File;
 use std::io;
 use std::os::fd::FromRawFd;
@@ -335,6 +335,26 @@ impl Links {
         let directory = directory.lock_unpoisoned().clone();
         let Some(route) = directory.routes.get(path) else { return Vec::new() };
         directory.folders.iter().filter(|folder| route.grants.contains(&folder.uri)).cloned().collect()
+    }
+
+    /// Maps each linked folder's normalized root path (`/verso-linked/<store>/<tree_key>`)
+    /// to its human-readable label.
+    pub(crate) fn root_labels(&self) -> HashMap<PathBuf, String> {
+        let Some(Ok(directory)) = self.directory.get() else { return HashMap::new() };
+        let directory = directory.lock_unpoisoned();
+        directory
+            .folders
+            .iter()
+            .filter_map(|folder| {
+                let label = folder.label.trim();
+                if label.is_empty() {
+                    return None;
+                }
+                let root =
+                    verso_core::library::collections::normalize(&self.prefix.join(discovery::tree_key(&folder.uri)));
+                Some((root, label.to_owned()))
+            })
+            .collect()
     }
 
     /// The chosen folder that shows the book at `path`, for naming it when its access is lost.

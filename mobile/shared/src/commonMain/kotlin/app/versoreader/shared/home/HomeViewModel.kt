@@ -6,6 +6,7 @@ import app.versoreader.shared.core.BookAction
 import app.versoreader.shared.core.BookItem
 import app.versoreader.shared.core.HomeBook
 import app.versoreader.shared.core.LibraryBrowse
+import app.versoreader.shared.core.LibraryEvent
 import app.versoreader.shared.core.LibraryQuery
 import app.versoreader.shared.core.LibraryQuerySource
 import app.versoreader.shared.core.LibrarySnapshot
@@ -14,6 +15,7 @@ import app.versoreader.shared.core.LinkedScan
 import app.versoreader.shared.core.StatsEvent
 import app.versoreader.shared.core.StatsHome
 import app.versoreader.shared.core.VersoCore
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -87,6 +89,19 @@ class HomeViewModel(private val core: VersoCore) : ViewModel() {
         viewModelScope.launch {
             core.librarySnapshot.collect { snapshot ->
                 _state.update { it.copy(hasBooks = snapshot?.knownBooks() ?: it.hasBooks) }
+                if (_state.value.search.active) refreshSearch()
+            }
+        }
+        viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
+            core.libraryEvents.collect { event ->
+                when (event) {
+                    is LibraryEvent.Action,
+                    is LibraryEvent.Undo,
+                    is LibraryEvent.Deleted,
+                    is LibraryEvent.Finished,
+                    -> if (_state.value.search.active) refreshSearch()
+                    else -> {}
+                }
             }
         }
         viewModelScope.launch {

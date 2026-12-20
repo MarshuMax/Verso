@@ -392,23 +392,43 @@ fn start_book(store: &Store, index: &LibraryIndex) -> Option<(Book, BookState)> 
     None
 }
 
+fn reading_status_of_home(status: &verso_core::library::home::Status) -> ReadingStatus {
+    if status.finished && !status.rereading {
+        ReadingStatus::Finished
+    } else if status.did_not_finish {
+        ReadingStatus::DidNotFinish
+    } else if status.finished || status.has_position || status.last_opened > 0 {
+        ReadingStatus::Reading
+    } else {
+        ReadingStatus::Unread
+    }
+}
+
 fn home_book_of_start(book: &Book, state: &BookState) -> HomeBook {
+    let status: BookStatus = ReadingStatus::of(state).into();
+    let progress = state.progress.min(10_000);
+    let pinned = state.pinned();
+    let hidden = state.hidden_from_continue;
     HomeBook {
-        book: BookItem::from(book),
-        progress: state.progress.min(10_000),
+        book: BookItem { status, progress, pinned, hidden, ..BookItem::from(book) },
+        progress,
         last_opened: state.last_opened,
-        pinned: state.pinned(),
+        pinned,
         finished: state.finished && !state.rereading,
         started: !state.position.0.is_empty() || state.last_opened > 0,
     }
 }
 
 fn home_book_of(entry: &verso_core::library::home::Entry) -> HomeBook {
+    let status: BookStatus = reading_status_of_home(&entry.status).into();
+    let progress = entry.status.progress.min(10_000);
+    let pinned = entry.is_pinned();
+    let hidden = entry.status.hidden_from_continue;
     HomeBook {
-        book: BookItem::from(&entry.book),
-        progress: entry.status.progress.min(10_000),
+        book: BookItem { status, progress, pinned, hidden, ..BookItem::from(&entry.book) },
+        progress,
         last_opened: entry.status.last_opened,
-        pinned: entry.is_pinned(),
+        pinned,
         finished: entry.status.finished && !entry.status.rereading,
         started: entry.status.has_position || entry.status.last_opened > 0,
     }
@@ -729,11 +749,71 @@ fn group_contains(group: &verso_core::library::groups::Group, index: usize) -> b
     group.books.contains(&index) || group.series.iter().any(|series| series.books.contains(&index))
 }
 
+/// Maximum characters kept for a book's plain-text synopsis on the details screen.
+const MAX_SYNOPSIS_CHARS: usize = 8_192;
+
+/// Converts a raw synopsis (plain text or EPUB HTML description) into clean,
+/// bounded plain-text paragraphs, returning `None` for empty or tag-only text.
+fn plain_synopsis(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let has_html_tag = trimmed
+        .as_bytes()
+        .windows(2)
+        .any(|pair| pair[0] == b'<' && (pair[1].is_ascii_alphabetic() || pair[1] == b'/' || pair[1] == b'!'));
+    let mut paragraphs = Vec::new();
+    if has_html_tag {
+        for block in verso_core::dictionary::html_blocks(trimmed) {
+            let text = block.text.trim();
+            if !text.is_empty() {
+                paragraphs.push(text.to_owned());
+            }
+        }
+    } else {
+        for chunk in trimmed.split("\n\n") {
+            let piece = chunk.trim();
+            if piece.is_empty() {
+                continue;
+            }
+            for block in verso_core::dictionary::html_blocks(piece) {
+                let text = block.text.trim();
+                if !text.is_empty() {
+                    paragraphs.push(text.to_owned());
+                }
+            }
+        }
+    }
+    if paragraphs.is_empty() {
+        return None;
+    }
+    let joined = paragraphs.join("\n\n");
+    let bounded = if joined.chars().count() > MAX_SYNOPSIS_CHARS {
+        joined.chars().take(MAX_SYNOPSIS_CHARS).collect::<String>().trim_end().to_owned()
+    } else {
+        joined
+    };
+    (!bounded.is_empty()).then_some(bounded)
+}
+
+fn root_labels(links: &Links, books_dir: &Path) -> HashMap<PathBuf, String> {
+    let mut labels = links.root_labels();
+    labels.insert(collections::normalize(books_dir), "Verso".to_owned());
+    labels
+}
+
 /// The Folders tab route for a book file: the root is omitted when there is a
 /// single root (the tab shows its children at the top level), and kept for
 /// multiple roots, matching `query::listing`.
-fn details_folder(collections: &Collections, book_path: &Path) -> Option<BookFolder> {
-    let folder = collections::normalize(book_path.parent()?);
+fn details_folder(
+    collections: &Collections,
+    book_path: &Path,
+    root_labels: &HashMap<PathBuf, String>,
+) -> Option<BookFolder> {
+    let folder = verso_core::library::source::folder(book_path)
+        .map(|(_, folder)| collections::normalize(&folder))
+        .or_else(|| book_path.parent().map(collections::normalize))?;
     if !collections.folders.contains_key(&folder) {
         return None;
     }
@@ -756,7 +836,18 @@ fn details_folder(collections: &Collections, book_path: &Path) -> Option<BookFol
     }
     let segments: Vec<BookLink> = chain
         .iter()
-        .map(|path| BookLink { key: path.to_string_lossy().into_owned(), name: collections::name(path) })
+        .map(|path| {
+            let name = if path == root {
+                root_labels
+                    .get(path)
+                    .filter(|label| !label.is_empty())
+                    .cloned()
+                    .unwrap_or_else(|| collections::name(path))
+            } else {
+                collections::name(path)
+            };
+            BookLink { key: path.to_string_lossy().into_owned(), name }
+        })
         .collect();
     let name = segments.iter().map(|segment| segment.name.as_str()).collect::<Vec<_>>().join(" › ");
     Some(BookFolder { name, segments })
@@ -883,7 +974,7 @@ impl Library {
         let covers = Arc::new(Mutex::new(HashSet::new()));
         let ready_home: Arc<Mutex<Option<HomeSnapshot>>> = Arc::new(Mutex::new(None));
         let job_worker = {
-            let (store, bridge) = (store.clone(), bridge.clone());
+            let (store, bridge, links, books_dir) = (store.clone(), bridge.clone(), links.clone(), books_dir.clone());
             let covers = covers.clone();
             let ready_home = ready_home.clone();
             let mut ranks: Ranks = HashMap::new();
@@ -999,6 +1090,10 @@ impl Library {
                         states_cache.borrow_mut().insert(i, value);
                         value
                     };
+                    let labels = (query.browse == LibraryBrowse::Folders
+                        && query.folder.is_none()
+                        && collections.roots.len() > 1)
+                        .then(|| root_labels(&links, &books_dir));
                     let listing = build_listing(
                         &index,
                         &collections,
@@ -1007,6 +1102,7 @@ impl Library {
                         &mut search,
                         &ranks,
                         &states,
+                        labels.as_ref(),
                         &query,
                     );
                     bridge.post(lane, generation, LibraryEvent::Listing { request_id, listing });
@@ -1069,7 +1165,7 @@ impl Library {
                     book.hidden = hidden;
                     let synopsis = if wants_synopsis {
                         match verso_core::library::read_synopsis(&path) {
-                            Ok(text) => text,
+                            Ok(text) => text.and_then(|raw| plain_synopsis(&raw)),
                             Err(error) => {
                                 log::debug!("reading synopsis for {}: {error}", path.display());
                                 None
@@ -1640,7 +1736,9 @@ impl Library {
                 .filter(|group| !group.key.is_empty() && group_contains(group, position))
                 .map(|group| BookLink { key: group.key.clone(), name: group.name.clone() })
                 .collect();
-            let folder = details_folder(&collections, &book.path);
+            let labels =
+                if collections.roots.len() > 1 { root_labels(&self.links, &self.books_dir) } else { HashMap::new() };
+            let folder = details_folder(&collections, &book.path, &labels);
             let file_name = book.path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
             let added_day = if book.stamp.modified_secs == 0 {
                 String::new()
@@ -2110,10 +2208,20 @@ fn build_listing(
     search: &mut SearchCache,
     ranks: &Ranks,
     states: &dyn Fn(usize) -> (ReadingStatus, u32, bool, bool),
+    root_labels: Option<&HashMap<PathBuf, String>>,
     query: &LibraryQuery,
 ) -> LibraryListing {
     let status_of = |i: usize| states(i).0;
-    let context = query::Context { index, collections, groups, user_collections, ranks, status_of: &status_of };
+    let label_of = |path: &Path| root_labels.and_then(|labels| labels.get(path).cloned());
+    let context = query::Context {
+        index,
+        collections,
+        groups,
+        user_collections,
+        ranks,
+        status_of: &status_of,
+        root_label: root_labels.map(|_| &label_of as &dyn Fn(&Path) -> Option<String>),
+    };
     let request = ListingRequest {
         tab: query.browse.into(),
         folder: query.folder.as_deref().map(std::path::Path::new),
@@ -2162,7 +2270,8 @@ fn build_scope_books(
     query: &LibraryQuery,
 ) -> Vec<BookItem> {
     let status_of = |i: usize| states(i).0;
-    let context = query::Context { index, collections, groups, user_collections, ranks, status_of: &status_of };
+    let context =
+        query::Context { index, collections, groups, user_collections, ranks, status_of: &status_of, root_label: None };
     let request = ListingRequest {
         tab: query.browse.into(),
         folder: query.folder.as_deref().map(std::path::Path::new),
@@ -3451,6 +3560,7 @@ pub(crate) mod tests {
                 &mut search,
                 ranks,
                 &states,
+                None,
                 &LibraryQuery {
                     query: query.to_owned(),
                     sort,
@@ -3564,6 +3674,7 @@ pub(crate) mod tests {
                 search,
                 &ranks,
                 &states,
+                None,
                 &LibraryQuery {
                     query: String::new(),
                     sort: LibrarySort::Title,
@@ -3884,7 +3995,9 @@ pub(crate) mod tests {
             empty_folders: Vec::new(),
         };
         let collections = Collections::from_index(&index, &[PathBuf::from("/books")]);
-        let nested = details_folder(&collections, Path::new("/books/Fiction/Science fiction/dune.epub")).unwrap();
+        let empty = HashMap::new();
+        let nested =
+            details_folder(&collections, Path::new("/books/Fiction/Science fiction/dune.epub"), &empty).unwrap();
         assert_eq!(nested.name, "Fiction › Science fiction");
         assert_eq!(
             nested.segments,
@@ -3893,7 +4006,7 @@ pub(crate) mod tests {
                 BookLink { key: "/books/Fiction/Science fiction".into(), name: "Science fiction".into() },
             ]
         );
-        let top = details_folder(&collections, Path::new("/books/top.epub")).unwrap();
+        let top = details_folder(&collections, Path::new("/books/top.epub"), &empty).unwrap();
         assert!(top.name.is_empty());
         assert!(top.segments.is_empty());
     }
@@ -4315,5 +4428,115 @@ pub(crate) mod tests {
         let details_b = request_details(&library, b);
         assert!(!details_b.pinned && details_b.hidden);
         assert!(!details_b.book.pinned && details_b.book.hidden);
+    }
+
+    #[test]
+    fn home_book_populates_status_progress_pinned_and_hidden_on_book_item() {
+        let book = Book {
+            path: PathBuf::from("/books/b1.epub"),
+            id: "b1".into(),
+            annotation_id: String::new(),
+            legacy_id: String::new(),
+            fingerprint: String::new(),
+            fingerprint_attempted: false,
+            stamp: Default::default(),
+            metadata: verso_core::library::Metadata { title: "Dune".into(), ..Default::default() },
+            error: None,
+            cover: Cover::Pending,
+            available: true,
+            metadata_pending: false,
+        };
+
+        let state = BookState {
+            progress: 4_200,
+            last_opened: 100,
+            pinned_at: 50,
+            hidden_from_continue: false,
+            ..Default::default()
+        };
+        let entry = verso_core::library::home::Entry::new(&book, &state);
+        let from_entry = home_book_of(&entry);
+        assert_eq!(from_entry.book.status, BookStatus::Reading);
+        assert_eq!(from_entry.book.progress, 4_200);
+        assert!(from_entry.book.pinned);
+        assert!(!from_entry.book.hidden);
+
+        let hidden_state = BookState {
+            progress: 10_000,
+            last_opened: 200,
+            finished: true,
+            hidden_from_continue: true,
+            ..Default::default()
+        };
+        let from_start = home_book_of_start(&book, &hidden_state);
+        assert_eq!(from_start.book.status, BookStatus::Finished);
+        assert_eq!(from_start.book.progress, 10_000);
+        assert!(!from_start.book.pinned);
+        assert!(from_start.book.hidden);
+    }
+
+    #[test]
+    fn details_folder_maps_linked_and_managed_root_labels_when_multiple_roots_exist() {
+        let make_book = |id: &str, path: &str| Book {
+            path: PathBuf::from(path),
+            id: id.into(),
+            annotation_id: String::new(),
+            legacy_id: String::new(),
+            fingerprint: String::new(),
+            fingerprint_attempted: false,
+            stamp: Default::default(),
+            metadata: Default::default(),
+            error: None,
+            cover: Cover::Pending,
+            available: true,
+            metadata_pending: false,
+        };
+        let managed = make_book("m1", "/books/SciFi/local.epub");
+        let linked = make_book("l1", "/verso-linked/store/1-deadbeef/Classics/odyssey.epub");
+
+        let index = LibraryIndex { books: vec![managed.clone(), linked.clone()], ..Default::default() };
+        let collections = Collections::from_index(&index, &[PathBuf::from("/books")]);
+        let labels = HashMap::from([
+            (PathBuf::from("/books"), "Verso".to_owned()),
+            (PathBuf::from("/verso-linked/store/deadbeef"), "Downloads".to_owned()),
+        ]);
+
+        let linked_folder = details_folder(&collections, &linked.path, &labels).unwrap();
+        assert_eq!(linked_folder.name, "Downloads › Classics");
+        assert_eq!(
+            linked_folder.segments,
+            vec![
+                BookLink { key: "/verso-linked/store/deadbeef".into(), name: "Downloads".into() },
+                BookLink { key: "/verso-linked/store/deadbeef/Classics".into(), name: "Classics".into() },
+            ]
+        );
+
+        let managed_folder = details_folder(&collections, &managed.path, &labels).unwrap();
+        assert_eq!(managed_folder.name, "Verso › SciFi");
+        assert_eq!(
+            managed_folder.segments,
+            vec![
+                BookLink { key: "/books".into(), name: "Verso".into() },
+                BookLink { key: "/books/SciFi".into(), name: "SciFi".into() },
+            ]
+        );
+    }
+
+    #[test]
+    fn plain_synopsis_strips_html_decodes_entities_and_drops_empty_markup() {
+        let html = "<p>First <i>italic</i> &amp; bold.</p><p>Second<br/>line &mdash; end.</p>";
+        let plain = plain_synopsis(html).expect("plain synopsis");
+        assert!(!plain.contains('<') && !plain.contains('>'), "got: {plain}");
+        assert!(plain.contains("First italic & bold."), "got: {plain}");
+        assert!(plain.contains("Second") && plain.contains("line \u{2014} end."), "got: {plain}");
+
+        assert_eq!(plain_synopsis("<p>   </p><br/>"), None);
+        assert_eq!(plain_synopsis("   \n\t  "), None);
+
+        let plain_multi = plain_synopsis("Paragraph one.\n\nParagraph two.").unwrap();
+        assert_eq!(plain_multi, "Paragraph one.\n\nParagraph two.");
+
+        let huge = "a".repeat(MAX_SYNOPSIS_CHARS + 500);
+        assert_eq!(plain_synopsis(&huge).unwrap().chars().count(), MAX_SYNOPSIS_CHARS);
     }
 }

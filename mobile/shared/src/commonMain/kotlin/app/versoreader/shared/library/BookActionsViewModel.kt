@@ -23,53 +23,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import kotlin.math.hypot
-
-/** Tracks a long-press gesture and cancels it when pointer movement exceeds touch slop (e.g. scrolling). */
-internal class HoldGestureTracker(private val touchSlopPx: Float = 24f) {
-    private var active = false
-    private var triggered = false
-    private var startX = 0f
-    private var startY = 0f
-
-    val isActive: Boolean get() = active
-
-    fun onDown(x: Float, y: Float) {
-        active = true
-        triggered = false
-        startX = x
-        startY = y
-    }
-
-    /** Returns false when movement cancels the pending hold. */
-    fun onMove(x: Float, y: Float): Boolean {
-        if (!active) return false
-        if (hypot((x - startX).toDouble(), (y - startY).toDouble()) > touchSlopPx) {
-            active = false
-            return false
-        }
-        return true
-    }
-
-    fun onUpOrCancel() {
-        active = false
-    }
-
-    /** Fires the hold only if still active and not cancelled by scroll or release. */
-    fun onTimeout(): Boolean {
-        if (!active) return false
-        active = false
-        triggered = true
-        return true
-    }
-
-    /** Consumes the click that would otherwise fire when lifting the finger after a hold. */
-    fun consumePostHoldClick(): Boolean {
-        if (!triggered) return false
-        triggered = false
-        return true
-    }
-}
 
 /** Which Home-specific menu actions apply to a book right now. */
 internal data class HomeMenuOptions(
@@ -114,6 +67,17 @@ internal fun statusMenuOptions(books: List<BookItem>): StatusMenuOptions {
     )
 }
 
+/** Whether file deletion is offered for a single book or batch selection. */
+internal fun canDeleteBooks(
+    books: List<BookItem>,
+    selectedGroupsCount: Int = 0,
+    browse: LibraryBrowse = LibraryBrowse.AllBooks,
+): Boolean {
+    if (books.isEmpty()) return false
+    if (selectedGroupsCount > 0 && browse != LibraryBrowse.Folders) return false
+    return books.none { it.linked }
+}
+
 /** How the title of a batch actions sheet is formed. */
 sealed interface SelectionTitle {
     data class Single(val name: String) : SelectionTitle
@@ -156,6 +120,8 @@ sealed interface ActionsSheet {
         val books: List<BookItem> = emptyList(),
         val loading: Boolean = true,
         val collectionId: String? = null,
+        val allowFileDelete: Boolean = false,
+        val deleteCollection: LibraryGroup? = null,
     ) : ActionsSheet
 
     data class AddToCollection(
@@ -188,6 +154,7 @@ sealed interface ActionsSheet {
         val title: SelectionTitle,
         val bookIds: List<String>,
         val singleBookTitle: String? = null,
+        val titlesById: Map<String, String> = emptyMap(),
     ) : ActionsSheet
 }
 
@@ -325,10 +292,20 @@ class BookActionsViewModel(
                         books = uniqueBooks,
                         loading = false,
                         collectionId = collectionId,
+                        allowFileDelete = canDeleteBooks(uniqueBooks, selectedGroupsCount = 0, browse = browse),
                     ),
                 )
             }
             return
+        }
+        val singleCollection = if (
+            browse == LibraryBrowse.Collections &&
+            selectedBooks.isEmpty() &&
+            selectedGroups.size == 1
+        ) {
+            selectedGroups.single()
+        } else {
+            null
         }
         _state.update {
             it.copy(
@@ -337,6 +314,8 @@ class BookActionsViewModel(
                     books = emptyList(),
                     loading = true,
                     collectionId = collectionId,
+                    allowFileDelete = false,
+                    deleteCollection = singleCollection,
                 ),
             )
         }
@@ -360,13 +339,19 @@ class BookActionsViewModel(
                 singleBookTitle = looseBooks.singleOrNull()?.title,
                 isFolders = isFolders,
             )
+            val resolvedBooks = resolved.values.toList()
             _state.update { current ->
                 val sheet = current.sheet as? ActionsSheet.BatchMenu ?: return@update current
                 current.copy(
                     sheet = sheet.copy(
                         title = finalTitle,
-                        books = resolved.values.toList(),
+                        books = resolvedBooks,
                         loading = false,
+                        allowFileDelete = canDeleteBooks(
+                            books = resolvedBooks,
+                            selectedGroupsCount = selectedGroups.size,
+                            browse = browse,
+                        ),
                     ),
                 )
             }
@@ -436,7 +421,12 @@ class BookActionsViewModel(
         }
     }
 
-    fun openDeleteBooks(title: SelectionTitle, bookIds: List<String>, singleBookTitle: String? = null) {
+    fun openDeleteBooks(
+        title: SelectionTitle,
+        bookIds: List<String>,
+        singleBookTitle: String? = null,
+        titlesById: Map<String, String> = emptyMap(),
+    ) {
         if (bookIds.isEmpty()) return
         _state.update {
             it.copy(
@@ -444,6 +434,7 @@ class BookActionsViewModel(
                     title = title,
                     bookIds = bookIds.distinct(),
                     singleBookTitle = singleBookTitle,
+                    titlesById = titlesById,
                 ),
             )
         }

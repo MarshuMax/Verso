@@ -110,6 +110,9 @@ pub struct Listing {
     pub series_order: bool,
 }
 
+/// Optional human-readable label for a folder root when multiple roots exist.
+pub type RootLabel<'a> = &'a dyn Fn(&Path) -> Option<String>;
+
 /// Inputs one listing reads. The caller keeps the index, collections, groups
 /// and search cache in step.
 pub struct Context<'a> {
@@ -121,6 +124,8 @@ pub struct Context<'a> {
     pub ranks: &'a Ranks,
     /// A book position's reading status, used only by the Status tab.
     pub status_of: &'a dyn Fn(usize) -> ReadingStatus,
+    /// Optional human-readable label for a folder root when multiple roots exist.
+    pub root_label: Option<RootLabel<'a>>,
 }
 
 #[derive(Clone, Copy)]
@@ -335,13 +340,35 @@ pub fn listing(context: &Context<'_>, request: &Request<'_>, search: &mut Search
                 }
                 None => single_root,
             };
+            if searching {
+                let scope: Vec<usize> = match &current {
+                    Some(path) => folder_subtree(context.collections, path)
+                        .into_iter()
+                        .filter(|&i| available(context.index, i))
+                        .collect(),
+                    None => available_members(context),
+                };
+                return Listing {
+                    groups: Vec::new(),
+                    books: sorted(books, matched(scope), request.sort, context.ranks),
+                    series_order: false,
+                };
+            }
             let children = context.collections.children(current.as_deref());
             let mut candidates = Vec::with_capacity(children.len());
             for child in children {
                 let indices = folder_subtree(context.collections, &child);
                 let (count, added, read) = recent_info(books, context.ranks, indices.iter().copied());
                 let covers = sample_covers(books, indices.into_iter());
-                let name = collections::name(&child);
+                let name = if current.is_none() {
+                    context
+                        .root_label
+                        .and_then(|label| label(&child))
+                        .filter(|label| !label.is_empty())
+                        .unwrap_or_else(|| collections::name(&child))
+                } else {
+                    collections::name(&child)
+                };
                 candidates.push(GroupCandidate {
                     key: child.to_string_lossy().into_owned(),
                     order: Natural::new(&name),
@@ -359,15 +386,7 @@ pub fn listing(context: &Context<'_>, request: &Request<'_>, search: &mut Search
                 .and_then(|path| context.collections.folders.get(path))
                 .map(|folder| folder.indices.iter().copied().filter(|&i| available(context.index, i)).collect())
                 .unwrap_or_default();
-            let scope: Vec<usize> = match &current {
-                Some(path) => folder_subtree(context.collections, path)
-                    .into_iter()
-                    .filter(|&i| available(context.index, i))
-                    .collect(),
-                None => available_members(context),
-            };
-            let indices = if searching { matched(scope) } else { direct };
-            Listing { groups, books: sorted(books, indices, request.sort, context.ranks), series_order: false }
+            Listing { groups, books: sorted(books, direct, request.sort, context.ranks), series_order: false }
         }
         Tab::Authors | Tab::Series | Tab::Genres => {
             let tab = request.tab;
@@ -377,33 +396,35 @@ pub fn listing(context: &Context<'_>, request: &Request<'_>, search: &mut Search
                     return Listing::default();
                 }
                 let source = context.groups.view(browse);
+                if searching {
+                    let scope: Vec<usize> = match tab {
+                        Tab::Genres => {
+                            let mut seen = HashSet::new();
+                            let mut indices = Vec::new();
+                            for group in source {
+                                for i in group.all_books() {
+                                    if available(context.index, i) && seen.insert(i) {
+                                        indices.push(i);
+                                    }
+                                }
+                            }
+                            indices
+                        }
+                        _ => available_members(context),
+                    };
+                    return Listing {
+                        groups: Vec::new(),
+                        books: sorted(books, matched(scope), request.sort, context.ranks),
+                        series_order: false,
+                    };
+                }
                 let mut candidates = Vec::with_capacity(source.len());
                 for group in source {
                     let special = matches!(tab, Tab::Authors | Tab::Series);
                     candidates.push(from_group(group, books, context.ranks, special));
                 }
                 let groups = sort_groups(candidates, group_order(request.group_sort));
-                let scope: Vec<usize> = match tab {
-                    Tab::Genres => {
-                        let mut seen = HashSet::new();
-                        let mut indices = Vec::new();
-                        for group in source {
-                            for i in group.all_books() {
-                                if available(context.index, i) && seen.insert(i) {
-                                    indices.push(i);
-                                }
-                            }
-                        }
-                        indices
-                    }
-                    _ => available_members(context),
-                };
-                let indices = if searching { matched(scope) } else { Vec::new() };
-                return Listing {
-                    groups,
-                    books: if searching { sorted(books, indices, request.sort, context.ranks) } else { Vec::new() },
-                    series_order: false,
-                };
+                return Listing { groups, books: Vec::new(), series_order: false };
             };
             let Some(group) = context.groups.find(browse, group_key, None) else {
                 return Listing::default();
@@ -432,6 +453,14 @@ pub fn listing(context: &Context<'_>, request: &Request<'_>, search: &mut Search
                             series.books.iter().copied().filter(|&i| available(context.index, i)).collect();
                         return Listing { groups: Vec::new(), books: matched(scope), series_order: true };
                     }
+                    if searching {
+                        let scope: Vec<usize> = group.all_books().filter(|&i| available(context.index, i)).collect();
+                        return Listing {
+                            groups: Vec::new(),
+                            books: sorted(books, matched(scope), request.sort, context.ranks),
+                            series_order: false,
+                        };
+                    }
                     let mut candidates = Vec::with_capacity(group.series.len());
                     for series in &group.series {
                         let indices: Vec<usize> =
@@ -452,13 +481,7 @@ pub fn listing(context: &Context<'_>, request: &Request<'_>, search: &mut Search
                     let groups = sort_groups(candidates, book_group_order(request.sort));
                     let loose: Vec<usize> =
                         group.books.iter().copied().filter(|&i| available(context.index, i)).collect();
-                    let scope: Vec<usize> = if searching {
-                        group.all_books().filter(|&i| available(context.index, i)).collect()
-                    } else {
-                        loose
-                    };
-                    let indices = if searching { matched(scope) } else { scope };
-                    Listing { groups, books: sorted(books, indices, request.sort, context.ranks), series_order: false }
+                    Listing { groups, books: sorted(books, loose, request.sort, context.ranks), series_order: false }
                 }
                 _ => unreachable!(),
             }
@@ -468,29 +491,31 @@ pub fn listing(context: &Context<'_>, request: &Request<'_>, search: &mut Search
                 return Listing::default();
             }
             let members = available_members(context);
-            let status_groups = Groups::status(&members, |i| (context.status_of)(i));
-            let groups: Vec<GroupSummary> = status_groups
-                .iter()
-                .map(|group| {
-                    let indices: Vec<usize> =
-                        group.books.iter().copied().filter(|&i| available(context.index, i)).collect();
-                    GroupSummary {
-                        key: group.key.clone(),
-                        name: group.name.clone(),
-                        book_count: indices.len(),
-                        covers: sample_covers(books, indices.into_iter()),
-                    }
-                })
-                .collect();
             let Some(key) = request.group else {
-                let scope = members;
-                let indices = if searching { matched(scope) } else { Vec::new() };
-                return Listing {
-                    groups,
-                    books: if searching { sorted(books, indices, request.sort, context.ranks) } else { Vec::new() },
-                    series_order: false,
-                };
+                if searching {
+                    return Listing {
+                        groups: Vec::new(),
+                        books: sorted(books, matched(members), request.sort, context.ranks),
+                        series_order: false,
+                    };
+                }
+                let status_groups = Groups::status(&members, |i| (context.status_of)(i));
+                let groups: Vec<GroupSummary> = status_groups
+                    .iter()
+                    .map(|group| {
+                        let indices: Vec<usize> =
+                            group.books.iter().copied().filter(|&i| available(context.index, i)).collect();
+                        GroupSummary {
+                            key: group.key.clone(),
+                            name: group.name.clone(),
+                            book_count: indices.len(),
+                            covers: sample_covers(books, indices.into_iter()),
+                        }
+                    })
+                    .collect();
+                return Listing { groups, books: Vec::new(), series_order: false };
             };
+            let status_groups = Groups::status(&members, |i| (context.status_of)(i));
             let Some(group) = status_groups.iter().find(|group| group.key == key) else {
                 return Listing::default();
             };
@@ -508,16 +533,25 @@ pub fn listing(context: &Context<'_>, request: &Request<'_>, search: &mut Search
             }
             let by_id = collections_by_id(context.index);
             let Some(key) = request.group else {
-                let mut candidates = Vec::with_capacity(context.user_collections.len());
-                let mut seen = HashSet::new();
-                let mut scope = Vec::new();
-                for collection in context.user_collections {
-                    let indices = collection_indices(collection, &by_id, books);
-                    for &i in &indices {
-                        if seen.insert(i) {
-                            scope.push(i);
+                if searching {
+                    let mut seen = HashSet::new();
+                    let mut scope = Vec::new();
+                    for collection in context.user_collections {
+                        for i in collection_indices(collection, &by_id, books) {
+                            if seen.insert(i) {
+                                scope.push(i);
+                            }
                         }
                     }
+                    return Listing {
+                        groups: Vec::new(),
+                        books: sorted(books, matched(scope), request.sort, context.ranks),
+                        series_order: false,
+                    };
+                }
+                let mut candidates = Vec::with_capacity(context.user_collections.len());
+                for collection in context.user_collections {
+                    let indices = collection_indices(collection, &by_id, books);
                     let (count, added, read) = recent_info(books, context.ranks, indices.iter().copied());
                     let covers = sample_covers(books, indices.into_iter());
                     candidates.push(GroupCandidate {
@@ -532,12 +566,7 @@ pub fn listing(context: &Context<'_>, request: &Request<'_>, search: &mut Search
                     });
                 }
                 let groups = sort_groups(candidates, group_order(request.group_sort));
-                let indices = if searching { matched(scope) } else { Vec::new() };
-                return Listing {
-                    groups,
-                    books: if searching { sorted(books, indices, request.sort, context.ranks) } else { Vec::new() },
-                    series_order: false,
-                };
+                return Listing { groups, books: Vec::new(), series_order: false };
             };
             let Some(collection) = context.user_collections.iter().find(|collection| collection.id == key) else {
                 return Listing::default();
@@ -734,6 +763,7 @@ mod tests {
             user_collections: users,
             ranks,
             status_of: &status_of,
+            root_label: None,
         };
         let request = Request { tab, folder, group, series, query, sort, group_sort };
         listing(&context, &request, &mut search)
@@ -1220,6 +1250,7 @@ mod tests {
             user_collections: &user_collections,
             ranks: &ranks,
             status_of: &status_of,
+            root_label: None,
         };
         let ids = |tab: Tab, folder: Option<&str>, group: Option<&str>, series: Option<&str>| {
             let mut found = scope_books(
@@ -1246,5 +1277,112 @@ mod tests {
         assert_eq!(ids(Tab::Genres, None, Some("science fiction"), None), vec![0, 1, 2]);
         assert_eq!(ids(Tab::Status, None, Some("finished"), None), vec![1]);
         assert_eq!(ids(Tab::Collections, None, Some("fav"), None), vec![0, 3]);
+    }
+
+    #[test]
+    fn searching_omits_groups_and_skips_status_lookup_at_top_level() {
+        let index = LibraryIndex {
+            books: vec![
+                book(0, "/books/SciFi/dune.epub", "Dune", "Frank Herbert", "Dune", "1", &["Sci-Fi"], 10),
+                book(1, "/books/SciFi/messiah.epub", "Dune Messiah", "Frank Herbert", "Dune", "2", &["Sci-Fi"], 20),
+                book(2, "/books/plain.epub", "Dune Notes", "Other", "", "", &[], 30),
+            ],
+            ..Default::default()
+        };
+        let collections = Collections::from_index(&index, &[PathBuf::from("/books")]);
+        let groups = Groups::build(&index, &collections);
+        let user_collections = vec![collection("c1", "Favorites", &[0])];
+        let ranks = Ranks::new();
+        let mut search = SearchCache::default();
+        search.sync(&index);
+
+        let panic_status = |_: usize| -> ReadingStatus {
+            panic!("top-level Status search should not call status_of");
+        };
+        let context = Context {
+            index: &index,
+            collections: &collections,
+            groups: &groups,
+            user_collections: &user_collections,
+            ranks: &ranks,
+            status_of: &panic_status,
+            root_label: None,
+        };
+
+        let cases = [
+            (Tab::Folders, None, None, vec!["0", "1", "2"]),
+            (Tab::Folders, Some("/books/SciFi"), None, vec!["0", "1"]),
+            (Tab::Authors, None, None, vec!["0", "1", "2"]),
+            (Tab::Authors, None, Some("frank herbert"), vec!["0", "1"]),
+            (Tab::Series, None, None, vec!["0", "1", "2"]),
+            (Tab::Genres, None, None, vec!["0", "1"]),
+            (Tab::Status, None, None, vec!["0", "1", "2"]),
+            (Tab::Collections, None, None, vec!["0"]),
+        ];
+        for (tab, folder, group, expected) in cases {
+            let result = listing(
+                &context,
+                &Request {
+                    tab,
+                    folder: folder.map(Path::new),
+                    group,
+                    series: None,
+                    query: "dune",
+                    sort: Sort::Title,
+                    group_sort: GroupSort::Name,
+                },
+                &mut search,
+            );
+            assert!(result.groups.is_empty(), "groups should be omitted when searching in {tab:?}");
+            assert_eq!(ids(&index, &result), expected, "unexpected matches in {tab:?}");
+        }
+    }
+
+    #[test]
+    fn folders_multi_root_uses_root_labels_for_display_and_sorting() {
+        let index = LibraryIndex {
+            books: vec![
+                book(0, "/books/local.epub", "Local", "", "", "", &[], 10),
+                book(1, "/verso-linked/store/1-ffffffff/alpha.epub", "Alpha", "", "", "", &[], 20),
+                book(2, "/verso-linked/store/2-00000000/zeta.epub", "Zeta", "", "", "", &[], 30),
+            ],
+            ..Default::default()
+        };
+        let collections = Collections::from_index(&index, &[PathBuf::from("/books")]);
+        let groups = Groups::build(&index, &collections);
+        let ranks = Ranks::new();
+        let status_of = |_: usize| ReadingStatus::Unread;
+        let root_label = |path: &Path| match path.to_str()? {
+            "/books" => Some("Verso".to_owned()),
+            "/verso-linked/store/ffffffff" => Some("Archive".to_owned()),
+            "/verso-linked/store/00000000" => Some("Zine Rack".to_owned()),
+            _ => None,
+        };
+        let mut search = SearchCache::default();
+        search.sync(&index);
+        let context = Context {
+            index: &index,
+            collections: &collections,
+            groups: &groups,
+            user_collections: &[],
+            ranks: &ranks,
+            status_of: &status_of,
+            root_label: Some(&root_label),
+        };
+        let result = listing(
+            &context,
+            &Request {
+                tab: Tab::Folders,
+                folder: None,
+                group: None,
+                series: None,
+                query: "",
+                sort: Sort::Title,
+                group_sort: GroupSort::Name,
+            },
+            &mut search,
+        );
+        assert_eq!(group_names(&result), ["Archive", "Verso", "Zine Rack"]);
+        assert_eq!(keys(&result), ["/verso-linked/store/ffffffff", "/books", "/verso-linked/store/00000000"]);
     }
 }

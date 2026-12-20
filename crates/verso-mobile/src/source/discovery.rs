@@ -756,7 +756,7 @@ fn route_key(route: &Route) -> Key {
 }
 
 /// The chosen folder's part of a display path.
-fn tree_key(uri: &str) -> String {
+pub(super) fn tree_key(uri: &str) -> String {
     let mut hash = Hasher::new();
     hash.update(uri.as_bytes());
     hash.finish()[..8].to_owned()

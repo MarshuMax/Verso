@@ -38,6 +38,7 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import app.versoreader.shared.core.AppearanceMode
 import app.versoreader.shared.core.AppearancePalette
 import app.versoreader.shared.core.BatteryMonitor
+import app.versoreader.shared.core.BookAction
 import app.versoreader.shared.core.BookItem
 import app.versoreader.shared.core.CollectionPreviews
 import app.versoreader.shared.core.EnglishLanguagePlatform
@@ -245,6 +246,16 @@ fun App(
                             actionSnackbar.showSnackbar(message, duration = SnackbarDuration.Short)
                         }
                         bookActionsViewModel.noticeShown(notice.id)
+                    }
+                    LaunchedEffect(libraryState.deleteFailedTitle) {
+                        val failedTitle = libraryState.deleteFailedTitle ?: return@LaunchedEffect
+                        val message = currentStrings.fmt(
+                            "library-delete-failed",
+                            mapOf("title" to isolateBidi(failedTitle)),
+                        )
+                        actionSnackbar.currentSnackbarData?.dismiss()
+                        actionSnackbar.showSnackbar(message, duration = SnackbarDuration.Short)
+                        libraryViewModel.deleteFailureShown()
                     }
                     val importState by importViewModel.state.collectAsState()
                     val discoveryState by discoveryViewModel.state.collectAsState()
@@ -509,8 +520,13 @@ fun App(
                                                 if (libraryViewModel.closeDetails()) tab = Tab.Home
                                             },
                                             onRead = { readerViewModel.open(detailsBook.id, viewport.screen) },
-                                            onDelete = { libraryViewModel.deleteBook(detailsBook.id) },
-                                            onMarkFinished = libraryViewModel::markFinished,
+                                            onDelete = { libraryViewModel.deleteBook(detailsBook.id, detailsBook.title) },
+                                            onMarkFinished = { finished ->
+                                                bookActionsViewModel.applyBookAction(
+                                                    action = if (finished) BookAction.MarkFinished else BookAction.MarkUnfinished,
+                                                    bookIds = listOf(detailsBook.id),
+                                                )
+                                            },
                                             onOpenGroup = { browse, path ->
                                                 tab = Tab.Library
                                                 libraryViewModel.openFromDetails(browse, path)
@@ -764,7 +780,6 @@ fun App(
                         onSubmitCreateCollection = bookActionsViewModel::submitCreateCollection,
                         onSubmitRenameCollection = bookActionsViewModel::submitRenameCollection,
                         onConfirmDeleteCollection = bookActionsViewModel::confirmDeleteCollection,
-                        onActionCompleted = libraryViewModel::cancelSelection,
                     )
                     Box(Modifier.fillMaxSize()) {
                         VersoNoticeHost(
@@ -891,14 +906,13 @@ private fun TabContent(
                 )
             },
             onImport = onImport,
-            onDeleteFailureShown = library::deleteFailureShown,
             collectionPreviews = collectionPreviews,
             showSeriesBadges = showSeriesBadges,
             showFormatBadges = showFormatBadges,
             onGroupSortChange = library::setGroupSort,
             onGoToPath = library::goToPath,
-            savedPosition = library::savedPosition,
-            onPositionChange = library::rememberPosition,
+            savedPosition = { viewKey -> library.savedPosition(viewKey) },
+            onPositionChange = { viewKey, position -> library.rememberPosition(viewKey, position) },
         )
         Tab.Notes -> Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
             Text(tr("nav-notes-pending"), style = MaterialTheme.typography.bodyLarge)

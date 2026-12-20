@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import app.versoreader.shared.core.BookDetails
 import app.versoreader.shared.core.BookItem
+import app.versoreader.shared.core.CollectionChange
 import app.versoreader.shared.core.LibraryBrowse
 import app.versoreader.shared.core.LibraryEvent
 import app.versoreader.shared.core.LibraryGroup
@@ -161,6 +162,26 @@ class LibraryViewModel(private val core: VersoCore) : ViewModel() {
                 if (snapshot == null) return@collect
                 val present = snapshot.books.mapTo(HashSet()) { it.id }
                 pendingDeletes.keys.filter { it !in present }.forEach { pendingDeletes.remove(it) }
+                if (!snapshot.partial) {
+                    val openDetailsId = _state.value.detailsBook?.id
+                    if (openDetailsId != null && openDetailsId !in present) {
+                        detailsSequence++
+                        detailsOrigin = null
+                        drill = null
+                        _state.update { current ->
+                            if (current.detailsBook?.id == openDetailsId) {
+                                current.copy(
+                                    detailsBook = null,
+                                    details = null,
+                                    detailsLoading = false,
+                                    fromDetails = false,
+                                )
+                            } else {
+                                current
+                            }
+                        }
+                    }
+                }
                 libraryChanged()
             }
         }
@@ -238,9 +259,19 @@ class LibraryViewModel(private val core: VersoCore) : ViewModel() {
             val listing = core.libraryListing(query, LibraryQuerySource.Library) ?: return@launch
             if (sequence != listingSequence) return@launch
             val visible = listing.books.filterNot { pendingDeletes.containsKey(it.id) }
+            val visibleBookIds = visible.mapTo(HashSet()) { it.id }
+            val visibleGroupKeys = listing.groups.mapTo(HashSet()) { it.key }
             _state.update { current ->
                 // A nested group's listing contains its series sub-folders, not the group itself.
-                current.copy(books = visible, groups = listing.groups, seriesOrder = listing.seriesOrder)
+                val prunedBooks = current.selectedBookIds.filterTo(LinkedHashSet()) { it in visibleBookIds }
+                val prunedGroups = current.selectedGroupKeys.filterTo(LinkedHashSet()) { it in visibleGroupKeys }
+                current.copy(
+                    books = visible,
+                    groups = listing.groups,
+                    seriesOrder = listing.seriesOrder,
+                    selectedBookIds = prunedBooks,
+                    selectedGroupKeys = prunedGroups,
+                )
             }
         }
     }
@@ -298,7 +329,7 @@ class LibraryViewModel(private val core: VersoCore) : ViewModel() {
         _state.update { state ->
             state.copy(
                 path = path,
-                paths = state.paths + (state.browse to state.path),
+                paths = state.paths + (state.browse to path),
                 books = null,
                 groups = emptyList(),
                 seriesOrder = false,
@@ -401,6 +432,7 @@ class LibraryViewModel(private val core: VersoCore) : ViewModel() {
 
     /** Refreshes the listing and open details after a book or collection action. */
     fun onAfterMutation(deletedCollectionId: String? = null) {
+        cancelSelection()
         val current = _state.value
         if (deletedCollectionId != null &&
             current.browse == LibraryBrowse.Collections &&
@@ -580,16 +612,20 @@ class LibraryViewModel(private val core: VersoCore) : ViewModel() {
         }
     }
 
-    /** The remembered first visible row for the current view. */
-    fun savedPosition(): LibraryPosition = scrollPositions[_state.value.viewKey()] ?: LibraryPosition()
+    /** The remembered first visible row for [viewKey]. */
+    fun savedPosition(viewKey: String = _state.value.viewKey()): LibraryPosition =
+        scrollPositions[viewKey] ?: LibraryPosition()
 
-    /** Remembers the current view's first visible row for when the screen returns to it. */
-    fun rememberPosition(position: LibraryPosition) {
-        scrollPositions[_state.value.viewKey()] = LibraryPosition(
+    /** Remembers [viewKey]'s first visible row for when the screen returns to it. */
+    fun rememberPosition(viewKey: String, position: LibraryPosition) {
+        scrollPositions[viewKey] = LibraryPosition(
             index = position.index.coerceAtLeast(0),
             offset = position.offset.coerceAtLeast(0),
         )
     }
+
+    /** Remembers the current view's first visible row for when the screen returns to it. */
+    fun rememberPosition(position: LibraryPosition) = rememberPosition(_state.value.viewKey(), position)
 
     fun openBook(book: BookItem, fromHome: Boolean = false) {
         val sequence = ++detailsSequence
@@ -624,15 +660,17 @@ class LibraryViewModel(private val core: VersoCore) : ViewModel() {
     }
 
     /** Removes the book from the visible list immediately, then asks the core to delete it. */
-    fun deleteBook(id: String) = deleteBooks(listOf(id))
+    fun deleteBook(id: String, title: String = "") =
+        deleteBooks(listOf(id), if (title.isNotBlank()) mapOf(id to title) else emptyMap())
 
     /** Removes [ids] from the visible list immediately, then asks the core to delete them. */
-    fun deleteBooks(ids: List<String>) {
+    fun deleteBooks(ids: List<String>, titlesById: Map<String, String> = emptyMap()) {
         val targets = ids.distinct().filterNot { pendingDeletes.containsKey(it) }
         if (targets.isEmpty()) return
         val state = _state.value
         val titles = targets.associateWith { id ->
-            state.books?.firstOrNull { it.id == id }?.title
+            titlesById[id]?.takeIf { it.isNotBlank() }
+                ?: state.books?.firstOrNull { it.id == id }?.title
                 ?: state.details?.book?.takeIf { it.id == id }?.title
                 ?: state.detailsBook?.takeIf { it.id == id }?.title
                 ?: ""
@@ -743,10 +781,50 @@ class LibraryViewModel(private val core: VersoCore) : ViewModel() {
                 libraryChanged()
                 _state.value.detailsBook?.let { reloadDetails(it.id) }
             }
-            is LibraryEvent.CollectionEdited, is LibraryEvent.CollectionUndo -> {
+            is LibraryEvent.CollectionEdited -> {
+                event.change?.let(::applyCollectionNames)
+                libraryChanged()
+            }
+            is LibraryEvent.CollectionUndo -> {
+                event.change?.let(::applyCollectionNames)
                 libraryChanged()
             }
             else -> {}
+        }
+    }
+
+    private fun applyCollectionNames(change: CollectionChange) {
+        val names = buildMap {
+            for (summary in change.collections) {
+                put(summary.id, summary.name)
+            }
+            if (change.id.isNotEmpty() && !change.name.isNullOrBlank()) {
+                putIfAbsent(change.id, change.name)
+            }
+        }
+        if (names.isEmpty()) return
+        _state.update { current ->
+            val savedPath = current.paths[LibraryBrowse.Collections]
+            val updatedSaved = savedPath?.map { seg ->
+                names[seg.key]?.let { seg.copy(name = it) } ?: seg
+            }
+            val updatedPath = if (current.browse == LibraryBrowse.Collections) {
+                current.path.map { seg -> names[seg.key]?.let { seg.copy(name = it) } ?: seg }
+            } else {
+                current.path
+            }
+            val updatedPaths = when {
+                updatedSaved != null && updatedSaved != savedPath ->
+                    current.paths + (LibraryBrowse.Collections to updatedSaved)
+                current.browse == LibraryBrowse.Collections && updatedPath != current.path ->
+                    current.paths + (LibraryBrowse.Collections to updatedPath)
+                else -> current.paths
+            }
+            if (updatedPath == current.path && updatedPaths == current.paths) {
+                current
+            } else {
+                current.copy(path = updatedPath, paths = updatedPaths)
+            }
         }
     }
 
@@ -754,7 +832,24 @@ class LibraryViewModel(private val core: VersoCore) : ViewModel() {
         val sequence = ++detailsSequence
         viewModelScope.launch {
             val details = core.bookDetails(id)
-            if (sequence != detailsSequence || details == null) return@launch
+            if (sequence != detailsSequence) return@launch
+            if (details == null) {
+                _state.update { current ->
+                    if (current.details?.book?.id == id || current.detailsBook?.id == id) {
+                        detailsOrigin = null
+                        drill = null
+                        current.copy(
+                            detailsBook = null,
+                            details = null,
+                            detailsLoading = false,
+                            fromDetails = false,
+                        )
+                    } else {
+                        current
+                    }
+                }
+                return@launch
+            }
             _state.update { current ->
                 if (current.details?.book?.id == id || current.detailsBook?.id == id) {
                     current.copy(details = details, detailsLoading = false)

@@ -34,6 +34,7 @@ import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items as listItems
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
@@ -47,9 +48,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SnackbarDuration
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -91,7 +89,6 @@ import app.versoreader.shared.covers.BookCover
 import app.versoreader.shared.design.Layout
 import app.versoreader.shared.design.VersoChip
 import app.versoreader.shared.design.VersoIcons as DesignIcons
-import app.versoreader.shared.i18n.isolateBidi
 import app.versoreader.shared.i18n.tr
 import app.versoreader.shared.ui.VersoIcons as UiIcons
 import coil3.ImageLoader
@@ -123,31 +120,16 @@ fun LibraryScreen(
     onSelectAll: () -> Unit = {},
     onSelectionActions: () -> Unit = {},
     onImport: () -> Unit,
-    onDeleteFailureShown: () -> Unit,
     collectionPreviews: CollectionPreviews = CollectionPreviews.Mosaics,
     showSeriesBadges: Boolean = true,
     showFormatBadges: Boolean = true,
     onGroupSortChange: (LibraryGroupSort) -> Unit = {},
     onGoToPath: (Int) -> Unit = {},
-    savedPosition: () -> LibraryPosition = { LibraryPosition() },
-    onPositionChange: (LibraryPosition) -> Unit = {},
+    savedPosition: (String) -> LibraryPosition = { LibraryPosition() },
+    onPositionChange: (String, LibraryPosition) -> Unit = { _, _ -> },
 ) {
-    val snackbarHostState = remember { SnackbarHostState() }
-    val failedTitle = state.deleteFailedTitle
-    val failureMessage = if (failedTitle != null) {
-        tr("library-delete-failed", mapOf("title" to isolateBidi(failedTitle)))
-    } else {
-        null
-    }
-    LaunchedEffect(failedTitle) {
-        if (failureMessage != null) {
-            snackbarHostState.showSnackbar(failureMessage, duration = SnackbarDuration.Short)
-            onDeleteFailureShown()
-        }
-    }
     Scaffold(
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
-        snackbarHost = { SnackbarHost(snackbarHostState) },
     ) { padding ->
         BoxWithConstraints(
             modifier = Modifier.fillMaxSize().padding(padding).statusBarsPadding(),
@@ -370,9 +352,9 @@ private fun LibraryTabs(
 private fun VersoTabChip(label: String, selected: Boolean, onClick: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     Box(
-        modifier = Modifier.heightIn(min = 42.dp).clip(Layout.pill)
+        modifier = Modifier.heightIn(min = Layout.touchTarget).clip(Layout.pill)
             .background(if (selected) colors.primary else colors.surface)
-            .clickable(role = Role.Tab, onClick = onClick)
+            .selectable(selected = selected, role = Role.Tab, onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 10.dp),
         contentAlignment = Alignment.Center,
     ) {
@@ -436,7 +418,7 @@ private fun LibraryBreadcrumbs(
 @Composable
 private fun CrumbButton(label: String, onClick: () -> Unit) {
     Box(
-        modifier = Modifier.heightIn(min = 44.dp).clip(Layout.pill)
+        modifier = Modifier.heightIn(min = Layout.touchTarget).clip(Layout.pill)
             .clickable(role = Role.Button, onClick = onClick)
             .padding(horizontal = 6.dp),
         contentAlignment = Alignment.Center,
@@ -512,7 +494,7 @@ private fun LibraryTools(
                     }
                     val sortDescription = tr("library-sort-current", mapOf("sort" to sortLabel))
                     Row(
-                        modifier = Modifier.heightIn(min = 44.dp)
+                        modifier = Modifier.heightIn(min = Layout.touchTarget)
                             .clickable(role = Role.Button) { open = true }
                             .semantics { contentDescription = sortDescription }
                             .padding(end = 12.dp),
@@ -598,8 +580,8 @@ private fun LibraryContent(
     collectionPreviews: CollectionPreviews,
     showSeriesBadges: Boolean,
     showFormatBadges: Boolean,
-    savedPosition: () -> LibraryPosition,
-    onPositionChange: (LibraryPosition) -> Unit,
+    savedPosition: (String) -> LibraryPosition,
+    onPositionChange: (String, LibraryPosition) -> Unit,
     onOpenGroup: (LibraryGroup) -> Unit,
     onOpenBook: (BookItem) -> Unit,
     onBookActions: (BookItem) -> Unit,
@@ -620,23 +602,25 @@ private fun LibraryContent(
             state = state,
             onImport = onImport,
         )
-        else -> key(state.viewKey()) {
-            val initial = savedPosition()
-            val groups = if (state.searchActive) emptyList() else state.groups
-            val grid = state.viewMode == LibraryViewMode.Grid
-            val columns = if (wide) 12 else 6
-            if (grid) {
-                val maxIndex = (groups.size + books.size + if (groups.isNotEmpty() && books.isNotEmpty()) 1 else 0)
-                    .coerceAtLeast(1) - 1
-                val gridState = rememberLazyGridState(
-                    initialFirstVisibleItemIndex = initial.index.coerceAtMost(maxIndex),
-                    initialFirstVisibleItemScrollOffset = initial.offset,
-                )
-                LaunchedEffect(gridState) {
-                    snapshotFlow {
-                        LibraryPosition(gridState.firstVisibleItemIndex, gridState.firstVisibleItemScrollOffset)
-                    }.distinctUntilChanged().collect { onPositionChange(it) }
-                }
+        else -> {
+            val viewKey = state.viewKey()
+            key(viewKey) {
+                val initial = savedPosition(viewKey)
+                val groups = if (state.searchActive) emptyList() else state.groups
+                val grid = state.viewMode == LibraryViewMode.Grid
+                val columns = if (wide) 12 else 6
+                if (grid) {
+                    val maxIndex = (groups.size + books.size + if (groups.isNotEmpty() && books.isNotEmpty()) 1 else 0)
+                        .coerceAtLeast(1) - 1
+                    val gridState = rememberLazyGridState(
+                        initialFirstVisibleItemIndex = initial.index.coerceAtMost(maxIndex),
+                        initialFirstVisibleItemScrollOffset = initial.offset,
+                    )
+                    LaunchedEffect(gridState, viewKey) {
+                        snapshotFlow {
+                            LibraryPosition(gridState.firstVisibleItemIndex, gridState.firstVisibleItemScrollOffset)
+                        }.distinctUntilChanged().collect { onPositionChange(viewKey, it) }
+                    }
                 LazyVerticalGrid(
                     columns = GridCells.Fixed(columns),
                     state = gridState,
@@ -698,10 +682,10 @@ private fun LibraryContent(
                     initialFirstVisibleItemIndex = initial.index.coerceAtMost(maxIndex),
                     initialFirstVisibleItemScrollOffset = initial.offset,
                 )
-                LaunchedEffect(listState) {
+                LaunchedEffect(listState, viewKey) {
                     snapshotFlow {
                         LibraryPosition(listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset)
-                    }.distinctUntilChanged().collect { onPositionChange(it) }
+                    }.distinctUntilChanged().collect { onPositionChange(viewKey, it) }
                 }
                 LazyColumn(
                     state = listState,
@@ -752,6 +736,7 @@ private fun LibraryContent(
                             onMoreClick = { onBookActions(book) },
                         )
                     }
+                }
                 }
             }
         }
@@ -916,7 +901,7 @@ private fun GroupGridItem(
                 )
             }
             if (!selectionActive) {
-                IconButton(onClick = onLongClick, modifier = Modifier.size(36.dp)) {
+                IconButton(onClick = onLongClick, modifier = Modifier.size(Layout.touchTarget)) {
                     Icon(
                         DesignIcons.More,
                         contentDescription = tr("group-actions-for", mapOf("name" to name)),
@@ -1209,19 +1194,30 @@ private fun BookGridItem(
                 }
             }
             if (!selectionActive) {
-                Surface(
-                    onClick = onLongClick,
-                    modifier = Modifier.align(Alignment.BottomEnd).padding(4.dp).size(28.dp),
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f),
+                val actionsLabel = tr("book-actions-for", mapOf("title" to book.title))
+                Box(
+                    modifier = Modifier.align(Alignment.BottomEnd)
+                        .size(Layout.touchTarget)
+                        .clickable(
+                            role = Role.Button,
+                            onClickLabel = actionsLabel,
+                            onClick = onLongClick,
+                        ),
+                    contentAlignment = Alignment.BottomEnd,
                 ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = DesignIcons.More,
-                            contentDescription = tr("book-actions-for", mapOf("title" to book.title)),
-                            tint = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.size(16.dp),
-                        )
+                    Surface(
+                        modifier = Modifier.padding(4.dp).size(28.dp),
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = DesignIcons.More,
+                                contentDescription = actionsLabel,
+                                tint = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
                     }
                 }
             }

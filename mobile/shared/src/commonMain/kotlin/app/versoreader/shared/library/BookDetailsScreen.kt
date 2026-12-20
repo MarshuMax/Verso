@@ -354,13 +354,15 @@ fun BookDetailsScreen(
                             onClick = { onMarkFinished(!finished) },
                         )
                     }
-                    Spacer(Modifier.height(4.dp))
-                    VersoButton(
-                        label = tr("library-action-delete"),
-                        secondary = true,
-                        icon = DesignIcons.Trash,
-                        onClick = { confirmDelete = true },
-                    )
+                    if (!(details?.book ?: book).linked) {
+                        Spacer(Modifier.height(4.dp))
+                        VersoButton(
+                            label = tr("library-action-delete"),
+                            secondary = true,
+                            icon = DesignIcons.Trash,
+                            onClick = { confirmDelete = true },
+                        )
+                    }
                 }
             }
         }
