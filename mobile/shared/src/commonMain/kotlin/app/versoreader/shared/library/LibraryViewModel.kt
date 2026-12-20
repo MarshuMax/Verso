@@ -56,6 +56,16 @@ private data class DetailsDrill(
     val detailsLoading: Boolean,
 )
 
+private fun LibraryBrowse.rewriteFolders(path: List<LibrarySegment>, edits: List<LinkedFileEdit>) =
+    if (this == LibraryBrowse.Folders) rewriteFolderPath(path, edits) else path
+
+private fun DetailsOrigin.rewriteFolders(edits: List<LinkedFileEdit>) = copy(
+    view = view.copy(
+        path = view.browse.rewriteFolders(view.path, edits),
+        paths = view.paths.mapValues { (browse, path) -> browse.rewriteFolders(path, edits) },
+    ),
+)
+
 private fun LibraryUiState.viewOrigin() = LibraryViewOrigin(
     browse = browse,
     path = path,
@@ -167,26 +177,7 @@ class LibraryViewModel(private val core: VersoCore) : ViewModel() {
                 if (snapshot == null) return@collect
                 val present = snapshot.books.mapTo(HashSet()) { it.id }
                 pendingDeletes.keys.filter { it !in present }.forEach { pendingDeletes.remove(it) }
-                if (!snapshot.partial) {
-                    val openDetailsId = _state.value.detailsBook?.id
-                    if (openDetailsId != null && openDetailsId !in present) {
-                        detailsSequence++
-                        detailsOrigin = null
-                        drill = null
-                        _state.update { current ->
-                            if (current.detailsBook?.id == openDetailsId) {
-                                current.copy(
-                                    detailsBook = null,
-                                    details = null,
-                                    detailsLoading = false,
-                                    fromDetails = false,
-                                )
-                            } else {
-                                current
-                            }
-                        }
-                    }
-                }
+                if (!snapshot.partial) forgetDetails { it !in present }
                 libraryChanged()
             }
         }
@@ -444,6 +435,14 @@ class LibraryViewModel(private val core: VersoCore) : ViewModel() {
     fun onLinkedFileChange(change: LinkedFileChange) {
         val deleted = change.deletedIds.toSet()
         if (change.edits.isNotEmpty()) {
+            // Back from a Details link compares and restores these.
+            detailsOrigin = detailsOrigin?.rewriteFolders(change.edits)
+            drill = drill?.let {
+                it.copy(
+                    targetPath = it.targetBrowse.rewriteFolders(it.targetPath, change.edits),
+                    origin = it.origin.rewriteFolders(change.edits),
+                )
+            }
             _state.update { current ->
                 val foldersPath = if (current.browse == LibraryBrowse.Folders) {
                     current.path
@@ -471,24 +470,7 @@ class LibraryViewModel(private val core: VersoCore) : ViewModel() {
             }
         }
         if (deleted.isNotEmpty()) {
-            val openDetails = _state.value.detailsBook?.id
-            if (openDetails != null && openDetails in deleted) {
-                detailsSequence++
-                detailsOrigin = null
-                drill = null
-                _state.update { current ->
-                    if (current.detailsBook?.id == openDetails) {
-                        current.copy(
-                            detailsBook = null,
-                            details = null,
-                            detailsLoading = false,
-                            fromDetails = false,
-                        )
-                    } else {
-                        current
-                    }
-                }
-            }
+            forgetDetails { it in deleted }
             _state.update { current ->
                 current.copy(books = current.books?.filterNot { it.id in deleted })
             }
@@ -498,6 +480,19 @@ class LibraryViewModel(private val core: VersoCore) : ViewModel() {
         val details = _state.value.detailsBook
         if (details != null && details.id !in deleted) {
             reloadDetails(details.id)
+        }
+    }
+
+    /** Closes Details, or the way back to it from a link, when its book is [gone]. */
+    private fun forgetDetails(gone: (String) -> Boolean) {
+        val state = _state.value
+        val id = drill?.detailsBook?.id ?: state.detailsBook?.id ?: state.details?.book?.id ?: return
+        if (!gone(id)) return
+        detailsSequence++
+        detailsOrigin = null
+        drill = null
+        _state.update {
+            it.copy(detailsBook = null, details = null, detailsLoading = false, fromDetails = false)
         }
     }
 
@@ -520,7 +515,7 @@ class LibraryViewModel(private val core: VersoCore) : ViewModel() {
     fun closeGroup() {
         val state = _state.value
         val active = drill
-        if (active != null && (state.path == active.targetPath || state.path.isEmpty())) {
+        if (active != null && (state.path.isEmpty() || state.path.map { it.key } == active.targetPath.map { it.key })) {
             exitDrillToDetails()
             return
         }
@@ -610,6 +605,8 @@ class LibraryViewModel(private val core: VersoCore) : ViewModel() {
             )
         }
         refreshListing()
+        // The book may have moved, changed or gone since the link was followed.
+        reloadDetails(active.detailsBook.id)
     }
 
     /** Jumps to [depth] steps from the tab's top, as a breadcrumb does. */
@@ -752,20 +749,10 @@ class LibraryViewModel(private val core: VersoCore) : ViewModel() {
             pendingDeletes[id] = PendingDelete(null, titles[id].orEmpty())
         }
         val targetSet = targets.toSet()
-        val showsDeletedBefore = state.detailsBook?.id in targetSet || state.details?.book?.id in targetSet
-        if (showsDeletedBefore) {
-            detailsSequence++
-            detailsOrigin = null
-            drill = null
-        }
+        forgetDetails { it in targetSet }
         _state.update { current ->
-            val showsDeleted = current.detailsBook?.id in targetSet || current.details?.book?.id in targetSet
             current.copy(
                 books = current.books?.filterNot { it.id in targetSet },
-                detailsBook = if (showsDeleted) null else current.detailsBook,
-                details = if (showsDeleted) null else current.details,
-                detailsLoading = if (showsDeleted) false else current.detailsLoading,
-                fromDetails = if (showsDeleted) false else current.fromDetails,
                 selectionActive = false,
                 selectedBookIds = emptySet(),
                 selectedGroupKeys = emptySet(),

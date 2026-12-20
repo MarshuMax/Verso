@@ -172,7 +172,7 @@ class AndroidVersoCore(
     private val pendingScopeBooks = mutableMapOf<Long, CancellableContinuation<List<BookItem>?>>()
     private val pendingCovers = mutableMapOf<Long, CancellableContinuation<ByteArray?>>()
     private val pendingImports = mutableMapOf<Long, CancellableContinuation<ImportResult>>()
-    private val pendingEdits = mutableMapOf<Long, CompletableDeferred<Unit>>()
+    private val editReplies = LinkReplies(LinkedFileResult(0, null, LinkedFileError.Failed("worker stopped")))
     private val pendingUnlinks = mutableMapOf<Long, CancellableContinuation<Boolean>>()
     private val pendingLinkedBooks = mutableMapOf<Long, CancellableContinuation<BookItem?>>()
     private val pendingLinkedChecks = mutableMapOf<Long, CancellableContinuation<LinkedBookCheck>>()
@@ -378,24 +378,45 @@ class AndroidVersoCore(
         if (!posted && continuation.isActive) continuation.resume(false)
     }
 
-    private suspend fun editOriginal(action: () -> Long?): Long? {
-        val scanner = scanner ?: return onDispatcher(action)
+    private suspend fun editOriginal(action: () -> Long?): LinkedFileResult? {
+        val scanner = scanner ?: return fileReply(action = action)
         val finished = CompletableDeferred<Unit>()
+        var submitted = false
         return try {
             scanner.stopForEdit(finished) {
-                onDispatcher { action()?.also { pendingEdits[it] = finished } }
-            }.also { if (it == null) finished.complete(Unit) }
-        } catch (error: Throwable) {
-            // Cancellation can race a successful enqueue. Only the worker reply
-            // may release a scan in that case.
-            dispatcher.post {
-                if (finished !in pendingEdits.values) finished.complete(Unit)
+                submitted = true
+                fileReply(finished, action)
             }
-            throw error
+        } finally {
+            // Cancellation while waiting for the scanner never reached fileReply.
+            if (!submitted) finished.complete(Unit)
         }
     }
 
-    override suspend fun createLinkedFolder(parent: String, name: String): Long? = editOriginal {
+    private suspend fun fileReply(
+        finished: CompletableDeferred<Unit>? = null,
+        action: () -> Long?,
+    ): LinkedFileResult? = suspendCancellableCoroutine { continuation ->
+        // A throw would leave the caller and the held scans waiting for ever.
+        fun request(): Long? = try {
+            action()
+        } catch (t: Throwable) {
+            VersoLog.e("VersoCore", "file operation failed to start: $t")
+            null
+        }
+
+        // Once queued, the worker owns the scan hold even if the caller leaves.
+        fun complete(result: LinkedFileResult?) {
+            finished?.complete(Unit)
+            if (continuation.isActive) continuation.resume(result)
+        }
+        val posted = dispatcher.post {
+            if (continuation.isActive) editReplies.send(::request, ::complete) else complete(null)
+        }
+        if (!posted) complete(null)
+    }
+
+    override suspend fun createLinkedFolder(parent: String, name: String): LinkedFileResult? = editOriginal {
         try {
             library?.createLinkedFolder(parent, name)?.toLong()
         } catch (e: MobileException) {
@@ -404,7 +425,7 @@ class AndroidVersoCore(
         }
     }
 
-    override suspend fun renameLinkedFolder(folder: String, name: String): Long? = editOriginal {
+    override suspend fun renameLinkedFolder(folder: String, name: String): LinkedFileResult? = editOriginal {
         try {
             library?.renameLinkedFolder(folder, name)?.toLong()
         } catch (e: MobileException) {
@@ -413,7 +434,7 @@ class AndroidVersoCore(
         }
     }
 
-    override suspend fun moveLinkedItems(items: List<LinkedFileTarget>, destination: String): Long? = editOriginal {
+    override suspend fun moveLinkedItems(items: List<LinkedFileTarget>, destination: String): LinkedFileResult? = editOriginal {
         try {
             library?.moveLinkedItems(items.map { it.toRust() }, destination)?.toLong()
         } catch (e: MobileException) {
@@ -422,7 +443,7 @@ class AndroidVersoCore(
         }
     }
 
-    override suspend fun previewLinkedDelete(items: List<LinkedFileTarget>): Long? = onDispatcher {
+    override suspend fun previewLinkedDelete(items: List<LinkedFileTarget>): LinkedFileResult? = fileReply {
         try {
             library?.previewLinkedDelete(items.map { it.toRust() })?.toLong()
         } catch (e: MobileException) {
@@ -431,7 +452,7 @@ class AndroidVersoCore(
         }
     }
 
-    override suspend fun confirmLinkedDelete(confirmation: Long): Long? = editOriginal {
+    override suspend fun confirmLinkedDelete(confirmation: Long): LinkedFileResult? = editOriginal {
         try {
             library?.confirmLinkedDelete(confirmation.toULong())?.toLong()
         } catch (e: MobileException) {
@@ -440,7 +461,7 @@ class AndroidVersoCore(
         }
     }
 
-    override suspend fun undoLinkedFileAction(actionRequestId: Long): Long? = editOriginal {
+    override suspend fun undoLinkedFileAction(actionRequestId: Long): LinkedFileResult? = editOriginal {
         try {
             library?.undoLinkedFileAction(actionRequestId.coerceAtLeast(0L).toULong())?.toLong()
         } catch (e: MobileException) {
@@ -1080,8 +1101,7 @@ class AndroidVersoCore(
             pendingImports.clear()
             pendingUnlinks.values.forEach { if (it.isActive) it.resume(false) }
             pendingUnlinks.clear()
-            pendingEdits.values.forEach { it.complete(Unit) }
-            pendingEdits.clear()
+            editReplies.failAll()
             pendingLinkedBooks.values.forEach { if (it.isActive) it.resume(null) }
             pendingLinkedBooks.clear()
             pendingLinkedChecks.values.forEach { if (it.isActive) it.resume(LinkedBookCheck.Open) }
@@ -1330,8 +1350,8 @@ class AndroidVersoCore(
                     if (it.isActive) it.resume(event.error == null)
                 }
                 is RustLibraryEvent.LinkedFileEdited -> {
-                    pendingEdits.remove(event.requestId.toLong())?.complete(Unit)
-                    publish(event.toModel())
+                    val id = event.requestId.toLong()
+                    editReplies.answer(id, LinkedFileResult(id, event.change?.toModel(), event.error?.toModel()))
                 }
                 is RustLibraryEvent.Unlinked -> pendingUnlinks.remove(event.requestId.toLong())?.let {
                     if (it.isActive) it.resume(event.error == null)
@@ -1409,8 +1429,7 @@ class AndroidVersoCore(
                 pendingImports.clear()
                 pendingUnlinks.values.forEach { if (it.isActive) it.resume(false) }
                 pendingUnlinks.clear()
-                pendingEdits.values.forEach { it.complete(Unit) }
-                pendingEdits.clear()
+                editReplies.failAll()
                 pendingLinkedBooks.values.forEach { if (it.isActive) it.resume(null) }
                 pendingLinkedBooks.clear()
                 pendingLinkedChecks.values.forEach { if (it.isActive) it.resume(LinkedBookCheck.Open) }
@@ -1959,14 +1978,9 @@ private fun RustLibraryEvent.toModel(): LibraryEvent = when (this) {
     is RustLibraryEvent.Details -> LibraryEvent.Details(requestId.toLong(), details.toModel())
     RustLibraryEvent.LinkedRescan, is RustLibraryEvent.Linked, is RustLibraryEvent.LinkedRead, is RustLibraryEvent.Imported,
     is RustLibraryEvent.ImportFailed, is RustLibraryEvent.Unlinked, is RustLibraryEvent.LinkedBook,
-    is RustLibraryEvent.LinkedCheck, is RustLibraryEvent.LinkedFolderSaved,
+    is RustLibraryEvent.LinkedCheck, is RustLibraryEvent.LinkedFolderSaved, is RustLibraryEvent.LinkedFileEdited,
     -> error("import replies are handled directly")
     is RustLibraryEvent.Cover -> error("cover replies are handled directly")
-    is RustLibraryEvent.LinkedFileEdited -> LibraryEvent.LinkedFileEdited(
-        requestId = requestId.toLong(),
-        change = change?.toModel(),
-        error = error?.toModel(),
-    )
     is RustLibraryEvent.Deleted -> LibraryEvent.Deleted(
         requestId = requestId.toLong(),
         deleted = deleted.toLong(),

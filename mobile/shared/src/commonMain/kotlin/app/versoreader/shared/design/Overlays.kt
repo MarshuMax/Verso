@@ -10,13 +10,18 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 
-/** Leave the close button reachable while the body scrolls above the keyboard. */
+/**
+ * Leave the close button reachable while the body scrolls above the keyboard. A [footer] stays in
+ * view below the body. Pass [scrolls] false when [content] holds its own lazy list.
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun VersoSheet(
     title: String, closeLabel: String, onDismiss: () -> Unit,
+    scrolls: Boolean = true, footer: (@Composable ColumnScope.() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     ModalBottomSheet(
@@ -36,13 +41,25 @@ fun VersoSheet(
                 Row(
                     Modifier.heightIn(min = 54.dp), verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(title, Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.titleLarge)
+                    // A long book or folder name must leave room for the body. Screen readers get all of it.
+                    Text(
+                        title, Modifier.weight(1f).semantics { heading() },
+                        style = MaterialTheme.typography.titleLarge, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                    )
                     IconButton(onClick = onDismiss) { Icon(VersoIcons.Close, closeLabel) }
                 }
                 Column(
-                    Modifier.verticalScroll(rememberScrollState()).padding(bottom = 22.dp),
+                    Modifier.weight(1f, fill = false)
+                        .then(if (scrolls) Modifier.verticalScroll(rememberScrollState()) else Modifier)
+                        .padding(bottom = if (footer == null) 22.dp else Layout.gap),
                     verticalArrangement = Arrangement.spacedBy(Layout.gap), content = content,
                 )
+                if (footer != null) {
+                    Column(
+                        Modifier.padding(bottom = 22.dp),
+                        verticalArrangement = Arrangement.spacedBy(Layout.gap), content = footer,
+                    )
+                }
             }
         }
     }

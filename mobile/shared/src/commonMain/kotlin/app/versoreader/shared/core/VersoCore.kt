@@ -78,20 +78,23 @@ interface VersoCore {
      */
     suspend fun unlinkLinkedFolder(uri: String): Boolean
 
-    /** Creates an empty folder in a chosen folder; returns the request id of its event. */
-    suspend fun createLinkedFolder(parent: String, name: String): Long?
+    /**
+     * Creates an empty folder in a chosen folder. This and the operations below wait for the
+     * library worker, which finishes even when the caller leaves; null when it wasn't asked.
+     */
+    suspend fun createLinkedFolder(parent: String, name: String): LinkedFileResult?
 
-    /** Renames an original folder in a chosen folder; returns the request id of its event. */
-    suspend fun renameLinkedFolder(folder: String, name: String): Long?
+    /** Renames an original folder in a chosen folder. */
+    suspend fun renameLinkedFolder(folder: String, name: String): LinkedFileResult?
 
-    /** Moves original folders and linked books within one chosen folder; returns the request id. */
-    suspend fun moveLinkedItems(items: List<LinkedFileTarget>, destination: String): Long?
+    /** Moves original folders and linked books within one chosen folder. */
+    suspend fun moveLinkedItems(items: List<LinkedFileTarget>, destination: String): LinkedFileResult?
 
-    suspend fun previewLinkedDelete(items: List<LinkedFileTarget>): Long?
-    suspend fun confirmLinkedDelete(confirmation: Long): Long?
+    suspend fun previewLinkedDelete(items: List<LinkedFileTarget>): LinkedFileResult?
+    suspend fun confirmLinkedDelete(confirmation: Long): LinkedFileResult?
 
-    /** Undoes the last linked rename or move if still latest; returns the request id. */
-    suspend fun undoLinkedFileAction(actionRequestId: Long): Long?
+    /** Undoes the last linked rename or move if still latest. */
+    suspend fun undoLinkedFileAction(actionRequestId: Long): LinkedFileResult?
 
     /** Reads a cached cover PNG off the bridge thread; null when unavailable. */
     suspend fun requestCover(key: String, small: Boolean): ByteArray?
@@ -514,6 +517,9 @@ sealed interface LinkedFileError {
 /** One item that failed in a batch. */
 data class LinkedFileFailure(val target: LinkedFileTarget, val error: LinkedFileError)
 
+/** The reply to one operation on originals, or to its Undo. */
+data class LinkedFileResult(val requestId: Long, val change: LinkedFileChange?, val error: LinkedFileError?)
+
 /** Where one item started and where it actually ended up. */
 data class LinkedFileEdit(val target: LinkedFileTarget, val result: LinkedFileTarget)
 
@@ -560,12 +566,6 @@ sealed interface LibraryEvent {
         val requestId: Long,
         val changed: List<String>,
         val error: BookActionError?,
-    ) : LibraryEvent
-    /** An original folder/file operation (or its Undo) finished. */
-    data class LinkedFileEdited(
-        val requestId: Long,
-        val change: LinkedFileChange?,
-        val error: LinkedFileError?,
     ) : LibraryEvent
     /** A collection list reply; [error] when the file couldn't be read. */
     data class Collections(

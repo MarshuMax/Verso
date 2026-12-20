@@ -99,7 +99,7 @@ class SettingsPagesTest {
         val originalValue = originals.value as SettingText.Count
         assertEquals("discovery-books", originalValue.id)
         assertEquals(4, originalValue.count)
-        assertEquals("discovery-originals-hint", (originals.hint as SettingText.Key).id)
+        assertEquals("discovery-originals-file-actions", (originals.hint as SettingText.Key).id)
         assertEquals("discovery-copies-hint", (copies.hint as SettingText.Key).id)
         val copiesValue = copies.value as SettingText.Count
         assertEquals("discovery-books", copiesValue.id)

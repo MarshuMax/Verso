@@ -792,7 +792,7 @@ discovery-words-skipped = skipped, failed, refused, errors, files, discovery
 discovery-scan-error = Verso couldn't save the scan results. Check free space and try again.
 
 discovery-originals = Originals in folders
-discovery-originals-hint = Books read where they are in the folders you chose. Verso never changes them.
+discovery-originals-file-actions = Verso reads books in the folders you chose. Moving or deleting an original changes the files in those folders.
 discovery-copies = Copies in Verso
 discovery-copies-hint = Books you opened from another app or picked as single files. Verso keeps its own copy of each.
 discovery-words-originals = original, linked, folder, in place, file

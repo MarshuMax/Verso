@@ -146,7 +146,7 @@ class SettingsSearchTest {
             "discovery-words-skipped" to "skipped, failed, refused, errors, files, discovery",
             "discovery-scan-error" to "Verso couldn't save the scan results.",
             "discovery-originals" to "Originals in folders",
-            "discovery-originals-hint" to "Books read where they are in the folders you chose. Verso never changes them.",
+            "discovery-originals-file-actions" to "Verso reads books in the folders you chose. Moving or deleting an original changes the files in those folders.",
             "discovery-copies" to "Copies in Verso",
             "discovery-copies-hint" to "Books you opened from another app or picked as single files. Verso keeps its own copy of each.",
             "discovery-words-originals" to "original, linked, folder, in place, file",

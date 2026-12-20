@@ -606,7 +606,7 @@ private fun filesAndDiscoveryRows(discovery: DiscoverySettings): List<SettingRow
             name = key("discovery-originals"),
             value = countText("discovery-books", discovery.linkedBooks ?: 0),
             icon = SettingIcon.Folder,
-            hint = key("discovery-originals-hint"),
+            hint = key("discovery-originals-file-actions"),
             words = "discovery-words-originals",
         ),
     )

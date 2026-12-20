@@ -13,6 +13,8 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -22,6 +24,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.key
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
@@ -748,130 +751,147 @@ fun BookActionsSheets(
                 title = title,
                 closeLabel = tr("common-close"),
                 onDismiss = onDismiss,
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(2.dp),
-                ) {
-                    if (relative.isEmpty()) {
+                scrolls = false,
+                footer = {
+                    val error = sheet.error
+                    if (error != null) {
                         Text(
-                            text = tr("file-move-root"),
-                            style = MaterialTheme.typography.titleSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            text = tr(linkedErrorMessageId(error)),
+                            color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodyMedium,
                         )
-                    } else {
+                    }
+                    if (insideItself) {
+                        Text(
+                            text = tr("file-move-inside-itself"),
+                            color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                    }
+                    if (sheet.busy) {
                         Box(
-                            modifier = controlTarget
-                                .clickable(enabled = !sheet.busy, role = Role.Button) { onNavigateMove(sheet.treeRoot) }
-                                .padding(horizontal = 6.dp),
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
                             contentAlignment = Alignment.Center,
                         ) {
-                            Text(
-                                text = tr("file-move-root"),
-                                color = MaterialTheme.colorScheme.primary,
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.SemiBold,
+                            CircularProgressIndicator()
+                        }
+                    }
+                    VersoButton(
+                        label = tr(if (alreadyHere) "file-move-already-here" else "file-move-here"),
+                        enabled = !alreadyHere && !insideItself && !sheet.loading && !sheet.busy,
+                        onClick = onSubmitMove,
+                    )
+                },
+            ) {
+                // One list, so a short window can still scroll to every folder. New folder comes first
+                // to stay within reach above a long list.
+                key(sheet.destination) {
+                    LazyColumn {
+                        item {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                            ) {
+                                if (relative.isEmpty()) {
+                                    Text(
+                                        text = tr("file-move-root"),
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                } else {
+                                    Box(
+                                        modifier = controlTarget
+                                            .clickable(enabled = !sheet.busy, role = Role.Button) { onNavigateMove(sheet.treeRoot) }
+                                            .padding(horizontal = 6.dp),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Text(
+                                            text = tr("file-move-root"),
+                                            color = MaterialTheme.colorScheme.primary,
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = FontWeight.SemiBold,
+                                        )
+                                    }
+                                    relative.forEachIndexed { index, name ->
+                                        Icon(
+                                            imageVector = DesignIcons.Next,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(14.dp),
+                                        )
+                                        val path = sheet.treeRoot + "/" + relative.take(index + 1).joinToString("/")
+                                        if (index == relative.lastIndex) {
+                                            Text(
+                                                text = name,
+                                                modifier = Modifier.padding(horizontal = 4.dp),
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                            )
+                                        } else {
+                                            Box(
+                                                modifier = controlTarget
+                                                    .clickable(enabled = !sheet.busy, role = Role.Button) { onNavigateMove(path) }
+                                                    .padding(horizontal = 6.dp),
+                                                contentAlignment = Alignment.Center,
+                                            ) {
+                                                Text(
+                                                    text = name,
+                                                    color = MaterialTheme.colorScheme.primary,
+                                                    style = MaterialTheme.typography.labelLarge,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    maxLines = 1,
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        item {
+                            VersoRow(
+                                title = tr("file-move-new-folder"),
+                                icon = DesignIcons.Plus,
+                                showArrow = false,
+                                enabled = !sheet.busy,
+                                onClick = onNewFolderFromMove,
                             )
                         }
-                        relative.forEachIndexed { index, name ->
-                            Icon(
-                                imageVector = DesignIcons.Next,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(14.dp),
-                            )
-                            val path = sheet.treeRoot + "/" + relative.take(index + 1).joinToString("/")
-                            if (index == relative.lastIndex) {
-                                Text(
-                                    text = name,
-                                    modifier = Modifier.padding(horizontal = 4.dp),
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                )
-                            } else {
-                                Box(
-                                    modifier = controlTarget
-                                        .clickable(enabled = !sheet.busy, role = Role.Button) { onNavigateMove(path) }
-                                        .padding(horizontal = 6.dp),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Text(
-                                        text = name,
-                                        color = MaterialTheme.colorScheme.primary,
-                                        style = MaterialTheme.typography.labelLarge,
-                                        fontWeight = FontWeight.SemiBold,
-                                        maxLines = 1,
+                        if (sheet.loading || sheet.loadFailed || sheet.folders.isEmpty()) {
+                            item {
+                                when {
+                                    sheet.loading -> Box(
+                                        modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        CircularProgressIndicator()
+                                    }
+                                    sheet.loadFailed -> Text(
+                                        text = tr("file-move-load-failed"),
+                                        color = MaterialTheme.colorScheme.error,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                    )
+                                    else -> Text(
+                                        text = tr("file-move-empty"),
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
                                 }
+                            }
+                        } else {
+                            items(sheet.folders, key = { it.key }) { folder ->
+                                VersoRow(
+                                    title = folder.name.ifEmpty { folder.key.substringAfterLast('/') },
+                                    icon = DesignIcons.Folder,
+                                    showArrow = true,
+                                    enabled = !sheet.busy,
+                                    onClick = { onNavigateMove(folder.key) },
+                                )
                             }
                         }
                     }
                 }
-                when {
-                    sheet.loading -> Box(
-                        modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        CircularProgressIndicator()
-                    }
-                    sheet.loadFailed -> Text(
-                        text = tr("file-move-load-failed"),
-                        color = MaterialTheme.colorScheme.error,
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
-                    sheet.folders.isEmpty() -> Text(
-                        text = tr("file-move-empty"),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    else -> sheet.folders.forEach { folder ->
-                        val folderName = folder.name.ifEmpty { folder.key.substringAfterLast('/') }
-                        VersoRow(
-                            title = folderName,
-                            icon = DesignIcons.Folder,
-                            showArrow = true,
-                            enabled = !sheet.busy,
-                            onClick = { onNavigateMove(folder.key) },
-                        )
-                    }
-                }
-                val error = sheet.error
-                if (error != null) {
-                    Text(
-                        text = tr(linkedErrorMessageId(error)),
-                        color = MaterialTheme.colorScheme.error,
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
-                }
-                if (insideItself) {
-                    Text(
-                        text = tr("file-move-inside-itself"),
-                        color = MaterialTheme.colorScheme.error,
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
-                }
-                VersoRow(
-                    title = tr("file-move-new-folder"),
-                    icon = DesignIcons.Plus,
-                    showArrow = false,
-                    enabled = !sheet.busy,
-                    onClick = onNewFolderFromMove,
-                )
-                if (sheet.busy) {
-                    Box(
-                        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        CircularProgressIndicator()
-                    }
-                }
-                VersoButton(
-                    label = tr(if (alreadyHere) "file-move-already-here" else "file-move-here"),
-                    enabled = !alreadyHere && !insideItself && !sheet.loading && !sheet.busy,
-                    onClick = onSubmitMove,
-                )
             }
         }
         is ActionsSheet.PendingDelete -> {

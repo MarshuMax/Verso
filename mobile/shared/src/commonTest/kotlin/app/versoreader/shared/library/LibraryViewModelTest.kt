@@ -796,6 +796,50 @@ class LibraryViewModelTest {
     }
 
     @Test
+    fun folderEditsAndDeletionFollowTheWayBackToDetails() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val root = "/verso-linked/store/tree"
+        val a = LibrarySegment("$root/A", "A")
+        val renamed = "$root/Renamed"
+        val item = book("a", "Linked").copy(linked = true)
+        fun details(synopsis: String) =
+            BookDetails(item, BookStatus.Unread, progress = 0, lastOpened = 0, finished = false, synopsis = synopsis)
+        fun change(deleted: List<String> = emptyList(), edits: List<LinkedFileEdit> = emptyList()) =
+            LinkedFileChange(preview = null, deletedIds = deleted, edits = edits, failures = emptyList(), undo = null)
+        core.detailsById["a"] = details("before")
+        val model = LibraryViewModel(core)
+        model.setBrowse(LibraryBrowse.Folders)
+        model.openGroup(LibraryGroup(a.key, a.name, bookCount = 1, linked = true))
+        advanceUntilIdle()
+        model.openBook(item)
+        advanceUntilIdle()
+        model.openFromDetails(LibraryBrowse.Folders, listOf(a))
+        advanceUntilIdle()
+
+        val rename = LinkedFileEdit(LinkedFileTarget.Folder(a.key), LinkedFileTarget.Folder(renamed))
+        core.detailsById["a"] = details("after")
+        model.onLinkedFileChange(change(edits = listOf(rename)))
+        advanceUntilIdle()
+        model.closeGroup()
+        advanceUntilIdle()
+        assertEquals("a", model.state.value.detailsBook?.id, "one Back returns to Details")
+        assertEquals("after", model.state.value.details?.synopsis)
+        assertEquals(listOf(renamed), model.state.value.path.map { it.key }, "the view behind Details moved too")
+
+        model.openFromDetails(LibraryBrowse.Folders, listOf(LibrarySegment(renamed, "Renamed")))
+        advanceUntilIdle()
+        model.onLinkedFileChange(change(deleted = listOf("a")))
+        advanceUntilIdle()
+        assertFalse(model.state.value.fromDetails)
+        model.closeGroup()
+        advanceUntilIdle()
+        assertNull(model.state.value.detailsBook)
+        assertTrue(model.state.value.path.isEmpty())
+        assertFalse(model.leaveLibrary())
+        model.viewModelScope.cancel()
+    }
+
+    @Test
     fun linkedFileChangesRewriteTheVisibleFolderPathAndRefreshListing() = runTest(dispatcher) {
         val core = FakeVersoCore()
         val root = "/verso-linked/store/tree"

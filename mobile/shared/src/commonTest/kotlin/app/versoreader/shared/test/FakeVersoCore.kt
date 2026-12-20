@@ -29,6 +29,7 @@ import app.versoreader.shared.core.LibraryQuerySource
 import app.versoreader.shared.core.LibrarySnapshot
 import app.versoreader.shared.core.LibraryStatus
 import app.versoreader.shared.core.LinkedBookCheck
+import app.versoreader.shared.core.LinkedFileResult
 import app.versoreader.shared.core.LinkedFileTarget
 import app.versoreader.shared.core.LinkedFolder
 import app.versoreader.shared.core.LinkedScan
@@ -188,40 +189,49 @@ class FakeVersoCore : VersoCore {
         return unlinkResult
     }
 
-    override suspend fun createLinkedFolder(parent: String, name: String): Long? {
+    private val fileReplies = mutableMapOf<Long, CompletableDeferred<LinkedFileResult>>()
+
+    private suspend fun awaitFileReply(id: Long): LinkedFileResult =
+        CompletableDeferred<LinkedFileResult>().also { fileReplies[id] = it }.await()
+
+    fun answerFile(result: LinkedFileResult) {
+        fileReplies.remove(result.requestId)!!.complete(result)
+    }
+
+    override suspend fun createLinkedFolder(parent: String, name: String): LinkedFileResult? {
         linkedFolderCreates += parent to name
         if (!linkedFileRequestsAvailable) return null
-        return (++nextRequest).also { lastLinkedCreateRequest = it }
+        return awaitFileReply((++nextRequest).also { lastLinkedCreateRequest = it })
     }
 
-    override suspend fun renameLinkedFolder(folder: String, name: String): Long? {
+    override suspend fun renameLinkedFolder(folder: String, name: String): LinkedFileResult? {
         linkedFolderRenames += folder to name
         if (!linkedFileRequestsAvailable) return null
-        return (++nextRequest).also { lastLinkedRenameRequest = it }
+        return awaitFileReply((++nextRequest).also { lastLinkedRenameRequest = it })
     }
 
-    override suspend fun moveLinkedItems(items: List<LinkedFileTarget>, destination: String): Long? {
+    override suspend fun moveLinkedItems(items: List<LinkedFileTarget>, destination: String): LinkedFileResult? {
         linkedItemMoves += items to destination
         if (!linkedFileRequestsAvailable) return null
-        return (++nextRequest).also { lastLinkedMoveRequest = it }
+        return awaitFileReply((++nextRequest).also { lastLinkedMoveRequest = it })
     }
 
-    override suspend fun previewLinkedDelete(items: List<LinkedFileTarget>): Long? {
+    override suspend fun previewLinkedDelete(items: List<LinkedFileTarget>): LinkedFileResult? {
         linkedDeletePreviews += items
         if (!linkedFileRequestsAvailable) return null
-        return (++nextRequest).also { lastLinkedPreviewRequest = it }
+        return awaitFileReply((++nextRequest).also { lastLinkedPreviewRequest = it })
     }
 
-    override suspend fun confirmLinkedDelete(confirmation: Long): Long? {
+    override suspend fun confirmLinkedDelete(confirmation: Long): LinkedFileResult? {
         linkedDeleteConfirms += confirmation
         if (!linkedFileRequestsAvailable) return null
-        return (++nextRequest).also { lastLinkedConfirmRequest = it }
+        return awaitFileReply((++nextRequest).also { lastLinkedConfirmRequest = it })
     }
 
-    override suspend fun undoLinkedFileAction(actionRequestId: Long): Long? {
+    override suspend fun undoLinkedFileAction(actionRequestId: Long): LinkedFileResult? {
         linkedFileUndos += actionRequestId
         if (!linkedFileRequestsAvailable) return null
-        return (++nextRequest).also { lastLinkedUndoRequest = it }
+        return awaitFileReply((++nextRequest).also { lastLinkedUndoRequest = it })
     }
 
     override suspend fun requestCover(key: String, small: Boolean): ByteArray? {

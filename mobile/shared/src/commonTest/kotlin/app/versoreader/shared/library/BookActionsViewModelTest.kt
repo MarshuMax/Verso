@@ -22,6 +22,7 @@ import app.versoreader.shared.core.LinkedFileChange
 import app.versoreader.shared.core.LinkedFileEdit
 import app.versoreader.shared.core.LinkedFileError
 import app.versoreader.shared.core.LinkedFileFailure
+import app.versoreader.shared.core.LinkedFileResult
 import app.versoreader.shared.core.LinkedFileTarget
 import app.versoreader.shared.test.FakeVersoCore
 import kotlinx.coroutines.CompletableDeferred
@@ -460,8 +461,8 @@ class BookActionsViewModelTest {
         assertEquals(listOf(listOf<LinkedFileTarget>(folder)), core.linkedDeletePreviews)
         assertIs<ActionsSheet.PendingDelete>(viewModel.state.value.sheet)
         viewModel.dismissSheet()
-        core.libraryEvents.tryEmit(
-            LibraryEvent.LinkedFileEdited(
+        core.answerFile(
+            LinkedFileResult(
                 requestId = cancelledPreview,
                 change = linkedChange(preview = LinkedDeletePreview(books = 1, folders = 1, confirmation = null)),
                 error = null,
@@ -476,8 +477,8 @@ class BookActionsViewModelTest {
         viewModel.openDeleteLinked(listOf(folder), SelectionTitle.Single("Alpha"))
         advanceUntilIdle()
         val blockedPreview = core.lastLinkedPreviewRequest!!
-        core.libraryEvents.tryEmit(
-            LibraryEvent.LinkedFileEdited(
+        core.answerFile(
+            LinkedFileResult(
                 requestId = blockedPreview,
                 change = linkedChange(preview = LinkedDeletePreview(books = 1, folders = 1, confirmation = null)),
                 error = null,
@@ -498,8 +499,8 @@ class BookActionsViewModelTest {
         )
         advanceUntilIdle()
         val failedPreview = core.lastLinkedPreviewRequest!!
-        core.libraryEvents.tryEmit(
-            LibraryEvent.LinkedFileEdited(
+        core.answerFile(
+            LinkedFileResult(
                 requestId = failedPreview,
                 change = null,
                 error = LinkedFileError.RootProtected,
@@ -514,8 +515,8 @@ class BookActionsViewModelTest {
         viewModel.openDeleteLinked(listOf(target), SelectionTitle.Single("Original"))
         advanceUntilIdle()
         val previewReq = core.lastLinkedPreviewRequest!!
-        core.libraryEvents.tryEmit(
-            LibraryEvent.LinkedFileEdited(
+        core.answerFile(
+            LinkedFileResult(
                 requestId = previewReq,
                 change = linkedChange(preview = LinkedDeletePreview(books = 1, folders = 0, confirmation = 77L)),
                 error = null,
@@ -530,8 +531,8 @@ class BookActionsViewModelTest {
         viewModel.openDeleteLinked(listOf(target), SelectionTitle.Single("Original"))
         advanceUntilIdle()
         val previewReq2 = core.lastLinkedPreviewRequest!!
-        core.libraryEvents.tryEmit(
-            LibraryEvent.LinkedFileEdited(
+        core.answerFile(
+            LinkedFileResult(
                 requestId = previewReq2,
                 change = linkedChange(preview = LinkedDeletePreview(books = 1, folders = 0, confirmation = 78L)),
                 error = null,
@@ -544,7 +545,7 @@ class BookActionsViewModelTest {
         assertNull(viewModel.state.value.sheet)
         val confirmReq = core.lastLinkedConfirmRequest!!
         val deleted = linkedChange(deletedIds = listOf("k1"))
-        core.libraryEvents.tryEmit(LibraryEvent.LinkedFileEdited(confirmReq, deleted, null))
+        core.answerFile(LinkedFileResult(confirmReq, deleted, null))
         advanceUntilIdle()
         assertEquals(listOf(deleted), changes)
         assertEquals("file-deleted", viewModel.state.value.notice?.messageId)
@@ -555,8 +556,8 @@ class BookActionsViewModelTest {
         viewModel.openDeleteLinked(listOf(target), SelectionTitle.Single("Original"))
         advanceUntilIdle()
         val previewReq3 = core.lastLinkedPreviewRequest!!
-        core.libraryEvents.tryEmit(
-            LibraryEvent.LinkedFileEdited(
+        core.answerFile(
+            LinkedFileResult(
                 requestId = previewReq3,
                 change = linkedChange(preview = LinkedDeletePreview(books = 1, folders = 0, confirmation = 79L)),
                 error = null,
@@ -572,8 +573,8 @@ class BookActionsViewModelTest {
         viewModel.openDeleteLinked(listOf(target), SelectionTitle.Single("Original"))
         advanceUntilIdle()
         val previewReq4 = core.lastLinkedPreviewRequest!!
-        core.libraryEvents.tryEmit(
-            LibraryEvent.LinkedFileEdited(
+        core.answerFile(
+            LinkedFileResult(
                 requestId = previewReq4,
                 change = linkedChange(preview = LinkedDeletePreview(books = 1, folders = 0, confirmation = 80L)),
                 error = null,
@@ -583,8 +584,8 @@ class BookActionsViewModelTest {
         viewModel.confirmDeleteLinked()
         advanceUntilIdle()
         val failedConfirm = core.lastLinkedConfirmRequest!!
-        core.libraryEvents.tryEmit(
-            LibraryEvent.LinkedFileEdited(failedConfirm, null, LinkedFileError.Access),
+        core.answerFile(
+            LinkedFileResult(failedConfirm, null, LinkedFileError.Access),
         )
         advanceUntilIdle()
         assertEquals("file-error-access", viewModel.state.value.notice?.messageId)
@@ -592,7 +593,7 @@ class BookActionsViewModelTest {
     }
 
     @Test
-    fun newFolderAndRenameShowInlineErrorsAndRefreshEvenAfterCancel() = runTest(dispatcher) {
+    fun newFolderAndRenameShowInlineErrorsAndReportEvenAfterDismissal() = runTest(dispatcher) {
         val core = FakeVersoCore()
         val changes = mutableListOf<LinkedFileChange>()
         val viewModel = BookActionsViewModel(core, onLinkedFilesChanged = { changes += it })
@@ -614,7 +615,7 @@ class BookActionsViewModelTest {
         assertEquals(listOf(root to "Fresh"), core.linkedFolderCreates)
         val createReq = core.lastLinkedCreateRequest!!
 
-        // Dismissed create still refreshes the listing when it succeeds, without reopening UI.
+        // A dismissed create still finishes: the listing refreshes and a notice reports it.
         viewModel.dismissSheet()
         val created = linkedChange(
             edits = listOf(
@@ -624,11 +625,11 @@ class BookActionsViewModelTest {
                 ),
             ),
         )
-        core.libraryEvents.tryEmit(LibraryEvent.LinkedFileEdited(createReq, created, null))
+        core.answerFile(LinkedFileResult(createReq, created, null))
         advanceUntilIdle()
         assertNull(viewModel.state.value.sheet)
         assertEquals(listOf(created), changes)
-        assertNull(viewModel.state.value.notice)
+        assertEquals("file-folder-created", viewModel.state.value.notice?.messageId)
 
         // Backend conflicts stay inline until the name changes.
         viewModel.openNewFolder(root, "Store")
@@ -636,7 +637,7 @@ class BookActionsViewModelTest {
         viewModel.submitNewFolder()
         advanceUntilIdle()
         val duplicateReq = core.lastLinkedCreateRequest!!
-        core.libraryEvents.tryEmit(LibraryEvent.LinkedFileEdited(duplicateReq, null, LinkedFileError.AlreadyExists))
+        core.answerFile(LinkedFileResult(duplicateReq, null, LinkedFileError.AlreadyExists))
         advanceUntilIdle()
         val duplicateSheet = assertIs<ActionsSheet.NewFolder>(viewModel.state.value.sheet)
         assertFalse(duplicateSheet.busy)
@@ -657,7 +658,7 @@ class BookActionsViewModelTest {
         advanceUntilIdle()
         assertEquals(listOf(alpha to "Beta"), core.linkedFolderRenames)
         val renameReq = core.lastLinkedRenameRequest!!
-        core.libraryEvents.tryEmit(LibraryEvent.LinkedFileEdited(renameReq, null, LinkedFileError.AlreadyExists))
+        core.answerFile(LinkedFileResult(renameReq, null, LinkedFileError.AlreadyExists))
         advanceUntilIdle()
         assertEquals(
             LinkedFileError.AlreadyExists,
@@ -673,12 +674,23 @@ class BookActionsViewModelTest {
             ),
             undo = renameReq2,
         )
-        core.libraryEvents.tryEmit(LibraryEvent.LinkedFileEdited(renameReq2, renamed, null))
+        core.answerFile(LinkedFileResult(renameReq2, renamed, null))
         advanceUntilIdle()
         assertNull(viewModel.state.value.sheet)
         assertEquals(renamed, changes.last())
         assertEquals("file-folder-renamed", viewModel.state.value.notice?.messageId)
         assertEquals(UndoKind.File(renameReq2), viewModel.state.value.notice?.undo)
+
+        // A dismissed rename that fails says so without reopening the sheet.
+        viewModel.openRenameFolder(alpha, "Alpha")
+        viewModel.updateRenameFolderName("Delta")
+        viewModel.submitRenameFolder()
+        advanceUntilIdle()
+        viewModel.dismissSheet()
+        core.answerFile(LinkedFileResult(core.lastLinkedRenameRequest!!, null, LinkedFileError.Access))
+        advanceUntilIdle()
+        assertNull(viewModel.state.value.sheet)
+        assertEquals("file-error-access", viewModel.state.value.notice?.messageId)
         viewModel.viewModelScope.cancel()
     }
 
@@ -755,7 +767,7 @@ class BookActionsViewModelTest {
             ),
             undo = moveReq,
         )
-        core.libraryEvents.tryEmit(LibraryEvent.LinkedFileEdited(moveReq, moved, null))
+        core.answerFile(LinkedFileResult(moveReq, moved, null))
         advanceUntilIdle()
         assertNull(viewModel.state.value.sheet)
         assertEquals(listOf(moved), changes)
@@ -771,7 +783,7 @@ class BookActionsViewModelTest {
                 LinkedFileEdit(LinkedFileTarget.Folder("$target/Alpha"), LinkedFileTarget.Folder(alpha)),
             ),
         )
-        core.libraryEvents.tryEmit(LibraryEvent.LinkedFileEdited(undoReq, undone, null))
+        core.answerFile(LinkedFileResult(undoReq, undone, null))
         advanceUntilIdle()
         assertEquals(undone, changes.last())
         assertEquals("file-undone", viewModel.state.value.notice?.messageId)
@@ -781,7 +793,7 @@ class BookActionsViewModelTest {
         advanceUntilIdle()
         val staleUndo = core.lastLinkedUndoRequest!!
         val changesBeforeStale = changes.size
-        core.libraryEvents.tryEmit(LibraryEvent.LinkedFileEdited(staleUndo, null, null))
+        core.answerFile(LinkedFileResult(staleUndo, null, null))
         advanceUntilIdle()
         assertEquals("file-undone", viewModel.state.value.notice?.messageId)
         assertEquals(changesBeforeStale, changes.size)
@@ -794,8 +806,8 @@ class BookActionsViewModelTest {
         viewModel.submitMove()
         advanceUntilIdle()
         val conflictReq = core.lastLinkedMoveRequest!!
-        core.libraryEvents.tryEmit(
-            LibraryEvent.LinkedFileEdited(
+        core.answerFile(
+            LinkedFileResult(
                 conflictReq,
                 linkedChange(
                     failures = listOf(
@@ -822,8 +834,8 @@ class BookActionsViewModelTest {
         viewModel.submitNewFolder()
         advanceUntilIdle()
         val createReq = core.lastLinkedCreateRequest!!
-        core.libraryEvents.tryEmit(
-            LibraryEvent.LinkedFileEdited(
+        core.answerFile(
+            LinkedFileResult(
                 createReq,
                 linkedChange(
                     edits = listOf(
@@ -840,6 +852,39 @@ class BookActionsViewModelTest {
         val movedDestination = assertIs<ActionsSheet.MoveItems>(viewModel.state.value.sheet)
         assertEquals("$root/Created", movedDestination.destination)
         assertFalse(movedDestination.loading)
+
+        // Leaving New folder while it is being created lists the chooser again once it exists.
+        viewModel.openNewFolderFromMove()
+        viewModel.updateNewFolderName("Late")
+        viewModel.submitNewFolder()
+        advanceUntilIdle()
+        viewModel.dismissSheet()
+        advanceUntilIdle()
+        val late = LibraryGroup("$root/Created/Late", "Late", bookCount = 0, linked = true)
+        core.onLibraryListing = { _, _ -> LibraryListing(emptyList(), listOf(late)) }
+        val lateFolder = LinkedFileTarget.Folder(late.key)
+        core.answerFile(
+            LinkedFileResult(
+                core.lastLinkedCreateRequest!!,
+                linkedChange(edits = listOf(LinkedFileEdit(lateFolder, lateFolder))),
+                null,
+            ),
+        )
+        advanceUntilIdle()
+        val chooser = assertIs<ActionsSheet.MoveItems>(viewModel.state.value.sheet)
+        assertEquals("$root/Created", chooser.destination)
+        assertEquals(listOf(late), chooser.folders)
+
+        // Dismissing a running move keeps its result and Undo.
+        viewModel.submitMove()
+        advanceUntilIdle()
+        viewModel.dismissSheet()
+        val dismissedMove = core.lastLinkedMoveRequest!!
+        core.answerFile(LinkedFileResult(dismissedMove, moved.copy(undo = dismissedMove), null))
+        advanceUntilIdle()
+        assertNull(viewModel.state.value.sheet)
+        assertEquals("file-moved", viewModel.state.value.notice?.messageId)
+        assertEquals(UndoKind.File(dismissedMove), viewModel.state.value.notice?.undo)
         viewModel.viewModelScope.cancel()
     }
 
