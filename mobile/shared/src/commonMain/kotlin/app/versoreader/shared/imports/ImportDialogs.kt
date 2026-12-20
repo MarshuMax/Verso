@@ -19,6 +19,7 @@ import androidx.compose.ui.window.DialogProperties
 import app.versoreader.shared.core.ImportError
 import app.versoreader.shared.core.SizeLimit
 import app.versoreader.shared.i18n.isolateBidi
+import app.versoreader.shared.i18n.safeDisplayName
 import app.versoreader.shared.i18n.tr
 
 /** A Fluent message id and its arguments. */
@@ -61,11 +62,32 @@ fun ImportDialogs(
     onDismissSummary: () -> Unit,
     onCancelProgress: () -> Unit,
     onNoticeShown: () -> Unit,
+    onReconnect: () -> Unit,
+    onCancelReconnect: () -> Unit,
 ) {
     val progress = state.progress
     val summary = state.summary
     val notice = state.notice
-    if (progress != null) {
+    val reconnect = state.reconnect
+    if (reconnect != null) {
+        val label = reconnect.folder?.let { safeDisplayName(it.label) }.orEmpty()
+        val name = label.ifBlank { tr("discovery-folder-unnamed") }
+        AlertDialog(
+            onDismissRequest = onCancelReconnect,
+            title = { Text(tr("import-reconnect-title")) },
+            text = { Text(tr("import-reconnect-body", mapOf("name" to isolateBidi(name)))) },
+            confirmButton = {
+                TextButton(onClick = onReconnect, enabled = !state.reconnecting) {
+                    Text(tr("discovery-folder-reconnect"))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = onCancelReconnect) {
+                    Text(tr("common-cancel"))
+                }
+            },
+        )
+    } else if (progress != null) {
         AlertDialog(
             onDismissRequest = onCancelProgress,
             properties = DialogProperties(dismissOnClickOutside = false),

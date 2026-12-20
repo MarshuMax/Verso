@@ -27,6 +27,7 @@ import app.versoreader.shared.core.LibraryListing
 import app.versoreader.shared.core.LibraryQuery
 import app.versoreader.shared.core.LibrarySnapshot
 import app.versoreader.shared.core.LibraryStatus
+import app.versoreader.shared.core.LinkedBookCheck
 import app.versoreader.shared.core.LinkedFolder
 import app.versoreader.shared.core.LinkedScan
 import app.versoreader.shared.core.LocaleInfo
@@ -105,8 +106,15 @@ class FakeVersoCore : VersoCore {
 
     override val linkedScan = MutableStateFlow(LinkedScan())
     val linkedFoldersList = mutableListOf<LinkedFolder>()
+    val savedFolders = mutableListOf<LinkedFolder>()
+    var saveFolderGate: CompletableDeferred<Unit>? = null
+    var saveFolderResult = true
     val linkedBooks = mutableMapOf<Pair<String, String>, BookItem>()
     val linkedBookQueries = mutableListOf<Pair<String, String>>()
+    val linkedChecks = mutableMapOf<String, LinkedBookCheck>()
+    val linkedCheckCalls = mutableListOf<String>()
+    val linkedRescans = mutableListOf<List<LinkedFolder>>()
+    var onLinkedRescan: suspend () -> Unit = {}
     val linkedScans = mutableListOf<List<LinkedFolder>?>()
     val linkedScanAutomatic = mutableListOf<Boolean>()
     var stopLinkedScans = 0
@@ -116,9 +124,32 @@ class FakeVersoCore : VersoCore {
 
     override suspend fun linkedFolders(): List<LinkedFolder> = linkedFoldersList.toList()
 
+    override suspend fun saveLinkedFolder(folder: LinkedFolder): Boolean {
+        saveFolderGate?.await()
+        savedFolders += folder
+        if (!saveFolderResult) return false
+        val index = linkedFoldersList.indexOfFirst { it.uri == folder.uri }
+        if (index >= 0) {
+            linkedFoldersList[index] = folder
+        } else {
+            linkedFoldersList += folder
+        }
+        return true
+    }
+
     override suspend fun linkedBook(authority: String, documentId: String): BookItem? {
         linkedBookQueries += authority to documentId
         return linkedBooks[authority to documentId]
+    }
+
+    override suspend fun checkLinkedBook(bookId: String): LinkedBookCheck {
+        linkedCheckCalls += bookId
+        return linkedChecks[bookId] ?: LinkedBookCheck.Open
+    }
+
+    override suspend fun rescanLinkedFolders(folders: List<LinkedFolder>) {
+        linkedRescans += folders
+        onLinkedRescan()
     }
 
     override fun scanLinkedFolders(folders: List<LinkedFolder>?, retry: Boolean, automatic: Boolean) {

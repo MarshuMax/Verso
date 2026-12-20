@@ -49,7 +49,8 @@ class FirstLaunchViewModel(
         val snapshot = core.librarySnapshot.filterNotNull().first { it.books.isNotEmpty() || !it.partial }
         val seen = snapshot.books.isNotEmpty() || core.linkedFolders().isNotEmpty()
         if (seen) markSeen()
-        _state.update { it.copy(show = !seen) }
+        // A late pick or skip may have completed while the library was being read.
+        _state.update { if (it.show != null) it else it.copy(show = !seen) }
     }
 
     /** Skips the first-launch screen and keeps it skipped. */
@@ -72,6 +73,7 @@ class FirstLaunchViewModel(
         viewModelScope.launch {
             when (val pick = importer.pickFolder()) {
                 is FolderPick.Linked -> {
+                    core.saveLinkedFolder(pick.folder)
                     core.scanLinkedFolders(listOf(pick.folder))
                     complete()
                     onLinked()

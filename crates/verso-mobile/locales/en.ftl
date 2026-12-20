@@ -103,6 +103,8 @@ import-summary-skipped =
 import-failure-line = { $name }: { $reason }
 import-nothing-shared = There's no book to import in what was shared.
 import-summary-copy = Verso saved a copy because another app only shared temporary access.
+import-reconnect-title = Reconnect folder
+import-reconnect-body = Verso can't open this book because it can no longer read “{ $name }”. Your place in the book and notes are kept. Reconnect the folder to open the book again.
 
 first-launch-title = Find your books
 first-launch-body = Choose a folder to read its books in place. A book opened from another app is copied into Verso, because access to it is temporary.
@@ -523,6 +525,12 @@ settings-words-show-reading-stats = home, card, week, stats, hide, statistics
 discovery-title = Files and discovery
 settings-words-files-discovery = import, scan, add books, folder, storage, files, discovery, skipped, unlink, reconnect, originals, copies
 discovery-finding = Finding books · { $count } found
+discovery-reading = Reading books · { $count } left
+discovery-waiting =
+    { $count ->
+        [one] 1 file is waiting for the next scan.
+       *[other] { $count } files are waiting for the next scan.
+    }
 discovery-books =
     { $count ->
         [one] 1 book

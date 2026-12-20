@@ -42,6 +42,9 @@ class DiscoveryViewModel(
     private val _state = MutableStateFlow(DiscoveryUiState())
     val state: StateFlow<DiscoveryUiState> = _state.asStateFlow()
 
+    /** Picked folders whose core save is still under way, kept in every folder list until then. */
+    private val pendingFolders = mutableMapOf<String, LinkedFolder>()
+
     private fun edit(transform: (DiscoveryUiState) -> DiscoveryUiState) {
         _state.update { current ->
             val next = transform(current)
@@ -84,7 +87,9 @@ class DiscoveryViewModel(
         } catch (_: Throwable) {
             return
         }
-        edit { it.copy(settings = it.settings.copy(folders = folders)) }
+        pendingFolders.keys.retainAll { uri -> folders.none { it.uri == uri } }
+        val all = folders + pendingFolders.values.filter { pending -> folders.none { it.uri == pending.uri } }
+        edit { it.copy(settings = it.settings.copy(folders = all)) }
     }
 
     /** Opens the system folder picker and links the chosen folder. */
@@ -117,7 +122,8 @@ class DiscoveryViewModel(
     fun onFolderPicked(pick: FolderPick?) {
         when (pick) {
             is FolderPick.Linked -> {
-                // Show the new folder at once; the scan's first reply saves it in the core.
+                // Save the folder in the core at once; a scan's first batch may come much later.
+                pendingFolders[pick.folder.uri] = pick.folder
                 edit { state ->
                     val folders = if (state.settings.folders.any { it.uri == pick.folder.uri }) {
                         state.settings.folders
@@ -126,7 +132,17 @@ class DiscoveryViewModel(
                     }
                     state.copy(settings = state.settings.copy(folders = folders))
                 }
-                core.scanLinkedFolders(listOf(pick.folder))
+                viewModelScope.launch {
+                    val saved = try {
+                        core.saveLinkedFolder(pick.folder)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Throwable) {
+                        false
+                    }
+                    if (saved) refreshFolders()
+                    core.scanLinkedFolders(listOf(pick.folder))
+                }
             }
             is FolderPick.Temporary -> edit {
                 it.copy(notice = DiscoveryNotice.TemporaryFolder(pick.name))
@@ -158,6 +174,7 @@ class DiscoveryViewModel(
     fun confirmUnlink() {
         val folder = _state.value.pendingUnlink ?: return
         if (_state.value.unlinking != null) return
+        pendingFolders.remove(folder.uri)
         edit { it.copy(pendingUnlink = null, unlinking = folder.uri) }
         viewModelScope.launch {
             // Once confirmed, the unlink and its grant release must finish even if the view model goes.

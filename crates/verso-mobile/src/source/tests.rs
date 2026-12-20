@@ -69,6 +69,33 @@ fn until(what: &str, done: impl Fn() -> bool) {
         std::thread::sleep(Duration::from_millis(5));
     }
 }
+fn linked_book(library: &Library, authority: &str, id: &str) -> Option<BookItem> {
+    let request = library.linked_book_for(authority.into(), id.into()).unwrap();
+    let events = wait_event(
+        library,
+        |event| matches!(event, LibraryEvent::LinkedBook { request_id, .. } if *request_id == request),
+    );
+    events.into_iter().find_map(|event| match event {
+        LibraryEvent::LinkedBook { request_id, book } if request_id == request => Some(book).flatten(),
+        _ => None,
+    })
+}
+
+fn check_linked(library: &Library, id: &str) -> crate::library::LinkedBookCheck {
+    let request = library.check_linked_book(id.into()).unwrap();
+    let events = wait_event(
+        library,
+        |event| matches!(event, LibraryEvent::LinkedCheck { request_id, .. } if *request_id == request),
+    );
+    events
+        .into_iter()
+        .find_map(|event| match event {
+            LibraryEvent::LinkedCheck { request_id, check } if request_id == request => Some(check),
+            _ => None,
+        })
+        .unwrap()
+}
+
 fn update(library: &Library, listings: Vec<LinkedListing>) -> Vec<Book> {
     let request = library.reconcile_links(listings, false).unwrap();
     let events = wait_event(
@@ -199,19 +226,45 @@ fn an_incoming_document_resolves_to_its_linked_book_by_identity_not_name() {
     let books = update(&library, vec![listing("a", vec![doc("first", "same.epub"), doc("second", "same.epub")])]);
     assert_eq!(books.len(), 2);
     assert_eq!(books[0].path.file_name(), books[1].path.file_name());
-    let first = library.linked_book_for("books".into(), "first".into()).unwrap().unwrap();
-    let second = library.linked_book_for("books".into(), "second".into()).unwrap().unwrap();
+    let first = linked_book(&library, "books", "first").unwrap();
+    let second = linked_book(&library, "books", "second").unwrap();
     assert_ne!(first.id, second.id);
     assert_eq!((&first.id, &second.id), (&books[0].id, &books[1].id));
-    assert!(library.linked_book_for("books".into(), "missing".into()).unwrap().is_none());
+    assert!(linked_book(&library, "books", "missing").is_none());
+}
+
+#[test]
+fn checking_a_linked_book_reports_a_lost_folder_or_a_changed_file() {
+    let (_dir, app) = test_app(TestWaker::new());
+    let provider = Arc::new(Provider::default());
+    app.set_book_source(Some(provider.clone())).unwrap();
+    let library = app.library().unwrap();
+    let root = listing("a", vec![doc("first", "reader.epub")]);
+    let book = update(&library, vec![root.clone()]).remove(0);
+    assert_eq!(check_linked(&library, &book.id), crate::library::LinkedBookCheck::Open);
+
+    provider.touched.lock_unpoisoned().insert("first".into(), Some(900));
+    assert_eq!(
+        check_linked(&library, &book.id),
+        crate::library::LinkedBookCheck::Changed { folders: vec![root.folder.clone()] }
+    );
+
+    provider.touched.lock_unpoisoned().insert("first".into(), Some(500));
+    provider.revoked.lock_unpoisoned().insert(root.folder.uri.clone());
+    assert_eq!(
+        check_linked(&library, &book.id),
+        crate::library::LinkedBookCheck::LostAccess { folder: Some(root.folder.clone()) }
+    );
 }
 
 #[test]
 fn an_identical_import_matches_a_linked_book_by_content() {
     let (_dir, app) = test_app(TestWaker::new());
-    app.set_book_source(Some(Arc::new(Provider::default()))).unwrap();
+    let provider = Arc::new(Provider::default());
+    app.set_book_source(Some(provider.clone())).unwrap();
     let library = app.library().unwrap();
-    let linked = update(&library, vec![listing("a", vec![doc("only", "linked.epub")])]).remove(0);
+    let root = listing("a", vec![doc("only", "linked.epub")]);
+    let linked = update(&library, vec![root.clone()]).remove(0);
     let request =
         library.import(File::open(fixture("reader.epub")).unwrap().into_raw_fd(), "other.epub".into(), None).unwrap();
     let events = wait_event(&library, |event| match event {
@@ -227,6 +280,11 @@ fn an_identical_import_matches_a_linked_book_by_content() {
                 if *request_id == request && *book_id == linked.id
         )),
         "{events:?}"
+    );
+    provider.revoked.lock_unpoisoned().insert(root.folder.uri.clone());
+    assert_eq!(
+        check_linked(&library, &linked.id),
+        crate::library::LinkedBookCheck::LostAccess { folder: Some(root.folder) }
     );
 }
 
@@ -996,6 +1054,82 @@ fn an_unlink_cut_short_between_linked_json_and_library_json_retires_the_book_on_
     let back = update(&library, vec![root]).remove(0);
     assert_eq!(back.id, book.id);
     assert_eq!(back.annotation_id, book.annotation_id);
+}
+
+#[test]
+fn a_chosen_folder_is_saved_before_its_first_batch_and_its_permission_is_kept() {
+    let (dir, app) = test_app(TestWaker::new());
+    let folder = listing("picked", vec![]).folder;
+    let library = app.library().unwrap();
+    let request = library.add_linked_folder(folder.clone()).unwrap();
+    let events = wait_event(
+        &library,
+        |event| matches!(event, LibraryEvent::LinkedFolderSaved { request_id, .. } if *request_id == request),
+    );
+    assert!(events.iter().any(|event| matches!(
+        event,
+        LibraryEvent::LinkedFolderSaved { request_id, error: None } if *request_id == request
+    )));
+    assert_eq!(library.linked_folders().unwrap(), vec![folder.clone()]);
+    drop(library);
+    drop(app);
+
+    let app = App::new(
+        AppConfig {
+            files_dir: dir.path().join("files").display().to_string(),
+            cache_dir: dir.path().join("cache").display().to_string(),
+        },
+        TestWaker::new(),
+    )
+    .unwrap();
+    let library = app.library().unwrap();
+    until("the picked folder is restored", || {
+        library.linked_folders().is_ok_and(|folders| folders == vec![folder.clone()])
+    });
+}
+
+#[test]
+fn an_unlink_whose_index_save_fails_is_done_once_linked_json_is_saved() {
+    let (dir, app) = test_app(TestWaker::new());
+    let files = Files::new();
+    app.set_book_source(Some(files.clone())).unwrap();
+    let library = app.library().unwrap();
+    let root = listing("a", vec![files.book("book.epub", "reader.epub")]);
+    let book = update(&library, vec![root.clone()]).remove(0);
+    let data = app.paths.data.clone();
+    let old_index = std::fs::read(data.join("library.json")).unwrap();
+    let index = data.join("library.json");
+    std::fs::rename(&index, index.with_extension("bak")).unwrap();
+    std::fs::create_dir(&index).unwrap();
+
+    let request = library.unlink_folder(root.folder.uri.clone()).unwrap();
+    let events = wait_event(
+        &library,
+        |event| matches!(event, LibraryEvent::Unlinked { request_id, .. } if *request_id == request),
+    );
+    assert!(events.iter().any(|event| matches!(
+        event,
+        LibraryEvent::Unlinked { request_id, error: None } if *request_id == request
+    )));
+    assert!(library.linked_folders().unwrap().is_empty());
+    std::fs::remove_dir(&index).unwrap();
+    std::fs::write(&index, &old_index).unwrap();
+    drop(library);
+    drop(app);
+
+    let app = App::new(
+        AppConfig {
+            files_dir: dir.path().join("files").display().to_string(),
+            cache_dir: dir.path().join("cache").display().to_string(),
+        },
+        TestWaker::new(),
+    )
+    .unwrap();
+    app.set_book_source(Some(files.clone())).unwrap();
+    let library = app.library().unwrap();
+    until("the unrouted linked book retired on restart", || {
+        library.worker().current().books.iter().find(|b| b.id == book.id).is_some_and(|b| !b.available)
+    });
 }
 
 #[test]

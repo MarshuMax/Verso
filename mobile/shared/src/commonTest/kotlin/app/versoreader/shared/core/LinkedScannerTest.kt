@@ -297,6 +297,60 @@ class LinkedScannerTest {
     }
 
     @Test
+    fun aScanAskedDuringAnUnlinkWaitsUntilTheUnlinkEnds() = runTest {
+        library.known += listOf(a, b)
+        tree.put("a", file("1"))
+        tree.put("b", file("2"))
+        val scanner = scanner()
+        scanner.stopForUnlink {
+            scanner.scan(null, retry = false)
+            runCurrent()
+            assertTrue(library.calls.isEmpty(), "nothing is listed while the unlink runs")
+            library.known.remove(a)
+        }
+        advanceUntilIdle()
+        assertEquals(listOf(b), library.completed())
+        assertEquals(listOf("2"), library.calls.last().ids())
+    }
+
+    @Test
+    fun aScanOfTheUnlinkedFolderAskedMeanwhileDoesNotLinkItAgain() = runTest {
+        library.known += listOf(a, b)
+        tree.put("a", file("1"))
+        tree.put("b", file("2"))
+        val scanner = scanner()
+        scanner.stopForUnlink {
+            scanner.scan(listOf(a, b), retry = false, automatic = true)
+            runCurrent()
+            library.known.remove(a)
+            scanner.forget(a.uri)
+        }
+        advanceUntilIdle()
+        assertEquals(listOf(b), library.completed())
+        assertTrue(a !in library.known)
+    }
+
+    @Test
+    fun forgettingAnUnlinkedFolderDropsItsSkippedFiles() = runTest {
+        library.known += listOf(a, b)
+        tree.put("a", file("bad"))
+        tree.put("b", file("good"))
+        library.refuses["bad"] = ImportError.InvalidBook("zip")
+        val scanner = scanner()
+        scanner.scan(null, retry = false)
+        advanceUntilIdle()
+        assertEquals(listOf("bad"), scanner.state.value.failures.map { it.id })
+        assertEquals(1, scanner.state.value.failed)
+
+        scanner.forget(a.uri)
+        advanceUntilIdle()
+        val state = scanner.state.value
+        assertEquals(listOf(b.uri), state.folders.map { it.folder.uri })
+        assertTrue(state.failures.isEmpty())
+        assertEquals(0, state.failed)
+    }
+
+    @Test
     fun anAskedForScanQueuedBehindAnAutomaticOneCountsAsAskedFor() = runTest {
         library.known += a
         tree.put("a", file("1"))

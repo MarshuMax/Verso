@@ -59,6 +59,7 @@ internal class LinkedScanner(
         val folders: List<LinkedFolder>,
         val retry: Boolean,
         val automatic: Boolean,
+        val waiters: MutableList<CompletableDeferred<Unit>> = mutableListOf(),
     ) {
         operator fun plus(other: Request) = Request(
             all || other.all,
@@ -66,7 +67,11 @@ internal class LinkedScanner(
             retry || other.retry,
             // An asked-for scan merged with an automatic one still counts as asked for.
             automatic && other.automatic,
+            (waiters + other.waiters).toMutableList(),
         )
+
+        fun without(folderUri: String) =
+            Request(all, folders.filterNot { it.uri == folderUri }, retry, automatic, waiters)
     }
 
     private class Run(val known: List<LinkedFolder>, val retry: Boolean, var automatic: Boolean) {
@@ -86,11 +91,19 @@ internal class LinkedScanner(
     private var next: Request? = null
     private var current: Run? = null
     private var job: Job? = null
+    private var unlinking = false
 
     /** Of the running or last scan, by authority and document ID. Bounded; [failedTotal] counts all. */
     private val failures = LinkedHashMap<Pair<String, String>, LinkedFailure>()
     private val failedKeys = HashSet<Pair<String, String>>()
     private var failedTotal = 0
+
+    /** The chosen folder URIs that listed each document, so its failures follow the folder. */
+    private val listedIn = HashMap<Pair<String, String>, MutableSet<String>>()
+    private val listedKeys = HashMap<String, MutableSet<Pair<String, String>>>()
+
+    /** The chosen folder URIs a shown failure came from; an unlink drops its failures. */
+    private val failureFolders = HashMap<Pair<String, String>, MutableSet<String>>()
 
     /**
      * Scans [folders], or all known ones for null. What the running scan is still to list isn't
@@ -109,10 +122,22 @@ internal class LinkedScanner(
                 }
                 return@launch
             }
-            val request = Request(left == null, left.orEmpty(), retry, automatic)
-            next = next?.plus(request) ?: request
-            if (job == null) job = launch { work() }
+            enqueue(Request(left == null, left.orEmpty(), retry, automatic))
         }
+    }
+
+    /** Lists [folders] again and suspends until that scan is over. */
+    suspend fun scanAndWait(folders: List<LinkedFolder>?) {
+        val waiter = CompletableDeferred<Unit>()
+        val request = Request(folders == null, folders.orEmpty(), retry = false, automatic = true, waiters = mutableListOf(waiter))
+        // Once the scanner is closed, nothing will scan.
+        scope.launch { enqueue(request) }.invokeOnCompletion { if (it != null) waiter.complete(Unit) }
+        waiter.await()
+    }
+
+    private fun enqueue(request: Request) {
+        next = next?.plus(request) ?: request
+        if (!unlinking && job == null) job = scope.launch { work() }
     }
 
     /** Ends the scan and the reading after it. Books found so far stay. */
@@ -138,15 +163,27 @@ internal class LinkedScanner(
     suspend fun <T> stopForUnlink(action: suspend () -> T): T {
         val active = stateFlow.value.running || stateFlow.value.unread > 0
         val automatic = stateFlow.value.automatic
-        stopNow()
+        val held = CompletableDeferred<Unit>()
+        val command = scope.launch {
+            stopInternal()
+            unlinking = true
+            held.complete(Unit)
+        }
+        command.invokeOnCompletion { held.complete(Unit) }
+        held.await()
         return try {
             action()
         } finally {
-            if (active) scan(null, retry = false, automatic = automatic)
+            scope.launch {
+                unlinking = false
+                if (active) enqueue(Request(true, emptyList(), retry = false, automatic = automatic))
+                if (job == null && next != null) job = scope.launch { work() }
+            }
         }
     }
 
     private fun stopInternal() {
+        next?.waiters?.forEach { it.complete(Unit) }
         next = null
         current = null
         job?.cancel()
@@ -162,15 +199,41 @@ internal class LinkedScanner(
         }
     }
 
-    /** Drops an unlinked folder from the shown state; an empty scan is cleared too. */
+    /** Drops an unlinked folder and its failures from the shown state; an empty scan is cleared too. */
     fun forget(folderUri: String) {
         scope.launch {
+            // A scan waiting for the unlink to end would link the folder again.
+            next = next?.without(folderUri)
+            listedKeys.remove(folderUri)?.forEach { key ->
+                val folders = listedIn[key] ?: return@forEach
+                folders.remove(folderUri)
+                if (folders.isEmpty()) listedIn.remove(key)
+            }
+            val dropped = failureFolders.mapNotNull { (key, folders) ->
+                folders.remove(folderUri)
+                key.takeIf { folders.isEmpty() }
+            }
+            for (key in dropped) {
+                failureFolders.remove(key)
+                failures.remove(key)
+                if (failedKeys.remove(key)) failedTotal = (failedTotal - 1).coerceAtLeast(0)
+            }
             stateFlow.update { state ->
                 val left = state.folders.filterNot { it.folder.uri == folderUri }
                 if (left.isEmpty()) {
+                    failures.clear()
+                    failedKeys.clear()
+                    failedTotal = 0
+                    failureFolders.clear()
+                    listedIn.clear()
+                    listedKeys.clear()
                     LinkedScan(unread = state.unread, automatic = state.automatic)
                 } else {
-                    state.copy(folders = left)
+                    state.copy(
+                        folders = left,
+                        failures = failures.values.take(LinkedScan.MAX_FAILURES),
+                        failed = failedTotal,
+                    )
                 }
             }
         }
@@ -191,10 +254,14 @@ internal class LinkedScanner(
         while (true) {
             val request = next ?: break
             next = null
-            run(request)
-            // A stop may have handed over to another scan.
-            currentCoroutineContext().ensureActive()
-            current = null
+            try {
+                run(request)
+                // A stop may have handed over to another scan.
+                currentCoroutineContext().ensureActive()
+                current = null
+            } finally {
+                request.waiters.forEach { it.complete(Unit) }
+            }
         }
         job = null
     }
@@ -208,6 +275,7 @@ internal class LinkedScanner(
         failures.clear()
         failedKeys.clear()
         failedTotal = 0
+        failureFolders.clear()
         stateFlow.update { LinkedScan(running = true, unread = it.unread, automatic = request.automatic) }
         walk(run, targets)
         // A file with a known book's content may be that book, moved from any other folder.
@@ -250,9 +318,11 @@ internal class LinkedScanner(
     }
 
     /** Whether the library took them. */
-    private suspend fun send(run: Run, folder: LinkedFolder, files: List<LinkedDocument>): Boolean =
-        when (val reply = library.reconcile(listOf(LinkedListing(folder, false, files)), run.retry)) {
+    private suspend fun send(run: Run, folder: LinkedFolder, files: List<LinkedDocument>): Boolean {
+        val listing = LinkedListing(folder, false, files)
+        return when (val reply = library.reconcile(listOf(listing), run.retry)) {
             is LinkedReply.Saved -> {
+                remember(listOf(listing), complete = false)
                 run.waiting += reply.waiting
                 run.unreadable += reply.failures.count { it.error is ImportError.Io }
                 reply.failures.forEach(::add)
@@ -265,6 +335,7 @@ internal class LinkedScanner(
                 false
             }
         }
+    }
 
     private suspend fun finish(run: Run) {
         val whole = run.walks.filter { (_, walked) -> walked.problem == null }
@@ -283,9 +354,11 @@ internal class LinkedScanner(
                     listing.documents.forEach {
                         val key = listing.folder.authority to it.id
                         failures.remove(key)
+                        failureFolders.remove(key)
                         if (failedKeys.remove(key)) failedTotal = (failedTotal - 1).coerceAtLeast(0)
                     }
                 }
+                remember(listings, complete = true)
                 reply.failures.forEach(::add)
                 showFailures()
                 stateFlow.update {
@@ -297,6 +370,26 @@ internal class LinkedScanner(
         }
     }
 
+    /** Remembers which chosen folders listed each document, for dropping its failures with a folder. */
+    private fun remember(listings: List<LinkedListing>, complete: Boolean) {
+        for (listing in listings) {
+            val uri = listing.folder.uri
+            if (complete) {
+                listedKeys.remove(uri)?.forEach { key ->
+                    val folders = listedIn[key] ?: return@forEach
+                    folders.remove(uri)
+                    if (folders.isEmpty()) listedIn.remove(key)
+                }
+            }
+            for (document in listing.documents) {
+                val key = listing.folder.authority to document.id
+                if (listedIn.getOrPut(key) { HashSet() }.add(uri)) {
+                    listedKeys.getOrPut(uri) { HashSet() }.add(key)
+                }
+            }
+        }
+    }
+
     private fun add(failure: LinkedFailure) {
         // Pictures, hidden files and a README aren't failed books.
         val other = failure.error == ImportError.UnsupportedFormat ||
@@ -304,11 +397,14 @@ internal class LinkedScanner(
             failure.name.startsWith('.')
         if (other) return
         val key = failure.authority to failure.id
+        val origins = listedIn[key].orEmpty().toSet()
         if (!failedKeys.add(key)) {
+            failureFolders.getOrPut(key) { HashSet() }.addAll(origins)
             if (failures.containsKey(key)) failures[key] = bounded(failure)
             return
         }
         failedTotal += 1
+        failureFolders[key] = origins.toMutableSet()
         if (failures.size < LinkedScan.MAX_FAILURES) failures[key] = bounded(failure)
     }
 

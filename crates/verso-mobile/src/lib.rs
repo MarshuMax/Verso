@@ -33,7 +33,7 @@ pub use error::{ImportError, MobileError, SizeLimit};
 pub use library::{
     BookAction, BookActionError, BookDetails, BookItem, BookStatus, CollectionAction, CollectionChange,
     CollectionError, CollectionSummary, HomeBook, HomeSnapshot, Library, LibraryBrowse, LibraryEvent, LibraryGroup,
-    LibraryListing, LibraryQuery, LibrarySnapshot, LibrarySort, LibraryStatus,
+    LibraryListing, LibraryQuery, LibrarySnapshot, LibrarySort, LibraryStatus, LinkedBookCheck,
 };
 pub use reader::{
     AnnotationItem, AnnotationKind, AnnotationsSnapshot, BookmarkToggle, ContentsEntry, HighlightColor, HighlightStyle,

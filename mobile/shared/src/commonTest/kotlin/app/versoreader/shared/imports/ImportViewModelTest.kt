@@ -5,10 +5,13 @@ import app.versoreader.shared.core.BookItem
 import app.versoreader.shared.core.ImportError
 import app.versoreader.shared.core.ImportResult
 import app.versoreader.shared.core.LibrarySnapshot
+import app.versoreader.shared.core.LinkedBookCheck
+import app.versoreader.shared.core.LinkedFolder
 import app.versoreader.shared.core.SizeLimit
 import app.versoreader.shared.test.FakeImportSource
 import app.versoreader.shared.test.FakeImporter
 import app.versoreader.shared.test.FakeVersoCore
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancel
@@ -22,6 +25,7 @@ import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class ImportViewModelTest {
@@ -269,6 +273,155 @@ class ImportViewModelTest {
         viewModel.openBookHandled()
         advanceUntilIdle()
         assertNull(viewModel.state.value.openBook)
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun aLinkedBookWhoseFolderLostAccessAsksToReconnectThenOpensIt() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val folder = LinkedFolder("content://books/tree/books", "books", "Books")
+        val existing = book("linked", "Linked Book").copy(linked = true)
+        core.linkedBooks["books" to "doc-1"] = existing
+        core.linkedChecks[existing.id] = LinkedBookCheck.LostAccess(folder)
+        val importer = FakeImporter().apply { folderPick = FolderPick.Linked(folder) }
+        val shared = FakeImportSource(
+            displayName = "Linked Book.epub",
+            document = ImportDocument("books", "doc-1"),
+            temporary = true,
+        )
+        val viewModel = ImportViewModel(core, importer)
+        importer.incoming.tryEmit(listOf(shared))
+        advanceUntilIdle()
+        var state = viewModel.state.value
+        assertEquals(ImportReconnect(existing, folder), state.reconnect)
+        assertNull(state.openBook)
+        assertEquals(emptyList(), core.importCalls)
+        assertEquals(listOf(existing.id), core.linkedCheckCalls)
+
+        core.linkedChecks[existing.id] = LinkedBookCheck.Open
+        viewModel.reconnect()
+        advanceUntilIdle()
+        state = viewModel.state.value
+        assertNull(state.reconnect)
+        assertEquals(existing.id, state.openBook?.id)
+        assertNull(state.summary)
+        assertEquals(listOf(folder), core.savedFolders)
+        assertEquals(listOf<List<LinkedFolder>?>(listOf(folder)), core.linkedScans)
+        assertEquals(1, importer.folderPicksRequested)
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun reconnectingThroughAnotherFolderWaitsForItsScanAndCanBeCancelled() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val folder = LinkedFolder("content://books/tree/books", "books", "Books")
+        val parent = LinkedFolder("content://books/tree/parent", "books", "Parent")
+        val existing = book("linked", "Linked Book").copy(linked = true)
+        core.linkedBooks["books" to "doc-1"] = existing
+        core.linkedChecks[existing.id] = LinkedBookCheck.LostAccess(folder)
+        val scanned = CompletableDeferred<Unit>()
+        core.onLinkedRescan = {
+            scanned.await()
+            core.linkedChecks[existing.id] = LinkedBookCheck.Open
+        }
+        val importer = FakeImporter().apply { folderPick = FolderPick.Linked(parent) }
+        val shared = FakeImportSource("Linked Book.epub", document = ImportDocument("books", "doc-1"))
+        val viewModel = ImportViewModel(core, importer)
+        importer.incoming.tryEmit(listOf(shared))
+        advanceUntilIdle()
+        viewModel.reconnect()
+        advanceUntilIdle()
+        assertTrue(viewModel.state.value.reconnecting)
+        assertEquals(listOf(listOf(parent)), core.linkedRescans)
+
+        viewModel.cancelReconnect()
+        advanceUntilIdle()
+        assertEquals(ImportUiState(externalEntry = true), viewModel.state.value)
+
+        importer.incoming.tryEmit(listOf(shared))
+        advanceUntilIdle()
+        viewModel.reconnect()
+        advanceUntilIdle()
+        assertNull(viewModel.state.value.openBook)
+        scanned.complete(Unit)
+        advanceUntilIdle()
+        assertNull(viewModel.state.value.reconnect)
+        assertEquals(existing.id, viewModel.state.value.openBook?.id)
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun cancellingWhileAChangedLinkedBookIsScannedStopsWaitingForIt() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val folder = LinkedFolder("content://books/tree/books", "books", "Books")
+        val existing = book("linked", "Linked Book").copy(linked = true)
+        core.linkedBooks["books" to "doc-1"] = existing
+        core.linkedChecks[existing.id] = LinkedBookCheck.Changed(listOf(folder))
+        core.onLinkedRescan = { CompletableDeferred<Unit>().await() }
+        val importer = FakeImporter()
+        val viewModel = ImportViewModel(core, importer)
+        importer.incoming.tryEmit(listOf(FakeImportSource("Linked Book.epub", document = ImportDocument("books", "doc-1"))))
+        advanceUntilIdle()
+        assertTrue(viewModel.state.value.progress != null)
+        viewModel.cancelBatch()
+        advanceUntilIdle()
+        assertNull(viewModel.state.value.progress)
+        assertNull(viewModel.state.value.openBook)
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun aContentDuplicateOfALinkedBookWhoseFolderLostAccessAsksToReconnect() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val folder = LinkedFolder("content://books/tree/books", "books", "Books")
+        val existing = book("linked", "Linked Book").copy(linked = true)
+        core.librarySnapshot.value = LibrarySnapshot(1, false, false, listOf(existing))
+        core.linkedChecks[existing.id] = LinkedBookCheck.LostAccess(folder)
+        val importer = FakeImporter().apply {
+            picked = listOf(FakeImportSource("copy.epub"))
+            folderPick = FolderPick.Linked(folder)
+        }
+        val viewModel = ImportViewModel(core, importer)
+        viewModel.importFromPicker()
+        advanceUntilIdle()
+        core.completeImport(
+            core.importCalls.single().requestId,
+            ImportResult.Failed(ImportError.Duplicate(existing.id)),
+        )
+        advanceUntilIdle()
+        var state = viewModel.state.value
+        assertEquals(ImportReconnect(existing, folder), state.reconnect)
+        assertNull(state.openBook)
+        assertEquals(listOf(existing.id), core.linkedCheckCalls)
+
+        core.linkedChecks[existing.id] = LinkedBookCheck.Open
+        viewModel.reconnect()
+        advanceUntilIdle()
+        state = viewModel.state.value
+        assertNull(state.reconnect)
+        assertEquals(existing.id, state.openBook?.id)
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun aChangedLinkedBookIsScannedAgainAndOpensWithoutTheReconnectDialog() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val folder = LinkedFolder("content://books/tree/books", "books", "Books")
+        val existing = book("linked", "Linked Book").copy(linked = true)
+        core.linkedBooks["books" to "doc-1"] = existing
+        core.linkedChecks[existing.id] = LinkedBookCheck.Changed(listOf(folder))
+        val importer = FakeImporter()
+        val shared = FakeImportSource(
+            displayName = "Linked Book.epub",
+            document = ImportDocument("books", "doc-1"),
+        )
+        val viewModel = ImportViewModel(core, importer)
+        importer.incoming.tryEmit(listOf(shared))
+        advanceUntilIdle()
+        val state = viewModel.state.value
+        assertNull(state.reconnect)
+        assertEquals(existing.id, state.openBook?.id)
+        assertEquals(listOf(listOf(folder)), core.linkedRescans)
         viewModel.viewModelScope.cancel()
     }
 

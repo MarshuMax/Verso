@@ -279,6 +279,7 @@ internal object SettingIds {
     const val DiscoveryOriginals = "discovery-originals"
     const val DiscoveryCopies = "discovery-copies"
     const val DiscoveryScanError = "discovery-scan-error"
+    const val DiscoveryWaiting = "discovery-waiting"
     const val DiscoveryNoFolders = "discovery-no-folders"
     const val ShowReadingStats = "show-reading-stats"
 }
@@ -482,16 +483,20 @@ private fun folderStatus(scan: LinkedFolderScan?): SettingText = when {
 
 private fun filesAndDiscoveryRows(discovery: DiscoverySettings): List<SettingRow> = buildList {
     val scan = discovery.scan
-    val heading = if (scan.running) {
-        key("discovery-finding", "count" to scan.found.toString())
-    } else {
-        countText("discovery-books", discovery.bookCount ?: 0)
+    val active = scan.running || scan.unread > 0
+    val heading = when {
+        scan.running -> key("discovery-finding", "count" to scan.found.toString())
+        scan.unread > 0 -> key("discovery-reading", "count" to scan.unread.toString())
+        else -> countText("discovery-books", discovery.bookCount ?: 0)
     }
     add(SettingHeading("discovery-status", heading))
     if (scan.error != null) {
         add(SettingNote(SettingIds.DiscoveryScanError, key("discovery-scan-error")))
     }
-    if (scan.running) {
+    if (scan.waiting > 0) {
+        add(SettingNote(SettingIds.DiscoveryWaiting, countText("discovery-waiting", scan.waiting)))
+    }
+    if (active) {
         add(
             SettingAction(
                 id = SettingIds.DiscoveryStop,

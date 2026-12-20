@@ -102,6 +102,39 @@ class DiscoveryViewModelTest {
     }
 
     @Test
+    fun aPickedFolderIsSavedAtOnceAndStaysListedWhileAnotherScanRuns() = runTest(dispatcher) {
+        val other = LinkedFolder("content://books/tree/other", "books", "Other")
+        val core = FakeVersoCore().apply {
+            linkedFoldersList += other
+            linkedScan.value = LinkedScan(
+                running = true,
+                folders = listOf(LinkedFolderScan(other, LinkedStep.Listing, files = 2)),
+            )
+            saveFolderGate = CompletableDeferred()
+        }
+        val viewModel = DiscoveryViewModel(core, FakeImporter())
+        advanceUntilIdle()
+        viewModel.onFolderPicked(FolderPick.Linked(folder))
+        runCurrent()
+        assertTrue(viewModel.state.value.settings.folders.any { it.uri == folder.uri })
+
+        // Another scan completes and refreshes the list before the save reply comes back.
+        core.linkedScan.value = LinkedScan(
+            running = false,
+            folders = listOf(LinkedFolderScan(other, LinkedStep.Done)),
+        )
+        runCurrent()
+        assertTrue(viewModel.state.value.settings.folders.any { it.uri == folder.uri })
+
+        core.saveFolderGate!!.complete(Unit)
+        advanceUntilIdle()
+        assertEquals(listOf(folder), core.savedFolders)
+        assertTrue(core.linkedFoldersList.any { it.uri == folder.uri })
+        assertEquals(listOf<List<LinkedFolder>?>(listOf(folder)), core.linkedScans)
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
     fun aLateFolderPickIsLinkedLikeOneFromTheOpenPage() = runTest(dispatcher) {
         val core = FakeVersoCore()
         val viewModel = DiscoveryViewModel(core, FakeImporter())

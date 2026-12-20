@@ -107,4 +107,29 @@ class SettingsPagesTest {
         assertTrue(!healthy.canReconnect)
         assertEquals("discovery-folder-not-scanned", (healthy.hint as SettingText.Key).id)
     }
+
+    @Test
+    fun filesAndDiscoveryShowsReadingProgressStopAndWaitingFiles() {
+        val folder = LinkedFolder("content://books/tree/a", "books", "Novels")
+        val scan = LinkedScan(
+            running = false,
+            unread = 3,
+            waiting = 2,
+            folders = listOf(LinkedFolderScan(folder, LinkedStep.Done)),
+        )
+        val page = settingsPage(
+            SettingsPage.FilesAndDiscovery,
+            settings = null,
+            discovery = DiscoverySettings(folders = listOf(folder), scan = scan, bookCount = 8),
+        )
+        val heading = page.rows.filterIsInstance<SettingHeading>().first().name as SettingText.Key
+        assertEquals("discovery-reading", heading.id)
+        assertEquals("3", heading.args["count"])
+        val actions = page.rows.filterIsInstance<SettingAction>()
+        assertEquals(listOf(SettingIds.DiscoveryStop, SettingIds.DiscoveryAddFolder), actions.map { it.id })
+        val waiting = page.rows.filterIsInstance<SettingNote>().single { it.id == SettingIds.DiscoveryWaiting }
+        val waitingValue = waiting.name as SettingText.Count
+        assertEquals("discovery-waiting", waitingValue.id)
+        assertEquals(2, waitingValue.count)
+    }
 }

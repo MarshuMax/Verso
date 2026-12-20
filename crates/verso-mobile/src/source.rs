@@ -337,6 +337,15 @@ impl Links {
         directory.folders.iter().filter(|folder| route.grants.contains(&folder.uri)).cloned().collect()
     }
 
+    /// The chosen folder that shows the book at `path`, for naming it when its access is lost.
+    pub(crate) fn folder_for_path(&self, path: &Path) -> Option<LinkedFolder> {
+        let directory = self.directory().ok()?;
+        let directory = directory.lock_unpoisoned();
+        let route = directory.routes.get(path)?;
+        let shown = route.grants.first()?;
+        directory.folders.iter().find(|folder| &folder.uri == shown).cloned()
+    }
+
     pub(crate) fn mark_changed(&self, path: &Path) {
         self.stale.lock_unpoisoned().insert(path.to_owned());
     }

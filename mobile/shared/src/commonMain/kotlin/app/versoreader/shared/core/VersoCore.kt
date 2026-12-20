@@ -44,8 +44,17 @@ interface VersoCore {
     /** The folders books were linked from; empty until the library is ready. */
     suspend fun linkedFolders(): List<LinkedFolder>
 
+    /** Saves a newly picked folder in the core at once, before its first scan batch. */
+    suspend fun saveLinkedFolder(folder: LinkedFolder): Boolean
+
     /** The available linked book that shows the provider document, if any. */
     suspend fun linkedBook(authority: String, documentId: String): BookItem?
+
+    /** Checks off the bridge dispatcher whether a matched linked book can open now. */
+    suspend fun checkLinkedBook(bookId: String): LinkedBookCheck
+
+    /** Lists the folders again and waits until the scan has finished. */
+    suspend fun rescanLinkedFolders(folders: List<LinkedFolder>)
 
     /**
      * Scans [folders] for books, or every known one for null; a folder not known yet is added.

@@ -59,6 +59,7 @@ import uniffi.verso_mobile.LibrarySnapshot as RustLibrarySnapshot
 import uniffi.verso_mobile.LibrarySort as RustLibrarySort
 import uniffi.verso_mobile.LibraryStatus as RustLibraryStatus
 import uniffi.verso_mobile.LinkFailure as RustLinkFailure
+import uniffi.verso_mobile.LinkedBookCheck as RustLinkedBookCheck
 import uniffi.verso_mobile.LinkedDocument as RustLinkedDocument
 import uniffi.verso_mobile.LinkedFolder as RustLinkedFolder
 import uniffi.verso_mobile.LanguageResolution as RustLanguageResolution
@@ -158,6 +159,9 @@ class AndroidVersoCore(
     private val pendingCovers = mutableMapOf<Long, CancellableContinuation<ByteArray?>>()
     private val pendingImports = mutableMapOf<Long, CancellableContinuation<ImportResult>>()
     private val pendingUnlinks = mutableMapOf<Long, CancellableContinuation<Boolean>>()
+    private val pendingLinkedBooks = mutableMapOf<Long, CancellableContinuation<BookItem?>>()
+    private val pendingLinkedChecks = mutableMapOf<Long, CancellableContinuation<LinkedBookCheck>>()
+    private val pendingFolderSaves = mutableMapOf<Long, CancellableContinuation<Boolean>>()
     private val pendingCollections =
         mutableMapOf<Long, CancellableContinuation<CollectionResult<List<CollectionSummary>>>>()
     private val pendingCollectionsHolding =
@@ -247,13 +251,74 @@ class AndroidVersoCore(
 
     override suspend fun linkedFolders(): List<LinkedFolder> = linkedLibrary.folders()
 
-    override suspend fun linkedBook(authority: String, documentId: String): BookItem? = onDispatcher {
-        try {
-            library?.linkedBookFor(authority, documentId)?.toModel()
-        } catch (e: MobileException) {
-            VersoLog.w("VersoCore", "linked_book_for failed: $e")
-            null
+    override suspend fun saveLinkedFolder(folder: LinkedFolder): Boolean =
+        suspendCancellableCoroutine { continuation ->
+            val posted = dispatcher.post {
+                if (!continuation.isActive) return@post
+                val request = try {
+                    library?.addLinkedFolder(RustLinkedFolder(folder.uri, folder.authority, folder.label))?.toLong()
+                } catch (e: MobileException) {
+                    VersoLog.w("VersoCore", "add_linked_folder failed: $e")
+                    null
+                }
+                if (request == null) {
+                    if (continuation.isActive) continuation.resume(false)
+                } else {
+                    pendingFolderSaves[request] = continuation
+                    continuation.invokeOnCancellation {
+                        dispatcher.post { if (pendingFolderSaves[request] === continuation) pendingFolderSaves.remove(request) }
+                    }
+                }
+            }
+            if (!posted && continuation.isActive) continuation.resume(false)
         }
+
+    override suspend fun linkedBook(authority: String, documentId: String): BookItem? =
+        suspendCancellableCoroutine { continuation ->
+            val posted = dispatcher.post {
+                if (!continuation.isActive) return@post
+                val request = try {
+                    library?.linkedBookFor(authority, documentId)?.toLong()
+                } catch (e: MobileException) {
+                    VersoLog.w("VersoCore", "linked_book_for failed: $e")
+                    null
+                }
+                if (request == null) {
+                    if (continuation.isActive) continuation.resume(null)
+                } else {
+                    pendingLinkedBooks[request] = continuation
+                    continuation.invokeOnCancellation {
+                        dispatcher.post { if (pendingLinkedBooks[request] === continuation) pendingLinkedBooks.remove(request) }
+                    }
+                }
+            }
+            if (!posted && continuation.isActive) continuation.resume(null)
+        }
+
+    override suspend fun checkLinkedBook(bookId: String): LinkedBookCheck =
+        suspendCancellableCoroutine { continuation ->
+            val posted = dispatcher.post {
+                if (!continuation.isActive) return@post
+                val request = try {
+                    library?.checkLinkedBook(bookId)?.toLong()
+                } catch (e: MobileException) {
+                    VersoLog.w("VersoCore", "check_linked_book failed: $e")
+                    null
+                }
+                if (request == null) {
+                    if (continuation.isActive) continuation.resume(LinkedBookCheck.Open)
+                } else {
+                    pendingLinkedChecks[request] = continuation
+                    continuation.invokeOnCancellation {
+                        dispatcher.post { if (pendingLinkedChecks[request] === continuation) pendingLinkedChecks.remove(request) }
+                    }
+                }
+            }
+            if (!posted && continuation.isActive) continuation.resume(LinkedBookCheck.Open)
+        }
+
+    override suspend fun rescanLinkedFolders(folders: List<LinkedFolder>) {
+        scanner?.scanAndWait(folders.ifEmpty { null })
     }
 
     override fun scanLinkedFolders(folders: List<LinkedFolder>?, retry: Boolean, automatic: Boolean) {
@@ -887,6 +952,12 @@ class AndroidVersoCore(
             pendingImports.clear()
             pendingUnlinks.values.forEach { if (it.isActive) it.resume(false) }
             pendingUnlinks.clear()
+            pendingLinkedBooks.values.forEach { if (it.isActive) it.resume(null) }
+            pendingLinkedBooks.clear()
+            pendingLinkedChecks.values.forEach { if (it.isActive) it.resume(LinkedBookCheck.Open) }
+            pendingLinkedChecks.clear()
+            pendingFolderSaves.values.forEach { if (it.isActive) it.resume(false) }
+            pendingFolderSaves.clear()
             pendingCollections.values.forEach {
                 if (it.isActive) it.resume(collectionUnavailable("the library is closed"))
             }
@@ -1119,6 +1190,15 @@ class AndroidVersoCore(
                         event.found.toInt(),
                     ),
                 )
+                is RustLibraryEvent.LinkedBook -> pendingLinkedBooks.remove(event.requestId.toLong())?.let {
+                    if (it.isActive) it.resume(event.book?.toModel())
+                }
+                is RustLibraryEvent.LinkedCheck -> pendingLinkedChecks.remove(event.requestId.toLong())?.let {
+                    if (it.isActive) it.resume(event.check.toModel())
+                }
+                is RustLibraryEvent.LinkedFolderSaved -> pendingFolderSaves.remove(event.requestId.toLong())?.let {
+                    if (it.isActive) it.resume(event.error == null)
+                }
                 is RustLibraryEvent.Unlinked -> pendingUnlinks.remove(event.requestId.toLong())?.let {
                     if (it.isActive) it.resume(event.error == null)
                 }
@@ -1190,6 +1270,12 @@ class AndroidVersoCore(
                 pendingImports.clear()
                 pendingUnlinks.values.forEach { if (it.isActive) it.resume(false) }
                 pendingUnlinks.clear()
+                pendingLinkedBooks.values.forEach { if (it.isActive) it.resume(null) }
+                pendingLinkedBooks.clear()
+                pendingLinkedChecks.values.forEach { if (it.isActive) it.resume(LinkedBookCheck.Open) }
+                pendingLinkedChecks.clear()
+                pendingFolderSaves.values.forEach { if (it.isActive) it.resume(false) }
+                pendingFolderSaves.clear()
                 pendingCollections.values.forEach {
                     if (it.isActive) it.resume(collectionUnavailable("the library worker stopped"))
                 }
@@ -1622,6 +1708,12 @@ private fun ImportException.toModel(): ImportError = when (this) {
 
 private fun RustLinkedFolder.toModel() = LinkedFolder(uri = uri, authority = authority, label = label)
 
+private fun RustLinkedBookCheck.toModel(): LinkedBookCheck = when (this) {
+    RustLinkedBookCheck.Open -> LinkedBookCheck.Open
+    is RustLinkedBookCheck.Changed -> LinkedBookCheck.Changed(folders.map { it.toModel() })
+    is RustLinkedBookCheck.LostAccess -> LinkedBookCheck.LostAccess(folder?.toModel())
+}
+
 private fun RustLinkFailure.toModel() = LinkedFailure(authority, id, name, error.toModel())
 
 private fun LinkedListing.toRust() = RustLinkedListing(
@@ -1639,7 +1731,8 @@ private fun RustLibraryEvent.toModel(): LibraryEvent = when (this) {
     is RustLibraryEvent.Listing -> LibraryEvent.Listing(requestId.toLong(), listing.toModel())
     is RustLibraryEvent.Details -> LibraryEvent.Details(requestId.toLong(), details.toModel())
     is RustLibraryEvent.Linked, is RustLibraryEvent.LinkedRead, is RustLibraryEvent.Imported,
-    is RustLibraryEvent.ImportFailed, is RustLibraryEvent.Unlinked,
+    is RustLibraryEvent.ImportFailed, is RustLibraryEvent.Unlinked, is RustLibraryEvent.LinkedBook,
+    is RustLibraryEvent.LinkedCheck, is RustLibraryEvent.LinkedFolderSaved,
     -> error("import replies are handled directly")
     is RustLibraryEvent.Cover -> error("cover replies are handled directly")
     is RustLibraryEvent.Deleted -> LibraryEvent.Deleted(

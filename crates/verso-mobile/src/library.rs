@@ -72,6 +72,20 @@ impl From<&Book> for BookItem {
     }
 }
 
+/// Whether a linked book can be opened now, answered off the bridge dispatcher.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum LinkedBookCheck {
+    Open,
+    /// Its file changed since it was listed: scan these folders before opening it.
+    Changed {
+        folders: Vec<LinkedFolder>,
+    },
+    /// Access to the folder that shows it was lost: reconnect it.
+    LostAccess {
+        folder: Option<LinkedFolder>,
+    },
+}
+
 /// How the phone orders library books.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
 pub enum LibrarySort {
@@ -441,6 +455,21 @@ pub enum LibraryEvent {
         /// Why the books that were read couldn't be saved.
         error: Option<ImportError>,
     },
+    /// The available linked book showing a provider document, answered on a worker.
+    LinkedBook {
+        request_id: u64,
+        book: Option<BookItem>,
+    },
+    /// Whether a linked book opens now, answered on a worker.
+    LinkedCheck {
+        request_id: u64,
+        check: LinkedBookCheck,
+    },
+    /// A newly picked folder was saved before its first listing.
+    LinkedFolderSaved {
+        request_id: u64,
+        error: Option<ImportError>,
+    },
     ImportFailed {
         request_id: u64,
         error: ImportError,
@@ -525,6 +554,9 @@ enum ImportJob {
     Import { request_id: u64, file: File, display_name: String, mime_type: Option<String> },
     Link { request_id: u64, listings: Vec<LinkedListing>, retry: bool, stops: u64 },
     Unlink { request_id: u64, uri: String },
+    LinkedBook { request_id: u64, authority: String, document_id: String },
+    CheckLinkedBook { request_id: u64, book_id: String },
+    AddLinkedFolder { request_id: u64, folder: LinkedFolder },
 }
 
 #[derive(Clone)]
@@ -902,6 +934,19 @@ impl Library {
                     discovery.unlink(request_id, uri);
                     true
                 }
+                Some(ImportJob::LinkedBook { request_id, authority, document_id }) => {
+                    discovery.linked_book_for(request_id, &authority, &document_id);
+                    true
+                }
+                Some(ImportJob::CheckLinkedBook { request_id, book_id }) => {
+                    discovery.check_linked_book(request_id, &book_id);
+                    true
+                }
+                Some(ImportJob::AddLinkedFolder { request_id, folder }) => {
+                    let error = discovery.add_folder(folder).err();
+                    bridge.post_always(LibraryEvent::LinkedFolderSaved { request_id, error });
+                    true
+                }
             })
             .map_err(|e| MobileError::Io { message: format!("starting the import worker: {e}") })?
         };
@@ -1130,14 +1175,31 @@ impl Library {
     }
 
     /// The available linked book that shows the provider document `authority`/`document_id`,
-    /// so an incoming copy of that document opens the linked book first.
-    pub fn linked_book_for(&self, authority: String, document_id: String) -> Result<Option<BookItem>, MobileError> {
+    /// answered on the import thread since it may read `linked.json`.
+    pub fn linked_book_for(&self, authority: String, document_id: String) -> Result<u64, MobileError> {
         self.guarded("Library::linked_book_for", || {
-            let Some(path) = self.links.path_for_document(&authority, &document_id) else {
-                return Ok(None);
-            };
-            let Some(index) = self.current_index() else { return Ok(None) };
-            Ok(index.books.iter().find(|book| book.available && book.path == path).map(BookItem::from))
+            let request_id = self.next_request();
+            self.import_jobs.send(ImportJob::LinkedBook { request_id, authority, document_id })?;
+            Ok(request_id)
+        })
+    }
+
+    /// Whether book `book_id` can be opened now: a linked book's lost folder or changed
+    /// file is checked on the import thread, away from the bridge dispatcher.
+    pub fn check_linked_book(&self, book_id: String) -> Result<u64, MobileError> {
+        self.guarded("Library::check_linked_book", || {
+            let request_id = self.next_request();
+            self.import_jobs.send(ImportJob::CheckLinkedBook { request_id, book_id })?;
+            Ok(request_id)
+        })
+    }
+
+    /// Saves a chosen folder before its first listing so every list includes it at once.
+    pub fn add_linked_folder(&self, folder: LinkedFolder) -> Result<u64, MobileError> {
+        self.guarded("Library::add_linked_folder", || {
+            let request_id = self.next_request();
+            self.import_jobs.send(ImportJob::AddLinkedFolder { request_id, folder })?;
+            Ok(request_id)
         })
     }
 
@@ -1950,6 +2012,33 @@ pub(crate) mod tests {
         })
     }
 
+    /// Home once it matches, starting from `seen`: an action's own events may
+    /// already hold it, and earlier, partial Homes can come first.
+    fn settled_home(
+        library: &Library,
+        mut seen: Vec<LibraryEvent>,
+        matches: impl Fn(&HomeSnapshot) -> bool,
+    ) -> HomeSnapshot {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            seen.extend(library.drain().expect("drain"));
+            let home = latest_home(&seen);
+            if let Some(home) = home.as_ref().filter(|home| matches(home)) {
+                return home.clone();
+            }
+            assert!(Instant::now() < deadline, "Home didn't settle; last {home:?}");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    fn other_ids(home: &HomeSnapshot) -> Vec<String> {
+        home.others.iter().map(|book| book.book.id.clone()).collect()
+    }
+
+    fn current_is(home: &HomeSnapshot, id: &str) -> bool {
+        home.current.as_ref().is_some_and(|book| book.book.id == id)
+    }
+
     fn apply_action(
         library: &Library,
         action: BookAction,
@@ -2100,60 +2189,37 @@ pub(crate) mod tests {
         app.store.save_book(&d, &test_state("d", 65, 300)).unwrap();
         app.store.save_book(&e, &test_state("e", 80, 4321)).unwrap();
         library.worker.refresh_home();
-        let events = wait_event(&library, |event| {
-            matches!(
-                event,
-                LibraryEvent::Home { home }
-                    if home.current.as_ref().is_some_and(|book| book.book.id == a)
-            )
+        // Pins lead (newest pin first), then recents; the row stops at three
+        // and never repeats the current book.
+        let home = settled_home(&library, Vec::new(), |home| {
+            current_is(home, &a) && other_ids(home) == [c.clone(), b.clone(), e.clone()]
         });
-        let home = latest_home(&events).expect("home update");
-        let ids = |books: &[HomeBook]| books.iter().map(|book| book.book.id.clone()).collect::<Vec<_>>();
-        assert_eq!(home.current.as_ref().map(|book| book.book.id.as_str()), Some(a.as_str()));
         assert_eq!(home.current.as_ref().unwrap().progress, 1234);
         assert!(!home.current.as_ref().unwrap().pinned);
         assert!(home.current.as_ref().unwrap().started);
-        // Pins lead (newest pin first), then recents; the row stops at three
-        // and never repeats the current book.
-        assert_eq!(ids(&home.others), [c.clone(), b.clone(), e.clone()]);
         let c_entry = home.others.iter().find(|book| book.book.id == c).unwrap();
         assert!(c_entry.pinned && c_entry.finished && c_entry.started);
         let b_entry = home.others.iter().find(|book| book.book.id == b).unwrap();
         assert!(b_entry.pinned && !b_entry.finished);
         let e_entry = home.others.iter().find(|book| book.book.id == e).unwrap();
         assert!(!e_entry.pinned && !e_entry.finished && e_entry.progress == 4321);
-        assert!(!home.others.iter().any(|book| book.book.id == a));
 
         // Without the older pin, recents follow by last opened.
         let mut state_b = app.store.book(&b);
         state_b.pinned_at = 0;
         app.store.save_book(&b, &state_b).unwrap();
         library.worker.refresh_home();
-        let events = wait_event(&library, |event| {
-            matches!(
-                event,
-                LibraryEvent::Home { home }
-                    if home.others.iter().map(|book| book.book.id.clone()).collect::<Vec<_>>() == [c.clone(), e.clone(), d.clone()]
-            )
-        });
-        assert_eq!(ids(&latest_home(&events).unwrap().others), [c.clone(), e.clone(), d.clone()]);
+        settled_home(&library, Vec::new(), |home| other_ids(home) == [c.clone(), e.clone(), d.clone()]);
 
         // A pinned current book shows in the hero only, not repeated in others.
         let mut pinned_current = app.store.book(&a);
         pinned_current.pinned_at = 40;
         app.store.save_book(&a, &pinned_current).unwrap();
         library.worker.refresh_home();
-        let events = wait_event(&library, |event| {
-            matches!(
-                event,
-                LibraryEvent::Home { home }
-                    if home.current.as_ref().is_some_and(|book| book.book.id == a && book.pinned)
-            )
+        settled_home(&library, Vec::new(), |home| {
+            home.current.as_ref().is_some_and(|book| book.book.id == a && book.pinned)
+                && other_ids(home) == [c.clone(), e.clone(), d.clone()]
         });
-        let home = latest_home(&events).expect("home update");
-        assert!(home.current.as_ref().unwrap().pinned);
-        assert_eq!(ids(&home.others), [c, e, d.clone()]);
-        assert!(!home.others.iter().any(|book| book.book.id == a));
     }
 
     #[test]
@@ -2197,30 +2263,19 @@ pub(crate) mod tests {
             app.store.save_book(id, &test_state(&format!("p{i}"), (i as u64 + 1) * 10, 100 * (i as u32 + 1))).unwrap();
         }
         library.worker.refresh_home();
-        let ids_of = |home: &HomeSnapshot| home.others.iter().map(|book| book.book.id.clone()).collect::<Vec<_>>();
-        wait_event(&library, |event| {
-            matches!(
-                event,
-                LibraryEvent::Home { home }
-                    if home.current.as_ref().is_some_and(|book| book.book.id == ids[7])
-                        && ids_of(home) == [ids[6].clone(), ids[5].clone(), ids[4].clone()]
-            )
+        settled_home(&library, Vec::new(), |home| {
+            current_is(home, &ids[7]) && other_ids(home) == [ids[6].clone(), ids[5].clone(), ids[4].clone()]
         });
 
         // Finishing the resume book and the next two leaves a row that must be
         // refilled from older books outside the bounded quick summary.
+        let mut seen = Vec::new();
         for id in [&ids[7], &ids[6], &ids[5]] {
-            apply_action(&library, BookAction::MarkFinished, std::slice::from_ref(id));
+            seen.extend(apply_action(&library, BookAction::MarkFinished, std::slice::from_ref(id)).1);
         }
-        let events = wait_event(&library, |event| {
-            matches!(
-                event,
-                LibraryEvent::Home { home }
-                    if home.current.as_ref().is_some_and(|book| book.book.id == ids[4])
-                        && ids_of(home) == [ids[3].clone(), ids[2].clone(), ids[1].clone()]
-            )
+        settled_home(&library, seen, |home| {
+            current_is(home, &ids[4]) && other_ids(home) == [ids[3].clone(), ids[2].clone(), ids[1].clone()]
         });
-        assert_eq!(ids_of(&latest_home(&events).unwrap()), [ids[3].clone(), ids[2].clone(), ids[1].clone()]);
     }
 
     #[test]
@@ -2242,16 +2297,10 @@ pub(crate) mod tests {
             wait_event(&library, |event| matches!(event, LibraryEvent::Home { home } if home.current.is_some()));
         let offered = latest_home(&events).unwrap().current.unwrap().book.id;
         let other = if offered == a { b.clone() } else { a.clone() };
-        apply_action(&library, BookAction::HideFromHome, std::slice::from_ref(&offered));
-        wait_event(&library, |event| {
-            matches!(
-                event,
-                LibraryEvent::Home { home }
-                    if home.current.as_ref().is_some_and(|book| book.book.id == other)
-            )
-        });
-        apply_action(&library, BookAction::HideFromHome, std::slice::from_ref(&other));
-        wait_event(&library, |event| matches!(event, LibraryEvent::Home { home } if home.current.is_none()));
+        let (_, seen, _) = apply_action(&library, BookAction::HideFromHome, std::slice::from_ref(&offered));
+        settled_home(&library, seen, |home| current_is(home, &other));
+        let (_, seen, _) = apply_action(&library, BookAction::HideFromHome, std::slice::from_ref(&other));
+        settled_home(&library, seen, |home| home.current.is_none());
     }
 
     #[test]
@@ -2273,19 +2322,10 @@ pub(crate) mod tests {
         let finished = app.store.book(&b);
         assert!(finished.finished && finished.pinned());
         library.worker.refresh_home();
-        let events = wait_event(&library, |event| {
-            matches!(
-                event,
-                LibraryEvent::Home { home }
-                    if home.current.as_ref().is_some_and(|book| book.book.id == a && !book.started)
-                        && home.others.iter().any(|entry| {
-                            entry.book.id == b && entry.pinned && entry.finished
-                        })
-            )
+        settled_home(&library, Vec::new(), |home| {
+            home.current.as_ref().is_some_and(|book| book.book.id == a && !book.started)
+                && matches!(home.others.as_slice(), [entry] if entry.book.id == b && entry.pinned && entry.finished)
         });
-        let home = latest_home(&events).unwrap();
-        assert_eq!(home.current.unwrap().book.id, a);
-        assert!(!home.others.iter().any(|entry| entry.book.id == a));
     }
 
     #[test]
@@ -2301,16 +2341,10 @@ pub(crate) mod tests {
                     if home.current.as_ref().is_some_and(|book| book.book.id == a)
             )
         });
-        apply_action(&library, BookAction::Pin, std::slice::from_ref(&a));
-        let events = wait_event(&library, |event| {
-            matches!(
-                event,
-                LibraryEvent::Home { home }
-                    if home.current.as_ref().is_some_and(|book| book.book.id == a && book.pinned)
-            )
+        let (_, seen, _) = apply_action(&library, BookAction::Pin, std::slice::from_ref(&a));
+        settled_home(&library, seen, |home| {
+            home.current.as_ref().is_some_and(|book| book.book.id == a && book.pinned) && home.others.is_empty()
         });
-        let home = latest_home(&events).unwrap();
-        assert!(home.others.iter().all(|entry| entry.book.id != a));
     }
 
     #[test]
@@ -2338,15 +2372,13 @@ pub(crate) mod tests {
         let (_, events, error) = apply_action(&library, BookAction::Pin, std::slice::from_ref(&d));
         assert_eq!(error, Some(BookActionError::PinLimit));
         assert!(!app.store.book(&d).pinned());
-        let other_ids = |home: &HomeSnapshot| home.others.iter().map(|book| book.book.id.clone()).collect::<Vec<_>>();
-        let home = latest_home(&events).unwrap();
-        assert_eq!(other_ids(&home), [c.clone(), b.clone(), a.clone()]);
+        settled_home(&library, events, |home| other_ids(home) == [c.clone(), b.clone(), a.clone()]);
 
         // Hiding clears the pin; Undo restores hidden and the exact pin order.
         let (hide_request, events, _) = apply_action(&library, BookAction::HideFromHome, std::slice::from_ref(&a));
         let hidden = app.store.book(&a);
         assert!(hidden.hidden_from_continue && hidden.pinned_at == 0);
-        assert_eq!(other_ids(&latest_home(&events).unwrap()), [c.clone(), b.clone()]);
+        settled_home(&library, events, |home| other_ids(home) == [c.clone(), b.clone()]);
         let (events, error) = undo_action(&library, hide_request);
         assert_eq!(error, None);
         assert!(events.iter().any(|event| matches!(
@@ -2355,7 +2387,7 @@ pub(crate) mod tests {
         )));
         let restored = app.store.book(&a);
         assert_eq!(restored.status_fields(), before_a.status_fields());
-        assert_eq!(other_ids(&latest_home(&events).unwrap()), [c.clone(), b.clone(), a.clone()]);
+        settled_home(&library, events, |home| other_ids(home) == [c.clone(), b.clone(), a.clone()]);
 
         // Finishing keeps a pin; giving up clears it and skips finished books
         // in a batch. Undo restores status and pins without touching a newer place.
@@ -2387,11 +2419,10 @@ pub(crate) mod tests {
             (after.position.0.as_str(), after.page, after.progress, after.last_opened),
             ("moved on", 9, 9999, 500)
         );
-        let home = latest_home(&events).unwrap();
-        assert_eq!(home.current.as_ref().map(|book| book.book.id.as_str()), Some(a.as_str()));
-        assert!(home.current.as_ref().unwrap().pinned);
-        assert_eq!(other_ids(&home), [c, b, d]);
-        assert!(!home.others.iter().any(|book| book.book.id == a));
+        settled_home(&library, events, |home| {
+            home.current.as_ref().is_some_and(|book| book.book.id == a && book.pinned)
+                && other_ids(home) == [c.clone(), b.clone(), d.clone()]
+        });
     }
 
     #[test]
@@ -2425,9 +2456,9 @@ pub(crate) mod tests {
         assert_eq!(changed, [b.clone(), c.clone()]);
         assert!(!app.store.book(&b).pinned());
         assert!(!app.store.book(&c).pinned());
-        let home = latest_home(&events).unwrap();
-        assert_eq!(home.others.iter().map(|book| book.book.id.clone()).collect::<Vec<_>>(), [b.clone(), c.clone()]);
-        assert!(home.others.iter().all(|book| !book.pinned));
+        settled_home(&library, events, |home| {
+            other_ids(home) == [b.clone(), c.clone()] && home.others.iter().all(|book| !book.pinned)
+        });
 
         let (events, error) = undo_action(&library, unpin_request);
         assert_eq!(error, None);
@@ -2442,9 +2473,9 @@ pub(crate) mod tests {
             })
             .unwrap();
         assert_eq!(changed, [b.clone(), c.clone()]);
-        let home = latest_home(&events).unwrap();
-        assert_eq!(home.others.iter().map(|book| book.book.id.clone()).collect::<Vec<_>>(), [c, b]);
-        assert!(home.others.iter().all(|book| book.pinned));
+        settled_home(&library, events, |home| {
+            other_ids(home) == [c.clone(), b.clone()] && home.others.iter().all(|book| book.pinned)
+        });
     }
 
     #[test]

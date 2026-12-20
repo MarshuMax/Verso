@@ -103,9 +103,33 @@ class FirstLaunchViewModelTest {
         viewModel.chooseFolder { linked = true }
         advanceUntilIdle()
         assertEquals(listOf<List<LinkedFolder>?>(listOf(folder)), core.linkedScans)
+        assertEquals(listOf(folder), core.savedFolders)
         assertEquals(false, viewModel.state.value.show)
         assertEquals(true, core.phoneSettings.firstLaunchDone)
         assertTrue(linked)
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun completingWhileTheLibraryIsStillLoadingKeepsTheWelcomeScreenGone() = runTest(dispatcher) {
+        val core = FakeVersoCore().apply {
+            librarySnapshot.value = LibrarySnapshot(
+                revision = 0,
+                partial = true,
+                cached = false,
+                books = emptyList(),
+            )
+        }
+        val viewModel = FirstLaunchViewModel(core, FakeImporter(), SettingsStore(core))
+        advanceUntilIdle()
+        assertNull(viewModel.state.value.show)
+        viewModel.folderLinked()
+        advanceUntilIdle()
+        assertEquals(false, viewModel.state.value.show)
+        core.librarySnapshot.value = LibrarySnapshot(revision = 0, partial = false, cached = false, books = emptyList())
+        advanceUntilIdle()
+        assertEquals(false, viewModel.state.value.show)
+        assertEquals(true, core.phoneSettings.firstLaunchDone)
         viewModel.viewModelScope.cancel()
     }
 

@@ -331,7 +331,8 @@ fun App(
                         settingsState.page,
                         settingsState.depth,
                     )
-                    val importing = importState.progress != null || importState.summary != null || importState.notice != null
+                    val importing = importState.progress != null || importState.summary != null ||
+                        importState.notice != null || importState.reconnect != null
                     val modal = importing || readerState.failure != null
                     val firstLaunchShow = firstLaunchState.show
                     val covered = modal || firstLaunchShow != false || target.destination == Destination.Dictionaries ||
@@ -584,6 +585,8 @@ fun App(
                             onDismissSummary = importViewModel::dismissSummary,
                             onCancelProgress = importViewModel::cancelBatch,
                             onNoticeShown = importViewModel::noticeShown,
+                            onReconnect = importViewModel::reconnect,
+                            onCancelReconnect = importViewModel::cancelReconnect,
                         )
                     }
                     if (linkFailed) {

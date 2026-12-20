@@ -24,8 +24,9 @@ use verso_core::library::{Book, Cover, PathChange};
 use verso_core::lock::MutexExt;
 use verso_core::store::atomic;
 
-use super::{Directory, LinkFailure, LinkedDocument, LinkedListing, Links, Route, invalid};
+use super::{Directory, LinkFailure, LinkedDocument, LinkedFolder, LinkedListing, Links, Route, invalid};
 use crate::import::{self, Unread};
+use crate::library::{BookItem, LinkedBookCheck};
 use crate::{ImportError, LibraryEvent};
 
 /// Books read since the last save are saved together this often, the first at
@@ -105,6 +106,55 @@ impl Discovery {
             reading: false,
             stops,
         }
+    }
+
+    /// Saves a newly picked folder before its first listing, so every list includes it
+    /// even if the app stops before a batch arrives.
+    pub(crate) fn add_folder(&self, folder: LinkedFolder) -> Result<(), ImportError> {
+        let live = self.links.directory().map_err(invalid)?;
+        let mut directory = live.lock_unpoisoned().clone();
+        let mut changed = false;
+        {
+            let folders = &mut Arc::make_mut(&mut directory).folders;
+            match folders.iter_mut().find(|existing| existing.uri == folder.uri) {
+                Some(existing) if *existing != folder => {
+                    *existing = folder;
+                    changed = true;
+                }
+                Some(_) => {}
+                None => {
+                    folders.push(folder);
+                    changed = true;
+                }
+            }
+        }
+        if changed {
+            Self::persist(&self.links, &directory)?;
+        }
+        Ok(())
+    }
+
+    /// The available linked book that shows the provider document, if any. Runs on the
+    /// import thread, which also owns reading `linked.json`.
+    pub(crate) fn linked_book_for(&mut self, request_id: u64, authority: &str, document_id: &str) {
+        let book = self.links.path_for_document(authority, document_id).and_then(|path| {
+            let index = self.worker.current();
+            index.books.iter().find(|book| book.available && book.path == path).map(BookItem::from)
+        });
+        (self.post)(LibraryEvent::LinkedBook { request_id, book });
+    }
+
+    /// Checks off the bridge dispatcher whether a linked book can be opened, naming
+    /// a folder that lost access or the folders to scan again when its file changed.
+    pub(crate) fn check_linked_book(&mut self, request_id: u64, book_id: &str) {
+        let index = self.worker.current();
+        let check = index
+            .books
+            .iter()
+            .find(|book| book.available && book.id == book_id)
+            .filter(|book| source::is_linked(&book.path))
+            .map_or(LinkedBookCheck::Open, |book| check_open(&self.links, &book.path));
+        (self.post)(LibraryEvent::LinkedCheck { request_id, check });
     }
 
     /// Goes on reading what the last run only added by name, and retires books whose
@@ -193,6 +243,7 @@ impl Discovery {
         let mut directory = live.lock_unpoisoned().clone();
         let mut changed = false;
         let mut missing = Vec::new();
+        let mut missing_set = HashSet::new();
         {
             let dir = Arc::make_mut(&mut directory);
             if let Some(index) = dir.folders.iter().position(|folder| folder.uri == uri) {
@@ -211,7 +262,9 @@ impl Discovery {
             }
             for path in removed {
                 dir.routes.remove(&path);
-                missing.push(path);
+                if missing_set.insert(path.clone()) {
+                    missing.push(path);
+                }
             }
         }
         let index = self.worker.current_for_edit().map_err(invalid)?;
@@ -219,13 +272,18 @@ impl Discovery {
             if book.available
                 && source::is_linked(&book.path)
                 && !directory.routes.contains_key(&book.path)
-                && !missing.contains(&book.path)
+                && missing_set.insert(book.path.clone())
             {
                 missing.push(book.path.clone());
             }
         }
         if changed || !missing.is_empty() {
-            self.save(&directory, Vec::new(), missing)?;
+            Self::persist(&links, &directory)?;
+            // linked.json is saved, so the unlink is done. resume() retires books
+            // whose index update was cut short the next time the app starts.
+            if let Err(error) = Self::save_books(&self.worker, Vec::new(), missing) {
+                log::warn!("unlinking a folder: linked.json was saved but the library index was not: {error}");
+            }
         }
         Ok(())
     }
@@ -606,15 +664,20 @@ impl Discovery {
         (self.post)(LibraryEvent::LinkedRead { remaining: self.queue.len() as u64, failures, error });
     }
 
-    /// Saves the routes, then the books that need them.
-    fn save(&self, directory: &Arc<Directory>, incoming: Incoming, missing: Vec<PathBuf>) -> Result<(), ImportError> {
-        let links = &self.links;
+    /// Writes the routes file when it changed and takes the new directory into use.
+    fn persist(links: &Links, directory: &Arc<Directory>) -> Result<(), ImportError> {
         let live = links.directory().map_err(invalid)?;
         if **live.lock_unpoisoned() != **directory {
             atomic(&links.file, &**directory).map_err(invalid)?;
             links.stale.lock_unpoisoned().retain(|path| directory.routes.contains_key(path));
             *live.lock_unpoisoned() = directory.clone();
         }
+        Ok(())
+    }
+
+    /// Saves the routes, then the books that need them.
+    fn save(&self, directory: &Arc<Directory>, incoming: Incoming, missing: Vec<PathBuf>) -> Result<(), ImportError> {
+        Self::persist(&self.links, directory)?;
         Self::save_books(&self.worker, incoming, missing)
     }
 
@@ -706,4 +769,24 @@ fn unread(book: &Book) -> bool {
 
 fn failure(key: &Key, document: &LinkedDocument, error: ImportError) -> LinkFailure {
     LinkFailure { authority: key.0.clone(), id: key.1.clone(), name: document.name.clone(), error }
+}
+
+/// Whether a linked book opens now, lost its folder's access, or changed since its listing.
+fn check_open(links: &Links, path: &Path) -> LinkedBookCheck {
+    match source::open(path) {
+        Ok(_) => LinkedBookCheck::Open,
+        Err(error) if error.kind() == io::ErrorKind::PermissionDenied => LinkedBookCheck::LostAccess {
+            folder: links.folder_for_path(path).or_else(|| links.folders_of(path).into_iter().next()),
+        },
+        Err(error) if error.kind() == io::ErrorKind::StaleNetworkFileHandle => {
+            let mut folders = links.folders_of(path);
+            if folders.is_empty()
+                && let Some(folder) = links.folder_for_path(path)
+            {
+                folders.push(folder);
+            }
+            LinkedBookCheck::Changed { folders }
+        }
+        Err(_) => LinkedBookCheck::Open,
+    }
 }

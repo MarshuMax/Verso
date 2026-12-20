@@ -9,6 +9,17 @@ data class LinkedFolder(
     val label: String,
 )
 
+/** Whether a matched linked book can open now, and what to do first if it can't. */
+sealed interface LinkedBookCheck {
+    data object Open : LinkedBookCheck
+
+    /** Its file changed since the last scan: list these folders again before opening it. */
+    data class Changed(val folders: List<LinkedFolder>) : LinkedBookCheck
+
+    /** Access to the folder that shows it was lost: reconnect it before opening the book. */
+    data class LostAccess(val folder: LinkedFolder?) : LinkedBookCheck
+}
+
 /** Looking through the chosen folders for books: the running scan, or the last one. */
 data class LinkedScan(
     val running: Boolean = false,
