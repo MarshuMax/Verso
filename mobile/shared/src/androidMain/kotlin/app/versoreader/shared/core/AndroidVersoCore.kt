@@ -187,6 +187,10 @@ class AndroidVersoCore(
     private var deferringSnapshot = false
 
     private val linkedLibrary = object : LinkedLibrary {
+        override suspend fun beginScan() {
+            onDispatcher { library?.beginLinkedScan() }
+        }
+
         override suspend fun folders(): List<LinkedFolder> = onDispatcher {
             try {
                 library?.linkedFolders()?.map { it.toModel() }
@@ -1307,6 +1311,7 @@ class AndroidVersoCore(
                 is RustLibraryEvent.Unlinked -> pendingUnlinks.remove(event.requestId.toLong())?.let {
                     if (it.isActive) it.resume(event.error == null)
                 }
+                RustLibraryEvent.LinkedRescan -> scanner?.scan(null, retry = true, automatic = true)
                 is RustLibraryEvent.LinkedRead ->
                     scanner?.onRead(event.remaining.toLong(), event.failures.map { it.toModel() }, event.error?.toModel())
                 is RustLibraryEvent.Imported -> {
@@ -1924,7 +1929,7 @@ private fun RustLibraryEvent.toModel(): LibraryEvent = when (this) {
     is RustLibraryEvent.Listing -> LibraryEvent.Listing(requestId.toLong(), listing.toModel())
     is RustLibraryEvent.ScopeBooks -> LibraryEvent.ScopeBooks(requestId.toLong(), books.map { it.toModel() })
     is RustLibraryEvent.Details -> LibraryEvent.Details(requestId.toLong(), details.toModel())
-    is RustLibraryEvent.Linked, is RustLibraryEvent.LinkedRead, is RustLibraryEvent.Imported,
+    RustLibraryEvent.LinkedRescan, is RustLibraryEvent.Linked, is RustLibraryEvent.LinkedRead, is RustLibraryEvent.Imported,
     is RustLibraryEvent.ImportFailed, is RustLibraryEvent.Unlinked, is RustLibraryEvent.LinkedBook,
     is RustLibraryEvent.LinkedCheck, is RustLibraryEvent.LinkedFolderSaved,
     -> error("import replies are handled directly")

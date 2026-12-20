@@ -106,7 +106,7 @@ class AndroidBookSource(internal val resolver: ContentResolver) : BookSource {
 
     private fun queryDocument(treeUri: String, documentId: String, writable: Boolean): ProviderDocument? =
         resolver.query(document(treeUri, documentId), DOCUMENT_COLUMNS, null, null, null)?.use { cursor ->
-            if (!cursor.moveToFirst()) return null
+            if (cursor.count != 1 || !cursor.moveToFirst()) return null
             readDocument(cursor, documentId, writable)
         }
 
@@ -121,23 +121,30 @@ class AndroidBookSource(internal val resolver: ContentResolver) : BookSource {
                 ?: return ProviderListing(emptyList(), ProviderProblem.MISSING)
             cursor.use {
                 val extras = cursor.extras
-                var problem = when {
+                val problem = when {
                     extras?.getBoolean(DocumentsContract.EXTRA_LOADING) == true -> ProviderProblem.LOADING
                     extras?.getString(DocumentsContract.EXTRA_ERROR) != null -> ProviderProblem.PARTIAL
                     else -> null
                 }
                 val writable = canWrite(treeUri)
                 val ids = HashSet<String>()
-                var rows = 0
-                val documents = ArrayList<ProviderDocument>(cursor.count.coerceIn(0, MAX_CHILDREN))
+                val count = cursor.count
+                if (count !in 0..MAX_CHILDREN) return ProviderListing(emptyList(), ProviderProblem.PARTIAL)
+                var bytes = 0
+                val documents = ArrayList<ProviderDocument>(count)
                 while (cursor.moveToNext()) {
-                    rows += 1
-                    if (rows > MAX_CHILDREN) return ProviderListing(emptyList(), ProviderProblem.PARTIAL)
+                    if (documents.size >= count) return ProviderListing(emptyList(), ProviderProblem.PARTIAL)
                     val document = readDocument(cursor, null, writable)
                     if (document == null || !ids.add(document.id)) {
                         return ProviderListing(emptyList(), ProviderProblem.PARTIAL)
                     }
+                    bytes += document.id.encodeToByteArray().size + document.name.encodeToByteArray().size +
+                        (document.mimeType?.encodeToByteArray()?.size ?: 0)
+                    if (bytes > MAX_LIST_BYTES) return ProviderListing(emptyList(), ProviderProblem.PARTIAL)
                     documents += document
+                }
+                if (documents.size != count || cursor.count != count) {
+                    return ProviderListing(emptyList(), ProviderProblem.PARTIAL)
                 }
                 // An empty folder must really be there, not a missing provider answer.
                 if (documents.isEmpty() && !isFolder(client, tree, documentId)) {
@@ -178,10 +185,11 @@ class AndroidBookSource(internal val resolver: ContentResolver) : BookSource {
             return if (index < 0 || cursor.isNull(index)) null else cursor.getLong(index)
         }
         val id = text(Document.COLUMN_DOCUMENT_ID) ?: fallbackId ?: return null
-        if (id.isEmpty()) return null
+        if (id.isEmpty() || id.length > MAX_ID || (fallbackId != null && id != fallbackId)) return null
         val name = text(Document.COLUMN_DISPLAY_NAME) ?: return null
-        if (!validName(name)) return null
+        if (name.length > MAX_NAME || !validName(name)) return null
         val mime = text(Document.COLUMN_MIME_TYPE)
+        if (mime != null && mime.length > MAX_MIME) return null
         val flags = number(Document.COLUMN_FLAGS)?.toInt() ?: 0
         return ProviderDocument(
             id = id,
@@ -258,7 +266,9 @@ class AndroidBookSource(internal val resolver: ContentResolver) : BookSource {
             if (uri == null) {
                 ProviderMutation(null, ProviderProblem.UNSUPPORTED)
             } else {
-                ProviderMutation(DocumentsContract.getDocumentId(uri), null)
+                val id = DocumentsContract.getDocumentId(uri)
+                if (id.length in 1..MAX_ID) ProviderMutation(id, null)
+                else ProviderMutation(null, ProviderProblem.PARTIAL)
             }
         } catch (_: SecurityException) {
             ProviderMutation(null, ProviderProblem.ACCESS)
@@ -274,6 +284,10 @@ class AndroidBookSource(internal val resolver: ContentResolver) : BookSource {
     }
 
     private companion object {
+        const val MAX_ID = 8192
+        const val MAX_NAME = 1024
+        const val MAX_MIME = 256
+        const val MAX_LIST_BYTES = 8 * 1024 * 1024
         const val MAX_CHILDREN = 10_000
         val DOCUMENT_COLUMNS = arrayOf(
             Document.COLUMN_DOCUMENT_ID,

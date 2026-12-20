@@ -7,7 +7,11 @@
 //! and reconciles the identities it really finds with linked.json and the
 //! library index, so a partial failure or a provider that changes document IDs
 //! keeps each book's reading data. The last rename or move is kept in memory
-//! for one safe Undo; a restart starts with none.
+//! for one safe Undo. A restart starts with none.
+//!
+//! All provider calls, including reads from returned descriptors, share
+//! core's bounded background slots. An interrupted mutation keeps its
+//! guard until it returns and blocks edits through the next fresh scan.
 
 use std::collections::{HashMap, HashSet};
 use std::fs::File;
@@ -154,8 +158,119 @@ fn validate_children(documents: Vec<ProviderDocument>) -> OpResult<Vec<ProviderD
     Ok(documents)
 }
 
-fn source_of(links: &Links) -> OpResult<Arc<dyn BookSource>> {
-    links.book_source().ok_or(LinkedFileError::NotLinked)
+struct Provider {
+    links: Arc<Links>,
+    source: Arc<dyn BookSource>,
+    post: Arc<dyn Fn(crate::LibraryEvent) + Send + Sync>,
+    failed: std::cell::Cell<bool>,
+    stops: u64,
+    requested_scan: std::cell::Cell<bool>,
+}
+
+// A late mutation cannot be cancelled. Its reply guard stays with the
+// provider until it returns, then requests discovery even if the waiting
+// import job has long since moved on.
+struct MutationGuard {
+    links: Arc<Links>,
+    uri: String,
+    post: Arc<dyn Fn(crate::LibraryEvent) + Send + Sync>,
+}
+
+impl Drop for MutationGuard {
+    fn drop(&mut self) {
+        if !self.uri.is_empty() {
+            *self.links.recovery.lock_unpoisoned() = Some(super::Recovery::Returned(std::mem::take(&mut self.uri)));
+            (self.post)(crate::LibraryEvent::LinkedRescan);
+        }
+    }
+}
+
+impl Provider {
+    fn call<T: Send + 'static>(&self, call: impl FnOnce(&dyn BookSource) -> T + Send + 'static) -> OpResult<T> {
+        if self.failed.get() || self.links.recovery.lock_unpoisoned().is_some() {
+            return Err(LinkedFileError::Unverifiable);
+        }
+        let source = self.source.clone();
+        core_source::background(&self.links.prefix, &|| self.links.stops() != self.stops, move || call(&*source))
+            .map_err(|error| {
+                self.failed.set(true);
+                failed(error)
+            })
+    }
+
+    fn mutate(
+        &self,
+        uri: &str,
+        call: impl FnOnce(&dyn BookSource, String) -> super::ProviderMutation + Send + 'static,
+    ) -> OpResult<super::ProviderMutation> {
+        if self.failed.get() || self.links.recovery.lock_unpoisoned().is_some() {
+            return Err(LinkedFileError::Unverifiable);
+        }
+        *self.links.recovery.lock_unpoisoned() = Some(super::Recovery::Running);
+        let guard = MutationGuard { links: self.links.clone(), uri: uri.to_owned(), post: self.post.clone() };
+        let source = self.source.clone();
+        let (reply, mut guard) =
+            core_source::background(&self.links.prefix, &|| self.links.stops() != self.stops, move || {
+                (call(&*source, guard.uri.clone()), guard)
+            })
+            .map_err(failed)?;
+        guard.uri.clear();
+        self.links.recovery.lock_unpoisoned().take();
+        Ok(reply)
+    }
+
+    fn check_undo_folder(
+        &self,
+        directory: &Directory,
+        index: &LibraryIndex,
+        uri: &str,
+        rel: &[String],
+        id: &str,
+    ) -> OpResult<()> {
+        let files = walk_tree(self, uri, id)?;
+        for (path, route) in &directory.routes {
+            if route.grants.first().is_none_or(|grant| grant != uri) || !route.document.folders.starts_with(rel) {
+                continue;
+            }
+            let fingerprint =
+                index.books.iter().find(|b| b.available && b.path == *path).map(|b| b.fingerprint.as_str());
+            if self.links.stale.lock_unpoisoned().contains(path)
+                || match_moved_file(self, uri, route, &route.document.folders[rel.len()..], &files, fingerprint)
+                    .is_none_or(|file| file.doc.id != route.document.id)
+            {
+                self.links.mark_changed(path);
+                self.rescan();
+                return Err(LinkedFileError::Stale);
+            }
+        }
+        Ok(())
+    }
+
+    fn invalidate(&self, directory: &Directory, uri: &str, rel: &[String]) {
+        for (path, route) in &directory.routes {
+            if route.grants.first().is_some_and(|grant| grant == uri) && route.document.folders.starts_with(rel) {
+                self.links.mark_changed(path);
+            }
+        }
+        self.rescan();
+    }
+
+    fn rescan(&self) {
+        if self.links.recovery.lock_unpoisoned().is_none() && !self.requested_scan.replace(true) {
+            (self.post)(crate::LibraryEvent::LinkedRescan);
+        }
+    }
+}
+
+fn source_of(discovery: &Discovery) -> OpResult<Provider> {
+    Ok(Provider {
+        source: discovery.links.book_source().ok_or(LinkedFileError::NotLinked)?,
+        links: discovery.links.clone(),
+        post: discovery.post.clone(),
+        failed: false.into(),
+        stops: discovery.links.stops(),
+        requested_scan: false.into(),
+    })
 }
 
 fn directory_of(links: &Links) -> OpResult<Arc<Directory>> {
@@ -164,16 +279,18 @@ fn directory_of(links: &Links) -> OpResult<Arc<Directory>> {
     Ok(directory)
 }
 
-fn list_children(source: &dyn BookSource, tree_uri: &str, id: &str) -> OpResult<Vec<ProviderDocument>> {
-    let reply = source.document_children(tree_uri.to_owned(), id.to_owned());
+fn list_children(source: &Provider, tree_uri: &str, id: &str) -> OpResult<Vec<ProviderDocument>> {
+    let (uri, id) = (tree_uri.to_owned(), id.to_owned());
+    let reply = source.call(move |s| s.document_children(uri, id))?;
     if let Some(problem) = reply.problem {
         return Err(provider_error(problem));
     }
     validate_children(reply.documents)
 }
 
-fn root_document(source: &dyn BookSource, folder: &LinkedFolder) -> OpResult<ProviderDocument> {
-    let reply = source.root_document(folder.uri.clone());
+fn root_document(source: &Provider, folder: &LinkedFolder) -> OpResult<ProviderDocument> {
+    let uri = folder.uri.clone();
+    let reply = source.call(move |s| s.root_document(uri))?;
     if let Some(problem) = reply.problem {
         return Err(provider_error(problem));
     }
@@ -251,7 +368,7 @@ struct ResolvedFolder {
 }
 
 fn resolve_folder(
-    source: &dyn BookSource,
+    source: &Provider,
     folder: &LinkedFolder,
     root: &ProviderDocument,
     rel: &[String],
@@ -291,7 +408,7 @@ struct Located {
 }
 
 fn locate_folder(
-    source: &dyn BookSource,
+    source: &Provider,
     folder: &LinkedFolder,
     root: &ProviderDocument,
     rel: &[String],
@@ -314,9 +431,9 @@ struct TreeFile {
     doc: ProviderDocument,
 }
 
-fn walk_tree(source: &dyn BookSource, tree_uri: &str, folder_id: &str) -> OpResult<Vec<TreeFile>> {
+fn walk_tree(source: &Provider, tree_uri: &str, folder_id: &str) -> OpResult<Vec<TreeFile>> {
     fn walk(
-        source: &dyn BookSource,
+        source: &Provider,
         tree_uri: &str,
         folder_id: &str,
         inner: &mut Vec<String>,
@@ -437,7 +554,7 @@ fn add_removed_for_new_folder(index: &LibraryIndex, folder: &Path, empty_remove:
     }
 }
 
-fn chosen_root_ids(source: &dyn BookSource, directory: &Directory, chosen_uri: &str) -> OpResult<HashSet<String>> {
+fn chosen_root_ids(source: &Provider, directory: &Directory, chosen_uri: &str) -> OpResult<HashSet<String>> {
     let chosen = directory.folders.iter().find(|f| f.uri == chosen_uri).ok_or(LinkedFileError::NotLinked)?;
     // Document IDs are local to an authority. An unreadable sibling grant
     // could be a nested root, so do not assume it is safe to move.
@@ -450,7 +567,7 @@ fn chosen_root_ids(source: &dyn BookSource, directory: &Directory, chosen_uri: &
 }
 
 fn subtree_has_root(
-    source: &dyn BookSource,
+    source: &Provider,
     tree_uri: &str,
     folder_id: &str,
     roots: &HashSet<String>,
@@ -477,10 +594,11 @@ fn subtree_has_root(
 }
 
 fn ensure_not_protected_root(
-    source: &dyn BookSource,
+    source: &Provider,
     tree_uri: &str,
     entry: &ProviderDocument,
     roots: &HashSet<String>,
+    depth: usize,
 ) -> OpResult<()> {
     if roots.contains(&entry.id) {
         return Err(LinkedFileError::RootProtected);
@@ -490,50 +608,57 @@ fn ensure_not_protected_root(
     }
     let mut seen = HashSet::from([entry.id.clone()]);
     let mut entries = 0;
-    if subtree_has_root(source, tree_uri, &entry.id, roots, 0, &mut seen, &mut entries)? {
+    if subtree_has_root(source, tree_uri, &entry.id, roots, depth, &mut seen, &mut entries)? {
         return Err(LinkedFileError::RootProtected);
     }
     Ok(())
 }
 
-fn provider_fingerprint(source: &dyn BookSource, tree_uri: &str, id: &str) -> Option<String> {
-    let fd = source.open_book(tree_uri.to_owned(), id.to_owned());
-    if fd < 0 {
-        return None;
-    }
-    // SAFETY: Kotlin detached the descriptor for Rust to own and close.
-    let mut file = unsafe { File::from_raw_fd(fd) }.take(verso_core::library::intake::MAX_BOOK_BYTES + 1);
-    let mut hasher = Hasher::new();
-    let mut buffer = [0u8; 64 * 1024];
-    loop {
-        match file.read(&mut buffer) {
-            Ok(0) => break,
-            Ok(n) => hasher.update(&buffer[..n]),
-            Err(_) => return None,
-        }
-    }
-    (file.limit() != 0).then(|| hasher.finish())
+fn provider_fingerprint(source: &Provider, tree_uri: &str, id: &str) -> Option<String> {
+    let (uri, id) = (tree_uri.to_owned(), id.to_owned());
+    source
+        .call(move |s| {
+            let fd = s.open_book(uri, id);
+            if fd < 0 {
+                return None;
+            }
+            // SAFETY: Kotlin detached the descriptor for Rust to own and close.
+            let mut file = unsafe { File::from_raw_fd(fd) }.take(verso_core::library::intake::MAX_BOOK_BYTES + 1);
+            let mut hasher = Hasher::new();
+            let mut buffer = [0u8; 64 * 1024];
+            loop {
+                match file.read(&mut buffer) {
+                    Ok(0) => break,
+                    Ok(n) => hasher.update(&buffer[..n]),
+                    Err(_) => return None,
+                }
+            }
+            (file.limit() != 0).then(|| hasher.finish())
+        })
+        .ok()
+        .flatten()
 }
 
 fn match_moved_file<'a>(
-    source: &dyn BookSource,
+    source: &Provider,
     tree_uri: &str,
     route: &Route,
     tail_folders: &[String],
     subtree: &'a [TreeFile],
     old_fingerprint: Option<&str>,
 ) -> Option<&'a TreeFile> {
+    let old_fingerprint = old_fingerprint.filter(|fingerprint| !fingerprint.is_empty())?;
     if let Some(file) = subtree.iter().find(|file| file.doc.id == route.document.id) {
         let candidate = linked_doc(file.inner.clone(), &file.doc);
         if file.inner == tail_folders
             && candidate.name == route.document.name
             && same_linked_metadata(&candidate, &route.document)
+            && provider_fingerprint(source, tree_uri, &file.doc.id).as_deref() == Some(old_fingerprint)
         {
             return Some(file);
         }
         return None;
     }
-    let old_fingerprint = old_fingerprint.filter(|fingerprint| !fingerprint.is_empty())?;
     let candidates: Vec<&TreeFile> = subtree
         .iter()
         .filter(|file| {
@@ -545,7 +670,7 @@ fn match_moved_file<'a>(
         .collect();
     let mut matched = None;
     for file in candidates {
-        let Some(fingerprint) = provider_fingerprint(source, tree_uri, &file.doc.id) else { continue };
+        let fingerprint = provider_fingerprint(source, tree_uri, &file.doc.id)?;
         if fingerprint != old_fingerprint {
             continue;
         }
@@ -564,7 +689,7 @@ struct RouteMove {
 
 #[allow(clippy::too_many_arguments)]
 fn reconcile_moved_folder(
-    source: &dyn BookSource,
+    source: &Provider,
     links: &Links,
     directory: &mut Arc<Directory>,
     index: &LibraryIndex,
@@ -605,8 +730,11 @@ fn reconcile_moved_folder(
     let mut missing = Vec::new();
     for (old_path, route) in affected {
         let tail_folders = route.document.folders[old_rel.len()..].to_vec();
-        let old_fingerprint =
-            index.books.iter().find(|b| b.path == old_path && b.available).map(|b| b.fingerprint.clone());
+        let old_fingerprint = index
+            .books
+            .iter()
+            .find(|b| b.path == old_path && b.available && !links.stale.lock_unpoisoned().contains(&old_path))
+            .map(|b| b.fingerprint.clone());
         let matched = match_moved_file(source, chosen_uri, &route, &tail_folders, subtree, old_fingerprint.as_deref());
         let Some(file) = matched else {
             log::warn!("linked move: no verified document for {}", old_path.display());
@@ -661,7 +789,7 @@ struct FolderUpdate {
 
 #[allow(clippy::too_many_arguments)]
 fn reconcile_folder_update(
-    source: &dyn BookSource,
+    source: &Provider,
     discovery: &mut Discovery,
     directory: &mut Arc<Directory>,
     index: &LibraryIndex,
@@ -688,6 +816,9 @@ fn reconcile_folder_update(
     let mut queue_moves = HashMap::new();
     apply_route_moves(index, &route_moves, &mut incoming, &mut queue_moves);
     repath_queue(&mut discovery.queue, &queue_moves);
+    if !missing.is_empty() {
+        source.rescan();
+    }
     FolderUpdate { incoming, missing }
 }
 
@@ -710,22 +841,22 @@ fn create_folder(discovery: &mut Discovery, parent_path: &str, raw_name: &str) -
         Ok(value) => value,
         Err(error) => return FileOutcome::error(error),
     };
-    let source = match source_of(&links) {
+    let source = match source_of(discovery) {
         Ok(source) => source,
         Err(error) => return FileOutcome::error(error),
     };
-    let root = match root_document(&*source, &folder) {
+    let root = match root_document(&source, &folder) {
         Ok(root) => root,
         Err(error) => return FileOutcome::error(error),
     };
-    let parent = match resolve_folder(&*source, &folder, &root, &parent_rel) {
+    let parent = match resolve_folder(&source, &folder, &root, &parent_rel) {
         Ok(parent) => parent,
         Err(error) => return FileOutcome::error(error),
     };
     if !parent.caps.can_create_folder {
         return FileOutcome::error(LinkedFileError::Unsupported);
     }
-    let before = match list_children(&*source, &folder.uri, &parent.id) {
+    let before = match list_children(&source, &folder.uri, &parent.id) {
         Ok(children) => children,
         Err(error) => return FileOutcome::error(error),
     };
@@ -733,10 +864,15 @@ fn create_folder(discovery: &mut Discovery, parent_path: &str, raw_name: &str) -
     if check_children_name_collision(&before, &key) {
         return FileOutcome::error(LinkedFileError::AlreadyExists);
     }
-    let mutation = source.create_folder(folder.uri.clone(), parent.id.clone(), name.clone());
-    let after = match list_children(&*source, &folder.uri, &parent.id) {
+    let parent_id = parent.id.clone();
+    let mutation = match source.mutate(&folder.uri, move |s, uri| s.create_folder(uri, parent_id, name)) {
+        Ok(reply) => reply,
+        Err(error) => return FileOutcome::error(error),
+    };
+    let after = match list_children(&source, &folder.uri, &parent.id) {
         Ok(children) => children,
         Err(error) => {
+            source.rescan();
             return FileOutcome::error(mutation.problem.map_or(error, provider_error));
         }
     };
@@ -745,6 +881,7 @@ fn create_folder(discovery: &mut Discovery, parent_path: &str, raw_name: &str) -
         .as_deref()
         .and_then(|id| after.iter().find(|entry| entry.id == id && entry.folder && name_key(&entry.name) == key));
     let Some(created) = created else {
+        source.rescan();
         let error =
             mutation.problem.map(provider_error).unwrap_or_else(|| failed("the provider did not create the folder"));
         return FileOutcome::error(error);
@@ -794,7 +931,7 @@ fn apply_rename(
     discovery: &mut Discovery,
     directory: &mut Arc<Directory>,
     index: &LibraryIndex,
-    source: &dyn BookSource,
+    source: &Provider,
     folder: &LinkedFolder,
     parent_rel: &[String],
     parent_id: &str,
@@ -802,18 +939,26 @@ fn apply_rename(
     old_rel: &[String],
     requested_name: &str,
 ) -> OpResult<(RenameDone, FolderUpdate, HashSet<PathBuf>, HashSet<PathBuf>)> {
-    let mutation = source.rename_document(folder.uri.clone(), entry.id.clone(), requested_name.to_owned());
-    let problem = mutation.problem;
-    let after = list_children(source, &folder.uri, parent_id)?;
     let expected = name_key(requested_name);
-    let Some(renamed) = find_renamed_entry(&after, entry, mutation.document_id.as_deref(), &expected) else {
-        if let Some(problem) = problem {
-            return Err(provider_error(problem));
-        }
-        return Err(failed("the provider did not rename the folder"));
-    };
+    let fresh = locate_folder(source, folder, &root_document(source, folder)?, old_rel)?;
+    if fresh.entry != *entry || fresh.parent_id != parent_id {
+        return Err(LinkedFileError::Stale);
+    }
+    if fresh.siblings.iter().any(|e| e.id != entry.id && name_key(&e.name) == expected) {
+        return Err(LinkedFileError::AlreadyExists);
+    }
+    let id = entry.id.clone();
+    let name = requested_name.to_owned();
+    let result = (|| {
+        let mutation = source.mutate(&folder.uri, move |s, uri| s.rename_document(uri, id, name))?;
+        let after = list_children(source, &folder.uri, parent_id)?;
+        let renamed = find_renamed_entry(&after, entry, mutation.document_id.as_deref(), &expected)
+            .ok_or_else(|| mutation.problem.map(provider_error).unwrap_or(LinkedFileError::Unverifiable))?;
+        let subtree = walk_tree(source, &folder.uri, &renamed.id)?;
+        Ok((renamed, subtree))
+    })();
+    let (renamed, subtree) = result.inspect_err(|_| source.invalidate(directory, &folder.uri, old_rel))?;
     let new_rel: Vec<String> = parent_rel.iter().cloned().chain([renamed.name.clone()]).collect();
-    let subtree = walk_tree(source, &folder.uri, &renamed.id)?;
     let mut empty_remove = HashSet::new();
     let mut empty_add = HashSet::new();
     let update = reconcile_folder_update(
@@ -848,23 +993,25 @@ fn rename_folder(discovery: &mut Discovery, request_id: u64, folder_path: &str, 
     if rel.is_empty() {
         return FileOutcome::error(LinkedFileError::RootProtected);
     }
-    let source = match source_of(&links) {
+    let source = match source_of(discovery) {
         Ok(source) => source,
         Err(error) => return FileOutcome::error(error),
     };
-    let root = match root_document(&*source, &folder) {
+    let root = match root_document(&source, &folder) {
         Ok(root) => root,
         Err(error) => return FileOutcome::error(error),
     };
-    let located = match locate_folder(&*source, &folder, &root, &rel) {
+    let located = match locate_folder(&source, &folder, &root, &rel) {
         Ok(located) => located,
         Err(error) => return FileOutcome::error(error),
     };
-    let protected = match chosen_root_ids(&*source, &directory, &folder.uri) {
+    let protected = match chosen_root_ids(&source, &directory, &folder.uri) {
         Ok(ids) => ids,
         Err(error) => return FileOutcome::error(error),
     };
-    if let Err(error) = ensure_not_protected_root(&*source, &folder.uri, &located.entry, &protected) {
+    if let Err(error) =
+        ensure_not_protected_root(&source, &folder.uri, &located.entry, &protected, located.parent_rel.len() + 1)
+    {
         return FileOutcome::error(error);
     }
     let old_rel: Vec<String> = located.parent_rel.iter().cloned().chain([located.entry.name.clone()]).collect();
@@ -894,7 +1041,7 @@ fn rename_folder(discovery: &mut Discovery, request_id: u64, folder_path: &str, 
         discovery,
         &mut directory,
         &index,
-        &*source,
+        &source,
         &folder,
         &located.parent_rel,
         &located.parent_id,
@@ -905,6 +1052,7 @@ fn rename_folder(discovery: &mut Discovery, request_id: u64, folder_path: &str, 
         Ok(value) => value,
         Err(error) => return FileOutcome::error(error),
     };
+    let verified = update.missing.is_empty();
     if let Err(error) = commit(
         discovery,
         &directory,
@@ -917,7 +1065,7 @@ fn rename_folder(discovery: &mut Discovery, request_id: u64, folder_path: &str, 
         return FileOutcome::error(error);
     }
     let new_display = display_folder(&links, &folder.uri, &done.new_rel);
-    discovery.last_file_undo = Some((
+    discovery.last_file_undo = verified.then_some((
         request_id,
         UndoRecipe::Rename {
             tree_uri: folder.uri.clone(),
@@ -934,7 +1082,7 @@ fn rename_folder(discovery: &mut Discovery, request_id: u64, folder_path: &str, 
             result: LinkedFileTarget::Folder { path: new_display.to_string_lossy().into_owned() },
         }],
         failures: Vec::new(),
-        undo: Some(request_id),
+        undo: verified.then_some(request_id),
     })
 }
 
@@ -957,6 +1105,77 @@ struct MovePlan {
 }
 
 impl MovePlan {
+    fn verify_book(&self, source: &Provider, index: &LibraryIndex, id: &str) -> OpResult<()> {
+        let MovePlanKind::Book { book_id, route_path } = &self.kind else { return Ok(()) };
+        let book = index
+            .books
+            .iter()
+            .find(|b| b.available && b.path == *route_path && b.id == *book_id)
+            .ok_or(LinkedFileError::Stale)?;
+        if source.links.stale.lock_unpoisoned().contains(route_path)
+            || book.fingerprint.is_empty()
+            || provider_fingerprint(source, &self.chosen.uri, id).as_ref() != Some(&book.fingerprint)
+        {
+            source.links.mark_changed(route_path);
+            source.rescan();
+            return Err(LinkedFileError::Stale);
+        }
+        Ok(())
+    }
+
+    fn recheck(&self, source: &Provider, directory: &Directory, index: &LibraryIndex) -> OpResult<()> {
+        let uri = &self.chosen.uri;
+        let roots = chosen_root_ids(source, directory, uri)?;
+        ensure_not_protected_root(source, uri, &self.entry, &roots, self.dest_rel.len() + 1)?;
+        if self.restored_folder.is_some() {
+            let rel: Vec<_> = self.parent_rel.iter().cloned().chain([self.entry.name.clone()]).collect();
+            source.check_undo_folder(directory, index, uri, &rel, &self.doc_id)?;
+        }
+        self.verify_book(source, index, &self.doc_id)?;
+        let root = root_document(source, &self.chosen)?;
+        let parent = resolve_folder(source, &self.chosen, &root, &self.parent_rel)?;
+        let dest = resolve_folder(source, &self.chosen, &root, &self.dest_rel)?;
+        if parent.id != self.parent_id
+            || dest.id != self.dest_id
+            || !dest.caps.can_create_folder
+            || !list_children(source, uri, &parent.id)?.contains(&self.entry)
+        {
+            return Err(LinkedFileError::Stale);
+        }
+        if check_children_name_collision(&list_children(source, uri, &dest.id)?, &name_key(&self.entry.name)) {
+            return Err(LinkedFileError::AlreadyExists);
+        }
+        Ok(())
+    }
+
+    fn execute(&self, source: &Provider, index: &LibraryIndex) -> OpResult<(ProviderDocument, Vec<TreeFile>)> {
+        let uri = &self.chosen.uri;
+        let (id, from, to) = (self.doc_id.clone(), self.parent_id.clone(), self.dest_id.clone());
+        let mutation = source.mutate(uri, move |s, uri| s.move_document(uri, id, from, to))?;
+        let error = mutation.problem.map(provider_error).unwrap_or(LinkedFileError::Unverifiable);
+        let dest = list_children(source, uri, &self.dest_id)?;
+        if list_children(source, uri, &self.parent_id)?.iter().any(|d| d.id == self.doc_id) {
+            return Err(error);
+        }
+        let actual = find_moved_entry(&dest, &self.entry, mutation.document_id.as_deref())
+            .or_else(|| {
+                // Some providers throw after moving and changing IDs. A unique
+                // candidate still has to pass the byte check below.
+                if self.is_folder() || mutation.document_id.is_some() {
+                    return None;
+                }
+                let mut matches = dest
+                    .iter()
+                    .filter(|d| !d.folder && d.name == self.entry.name && same_document_metadata(d, &self.entry));
+                let first = matches.next()?;
+                matches.next().is_none().then(|| first.clone())
+            })
+            .ok_or(error)?;
+        self.verify_book(source, index, &actual.id)?;
+        let subtree = if self.is_folder() { walk_tree(source, uri, &actual.id)? } else { vec![] };
+        Ok((actual, subtree))
+    }
+
     fn is_folder(&self) -> bool {
         matches!(self.kind, MovePlanKind::Folder)
     }
@@ -974,7 +1193,7 @@ fn find_book_target(
     links: &Links,
     directory: &Directory,
     index: &LibraryIndex,
-    source: &dyn BookSource,
+    source: &Provider,
     chosen: &LinkedFolder,
     root: &ProviderDocument,
     id: &str,
@@ -1002,7 +1221,9 @@ fn find_book_target(
     if candidate.name != route.document.name || !same_linked_metadata(&candidate, &route.document) {
         return Err(LinkedFileError::Stale);
     }
-    let _ = links;
+    if links.stale.lock_unpoisoned().contains(&book.path) || route.authority != chosen.authority {
+        return Err(LinkedFileError::Stale);
+    }
     Ok((book.clone(), route.clone(), parent, entry))
 }
 
@@ -1037,15 +1258,15 @@ fn preflight_move(discovery: &mut Discovery, items: &[LinkedFileTarget], destina
     let links = discovery.links.clone();
     let directory = directory_of(&links)?;
     let (chosen, dest_rel) = split_folder(&links, &directory, destination)?;
-    let source = source_of(&links)?;
-    let root = root_document(&*source, &chosen)?;
-    let dest = resolve_folder(&*source, &chosen, &root, &dest_rel)?;
+    let source = source_of(discovery)?;
+    let root = root_document(&source, &chosen)?;
+    let dest = resolve_folder(&source, &chosen, &root, &dest_rel)?;
     if !dest.caps.can_create_folder {
         return Err(LinkedFileError::Unsupported);
     }
-    let dest_children = list_children(&*source, &chosen.uri, &dest.id)?;
+    let dest_children = list_children(&source, &chosen.uri, &dest.id)?;
     let index = discovery.worker.current_for_edit().map_err(failed)?;
-    let protected = chosen_root_ids(&*source, &directory, &chosen.uri)?;
+    let protected = chosen_root_ids(&source, &directory, &chosen.uri)?;
     let mut plans = Vec::new();
     for item in items {
         match item {
@@ -1057,8 +1278,14 @@ fn preflight_move(discovery: &mut Discovery, items: &[LinkedFileTarget], destina
                 if folder.uri != chosen.uri {
                     return Err(LinkedFileError::Unsupported);
                 }
-                let located = locate_folder(&*source, &chosen, &root, &rel)?;
-                ensure_not_protected_root(&*source, &chosen.uri, &located.entry, &protected)?;
+                let located = locate_folder(&source, &chosen, &root, &rel)?;
+                ensure_not_protected_root(
+                    &source,
+                    &chosen.uri,
+                    &located.entry,
+                    &protected,
+                    located.parent_rel.len().max(dest_rel.len()) + 1,
+                )?;
                 if !located.entry.capabilities.can_move {
                     return Err(LinkedFileError::Unsupported);
                 }
@@ -1088,7 +1315,7 @@ fn preflight_move(discovery: &mut Discovery, items: &[LinkedFileTarget], destina
             }
             LinkedFileTarget::Book { id } => {
                 let (book, route, parent, entry) =
-                    find_book_target(&links, &directory, &index, &*source, &chosen, &root, id)?;
+                    find_book_target(&links, &directory, &index, &source, &chosen, &root, id)?;
                 if !entry.capabilities.can_move {
                     return Err(LinkedFileError::Unsupported);
                 }
@@ -1152,7 +1379,7 @@ fn execute_move_plans(
 ) -> Executed {
     let MovePreflight { mut directory, index, plans, chosen } = preflight;
     let links = discovery.links.clone();
-    let source = match source_of(&links) {
+    let source = match source_of(discovery) {
         Ok(source) => source,
         Err(error) => return Executed { outcome: FileOutcome::error(error), undo: None },
     };
@@ -1164,14 +1391,6 @@ fn execute_move_plans(
             };
         }
     }
-    let mutations: Vec<_> = plans
-        .iter()
-        .map(|plan| {
-            source.move_document(chosen.uri.clone(), plan.doc_id.clone(), plan.parent_id.clone(), plan.dest_id.clone())
-        })
-        .collect();
-    let mut dest_lists: HashMap<String, Vec<ProviderDocument>> = HashMap::new();
-    let mut source_lists: HashMap<String, Vec<ProviderDocument>> = HashMap::new();
     let mut edits = Vec::new();
     let mut failures = Vec::new();
     let mut incoming: Vec<(Option<PathBuf>, Book)> = Vec::new();
@@ -1181,85 +1400,30 @@ fn execute_move_plans(
     let mut undo_items: Vec<UndoMove> = Vec::new();
     let mut emptied_parents: HashSet<Vec<String>> = HashSet::new();
 
-    for (plan, mutation) in plans.iter().zip(&mutations) {
-        if !dest_lists.contains_key(&plan.dest_id) {
-            match list_children(&*source, &chosen.uri, &plan.dest_id) {
-                Ok(list) => {
-                    dest_lists.insert(plan.dest_id.clone(), list);
-                }
-                Err(error) => {
-                    return Executed { outcome: FileOutcome::error(error), undo: None };
-                }
-            }
+    for plan in &plans {
+        if let Err(error) = plan.recheck(&source, &directory, &index) {
+            failures.push(failure(plan.target.clone(), error));
+            continue;
         }
-        let is_folder = plan.is_folder();
-        let actual = find_moved_entry(
-            dest_lists.get(&plan.dest_id).expect("listed"),
-            &plan.entry,
-            mutation.document_id.as_deref(),
-        );
-        let actual = match actual {
-            Some(entry) => entry,
-            None => {
-                if !source_lists.contains_key(&plan.parent_id) {
-                    match list_children(&*source, &chosen.uri, &plan.parent_id) {
-                        Ok(list) => {
-                            source_lists.insert(plan.parent_id.clone(), list);
-                        }
-                        Err(error) => {
-                            return Executed { outcome: FileOutcome::error(error), undo: None };
-                        }
+        let old_rel: Vec<String> = plan.parent_rel.iter().cloned().chain([plan.entry.name.clone()]).collect();
+        let (actual, subtree) = match plan.execute(&source, &index) {
+            Ok(result) => result,
+            Err(error) => {
+                match &plan.kind {
+                    MovePlanKind::Folder => source.invalidate(&directory, &chosen.uri, &old_rel),
+                    MovePlanKind::Book { route_path, .. } => {
+                        links.mark_changed(route_path);
+                        source.rescan();
                     }
                 }
-                let still_there = source_lists.get(&plan.parent_id).is_some_and(|list| {
-                    list.iter().any(|entry| {
-                        entry.id == plan.doc_id
-                            && entry.folder == is_folder
-                            && entry.name == plan.entry.name
-                            && same_document_metadata(entry, &plan.entry)
-                    })
-                });
-                // The provider can throw after moving and assigning a new ID.
-                // Only recover a unique byte match once the original is gone.
-                let recovered = (|| {
-                    if still_there || is_folder || mutation.document_id.is_some() {
-                        return None;
-                    }
-                    let MovePlanKind::Book { book_id, .. } = &plan.kind else { return None };
-                    let book = index.books.iter().find(|b| &b.id == book_id && !b.fingerprint.is_empty())?;
-                    let mut candidates = dest_lists
-                        .get(&plan.dest_id)?
-                        .iter()
-                        .filter(|entry| entry.name == plan.entry.name && same_document_metadata(entry, &plan.entry));
-                    let candidate = candidates.next()?;
-                    if candidates.next().is_some()
-                        || provider_fingerprint(&*source, &chosen.uri, &candidate.id)? != book.fingerprint
-                    {
-                        return None;
-                    }
-                    Some(candidate.clone())
-                })();
-                let Some(entry) = recovered else {
-                    let error = mutation.problem.map(provider_error).unwrap_or(LinkedFileError::Unverifiable);
-                    failures.push(failure(plan.target.clone(), error));
-                    continue;
-                };
-                entry
+                failures.push(failure(plan.target.clone(), error));
+                continue;
             }
         };
-
-        if is_folder {
-            let old_rel: Vec<String> = plan.parent_rel.iter().cloned().chain([plan.entry.name.clone()]).collect();
+        if plan.is_folder() {
             let new_rel: Vec<String> = plan.dest_rel.iter().cloned().chain([actual.name.clone()]).collect();
-            let subtree = match walk_tree(&*source, &chosen.uri, &actual.id) {
-                Ok(subtree) => subtree,
-                Err(error) => {
-                    failures.push(failure(plan.target.clone(), error));
-                    continue;
-                }
-            };
             let update = reconcile_folder_update(
-                &*source,
+                &source,
                 discovery,
                 &mut directory,
                 &index,
@@ -1270,6 +1434,7 @@ fn execute_move_plans(
                 &mut empty_remove,
                 &mut empty_add,
             );
+            let verified = update.missing.is_empty();
             incoming.extend(update.incoming);
             missing.extend(update.missing);
             let result_folder = plan
@@ -1283,7 +1448,7 @@ fn execute_move_plans(
             if !plan.parent_rel.is_empty() {
                 emptied_parents.insert(plan.parent_rel.clone());
             }
-            if !is_undo {
+            if !is_undo && verified {
                 undo_items.push(UndoMove {
                     kind: UndoMoveKind::Folder { current_rel: new_rel },
                     current_name: actual.name.clone(),
@@ -1409,10 +1574,10 @@ fn preflight_undo_moves(discovery: &mut Discovery, tree_uri: &str, items: &[Undo
     let directory = directory_of(&links)?;
     let chosen =
         directory.folders.iter().find(|folder| folder.uri == tree_uri).cloned().ok_or(LinkedFileError::NotLinked)?;
-    let source = source_of(&links)?;
-    let root = root_document(&*source, &chosen).map_err(stale_if_gone)?;
+    let source = source_of(discovery)?;
+    let root = root_document(&source, &chosen).map_err(stale_if_gone)?;
     let index = discovery.worker.current_for_edit().map_err(failed)?;
-    let protected = chosen_root_ids(&*source, &directory, &chosen.uri).map_err(stale_if_gone)?;
+    let protected = chosen_root_ids(&source, &directory, &chosen.uri).map_err(stale_if_gone)?;
     let mut plans = Vec::new();
     for item in items {
         let (current_parent_rel, parent_id, entry, parent, kind, target, restored) = match &item.kind {
@@ -1420,7 +1585,7 @@ fn preflight_undo_moves(discovery: &mut Discovery, tree_uri: &str, items: &[Undo
                 if current_rel.is_empty() {
                     return Err(LinkedFileError::RootProtected);
                 }
-                let located = locate_folder(&*source, &chosen, &root, current_rel).map_err(stale_if_gone)?;
+                let located = locate_folder(&source, &chosen, &root, current_rel).map_err(stale_if_gone)?;
                 if located.entry.id != item.expect.id
                     || located.entry.name != item.expect.name
                     || located.entry.name != item.current_name
@@ -1429,7 +1594,13 @@ fn preflight_undo_moves(discovery: &mut Discovery, tree_uri: &str, items: &[Undo
                 {
                     return Err(LinkedFileError::Stale);
                 }
-                ensure_not_protected_root(&*source, &chosen.uri, &located.entry, &protected)?;
+                ensure_not_protected_root(
+                    &source,
+                    &chosen.uri,
+                    &located.entry,
+                    &protected,
+                    located.parent_rel.len().max(item.orig_parent_rel.len()) + 1,
+                )?;
                 if !located.entry.capabilities.can_move {
                     return Err(LinkedFileError::Unsupported);
                 }
@@ -1450,7 +1621,7 @@ fn preflight_undo_moves(discovery: &mut Discovery, tree_uri: &str, items: &[Undo
                     located.parent_rel,
                     located.parent_id,
                     located.entry,
-                    resolve_folder(&*source, &chosen, &root, &item.orig_parent_rel).map_err(stale_if_gone)?,
+                    resolve_folder(&source, &chosen, &root, &item.orig_parent_rel).map_err(stale_if_gone)?,
                     MovePlanKind::Folder,
                     target,
                     Some(restored),
@@ -1474,8 +1645,8 @@ fn preflight_undo_moves(discovery: &mut Discovery, tree_uri: &str, items: &[Undo
                 {
                     return Err(LinkedFileError::Stale);
                 }
-                let parent = resolve_folder(&*source, &chosen, &root, current_parent_rel).map_err(stale_if_gone)?;
-                let children = list_children(&*source, &chosen.uri, &parent.id).map_err(stale_if_gone)?;
+                let parent = resolve_folder(&source, &chosen, &root, current_parent_rel).map_err(stale_if_gone)?;
+                let children = list_children(&source, &chosen.uri, &parent.id).map_err(stale_if_gone)?;
                 let entry = children
                     .iter()
                     .find(|entry| !entry.folder && entry.id == item.expect.id)
@@ -1495,7 +1666,7 @@ fn preflight_undo_moves(discovery: &mut Discovery, tree_uri: &str, items: &[Undo
                     current_parent_rel.clone(),
                     parent.id.clone(),
                     entry,
-                    resolve_folder(&*source, &chosen, &root, &item.orig_parent_rel).map_err(stale_if_gone)?,
+                    resolve_folder(&source, &chosen, &root, &item.orig_parent_rel).map_err(stale_if_gone)?,
                     MovePlanKind::Book { book_id: book.id.clone(), route_path: book.path.clone() },
                     LinkedFileTarget::Book { id: book.id.clone() },
                     None,
@@ -1526,7 +1697,7 @@ fn preflight_undo_moves(discovery: &mut Discovery, tree_uri: &str, items: &[Undo
         by_dest.entry(plan.dest_id.clone()).or_default().push(plan);
     }
     for (dest_id, group) in &by_dest {
-        let list = list_children(&*source, &chosen.uri, dest_id).map_err(stale_if_gone)?;
+        let list = list_children(&source, &chosen.uri, dest_id).map_err(stale_if_gone)?;
         let mut names = HashSet::new();
         for plan in group {
             let key = name_key(&plan.entry.name);
@@ -1560,15 +1731,15 @@ fn undo_rename(
         Some(folder) => folder,
         None => return FileOutcome::error(LinkedFileError::NotLinked),
     };
-    let source = match source_of(&links) {
+    let source = match source_of(discovery) {
         Ok(source) => source,
         Err(error) => return FileOutcome::error(error),
     };
-    let root = match root_document(&*source, &folder) {
+    let root = match root_document(&source, &folder) {
         Ok(root) => root,
         Err(error) => return FileOutcome::error(stale_if_gone(error)),
     };
-    let located = match locate_folder(&*source, &folder, &root, &current_rel) {
+    let located = match locate_folder(&source, &folder, &root, &current_rel) {
         Ok(located) => located,
         Err(error) => return FileOutcome::error(stale_if_gone(error)),
     };
@@ -1579,11 +1750,13 @@ fn undo_rename(
     {
         return FileOutcome::error(LinkedFileError::Stale);
     }
-    let protected = match chosen_root_ids(&*source, &directory, &folder.uri) {
+    let protected = match chosen_root_ids(&source, &directory, &folder.uri) {
         Ok(ids) => ids,
         Err(error) => return FileOutcome::error(stale_if_gone(error)),
     };
-    if let Err(error) = ensure_not_protected_root(&*source, &folder.uri, &located.entry, &protected) {
+    if let Err(error) =
+        ensure_not_protected_root(&source, &folder.uri, &located.entry, &protected, located.parent_rel.len() + 1)
+    {
         return FileOutcome::error(error);
     }
     if !located.entry.capabilities.can_rename {
@@ -1597,12 +1770,15 @@ fn undo_rename(
         Ok(index) => index,
         Err(error) => return FileOutcome::error(failed(error)),
     };
+    if let Err(error) = source.check_undo_folder(&directory, &index, &folder.uri, &current_rel, &located.entry.id) {
+        return FileOutcome::error(error);
+    }
     let old_rel = current_rel;
     let (done, update, empty_remove, empty_add) = match apply_rename(
         discovery,
         &mut directory,
         &index,
-        &*source,
+        &source,
         &folder,
         &located.parent_rel,
         &located.parent_id,
@@ -1656,6 +1832,11 @@ fn undo(discovery: &mut Discovery, recipe: UndoRecipe) -> FileOutcome {
 impl Discovery {
     pub(crate) fn file_action(&mut self, request_id: u64, action: FileAction) -> FileOutcome {
         self.save_read();
+        if self.links.recovery.lock_unpoisoned().is_some() {
+            self.pending_delete = None;
+            self.last_file_undo = None;
+            return FileOutcome::error(LinkedFileError::Unverifiable);
+        }
         let pending = self.pending_delete.take();
         if let FileAction::PreviewDelete { items } = action {
             return deletion::preview(self, request_id, items).unwrap_or_else(FileOutcome::error);

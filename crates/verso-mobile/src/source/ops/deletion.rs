@@ -24,7 +24,7 @@ struct Check<'a> {
     links: &'a Links,
     index: &'a LibraryIndex,
     directory: &'a Directory,
-    source: &'a dyn BookSource,
+    source: &'a Provider,
     chosen: &'a LinkedFolder,
     root: ProviderDocument,
     protected: HashSet<String>,
@@ -35,7 +35,7 @@ impl<'a> Check<'a> {
         links: &'a Links,
         index: &'a LibraryIndex,
         directory: &'a Directory,
-        source: &'a dyn BookSource,
+        source: &'a Provider,
         chosen: &'a LinkedFolder,
     ) -> OpResult<Self> {
         let root = root_document(source, chosen)?;
@@ -51,7 +51,7 @@ impl<'a> Check<'a> {
     }
 
     fn verify(&self, book: &Book, route: &Route, entry: &ProviderDocument) -> OpResult<()> {
-        ensure_not_protected_root(self.source, &self.chosen.uri, entry, &self.protected)?;
+        ensure_not_protected_root(self.source, &self.chosen.uri, entry, &self.protected, 0)?;
         if !entry.capabilities.can_delete {
             return Err(LinkedFileError::Unsupported);
         }
@@ -75,15 +75,24 @@ impl<'a> Check<'a> {
         {
             return Err(LinkedFileError::Stale);
         }
-        let reply = self.source.delete_original_book(self.chosen.uri.clone(), expected.entry.clone());
+        let entry = expected.entry.clone();
+        let uncertain = |error| {
+            self.links.mark_changed(&expected.path);
+            self.source.rescan();
+            error
+        };
+        let reply = self
+            .source
+            .mutate(&self.chosen.uri, move |s, uri| s.delete_original_book(uri, entry))
+            .map_err(uncertain)?;
         if let Some(problem) = reply.problem {
-            return Err(provider_error(problem));
+            return Err(uncertain(provider_error(problem)));
         }
-        let remaining = list_children(self.source, &self.chosen.uri, &expected.parent)?;
+        let remaining = list_children(self.source, &self.chosen.uri, &expected.parent).map_err(uncertain)?;
         if reply.document_id.as_ref() != Some(&expected.entry.id)
             || remaining.iter().any(|doc| doc.id == expected.entry.id)
         {
-            return Err(LinkedFileError::Unverifiable);
+            return Err(uncertain(LinkedFileError::Unverifiable));
         }
         Ok(core_source::folder(&expected.path)
             .and_then(|(root, folder)| (remaining.is_empty() && folder != root).then_some(folder)))
@@ -93,7 +102,7 @@ impl<'a> Check<'a> {
 pub(super) fn preview(discovery: &mut Discovery, request: u64, items: Vec<LinkedFileTarget>) -> OpResult<FileOutcome> {
     let links = &discovery.links;
     let directory = directory_of(links)?;
-    let source = source_of(links)?;
+    let source = source_of(discovery)?;
     let index = discovery.worker.current_for_edit().map_err(failed)?;
     if items.is_empty() || items.len() > MAX_TREE_ENTRIES {
         return Err(LinkedFileError::Unverifiable);
@@ -110,7 +119,7 @@ pub(super) fn preview(discovery: &mut Discovery, request: u64, items: Vec<Linked
             directory.folders.iter().find(|f| f.uri == *uri).cloned().ok_or(LinkedFileError::NotLinked)?
         }
     };
-    let check = Check::new(links, &index, &directory, &*source, &chosen)?;
+    let check = Check::new(links, &index, &directory, &source, &chosen)?;
     let mut books = Vec::new();
     let mut folders = 0;
     let mut seen = HashSet::new();
@@ -129,7 +138,7 @@ pub(super) fn preview(discovery: &mut Discovery, request: u64, items: Vec<Linked
                 if tree.uri != chosen.uri {
                     return Err(LinkedFileError::Unsupported);
                 }
-                let located = locate_folder(&*source, &chosen, &check.root, &rel)?;
+                let located = locate_folder(&source, &chosen, &check.root, &rel)?;
                 pending.push((rel, located.entry.id));
             }
         }
@@ -159,7 +168,7 @@ pub(super) fn preview(discovery: &mut Discovery, request: u64, items: Vec<Linked
             return Err(LinkedFileError::Unverifiable);
         }
         folders += 1;
-        let children = list_children(&*source, &chosen.uri, &id)?;
+        let children = list_children(&source, &chosen.uri, &id)?;
         if seen.len() + pending.len() + children.len() > MAX_TREE_ENTRIES {
             return Err(LinkedFileError::Unverifiable);
         }
@@ -204,9 +213,9 @@ pub(super) fn preview(discovery: &mut Discovery, request: u64, items: Vec<Linked
 pub(super) fn confirm(discovery: &mut Discovery, plan: DeletePlan) -> OpResult<FileOutcome> {
     let links = &discovery.links;
     let mut directory = directory_of(links)?;
-    let source = source_of(links)?;
+    let source = source_of(discovery)?;
     let index = discovery.worker.current_for_edit().map_err(failed)?;
-    let check = Check::new(links, &index, &directory, &*source, &plan.chosen)?;
+    let check = Check::new(links, &index, &directory, &source, &plan.chosen)?;
     let mut failures = Vec::new();
     let mut removed = Vec::new();
     let mut changes = Vec::new();

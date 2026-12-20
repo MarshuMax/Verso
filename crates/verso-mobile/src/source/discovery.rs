@@ -40,7 +40,7 @@ pub(crate) struct Discovery {
     pub(super) links: Arc<Links>,
     pub(super) worker: Worker,
     text: TextFiles,
-    post: Box<dyn Fn(LibraryEvent) + Send>,
+    pub(super) post: Arc<dyn Fn(LibraryEvent) + Send + Sync>,
     /// Documents refused since the app started, so a listing that still has
     /// them doesn't read or show them again.
     refused: HashMap<Key, (LinkedDocument, ImportError)>,
@@ -91,14 +91,14 @@ impl Discovery {
         links: Arc<Links>,
         worker: Worker,
         text: TextFiles,
-        post: impl Fn(LibraryEvent) + Send + 'static,
+        post: impl Fn(LibraryEvent) + Send + Sync + 'static,
     ) -> Self {
         let stops = links.stops();
         Self {
             links,
             worker,
             text,
-            post: Box::new(post),
+            post: Arc::new(post),
             refused: HashMap::new(),
             queue: VecDeque::new(),
             last_file_undo: None,
@@ -315,6 +315,11 @@ impl Discovery {
         let (found, complete) = gather(listings, &mut directory, &mut failures)?;
         let routed: HashSet<PathBuf> = directory.routes.keys().cloned().collect();
         let routes: HashMap<Key, PathBuf> = directory.routes.iter().map(|(p, r)| (route_key(r), p.clone())).collect();
+
+        let recovering = matches!(
+            links.recovery.lock_unpoisoned().as_ref(),
+            Some(super::Recovery::Scanning(uri)) if complete.contains(uri)
+        );
 
         let mut accepted = Vec::new();
         let mut named: Incoming = Vec::new();
@@ -563,6 +568,9 @@ impl Discovery {
 
         let current = self.worker.current();
         let books: HashMap<_, _> = current.books.iter().filter(|b| b.available).map(|b| (&b.path, b)).collect();
+        if recovering && !stopped() && !halted && failures.is_empty() && waiting == 0 {
+            links.recovery.lock_unpoisoned().take();
+        }
         accepted.sort_by_key(|(order, _)| *order);
         Ok((accepted.iter().filter_map(|(_, p)| books.get(p).copied().cloned()).collect(), failures, waiting))
     }

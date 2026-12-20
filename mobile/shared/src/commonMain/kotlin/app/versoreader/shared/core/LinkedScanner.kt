@@ -32,6 +32,8 @@ internal sealed interface LinkedReply {
 
 /** The library's side of a scan. */
 internal interface LinkedLibrary {
+    suspend fun beginScan() = Unit
+
     /** The folders books were linked from. */
     suspend fun folders(): List<LinkedFolder>
 
@@ -267,6 +269,7 @@ internal class LinkedScanner(
     }
 
     private suspend fun run(request: Request) {
+        library.beginScan()
         val known = library.folders()
         val targets = (if (request.all) known + request.folders else request.folders).distinctBy { it.uri }
         if (targets.isEmpty()) return

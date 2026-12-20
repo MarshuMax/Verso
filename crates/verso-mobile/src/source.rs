@@ -297,6 +297,12 @@ struct Directory {
     routes: BTreeMap<PathBuf, Route>,
 }
 
+enum Recovery {
+    Running,
+    Returned(String),
+    Scanning(String),
+}
+
 pub(crate) struct Links {
     file: PathBuf,
     prefix: PathBuf,
@@ -305,6 +311,9 @@ pub(crate) struct Links {
     /// Paths whose document was found changed: the next listing reads them
     /// again, even one with the old size and date.
     stale: Mutex<HashSet<PathBuf>>,
+    /// Keep edits blocked until a late mutation returns and a scan begun
+    /// afterwards has reconciled the affected folder.
+    recovery: Mutex<Option<Recovery>>,
     registration: Mutex<Option<source::Registration>>,
     /// The Android provider, also used for original file operations.
     book_source: Mutex<Option<Arc<dyn BookSource>>>,
@@ -405,6 +414,7 @@ impl Links {
             prefix,
             pending: Mutex::default(),
             stale: Mutex::default(),
+            recovery: Mutex::default(),
             directory: OnceLock::new(),
             registration: Mutex::new(None),
             book_source: Mutex::new(None),
@@ -453,6 +463,13 @@ impl Links {
 
     pub(crate) fn book_source(&self) -> Option<Arc<dyn BookSource>> {
         self.book_source.lock_unpoisoned().clone()
+    }
+
+    pub(crate) fn begin_scan(&self) {
+        let mut recovery = self.recovery.lock_unpoisoned();
+        if let Some(Recovery::Returned(uri)) = recovery.as_mut() {
+            *recovery = Some(Recovery::Scanning(std::mem::take(uri)));
+        }
     }
 
     pub(crate) fn folders(&self) -> Result<Vec<LinkedFolder>, crate::MobileError> {

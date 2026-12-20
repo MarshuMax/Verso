@@ -610,6 +610,8 @@ pub enum LibraryEvent {
         request_id: u64,
         error: Option<ImportError>,
     },
+    /// Reconcile uncertain provider results with a new complete scan.
+    LinkedRescan,
     /// An original folder/file operation (or its Undo) finished. `change` is
     /// None when nothing changed; `error` is None for a stale Undo.
     LinkedFileEdited {
@@ -1583,6 +1585,12 @@ impl Library {
             self.import_jobs.send(ImportJob::Import { request_id, file, display_name, mime_type })?;
             Ok(request_id)
         })
+    }
+
+    /// Marks the start of a new provider walk. A complete listing from a
+    /// walk already in flight cannot resolve an interrupted mutation.
+    pub fn begin_linked_scan(&self) {
+        self.links.begin_scan();
     }
 
     pub fn linked_folders(&self) -> Result<Vec<LinkedFolder>, MobileError> {

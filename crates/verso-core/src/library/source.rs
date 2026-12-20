@@ -138,7 +138,7 @@ struct HeldFile {
 enum Caller<'a> {
     /// A book being opened, until this is set.
     Reader(&'a AtomicBool),
-    Background,
+    Background(&'a dyn Fn() -> bool),
 }
 
 /// The provider calls that haven't returned.
@@ -153,7 +153,7 @@ struct Place(Arc<Calls>);
 
 impl Calls {
     fn place(self: &Arc<Self>, caller: Caller) -> io::Result<Place> {
-        let limit = if matches!(caller, Caller::Background) { BACKGROUND_CALLS } else { CALLS };
+        let limit = if matches!(caller, Caller::Background(_)) { BACKGROUND_CALLS } else { CALLS };
         let asked = Instant::now();
         let mut out = self.out.lock_unpoisoned();
         while *out >= limit {
@@ -179,7 +179,10 @@ impl Drop for Place {
 
 impl Caller<'_> {
     fn stopped(self) -> bool {
-        matches!(self, Self::Reader(stop) if stop.load(Ordering::Relaxed))
+        match self {
+            Self::Reader(stop) => stop.load(Ordering::Relaxed),
+            Self::Background(stopped) => stopped(),
+        }
     }
 }
 
@@ -203,6 +206,9 @@ impl Provider {
         call: impl FnOnce(&dyn Opener) -> io::Result<T> + Send + 'static,
     ) -> io::Result<T> {
         let place = self.calls.place(caller)?;
+        if caller.stopped() {
+            return Err(io::ErrorKind::Interrupted.into());
+        }
         let opener = self.opener.clone();
         let (tx, rx) = mpsc::channel();
         std::thread::Builder::new().name("verso-source".into()).spawn(move || {
@@ -214,7 +220,7 @@ impl Provider {
             if caller.stopped() {
                 return Err(io::ErrorKind::Interrupted.into());
             }
-            if matches!(caller, Caller::Background) && asked.elapsed() >= ANSWER {
+            if matches!(caller, Caller::Background(_)) && asked.elapsed() >= ANSWER {
                 return Err(io::Error::new(io::ErrorKind::TimedOut, "the provider didn't answer"));
             }
             match rx.recv_timeout(PATIENCE) {
@@ -251,6 +257,16 @@ static SOURCES: Sources =
 /// Each store registers its own display prefix. A live reader keeps the
 /// registration alive through its library, including during app teardown.
 pub struct Registration(PathBuf);
+
+/// Shares the registered provider's background slots and timeout with
+/// document operations. A late answer is dropped on the provider thread.
+pub fn background<T: Send + 'static>(
+    prefix: &Path,
+    stopped: &dyn Fn() -> bool,
+    call: impl FnOnce() -> T + Send + 'static,
+) -> io::Result<T> {
+    SOURCES.provider(prefix)?.ask(Caller::Background(stopped), move |_| Ok(call()))
+}
 
 pub fn register(prefix: PathBuf, opener: Arc<dyn Opener>) -> io::Result<Registration> {
     let mut openers = SOURCES.openers.write().unwrap_or_else(|e| e.into_inner());
@@ -390,13 +406,13 @@ impl Sources {
         if let Some(file) = self.held(path)? {
             return Ok(Reader::Held { file, at: 0 });
         }
-        seekable(self.provider(path)?.open(path, Caller::Background)?).map(Reader::File)
+        seekable(self.provider(path)?.open(path, Caller::Background(&|| false))?).map(Reader::File)
     }
 
     fn descriptor(&self, path: &Path) -> io::Result<OwnedFd> {
         match self.held(path)? {
             Some(file) => Ok(file.try_clone()?.into()),
-            None => Ok(seekable(self.provider(path)?.open(path, Caller::Background)?)?.into()),
+            None => Ok(seekable(self.provider(path)?.open(path, Caller::Background(&|| false))?)?.into()),
         }
     }
 

@@ -52,6 +52,8 @@ struct State {
     fail_after_move: HashSet<String>,
     fail_move_impostors: HashSet<String>,
     mutations: usize,
+    fail_listing_after: Option<usize>,
+    hold_create: Option<std::sync::mpsc::Receiver<()>>,
     new_caps: DocumentCapabilities,
 }
 
@@ -72,6 +74,8 @@ impl FakeProvider {
                 fail_after_move: HashSet::new(),
                 fail_move_impostors: HashSet::new(),
                 mutations: 0,
+                fail_listing_after: None,
+                hold_create: None,
                 new_caps: full(),
             }),
         })
@@ -309,6 +313,9 @@ impl BookSource for FakeProvider {
 
     fn document_children(&self, _: String, document_id: String) -> ProviderListing {
         let state = self.state.lock().unwrap();
+        if state.fail_listing_after == Some(state.mutations) {
+            return ProviderListing { documents: vec![], problem: Some(ProviderProblem::Partial) };
+        }
         let Some(node) = state.nodes.get(&document_id) else {
             return ProviderListing { documents: Vec::new(), problem: Some(ProviderProblem::Missing) };
         };
@@ -340,6 +347,10 @@ impl BookSource for FakeProvider {
         state.children.insert(id.clone(), Vec::new());
         state.children.get_mut(&parent_id).unwrap().push(id.clone());
         state.mutations += 1;
+        if let Some(wait) = state.hold_create.take() {
+            drop(state);
+            let _ = wait.recv_timeout(Duration::from_secs(10));
+        }
         ProviderMutation { document_id: Some(id), problem: None }
     }
 
@@ -873,7 +884,13 @@ fn failed_move_never_claims_a_same_name_impostor_at_destination() {
 }
 
 #[test]
-fn changed_descendant_ids_need_the_old_fingerprint_to_keep_identity() {
+fn descendants_need_the_old_fingerprint_even_when_ids_are_stable() {
+    for change_ids in [false, true] {
+        descendant_with_new_bytes(change_ids);
+    }
+}
+
+fn descendant_with_new_bytes(change_ids: bool) {
     let provider = FakeProvider::new();
     let root = provider.add_root("a", full());
     let old = provider.add_folder(&root, "Old", full());
@@ -884,8 +901,8 @@ fn changed_descendant_ids_need_the_old_fingerprint_to_keep_identity() {
     let book = linked_index(&app).books[0].clone();
     app.store.save_book(&book.id, &BookState { progress: 8800, last_opened: 88, ..Default::default() }).unwrap();
 
-    // The provider changes IDs and silently swaps the bytes at the same name.
-    provider.set_path_ids(true);
+    // The provider silently swaps bytes at the same name and timestamp.
+    provider.set_path_ids(change_ids);
     provider.set_content_at("a", &["Old", "reader.epub"], "images.epub");
     let (change, error) =
         operation(&library, || library.rename_linked_folder(format!("{root_path}/Old"), "New".into()));
@@ -1039,6 +1056,19 @@ fn dangerous_paths_and_unbounded_or_duplicate_provider_replies_are_refused() {
     let deep = format!("{root_path}/{}", vec!["a"; 64].join("/"));
     let (change, error) = operation(&library, || library.create_linked_folder(deep, "New".into()));
     assert_eq!((change, error), (None, Some(LinkedFileError::InvalidName)));
+    assert_eq!(provider.mutations(), before);
+
+    let mut parent = root.clone();
+    for _ in 0..63 {
+        parent = provider.add_folder(&parent, "a", full());
+    }
+    let old = provider.id_at("a", &["Old"]).unwrap();
+    provider.add_folder(&old, "nested", full());
+    let destination = format!("{root_path}/{}", vec!["a"; 63].join("/"));
+    let (_, error) = operation(&library, || {
+        library.move_linked_items(vec![LinkedFileTarget::Folder { path: format!("{root_path}/Old") }], destination)
+    });
+    assert_eq!(error, Some(LinkedFileError::Unverifiable));
     assert_eq!(provider.mutations(), before);
 
     let seed = provider.id_at("a", &["seed.epub"]).unwrap();
@@ -1216,4 +1246,75 @@ fn delete_confirm_rechecks_content_and_only_clears_verified_successes() {
     assert!(provider.has("a", &["new.epub"]) && provider.has("a", &["one.sdr"]));
     assert_eq!(confirm().1, Some(LinkedFileError::Stale));
     assert_eq!(provider.mutations(), 2);
+}
+
+#[test]
+fn interrupted_mutation_requires_a_new_complete_scan_after_return() {
+    let provider = FakeProvider::new();
+    let root = provider.add_root("a", full());
+    provider.add_book(&root, "reader.epub", "reader.epub", full());
+    let (_dir, app, library) = setup(provider.clone());
+    reconcile(&library, &provider, "a");
+    let (release, wait) = std::sync::mpsc::channel();
+    provider.state.lock().unwrap().hold_create = Some(wait);
+    let path = root_display(&app);
+    let request = library.create_linked_folder(path.clone(), "first".into()).unwrap();
+    until("mutation started", || provider.mutations() == 1);
+    library.stop_linking().unwrap();
+    wait_event(
+        &library,
+        |e| matches!(e,LibraryEvent::LinkedFileEdited{request_id,error:Some(_),..} if *request_id==request),
+    );
+    let next = || operation(&library, || library.create_linked_folder(path.clone(), "second".into())).1;
+    assert_eq!(next(), Some(LinkedFileError::Unverifiable));
+    library.begin_linked_scan();
+    release.send(()).unwrap();
+    wait_event(&library, |e| matches!(e, LibraryEvent::LinkedRescan));
+    reconcile(&library, &provider, "a");
+    assert_eq!(next(), Some(LinkedFileError::Unverifiable));
+    library.begin_linked_scan();
+    reconcile(&library, &provider, "a");
+    assert_eq!(next(), None);
+    assert_eq!(provider.mutations(), 2);
+}
+
+#[test]
+fn failed_relist_keeps_verified_moves_and_invalidates_only_uncertain_books() {
+    let provider = FakeProvider::new();
+    let root = provider.add_root("a", full());
+    provider.add_folder(&root, "Dest", full());
+    provider.add_book(&root, "one.epub", "reader.epub", full());
+    provider.add_book(&root, "two.epub", "library2.epub", full());
+    let (_dir, app, library) = setup(provider.clone());
+    reconcile(&library, &provider, "a");
+    let books = linked_index(&app).books;
+    let items = books.iter().map(|b| LinkedFileTarget::Book { id: b.id.clone() }).collect();
+    provider.state.lock().unwrap().fail_listing_after = Some(2);
+    let (change, error) =
+        operation(&library, || library.move_linked_items(items, format!("{}/Dest", root_display(&app))));
+    assert_eq!(error, None);
+    let change = change.unwrap();
+    assert_eq!(change.edits.len(), 1);
+    assert_eq!(change.failures.len(), 1);
+    let moved = linked_index(&app).books.into_iter().find(|b| b.id == books[0].id).unwrap();
+    assert!(moved.path.parent().unwrap().ends_with("Dest"));
+    assert!(core_source::open(&moved.path).is_ok());
+    assert!(core_source::open(&books[1].path).is_err());
+}
+
+#[test]
+fn undo_refuses_replaced_bytes_at_the_same_id_size_and_date() {
+    let provider = FakeProvider::new();
+    let root = provider.add_root("a", full());
+    provider.add_folder(&root, "Dest", full());
+    provider.add_book(&root, "one.epub", "reader.epub", full());
+    let (_dir, app, library) = setup(provider.clone());
+    reconcile(&library, &provider, "a");
+    let items = vec![LinkedFileTarget::Book { id: linked_index(&app).books[0].id.clone() }];
+    let (change, _) = operation(&library, || library.move_linked_items(items, format!("{}/Dest", root_display(&app))));
+    let undo = change.unwrap().undo.unwrap();
+    provider.set_content_at("a", &["Dest", "one.epub"], "images.epub");
+    let (_, error) = operation(&library, || library.undo_linked_file_action(undo));
+    assert_eq!(error, Some(LinkedFileError::Stale));
+    assert_eq!(provider.mutations(), 1);
 }
