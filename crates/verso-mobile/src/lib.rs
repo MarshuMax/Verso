@@ -40,9 +40,9 @@ pub use library::{
 };
 pub use reader::{
     AnnotationItem, AnnotationKind, AnnotationsSnapshot, BookmarkToggle, ContentsEntry, HighlightColor, HighlightStyle,
-    PagePixels, ReaderContents, ReaderEvent, ReaderFailure, ReaderFootnote, ReaderImage, ReaderLayout, ReaderPage,
-    ReaderScreen, ReaderSelection, ReaderSession, ReaderTap, SearchHitMark, SearchMatch, SearchSnapshot,
-    SelectionHandle, SelectionHandleGeometry, SelectionRect, note_limit,
+    PagePixels, ReaderContents, ReaderEvent, ReaderFailure, ReaderFootnote, ReaderImage, ReaderJump, ReaderLayout,
+    ReaderPage, ReaderScreen, ReaderSelection, ReaderSession, ReaderTap, ReturnHistory, SearchHitMark, SearchMatch,
+    SearchSnapshot, SelectionHandle, SelectionHandleGeometry, SelectionRect, note_limit,
 };
 pub use settings::{
     AppearanceMode, AppearancePalette, BarItem, BarSettings, CollectionPreviews, PageLayoutSettings, ParagraphsMode,

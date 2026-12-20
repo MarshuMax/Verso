@@ -1,26 +1,20 @@
 //! Links, footnotes and the way back: hit-testing a tapped page pixel,
-//! classifying the book thread's answer, and the back origin a jump leaves.
-//! Like the Kindle's back pill, a jump keeps the first departure place across
-//! further jumps until the reader turns or returns.
+//! classifying the book thread's answer, and feeding the session's return
+//! history (`history`) with the places jumps leave and the pages presented.
 
 use verso_core::document::thread::LinkRequest;
 use verso_core::document::{Link, Position};
 use verso_core::geom::{Point, Rect};
 
-use super::types::{ReaderEvent, ReaderFootnote, ReaderTap};
+use super::history::{History, Leave, Place, Spot};
+use super::types::{ReaderEvent, ReaderFootnote, ReaderJump, ReaderTap, ReturnHistory};
 use super::{Phase, Session};
-
-/// Where a jump left, stable across relayouts as a text position.
-#[derive(Clone, Debug)]
-pub(super) struct BackOrigin {
-    pub(super) position: Position,
-}
 
 #[derive(Default)]
 pub(super) struct LinkState {
     pending: Option<LinkRequest>,
     next_id: u64,
-    back: Option<BackOrigin>,
+    history: History,
 }
 
 impl Session {
@@ -114,42 +108,119 @@ impl Session {
     }
 
     /// Where the displayed page is, for a jump's way back.
-    fn here(&self) -> Option<BackOrigin> {
-        self.shown.as_ref().map(|page| BackOrigin { position: page.position.clone() })
+    fn here(&self) -> Option<Place> {
+        self.shown.as_ref().map(|page| Place::new(page.position.clone(), page.offset, page.generation, page.number))
     }
 
-    /// Jumps to `position`, keeping the first place a jump left as the way back.
-    pub(super) fn jump_away(&mut self, position: Position) {
-        let had_back = self.links.back.is_some();
-        let origin = self.links.back.take().or_else(|| self.here());
+    /// Remembers the displayed page as the way back from leaving it `how`.
+    pub(super) fn remember(&mut self, how: Leave) {
+        if self.phase != Phase::Open {
+            return;
+        }
+        if let Some(here) = self.here()
+            && self.links.history.remember(here, how)
+        {
+            self.history_changed();
+        }
+    }
+
+    /// Jumps to `position` for `why`, keeping the way back.
+    pub(super) fn jump_for(&mut self, position: Position, why: ReaderJump) {
+        self.remember(if why == ReaderJump::Seek { Leave::Seek } else { Leave::Jump });
         self.jump_to(position);
-        self.links.back = origin;
-        if !had_back && self.links.back.is_some() {
-            self.events.push(ReaderEvent::Back { can_go_back: true });
+    }
+
+    /// Jumps to `position` as a link does, keeping the way back.
+    pub(super) fn jump_away(&mut self, position: Position) {
+        self.jump_for(position, ReaderJump::Link);
+    }
+
+    /// A manual seek by page or share (`go`), keeping the way back. Landing
+    /// on the page already shown reaches its places at once.
+    pub(super) fn seek(&mut self, go: impl FnOnce(&mut Session) -> bool) -> bool {
+        let here = self.here();
+        if !go(self) {
+            return false;
+        }
+        if let Some(here) = here
+            && self.links.history.remember(here, Leave::Seek)
+        {
+            self.history_changed();
+        }
+        if self
+            .shown
+            .as_ref()
+            .is_some_and(|page| page.generation == self.cache.generation && (page.number, page.part) == self.target)
+        {
+            self.settle_history();
+        }
+        true
+    }
+
+    /// Kept for the call in `turns`: turns and seeks no longer drop the way
+    /// back; reaching a remembered page does (`settle_history`).
+    pub(super) fn clear_back(&mut self) {}
+
+    /// A newly presented page: counts a turn, then drops the places it reaches.
+    pub(super) fn history_presented(&mut self, turned: bool) {
+        if turned {
+            self.links.history.turned();
+        }
+        self.settle_history();
+    }
+
+    /// The search trip is over; its place now behaves like any other.
+    pub(super) fn end_search_trip(&mut self) {
+        self.links.history.end_search();
+    }
+
+    /// Drops the places the displayed page reaches: it, and every later one.
+    pub(super) fn settle_history(&mut self) {
+        let Some(page) = self.shown.clone() else { return };
+        let end = if page.generation != self.cache.generation {
+            None
+        } else if page.number + 1 >= self.pages {
+            Some(u64::MAX)
+        } else {
+            self.cache.get(page.number + 1, 0).and_then(|next| next.offset)
+        };
+        let spot =
+            Spot { generation: page.generation, page: page.number, position: &page.position, offset: page.offset, end };
+        if self.links.history.reached(&spot) {
+            self.history_changed();
         }
     }
 
-    /// A turn, go-to or other direct move drops the way back.
-    pub(super) fn clear_back(&mut self) {
-        if self.links.back.take().is_some() {
-            self.events.push(ReaderEvent::Back { can_go_back: false });
-        }
+    fn history_changed(&mut self) {
+        let can_go_back = !self.links.history.is_empty();
+        self.events.push(ReaderEvent::Back { can_go_back });
     }
 
     pub(super) fn can_go_back_state(&self) -> bool {
-        self.phase == Phase::Open && self.links.back.is_some()
+        self.phase == Phase::Open && !self.links.history.is_empty()
     }
 
-    /// Returns to where the last jump left. False when there is nowhere to go.
+    /// The return history, for the Return button.
+    pub(super) fn return_history(&self) -> ReturnHistory {
+        let history = &self.links.history;
+        let open = self.phase == Phase::Open;
+        let page = history
+            .last()
+            .filter(|place| open && place.generation == self.cache.generation)
+            .map(|place| place.page as u32);
+        ReturnHistory { places: if open { history.len() as u32 } else { 0 }, page, turns: history.turns() }
+    }
+
+    /// Returns to the newest remembered place. False when there is none.
     pub(super) fn go_back(&mut self) -> bool {
         if self.phase != Phase::Open {
             return false;
         }
-        let Some(origin) = self.links.back.take() else {
+        let Some(place) = self.links.history.pop() else {
             return false;
         };
-        self.events.push(ReaderEvent::Back { can_go_back: false });
-        self.jump_to(origin.position);
+        self.history_changed();
+        self.jump_to(place.position);
         true
     }
 }

@@ -123,6 +123,14 @@ impl Session {
                 }
             }
             Reply::Jumped { jump, page } if page.generation == current => {
+                // Presented already, so only this reaches its places.
+                let stayed = jump == self.jump
+                    && self.shown.as_ref().is_some_and(|shown| {
+                        (shown.generation, shown.number, shown.part) == (page.generation, page.number, page.part)
+                    });
+                if stayed {
+                    self.settle_history();
+                }
                 if jump == self.jump {
                     self.jump = 0;
                     self.jump_destination = None;
@@ -220,6 +228,8 @@ impl Session {
             self.announce_layout();
         }
         self.target_announced();
+        // A jump that went nowhere leaves no way back to the page still shown.
+        self.settle_history();
         self.events.push(ReaderEvent::Failed { detail });
         if self.cache.get(self.target.0, self.target.1).is_none() {
             self.request_target();

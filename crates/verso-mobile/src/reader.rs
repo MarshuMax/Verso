@@ -23,13 +23,17 @@
 //! `turns` (target, jumps, prefetch), `presented` (saving, statistics,
 //! background, close), `annotations` (highlights, notes, bookmarks, export),
 //! `selection` (temporary selection with handles and highlight hit-test),
-//! `search`, `links` (links, footnotes and the back origin) and `images`.
+//! `search`, `links` (links, footnotes and the way back), `history` (the
+//! return history) and `images`.
 
 mod annotations;
 #[cfg(test)]
 mod annotations_tests;
 #[cfg(test)]
 mod extras_tests;
+mod history;
+#[cfg(test)]
+mod history_tests;
 mod images;
 mod layout;
 #[cfg(test)]
@@ -75,9 +79,9 @@ pub(crate) use open::{BookThread, OpenBook};
 use open::{Job, Note};
 pub use types::{
     AnnotationItem, AnnotationKind, AnnotationsSnapshot, BookmarkToggle, ContentsEntry, HighlightColor, HighlightStyle,
-    PagePixels, ReaderContents, ReaderEvent, ReaderFailure, ReaderFootnote, ReaderImage, ReaderLayout, ReaderPage,
-    ReaderScreen, ReaderSelection, ReaderTap, SearchHitMark, SearchMatch, SearchSnapshot, SelectionHandle,
-    SelectionHandleGeometry, SelectionRect,
+    PagePixels, ReaderContents, ReaderEvent, ReaderFailure, ReaderFootnote, ReaderImage, ReaderJump, ReaderLayout,
+    ReaderPage, ReaderScreen, ReaderSelection, ReaderTap, ReturnHistory, SearchHitMark, SearchMatch, SearchSnapshot,
+    SelectionHandle, SelectionHandleGeometry, SelectionRect,
 };
 
 /// An open book. Dropping it without `close_book` still saves, but waits for it.
@@ -270,21 +274,35 @@ impl ReaderSession {
         self.with("ReaderSession::pixels", |s| s.pixels(generation, page as usize, part as usize))
     }
 
-    /// Jumps to a page of the current layout. False while there is none.
+    /// Jumps to a page of the current layout, as a manual seek in the return
+    /// history. False while there is none.
     pub fn go_to_page(&self, page: u32) -> Result<bool, MobileError> {
-        self.with("ReaderSession::go_to_page", |s| s.go_to(page as usize, 0, false))
+        self.with("ReaderSession::go_to_page", |s| s.seek(|s| s.go_to(page as usize, 0, false)))
     }
 
     /// Jumps to a share of the book, in basis points (`0..=10_000`) of its
-    /// main pages.
+    /// main pages, as a manual seek in the return history.
     pub fn go_to_progress(&self, progress: u32) -> Result<bool, MobileError> {
-        self.with("ReaderSession::go_to_progress", |s| s.go_to_progress(progress))
+        self.with("ReaderSession::go_to_progress", |s| s.seek(|s| s.go_to_progress(progress)))
     }
 
     /// Jumps to a position, such as a Contents entry's or a search hit's. During
-    /// a layout the jump waits for it; the departure place stays for `go_back`.
+    /// a layout the jump waits for it; the departure place stays for `go_back`
+    /// as a link's does.
     pub fn go_to_position(&self, position: String) -> Result<(), MobileError> {
         self.with("ReaderSession::go_to_position", |s| s.jump_away(Position(position)))
+    }
+
+    /// Jumps to a position for `why`, which decides whether the place left is
+    /// a new step of the return history or joins the seek before it.
+    pub fn jump_to_position(&self, position: String, why: ReaderJump) -> Result<(), MobileError> {
+        self.with("ReaderSession::jump_to_position", |s| s.jump_for(Position(position), why))
+    }
+
+    /// The return history: how many places, the newest one's page, and the
+    /// turns since the last jump.
+    pub fn return_history(&self) -> Result<ReturnHistory, MobileError> {
+        self.with("ReaderSession::return_history", |s| s.return_history())
     }
 
     /// Starts a new in-book search, replacing any running one. Snapshots arrive
@@ -483,12 +501,12 @@ impl ReaderSession {
         self.with("ReaderSession::tap_link", |s| s.tap_link(x, y))
     }
 
-    /// Whether `go_back()` can return to where a jump or search hit left.
+    /// Whether `go_back()` has a remembered place to return to.
     pub fn can_go_back(&self) -> Result<bool, MobileError> {
         self.with("ReaderSession::can_go_back", |s| s.can_go_back_state())
     }
 
-    /// Returns to where the last link, footnote, contents or search jump left;
+    /// Returns to the newest place of the return history, and forgets it;
     /// false when there is nowhere to go.
     pub fn go_back(&self) -> Result<bool, MobileError> {
         self.with("ReaderSession::go_back", |s| s.go_back())

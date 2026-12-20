@@ -14,6 +14,7 @@ use verso_core::geom::Rect;
 use verso_core::reader::chapter_title;
 use verso_core::reader::search::Search;
 
+use super::history::Leave;
 use super::types::{ReaderEvent, SearchHitMark, SearchMatch, SearchSnapshot, SelectionRect};
 use super::{Phase, Session};
 
@@ -116,6 +117,7 @@ impl Session {
         self.search.core.clear();
         self.search.pending = None;
         self.search.hit.reset();
+        self.end_search_trip();
         if active {
             self.search.next_id += 1;
             self.search.id = self.search.next_id;
@@ -193,7 +195,8 @@ impl Session {
         } else {
             SelectionQuery::Range(hit.range.clone())
         };
-        self.jump_away(hit.range.start.clone());
+        self.remember(Leave::Search(search_id));
+        self.jump_to(hit.range.start.clone());
         self.search.hit.next_id += 1;
         let request = SelectionRequest { generation, page: hit.page, id: HIT_ID | self.search.hit.next_id };
         self.search.hit.found = None;

@@ -510,6 +510,35 @@ pub enum ReaderEvent {
 }
 
 /// The colours a theme draws books in; `None` is the engine's black on white.
+/// Why the reader jumps to a position, which decides what the return
+/// history keeps of the place it leaves.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum ReaderJump {
+    /// Contents, chapter arrows, the slider or Go to page: consecutive seeks
+    /// keep one place until a page is turned.
+    Seek,
+    /// A link in the book.
+    Link,
+    /// A footnote or other reference opened in the book.
+    Reference,
+    /// A saved passage: a highlight, note or bookmark.
+    Passage,
+    /// A place from another device.
+    Sync,
+}
+
+/// The return history of the open book, for the Return button.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct ReturnHistory {
+    /// Places remembered, at most 50.
+    pub places: u32,
+    /// The newest place's page in the current layout; `None` when there is
+    /// no place or it was taken in an earlier layout.
+    pub page: Option<u32>,
+    /// Pages turned since the last jump or return.
+    pub turns: u32,
+}
+
 /// Dark and Black override the book's own CSS text and link colours so dark
 /// text or navy links stay readable; Light and Sepia leave book CSS alone.
 pub(super) fn theme_colors(theme: Theme) -> Option<ThemeColors> {

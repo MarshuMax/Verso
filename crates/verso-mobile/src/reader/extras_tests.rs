@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use verso_core::geom::Rect;
 
-use super::tests::{Shelf, laid_out, present, wait};
+use super::tests::{Shelf, closed, flushed, laid_out, present, wait};
 use super::*;
 
 fn current_page(session: &ReaderSession) -> ReaderPage {
@@ -215,6 +215,7 @@ fn a_footnote_link_returns_its_text() {
     let text = footnote.paragraphs.join(" ");
     assert!(text.contains("First note"), "{footnote:?}");
     assert!(!footnote.target_position.is_empty());
+    assert!(!session.can_go_back().unwrap(), "a footnote popup adds no place to return to");
     // Tapping away from any link is not a link tap.
     assert!(!session.tap_link(1, 1).unwrap());
 }
@@ -240,6 +241,66 @@ fn a_link_jump_and_back_return_to_the_page_it_left() {
     assert!(!session.can_go_back().unwrap());
     let returned = current_page(&session);
     assert_eq!(returned.page, page.page, "Back returns to the page it left");
+}
+
+#[test]
+fn return_history_survives_recreation_and_relayout_and_ends_with_the_book() {
+    let shelf = Shelf::new(&["reader.epub"]);
+    let session = shelf.open("reader.epub");
+    let (layout, mut page) = laid_out(&session);
+    assert!(present(&session, &page));
+    for _ in 0..3 {
+        assert!(session.turn(true).unwrap());
+        page = current_page(&session);
+        assert!(present(&session, &page));
+    }
+    let left = session.state.lock_unpoisoned().shown.as_ref().map(|p| (p.position.clone(), p.offset)).unwrap();
+    assert!(session.go_to_progress(8_000).unwrap());
+    let far = current_page(&session);
+    assert!(present(&session, &far));
+    assert_eq!(session.return_history().unwrap(), ReturnHistory { places: 1, page: Some(page.page), turns: 0 });
+
+    // The activity is recreated: the live session keeps its history.
+    assert!(flushed(&session));
+    session.foreground().unwrap();
+    assert!(session.can_go_back().unwrap());
+
+    // A relayout renumbers the pages; the place is a text position.
+    session.resize(ReaderScreen { width: 600, height: 400, dpi: 160 }).unwrap();
+    let (wide, first) = laid_out(&session);
+    assert!(wide.generation > layout.generation);
+    assert!(present(&session, &first));
+    assert_eq!(session.return_history().unwrap(), ReturnHistory { places: 1, page: None, turns: 0 });
+    assert!(session.go_back().unwrap());
+    let back = current_page(&session);
+    assert!(present(&session, &back));
+    assert!(!session.can_go_back().unwrap(), "returning took the only place");
+    // The page the old anchor lands on in this layout; a jump to the page
+    // already shown leaves no place either.
+    session.go_to_position(left.0.0.clone()).unwrap();
+    assert_eq!(current_page(&session).page, back.page);
+    assert!(!session.can_go_back().unwrap());
+
+    // Leaving the book ends the history: the reopened book has none.
+    assert!(session.go_to_page(0).unwrap());
+    assert!(session.can_go_back().unwrap());
+    session.close_book().unwrap();
+    closed(&session);
+    let again = shelf.open("reader.epub");
+    let (_, opened) = laid_out(&again);
+    assert!(present(&again, &opened));
+    assert!(!again.can_go_back().unwrap());
+}
+
+#[test]
+fn a_jump_that_fails_leaves_no_way_back() {
+    let shelf = Shelf::new(&["reader.epub"]);
+    let session = shelf.open("reader.epub");
+    let (_, page) = laid_out(&session);
+    assert!(present(&session, &page));
+    session.jump_to_position("/no-such-element[999]".into(), ReaderJump::Reference).unwrap();
+    wait(&session, |event| matches!(event, ReaderEvent::Failed { .. }));
+    assert!(!session.can_go_back().unwrap());
 }
 
 #[test]

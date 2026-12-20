@@ -85,6 +85,7 @@ impl Session {
             }
             self.shown = Some(page);
             self.save_pending = true;
+            self.history_presented(turn != Turn::Jump);
         } else if let Some(page) = self.cache.get(number, part) {
             // The same page drawn again (contrast or annotations): keep the
             // latest pixels while still counting it as the same reading page.
