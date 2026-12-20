@@ -11,13 +11,17 @@
 //!
 //! Writes go through `Store::update_collections`-style edits serialized
 //! under one lock and through `store::atomic_bytes`. A missing file is an
-//! empty list. A file that cannot be parsed, breaks the limits, or has a
-//! newer version is an error and is never overwritten with an empty list.
+//! empty list. A file that can't be parsed or breaks the format's rules is
+//! moved to `collections.json.bad`, logged, and reads empty, like
+//! `catalogs.json`. A file from a newer version, one over the
+//! size limit, or one that can't be read for I/O reasons is refused and left
+//! untouched. `Store` caches the parsed document, so queries and edits don't
+//! re-read and re-parse the file each time.
 //! Unknown root and per-collection fields in version 1 are preserved when the
 //! file is rewritten. A real delete (`Store::remove_books`) removes the book
 //! from every collection; a merely missing file leaves its membership alone.
 
-use super::{Store, atomic_bytes};
+use super::{Store, atomic_bytes, set_aside};
 use crate::lock::MutexExt;
 use caseless::Caseless;
 use serde::{Deserialize, Serialize};
@@ -107,7 +111,7 @@ pub enum CollectionUndo {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
-struct Document {
+pub(super) struct Document {
     version: u32,
     collections: Vec<Collection>,
     #[serde(flatten)]
@@ -185,10 +189,18 @@ fn validate(document: &Document) -> Result<(), CollectionError> {
     Ok(())
 }
 
-fn read_document(path: &Path) -> Result<Document, CollectionError> {
+/// What `collections.json` held when it was read.
+enum Recorded {
+    Found(Document),
+    Missing,
+    /// It doesn't parse or breaks the format's rules: moved aside and read empty.
+    Damaged,
+}
+
+fn load(path: &Path) -> Result<Recorded, CollectionError> {
     let file = match std::fs::File::open(path) {
         Ok(file) => file,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Document::empty()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Recorded::Missing),
         Err(e) => return Err(failed(format!("reading {}: {e}", path.display()))),
     };
     let mut bytes = Vec::new();
@@ -202,19 +214,24 @@ fn read_document(path: &Path) -> Result<Document, CollectionError> {
     struct Version {
         version: u32,
     }
-    let version: Version =
-        serde_json::from_slice(&bytes).map_err(|e| failed(format!("reading {}: {e}", path.display())))?;
+    let version: Version = match serde_json::from_slice(&bytes) {
+        Ok(version) => version,
+        Err(_) => return Ok(Recorded::Damaged),
+    };
     if version.version > VERSION {
         return Err(failed(format!("{} is from a newer Verso (format {})", path.display(), version.version)));
     }
     if version.version != VERSION {
-        return Err(failed(format!("{} has unsupported format {}", path.display(), version.version)));
+        return Ok(Recorded::Damaged);
     }
-    let document: Document =
-        serde_json::from_slice(&bytes).map_err(|e| failed(format!("reading {}: {e}", path.display())))?;
-    // About the file, not the edit in hand: never reported as a name or limit the user picked.
-    validate(&document).map_err(|e| failed(format!("invalid {}: {e}", path.display())))?;
-    Ok(document)
+    let document: Document = match serde_json::from_slice(&bytes) {
+        Ok(document) => document,
+        Err(_) => return Ok(Recorded::Damaged),
+    };
+    if validate(&document).is_err() {
+        return Ok(Recorded::Damaged);
+    }
+    Ok(Recorded::Found(document))
 }
 
 fn write_document(store: &Store, document: &Document) -> Result<(), CollectionError> {
@@ -283,33 +300,98 @@ impl Store {
         self.paths.data.join(FILE)
     }
 
+    /// Drops books whose record was removed after `since`, checked under the
+    /// book lock so a delete during the request can't leave deleted ids in a
+    /// collection.
+    fn keep_books(&self, books: &[String], since: Option<u64>) -> Vec<String> {
+        match since {
+            None => books.to_vec(),
+            Some(since) => {
+                let _lock = self.lock_books();
+                books.iter().filter(|book| !self.book_removed_since(book, since)).cloned().collect()
+            }
+        }
+    }
+
+    /// The document to change and save again: cached like the catalogues, or
+    /// read (see `load`). A damaged file is set aside as `.bad` and reads
+    /// empty. The cold load runs under `collections_write`, serialized with
+    /// writers; the cache is rechecked after locking.
+    fn collections_to_edit(&self) -> Result<Document, CollectionError> {
+        if let Some(cached) = self.collections_cache.lock_unpoisoned().as_ref() {
+            return Ok(cached.clone());
+        }
+        let _guard = self.collections_write.lock_unpoisoned();
+        self.collections_to_edit_locked()
+    }
+
+    /// [`Self::collections_to_edit`] with `collections_write` already held:
+    /// cold load and cache fill, rechecked under the lock.
+    fn collections_to_edit_locked(&self) -> Result<Document, CollectionError> {
+        if let Some(cached) = self.collections_cache.lock_unpoisoned().as_ref() {
+            return Ok(cached.clone());
+        }
+        let path = self.collections_path();
+        let document = match load(&path)? {
+            Recorded::Found(document) => document,
+            Recorded::Missing => Document::empty(),
+            Recorded::Damaged => {
+                set_aside(&path, &"invalid collections file")
+                    .map_err(|e| failed(format!("setting aside {}: {e:#}", path.display())))?;
+                Document::empty()
+            }
+        };
+        *self.collections_cache.lock_unpoisoned() = Some(document.clone());
+        Ok(document)
+    }
+
     fn update_collections(
         &self,
         edit: impl FnOnce(&mut Document) -> Result<(CollectionChange, bool), CollectionError>,
     ) -> Result<CollectionChange, CollectionError> {
         let _guard = self.collections_write.lock_unpoisoned();
-        let mut document = read_document(&self.collections_path())?;
+        let mut document = self.collections_to_edit_locked()?;
         let (change, changed) = edit(&mut document)?;
         if changed {
             write_document(self, &document)?;
         }
+        *self.collections_cache.lock_unpoisoned() = Some(document);
         Ok(change)
     }
 
-    /// Every collection, in saved order. A missing file is empty; an
-    /// unreadable, invalid, over-limit or newer file is an error and stays
-    /// on disk untouched.
+    /// Every collection, in saved order. A missing file is empty; a damaged
+    /// one is set aside and reads empty; a newer, over-limit or unreadable
+    /// file is an error and stays on disk untouched.
     pub fn collections(&self) -> Result<Vec<Collection>, CollectionError> {
-        let _guard = self.collections_write.lock_unpoisoned();
-        Ok(read_document(&self.collections_path())?.collections)
+        Ok(self.collections_to_edit()?.collections)
     }
 
     /// Creates a collection (after trimming and unique-name checks) with
     /// `books` deduplicated in input order. An empty collection stays.
     pub fn create_collection(&self, name: &str, books: &[String]) -> Result<CollectionChange, CollectionError> {
+        self.create_collection_guarded(name, books, None)
+    }
+
+    /// `create_collection` that skips books removed after `since` (the
+    /// `book_saves` count when the request was made).
+    pub fn create_collection_since(
+        &self,
+        name: &str,
+        books: &[String],
+        since: u64,
+    ) -> Result<CollectionChange, CollectionError> {
+        self.create_collection_guarded(name, books, Some(since))
+    }
+
+    fn create_collection_guarded(
+        &self,
+        name: &str,
+        books: &[String],
+        since: Option<u64>,
+    ) -> Result<CollectionChange, CollectionError> {
         let name = clean_name(name)?;
-        let books = clean_books(books)?;
         self.update_collections(|document| {
+            let books = clean_books(&self.keep_books(books, since))?;
             if document.collections.iter().any(|c| name_key(&c.name) == name_key(&name)) {
                 return Err(CollectionError::DuplicateName);
             }
@@ -396,11 +478,32 @@ impl Store {
 
     /// Adds books to the end of a collection; duplicates change nothing.
     pub fn add_to_collection(&self, id: &str, books: &[String]) -> Result<CollectionChange, CollectionError> {
+        self.add_to_collection_guarded(id, books, None)
+    }
+
+    /// `add_to_collection` that skips books removed after `since` (the
+    /// `book_saves` count when the request was made).
+    pub fn add_to_collection_since(
+        &self,
+        id: &str,
+        books: &[String],
+        since: u64,
+    ) -> Result<CollectionChange, CollectionError> {
+        self.add_to_collection_guarded(id, books, Some(since))
+    }
+
+    fn add_to_collection_guarded(
+        &self,
+        id: &str,
+        books: &[String],
+        since: Option<u64>,
+    ) -> Result<CollectionChange, CollectionError> {
         self.update_collections(|document| {
             let collection = document.collections.iter_mut().find(|c| c.id == id).ok_or(CollectionError::NotFound)?;
+            let books = self.keep_books(books, since);
             let mut present: HashSet<String> = collection.books.iter().cloned().collect();
             let mut added = Vec::new();
-            for book in books {
+            for book in &books {
                 if book.is_empty() || !present.insert(book.clone()) {
                     continue;
                 }
@@ -461,6 +564,28 @@ impl Store {
         to: &str,
         books: &[String],
     ) -> Result<CollectionChange, CollectionError> {
+        self.move_to_collection_guarded(from, to, books, None)
+    }
+
+    /// `move_to_collection` that skips books removed after `since` (the
+    /// `book_saves` count when the request was made).
+    pub fn move_to_collection_since(
+        &self,
+        from: &str,
+        to: &str,
+        books: &[String],
+        since: u64,
+    ) -> Result<CollectionChange, CollectionError> {
+        self.move_to_collection_guarded(from, to, books, Some(since))
+    }
+
+    fn move_to_collection_guarded(
+        &self,
+        from: &str,
+        to: &str,
+        books: &[String],
+        since: Option<u64>,
+    ) -> Result<CollectionChange, CollectionError> {
         if from == to {
             return Ok(CollectionChange {
                 id: from.to_owned(),
@@ -474,7 +599,8 @@ impl Store {
         self.update_collections(|document| {
             let from_index = document.collections.iter().position(|c| c.id == from).ok_or(CollectionError::NotFound)?;
             let to_index = document.collections.iter().position(|c| c.id == to).ok_or(CollectionError::NotFound)?;
-            let (kept, positions) = take_books(&document.collections[from_index].books, books);
+            let books = self.keep_books(books, since);
+            let (kept, positions) = take_books(&document.collections[from_index].books, &books);
             let moved: Vec<String> = positions.iter().map(|(_, book)| book.clone()).collect();
             if moved.is_empty() {
                 return Ok((
@@ -653,11 +779,14 @@ impl Store {
     /// `Store::remove_books`; never creates the file and never touches an
     /// unreadable one.
     pub(crate) fn remove_books_from_collections(&self, ids: &[String]) -> Result<(), CollectionError> {
-        if ids.is_empty() || !self.collections_path().exists() {
+        if ids.is_empty() {
             return Ok(());
         }
         let _guard = self.collections_write.lock_unpoisoned();
-        let mut document = read_document(&self.collections_path())?;
+        if self.collections_cache.lock_unpoisoned().is_none() && !self.collections_path().exists() {
+            return Ok(());
+        }
+        let mut document = self.collections_to_edit_locked()?;
         let removed: HashSet<&str> = ids.iter().map(String::as_str).collect();
         let mut changed = false;
         for collection in &mut document.collections {
@@ -668,6 +797,7 @@ impl Store {
         if changed {
             write_document(self, &document)?;
         }
+        *self.collections_cache.lock_unpoisoned() = Some(document);
         Ok(())
     }
 }
@@ -791,23 +921,61 @@ mod tests {
     }
 
     #[test]
-    fn unreadable_newer_invalid_and_over_limit_files_are_reported_and_never_overwritten() -> Result<(), CollectionError>
-    {
+    fn damaged_files_are_set_aside_and_collections_start_empty() -> Result<(), CollectionError> {
         for bad in [
             "{not json".to_owned(),
             r#"{"version":1,"collections":"bad"}"#.to_owned(),
             r#"{"version":1}"#.to_owned(),
-            r#"{"version":2,"collections":[],"future":true}"#.to_owned(),
+            r#"{"version":0,"collections":[]}"#.to_owned(),
             r#"{"version":1,"collections":[{"id":"a","name":"A"},{"id":"b","name":"a"}]}"#.to_owned(),
+            r#"{"version":1,"collections":[{"id":"a","name":"A","books":[""]}]}"#.to_owned(),
         ] {
             let dir = tempfile::tempdir().unwrap();
             std::fs::write(file(&dir), &bad).unwrap();
             let store = open_store(&dir);
-            assert!(store.collections().is_err(), "{bad}");
-            assert!(matches!(store.create_collection("New", &[]), Err(CollectionError::Failed { .. })), "{bad}");
-            store.remove_books(["a"]).unwrap();
-            assert_eq!(std::fs::read_to_string(file(&dir)).unwrap(), bad);
+            assert_eq!(store.collections()?, Vec::<Collection>::new(), "{bad}");
+            assert!(!file(&dir).exists(), "{bad}");
+            assert_eq!(std::fs::read_to_string(dir.path().join(format!("{FILE}.bad"))).unwrap(), bad, "{bad}");
+            let made = store.create_collection("New", &[])?;
+            assert_eq!(made.name.as_deref(), Some("New"), "{bad}");
+            assert_eq!(store.collections()?.len(), 1, "{bad}");
         }
+        Ok(())
+    }
+
+    #[test]
+    fn newer_oversized_and_unreadable_files_are_refused_and_left_alone() -> Result<(), CollectionError> {
+        for bad in [
+            r#"{"version":2,"collections":[],"future":true}"#.to_owned(),
+            r#"{"version":2,"collections":"bogus"}"#.to_owned(),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            std::fs::write(file(&dir), &bad).unwrap();
+            let store = open_store(&dir);
+            assert!(matches!(store.collections(), Err(CollectionError::Failed { .. })), "{bad}");
+            assert!(store.create_collection("New", &[]).is_err(), "{bad}");
+            assert_eq!(std::fs::read_to_string(file(&dir)).unwrap(), bad);
+            assert!(!dir.path().join(format!("{FILE}.bad")).exists(), "{bad}");
+        }
+        // Oversized file is kept.
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(file(&dir), b" ".repeat(MAX_COLLECTIONS_BYTES as usize + 1)).unwrap();
+        let store = open_store(&dir);
+        assert!(store.collections().is_err());
+        assert_eq!(std::fs::metadata(file(&dir)).unwrap().len(), MAX_COLLECTIONS_BYTES + 1);
+        assert!(!dir.path().join(format!("{FILE}.bad")).exists());
+        // A file that can't be read is kept too (a folder at its path gives an I/O error).
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(file(&dir)).unwrap();
+        let store = open_store(&dir);
+        assert!(matches!(store.collections(), Err(CollectionError::Failed { .. })));
+        assert!(file(&dir).is_dir());
+        assert!(!dir.path().join(format!("{FILE}.bad")).exists());
+        Ok(())
+    }
+
+    #[test]
+    fn unknown_fields_and_limits_hold() -> Result<(), CollectionError> {
         // Unknown fields in version 1 survive every edit.
         let dir = tempfile::tempdir().unwrap();
         let original = json!({
@@ -856,12 +1024,48 @@ mod tests {
         let store = open_store(&dir);
         assert_eq!(store.create_collection("Big", &too_many), Err(CollectionError::TooManyBooks));
         assert!(!file(&dir).exists(), "refused create writes nothing");
-        // Oversized file is kept.
+        Ok(())
+    }
+
+    #[test]
+    fn queries_and_edits_use_the_cached_collections_document() -> Result<(), CollectionError> {
         let dir = tempfile::tempdir().unwrap();
-        std::fs::write(file(&dir), b" ".repeat(MAX_COLLECTIONS_BYTES as usize + 1)).unwrap();
         let store = open_store(&dir);
-        assert!(store.collections().is_err());
-        assert_eq!(std::fs::metadata(file(&dir)).unwrap().len(), MAX_COLLECTIONS_BYTES + 1);
+        let made = store.create_collection("Cached", &ids(&["a"]))?;
+        // Replace the file after the cache is warm with a newer format file;
+        // queries still use the cached list instead of re-reading and failing.
+        std::fs::write(file(&dir), r#"{"version":2,"collections":[]}"#).unwrap();
+        assert_eq!(store.collections()?[0].name, "Cached");
+        // Edits use the cache too, save through it, and refresh the cache.
+        let renamed = store.rename_collection(&made.id, "Renamed")?;
+        assert_eq!(renamed.name.as_deref(), Some("Renamed"));
+        assert_eq!(store.collections()?[0].name, "Renamed");
+        // A fresh store reads what the cached edit saved.
+        let fresh = open_store(&dir);
+        assert_eq!(fresh.collections()?[0].name, "Renamed");
+        let clone = store.clone();
+        assert_eq!(clone.collections()?[0].name, "Renamed");
+        Ok(())
+    }
+
+    #[test]
+    fn guarded_collection_edits_skip_books_deleted_after_the_request() -> Result<(), CollectionError> {
+        let dir = tempfile::tempdir().unwrap();
+        let store = open_store(&dir);
+        let a = store.create_collection("A", &ids(&["keep"]))?;
+        let b = store.create_collection("B", &ids(&["other"]))?;
+        let since = store.book_saves();
+        store.remove_books(["gone"]).unwrap();
+        let created = store.create_collection_since("New", &ids(&["gone", "keep"]), since)?;
+        assert_eq!(created.books, ids(&["keep"]));
+        let added = store.add_to_collection_since(&a.id, &ids(&["gone", "fresh"]), since)?;
+        assert_eq!(added.books, ids(&["fresh"]));
+        let moved = store.move_to_collection_since(&a.id, &b.id, &ids(&["gone", "fresh"]), since)?;
+        assert_eq!(moved.books, ids(&["fresh"]));
+        let all = store.collections()?;
+        assert!(all.iter().all(|collection| !collection.books.iter().any(|id| id == "gone")));
+        assert_eq!(all.iter().find(|c| c.id == a.id).unwrap().books, ids(&["keep"]));
+        assert!(all.iter().find(|c| c.id == b.id).unwrap().books.contains(&"fresh".to_string()));
         Ok(())
     }
 

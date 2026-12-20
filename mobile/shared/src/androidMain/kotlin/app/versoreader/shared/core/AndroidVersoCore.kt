@@ -101,6 +101,9 @@ import uniffi.verso_mobile.supportedLocales as rustSupportedLocales
 
 private const val FONTS_WAIT_MS = 10_000L
 
+private fun collectionUnavailable(reason: String): CollectionResult.Failed =
+    CollectionResult.Failed(CollectionError.Failed(reason))
+
 /**
  * [VersoCore] over the UniFFI objects. The App and Library are opened on the
  * bridge dispatcher, never on the main thread; Rust's waker posts to the same
@@ -155,8 +158,10 @@ class AndroidVersoCore(
     private val pendingCovers = mutableMapOf<Long, CancellableContinuation<ByteArray?>>()
     private val pendingImports = mutableMapOf<Long, CancellableContinuation<ImportResult>>()
     private val pendingUnlinks = mutableMapOf<Long, CancellableContinuation<Boolean>>()
-    private val pendingCollections = mutableMapOf<Long, CancellableContinuation<List<CollectionSummary>?>>()
-    private val pendingCollectionsHolding = mutableMapOf<Long, CancellableContinuation<List<String>?>>()
+    private val pendingCollections =
+        mutableMapOf<Long, CancellableContinuation<CollectionResult<List<CollectionSummary>>>>()
+    private val pendingCollectionsHolding =
+        mutableMapOf<Long, CancellableContinuation<CollectionResult<List<String>>>>()
 
     private val linkReplies = LinkReplies<LinkedReply>(LinkedReply.Failed(ImportError.WorkerGone))
 
@@ -409,7 +414,7 @@ class AndroidVersoCore(
         }
     }
 
-    override suspend fun collections(): List<CollectionSummary>? =
+    override suspend fun collections(): CollectionResult<List<CollectionSummary>> =
         suspendCancellableCoroutine { continuation ->
             val posted = dispatcher.post {
                 if (!continuation.isActive) return@post
@@ -420,16 +425,16 @@ class AndroidVersoCore(
                     null
                 }
                 if (request == null) {
-                    if (continuation.isActive) continuation.resume(null)
+                    if (continuation.isActive) continuation.resume(collectionUnavailable("the library is not available"))
                 } else {
                     pendingCollections[request] = continuation
                     continuation.invokeOnCancellation { dispatcher.post { pendingCollections.remove(request) } }
                 }
             }
-            if (!posted && continuation.isActive) continuation.resume(null)
+            if (!posted && continuation.isActive) continuation.resume(collectionUnavailable("the library is not available"))
         }
 
-    override suspend fun collectionsHolding(bookIds: List<String>): List<String>? =
+    override suspend fun collectionsHolding(bookIds: List<String>): CollectionResult<List<String>> =
         suspendCancellableCoroutine { continuation ->
             val posted = dispatcher.post {
                 if (!continuation.isActive) return@post
@@ -440,13 +445,13 @@ class AndroidVersoCore(
                     null
                 }
                 if (request == null) {
-                    if (continuation.isActive) continuation.resume(null)
+                    if (continuation.isActive) continuation.resume(collectionUnavailable("the library is not available"))
                 } else {
                     pendingCollectionsHolding[request] = continuation
                     continuation.invokeOnCancellation { dispatcher.post { pendingCollectionsHolding.remove(request) } }
                 }
             }
-            if (!posted && continuation.isActive) continuation.resume(null)
+            if (!posted && continuation.isActive) continuation.resume(collectionUnavailable("the library is not available"))
         }
 
     override suspend fun createCollection(name: String, bookIds: List<String>): Long? = onDispatcher {
@@ -882,9 +887,13 @@ class AndroidVersoCore(
             pendingImports.clear()
             pendingUnlinks.values.forEach { if (it.isActive) it.resume(false) }
             pendingUnlinks.clear()
-            pendingCollections.values.forEach { if (it.isActive) it.resume(null) }
+            pendingCollections.values.forEach {
+                if (it.isActive) it.resume(collectionUnavailable("the library is closed"))
+            }
             pendingCollections.clear()
-            pendingCollectionsHolding.values.forEach { if (it.isActive) it.resume(null) }
+            pendingCollectionsHolding.values.forEach {
+                if (it.isActive) it.resume(collectionUnavailable("the library is closed"))
+            }
             pendingCollectionsHolding.clear()
             linkReplies.failAll()
             try {
@@ -1145,13 +1154,27 @@ class AndroidVersoCore(
             is LibraryEvent.Collections -> {
                 if (event.error != null) VersoLog.w("VersoCore", "reading collections failed: ${event.error}")
                 pendingCollections.remove(event.requestId)?.let {
-                    if (it.isActive) it.resume(if (event.error == null) event.collections else null)
+                    if (it.isActive) {
+                        val result = if (event.error == null) {
+                            CollectionResult.Loaded(event.collections)
+                        } else {
+                            CollectionResult.Failed(event.error)
+                        }
+                        it.resume(result)
+                    }
                 }
             }
             is LibraryEvent.CollectionsHolding -> {
                 if (event.error != null) VersoLog.w("VersoCore", "reading collections failed: ${event.error}")
                 pendingCollectionsHolding.remove(event.requestId)?.let {
-                    if (it.isActive) it.resume(if (event.error == null) event.ids else null)
+                    if (it.isActive) {
+                        val result = if (event.error == null) {
+                            CollectionResult.Loaded(event.ids)
+                        } else {
+                            CollectionResult.Failed(event.error)
+                        }
+                        it.resume(result)
+                    }
                 }
             }
             is LibraryEvent.WorkerGone -> {
@@ -1167,9 +1190,13 @@ class AndroidVersoCore(
                 pendingImports.clear()
                 pendingUnlinks.values.forEach { if (it.isActive) it.resume(false) }
                 pendingUnlinks.clear()
-                pendingCollections.values.forEach { if (it.isActive) it.resume(null) }
+                pendingCollections.values.forEach {
+                    if (it.isActive) it.resume(collectionUnavailable("the library worker stopped"))
+                }
                 pendingCollections.clear()
-                pendingCollectionsHolding.values.forEach { if (it.isActive) it.resume(null) }
+                pendingCollectionsHolding.values.forEach {
+                    if (it.isActive) it.resume(collectionUnavailable("the library worker stopped"))
+                }
                 pendingCollectionsHolding.clear()
                 linkReplies.failAll()
             }

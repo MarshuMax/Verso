@@ -135,8 +135,9 @@ pub enum BookEdit {
     Pinned { pinned: bool, at: u64 },
     /// Hidden from Home (clearing a pin) or shown again.
     Hidden(bool),
-    /// Restore fields captured before an action, keeping the position.
-    Restore(StatusFields),
+    /// Undo an action: restore only the fields the action changed whose
+    /// current value still equals `after`, keeping newer changes.
+    Restore { before: StatusFields, after: StatusFields },
 }
 /// One book a menu action edits, with the library metadata Home needs to add
 /// or update its entry without touching the slot used by an opening book.
@@ -165,7 +166,7 @@ fn apply_edit(state: &mut BookState, edit: &BookEdit) -> bool {
         BookEdit::Pinned { pinned: false, .. } => state.unpin(),
         BookEdit::Hidden(true) => state.hide_from_home(),
         BookEdit::Hidden(false) => state.show_on_home(),
-        BookEdit::Restore(fields) => state.restore_status_fields(*fields),
+        BookEdit::Restore { before, after } => state.restore_after_action(*before, *after),
     }
 }
 /// Which side margin holds a temporary reading mark.
@@ -299,6 +300,9 @@ pub struct Store {
     catalogs_write: std::sync::Arc<std::sync::Mutex<()>>,
     /// Serializes whole-file collection edits and delete cleanup.
     pub(crate) collections_write: std::sync::Arc<std::sync::Mutex<()>>,
+    /// The collections (`collections.json`), cached like the catalogues so
+    /// queries and edits read and parse the file once.
+    collections_cache: std::sync::Arc<std::sync::Mutex<Option<collections::Document>>>,
     /// Counts catalogue saves through this store and its clones, like
     /// `settings_saves`.
     catalog_saves: std::sync::Arc<std::sync::atomic::AtomicU64>,
@@ -360,6 +364,7 @@ impl Store {
             catalogs_cache: Default::default(),
             catalogs_write: Default::default(),
             collections_write: Default::default(),
+            collections_cache: Default::default(),
             catalog_saves: Default::default(),
             catalog_auths: Default::default(),
             book_saves: Default::default(),
@@ -531,7 +536,7 @@ impl Store {
             .iter()
             .filter(|id| saved.as_ref().is_none_or(|saved| saved.contains(id.as_str())))
             .map(|id| (id.as_str(), BookEdit::Finished { finished, at: now }, None));
-        let (rows, error) = self.apply_book_edits(entries, title);
+        let (rows, error) = self.apply_book_edits(entries, None, title);
         let changed = rows.into_iter().map(|(id, state, _, _)| (id, state)).collect();
         (changed, error)
     }
@@ -544,8 +549,27 @@ impl Store {
         edits: &[BookEditRequest<'_>],
         title: &dyn Fn(&str) -> Option<crate::stats::Title>,
     ) -> (Vec<BookEditOutcome>, Option<anyhow::Error>) {
+        self.edit_books_guarded(edits, None, title)
+    }
+    /// Like [`Self::edit_books`], skipping books whose record was removed after
+    /// `since` (the `book_saves` count when the request was made). The check
+    /// runs under the book lock so a delete can't have its state written back.
+    pub fn edit_books_since(
+        &self,
+        edits: &[BookEditRequest<'_>],
+        since: u64,
+        title: &dyn Fn(&str) -> Option<crate::stats::Title>,
+    ) -> (Vec<BookEditOutcome>, Option<anyhow::Error>) {
+        self.edit_books_guarded(edits, Some(since), title)
+    }
+    fn edit_books_guarded(
+        &self,
+        edits: &[BookEditRequest<'_>],
+        since: Option<u64>,
+        title: &dyn Fn(&str) -> Option<crate::stats::Title>,
+    ) -> (Vec<BookEditOutcome>, Option<anyhow::Error>) {
         let entries = edits.iter().map(|request| (request.id, request.edit, request.book));
-        let (rows, error) = self.apply_book_edits(entries, title);
+        let (rows, error) = self.apply_book_edits(entries, since, title);
         let outcomes =
             rows.into_iter().map(|(id, _state, before, after)| BookEditOutcome { id, before, after }).collect();
         (outcomes, error)
@@ -553,6 +577,7 @@ impl Store {
     fn apply_book_edits<'a>(
         &self,
         entries: impl IntoIterator<Item = (&'a str, BookEdit, Option<&'a crate::library::Book>)>,
+        since: Option<u64>,
         title: &dyn Fn(&str) -> Option<crate::stats::Title>,
     ) -> (Vec<EditedBook>, Option<anyhow::Error>) {
         let mut changed = Vec::new();
@@ -563,6 +588,9 @@ impl Store {
         let mut error = None;
         let lock = self.lock_books();
         for (id, edit, book) in entries {
+            if since.is_some_and(|since| self.book_removed_since(id, since)) {
+                continue;
+            }
             if let Some(book) = book {
                 staged.insert(id, book);
             }
@@ -1232,6 +1260,38 @@ impl BookState {
             pinned_at: self.pinned_at,
         }
     }
+    /// Restores only the groups a menu action changed and whose current
+    /// values still equal what the action left. Finished, its date, re-reading
+    /// and did-not-finish are one group; a newer pin or hide is kept too.
+    /// False when nothing changed.
+    pub fn restore_after_action(&mut self, before: StatusFields, after: StatusFields) -> bool {
+        let current = self.status_fields();
+        let mut next = current;
+        let same_status = |a: &StatusFields, b: &StatusFields| {
+            a.finished == b.finished
+                && a.status_at == b.status_at
+                && a.rereading == b.rereading
+                && a.did_not_finish == b.did_not_finish
+        };
+        if !same_status(&before, &after) && same_status(&current, &after) {
+            next.finished = before.finished;
+            next.status_at = before.status_at;
+            next.rereading = before.rereading;
+            next.did_not_finish = before.did_not_finish;
+        }
+        if before.pinned_at != after.pinned_at && current.pinned_at == after.pinned_at {
+            next.pinned_at = before.pinned_at;
+        }
+        if before.hidden_from_continue != after.hidden_from_continue
+            && current.hidden_from_continue == after.hidden_from_continue
+        {
+            next.hidden_from_continue = before.hidden_from_continue;
+        }
+        if next == current {
+            return false;
+        }
+        self.restore_status_fields(next)
+    }
     /// Restores exactly the captured status fields, keeping the position and
     /// every other field. False when they were already equal.
     pub fn restore_status_fields(&mut self, fields: StatusFields) -> bool {
@@ -1568,6 +1628,48 @@ mod tests {
         assert_eq!(changed[0].0, "saved");
         assert!(!changed[0].1.finished);
         Ok(())
+    }
+
+    #[test]
+    fn actions_and_undo_do_not_recreate_a_book_removed_after_the_request() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let store = Store::at(dir.path().to_path_buf());
+        store.save_book("gone", &BookState::default())?;
+        let since = store.book_saves();
+        store.remove_books(["gone"])?;
+        let path = dir.path().join("books/gone.json");
+        let pin = BookEditRequest { id: "gone", edit: BookEdit::Pinned { pinned: true, at: 10 }, book: None };
+        let (outcomes, error) = store.edit_books_since(&[pin], since, &|_| None);
+        assert!(error.is_none() && outcomes.is_empty());
+        assert!(!path.exists(), "an action during a delete must not write the state back");
+        let before = StatusFields::default();
+        let after = StatusFields { pinned_at: 10, ..Default::default() };
+        let restore = BookEditRequest { id: "gone", edit: BookEdit::Restore { before, after }, book: None };
+        let (outcomes, error) = store.edit_books_since(&[restore], since, &|_| None);
+        assert!(error.is_none() && outcomes.is_empty());
+        assert!(!path.exists(), "undo during a delete must not write the state back");
+        Ok(())
+    }
+
+    #[test]
+    fn undo_restores_only_changed_fields_still_equal_to_the_action() {
+        let state = BookState { pinned_at: 0, ..Default::default() };
+        let before = state.status_fields();
+        let mut pinned = state;
+        assert!(pinned.pin(10));
+        let after = pinned.status_fields();
+        assert!(pinned.mark_finished(true, 1234));
+        assert!(pinned.restore_after_action(before, after));
+        let restored = pinned.status_fields();
+        assert_eq!((restored.pinned_at, restored.finished, restored.status_at), (0, true, 1234));
+        // A newer finish is one group: a re-read change keeps the whole group.
+        let before = StatusFields::default();
+        let mut finished = BookState::default();
+        assert!(finished.mark_finished(true, 100));
+        let after = finished.status_fields();
+        finished.rereading = true;
+        assert!(!finished.restore_after_action(before, after));
+        assert!(finished.finished && finished.rereading && finished.status_at == 100);
     }
 
     #[test]

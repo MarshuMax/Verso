@@ -15,6 +15,8 @@ import app.versoreader.shared.core.StatsEvent
 import app.versoreader.shared.core.StatsGoal
 import app.versoreader.shared.core.StatsSpan
 import app.versoreader.shared.core.BookStatus
+import app.versoreader.shared.core.CollectionError
+import app.versoreader.shared.core.CollectionResult
 import app.versoreader.shared.core.CollectionSummary
 import app.versoreader.shared.core.HomeSnapshot
 import app.versoreader.shared.core.ImportError
@@ -75,7 +77,9 @@ class FakeVersoCore : VersoCore {
     val bookActions = mutableListOf<Pair<BookAction, List<String>>>()
     val undoRequests = mutableListOf<Long>()
     var collectionList: List<CollectionSummary> = emptyList()
+    var collectionError: CollectionError? = null
     var collectionsHoldingResult: List<String> = emptyList()
+    var collectionsHoldingError: CollectionError? = null
     val collectionQueries = mutableListOf<List<String>>()
     val collectionCreates = mutableListOf<Pair<String, List<String>>>()
     val collectionRenames = mutableListOf<Pair<String, String>>()
@@ -230,11 +234,14 @@ class FakeVersoCore : VersoCore {
         return request
     }
 
-    override suspend fun collections(): List<CollectionSummary>? = collectionList.toList()
+    override suspend fun collections(): CollectionResult<List<CollectionSummary>> =
+        collectionError?.let { CollectionResult.Failed(it) }
+            ?: CollectionResult.Loaded(collectionList.toList())
 
-    override suspend fun collectionsHolding(bookIds: List<String>): List<String>? {
+    override suspend fun collectionsHolding(bookIds: List<String>): CollectionResult<List<String>> {
         collectionQueries += bookIds
-        return collectionsHoldingResult
+        return collectionsHoldingError?.let { CollectionResult.Failed(it) }
+            ?: CollectionResult.Loaded(collectionsHoldingResult)
     }
 
     override suspend fun createCollection(name: String, bookIds: List<String>): Long? {

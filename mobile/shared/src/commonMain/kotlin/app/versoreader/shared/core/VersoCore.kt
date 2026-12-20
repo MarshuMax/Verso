@@ -90,11 +90,11 @@ interface VersoCore {
     /** Undoes the action request, doing nothing if a newer action is latest; returns the request id. */
     suspend fun undoBookAction(actionRequestId: Long): Long?
 
-    /** Lists user collections with current available counts and ready cover keys; null if unreadable. */
-    suspend fun collections(): List<CollectionSummary>?
+    /** Lists user collections with current available counts and ready cover keys, or why it failed. */
+    suspend fun collections(): CollectionResult<List<CollectionSummary>>
 
-    /** The collections that contain every one of [bookIds], in saved order; null if unreadable. */
-    suspend fun collectionsHolding(bookIds: List<String>): List<String>?
+    /** The collections that contain every one of [bookIds], in saved order, or why it failed. */
+    suspend fun collectionsHolding(bookIds: List<String>): CollectionResult<List<String>>
 
     /** Creates a collection with [bookIds] as one durable edit; returns the request id. */
     suspend fun createCollection(name: String, bookIds: List<String>): Long?
@@ -319,6 +319,12 @@ sealed interface CollectionError {
     data object TooManyCollections : CollectionError
     data object TooManyBooks : CollectionError
     data class Failed(val message: String) : CollectionError
+}
+
+/** The result of a collection list query; [Failed] carries why it couldn't be read. */
+sealed interface CollectionResult<out T> {
+    data class Loaded<T>(val value: T) : CollectionResult<T>
+    data class Failed(val error: CollectionError) : CollectionResult<Nothing>
 }
 
 /** A collection as the phone lists it. */

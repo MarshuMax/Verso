@@ -214,11 +214,68 @@ pub struct HomeSnapshot {
 }
 
 impl HomeSnapshot {
-    fn from_summary(summary: &HomeSummary) -> Self {
-        let current =
-            summary.resume().map(home_book_of).or_else(|| summary.shelf(1).first().copied().map(home_book_of));
-        let others = summary.recents(3).into_iter().map(home_book_of).collect();
+    fn from_summary(summary: &HomeSummary, start: Option<HomeBook>) -> Self {
+        let current = summary.resume().map(home_book_of).or(start);
+        let current_id = current.as_ref().map(|book| book.book.id.as_str());
+        let others = summary
+            .recents(4)
+            .into_iter()
+            .filter(|entry| Some(entry.book.id.as_str()) != current_id)
+            .take(3)
+            .map(home_book_of)
+            .collect();
         Self { current, others }
+    }
+}
+
+/// Leaves Home for the next drain, from the saved summary. Only the library
+/// job thread calls it and it always reads the newest summary, so an older
+/// Home never replaces a newer one, whichever event asked for it.
+fn load_home(store: &Store, worker: &Worker, bridge: &Bridge<LibraryEvent>, ready: &Mutex<Option<HomeSnapshot>>) {
+    let Some(summary) = store.home_summary() else { return };
+    // With a book to resume, Home doesn't wait for the index to load.
+    let start = if summary.resume().is_some() {
+        None
+    } else {
+        start_book(store, &worker.current()).map(|(book, state)| home_book_of_start(&book, &state))
+    };
+    *ready.lock_unpoisoned() = Some(HomeSnapshot::from_summary(&summary, start));
+    bridge.wake();
+}
+
+/// The phone's unopened book offered under Continue reading, chosen apart
+/// from the Kindle shelf: newest first, available, never opened, not finished,
+/// given up or hidden. Reads only the states that actually exist, stopping at
+/// the first match. Runs on the library job thread.
+fn start_book(store: &Store, index: &LibraryIndex) -> Option<(Book, BookState)> {
+    let saved = store.saved_book_ids();
+    let mut books: Vec<&Book> = index.books.iter().filter(|book| book.available && book.error.is_none()).collect();
+    books.sort_by(|a, b| {
+        let newest = |book: &Book| (book.stamp.modified_secs, book.stamp.modified_nanos);
+        newest(b).cmp(&newest(a)).then_with(|| a.path.cmp(&b.path))
+    });
+    for book in books {
+        let state = saved.book(store, &book.id);
+        if state.last_opened == 0
+            && state.position.0.is_empty()
+            && !state.finished
+            && !state.did_not_finish
+            && !state.hidden_from_continue
+        {
+            return Some((book.clone(), state));
+        }
+    }
+    None
+}
+
+fn home_book_of_start(book: &Book, state: &BookState) -> HomeBook {
+    HomeBook {
+        book: BookItem::from(book),
+        progress: state.progress.min(10_000),
+        last_opened: state.last_opened,
+        pinned: state.pinned(),
+        finished: state.finished && !state.rereading,
+        started: !state.position.0.is_empty() || state.last_opened > 0,
     }
 }
 
@@ -268,8 +325,8 @@ pub enum CollectionAction {
     Undo,
 }
 
-/// Why a collection edit or query didn't happen. A file that doesn't parse,
-/// breaks a limit or is from a newer Verso stays untouched.
+/// Why a collection edit or query didn't happen. A newer, over-limit or
+/// unreadable file stays untouched; a damaged one is set aside and reads empty.
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Enum)]
 pub enum CollectionError {
     InvalidName,
@@ -473,7 +530,8 @@ enum ImportJob {
 #[derive(Clone)]
 struct UndoEntry {
     id: String,
-    fields: StatusFields,
+    before: StatusFields,
+    after: StatusFields,
 }
 
 enum CollectionOp {
@@ -500,7 +558,8 @@ impl CollectionOp {
 struct CollectionUndoRecord {
     request_id: u64,
     undo: Option<CollectionUndo>,
-    /// `Store::book_saves` before the edit: books deleted since stay out of an Undo.
+    /// `Store::book_saves` when the edit request was made: books deleted
+    /// since stay out of the edit and an Undo.
     since: u64,
 }
 
@@ -511,8 +570,8 @@ enum LibraryJob {
         small: bool,
     },
     LoadHome {
-        epoch: u64,
-        /// The worker rebuilds Home when the saved one isn't complete.
+        /// Rebuild Home in full after a reader session, keeping the quick
+        /// update that still keeps the phone responsive.
         rebuild: bool,
     },
     LoadOpened,
@@ -520,16 +579,19 @@ enum LibraryJob {
         request_id: u64,
         ids: Vec<String>,
         finished: bool,
+        since: u64,
     },
     Action {
         request_id: u64,
         action: BookAction,
         ids: Vec<String>,
+        since: u64,
     },
     Undo {
         request_id: u64,
         /// The action request a toast's Undo belongs to; older ones do nothing.
         action_request_id: u64,
+        since: u64,
     },
     Listing {
         request_id: u64,
@@ -554,6 +616,7 @@ enum LibraryJob {
     CollectionEdit {
         request_id: u64,
         op: CollectionOp,
+        since: u64,
     },
     CollectionUndo {
         request_id: u64,
@@ -581,8 +644,11 @@ pub struct Library {
     jobs: JobWorker<LibraryJob>,
     import_jobs: JobWorker<ImportJob>,
     state: Mutex<LibraryState>,
-    initial_home: Arc<Mutex<Option<(u64, HomeSnapshot)>>>,
-    home_epoch: Arc<AtomicU64>,
+    /// Shared with the job thread for status/removal counters taken when a
+    /// request is made on the bridge.
+    store: Store,
+    /// The newest Home built on the job thread, waiting for a drain.
+    ready_home: Arc<Mutex<Option<HomeSnapshot>>>,
     /// Cover requests still wanted; one that left the screen is dropped.
     covers: Arc<Mutex<HashSet<u64>>>,
     next_request: AtomicU64,
@@ -606,17 +672,16 @@ impl Library {
             .ok_or_else(|| MobileError::InvalidInput { message: "the app has no books folder".into() })?;
         std::fs::create_dir_all(&books_dir)
             .map_err(|e| MobileError::Io { message: format!("creating {}: {e}", books_dir.display()) })?;
-        let initial_home = Arc::new(Mutex::new(None));
-        let home_epoch = Arc::new(AtomicU64::new(0));
         let covers = Arc::new(Mutex::new(HashSet::new()));
+        let ready_home: Arc<Mutex<Option<HomeSnapshot>>> = Arc::new(Mutex::new(None));
         let job_worker = {
             let (store, bridge) = (store.clone(), bridge.clone());
-            let (initial_home, home_epoch) = (initial_home.clone(), home_epoch.clone());
             let covers = covers.clone();
+            let ready_home = ready_home.clone();
             let mut ranks: Ranks = HashMap::new();
             let mut search = SearchCache::default();
             let mut search_index: Option<Arc<LibraryIndex>> = None;
-            let mut last_action: Option<(u64, Vec<UndoEntry>)> = None;
+            let mut last_action: Option<(u64, Vec<UndoEntry>, u64)> = None;
             let mut last_collection_action: Option<CollectionUndoRecord> = None;
             let worker = worker.clone();
             JobWorker::spawn("verso-mobile-library", bridge.clone(), LibraryEvent::WorkerGone, move |job| match job {
@@ -630,29 +695,22 @@ impl Library {
                         bridge.post_always(LibraryEvent::Cover { request_id, key, png, small });
                     }
                 }
-                LibraryJob::LoadHome { epoch, rebuild } => {
+                LibraryJob::LoadHome { rebuild } => {
                     ranks = store.opened().map(|opened| opened.ranks()).unwrap_or_default();
-                    let summary = store.home_summary();
-                    if rebuild && summary.as_ref().is_none_or(|summary| !summary.complete) {
+                    load_home(&store, &worker, &bridge, &ready_home);
+                    if rebuild {
                         worker.refresh_home();
-                    }
-                    let home = summary.map(|summary| HomeSnapshot::from_summary(&summary));
-                    if let Some(home) = home
-                        && home_epoch.load(Ordering::SeqCst) == epoch
-                    {
-                        *initial_home.lock_unpoisoned() = Some((epoch, home));
-                        bridge.wake();
                     }
                 }
                 LibraryJob::LoadOpened => {
                     ranks = store.opened().map(|opened| opened.ranks()).unwrap_or_default();
                 }
-                LibraryJob::Finished { request_id, ids, finished } => {
+                LibraryJob::Finished { request_id, ids, finished, since } => {
                     let action = if finished { BookAction::MarkFinished } else { BookAction::MarkUnfinished };
                     let index = worker.current();
-                    let run = run_book_action(&store, &index, action, &ids);
-                    last_action = Some((request_id, run.undo));
-                    post_home_update(&store, &worker, &bridge);
+                    let run = run_book_action(&store, &index, action, &ids, since);
+                    last_action = Some((request_id, run.undo, since));
+                    post_home_update(&store, &worker, &bridge, &ready_home);
                     bridge.post_always(LibraryEvent::Finished {
                         request_id,
                         finished,
@@ -663,11 +721,11 @@ impl Library {
                         }),
                     });
                 }
-                LibraryJob::Action { request_id, action, ids } => {
+                LibraryJob::Action { request_id, action, ids, since } => {
                     let index = worker.current();
-                    let run = run_book_action(&store, &index, action, &ids);
-                    last_action = Some((request_id, run.undo));
-                    post_home_update(&store, &worker, &bridge);
+                    let run = run_book_action(&store, &index, action, &ids, since);
+                    last_action = Some((request_id, run.undo, since));
+                    post_home_update(&store, &worker, &bridge, &ready_home);
                     bridge.post_always(LibraryEvent::BookAction {
                         request_id,
                         action,
@@ -675,13 +733,13 @@ impl Library {
                         error: run.error,
                     });
                 }
-                LibraryJob::Undo { request_id, action_request_id } => {
+                LibraryJob::Undo { request_id, action_request_id, since } => {
                     let (attempted, changed, error) = match last_action.take() {
-                        Some((id, entries)) if id == action_request_id => {
+                        Some((id, entries, action_since)) if id == action_request_id => {
                             let attempted = !entries.is_empty();
                             let (changed, error) = if attempted {
                                 let index = worker.current();
-                                run_undo(&store, &index, entries)
+                                run_undo(&store, &index, entries, action_since.min(since))
                             } else {
                                 (Vec::new(), None)
                             };
@@ -693,7 +751,7 @@ impl Library {
                         }
                     };
                     if attempted {
-                        post_home_update(&store, &worker, &bridge);
+                        post_home_update(&store, &worker, &bridge, &ready_home);
                     }
                     bridge.post_always(LibraryEvent::Undo { request_id, changed, error });
                 }
@@ -743,10 +801,9 @@ impl Library {
                         error: Some(error.into()),
                     }),
                 },
-                LibraryJob::CollectionEdit { request_id, op } => {
+                LibraryJob::CollectionEdit { request_id, op, since } => {
                     let action = op.action();
-                    let since = store.book_saves();
-                    match run_collection_op(&store, &op) {
+                    match run_collection_op(&store, &op, since) {
                         Ok(core) => {
                             let undo = core.undo.clone();
                             let index = worker.current();
@@ -850,7 +907,7 @@ impl Library {
         };
         import_worker.send(ImportJob::Restore)?;
         job_worker
-            .send(LibraryJob::LoadHome { epoch: 0, rebuild: false })
+            .send(LibraryJob::LoadHome { rebuild: false })
             .map_err(|e| MobileError::Io { message: format!("loading Home: {e}") })?;
         Ok(Arc::new(Self {
             links,
@@ -867,8 +924,8 @@ impl Library {
                 groups: None,
                 deferred_snapshot: None,
             }),
-            initial_home,
-            home_epoch,
+            store: store.worker_clone(),
+            ready_home,
             covers,
             next_request: AtomicU64::new(0),
             core_worker_gone: AtomicBool::new(false),
@@ -905,10 +962,10 @@ impl Library {
     }
 
     /// A book closed: reads Home and the opened order again, which its
-    /// position writer updated.
+    /// position writer updated, and rebuilds Home in case the session changed
+    /// a status.
     pub(crate) fn reload_home(&self) {
-        let epoch = self.home_epoch.fetch_add(1, Ordering::SeqCst) + 1;
-        let _ = self.jobs.send(LibraryJob::LoadHome { epoch, rebuild: true });
+        let _ = self.jobs.send(LibraryJob::LoadHome { rebuild: true });
     }
 
     fn guarded<T>(&self, what: &str, f: impl FnOnce() -> Result<T, MobileError>) -> Result<T, MobileError> {
@@ -1019,19 +1076,14 @@ impl Library {
                     events.push(event);
                 }
             }
-            let home_update = self.worker.take_home();
             let opened_changed = self.worker.take_opened_changed();
-            if home_update.is_some() || opened_changed {
+            if self.worker.take_home().is_some() {
+                // Already saved; the job thread reads it with the opened order.
+                let _ = self.jobs.send(LibraryJob::LoadHome { rebuild: false });
+            } else if opened_changed {
                 let _ = self.jobs.send(LibraryJob::LoadOpened);
             }
-            if let Some((summary, _revision)) = home_update {
-                // A worker rebuild is fresher than the startup read.
-                self.home_epoch.fetch_add(1, Ordering::SeqCst);
-                *self.initial_home.lock_unpoisoned() = None;
-                events.push(LibraryEvent::Home { home: HomeSnapshot::from_summary(&summary) });
-            } else if let Some((epoch, home)) = self.initial_home.lock_unpoisoned().take()
-                && self.home_epoch.load(Ordering::SeqCst) == epoch
-            {
+            if let Some(home) = self.ready_home.lock_unpoisoned().take() {
                 events.push(LibraryEvent::Home { home });
             }
             events.extend(self.bridge.drain());
@@ -1227,9 +1279,10 @@ impl Library {
     /// Marks books finished (or unfinished) through the shared book action rules.
     pub fn mark_finished(&self, ids: Vec<String>, finished: bool) -> Result<u64, MobileError> {
         self.guarded("Library::mark_finished", || {
+            let since = self.store.book_saves();
             self.validate_book_ids(&ids)?;
             let request_id = self.next_request();
-            self.jobs.send(LibraryJob::Finished { request_id, ids, finished })?;
+            self.jobs.send(LibraryJob::Finished { request_id, ids, finished, since })?;
             Ok(request_id)
         })
     }
@@ -1239,9 +1292,10 @@ impl Library {
     /// or giving up clears a pin, and finishing keeps it.
     pub fn apply_book_action(&self, action: BookAction, ids: Vec<String>) -> Result<u64, MobileError> {
         self.guarded("Library::apply_book_action", || {
+            let since = self.store.book_saves();
             self.validate_book_ids(&ids)?;
             let request_id = self.next_request();
-            self.jobs.send(LibraryJob::Action { request_id, action, ids })?;
+            self.jobs.send(LibraryJob::Action { request_id, action, ids, since })?;
             Ok(request_id)
         })
     }
@@ -1251,8 +1305,9 @@ impl Library {
     /// order) without overwriting a newer place. An older request does nothing.
     pub fn undo_book_action(&self, action_request_id: u64) -> Result<u64, MobileError> {
         self.guarded("Library::undo_book_action", || {
+            let since = self.store.book_saves();
             let request_id = self.next_request();
-            self.jobs.send(LibraryJob::Undo { request_id, action_request_id })?;
+            self.jobs.send(LibraryJob::Undo { request_id, action_request_id, since })?;
             Ok(request_id)
         })
     }
@@ -1280,43 +1335,60 @@ impl Library {
     /// edit on the job thread.
     pub fn create_collection(&self, name: String, books: Vec<String>) -> Result<u64, MobileError> {
         self.guarded("Library::create_collection", || {
+            let since = self.store.book_saves();
             self.validate_book_ids(&books)?;
             let request_id = self.next_request();
-            self.jobs.send(LibraryJob::CollectionEdit { request_id, op: CollectionOp::Create { name, books } })?;
+            self.jobs.send(LibraryJob::CollectionEdit {
+                request_id,
+                op: CollectionOp::Create { name, books },
+                since,
+            })?;
             Ok(request_id)
         })
     }
 
     pub fn rename_collection(&self, id: String, name: String) -> Result<u64, MobileError> {
         self.guarded("Library::rename_collection", || {
+            let since = self.store.book_saves();
             let request_id = self.next_request();
-            self.jobs.send(LibraryJob::CollectionEdit { request_id, op: CollectionOp::Rename { id, name } })?;
+            self.jobs.send(LibraryJob::CollectionEdit { request_id, op: CollectionOp::Rename { id, name }, since })?;
             Ok(request_id)
         })
     }
 
     pub fn delete_collection(&self, id: String) -> Result<u64, MobileError> {
         self.guarded("Library::delete_collection", || {
+            let since = self.store.book_saves();
             let request_id = self.next_request();
-            self.jobs.send(LibraryJob::CollectionEdit { request_id, op: CollectionOp::Delete { id } })?;
+            self.jobs.send(LibraryJob::CollectionEdit { request_id, op: CollectionOp::Delete { id }, since })?;
             Ok(request_id)
         })
     }
 
     pub fn add_to_collection(&self, id: String, books: Vec<String>) -> Result<u64, MobileError> {
         self.guarded("Library::add_to_collection", || {
+            let since = self.store.book_saves();
             self.validate_book_ids(&books)?;
             let request_id = self.next_request();
-            self.jobs.send(LibraryJob::CollectionEdit { request_id, op: CollectionOp::AddBooks { id, books } })?;
+            self.jobs.send(LibraryJob::CollectionEdit {
+                request_id,
+                op: CollectionOp::AddBooks { id, books },
+                since,
+            })?;
             Ok(request_id)
         })
     }
 
     pub fn remove_from_collection(&self, id: String, books: Vec<String>) -> Result<u64, MobileError> {
         self.guarded("Library::remove_from_collection", || {
+            let since = self.store.book_saves();
             self.validate_book_ids(&books)?;
             let request_id = self.next_request();
-            self.jobs.send(LibraryJob::CollectionEdit { request_id, op: CollectionOp::RemoveBooks { id, books } })?;
+            self.jobs.send(LibraryJob::CollectionEdit {
+                request_id,
+                op: CollectionOp::RemoveBooks { id, books },
+                since,
+            })?;
             Ok(request_id)
         })
     }
@@ -1324,10 +1396,14 @@ impl Library {
     /// Moves `books` from `from` to `to` in one durable edit.
     pub fn move_to_collection(&self, from: String, to: String, books: Vec<String>) -> Result<u64, MobileError> {
         self.guarded("Library::move_to_collection", || {
+            let since = self.store.book_saves();
             self.validate_book_ids(&books)?;
             let request_id = self.next_request();
-            self.jobs
-                .send(LibraryJob::CollectionEdit { request_id, op: CollectionOp::MoveBooks { from, to, books } })?;
+            self.jobs.send(LibraryJob::CollectionEdit {
+                request_id,
+                op: CollectionOp::MoveBooks { from, to, books },
+                since,
+            })?;
             Ok(request_id)
         })
     }
@@ -1375,14 +1451,22 @@ fn max_pinned_at(store: &Store, states: &[BookState]) -> u64 {
     from_summary.max(from_states)
 }
 
-fn apply_requests(store: &Store, books: &HashMap<&str, &Book>, requests: &[BookEditRequest<'_>]) -> ActionRun {
-    let (outcomes, error) = store.edit_books(requests, &|id| books.get(id).map(|book| Title::of(book)));
+fn apply_requests(
+    store: &Store,
+    books: &HashMap<&str, &Book>,
+    requests: &[BookEditRequest<'_>],
+    since: u64,
+) -> ActionRun {
+    let (outcomes, error) = store.edit_books_since(requests, since, &|id| books.get(id).map(|book| Title::of(book)));
     let changed = outcomes.iter().map(|outcome| outcome.id.clone()).collect();
-    let undo = outcomes.into_iter().map(|outcome| UndoEntry { id: outcome.id, fields: outcome.before }).collect();
+    let undo = outcomes
+        .into_iter()
+        .map(|outcome| UndoEntry { id: outcome.id, before: outcome.before, after: outcome.after })
+        .collect();
     ActionRun { changed, undo, error: error.map(|error| BookActionError::Failed { message: format!("{error:#}") }) }
 }
 
-fn run_book_action(store: &Store, index: &LibraryIndex, action: BookAction, ids: &[String]) -> ActionRun {
+fn run_book_action(store: &Store, index: &LibraryIndex, action: BookAction, ids: &[String], since: u64) -> ActionRun {
     let books_by_id = book_index(index);
     let mut seen = HashSet::new();
     let mut targets: Vec<&Book> = Vec::with_capacity(ids.len());
@@ -1466,35 +1550,49 @@ fn run_book_action(store: &Store, index: &LibraryIndex, action: BookAction, ids:
     if requests.is_empty() {
         return ActionRun { changed: Vec::new(), undo: Vec::new(), error: None };
     }
-    apply_requests(store, &books_by_id, &requests)
+    apply_requests(store, &books_by_id, &requests, since)
 }
 
-fn run_undo(store: &Store, index: &LibraryIndex, entries: Vec<UndoEntry>) -> (Vec<String>, Option<BookActionError>) {
+fn run_undo(
+    store: &Store,
+    index: &LibraryIndex,
+    entries: Vec<UndoEntry>,
+    since: u64,
+) -> (Vec<String>, Option<BookActionError>) {
     let books_by_id = book_index(index);
     let requests: Vec<BookEditRequest<'_>> = entries
         .into_iter()
         .filter_map(|entry| {
             let book = books_by_id.get(entry.id.as_str()).copied()?;
-            Some(BookEditRequest { id: book.id.as_str(), edit: BookEdit::Restore(entry.fields), book: Some(book) })
+            Some(BookEditRequest {
+                id: book.id.as_str(),
+                edit: BookEdit::Restore { before: entry.before, after: entry.after },
+                book: Some(book),
+            })
         })
         .collect();
     if requests.is_empty() {
         return (Vec::new(), None);
     }
-    let (outcomes, error) = store.edit_books(&requests, &|id| books_by_id.get(id).map(|book| Title::of(book)));
+    let (outcomes, error) =
+        store.edit_books_since(&requests, since, &|id| books_by_id.get(id).map(|book| Title::of(book)));
     let changed = outcomes.into_iter().map(|outcome| outcome.id).collect();
     let error = error.map(|error| BookActionError::Failed { message: format!("{error:#}") });
     (changed, error)
 }
 
-fn run_collection_op(store: &Store, op: &CollectionOp) -> Result<CoreCollectionChange, CoreCollectionError> {
+fn run_collection_op(
+    store: &Store,
+    op: &CollectionOp,
+    since: u64,
+) -> Result<CoreCollectionChange, CoreCollectionError> {
     match op {
-        CollectionOp::Create { name, books } => store.create_collection(name, books),
+        CollectionOp::Create { name, books } => store.create_collection_since(name, books, since),
         CollectionOp::Rename { id, name } => store.rename_collection(id, name),
         CollectionOp::Delete { id } => store.delete_collection(id),
-        CollectionOp::AddBooks { id, books } => store.add_to_collection(id, books),
+        CollectionOp::AddBooks { id, books } => store.add_to_collection_since(id, books, since),
         CollectionOp::RemoveBooks { id, books } => store.remove_from_collection(id, books),
-        CollectionOp::MoveBooks { from, to, books } => store.move_to_collection(from, to, books),
+        CollectionOp::MoveBooks { from, to, books } => store.move_to_collection_since(from, to, books, since),
     }
 }
 
@@ -1563,12 +1661,16 @@ fn collection_change(
     CollectionChange { action, id: core.id, other_id: core.other, name: core.name, books: core.books, collections }
 }
 
-fn post_home_update(store: &Store, worker: &Worker, bridge: &Bridge<LibraryEvent>) {
-    if let Some(summary) = store.home_summary() {
-        bridge.post_always(LibraryEvent::Home { home: HomeSnapshot::from_summary(&summary) });
-    } else {
-        worker.refresh_home();
-    }
+fn post_home_update(
+    store: &Store,
+    worker: &Worker,
+    bridge: &Bridge<LibraryEvent>,
+    ready: &Mutex<Option<HomeSnapshot>>,
+) {
+    load_home(store, worker, bridge, ready);
+    // Also rebuild from the whole library so books that left the bounded
+    // quick summary are replaced; the quick update above keeps Home immediate.
+    worker.refresh_home();
 }
 
 fn build_listing(
@@ -1804,7 +1906,7 @@ pub(crate) mod tests {
             matches!(
                 event,
                 LibraryEvent::Home { home }
-                    if home.current.as_ref().is_some_and(|book| book.book.id == id_b)
+                    if home.current.as_ref().is_some_and(|book| book.book.id == id_b && book.progress == 5000)
             )
         });
         assert_eq!(home(&events).unwrap().current.unwrap().progress, 5000);
@@ -2073,6 +2175,145 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn finishing_several_books_refills_the_home_row() {
+        let waker = TestWaker::new();
+        let (_dir, app) = test_app(waker);
+        let library = app.library().unwrap();
+        let fixtures = [
+            ("reader.epub", "one.epub"),
+            ("library2.epub", "two.epub"),
+            ("library3.epub", "three.epub"),
+            ("lookup.epub", "four.epub"),
+            ("search.epub", "five.epub"),
+            ("footnotes.epub", "six.epub"),
+            ("page-list.epub", "seven.epub"),
+            ("selection.epub", "eight.epub"),
+        ];
+        let mut ids = Vec::new();
+        for (fixture_name, name) in fixtures {
+            ids.push(import_fixture(&library, fixture_name, name));
+        }
+        for (i, id) in ids.iter().enumerate() {
+            app.store.save_book(id, &test_state(&format!("p{i}"), (i as u64 + 1) * 10, 100 * (i as u32 + 1))).unwrap();
+        }
+        library.worker.refresh_home();
+        let ids_of = |home: &HomeSnapshot| home.others.iter().map(|book| book.book.id.clone()).collect::<Vec<_>>();
+        wait_event(&library, |event| {
+            matches!(
+                event,
+                LibraryEvent::Home { home }
+                    if home.current.as_ref().is_some_and(|book| book.book.id == ids[7])
+                        && ids_of(home) == [ids[6].clone(), ids[5].clone(), ids[4].clone()]
+            )
+        });
+
+        // Finishing the resume book and the next two leaves a row that must be
+        // refilled from older books outside the bounded quick summary.
+        for id in [&ids[7], &ids[6], &ids[5]] {
+            apply_action(&library, BookAction::MarkFinished, std::slice::from_ref(id));
+        }
+        let events = wait_event(&library, |event| {
+            matches!(
+                event,
+                LibraryEvent::Home { home }
+                    if home.current.as_ref().is_some_and(|book| book.book.id == ids[4])
+                        && ids_of(home) == [ids[3].clone(), ids[2].clone(), ids[1].clone()]
+            )
+        });
+        assert_eq!(ids_of(&latest_home(&events).unwrap()), [ids[3].clone(), ids[2].clone(), ids[1].clone()]);
+    }
+
+    #[test]
+    fn hiding_the_offered_book_offers_the_next_unopened_book() {
+        let (_dir, app) = test_app(TestWaker::new());
+        let library = app.library().unwrap();
+        let a = import_fixture(&library, "reader.epub", "a.epub");
+        let b = import_fixture(&library, "library2.epub", "b.epub");
+        wait_event(&library, |event| {
+            matches!(
+                event,
+                LibraryEvent::Snapshot { snapshot }
+                    if snapshot.books.iter().any(|book| book.id == a)
+                        && snapshot.books.iter().any(|book| book.id == b)
+            )
+        });
+        library.worker.refresh_home();
+        let events =
+            wait_event(&library, |event| matches!(event, LibraryEvent::Home { home } if home.current.is_some()));
+        let offered = latest_home(&events).unwrap().current.unwrap().book.id;
+        let other = if offered == a { b.clone() } else { a.clone() };
+        apply_action(&library, BookAction::HideFromHome, std::slice::from_ref(&offered));
+        wait_event(&library, |event| {
+            matches!(
+                event,
+                LibraryEvent::Home { home }
+                    if home.current.as_ref().is_some_and(|book| book.book.id == other)
+            )
+        });
+        apply_action(&library, BookAction::HideFromHome, std::slice::from_ref(&other));
+        wait_event(&library, |event| matches!(event, LibraryEvent::Home { home } if home.current.is_none()));
+    }
+
+    #[test]
+    fn a_finished_pinned_book_does_not_remove_the_start_offer() {
+        let (_dir, app) = test_app(TestWaker::new());
+        let library = app.library().unwrap();
+        let a = import_fixture(&library, "reader.epub", "a.epub");
+        let b = import_fixture(&library, "library2.epub", "b.epub");
+        wait_event(&library, |event| {
+            matches!(
+                event,
+                LibraryEvent::Snapshot { snapshot }
+                    if snapshot.books.iter().any(|book| book.id == a)
+                        && snapshot.books.iter().any(|book| book.id == b)
+            )
+        });
+        apply_action(&library, BookAction::Pin, std::slice::from_ref(&b));
+        apply_action(&library, BookAction::MarkFinished, std::slice::from_ref(&b));
+        let finished = app.store.book(&b);
+        assert!(finished.finished && finished.pinned());
+        library.worker.refresh_home();
+        let events = wait_event(&library, |event| {
+            matches!(
+                event,
+                LibraryEvent::Home { home }
+                    if home.current.as_ref().is_some_and(|book| book.book.id == a && !book.started)
+                        && home.others.iter().any(|entry| {
+                            entry.book.id == b && entry.pinned && entry.finished
+                        })
+            )
+        });
+        let home = latest_home(&events).unwrap();
+        assert_eq!(home.current.unwrap().book.id, a);
+        assert!(!home.others.iter().any(|entry| entry.book.id == a));
+    }
+
+    #[test]
+    fn a_pinned_unopened_start_book_shows_only_as_current() {
+        let (_dir, app) = test_app(TestWaker::new());
+        let library = app.library().unwrap();
+        let a = import_fixture(&library, "reader.epub", "a.epub");
+        library.worker.refresh_home();
+        wait_event(&library, |event| {
+            matches!(
+                event,
+                LibraryEvent::Home { home }
+                    if home.current.as_ref().is_some_and(|book| book.book.id == a)
+            )
+        });
+        apply_action(&library, BookAction::Pin, std::slice::from_ref(&a));
+        let events = wait_event(&library, |event| {
+            matches!(
+                event,
+                LibraryEvent::Home { home }
+                    if home.current.as_ref().is_some_and(|book| book.book.id == a && book.pinned)
+            )
+        });
+        let home = latest_home(&events).unwrap();
+        assert!(home.others.iter().all(|entry| entry.book.id != a));
+    }
+
+    #[test]
     fn shared_actions_follow_status_pin_rules_and_undo_keeps_new_positions() {
         let waker = TestWaker::new();
         let (_dir, app) = test_app(waker);
@@ -2243,6 +2484,48 @@ pub(crate) mod tests {
             _ => None,
         });
         assert_eq!(changed, Some(vec![b]));
+    }
+
+    #[test]
+    fn undo_keeps_a_newer_finish_after_pinning() {
+        let (_dir, app) = test_app(TestWaker::new());
+        let library = app.library().unwrap();
+        let a = import_fixture(&library, "reader.epub", "a.epub");
+        app.store.save_book(&a, &test_state("a", 10, 100)).unwrap();
+        library.worker.refresh_home();
+        wait_event(&library, |event| matches!(event, LibraryEvent::Home { .. }));
+
+        let (pin_request, _, error) = apply_action(&library, BookAction::Pin, std::slice::from_ref(&a));
+        assert_eq!(error, None);
+        let pinned = app.store.book(&a);
+        assert!(pinned.pinned());
+        // The reader finishes the book outside the menu action.
+        let mut finished = pinned.clone();
+        finished.finished = true;
+        finished.status_at = 1234;
+        finished.last_opened = 99;
+        finished.progress = 10_000;
+        app.store.save_book(&a, &finished).unwrap();
+        let (_, error) = undo_action(&library, pin_request);
+        assert_eq!(error, None);
+        let after = app.store.book(&a);
+        assert_eq!(after.pinned_at, 0, "the pin is undone");
+        assert_eq!((after.finished, after.status_at), (true, 1234), "the newer finish and date stay");
+        assert_eq!((after.last_opened, after.progress), (99, 10_000));
+
+        // Finished, its date, re-reading and did-not-finish are one group:
+        // a newer status change in the group is never partially undone.
+        let (unfinish_request, _, error) = apply_action(&library, BookAction::MarkUnfinished, std::slice::from_ref(&a));
+        assert_eq!(error, None);
+        let mut rereading = app.store.book(&a);
+        rereading.finished = true;
+        rereading.rereading = true;
+        rereading.status_at = 5555;
+        app.store.save_book(&a, &rereading).unwrap();
+        let (_, error) = undo_action(&library, unfinish_request);
+        assert_eq!(error, None);
+        let after = app.store.book(&a);
+        assert_eq!((after.finished, after.rereading, after.status_at), (true, true, 5555));
     }
 
     #[test]

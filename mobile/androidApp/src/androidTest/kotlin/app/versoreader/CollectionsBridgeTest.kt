@@ -5,6 +5,8 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import app.versoreader.shared.core.AndroidVersoCore
 import app.versoreader.shared.core.CollectionAction
+import app.versoreader.shared.core.CollectionError
+import app.versoreader.shared.core.CollectionResult
 import app.versoreader.shared.core.CollectionSummary
 import app.versoreader.shared.core.LibraryEvent
 import java.io.File
@@ -17,7 +19,9 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 
@@ -75,8 +79,12 @@ class CollectionsBridgeTest {
                     assertEquals(CollectionAction.Undo, undoEvent.change?.action)
                     assertEquals("Favorites", undoEvent.change?.collections?.firstOrNull()?.name)
 
-                    assertEquals(emptyList<String>(), first.collectionsHolding(emptyList()))
-                    val listed = first.collections() ?: error("collection list")
+                    assertEquals(
+                        CollectionResult.Loaded(emptyList<String>()),
+                        first.collectionsHolding(emptyList()),
+                    )
+                    val listedResult = first.collections()
+                    val listed = (listedResult as? CollectionResult.Loaded)?.value ?: error("collection list: $listedResult")
                     assertEquals(listOf("Favorites"), listed.map(CollectionSummary::name))
                     assertEquals(0, listed.single().availableCount)
                 }
@@ -89,11 +97,41 @@ class CollectionsBridgeTest {
         try {
             runBlocking {
                 withTimeout(15_000) { second.librarySnapshot.filterNotNull().first() }
-                val listed = second.collections() ?: error("collection list after restart")
+                val listedResult = second.collections()
+                val listed =
+                    (listedResult as? CollectionResult.Loaded)?.value ?: error("collection list after restart: $listedResult")
                 assertEquals(listOf("Favorites"), listed.map(CollectionSummary::name))
             }
         } finally {
             second.close()
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun aNewerCollectionsFileReturnsItsErrorAndIsNotOverwritten() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val root = File(context.cacheDir, "collections-bridge-bad-${System.nanoTime()}")
+        val data = File(root, "files/verso")
+        data.mkdirs()
+        val file = File(data, "collections.json")
+        val newer = """{"version":2,"collections":[]}"""
+        file.writeText(newer)
+        val core = core(root, context)
+        try {
+            runBlocking {
+                withTimeout(15_000) { core.librarySnapshot.filterNotNull().first() }
+                val listed = withTimeout(15_000) { core.collections() }
+                val failed = listed as? CollectionResult.Failed ?: error("expected a failure: $listed")
+                assertTrue(failed.error is CollectionError.Failed)
+                val holding = withTimeout(15_000) { core.collectionsHolding(emptyList()) }
+                val holdingFailed = holding as? CollectionResult.Failed ?: error("expected a failure: $holding")
+                assertTrue(holdingFailed.error is CollectionError.Failed)
+                assertEquals(newer, file.readText())
+                assertFalse(File(data, "collections.json.bad").exists())
+            }
+        } finally {
+            core.close()
             root.deleteRecursively()
         }
     }

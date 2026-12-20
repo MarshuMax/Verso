@@ -868,10 +868,27 @@ fn unavailable_pins_do_not_count_toward_the_limit_and_returning_pins_stay_within
     assert_eq!(pin(available[..3].to_vec()), None);
     assert!(available[..3].iter().all(|id| app.store.book(id).pinned()));
     library.worker().refresh_home();
-    let events = wait_event(&library, |event| matches!(event, LibraryEvent::Home { home } if home.others.len() == 3));
+    let pins_shown = |home: &HomeSnapshot| {
+        home.others.iter().filter(|book| book.pinned).count()
+            + usize::from(home.current.as_ref().is_some_and(|book| book.pinned))
+    };
+    let events = wait_event(&library, |event| {
+        matches!(
+            event,
+            LibraryEvent::Home { home }
+                if home.others.len() <= 3
+                    && home.others.iter().all(|book| book.pinned)
+                    && pins_shown(home) == 3
+        )
+    });
     let home = home_of(&events).expect("home before return");
     assert!(home.others.iter().all(|book| book.pinned));
-    assert_eq!(home.others.iter().map(|book| book.book.id.clone()).collect::<std::collections::HashSet<_>>().len(), 3);
+    assert_eq!(pins_shown(&home), 3);
+    assert_eq!(
+        home.others.iter().map(|book| book.book.id.clone()).collect::<std::collections::HashSet<_>>().len(),
+        home.others.len(),
+        "the current book is never repeated under it"
+    );
 
     // The unavailable book returns pinned; the row still stays at three.
     let linked = update(&library, vec![gone, keep]);
