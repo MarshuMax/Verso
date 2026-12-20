@@ -1,5 +1,6 @@
 package app.versoreader.shared.settings
 
+import app.versoreader.shared.core.BookFont
 import app.versoreader.shared.core.ImportError
 import app.versoreader.shared.core.LinkedFailure
 import app.versoreader.shared.core.LinkedFolder
@@ -189,7 +190,7 @@ class SettingsSearchTest {
         val core = FakeVersoCore()
         val settings = core.phoneSettings
         val entries = settingsSearchEntries(
-            TestStrings(), settings, fonts = listOf("Literata", "Noto Serif"), version = "0.6.2",
+            TestStrings(), settings, fonts = listOf(BookFont("Literata"), BookFont("Noto Serif")), version = "0.6.2",
         )
         assertEquals(
             listOf(
@@ -308,7 +309,7 @@ class SettingsSearchTest {
     @Test
     fun matchingRanksNameStartsBeforeKeywordMatchesAndFindsOptions() {
         val settings = FakeVersoCore().phoneSettings
-        val entries = settingsSearchEntries(TestStrings(), settings, fonts = listOf("Literata", "Noto Serif"))
+        val entries = settingsSearchEntries(TestStrings(), settings, fonts = listOf(BookFont("Literata"), BookFont("Noto Serif")))
 
         val text = searchSettings(entries, "TEXT").map { it.key }
         assertEquals(listOf("text|", "text|text-size"), text.take(2))

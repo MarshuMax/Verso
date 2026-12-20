@@ -176,6 +176,8 @@ data class ReaderLayout(
     val fixed: Boolean,
     /** The book turns pages right to left. */
     val rtl: Boolean,
+    /** The book's language tag: metadata or detection, empty when unknown. */
+    val language: String = "",
     /** The colours pages are drawn in, as 0xAARRGGBB. */
     val textColor: Long,
     val backgroundColor: Long,

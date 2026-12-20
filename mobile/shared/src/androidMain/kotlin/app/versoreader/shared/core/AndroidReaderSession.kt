@@ -265,6 +265,7 @@ private fun RustReaderLayout.toModel() = ReaderLayout(
     columns = columns.toInt(),
     fixed = fixed,
     rtl = rtl,
+    language = language,
     textColor = textColor.toLong(),
     backgroundColor = backgroundColor.toLong(),
 )

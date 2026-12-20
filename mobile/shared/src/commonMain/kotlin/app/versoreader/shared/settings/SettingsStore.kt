@@ -2,6 +2,7 @@ package app.versoreader.shared.settings
 
 import app.versoreader.shared.core.AppearanceMode
 import app.versoreader.shared.core.AppearancePalette
+import app.versoreader.shared.core.BookFont
 import app.versoreader.shared.core.PhoneSettings
 import app.versoreader.shared.core.Theme
 import app.versoreader.shared.core.VersoCore
@@ -21,8 +22,12 @@ class SettingsStore(private val core: VersoCore) {
     private val _settings = MutableStateFlow<PhoneSettings?>(null)
     val settings: StateFlow<PhoneSettings?> = _settings.asStateFlow()
 
-    private val _fonts = MutableStateFlow<List<String>>(emptyList())
-    val fonts: StateFlow<List<String>> = _fonts.asStateFlow()
+    private val _fonts = MutableStateFlow<List<BookFont>>(emptyList())
+    val fonts: StateFlow<List<BookFont>> = _fonts.asStateFlow()
+
+    /** The language of the book open in the reader, or null when no book is open. */
+    @Volatile
+    private var bookLanguage: String? = null
 
     /** Grows after each saved change; the live reader uses it to relayout once per save. */
     private val _saves = MutableStateFlow(0L)
@@ -38,15 +43,22 @@ class SettingsStore(private val core: VersoCore) {
         loaded
     }
 
+    /** Sets the language of the open book; the reader refreshes fonts when it changes. */
+    fun setBookLanguage(language: String?) {
+        bookLanguage = language
+    }
+
     suspend fun refreshFonts() {
+        val language = bookLanguage
         val loaded = try {
-            core.availableFonts()
+            core.availableFonts(language)
         } catch (e: CancellationException) {
             throw e
         } catch (_: Throwable) {
             emptyList()
         }
-        _fonts.value = loaded
+        // A stale reply for the previous book must not replace the new book's list.
+        if (language == bookLanguage) _fonts.value = loaded
     }
 
     /** Applies [transform] to the latest settings and saves it unless nothing changed. */

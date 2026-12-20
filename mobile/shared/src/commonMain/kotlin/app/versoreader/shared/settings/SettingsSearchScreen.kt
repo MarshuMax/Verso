@@ -59,6 +59,7 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.versoreader.shared.core.AppLanguageState
+import app.versoreader.shared.core.BookFont
 import app.versoreader.shared.core.PhoneSettings
 import app.versoreader.shared.design.AccessibilityAnnouncement
 import app.versoreader.shared.design.Layout
@@ -108,7 +109,7 @@ internal fun SettingsSearchScreen(
     query: String,
     focusToken: Long,
     settings: PhoneSettings?,
-    fonts: List<String>,
+    fonts: List<BookFont>,
     origin: SettingsOrigin,
     actions: SettingsActions,
     language: AppLanguageState = AppLanguageState(),

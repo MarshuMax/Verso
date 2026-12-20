@@ -1,6 +1,7 @@
 package app.versoreader.shared.settings
 
 import app.versoreader.shared.core.AppLanguageState
+import app.versoreader.shared.core.BookFont
 import app.versoreader.shared.core.PhoneSettings
 import app.versoreader.shared.core.Strings
 import app.versoreader.shared.i18n.stripAccents
@@ -171,7 +172,7 @@ internal fun SettingRow.searchValue(strings: Strings): String = when (this) {
 internal fun settingsSearchEntries(
     strings: Strings,
     settings: PhoneSettings?,
-    fonts: List<String> = emptyList(),
+    fonts: List<BookFont> = emptyList(),
     origin: SettingsOrigin = SettingsOrigin(),
     language: AppLanguageState = AppLanguageState(),
     version: String = "",

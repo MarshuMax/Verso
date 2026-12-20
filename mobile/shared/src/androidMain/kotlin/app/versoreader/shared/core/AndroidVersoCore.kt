@@ -30,6 +30,7 @@ import uniffi.verso_mobile.BarSettings as RustBarSettings
 import uniffi.verso_mobile.BookAction as RustBookAction
 import uniffi.verso_mobile.BookActionError as RustBookActionError
 import uniffi.verso_mobile.BookDetails as RustBookDetails
+import uniffi.verso_mobile.BookFont as RustBookFont
 import uniffi.verso_mobile.BookFolder as RustBookFolder
 import uniffi.verso_mobile.BookItem as RustBookItem
 import uniffi.verso_mobile.BookLink as RustBookLink
@@ -136,8 +137,10 @@ class AndroidVersoCore(
     private val events = MutableSharedFlow<LibraryEvent>(extraBufferCapacity = 64)
     private val stringsFlow = MutableStateFlow<Strings?>(null)
     private val openErrorFlow = MutableStateFlow<String?>(null)
-    private val fontsReady = MutableStateFlow<List<String>>(emptyList())
+    private val fontsReady = MutableStateFlow<List<BookFont>>(emptyList())
     private val fontsRequested = AtomicBoolean(false)
+    @Volatile
+    private var fontsLanguage: String? = null
     private val engineFiles = EngineFiles(assets, File(filesDir, "verso"), engineMarker)
 
     override val strings: StateFlow<Strings?> = stringsFlow.asStateFlow()
@@ -789,11 +792,12 @@ class AndroidVersoCore(
             resolution
         } ?: LanguageResolution("en", "English", matched = false)
 
-    override suspend fun availableFonts(): List<String> {
+    override suspend fun availableFonts(language: String?): List<BookFont> {
         fontsRequested.set(true)
+        fontsLanguage = language
         val immediate = onDispatcher {
             try {
-                app?.availableFonts().orEmpty()
+                app?.availableFonts(language).orEmpty().map { it.toModel() }
             } catch (e: MobileException) {
                 VersoLog.e("VersoCore", "available_fonts failed: $e")
                 emptyList()
@@ -1268,7 +1272,7 @@ class AndroidVersoCore(
         if (!fontsRequested.get() || fontsReady.value.isNotEmpty()) return
         val app = app ?: return
         val fonts = try {
-            app.availableFonts().orEmpty()
+            app.availableFonts(fontsLanguage).orEmpty().map { it.toModel() }
         } catch (e: MobileException) {
             VersoLog.e("VersoCore", "available_fonts failed: $e")
             emptyList()
@@ -1790,6 +1794,8 @@ private fun RustBookFolder.toModel() = BookFolder(
     name = name,
     segments = segments.map { it.toModel() },
 )
+
+private fun RustBookFont.toModel() = BookFont(name = name, file = file, index = index.toInt())
 
 private fun RustBookDetails.toModel() = BookDetails(
     book = book.toModel(),

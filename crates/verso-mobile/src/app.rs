@@ -19,6 +19,7 @@ use verso_core::sync::config::ReadestLogin;
 use crate::bridge::{self, Waker};
 use crate::dictionary::{Dictionary, DictionarySlot};
 use crate::error::MobileError;
+use crate::fonts::BookFont;
 use crate::library::Library;
 use crate::reader::{BookThread, OpenBook, ReaderScreen, ReaderSession};
 use crate::settings::{PhoneSettings, SavedSettings, settings_error};
@@ -218,20 +219,22 @@ impl App {
         self.guarded("App::settings_saves", || Ok(self.settings.saves()))
     }
 
-    /// The registered book font families, sorted. Asks the book thread to
-    /// start registering fonts when they aren't loaded yet, without waiting
-    /// for the engine on this call; the list arrives on a later call.
-    pub fn available_fonts(&self) -> Result<Vec<String>, MobileError> {
+    /// The registered book fonts the app can list for a book in `language`
+    /// (None: no book open), sorted by name. Android lists its CJK families
+    /// only for a book in that script, plus the font in use; every font still
+    /// registers for books. Asks the book thread to start registering fonts
+    /// when they aren't loaded yet, without waiting for the engine on this
+    /// call; the list arrives on a later call.
+    pub fn available_fonts(&self, language: Option<String>) -> Result<Vec<BookFont>, MobileError> {
         self.guarded("App::available_fonts", || {
             let thread = self.font_thread();
             let faces = thread.fonts();
             if faces.is_empty() {
                 thread.load_fonts();
             }
-            let mut names: Vec<String> = faces.into_iter().map(|face| face.name).collect();
-            names.sort();
-            names.dedup();
-            Ok(names)
+            let language = language.as_deref().unwrap_or("");
+            let current = self.settings.get().typography.font;
+            Ok(crate::fonts::android_fonts(&faces, language, &current))
         })
     }
 

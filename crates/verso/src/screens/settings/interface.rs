@@ -319,9 +319,9 @@ mod tests {
     fn picking_saves_the_name_and_file_and_inter_saves_none() {
         let dir = tempfile::tempdir().unwrap();
         let fonts = vec![
-            FontFace { name: "Bookerly".into(), file: Some("/fonts/Bookerly.ttf".into()) },
-            FontFace { name: "Inter".into(), file: Some("/fonts/Inter.ttf".into()) },
-            FontFace { name: "Literata".into(), file: Some("/fonts/Literata.ttf".into()) },
+            FontFace { name: "Bookerly".into(), file: Some("/fonts/Bookerly.ttf".into()), index: 0 },
+            FontFace { name: "Inter".into(), file: Some("/fonts/Inter.ttf".into()), index: 0 },
+            FontFace { name: "Literata".into(), file: Some("/fonts/Literata.ttf".into()), index: 0 },
         ];
         let store = Store::at(dir.path().join("data")).with_fonts(Arc::new(Mutex::new(Some(fonts))));
         let t = Theme::for_dpi(300);

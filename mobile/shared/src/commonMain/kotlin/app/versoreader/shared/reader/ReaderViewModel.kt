@@ -4,6 +4,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import app.versoreader.shared.core.AnnotationItem
+import app.versoreader.shared.core.BookFont
 import app.versoreader.shared.core.ContentsEntry
 import app.versoreader.shared.core.HighlightColor
 import app.versoreader.shared.core.HighlightStyle
@@ -122,8 +123,8 @@ data class ReaderUiState(
     val settings: PhoneSettings? = null,
     /** Whether the open reader is using dark mode's saved reading paper (dark or black). */
     val appDark: Boolean = false,
-    /** The book font families the engine registered, sorted. */
-    val availableFonts: List<String> = emptyList(),
+    /** The book fonts the engine can list for this book, sorted. */
+    val availableFonts: List<BookFont> = emptyList(),
     val failure: ReaderFailure? = null,
     val notice: ReaderNotice? = null,
 )
@@ -206,6 +207,8 @@ class ReaderViewModel(
     private var sessionAppDark: Boolean? = null
     private var pendingAppDark: Boolean? = null
     private var leaving = false
+    /** The book language the fonts were last listed for. */
+    private var fontsLanguage: String? = null
     private var saveFailureReported = false
     private var noticeSequence = 0L
     /** Highest search snapshot id seen; older snapshots never come back. */
@@ -1463,6 +1466,8 @@ class ReaderViewModel(
         sessionOpenedScreen = null
         sessionAppDark = null
         pendingAppDark = null
+        fontsLanguage = null
+        settingsStore.setBookLanguage(null)
         saveFailureReported = false
         cache.clear()
         desiredKeys = emptySet()
@@ -1485,6 +1490,7 @@ class ReaderViewModel(
                 externalLink = null,
                 viewer = null,
                 contents = null,
+                availableFonts = emptyList(),
                 notice = null,
             )
         }
@@ -1693,7 +1699,14 @@ class ReaderViewModel(
         } else {
             _state.update { it.copy(layout = layout) }
         }
-        if (_state.value.availableFonts.isEmpty()) refreshFonts()
+        val language = layout.language.trim().ifEmpty { null }
+        if (language != fontsLanguage) {
+            fontsLanguage = language
+            settingsStore.setBookLanguage(language)
+            refreshFonts()
+        } else if (_state.value.availableFonts.isEmpty()) {
+            refreshFonts()
+        }
     }
 
     private suspend fun handlePage(session: ReaderSession, page: ReaderPage) {

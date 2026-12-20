@@ -321,6 +321,7 @@ unsafe extern "C" {
     pub fn verso_cre_font_count() -> c_int;
     pub fn verso_cre_font_file(index: c_int, buf: *mut c_char, len: c_int) -> c_int;
     pub fn verso_cre_font_name(index: c_int, buf: *mut c_char, len: c_int) -> c_int;
+    pub fn verso_cre_font_index(index: c_int) -> c_int;
     pub fn verso_cre_fonts_clear();
 }
 

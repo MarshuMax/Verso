@@ -604,6 +604,8 @@ pub struct Metadata {
 pub struct FontFace {
     pub name: String,
     pub file: Option<PathBuf>,
+    /// Index of this face in `file` (a `.ttc` collection; 0 for a single face).
+    pub index: u32,
 }
 
 pub trait Document {

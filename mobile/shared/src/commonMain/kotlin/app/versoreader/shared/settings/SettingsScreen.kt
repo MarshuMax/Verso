@@ -60,6 +60,7 @@ import androidx.compose.ui.unit.sp
 import app.versoreader.shared.LocalReducedMotion
 import app.versoreader.shared.core.AppLanguageState
 import app.versoreader.shared.core.AppearancePalette
+import app.versoreader.shared.core.BookFont
 import app.versoreader.shared.core.LinkedFailure
 import app.versoreader.shared.core.LinkedFolder
 import app.versoreader.shared.core.PhoneSettings
@@ -115,7 +116,7 @@ class SettingsActions(
 fun SettingsScreen(
     page: SettingsPage,
     settings: PhoneSettings?,
-    fonts: List<String>,
+    fonts: List<BookFont>,
     actions: SettingsActions,
     origin: SettingsOrigin = SettingsOrigin(),
     language: AppLanguageState = AppLanguageState(),

@@ -220,8 +220,8 @@ fn font_picker_back_returns_to_text_sheet_and_close_returns_to_book() {
     let theme = Theme::for_dpi(300);
     r.screen = Rect::new(0, 0, 1272, 1696);
     r.fonts = vec![
-        verso_core::document::FontFace { name: "Bookerly".into(), file: None },
-        verso_core::document::FontFace { name: "Literata".into(), file: None },
+        verso_core::document::FontFace { name: "Bookerly".into(), file: None, index: 0 },
+        verso_core::document::FontFace { name: "Literata".into(), file: None, index: 0 },
     ];
     let tap = |r: &mut Reader, p: verso_core::geom::Point| {
         test_cx(&theme, |cx| {

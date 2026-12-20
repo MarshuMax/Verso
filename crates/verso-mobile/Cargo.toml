@@ -16,6 +16,7 @@ log = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = "2"
+unicode-script = { workspace = true }
 uniffi = "0.33.0"
 verso-core = { path = "../verso-core" }
 verso-update = { path = "../verso-update", default-features = false }

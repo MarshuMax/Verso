@@ -7,6 +7,7 @@ import app.versoreader.shared.core.BarSettings
 import app.versoreader.shared.core.BatteryReading
 import app.versoreader.shared.core.BookAction
 import app.versoreader.shared.core.BookDetails
+import app.versoreader.shared.core.BookFont
 import app.versoreader.shared.core.BookItem
 import app.versoreader.shared.core.DictionaryManageError
 import app.versoreader.shared.core.PacksSnapshot
@@ -70,7 +71,7 @@ class FakeVersoCore : VersoCore {
     val settingsUpdates = mutableListOf<PhoneSettings>()
     /** Holds settings saves open until completed, for in-flight edit tests. */
     var settingsUpdateGate: CompletableDeferred<Unit>? = null
-    var fonts: List<String> = listOf("Literata", "Noto Serif")
+    var fonts: List<BookFont> = listOf(BookFont("Literata"), BookFont("Noto Serif"))
 
     val rescans = MutableStateFlow(0)
     var nextCoverRequest = 0L
@@ -268,7 +269,7 @@ class FakeVersoCore : VersoCore {
         return settings
     }
 
-    override suspend fun availableFonts(): List<String> = fonts
+    override suspend fun availableFonts(language: String?): List<BookFont> = fonts
 
     /** Interface languages this fake build ships; tests can add fixture ones. */
     var locales: List<LocaleInfo> = listOf(LocaleInfo("en", "English"))

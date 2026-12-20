@@ -9,6 +9,7 @@ mod app;
 mod bridge;
 mod dictionary;
 mod error;
+mod fonts;
 mod import;
 mod jobs;
 mod library;
@@ -30,6 +31,7 @@ pub use dictionary::{
     PackStep, PackVariant, PackWorking, PacksSnapshot,
 };
 pub use error::{ImportError, MobileError, SizeLimit};
+pub use fonts::BookFont;
 pub use library::{
     BookAction, BookActionError, BookDetails, BookFolder, BookItem, BookLink, BookStatus, CollectionAction,
     CollectionChange, CollectionError, CollectionSummary, HomeBook, HomeSnapshot, Library, LibraryBrowse, LibraryEvent,

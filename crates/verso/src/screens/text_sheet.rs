@@ -8,8 +8,9 @@
 //!
 //! The menus list every font Verso and the user installed, but only the
 //! Kindle's own fonts named in `KINDLE_FONTS` and the Scripts download's
-//! named in `SCRIPTS_FONTS` (`menu_fonts`): script fonts only over a book in
-//! that script, and the chosen font always.
+//! named in `SCRIPTS_FONTS`, filtered by the shared listing rule
+//! (`verso_core::gfx::listed_fonts`): script fonts only over a book in that
+//! script, and the chosen font always.
 //! Every font still registers with crengine; this only shortens the list.
 
 mod controls;
@@ -18,7 +19,8 @@ mod layout;
 mod menu;
 mod sheet;
 
-use menu::{listing_folders, menu_fonts};
+use menu::listing_folders;
+use verso_core::gfx::listed_fonts;
 
 use crate::gfx::{HAlign, Icon};
 use crate::i18n::L10n;
@@ -34,7 +36,6 @@ use crate::ui::widgets::{
 use std::borrow::Cow;
 use std::path::Path;
 use std::time::Instant;
-use unicode_script::Script;
 use verso_core::document::FontFace;
 use verso_core::document::typography::{Alignment, Paragraphs, Steps, Typography};
 use verso_core::geom::{Point, Rect};
@@ -136,17 +137,6 @@ enum Mode {
     /// The screen below `top`, under the page's own top bar: no sheet and
     /// no header.
     Page { top: i32 },
-}
-
-/// Which books list a Kindle or Scripts download font.
-#[derive(Clone, Copy)]
-enum Listed {
-    Always,
-    /// Books written in this script.
-    Script(Script),
-    /// Chinese books in simplified or in traditional characters.
-    Simplified,
-    Traditional,
 }
 
 pub struct FontList {

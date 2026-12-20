@@ -3,6 +3,7 @@ package app.versoreader.shared.settings
 import app.versoreader.shared.core.AppLanguageState
 import app.versoreader.shared.core.AppearanceMode
 import app.versoreader.shared.core.AppearancePalette
+import app.versoreader.shared.core.BookFont
 import app.versoreader.shared.core.CollectionPreviews
 import app.versoreader.shared.core.FOLLOW_PHONE
 import app.versoreader.shared.core.LinkedFolder
@@ -362,7 +363,7 @@ internal fun key(id: String, vararg args: Pair<String, String>): SettingText.Key
 fun settingsPage(
     page: SettingsPage,
     settings: PhoneSettings?,
-    fonts: List<String> = emptyList(),
+    fonts: List<BookFont> = emptyList(),
     origin: SettingsOrigin = SettingsOrigin(),
     language: AppLanguageState = AppLanguageState(),
     version: String = "",
@@ -803,9 +804,9 @@ private fun creditsRows(): List<SettingRow> = listOf(
     sourceLink(),
 )
 
-private fun textRows(settings: PhoneSettings, fonts: List<String>): List<SettingRow> {
+private fun textRows(settings: PhoneSettings, fonts: List<BookFont>): List<SettingRow> {
     val currentFont = settings.typography.font.ifBlank { "Lora" }
-    val fontOptions = (fonts + currentFont).filter { it.isNotBlank() }.distinct().sorted()
+    val fontOptions = (fonts.map { it.name } + currentFont).filter { it.isNotBlank() }.distinct().sorted()
     return listOf(
         SettingHeading(SettingIds.TextSectionPage, key("settings-section-page")),
         SettingStepper(

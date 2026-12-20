@@ -84,7 +84,8 @@ fn list_fonts() -> Vec<FontFace> {
         .filter_map(|i| {
             let name = read_string(|buf, len| unsafe { sys::verso_cre_font_name(i, buf, len) }).ok()?;
             let file = read_string(|buf, len| unsafe { sys::verso_cre_font_file(i, buf, len) }).ok().map(Into::into);
-            Some(FontFace { name, file })
+            let index = unsafe { sys::verso_cre_font_index(i) }.max(0) as u32;
+            Some(FontFace { name, file, index })
         })
         .collect();
     unsafe { sys::verso_cre_fonts_clear() };

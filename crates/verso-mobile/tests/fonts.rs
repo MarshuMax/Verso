@@ -29,18 +29,36 @@ fn available_fonts_loads_the_configured_fonts_before_any_book_opens() {
         fonts.join("Lora-Regular.ttf"),
     )
     .unwrap();
+    // A font the user dropped into the app's own fonts folder.
+    let user_fonts = files.join("fonts");
+    std::fs::create_dir_all(&user_fonts).unwrap();
+    std::fs::copy(repo.join("assets/fonts/Inter-Regular.ttf"), user_fonts.join("Inter-Regular.ttf")).unwrap();
     std::fs::create_dir_all(files.join("verso/cre/hyph")).unwrap();
 
     let deadline = Instant::now() + Duration::from_secs(20);
-    let names = loop {
-        let names = app.available_fonts().unwrap();
-        if !names.is_empty() {
-            break names;
+    let listed = loop {
+        let listed = app.available_fonts(None).unwrap();
+        if !listed.is_empty() {
+            break listed;
         }
         assert!(Instant::now() < deadline, "fonts did not register before timeout");
         std::thread::sleep(Duration::from_millis(5));
     };
-    assert!(names.iter().any(|name| name == "Lora"), "{names:?}");
-    assert!(names.iter().any(|name| name == "Literata"), "{names:?}");
-    assert!(names.windows(2).all(|pair| pair[0] <= pair[1]), "sorted: {names:?}");
+    let names: Vec<_> = listed.iter().map(|font| font.name.as_str()).collect();
+    assert!(names.contains(&"Lora"), "{listed:?}");
+    assert!(names.contains(&"Literata"), "{listed:?}");
+    assert!(names.contains(&"Inter"), "user's own font: {listed:?}");
+    let user = listed.iter().find(|font| font.name == "Inter").unwrap();
+    assert_eq!(
+        user.file.as_deref(),
+        Some(user_fonts.join("Inter-Regular.ttf").to_string_lossy().as_ref()),
+        "user font file: {listed:?}"
+    );
+    assert_eq!(user.index, 0);
+    assert!(names.windows(2).all(|pair| pair[0] <= pair[1]), "sorted: {listed:?}");
+    // A Chinese book keeps the user's own and bundled fonts too.
+    let zh: Vec<_> = app.available_fonts(Some("zh".into())).unwrap().into_iter().map(|font| font.name).collect();
+    assert!(zh.iter().any(|name| name == "Lora"), "{zh:?}");
+    assert!(zh.iter().any(|name| name == "Literata"), "{zh:?}");
+    assert!(zh.iter().any(|name| name == "Inter"), "{zh:?}");
 }

@@ -376,6 +376,8 @@ int verso_cre_embedded_fonts(VersoCreDoc *doc);
 int verso_cre_font_count(void);
 int verso_cre_font_name(int index, char *buf, int len);
 int verso_cre_font_file(int index, char *buf, int len);
+/* Index of the face in its file (a .ttc collection; 0 for a single face), or -1. */
+int verso_cre_font_index(int index);
 void verso_cre_fonts_clear(void);
 
 

@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import app.versoreader.shared.core.AppLanguageState
 import app.versoreader.shared.core.AppearanceMode
 import app.versoreader.shared.core.AppearancePalette
+import app.versoreader.shared.core.BookFont
 import app.versoreader.shared.core.CollectionPreviews
 import app.versoreader.shared.core.EnglishLanguagePlatform
 import app.versoreader.shared.core.FOLLOW_PHONE
@@ -62,7 +63,7 @@ class SettingsViewModel(
     val language: StateFlow<AppLanguageState> = _language.asStateFlow()
 
     val settings: StateFlow<PhoneSettings?> get() = store.settings
-    val fonts: StateFlow<List<String>> get() = store.fonts
+    val fonts: StateFlow<List<BookFont>> get() = store.fonts
 
     private val languageLock = Mutex()
     private val stack = mutableListOf<SettingsPage>()

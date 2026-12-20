@@ -45,6 +45,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.versoreader.shared.core.AnnotationItem
+import app.versoreader.shared.core.BookFont
 import app.versoreader.shared.core.ContentsEntry
 import app.versoreader.shared.core.PhoneSettings
 import app.versoreader.shared.core.ReaderContents
@@ -369,7 +370,7 @@ private fun GoToSheet(
 private fun SettingsSheet(
     settings: PhoneSettings?,
     appDark: Boolean,
-    fonts: List<String>,
+    fonts: List<BookFont>,
     fixed: Boolean,
     onThemeChange: (Theme) -> Unit,
     onFontChange: (String) -> Unit,
@@ -426,7 +427,7 @@ private fun SettingsSheet(
 private fun SettingsControls(
     settings: PhoneSettings,
     appDark: Boolean,
-    fonts: List<String>,
+    fonts: List<BookFont>,
     onThemeChange: (Theme) -> Unit,
     onFontChange: (String) -> Unit,
     onFontSizeStep: (Int) -> Unit,
@@ -435,7 +436,7 @@ private fun SettingsControls(
 ) {
     val currentFont = settings.typography.font
     val fontOptions = remember(fonts, currentFont) {
-        (fonts + currentFont).filter { it.isNotBlank() }.distinct().sorted()
+        (fonts.map { it.name } + currentFont).filter { it.isNotBlank() }.distinct().sorted()
     }
     VersoMenu(tr("reader-settings-font"), fontOptions, currentFont, { it }, onFontChange)
     VersoStepper(

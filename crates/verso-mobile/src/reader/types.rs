@@ -51,6 +51,8 @@ pub struct ReaderLayout {
     pub fixed: bool,
     /// The book turns pages right to left.
     pub rtl: bool,
+    /// The book's language tag: metadata or detection, empty when unknown.
+    pub language: String,
     /// The colours pages are drawn in, as 0xAARRGGBB.
     pub text_color: u32,
     pub background_color: u32,

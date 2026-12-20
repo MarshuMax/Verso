@@ -176,8 +176,12 @@ interface VersoCore {
     /** Resolves a language choice and switches the app's strings live; returns the resolution. */
     suspend fun applyAppLanguage(choice: String, phoneLocales: List<String>): LanguageResolution
 
-    /** The registered book font family names, sorted; asks the book thread to load fonts when needed. */
-    suspend fun availableFonts(): List<String>
+    /**
+     * The registered book fonts for a book in [language] (null: no book open),
+     * sorted, with each face's file and index; asks the book thread to load
+     * fonts when needed.
+     */
+    suspend fun availableFonts(language: String? = null): List<BookFont>
 
     /** Lookup results as they are drained: progressive replies, then the complete one. */
     val lookupResults: SharedFlow<LookupResult>
@@ -247,6 +251,15 @@ interface VersoCore {
      */
     suspend fun openReader(bookId: String, screen: ReaderScreen, appDark: Boolean = false): OpenReaderResult
 }
+
+/** A registered book font: its family name and the face to load for it. */
+data class BookFont(
+    val name: String,
+    /** The font file, or null when the engine reports a face without a file. */
+    val file: String? = null,
+    /** Face index in a .ttc collection; 0 for a single-face file. */
+    val index: Int = 0,
+)
 
 /** A book in a library snapshot. */
 data class BookItem(

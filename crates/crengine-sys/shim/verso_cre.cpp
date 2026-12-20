@@ -2832,6 +2832,7 @@ struct CachedFont {
     lString8 name;
     lString8 file;
     bool has_file;
+    int face_index;
 };
 static std::vector<CachedFont> cached_fonts;
 
@@ -2845,13 +2846,14 @@ int verso_cre_font_count(void) {
             CachedFont entry;
             entry.name = UnicodeToUtf8(faces[i]);
             lString8 file;
-            int face_index;
+            int face_index = 0;
             int family;
             bool math;
             bool emojis;
             entry.has_file = fontMan->getFontFileNameAndFaceIndex(
                 faces[i], false, false, file, face_index, family, math, emojis);
             if (entry.has_file) entry.file = file;
+            entry.face_index = face_index;
             cached_fonts.push_back(std::move(entry));
         }
         return (int)cached_fonts.size();
@@ -2868,6 +2870,13 @@ int verso_cre_font_file(int index, char *buf, int len) {
     GUARD(-1, {
         if (index < 0 || index >= (int)cached_fonts.size() || !cached_fonts[index].has_file) return -1;
         return copy_lstring8(cached_fonts[index].file, buf, len);
+    })
+}
+
+int verso_cre_font_index(int index) {
+    GUARD(-1, {
+        if (index < 0 || index >= (int)cached_fonts.size() || !cached_fonts[index].has_file) return -1;
+        return cached_fonts[index].face_index;
     })
 }
 

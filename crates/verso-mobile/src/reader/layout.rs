@@ -70,6 +70,7 @@ impl Session {
             columns: self.columns,
             fixed: self.fixed,
             rtl: self.turns_rtl(),
+            language: self.language.resolve(),
             text_color: argb(colors.text),
             background_color: argb(colors.background),
         };
@@ -199,12 +200,12 @@ impl Session {
         let Some(writer) = &self.writer else { return };
         writer.save_language(detected.clone());
         let look = |s: &Self| (s.language.shaping(TextShaping::default()), s.two_pages());
-        let (before, before_rtl) = (look(self), self.turns_rtl());
+        let (before, before_rtl, before_language) = (look(self), self.turns_rtl(), self.language.resolve());
         self.language.detected = Some(detected);
         if !self.fixed && look(self) != before {
             self.language.pending_relayout = true;
             self.relayout_for_language();
-        } else if self.turns_rtl() != before_rtl && !self.laying_out {
+        } else if (self.turns_rtl() != before_rtl || self.language.resolve() != before_language) && !self.laying_out {
             self.announce_layout();
         }
         self.prepare_dictionary();

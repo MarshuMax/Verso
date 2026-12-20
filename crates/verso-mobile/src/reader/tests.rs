@@ -494,13 +494,14 @@ fn available_fonts_lists_the_registered_book_fonts() {
     let shelf = Shelf::new(&["reader.epub"]);
     let session = shelf.open("reader.epub");
     laid_out(&session);
-    let fonts = shelf.app.available_fonts().unwrap();
-    assert!(fonts.iter().any(|font| font == "Lora"), "{fonts:?}");
-    assert!(fonts.iter().any(|font| font == "Literata"), "{fonts:?}");
-    assert!(fonts.windows(2).all(|pair| pair[0] <= pair[1]), "sorted: {fonts:?}");
-    let mut unique = fonts.clone();
-    unique.dedup();
-    assert_eq!(fonts, unique, "one entry per family");
+    let fonts = shelf.app.available_fonts(None).unwrap();
+    assert!(fonts.iter().any(|font| font.name == "Lora"), "{fonts:?}");
+    assert!(fonts.iter().any(|font| font.name == "Literata"), "{fonts:?}");
+    assert!(fonts.iter().all(|font| font.file.is_some() && font.index == 0), "{fonts:?}");
+    assert!(fonts.windows(2).all(|pair| pair[0].name <= pair[1].name), "sorted: {fonts:?}");
+    let mut names: Vec<_> = fonts.iter().map(|font| font.name.clone()).collect();
+    names.dedup();
+    assert_eq!(fonts.len(), names.len(), "one entry per family: {fonts:?}");
 }
 
 #[test]

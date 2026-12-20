@@ -3603,6 +3603,7 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "unic-langid",
+ "unicode-script",
  "uniffi",
  "verso-core",
  "verso-update",

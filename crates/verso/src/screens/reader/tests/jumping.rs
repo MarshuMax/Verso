@@ -105,7 +105,7 @@ fn a_footnote_marker_opens_its_note_and_other_links_jump() {
     use verso_core::geom::Point;
     let theme = Theme::for_dpi(150);
     let (mut r, commands) = test_reader("footnotes");
-    r.fonts = ["Literata", "Charis"].map(|name| FontFace { name: name.into(), file: None }).into();
+    r.fonts = ["Literata", "Charis"].map(|name| FontFace { name: name.into(), file: None, index: 0 }).into();
     r.settings.typography.font = "Charis".into();
     r.pages = 20;
     r.layout = LayoutState::Idle { trying: false };

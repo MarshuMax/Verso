@@ -356,8 +356,8 @@ mod tests {
 
         // Fonts finish registering: on_background populates FontList.
         *shared.lock().unwrap() = Some(vec![
-            FontFace { name: "Bookerly".into(), file: None },
-            FontFace { name: "Literata".into(), file: None },
+            FontFace { name: "Bookerly".into(), file: None, index: 0 },
+            FontFace { name: "Literata".into(), file: None, index: 0 },
         ]);
         with_cx(&t, PW, &mut redraw, |cx| s.on_background(cx));
         assert!(!s.busy());
