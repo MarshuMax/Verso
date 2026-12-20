@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use verso_core::paths::CorePaths;
 
-use crate::settings::{AppearanceMode, AppearancePalette, SavedSettings, Theme};
+use crate::settings::{AppearanceMode, AppearancePalette, CollectionPreviews, SavedSettings, Theme};
 
 fn phone_test_paths(root: &std::path::Path) -> Arc<CorePaths> {
     let config = crate::app::AppConfig {
@@ -121,6 +121,8 @@ fn old_settings_files_keep_their_values_and_gain_defaulted_appearance() {
     assert_eq!(loaded.app_mode, AppearanceMode::System);
     assert!(!loaded.first_launch_done, "a file from before this key leaves the choice to the library check");
     assert!(loaded.show_reading_stats, "older files show the Home statistics card");
+    assert_eq!(loaded.collection_previews, CollectionPreviews::Mosaics);
+    assert!(loaded.series_badges && loaded.format_badges, "older files show Library badges");
     assert_eq!(loaded.extra.get("future_key"), Some(&serde_json::json!([1, 2, 3])));
 
     // Saving an unrelated edit doesn't rewrite the old values.
@@ -169,6 +171,34 @@ fn appearance_settings_round_trip_and_language_choices_normalize() {
     assert_eq!(raw["first_launch_done"], true);
     let reloaded = SavedSettings::load(paths).get();
     assert_eq!(reloaded, updated);
+}
+
+#[test]
+fn library_preview_and_badge_settings_round_trip() {
+    let dir = tempfile::tempdir().unwrap();
+    let paths = phone_test_paths(dir.path());
+    std::fs::create_dir_all(&paths.data).unwrap();
+    let saved = SavedSettings::load(paths.clone());
+    let default = saved.get();
+    assert_eq!(default.collection_previews, CollectionPreviews::Mosaics);
+    assert!(default.series_badges && default.format_badges);
+
+    saved
+        .update(|file| {
+            file.collection_previews = CollectionPreviews::Stacks;
+            file.series_badges = false;
+            file.format_badges = false;
+        })
+        .unwrap();
+    let updated = saved.get();
+    assert_eq!(updated.collection_previews, CollectionPreviews::Stacks);
+    assert!(!updated.series_badges && !updated.format_badges);
+    let raw: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(paths.data.join("settings.json")).unwrap()).unwrap();
+    assert_eq!(raw["collection_previews"], "stacks");
+    assert_eq!(raw["series_badges"], false);
+    assert_eq!(raw["format_badges"], false);
+    assert_eq!(SavedSettings::load(paths).get(), updated);
 }
 
 #[test]

@@ -37,12 +37,19 @@ class SettingsPagesTest {
         val page = settingsPage(SettingsPage.HomeAndLibrary, settings = settings)
         val heading = page.rows.filterIsInstance<SettingHeading>().first()
         assertEquals("settings-home-statistics", (heading.name as SettingText.Key).id)
-        val toggle = page.rows.filterIsInstance<SettingSwitch>().single()
-        assertEquals(SettingIds.ShowReadingStats, toggle.id)
+        val toggle = page.rows.filterIsInstance<SettingSwitch>().first { it.id == SettingIds.ShowReadingStats }
         assertEquals(false, toggle.checked)
         assertEquals(SettingIcon.Chart, toggle.icon)
         assertEquals("settings-show-reading-stats", (toggle.name as SettingText.Key).id)
         assertEquals("settings-show-reading-stats-hint", (toggle.hint as SettingText.Key).id)
+        val previews = page.rows.filterIsInstance<SettingChoice>().single { it.id == SettingIds.CollectionPreviews }
+        assertEquals("mosaics", previews.selected)
+        assertEquals(listOf("mosaics", "stacks"), previews.options.map { it.value })
+        val seriess = page.rows.filterIsInstance<SettingSwitch>().first { it.id == SettingIds.SeriesBadges }
+        val formats = page.rows.filterIsInstance<SettingSwitch>().first { it.id == SettingIds.FormatBadges }
+        assertTrue(seriess.checked && formats.checked)
+        assertEquals(SettingIcon.Library, seriess.icon)
+        assertEquals(SettingIcon.File, formats.icon)
     }
 
     @Test

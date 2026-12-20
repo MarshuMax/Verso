@@ -57,10 +57,12 @@ internal enum class Destination(val depth: Int) {
 /** The open settings page and its depth in the settings path (1-based). */
 internal data class SettingsLocation(val page: SettingsPage, val depth: Int)
 
-/** A destination plus the settings page and path depth it currently shows. */
+/** A destination plus the settings page and Library path depth it currently shows. */
 internal data class NavTarget(
     val destination: Destination,
     val settings: SettingsLocation? = null,
+    /** Steps down the current Library tab's path; each level slides like a pushed page. */
+    val libraryDepth: Int = 0,
 ) {
     val tab: Tab? get() = destination.tab
     val page: SettingsPage? get() = settings?.page
@@ -75,6 +77,8 @@ internal data class NavTarget(
         destination == Destination.Settings -> Motion.Pop
         destination == Destination.Reader || next.destination == Destination.Reader -> Motion.Book
         tab != null && next.tab != null && tab != next.tab -> Motion.Tab
+        destination == Destination.Group && next.destination == Destination.Group && libraryDepth != next.libraryDepth ->
+            if (libraryDepth > next.libraryDepth) Motion.Pop else Motion.Push
         destination.depth > next.destination.depth -> Motion.Pop
         else -> Motion.Push
     }
@@ -84,9 +88,11 @@ internal fun navTarget(
     destination: Destination,
     page: SettingsPage? = null,
     depth: Int = 0,
+    libraryDepth: Int = 0,
 ): NavTarget = NavTarget(
     destination,
     if (destination == Destination.Settings && page != null) SettingsLocation(page, depth) else null,
+    libraryDepth,
 )
 
 internal fun settingsScrollKey(page: SettingsPage, depth: Int): String = "settings:${page.id}:$depth"

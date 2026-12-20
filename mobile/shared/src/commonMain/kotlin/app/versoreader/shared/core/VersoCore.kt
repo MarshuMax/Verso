@@ -238,6 +238,10 @@ data class BookItem(
     val format: String,
     val coverKey: String?,
     val available: Boolean,
+    /** Reading state from the core's rules; listings carry the book's saved state. */
+    val status: BookStatus = BookStatus.Unread,
+    /** Progress in basis points (0..10000), from the book's saved state in listings. */
+    val progress: Int = 0,
     /** True for an original read in place from a chosen folder; false for Verso's own copy. */
     val linked: Boolean = false,
 )
@@ -254,12 +258,21 @@ enum class LibraryBrowse { AllBooks, Folders, Authors, Series, Genres, Status, C
 /** Which caller a listing belongs to, so Home and Library queries don't cancel each other. */
 enum class LibraryQuerySource { Library, Home }
 
+/** One sample book for a group's mosaic or stack preview. */
+data class LibraryGroupCover(
+    /** The book's cover key when its art is ready; null shows the shared placeholder. */
+    val coverKey: String?,
+    val title: String,
+)
+
 /** One folder, author, series, genre, status or collection group. */
 data class LibraryGroup(
     val key: String,
     /** Empty for Unknown author and Standalones, which the UI words. */
     val name: String,
     val bookCount: Int,
+    /** Up to four sample books in group order, for mosaic and stack previews. */
+    val covers: List<LibraryGroupCover> = emptyList(),
 )
 
 /** A library query: search text, sort orders, tab and current path. */

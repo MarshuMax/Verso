@@ -194,7 +194,8 @@ class SettingsSearchTest {
                 "reading|", "text|", "text|text-size", "text|paper", "text|typeface",
                 "text|line-spacing", "layout|", "layout|margins",
                 "appearance|", "language|", "language|app-language", "appearance|theme", "appearance|mode",
-                "home-library|", "home-library|show-reading-stats", "storage|",
+                "home-library|", "home-library|show-reading-stats", "home-library|collection-previews",
+                "home-library|series-badges", "home-library|format-badges", "storage|",
                 "storage|discovery-add-folder",
                 "storage|discovery-originals", "storage|discovery-copies",
                 "dictionaries|", "about|", "guide|", "about|version", "license|", "license|source",
@@ -233,6 +234,7 @@ class SettingsSearchTest {
         assertEquals(
             listOf(
                 "reading|", "appearance|", "home-library|", "home-library|show-reading-stats",
+                "home-library|collection-previews", "home-library|series-badges", "home-library|format-badges",
                 "storage|", "storage|discovery-add-folder", "storage|discovery-originals",
                 "storage|discovery-copies",
                 "dictionaries|", "about|", "guide|", "about|version",

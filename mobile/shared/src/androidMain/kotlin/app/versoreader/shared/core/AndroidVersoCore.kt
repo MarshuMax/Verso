@@ -35,6 +35,7 @@ import uniffi.verso_mobile.BatteryReading as RustBatteryReading
 import uniffi.verso_mobile.CollectionAction as RustCollectionAction
 import uniffi.verso_mobile.CollectionChange as RustCollectionChange
 import uniffi.verso_mobile.CollectionError as RustCollectionError
+import uniffi.verso_mobile.CollectionPreviews as RustCollectionPreviews
 import uniffi.verso_mobile.CollectionSummary as RustCollectionSummary
 import uniffi.verso_mobile.Dictionary as RustDictionary
 import uniffi.verso_mobile.DictionaryManageError as RustDictionaryManageError
@@ -52,6 +53,7 @@ import uniffi.verso_mobile.ImportException
 import uniffi.verso_mobile.LibraryBrowse as RustLibraryBrowse
 import uniffi.verso_mobile.LibraryEvent as RustLibraryEvent
 import uniffi.verso_mobile.LibraryGroup as RustLibraryGroup
+import uniffi.verso_mobile.LibraryGroupCover as RustLibraryGroupCover
 import uniffi.verso_mobile.LibraryGroupSort as RustLibraryGroupSort
 import uniffi.verso_mobile.LibraryHandle
 import uniffi.verso_mobile.LibraryListing as RustLibraryListing
@@ -1564,6 +1566,8 @@ private fun RustBookItem.toModel() = BookItem(
     format = format,
     coverKey = coverKey,
     available = available,
+    status = status.toModel(),
+    progress = progress.toInt(),
     linked = linked,
 )
 
@@ -1607,10 +1611,16 @@ private fun LibraryQuery.toRust() = RustLibraryQuery(
     series = series,
 )
 
+private fun RustLibraryGroupCover.toModel() = LibraryGroupCover(
+    coverKey = coverKey,
+    title = title,
+)
+
 private fun RustLibraryGroup.toModel() = LibraryGroup(
     key = key,
     name = name,
     bookCount = bookCount.toInt(),
+    covers = covers.map { it.toModel() },
 )
 
 private fun RustLibraryListing.toModel() = LibraryListing(
@@ -1834,6 +1844,9 @@ private fun RustPhoneSettings.toModel() = PhoneSettings(
     language = language,
     firstLaunchDone = firstLaunchDone,
     showReadingStats = showReadingStats,
+    collectionPreviews = collectionPreviews.toModel(),
+    seriesBadges = seriesBadges,
+    formatBadges = formatBadges,
 )
 
 private fun PhoneSettings.toRust() = RustPhoneSettings(
@@ -1846,6 +1859,9 @@ private fun PhoneSettings.toRust() = RustPhoneSettings(
     language = language,
     firstLaunchDone = firstLaunchDone,
     showReadingStats = showReadingStats,
+    collectionPreviews = collectionPreviews.toRust(),
+    seriesBadges = seriesBadges,
+    formatBadges = formatBadges,
 )
 
 private fun RustTypographySettings.toModel() = TypographySettings(
@@ -1976,6 +1992,16 @@ private fun RustAppearancePalette.toModel(): AppearancePalette = when (this) {
 private fun AppearancePalette.toRust(): RustAppearancePalette = when (this) {
     AppearancePalette.Modern -> RustAppearancePalette.MODERN
     AppearancePalette.Warm -> RustAppearancePalette.WARM
+}
+
+private fun RustCollectionPreviews.toModel(): CollectionPreviews = when (this) {
+    RustCollectionPreviews.MOSAICS -> CollectionPreviews.Mosaics
+    RustCollectionPreviews.STACKS -> CollectionPreviews.Stacks
+}
+
+private fun CollectionPreviews.toRust(): RustCollectionPreviews = when (this) {
+    CollectionPreviews.Mosaics -> RustCollectionPreviews.MOSAICS
+    CollectionPreviews.Stacks -> RustCollectionPreviews.STACKS
 }
 
 private fun RustAppearanceMode.toModel(): AppearanceMode = when (this) {

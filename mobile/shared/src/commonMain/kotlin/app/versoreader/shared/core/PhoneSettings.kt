@@ -6,6 +6,9 @@ enum class Theme { Light, Sepia, Dark, Black }
 /** The app interface's colour palette. */
 enum class AppearancePalette { Modern, Warm }
 
+/** How group previews draw their sample covers. */
+enum class CollectionPreviews { Mosaics, Stacks }
+
 /** The app interface's light or dark appearance. */
 enum class AppearanceMode { System, Light, Dark, Black }
 
@@ -89,4 +92,10 @@ data class PhoneSettings(
     val firstLaunchDone: Boolean = false,
     /** Show Home's weekly statistics card. Hiding it keeps history and the goal. */
     val showReadingStats: Boolean = true,
+    /** Library group previews: a mosaic of covers or a stack. */
+    val collectionPreviews: CollectionPreviews = CollectionPreviews.Mosaics,
+    /** Show series numbers from metadata on Library covers and lists. */
+    val seriesBadges: Boolean = true,
+    /** Show non-EPUB formats on Library covers and lists. */
+    val formatBadges: Boolean = true,
 )

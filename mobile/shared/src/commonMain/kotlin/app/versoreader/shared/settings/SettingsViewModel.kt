@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import app.versoreader.shared.core.AppLanguageState
 import app.versoreader.shared.core.AppearanceMode
 import app.versoreader.shared.core.AppearancePalette
+import app.versoreader.shared.core.CollectionPreviews
 import app.versoreader.shared.core.EnglishLanguagePlatform
 import app.versoreader.shared.core.FOLLOW_PHONE
 import app.versoreader.shared.core.LanguagePlatform
@@ -207,6 +208,7 @@ class SettingsViewModel(
             SettingIds.AppTheme -> appPaletteFromSettingValue(value)?.let(::setAppPalette)
             SettingIds.AppMode -> appModeFromSettingValue(value)?.let(::setAppMode)
             SettingIds.AppLanguage -> setAppLanguage(value)
+            SettingIds.CollectionPreviews -> collectionPreviewsFromSettingValue(value)?.let(::setCollectionPreviews)
         }
     }
 
@@ -228,10 +230,18 @@ class SettingsViewModel(
     fun onToggle(rowId: String, value: Boolean) {
         when (rowId) {
             SettingIds.ShowReadingStats -> setShowReadingStats(value)
+            SettingIds.SeriesBadges -> setSeriesBadges(value)
+            SettingIds.FormatBadges -> setFormatBadges(value)
         }
     }
 
     fun setShowReadingStats(value: Boolean) = edit { it.copy(showReadingStats = value) }
+
+    fun setCollectionPreviews(value: CollectionPreviews) = edit { it.copy(collectionPreviews = value) }
+
+    fun setSeriesBadges(value: Boolean) = edit { it.copy(seriesBadges = value) }
+
+    fun setFormatBadges(value: Boolean) = edit { it.copy(formatBadges = value) }
 
     private fun edit(transform: (PhoneSettings) -> PhoneSettings) {
         viewModelScope.launch { store.edit(transform) }

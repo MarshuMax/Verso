@@ -37,20 +37,31 @@ library-search = Search
 library-search-placeholder = Search books
 library-search-clear = Clear search
 library-sort = Sort
+library-sort-current = Sort: { $sort }
 library-back = Back
+library-go-up = Go up
+library-series-order = Series order
 library-book-count =
     { $count ->
         [one] { $count } book
        *[other] { $count } books
     }
+library-group-empty = Empty
 library-empty-authors = No authors yet.
 library-empty-series = No series yet.
 library-empty-group = No books here.
+library-empty-folder = This folder is empty
+library-empty-genres-title = No genres
+library-empty-genres-body = Genres come from the tags inside your books.
+library-empty-collections-title = No collections yet
+library-empty-collections-body = Collections you make will appear here.
 library-no-results = No matching books.
 library-unknown-author = Unknown author
 library-standalones = Standalones
+library-progress-read = { $percent }% read
+library-series-badge = Book { $number } in { $series }
 
-browse-all-books = All books
+browse-all-books = Books
 browse-folders = Folders
 browse-authors = Authors
 browse-series = Series
@@ -62,6 +73,8 @@ sort-author = Author
 sort-series = Series
 sort-recently-read = Recently read
 sort-recently-added = Recently added
+sort-name = Name
+sort-most-books = Most books
 
 book-author-unknown = Unknown author
 book-series-number = { $series } · Book { $number }
@@ -525,6 +538,17 @@ settings-home-statistics = Statistics
 settings-show-reading-stats = Show reading statistics
 settings-show-reading-stats-hint = Hiding the card keeps your history and goal.
 settings-words-show-reading-stats = home, card, week, stats, hide, statistics
+covers-collection-previews = Collection previews
+covers-mosaics = Mosaics
+covers-stacked = Stacked covers
+settings-words-collection-previews = collection, previews, covers, mosaics, stacked, folders, thumbnails
+settings-covers-heading = Covers
+covers-series-badges = Series numbers on covers
+covers-series-badges-hint = From each book’s series metadata.
+covers-format-badges = Formats on books
+covers-format-badges-hint = Shows PDF, CBZ, FB2 and other formats on covers and in lists. EPUB isn’t shown.
+settings-words-series-badges = series, number, badge, covers, volume, metadata
+settings-words-format-badges = format, pdf, epub, cbz, fb2, badge, covers, file type
 
 discovery-title = Files and discovery
 settings-words-files-discovery = import, scan, add books, folder, storage, files, discovery, skipped, unlink, reconnect, originals, copies

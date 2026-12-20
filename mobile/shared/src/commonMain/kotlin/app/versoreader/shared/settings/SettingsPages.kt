@@ -3,6 +3,7 @@ package app.versoreader.shared.settings
 import app.versoreader.shared.core.AppLanguageState
 import app.versoreader.shared.core.AppearanceMode
 import app.versoreader.shared.core.AppearancePalette
+import app.versoreader.shared.core.CollectionPreviews
 import app.versoreader.shared.core.FOLLOW_PHONE
 import app.versoreader.shared.core.LinkedFolder
 import app.versoreader.shared.core.LinkedFolderScan
@@ -282,6 +283,9 @@ internal object SettingIds {
     const val DiscoveryWaiting = "discovery-waiting"
     const val DiscoveryNoFolders = "discovery-no-folders"
     const val ShowReadingStats = "show-reading-stats"
+    const val CollectionPreviews = "collection-previews"
+    const val SeriesBadges = "series-badges"
+    const val FormatBadges = "format-badges"
 }
 
 internal const val SOURCE_URL = "https://github.com/ShaderCompilation/Verso"
@@ -324,6 +328,17 @@ internal fun appModeFromSettingValue(value: String): AppearanceMode? = when (val
     "light" -> AppearanceMode.Light
     "dark" -> AppearanceMode.Dark
     "black" -> AppearanceMode.Black
+    else -> null
+}
+
+internal fun CollectionPreviews.settingValue(): String = when (this) {
+    CollectionPreviews.Mosaics -> "mosaics"
+    CollectionPreviews.Stacks -> "stacks"
+}
+
+internal fun collectionPreviewsFromSettingValue(value: String): CollectionPreviews? = when (value) {
+    "mosaics" -> CollectionPreviews.Mosaics
+    "stacks" -> CollectionPreviews.Stacks
     else -> null
 }
 
@@ -447,6 +462,33 @@ private fun homeAndLibraryRows(settings: PhoneSettings?, discovery: DiscoverySet
         hint = key("settings-show-reading-stats-hint"),
         words = "settings-words-show-reading-stats",
         icon = SettingIcon.Chart,
+    ),
+    SettingChoice(
+        id = SettingIds.CollectionPreviews,
+        name = key("covers-collection-previews"),
+        options = listOf(
+            SettingChoiceOption(CollectionPreviews.Mosaics.settingValue(), key("covers-mosaics")),
+            SettingChoiceOption(CollectionPreviews.Stacks.settingValue(), key("covers-stacked")),
+        ),
+        selected = (settings?.collectionPreviews ?: CollectionPreviews.Mosaics).settingValue(),
+        words = "settings-words-collection-previews",
+    ),
+    SettingHeading("home-library-covers-heading", key("settings-covers-heading")),
+    SettingSwitch(
+        id = SettingIds.SeriesBadges,
+        name = key("covers-series-badges"),
+        checked = settings?.seriesBadges ?: true,
+        hint = key("covers-series-badges-hint"),
+        words = "settings-words-series-badges",
+        icon = SettingIcon.Library,
+    ),
+    SettingSwitch(
+        id = SettingIds.FormatBadges,
+        name = key("covers-format-badges"),
+        checked = settings?.formatBadges ?: true,
+        hint = key("covers-format-badges-hint"),
+        words = "settings-words-format-badges",
+        icon = SettingIcon.File,
     ),
     SettingHeading("home-library-books-heading", key("discovery-section-books")),
     SettingPageRow(

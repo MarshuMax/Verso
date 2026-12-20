@@ -37,6 +37,7 @@ import app.versoreader.shared.core.AppearanceMode
 import app.versoreader.shared.core.AppearancePalette
 import app.versoreader.shared.core.BatteryMonitor
 import app.versoreader.shared.core.BookItem
+import app.versoreader.shared.core.CollectionPreviews
 import app.versoreader.shared.core.EnglishLanguagePlatform
 import app.versoreader.shared.core.LanguagePlatform
 import app.versoreader.shared.core.Sharing
@@ -317,19 +318,20 @@ fun App(
                     var tab by rememberSaveable { mutableStateOf(Tab.Home) }
                     val pages = rememberSaveableStateHolder()
                     // Going up a level drops its scroll, so the next group or search starts at the top.
-                    LaunchedEffect(libraryState.selectedGroup == null, libraryState.searchActive) {
-                        if (libraryState.selectedGroup == null) pages.removeState(Destination.Group.name)
+                    LaunchedEffect(libraryState.path.isEmpty(), libraryState.searchActive) {
+                        if (libraryState.path.isEmpty()) pages.removeState(Destination.Group.name)
                         if (!libraryState.searchActive) pages.removeState(Destination.Search.name)
                     }
                     val detailsBook = libraryState.detailsBook
                     val target = navTarget(
                         destination(
-                            tab, libraryState.selectedGroup != null, libraryState.searchActive,
+                            tab, libraryState.path.isNotEmpty(), libraryState.searchActive,
                             statsState.visible, detailsBook != null, readerState.visible, dictionariesState.visible,
                             settingsState.page,
                         ),
                         settingsState.page,
                         settingsState.depth,
+                        libraryState.path.size,
                     )
                     val importing = importState.progress != null || importState.summary != null ||
                         importState.notice != null || importState.reconnect != null
@@ -555,6 +557,9 @@ fun App(
                                                     tab, homeState, libraryState, imageLoader,
                                                     palette = palette,
                                                     showReadingStats = phoneSettings?.showReadingStats ?: true,
+                                                    collectionPreviews = phoneSettings?.collectionPreviews ?: CollectionPreviews.Mosaics,
+                                                    showSeriesBadges = phoneSettings?.seriesBadges ?: true,
+                                                    showFormatBadges = phoneSettings?.formatBadges ?: true,
                                                     library = libraryViewModel,
                                                     openBook = openBook,
                                                     onRefreshReading = homeViewModel::refreshReading,
@@ -661,6 +666,9 @@ private fun TabContent(
     imageLoader: ImageLoader,
     palette: Palette,
     showReadingStats: Boolean,
+    collectionPreviews: CollectionPreviews,
+    showSeriesBadges: Boolean,
+    showFormatBadges: Boolean,
     library: LibraryViewModel,
     openBook: (BookItem) -> Unit,
     onRefreshReading: () -> Unit,
@@ -708,6 +716,13 @@ private fun TabContent(
             onShowDetails = library::openBook,
             onImport = onImport,
             onDeleteFailureShown = library::deleteFailureShown,
+            collectionPreviews = collectionPreviews,
+            showSeriesBadges = showSeriesBadges,
+            showFormatBadges = showFormatBadges,
+            onGroupSortChange = library::setGroupSort,
+            onGoToPath = library::goToPath,
+            savedPosition = library::savedPosition,
+            onPositionChange = library::rememberPosition,
         )
         Tab.Notes -> Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
             Text(tr("nav-notes-pending"), style = MaterialTheme.typography.bodyLarge)

@@ -33,8 +33,8 @@ pub use error::{ImportError, MobileError, SizeLimit};
 pub use library::{
     BookAction, BookActionError, BookDetails, BookItem, BookStatus, CollectionAction, CollectionChange,
     CollectionError, CollectionSummary, HomeBook, HomeSnapshot, Library, LibraryBrowse, LibraryEvent, LibraryGroup,
-    LibraryGroupSort, LibraryListing, LibraryQuery, LibraryQuerySource, LibrarySnapshot, LibrarySort, LibraryStatus,
-    LinkedBookCheck,
+    LibraryGroupCover, LibraryGroupSort, LibraryListing, LibraryQuery, LibraryQuerySource, LibrarySnapshot,
+    LibrarySort, LibraryStatus, LinkedBookCheck,
 };
 pub use reader::{
     AnnotationItem, AnnotationKind, AnnotationsSnapshot, BookmarkToggle, ContentsEntry, HighlightColor, HighlightStyle,
@@ -43,8 +43,8 @@ pub use reader::{
     SelectionHandle, SelectionHandleGeometry, SelectionRect, note_limit,
 };
 pub use settings::{
-    AppearanceMode, AppearancePalette, BarItem, BarSettings, PageLayoutSettings, ParagraphsMode, PhoneSettings,
-    ProgressLineMode, TapZone, TextAlignment, Theme, TypographySettings,
+    AppearanceMode, AppearancePalette, BarItem, BarSettings, CollectionPreviews, PageLayoutSettings, ParagraphsMode,
+    PhoneSettings, ProgressLineMode, TapZone, TextAlignment, Theme, TypographySettings,
 };
 pub use source::{BookSource, LinkFailure, LinkedDocument, LinkedFolder, LinkedListing};
 pub use stats::{

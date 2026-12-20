@@ -40,6 +40,15 @@ pub enum AppearancePalette {
     Warm,
 }
 
+/// How group previews draw their sample covers.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]
+#[serde(rename_all = "snake_case")]
+pub enum CollectionPreviews {
+    #[default]
+    Mosaics,
+    Stacks,
+}
+
 /// The app interface's light or dark appearance.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]
 #[serde(rename_all = "snake_case")]
@@ -281,6 +290,12 @@ pub struct PhoneSettings {
     pub first_launch_done: bool,
     /// Show the weekly statistics card on Home. Hiding it keeps history and the goal.
     pub show_reading_stats: bool,
+    /// Library group previews: a mosaic of covers or a stack.
+    pub collection_previews: CollectionPreviews,
+    /// Show series numbers from metadata on Library covers and lists.
+    pub series_badges: bool,
+    /// Show non-EPUB formats on Library covers and lists.
+    pub format_badges: bool,
 }
 
 /// The file's shape: core settings plus phone-only fields. Unknown top-level
@@ -297,6 +312,9 @@ pub(crate) struct SettingsFile {
     pub language: String,
     pub first_launch_done: bool,
     pub show_reading_stats: bool,
+    pub collection_previews: CollectionPreviews,
+    pub series_badges: bool,
+    pub format_badges: bool,
     pub progress_sync: SyncConfig,
     /// What the daily reading goal counts, with the Kindle's key names; the
     /// other kind's value is kept. Read and written by `Stats`.
@@ -321,6 +339,9 @@ impl Default for SettingsFile {
             language: crate::strings::FOLLOW_PHONE.to_owned(),
             first_launch_done: false,
             show_reading_stats: true,
+            collection_previews: CollectionPreviews::Mosaics,
+            series_badges: true,
+            format_badges: true,
             progress_sync: SyncConfig::default(),
             daily_goal_kind: GoalKind::default(),
             daily_reading_goal_mins: 0,
@@ -388,6 +409,9 @@ impl From<&SettingsFile> for PhoneSettings {
             language: settings.language.clone(),
             first_launch_done: settings.first_launch_done,
             show_reading_stats: settings.show_reading_stats,
+            collection_previews: settings.collection_previews,
+            series_badges: settings.series_badges,
+            format_badges: settings.format_badges,
         }
     }
 }
@@ -431,10 +455,13 @@ impl SettingsFile {
         self.language = settings.language.clone();
         self.first_launch_done = settings.first_launch_done;
         self.show_reading_stats = settings.show_reading_stats;
+        self.collection_previews = settings.collection_previews;
+        self.series_badges = settings.series_badges;
+        self.format_badges = settings.format_badges;
     }
 }
 
-const KNOWN_KEYS: [&str; 13] = [
+const KNOWN_KEYS: [&str; 16] = [
     "typography",
     "page_layout",
     "tap_zones",
@@ -444,6 +471,9 @@ const KNOWN_KEYS: [&str; 13] = [
     "language",
     "first_launch_done",
     "show_reading_stats",
+    "collection_previews",
+    "series_badges",
+    "format_badges",
     "progress_sync",
     "daily_goal_kind",
     "daily_reading_goal_mins",
@@ -477,6 +507,15 @@ pub(crate) fn read_settings(path: &std::path::Path) -> anyhow::Result<SettingsFi
                     }
                     "show_reading_stats" => {
                         serde_json::from_value(value.clone()).map(|v| settings.show_reading_stats = v).is_ok()
+                    }
+                    "collection_previews" => {
+                        serde_json::from_value(value.clone()).map(|v| settings.collection_previews = v).is_ok()
+                    }
+                    "series_badges" => {
+                        serde_json::from_value(value.clone()).map(|v| settings.series_badges = v).is_ok()
+                    }
+                    "format_badges" => {
+                        serde_json::from_value(value.clone()).map(|v| settings.format_badges = v).is_ok()
                     }
                     "daily_goal_kind" => {
                         serde_json::from_value(value.clone()).map(|v| settings.daily_goal_kind = v).is_ok()

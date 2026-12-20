@@ -6,6 +6,7 @@ import app.versoreader.shared.Tab
 import app.versoreader.shared.core.AppearanceMode
 import app.versoreader.shared.core.AppearancePalette
 import app.versoreader.shared.core.BookItem
+import app.versoreader.shared.core.CollectionPreviews
 import app.versoreader.shared.core.FOLLOW_PHONE
 import app.versoreader.shared.core.LibrarySnapshot
 import app.versoreader.shared.core.LocaleInfo
@@ -136,6 +137,31 @@ class SettingsViewModelTest {
         advanceUntilIdle()
         assertEquals(true, settings.settings.value?.showReadingStats)
         assertEquals(true, core.phoneSettings.showReadingStats)
+        settings.viewModelScope.cancel()
+    }
+
+    @Test
+    fun libraryPreviewsAndBadgesSaveFromHomeAndLibrary() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val settings = SettingsViewModel(core)
+        advanceUntilIdle()
+        settings.onChoice(SettingIds.CollectionPreviews, "stacks")
+        settings.onToggle(SettingIds.SeriesBadges, false)
+        settings.onToggle(SettingIds.FormatBadges, false)
+        advanceUntilIdle()
+        assertEquals(CollectionPreviews.Stacks, settings.settings.value?.collectionPreviews)
+        assertEquals(false, settings.settings.value?.seriesBadges)
+        assertEquals(false, settings.settings.value?.formatBadges)
+        assertEquals(CollectionPreviews.Stacks, core.phoneSettings.collectionPreviews)
+        assertEquals(false, core.phoneSettings.seriesBadges)
+        assertEquals(false, core.phoneSettings.formatBadges)
+        val rows = settingsPage(SettingsPage.HomeAndLibrary, settings.settings.value).rows
+        assertEquals("stacks", rows.filterIsInstance<SettingChoice>().single().selected)
+        assertEquals(
+            listOf(false, false),
+            rows.filterIsInstance<SettingSwitch>().filter { it.id == SettingIds.SeriesBadges || it.id == SettingIds.FormatBadges }
+                .map { it.checked },
+        )
         settings.viewModelScope.cancel()
     }
 

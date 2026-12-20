@@ -90,4 +90,15 @@ class NavigationTest {
         )
         path.zipWithNext().forEach { (a, b) -> assertEquals(Motion.None, a.motionTo(b, reduced = true)) }
     }
+
+    @Test
+    fun eachLibraryPathLevelSlidesDirectionally() {
+        val root = navTarget(Destination.Library)
+        val one = navTarget(Destination.Group, libraryDepth = 1)
+        val two = navTarget(Destination.Group, libraryDepth = 2)
+        assertEquals(
+            listOf(Motion.Push, Motion.Push, Motion.Pop, Motion.Pop),
+            listOf(root, one, two, one, root).zipWithNext { a, b -> a.motionTo(b, reduced = false) },
+        )
+    }
 }

@@ -62,6 +62,14 @@ pub enum GroupSort {
     MostBooks,
 }
 
+/// One sample book for a group's mosaic or stack preview.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GroupCover {
+    /// The book's cover key when its art is ready.
+    pub cover_key: Option<String>,
+    pub title: String,
+}
+
 /// One folder, author, series, genre, status or collection group.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GroupSummary {
@@ -70,6 +78,8 @@ pub struct GroupSummary {
     /// screen words those.
     pub name: String,
     pub book_count: usize,
+    /// Up to four sample books in group order, for mosaic and stack previews.
+    pub covers: Vec<GroupCover>,
 }
 
 /// One listing request.
@@ -129,6 +139,7 @@ struct GroupCandidate {
     added: Option<(u64, u32)>,
     read: Option<u32>,
     special_last: bool,
+    covers: Vec<GroupCover>,
 }
 
 fn available(index: &LibraryIndex, i: usize) -> bool {
@@ -161,9 +172,24 @@ fn recent_info(
     (count, added, read)
 }
 
+fn sample_covers(books: &[super::Book], indices: impl Iterator<Item = usize>) -> Vec<GroupCover> {
+    indices
+        .filter_map(|i| books.get(i).filter(|book| book.available))
+        .take(4)
+        .map(|book| GroupCover {
+            cover_key: match &book.cover {
+                super::Cover::Ready(key) => Some(key.clone()),
+                super::Cover::Pending | super::Cover::Unavailable(_) => None,
+            },
+            title: book.title(),
+        })
+        .collect()
+}
+
 fn from_group(group: &super::groups::Group, books: &[super::Book], ranks: &Ranks, special: bool) -> GroupCandidate {
     let indices: Vec<usize> = group.all_books().filter(|&i| books.get(i).is_some_and(|book| book.available)).collect();
-    let (count, added, read) = recent_info(books, ranks, indices.into_iter());
+    let (count, added, read) = recent_info(books, ranks, indices.iter().copied());
+    let covers = sample_covers(books, indices.into_iter());
     GroupCandidate {
         key: group.key.clone(),
         name: group.name.clone(),
@@ -172,6 +198,7 @@ fn from_group(group: &super::groups::Group, books: &[super::Book], ranks: &Ranks
         added,
         read,
         special_last: special && group.key.is_empty(),
+        covers,
     }
 }
 
@@ -189,7 +216,10 @@ fn sort_groups(groups: Vec<GroupCandidate>, order: GroupOrder) -> Vec<GroupSumma
             .then_with(|| a.order.cmp(&b.order))
             .then_with(|| a.key.cmp(&b.key))
     });
-    groups.into_iter().map(|group| GroupSummary { key: group.key, name: group.name, book_count: group.count }).collect()
+    groups
+        .into_iter()
+        .map(|group| GroupSummary { key: group.key, name: group.name, book_count: group.count, covers: group.covers })
+        .collect()
 }
 
 fn compare_rank(a: Option<u32>, b: Option<u32>) -> std::cmp::Ordering {
@@ -309,7 +339,8 @@ pub fn listing(context: &Context<'_>, request: &Request<'_>, search: &mut Search
             let mut candidates = Vec::with_capacity(children.len());
             for child in children {
                 let indices = folder_subtree(context.collections, &child);
-                let (count, added, read) = recent_info(books, context.ranks, indices.into_iter());
+                let (count, added, read) = recent_info(books, context.ranks, indices.iter().copied());
+                let covers = sample_covers(books, indices.into_iter());
                 let name = collections::name(&child);
                 candidates.push(GroupCandidate {
                     key: child.to_string_lossy().into_owned(),
@@ -319,6 +350,7 @@ pub fn listing(context: &Context<'_>, request: &Request<'_>, search: &mut Search
                     added,
                     read,
                     special_last: false,
+                    covers,
                 });
             }
             let groups = sort_groups(candidates, book_group_order(request.sort));
@@ -404,7 +436,8 @@ pub fn listing(context: &Context<'_>, request: &Request<'_>, search: &mut Search
                     for series in &group.series {
                         let indices: Vec<usize> =
                             series.books.iter().copied().filter(|&i| available(context.index, i)).collect();
-                        let (count, added, read) = recent_info(books, context.ranks, indices.into_iter());
+                        let (count, added, read) = recent_info(books, context.ranks, indices.iter().copied());
+                        let covers = sample_covers(books, indices.into_iter());
                         candidates.push(GroupCandidate {
                             key: series.key.clone(),
                             name: series.name.clone(),
@@ -413,6 +446,7 @@ pub fn listing(context: &Context<'_>, request: &Request<'_>, search: &mut Search
                             added,
                             read,
                             special_last: false,
+                            covers,
                         });
                     }
                     let groups = sort_groups(candidates, book_group_order(request.sort));
@@ -437,10 +471,15 @@ pub fn listing(context: &Context<'_>, request: &Request<'_>, search: &mut Search
             let status_groups = Groups::status(&members, |i| (context.status_of)(i));
             let groups: Vec<GroupSummary> = status_groups
                 .iter()
-                .map(|group| GroupSummary {
-                    key: group.key.clone(),
-                    name: group.name.clone(),
-                    book_count: group.books.iter().filter(|&&i| available(context.index, i)).count(),
+                .map(|group| {
+                    let indices: Vec<usize> =
+                        group.books.iter().copied().filter(|&i| available(context.index, i)).collect();
+                    GroupSummary {
+                        key: group.key.clone(),
+                        name: group.name.clone(),
+                        book_count: indices.len(),
+                        covers: sample_covers(books, indices.into_iter()),
+                    }
                 })
                 .collect();
             let Some(key) = request.group else {
@@ -479,7 +518,8 @@ pub fn listing(context: &Context<'_>, request: &Request<'_>, search: &mut Search
                             scope.push(i);
                         }
                     }
-                    let (count, added, read) = recent_info(books, context.ranks, indices.into_iter());
+                    let (count, added, read) = recent_info(books, context.ranks, indices.iter().copied());
+                    let covers = sample_covers(books, indices.into_iter());
                     candidates.push(GroupCandidate {
                         key: collection.id.clone(),
                         name: collection.name.clone(),
@@ -488,6 +528,7 @@ pub fn listing(context: &Context<'_>, request: &Request<'_>, search: &mut Search
                         added,
                         read,
                         special_last: false,
+                        covers,
                     });
                 }
                 let groups = sort_groups(candidates, group_order(request.group_sort));
@@ -970,5 +1011,48 @@ mod tests {
         assert!(unknown.books.is_empty() && unknown.groups.is_empty());
         let state = BookState { finished: true, ..Default::default() };
         assert_eq!(ReadingStatus::of(&state), ReadingStatus::Finished);
+    }
+
+    #[test]
+    fn groups_carry_at_most_four_sample_books_for_previews() {
+        let mut books = Vec::new();
+        for i in 0..6 {
+            let mut item = book(
+                i,
+                &format!("/books/Fiction/{i}.epub"),
+                &format!("Book {i}"),
+                "Ann Leckie",
+                "",
+                "",
+                &[],
+                10 + i as u64,
+            );
+            item.cover = if i == 1 {
+                crate::library::Cover::Pending
+            } else {
+                crate::library::Cover::Ready(format!("cover-{i}"))
+            };
+            books.push(item);
+        }
+        let index = LibraryIndex { books, ..Default::default() };
+        let ranks = Ranks::new();
+        let statuses: [ReadingStatus; 0] = [];
+        let folders =
+            run(&index, &[], &ranks, &statuses, Tab::Folders, None, None, None, "", Sort::Title, GroupSort::Name);
+        let fiction = &folders.groups[0];
+        assert_eq!(fiction.book_count, 6);
+        assert_eq!(fiction.covers.len(), 4, "previews sample four books, not the whole group");
+        assert_eq!(
+            fiction.covers.iter().map(|c| c.title.as_str()).collect::<Vec<_>>(),
+            ["Book 0", "Book 1", "Book 2", "Book 3"]
+        );
+        assert_eq!(fiction.covers[0].cover_key.as_deref(), Some("cover-0"));
+        assert_eq!(fiction.covers[1].cover_key, None, "pending art keeps the shared placeholder");
+        assert_eq!(fiction.covers[2].cover_key.as_deref(), Some("cover-2"));
+
+        let authors =
+            run(&index, &[], &ranks, &statuses, Tab::Authors, None, None, None, "", Sort::Title, GroupSort::Name);
+        assert_eq!(authors.groups[0].covers.len(), 4);
+        assert_eq!(authors.groups[0].covers[0].title, "Book 0");
     }
 }

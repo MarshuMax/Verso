@@ -4,6 +4,7 @@
 //! have their own so a large import does not stall listings, covers or Home
 //! loads).
 
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::fs::File;
 use std::os::fd::FromRawFd;
@@ -49,6 +50,10 @@ pub struct BookItem {
     pub format: String,
     pub cover_key: Option<String>,
     pub available: bool,
+    /// Reading state from the core's rules; listing replies carry the book's saved state.
+    pub status: BookStatus,
+    /// Progress in basis points (0..10000), from the book's saved state in listings.
+    pub progress: u32,
     /// True for a book read in place from a chosen folder; false for Verso's own copy.
     pub linked: bool,
 }
@@ -68,6 +73,8 @@ impl From<&Book> for BookItem {
                 Cover::Pending | Cover::Unavailable(_) => None,
             },
             available: book.available,
+            status: BookStatus::Unread,
+            progress: 0,
             linked: verso_core::library::source::is_linked(&book.path),
         }
     }
@@ -184,13 +191,23 @@ pub struct LibraryQuery {
     pub series: Option<String>,
 }
 
-/// One author or series group in the library.
+/// One sample book for a group's mosaic or stack preview.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct LibraryGroupCover {
+    /// The book's cover key when its art is ready; None shows the shared placeholder.
+    pub cover_key: Option<String>,
+    pub title: String,
+}
+
+/// One folder, author, series, genre, status or collection group in the library.
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
 pub struct LibraryGroup {
     pub key: String,
     /// Empty for Unknown author and Standalones, which the UI words.
     pub name: String,
     pub book_count: u32,
+    /// Up to four sample books in group order, for mosaic and stack previews.
+    pub covers: Vec<LibraryGroupCover>,
 }
 
 /// The ordered books and groups for one library query.
@@ -853,17 +870,23 @@ impl Library {
                             Vec::new()
                         }
                     };
-                    let statuses = if query.browse == LibraryBrowse::Status {
-                        load_statuses(&store, &index)
-                    } else {
-                        HashMap::new()
-                    };
-                    let status_of = |i: usize| {
-                        index
-                            .books
-                            .get(i)
-                            .and_then(|book| statuses.get(&book.id).copied())
-                            .unwrap_or(ReadingStatus::Unread)
+                    // Only saved books are read, and each once per listing: Status groups need
+                    // every status, while other tabs only read the listed books' progress.
+                    let saved = store.saved_book_ids();
+                    let states_cache: RefCell<HashMap<usize, (ReadingStatus, u32)>> = RefCell::new(HashMap::new());
+                    let states = |i: usize| -> (ReadingStatus, u32) {
+                        if let Some(&found) = states_cache.borrow().get(&i) {
+                            return found;
+                        }
+                        let value = match index.books.get(i).filter(|book| book.available) {
+                            Some(book) => {
+                                let state = saved.book(&store, &book.id);
+                                (ReadingStatus::of(&state), state.progress.min(10_000))
+                            }
+                            None => (ReadingStatus::Unread, 0),
+                        };
+                        states_cache.borrow_mut().insert(i, value);
+                        value
                     };
                     let listing = build_listing(
                         &index,
@@ -872,7 +895,7 @@ impl Library {
                         &user_collections,
                         &mut search,
                         &ranks,
-                        &status_of,
+                        &states,
                         &query,
                     );
                     bridge.post(lane, generation, LibraryEvent::Listing { request_id, listing });
@@ -1820,15 +1843,6 @@ fn post_home_update(
     worker.refresh_home();
 }
 
-fn load_statuses(store: &Store, index: &LibraryIndex) -> HashMap<String, ReadingStatus> {
-    let saved = store.saved_book_ids();
-    let mut statuses = HashMap::new();
-    for book in index.books.iter().filter(|book| book.available && saved.contains(&book.id)) {
-        statuses.insert(book.id.clone(), ReadingStatus::of(&store.book(&book.id)));
-    }
-    statuses
-}
-
 #[allow(clippy::too_many_arguments)]
 fn build_listing(
     index: &LibraryIndex,
@@ -1837,10 +1851,11 @@ fn build_listing(
     user_collections: &[StoredCollection],
     search: &mut SearchCache,
     ranks: &Ranks,
-    status_of: &dyn Fn(usize) -> ReadingStatus,
+    states: &dyn Fn(usize) -> (ReadingStatus, u32),
     query: &LibraryQuery,
 ) -> LibraryListing {
-    let context = query::Context { index, collections, groups, user_collections, ranks, status_of };
+    let status_of = |i: usize| states(i).0;
+    let context = query::Context { index, collections, groups, user_collections, ranks, status_of: &status_of };
     let request = ListingRequest {
         tab: query.browse.into(),
         folder: query.folder.as_deref().map(std::path::Path::new),
@@ -1852,7 +1867,15 @@ fn build_listing(
     };
     let result = query::listing(&context, &request, search);
     LibraryListing {
-        books: result.books.into_iter().filter_map(|i| index.books.get(i).map(BookItem::from)).collect(),
+        books: result
+            .books
+            .into_iter()
+            .filter_map(|i| {
+                let book = index.books.get(i)?;
+                let (status, progress) = states(i);
+                Some(BookItem { status: status.into(), progress, ..BookItem::from(book) })
+            })
+            .collect(),
         groups: result
             .groups
             .into_iter()
@@ -1860,6 +1883,11 @@ fn build_listing(
                 key: group.key,
                 name: group.name,
                 book_count: u32::try_from(group.book_count).unwrap_or(u32::MAX),
+                covers: group
+                    .covers
+                    .into_iter()
+                    .map(|cover| LibraryGroupCover { cover_key: cover.cover_key, title: cover.title })
+                    .collect(),
             })
             .collect(),
         series_order: result.series_order,
@@ -3116,7 +3144,11 @@ pub(crate) mod tests {
         let mut search = SearchCache::default();
         search.sync(&index);
         let ranks: Ranks = [("0".to_owned(), 2), ("1".to_owned(), 0), ("2".to_owned(), 1)].into_iter().collect();
-        let status_of = |_| ReadingStatus::Unread;
+        let states = |i: usize| match i {
+            0 => (ReadingStatus::Reading, 4200),
+            1 => (ReadingStatus::Finished, 10_000),
+            _ => (ReadingStatus::Unread, 0),
+        };
         let mut listing = |query: &str,
                            sort: LibrarySort,
                            browse: LibraryBrowse,
@@ -3130,7 +3162,7 @@ pub(crate) mod tests {
                 &[],
                 &mut search,
                 ranks,
-                &status_of,
+                &states,
                 &LibraryQuery {
                     query: query.to_owned(),
                     sort,
@@ -3149,6 +3181,9 @@ pub(crate) mod tests {
         let all = listing("", LibrarySort::Title, LibraryBrowse::AllBooks, None, None, &ranks);
         assert_eq!(ids(&all), ["2", "0", "1"]);
         assert_eq!(all.books[1].series_number, "2");
+        assert_eq!(all.books[1].status, BookStatus::Reading);
+        assert_eq!(all.books[1].progress, 4200);
+        assert_eq!(all.books[2].status, BookStatus::Finished);
         assert!(all.groups.is_empty());
 
         let found = listing("CAFE", LibrarySort::Title, LibraryBrowse::AllBooks, None, None, &ranks);
@@ -3194,6 +3229,7 @@ pub(crate) mod tests {
         let make = |id: usize, path: &str, title: &str, authors: &str, series: &str, index: &str| {
             let mut book = verso_core::library::selection_tests::book(id);
             book.path = path.into();
+            book.cover = verso_core::library::Cover::Ready(format!("cover-{id}"));
             book.metadata = verso_core::library::Metadata {
                 title: title.into(),
                 authors: authors.into(),
@@ -3223,7 +3259,7 @@ pub(crate) mod tests {
         .unwrap();
         let statuses =
             [ReadingStatus::Reading, ReadingStatus::Unread, ReadingStatus::Finished, ReadingStatus::DidNotFinish];
-        let status_of = |i: usize| statuses[i];
+        let states = |i: usize| (statuses[i], 1000 * (i as u32 + 1));
         let mut search = SearchCache::default();
         search.sync(&index);
         let ranks = Ranks::new();
@@ -3239,7 +3275,7 @@ pub(crate) mod tests {
                 &users,
                 search,
                 &ranks,
-                &status_of,
+                &states,
                 &LibraryQuery {
                     query: String::new(),
                     sort: LibrarySort::Title,
@@ -3255,6 +3291,11 @@ pub(crate) mod tests {
         let authors = list(&mut search, LibraryBrowse::Authors, LibraryGroupSort::MostBooks, None, None);
         assert_eq!(authors.groups.iter().map(|g| g.name.as_str()).collect::<Vec<_>>(), ["Amy", "Zed", ""]);
         assert_eq!(authors.groups.iter().map(|g| g.book_count).collect::<Vec<_>>(), [2, 1, 1]);
+        assert_eq!(authors.groups[0].covers.iter().map(|c| c.title.as_str()).collect::<Vec<_>>(), ["B", "C"]);
+        assert_eq!(
+            authors.groups[0].covers.iter().map(|c| c.cover_key.as_deref()).collect::<Vec<_>>(),
+            [Some("cover-1"), Some("cover-2")]
+        );
 
         let status = list(&mut search, LibraryBrowse::Status, LibraryGroupSort::Name, None, None);
         assert_eq!(
@@ -3273,8 +3314,82 @@ pub(crate) mod tests {
         let collections_list = list(&mut search, LibraryBrowse::Collections, LibraryGroupSort::MostBooks, None, None);
         assert_eq!(collections_list.groups.iter().map(|g| g.key.as_str()).collect::<Vec<_>>(), ["f", "e"]);
         assert_eq!(collections_list.groups.iter().map(|g| g.book_count).collect::<Vec<_>>(), [2, 0]);
+        assert_eq!(collections_list.groups[0].covers.len(), 2);
+        assert!(collections_list.groups[1].covers.is_empty(), "an empty collection has no sample covers");
         let favorites = list(&mut search, LibraryBrowse::Collections, LibraryGroupSort::MostBooks, None, Some("f"));
         assert_eq!(favorites.books.iter().map(|b| b.id.as_str()).collect::<Vec<_>>(), ["0", "2"]);
+    }
+
+    #[test]
+    fn listing_badges_use_saved_reading_state() {
+        let waker = TestWaker::new();
+        let (_dir, app) = test_app(waker);
+        let library = app.library().unwrap();
+        let (_, events) = import_file(&library, fixture("reader.epub"), "reader.epub", None);
+        let id = events
+            .iter()
+            .find_map(|event| match event {
+                LibraryEvent::Imported { book, .. } => Some(book.id.clone()),
+                _ => None,
+            })
+            .expect("imported book");
+        let has_book = |events: &[LibraryEvent]| {
+            events.iter().any(|event| {
+                matches!(event, LibraryEvent::Snapshot { snapshot } if snapshot.books.iter().any(|book| book.id == id))
+            })
+        };
+        if !has_book(&events) {
+            wait_event(
+                &library,
+                |event| matches!(event, LibraryEvent::Snapshot { snapshot } if snapshot.books.iter().any(|book| book.id == id)),
+            );
+        } else {
+            let _ = library.drain().unwrap();
+        }
+        let query = |sort| LibraryQuery {
+            query: String::new(),
+            sort,
+            group_sort: LibraryGroupSort::Name,
+            browse: LibraryBrowse::AllBooks,
+            folder: None,
+            group: None,
+            series: None,
+        };
+        app.store.save_book(&id, &test_state("page", 40, 4200)).unwrap();
+        let request = library.request_listing(query(LibrarySort::Title), LibraryQuerySource::Library).unwrap();
+        let events = wait_event(
+            &library,
+            |event| matches!(event, LibraryEvent::Listing { request_id, .. } if *request_id == request),
+        );
+        let listing = events
+            .iter()
+            .rev()
+            .find_map(|event| match event {
+                LibraryEvent::Listing { listing, .. } => Some(listing),
+                _ => None,
+            })
+            .unwrap();
+        let listed = listing.books.iter().find(|book| book.id == id).expect("listed book");
+        assert_eq!(listed.status, BookStatus::Reading);
+        assert_eq!(listed.progress, 4200);
+
+        app.store.save_book(&id, &BookState { finished: true, ..test_state("page", 40, 4200) }).unwrap();
+        let request = library.request_listing(query(LibrarySort::Title), LibraryQuerySource::Library).unwrap();
+        let events = wait_event(
+            &library,
+            |event| matches!(event, LibraryEvent::Listing { request_id, .. } if *request_id == request),
+        );
+        let listing = events
+            .iter()
+            .rev()
+            .find_map(|event| match event {
+                LibraryEvent::Listing { listing, .. } => Some(listing),
+                _ => None,
+            })
+            .unwrap();
+        let listed = listing.books.iter().find(|book| book.id == id).expect("listed book");
+        assert_eq!(listed.status, BookStatus::Finished);
+        assert_eq!(listed.progress, 4200);
     }
 
     #[test]

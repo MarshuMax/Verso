@@ -9,11 +9,14 @@ import app.versoreader.shared.core.LibraryEvent
 import app.versoreader.shared.core.LibraryBrowse
 import app.versoreader.shared.core.LibraryGroup
 import app.versoreader.shared.core.LibraryGroupSort
+import app.versoreader.shared.core.LibraryListing
+import app.versoreader.shared.core.LibraryQuery
 import app.versoreader.shared.core.LibraryQuerySource
 import app.versoreader.shared.core.LibrarySnapshot
 import app.versoreader.shared.core.LibrarySort
 import app.versoreader.shared.test.FakeReaderSession
 import app.versoreader.shared.test.FakeVersoCore
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancel
@@ -28,6 +31,7 @@ import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class LibraryViewModelTest {
@@ -252,14 +256,234 @@ class LibraryViewModelTest {
         model.viewModelScope.cancel()
     }
 
-    private fun book(id: String, title: String) = BookItem(
+    @Test
+    fun layoutsAreIndependentForViewsWithGroupsAndBooksOnlyViews() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val group = LibraryGroup("author", "An Author", 1)
+        val item = book("a", "First")
+        core.onLibraryListing = { query, _ ->
+            if (query.browse == LibraryBrowse.Authors && query.group == null) {
+                LibraryListing(emptyList(), listOf(group))
+            } else {
+                LibraryListing(listOf(item), emptyList())
+            }
+        }
+        val model = LibraryViewModel(core)
+        advanceUntilIdle()
+        model.setBrowse(LibraryBrowse.Authors)
+        advanceUntilIdle()
+        assertEquals(listOf(group), model.state.value.groups)
+        assertEquals(LibraryViewMode.Grid, model.state.value.groupLayout)
+        assertEquals(LibraryViewMode.Grid, model.state.value.bookLayout)
+
+        model.toggleViewMode()
+        assertEquals(LibraryViewMode.List, model.state.value.groupLayout)
+        assertEquals(LibraryViewMode.Grid, model.state.value.bookLayout, "books-only views keep their layout")
+        assertEquals(LibraryViewMode.List, model.state.value.viewMode)
+
+        model.openGroup(group)
+        advanceUntilIdle()
+        assertTrue(model.state.value.groups.isEmpty())
+        assertEquals(listOf("a"), model.state.value.books?.map { it.id })
+        assertEquals(LibraryViewMode.Grid, model.state.value.viewMode, "book layout is still grid")
+
+        model.toggleViewMode()
+        assertEquals(LibraryViewMode.List, model.state.value.bookLayout)
+        assertEquals(LibraryViewMode.List, model.state.value.groupLayout)
+        model.closeGroup()
+        advanceUntilIdle()
+        assertEquals(listOf(group), model.state.value.groups)
+        assertEquals(LibraryViewMode.List, model.state.value.groupLayout)
+        assertEquals(LibraryViewMode.List, model.state.value.bookLayout)
+        model.viewModelScope.cancel()
+    }
+
+    @Test
+    fun deepBackClimbsFoldersAndNestedSeriesAndBreadcrumbsJump() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val dune = book("dune", "Dune")
+        val fiction = LibraryGroup("/books/Fiction", "Fiction", 2)
+        val scifi = LibraryGroup("/books/Fiction/Science fiction", "Science fiction", 1)
+        val author = LibraryGroup("frank", "Frank Herbert", 2)
+        val series = LibraryGroup("dune-series", "Dune", 2)
+        core.onLibraryListing = { query, _ ->
+            when (query.browse) {
+                LibraryBrowse.Folders -> when (query.folder) {
+                    null -> LibraryListing(emptyList(), listOf(fiction))
+                    fiction.key -> LibraryListing(emptyList(), listOf(scifi))
+                    scifi.key -> LibraryListing(listOf(dune), emptyList())
+                    else -> LibraryListing(emptyList(), emptyList())
+                }
+                LibraryBrowse.Authors -> when {
+                    query.group == null -> LibraryListing(emptyList(), listOf(author))
+                    query.series == null -> LibraryListing(listOf(book("solo", "Solo")), listOf(series))
+                    else -> LibraryListing(listOf(dune), emptyList(), seriesOrder = true)
+                }
+                else -> LibraryListing(emptyList(), emptyList())
+            }
+        }
+        val model = LibraryViewModel(core)
+        advanceUntilIdle()
+        model.setBrowse(LibraryBrowse.Folders)
+        advanceUntilIdle()
+        assertEquals(null, core.listingQueries.last().folder)
+
+        model.openGroup(fiction)
+        advanceUntilIdle()
+        assertEquals(fiction.key, core.listingQueries.last().folder)
+        assertEquals(listOf(fiction.key), model.state.value.path.map { it.key })
+
+        model.openGroup(scifi)
+        advanceUntilIdle()
+        assertEquals(scifi.key, core.listingQueries.last().folder)
+        assertEquals(listOf(fiction.key, scifi.key), model.state.value.path.map { it.key })
+        assertEquals(listOf("dune"), model.state.value.books?.map { it.id })
+
+        model.closeGroup()
+        advanceUntilIdle()
+        assertEquals(fiction.key, core.listingQueries.last().folder)
+        assertEquals(listOf(fiction.key), model.state.value.path.map { it.key })
+
+        model.openGroup(scifi)
+        advanceUntilIdle()
+        model.goToPath(1)
+        advanceUntilIdle()
+        assertEquals(fiction.key, core.listingQueries.last().folder)
+        model.goToPath(0)
+        advanceUntilIdle()
+        assertEquals(null, core.listingQueries.last().folder)
+        assertTrue(model.state.value.path.isEmpty())
+        model.openGroup(fiction)
+        advanceUntilIdle()
+
+        // Authors keep their own path while switching tabs, and nest series one level deeper.
+        model.setBrowse(LibraryBrowse.Authors)
+        advanceUntilIdle()
+        assertTrue(model.state.value.path.isEmpty())
+        model.openGroup(author)
+        advanceUntilIdle()
+        assertEquals(author.key, core.listingQueries.last().group)
+        assertNull(core.listingQueries.last().series)
+        model.openGroup(series)
+        advanceUntilIdle()
+        assertEquals(author.key, core.listingQueries.last().group)
+        assertEquals(series.key, core.listingQueries.last().series)
+        assertEquals(2, model.state.value.path.size)
+        model.closeGroup()
+        advanceUntilIdle()
+        assertEquals(author.key, core.listingQueries.last().group)
+        assertNull(core.listingQueries.last().series)
+        model.setBrowse(LibraryBrowse.Folders)
+        advanceUntilIdle()
+        assertEquals(listOf(fiction.key), model.state.value.path.map { it.key })
+        model.setBrowse(LibraryBrowse.Authors)
+        advanceUntilIdle()
+        assertEquals(listOf(author.key), model.state.value.path.map { it.key })
+        model.viewModelScope.cancel()
+    }
+
+    @Test
+    fun returningToAViewRestoresItsRememberedRowAndPosition() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val item = book("a", "First")
+        val group = LibraryGroup("/books/Fiction", "Fiction", 1)
+        core.onLibraryListing = { query, _ ->
+            if (query.browse == LibraryBrowse.Folders && query.folder == null) {
+                LibraryListing(emptyList(), listOf(group))
+            } else {
+                LibraryListing(listOf(item), emptyList())
+            }
+        }
+        val model = LibraryViewModel(core)
+        advanceUntilIdle()
+        assertEquals(LibraryPosition(), model.savedPosition())
+        model.rememberPosition(LibraryPosition(4, 12))
+        assertEquals(LibraryPosition(4, 12), model.savedPosition())
+
+        model.openBook(item)
+        advanceUntilIdle()
+        model.closeDetails()
+        assertEquals(LibraryPosition(4, 12), model.savedPosition(), "returning from details keeps the row")
+
+        model.setBrowse(LibraryBrowse.Folders)
+        advanceUntilIdle()
+        assertEquals(LibraryPosition(), model.savedPosition(), "each view starts at the top")
+        model.rememberPosition(LibraryPosition(2, 8))
+        model.openGroup(group)
+        advanceUntilIdle()
+        model.rememberPosition(LibraryPosition(7, 5))
+        model.closeGroup()
+        advanceUntilIdle()
+        assertEquals(LibraryPosition(2, 8), model.savedPosition(), "Back restores the parent view's row")
+        model.openGroup(group)
+        advanceUntilIdle()
+        assertEquals(LibraryPosition(7, 5), model.savedPosition())
+
+        model.setBrowse(LibraryBrowse.AllBooks)
+        advanceUntilIdle()
+        assertEquals(LibraryPosition(4, 12), model.savedPosition(), "each tab keeps its row")
+        model.toggleViewMode()
+        assertEquals(LibraryPosition(), model.savedPosition(), "the other layout starts at the top")
+        model.rememberPosition(LibraryPosition(1, 1))
+        model.toggleViewMode()
+        assertEquals(LibraryPosition(4, 12), model.savedPosition(), "each layout keeps its row")
+        model.viewModelScope.cancel()
+    }
+
+    @Test
+    fun largeLibraryListingIsLatestOnlyAndLoadsNoCoversEagerly() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val huge = (0 until 5_000).map { book("id$it", "Title $it") }
+        val gate = CompletableDeferred<Unit>()
+        core.onLibraryListing = { query, _ ->
+            when (query.browse) {
+                LibraryBrowse.Folders -> {
+                    if (query.folder == null) {
+                        gate.await()
+                        LibraryListing(listOf(book("old", "Old")), emptyList())
+                    } else {
+                        LibraryListing(emptyList(), listOf(LibraryGroup("/books/Fiction", "Fiction", 1)))
+                    }
+                }
+                LibraryBrowse.Authors -> LibraryListing(emptyList(), listOf(LibraryGroup("a", "Author", 1)))
+                else -> LibraryListing(huge, emptyList())
+            }
+        }
+        core.librarySnapshot.value = LibrarySnapshot(1, partial = false, cached = false, books = emptyList())
+        val model = LibraryViewModel(core)
+        advanceUntilIdle()
+        assertEquals(5_000, model.state.value.books?.size)
+        assertEquals(0, core.nextCoverRequest, "listing never fetches covers eagerly")
+
+        model.setBrowse(LibraryBrowse.Folders)
+        advanceUntilIdle()
+        // The stalled listing is superseded by switching tabs; its late answer must not win.
+        model.setBrowse(LibraryBrowse.Authors)
+        advanceUntilIdle()
+        assertEquals(listOf("a"), model.state.value.groups.map { it.key })
+        gate.complete(Unit)
+        advanceUntilIdle()
+        assertEquals(listOf("a"), model.state.value.groups.map { it.key })
+        assertEquals(LibraryBrowse.Authors, model.state.value.browse)
+        assertNull(model.state.value.books?.firstOrNull { it.id == "old" })
+        assertEquals(0, core.nextCoverRequest)
+        model.viewModelScope.cancel()
+    }
+
+    private fun book(
+        id: String,
+        title: String,
+        series: String = "",
+        seriesNumber: String = "",
+        format: String = "EPUB",
+    ) = BookItem(
         id = id,
         title = title,
         authors = "An Author",
-        series = "",
+        series = series,
         seriesIndex = "",
-        seriesNumber = "",
-        format = "EPUB",
+        seriesNumber = seriesNumber,
+        format = format,
         coverKey = null,
         available = true,
     )

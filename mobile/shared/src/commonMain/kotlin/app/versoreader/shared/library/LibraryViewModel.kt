@@ -22,13 +22,25 @@ import kotlinx.coroutines.launch
 
 enum class LibraryViewMode { Grid, List }
 
+/** One step of a Library tab's nested path: a folder, group or series. */
+data class LibrarySegment(val key: String, val name: String)
+
+/** A list's remembered first visible item, used when returning to a view. */
+data class LibraryPosition(val index: Int = 0, val offset: Int = 0)
+
 data class LibraryUiState(
     /** The visible books; null until the first listing arrives. */
     val books: List<BookItem>? = null,
     val groups: List<LibraryGroup> = emptyList(),
-    val viewMode: LibraryViewMode = LibraryViewMode.Grid,
+    /** Layout for views that contain groups; independent from [bookLayout]. */
+    val groupLayout: LibraryViewMode = LibraryViewMode.Grid,
+    /** Layout for books-only views; independent from [groupLayout]. */
+    val bookLayout: LibraryViewMode = LibraryViewMode.Grid,
     val browse: LibraryBrowse = LibraryBrowse.AllBooks,
-    val selectedGroup: LibraryGroup? = null,
+    /** The current tab's nested path; empty at the top level. */
+    val path: List<LibrarySegment> = emptyList(),
+    /** Each tab keeps its own nested path while another tab is open. */
+    val paths: Map<LibraryBrowse, List<LibrarySegment>> = emptyMap(),
     val sort: LibrarySort = LibrarySort.Title,
     /** The current view's group sort; each tab keeps its own in [groupSorts]. */
     val groupSort: LibraryGroupSort = LibraryGroupSort.Name,
@@ -42,7 +54,30 @@ data class LibraryUiState(
     val detailsLoading: Boolean = false,
     /** Title of a book whose delete failed, shown in a snackbar until cleared. */
     val deleteFailedTitle: String? = null,
-)
+) {
+    /** The layout the current listing uses: a view with groups uses the group layout. */
+    val viewMode: LibraryViewMode
+        get() = if (!searchActive && groups.isNotEmpty()) groupLayout else bookLayout
+}
+
+/** Whether the top of this tab orders groups by its own group sort rather than the book sort. */
+internal fun libraryUsesGroupSort(browse: LibraryBrowse, path: List<LibrarySegment>): Boolean =
+    path.isEmpty() &&
+        (browse == LibraryBrowse.Authors || browse == LibraryBrowse.Series ||
+            browse == LibraryBrowse.Genres || browse == LibraryBrowse.Collections)
+
+/** The key for remembering a view's row and scroll position, matching the prototype. */
+internal fun LibraryUiState.viewKey(): String {
+    val pathKey = path.joinToString("\u001f") { it.key }
+    if (searchActive) {
+        return "search|${browse.name}|$pathKey|${bookLayout.name}|${sort.name}"
+    }
+    val hasGroups = groups.isNotEmpty()
+    val scrollSort = if (libraryUsesGroupSort(browse, path)) "g:${groupSort.name}" else "b:${sort.name}"
+    val layout = if (hasGroups) groupLayout else bookLayout
+    val kind = if (hasGroups) "groups" else "books"
+    return "${browse.name}|$pathKey|$scrollSort|${layout.name}|$kind"
+}
 
 class LibraryViewModel(private val core: VersoCore) : ViewModel() {
     private val _state = MutableStateFlow(LibraryUiState())
@@ -57,6 +92,9 @@ class LibraryViewModel(private val core: VersoCore) : ViewModel() {
     private var listingStale = false
     private val pendingDeletes = mutableMapOf<String, PendingDelete>()
     private val pendingFinishes = mutableMapOf<Long, String>()
+
+    /** Scroll positions by [viewKey]; kept out of state so scrolling doesn't recompose. */
+    private val scrollPositions = mutableMapOf<String, LibraryPosition>()
 
     private data class PendingDelete(val requestId: Long?, val title: String)
 
@@ -87,12 +125,39 @@ class LibraryViewModel(private val core: VersoCore) : ViewModel() {
                 group = null,
             )
         } else {
+            val folder: String?
+            val group: String?
+            val series: String?
+            when (state.browse) {
+                LibraryBrowse.AllBooks -> {
+                    folder = null
+                    group = null
+                    series = null
+                }
+                LibraryBrowse.Folders -> {
+                    folder = state.path.lastOrNull()?.key
+                    group = null
+                    series = null
+                }
+                LibraryBrowse.Authors, LibraryBrowse.Genres -> {
+                    folder = null
+                    group = state.path.getOrNull(0)?.key
+                    series = state.path.getOrNull(1)?.key
+                }
+                LibraryBrowse.Series, LibraryBrowse.Status, LibraryBrowse.Collections -> {
+                    folder = null
+                    group = state.path.getOrNull(0)?.key
+                    series = null
+                }
+            }
             LibraryQuery(
                 query = "",
                 sort = state.sort,
                 groupSort = state.groupSort,
                 browse = state.browse,
-                group = state.selectedGroup?.key,
+                folder = folder,
+                group = group,
+                series = series,
             )
         }
 
@@ -124,31 +189,76 @@ class LibraryViewModel(private val core: VersoCore) : ViewModel() {
 
     fun toggleViewMode() {
         _state.update {
-            it.copy(viewMode = if (it.viewMode == LibraryViewMode.Grid) LibraryViewMode.List else LibraryViewMode.Grid)
+            val hasGroups = !it.searchActive && it.groups.isNotEmpty()
+            if (hasGroups) {
+                it.copy(
+                    groupLayout = if (it.groupLayout == LibraryViewMode.Grid) LibraryViewMode.List else LibraryViewMode.Grid,
+                )
+            } else {
+                it.copy(
+                    bookLayout = if (it.bookLayout == LibraryViewMode.Grid) LibraryViewMode.List else LibraryViewMode.Grid,
+                )
+            }
+        }
+    }
+
+    /** Changes the current view's layout directly; used by settings or tests. */
+    fun setViewMode(groups: Boolean, mode: LibraryViewMode) {
+        _state.update {
+            if (groups) it.copy(groupLayout = mode) else it.copy(bookLayout = mode)
         }
     }
 
     fun setBrowse(browse: LibraryBrowse) {
-        _state.update {
-            it.copy(
+        _state.update { state ->
+            val paths = state.paths + (state.browse to state.path)
+            state.copy(
                 browse = browse,
-                selectedGroup = null,
+                path = paths[browse] ?: emptyList(),
+                paths = paths,
+                books = null,
+                groups = emptyList(),
+                seriesOrder = false,
                 searchActive = false,
                 query = "",
-                groupSort = it.groupSorts[browse] ?: LibraryGroupSort.Name,
+                groupSort = state.groupSorts[browse] ?: LibraryGroupSort.Name,
+            )
+        }
+        refreshListing()
+    }
+
+    private fun setPath(path: List<LibrarySegment>) {
+        _state.update { state ->
+            state.copy(
+                path = path,
+                paths = state.paths + (state.browse to path),
+                books = null,
+                groups = emptyList(),
+                seriesOrder = false,
+                searchActive = false,
+                query = "",
             )
         }
         refreshListing()
     }
 
     fun openGroup(group: LibraryGroup) {
-        _state.update { it.copy(books = null, selectedGroup = group, searchActive = false, query = "") }
-        refreshListing()
+        setPath(_state.value.path + LibrarySegment(group.key, group.name))
     }
 
+    /** Goes up one level in the current tab; Back and the header arrow call this. */
     fun closeGroup() {
-        _state.update { it.copy(selectedGroup = null) }
-        refreshListing()
+        val path = _state.value.path
+        if (path.isEmpty()) return
+        setPath(path.dropLast(1))
+    }
+
+    /** Jumps to [depth] steps from the tab's top, as a breadcrumb does. */
+    fun goToPath(depth: Int) {
+        val path = _state.value.path
+        val target = depth.coerceIn(0, path.size)
+        if (target == path.size) return
+        setPath(path.take(target))
     }
 
     fun setSort(sort: LibrarySort) {
@@ -163,13 +273,13 @@ class LibraryViewModel(private val core: VersoCore) : ViewModel() {
     }
 
     fun openSearch() {
-        _state.update { it.copy(books = null, searchActive = true, query = "") }
+        _state.update { it.copy(books = null, groups = emptyList(), searchActive = true, query = "") }
         refreshListing()
     }
 
     fun closeSearch() {
         // A short result list would clamp the scroll restored for the page underneath.
-        _state.update { it.copy(books = null, searchActive = false, query = "") }
+        _state.update { it.copy(books = null, groups = emptyList(), searchActive = false, query = "") }
         refreshListing()
     }
 
@@ -181,6 +291,17 @@ class LibraryViewModel(private val core: VersoCore) : ViewModel() {
             queryJob = null
             refreshListing()
         }
+    }
+
+    /** The remembered first visible row for the current view. */
+    fun savedPosition(): LibraryPosition = scrollPositions[_state.value.viewKey()] ?: LibraryPosition()
+
+    /** Remembers the current view's first visible row for when the screen returns to it. */
+    fun rememberPosition(position: LibraryPosition) {
+        scrollPositions[_state.value.viewKey()] = LibraryPosition(
+            index = position.index.coerceAtLeast(0),
+            offset = position.offset.coerceAtLeast(0),
+        )
     }
 
     fun openBook(book: BookItem) {
