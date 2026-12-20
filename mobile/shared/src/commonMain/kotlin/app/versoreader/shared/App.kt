@@ -399,7 +399,7 @@ fun App(
                     SideEffect { readerViewModel.setAppScreenCovered(covered) }
                     readerDisplay.systemBarAppearance(
                         when {
-                            firstLaunchShow != false -> !dark
+                            firstLaunchShow != false -> true
                             target.destination == Destination.Reader -> readerState.paper.isLight
                             else -> !dark
                         },
@@ -450,7 +450,6 @@ fun App(
                         firstLaunchShow == true && !importing -> {
                             FirstLaunchScreen(
                                 palette = palette,
-                                darkTheme = dark,
                                 temporaryFolder = firstLaunchState.temporaryFolder,
                                 onChooseFolder = {
                                     firstLaunchViewModel.chooseFolder(onLinked = { tab = Tab.Library })

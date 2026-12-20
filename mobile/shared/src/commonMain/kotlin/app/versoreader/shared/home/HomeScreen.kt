@@ -411,24 +411,26 @@ private fun HomeHeader(
 @Composable
 private fun HomeMenu(onOpenStats: () -> Unit, onOpenDictionaries: () -> Unit) {
     var open by remember { mutableStateOf(false) }
-    IconButton(onClick = { open = true }) {
-        Icon(DesignIcons.More, contentDescription = tr("home-menu"))
-    }
-    DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-        DropdownMenuItem(
-            text = { Text(tr("home-menu-stats")) },
-            onClick = {
-                open = false
-                onOpenStats()
-            },
-        )
-        DropdownMenuItem(
-            text = { Text(tr("dictionaries-title")) },
-            onClick = {
-                open = false
-                onOpenDictionaries()
-            },
-        )
+    Box {
+        IconButton(onClick = { open = true }) {
+            Icon(DesignIcons.More, contentDescription = tr("home-menu"))
+        }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            DropdownMenuItem(
+                text = { Text(tr("home-menu-stats")) },
+                onClick = {
+                    open = false
+                    onOpenStats()
+                },
+            )
+            DropdownMenuItem(
+                text = { Text(tr("dictionaries-title")) },
+                onClick = {
+                    open = false
+                    onOpenDictionaries()
+                },
+            )
+        }
     }
 }
 

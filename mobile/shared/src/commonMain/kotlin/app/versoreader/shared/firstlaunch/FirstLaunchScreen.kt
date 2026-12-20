@@ -8,10 +8,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -19,7 +17,6 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -38,7 +35,6 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.graphicsLayer
@@ -65,13 +61,14 @@ import app.versoreader.shared.i18n.tr
 @Composable
 fun FirstLaunchScreen(
     palette: Palette,
-    darkTheme: Boolean,
     temporaryFolder: String?,
     onChooseFolder: () -> Unit,
     onOpenBook: () -> Unit,
     onSkip: () -> Unit,
     onDismissTemporary: () -> Unit,
 ) {
+    val appearance = if (palette == Palette.Warm) AppearancePalette.Warm else AppearancePalette.Modern
+    val artworkInk = sceneColors(appearance).deep
     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         BoxWithConstraints(Modifier.fillMaxSize()) {
             val screenWidth = maxWidth
@@ -80,9 +77,8 @@ fun FirstLaunchScreen(
             if (wide) {
                 Row(Modifier.fillMaxSize().navigationBarsPadding()) {
                     WelcomeFan(
-                        palette = palette,
+                        appearance = appearance,
                         wide = true,
-                        darkTheme = darkTheme,
                         modifier = Modifier.weight(1f).fillMaxHeight(),
                     )
                     WelcomeSection(
@@ -99,9 +95,8 @@ fun FirstLaunchScreen(
                     Modifier.fillMaxSize().verticalScroll(rememberScrollState()).navigationBarsPadding(),
                 ) {
                     WelcomeFan(
-                        palette = palette,
+                        appearance = appearance,
                         wide = false,
-                        darkTheme = darkTheme,
                         modifier = Modifier.fillMaxWidth().height(fanHeight),
                     )
                     WelcomeSection(
@@ -117,8 +112,8 @@ fun FirstLaunchScreen(
                 onClick = onSkip,
                 shape = RoundedCornerShape(50),
                 colors = ButtonDefaults.textButtonColors(
-                    containerColor = MaterialTheme.colorScheme.primary,
-                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                    containerColor = Color.Transparent,
+                    contentColor = if (wide) MaterialTheme.colorScheme.onSurface else artworkInk,
                 ),
                 contentPadding = PaddingValues(horizontal = 14.dp),
                 modifier = Modifier
@@ -131,7 +126,7 @@ fun FirstLaunchScreen(
                 Text(
                     tr("first-launch-skip"),
                     style = MaterialTheme.typography.labelLarge.copy(fontSize = 14.sp, fontWeight = FontWeight.SemiBold),
-                    color = MaterialTheme.colorScheme.onPrimary,
+                    color = if (wide) MaterialTheme.colorScheme.onSurface else artworkInk,
                 )
             }
         }
@@ -164,25 +159,15 @@ fun FirstLaunchScreen(
 
 @Composable
 private fun WelcomeFan(
-    palette: Palette,
+    appearance: AppearancePalette,
     wide: Boolean,
-    darkTheme: Boolean,
     modifier: Modifier,
 ) {
-    val appearance = if (palette == Palette.Warm) AppearancePalette.Warm else AppearancePalette.Modern
     val colors = sceneColors(appearance)
     BoxWithConstraints(modifier.clipToBounds().background(colors.deep)) {
         val height = maxHeight
         val width = maxWidth
         VersoScene(appearance, Modifier.fillMaxWidth().height(height * 1.14f))
-        if (darkTheme) {
-            val statusHeight = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
-            Box(
-                Modifier.fillMaxWidth().height(statusHeight + 22.dp).background(
-                    Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.5f), Color.Transparent)),
-                ),
-            )
-        }
         val coverHeight = if (wide) minOf(height * 0.5f, width * 0.55f) else height * 0.57f
         val coverWidth = coverHeight * (2f / 3f)
         val top = height * 0.23f
@@ -245,6 +230,7 @@ private fun WelcomeSection(
         )
         VersoButton(
             label = tr("first-launch-choose-folder"),
+            secondary = true,
             icon = VersoIcons.Folder,
             onClick = onChooseFolder,
         )

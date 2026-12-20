@@ -11,8 +11,8 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.scale
 import app.versoreader.shared.core.AppearancePalette
 
-/** The four scene palettes Home picks from for a book. */
-enum class HomeTone { Sea, Amber, Green, Plum }
+/** The three scene palettes Modern Home picks from for a book. */
+enum class HomeTone { Sea, Green, Plum }
 
 /**
  * Picks a book's Home scene tone from its stable book id, so the same book has
@@ -23,10 +23,9 @@ internal fun homeToneFor(bookId: String): HomeTone {
     for (byte in bookId.encodeToByteArray()) {
         hash = (hash xor byte.toUByte().toULong()) * 0x100000001b3UL
     }
-    return when ((hash and 3UL).toInt()) {
+    return when ((hash % 3UL).toInt()) {
         0 -> HomeTone.Sea
-        1 -> HomeTone.Amber
-        2 -> HomeTone.Green
+        1 -> HomeTone.Green
         else -> HomeTone.Plum
     }
 }
@@ -114,14 +113,6 @@ internal fun sceneColors(palette: AppearancePalette, tone: HomeTone = HomeTone.S
             mid = Color(0xFF2C95AF),
             sea = Color(0xFF2262A4),
             deep = Color(0xFF152D67),
-        )
-        HomeTone.Amber -> SceneColors(
-            sky = Color(0xFFFFDAAA),
-            sun = Color(0xFFFFF0B2),
-            far = Color(0xFFF8AF7A),
-            mid = Color(0xFFE47E4A),
-            sea = Color(0xFFB14F30),
-            deep = Color(0xFF6C2C21),
         )
         HomeTone.Green -> SceneColors(
             sky = Color(0xFFBCE8CA),
