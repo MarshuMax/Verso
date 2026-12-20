@@ -702,6 +702,7 @@ fun App(
                                                                 showFormatBadges = phoneSettings?.formatBadges ?: true,
                                                                 library = libraryViewModel,
                                                                 bookActions = bookActionsViewModel,
+                                                                canSwipeLibrary = !modal,
                                                                 openBook = openBook,
                                                                 onRefreshReading = homeViewModel::refreshReading,
                                                                 onImport = importViewModel::importFromPicker,
@@ -864,6 +865,7 @@ private fun TabContent(
     showFormatBadges: Boolean,
     library: LibraryViewModel,
     bookActions: BookActionsViewModel,
+    canSwipeLibrary: Boolean,
     openBook: (BookItem) -> Unit,
     onRefreshReading: () -> Unit,
     onImport: () -> Unit,
@@ -985,6 +987,8 @@ private fun TabContent(
             onGoToPath = library::goToPath,
             savedPosition = { viewKey -> library.savedPosition(viewKey) },
             onPositionChange = { viewKey, position -> library.rememberPosition(viewKey, position) },
+            canSwipe = canSwipeLibrary,
+            onBrowseSwipe = { library.setBrowse(it, restorePath = false) },
         )
         Tab.Notes -> Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
             Text(tr("nav-notes-pending"), style = MaterialTheme.typography.bodyLarge)

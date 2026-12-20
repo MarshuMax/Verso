@@ -1198,9 +1198,10 @@ class LibraryViewModelTest {
         advanceUntilIdle()
         model.openFromDetails(LibraryBrowse.Authors, listOf(LibrarySegment("auth-1", "An Author")))
         advanceUntilIdle()
-        assertEquals(listOf("a"), model.state.value.tabListing(LibraryBrowse.Authors).books?.map { it.id })
+        assertEquals(listOf("a"), model.state.value.books?.map { it.id })
+        assertNull(model.state.value.tabListing(LibraryBrowse.Authors).books, "nested drill never pollutes top-level cache")
 
-        // Returning to Details restores paths (Authors back to top level) and drops its nested cache.
+        // Returning to Details restores paths (Authors back to top level).
         model.closeGroup()
         advanceUntilIdle()
         assertNull(model.state.value.tabListing(LibraryBrowse.Authors).books)
@@ -1210,6 +1211,73 @@ class LibraryViewModelTest {
         advanceUntilIdle()
         assertEquals(listOf("auth-1"), model.state.value.groups.map { it.key })
         assertTrue(model.state.value.books!!.isEmpty())
+        model.viewModelScope.cancel()
+    }
+
+    @Test
+    fun swipingToTabWithSavedPathOpensTopLevelWhileTappingRestoresPath() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val dune = book("dune", "Dune")
+        val authorBook = book("auth-book", "Author Book")
+        val fiction = LibraryGroup("/books/Fiction", "Fiction", 1)
+        val author = LibraryGroup("auth-1", "Frank Herbert", 1)
+        var nestedGate: CompletableDeferred<LibraryListing>? = null
+        core.onLibraryListing = { query, _ ->
+            when {
+                query.browse == LibraryBrowse.Folders && query.folder == null ->
+                    LibraryListing(emptyList(), listOf(fiction), folder = "/books")
+                query.browse == LibraryBrowse.Folders && query.folder == fiction.key ->
+                    nestedGate?.await() ?: LibraryListing(listOf(dune), emptyList(), folder = fiction.key)
+                query.browse == LibraryBrowse.Authors && query.group == null ->
+                    LibraryListing(listOf(authorBook), listOf(author))
+                else -> LibraryListing(emptyList(), emptyList())
+            }
+        }
+        core.librarySnapshot.value = LibrarySnapshot(1, partial = false, cached = false, books = listOf(dune, authorBook))
+        val model = LibraryViewModel(core)
+        advanceUntilIdle()
+
+        // Navigate into Folders -> Fiction, then tap Authors.
+        model.setBrowse(LibraryBrowse.Folders)
+        advanceUntilIdle()
+        model.openGroup(fiction)
+        advanceUntilIdle()
+        assertEquals(listOf(fiction.key), model.state.value.path.map { it.key })
+        assertEquals(listOf("dune"), model.state.value.books?.map { it.id })
+
+        model.setBrowse(LibraryBrowse.Authors)
+        advanceUntilIdle()
+        // Preload fetched Folders at top level (not Fiction's books), so a swipe never flashes Dune.
+        assertEquals(listOf(fiction.key), model.state.value.tabListing(LibraryBrowse.Folders).groups.map { it.key })
+        assertTrue(model.state.value.tabListing(LibraryBrowse.Folders).books!!.isEmpty())
+        val folderPage = model.state.value.pageState(LibraryBrowse.Folders)
+        assertTrue(folderPage.path.isEmpty())
+        assertEquals(listOf(fiction.key), folderPage.groups.map { it.key })
+        assertFalse(folderPage.selectionActive)
+        assertEquals(listOf(fiction.key), model.state.value.paths[LibraryBrowse.Folders]?.map { it.key })
+
+        // Tapping Folders restores its saved nested path and loads it without overwriting top-level cache.
+        nestedGate = CompletableDeferred()
+        model.setBrowse(LibraryBrowse.Folders, restorePath = true)
+        assertEquals(listOf(fiction.key), model.state.value.path.map { it.key })
+        assertNull(model.state.value.books, "saved nested path starts empty instead of flashing top-level")
+        nestedGate.complete(LibraryListing(listOf(dune), emptyList(), folder = fiction.key))
+        advanceUntilIdle()
+        assertEquals(listOf("dune"), model.state.value.books?.map { it.id })
+        assertEquals(listOf(fiction.key), model.state.value.tabListing(LibraryBrowse.Folders).groups.map { it.key })
+        assertTrue(model.state.value.tabListing(LibraryBrowse.Folders).books!!.isEmpty())
+
+        // Swiping back to Folders from Authors opens top level immediately and clears the saved path.
+        nestedGate = null
+        model.setBrowse(LibraryBrowse.Authors)
+        advanceUntilIdle()
+        assertEquals(listOf(fiction.key), model.state.value.paths[LibraryBrowse.Folders]?.map { it.key })
+
+        model.setBrowse(LibraryBrowse.Folders, restorePath = false)
+        assertTrue(model.state.value.path.isEmpty())
+        assertTrue(model.state.value.paths[LibraryBrowse.Folders].orEmpty().isEmpty())
+        assertEquals(listOf(fiction.key), model.state.value.groups.map { it.key })
+        assertTrue(model.state.value.books!!.isEmpty(), "swipe opens cached top level with no flash of Dune")
         model.viewModelScope.cancel()
     }
 

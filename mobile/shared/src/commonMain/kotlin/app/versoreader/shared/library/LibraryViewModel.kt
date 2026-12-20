@@ -93,7 +93,7 @@ data class LibraryUiState(
     /** The visible books; null until the first listing arrives. */
     val books: List<BookItem>? = null,
     val groups: List<LibraryGroup> = emptyList(),
-    /** Each tab's cached listing, keyed by tab, for instant switching and the Library pager. */
+    /** Each tab's cached top-level listing, keyed by tab, for instant switching and the Library pager. */
     val tabListings: Map<LibraryBrowse, LibraryTabListing> = emptyMap(),
     /** Layout for views that contain groups; independent from [bookLayout]. */
     val groupLayout: LibraryViewMode = LibraryViewMode.Grid,
@@ -139,11 +139,30 @@ data class LibraryUiState(
     val currentCollectionId: String?
         get() = if (browse == LibraryBrowse.Collections) path.firstOrNull()?.key else null
 
-    /** The cached listing for [tab], or an unloaded placeholder if not loaded yet. */
+    /** The cached top-level listing for [tab], or an unloaded placeholder if not loaded yet. */
     fun tabListing(tab: LibraryBrowse): LibraryTabListing =
-        tabListings[tab] ?: LibraryTabListing(
-            currentFolder = if (tab == LibraryBrowse.Folders) pathFor(tab).lastOrNull()?.key else null,
+        tabListings[tab] ?: LibraryTabListing()
+
+    /** This state projected to [tab]'s top-level page for the Library tab pager. */
+    fun pageState(tab: LibraryBrowse): LibraryUiState {
+        if (tab == browse && path.isEmpty() && !searchActive) return this
+        val listing = tabListing(tab)
+        return copy(
+            browse = tab,
+            path = emptyList(),
+            books = listing.books,
+            groups = listing.groups,
+            seriesOrder = listing.seriesOrder,
+            currentFolder = listing.currentFolder,
+            groupSort = groupSorts[tab] ?: LibraryGroupSort.Name,
+            searchActive = false,
+            query = "",
+            searchAll = false,
+            selectionActive = false,
+            selectedBookIds = emptySet(),
+            selectedGroupKeys = emptySet(),
         )
+    }
 
     /** The nested path for [tab]; empty at its top level. */
     fun pathFor(tab: LibraryBrowse): List<LibrarySegment> =
@@ -248,7 +267,11 @@ class LibraryViewModel(private val core: VersoCore) : ViewModel() {
                     cancelPreload()
                 } else if (listingStale) {
                     refreshListing()
-                } else if (listingJob?.isActive != true && !_state.value.searchActive && _state.value.books != null) {
+                } else if (listingJob?.isActive != true &&
+                    !_state.value.searchActive &&
+                    _state.value.path.isEmpty() &&
+                    _state.value.books != null
+                ) {
                     startPreload(listingSequence)
                 }
             }
@@ -372,6 +395,7 @@ class LibraryViewModel(private val core: VersoCore) : ViewModel() {
                 seriesOrder = listing.seriesOrder,
                 currentFolder = listing.folder,
             )
+            val cacheTopLevel = !requestSearch && requestPath.isEmpty()
             var applied = false
             _state.update { current ->
                 if (current.browse != requestBrowse || current.searchActive != requestSearch ||
@@ -389,16 +413,16 @@ class LibraryViewModel(private val core: VersoCore) : ViewModel() {
                     groups = listing.groups,
                     seriesOrder = listing.seriesOrder,
                     currentFolder = listing.folder,
-                    tabListings = if (requestSearch) {
-                        current.tabListings
-                    } else {
+                    tabListings = if (cacheTopLevel) {
                         current.tabListings + (requestBrowse to tabListing)
+                    } else {
+                        current.tabListings
                     },
                     selectedBookIds = prunedBooks,
                     selectedGroupKeys = prunedGroups,
                 )
             }
-            if (applied && !requestSearch) {
+            if (applied && cacheTopLevel) {
                 staleTabs.remove(requestBrowse)
                 if (core.reader.value == null) startPreload(sequence)
             }
@@ -406,36 +430,35 @@ class LibraryViewModel(private val core: VersoCore) : ViewModel() {
     }
 
     /**
-     * Preloads neighbouring tabs one at a time after the active tab replies, since the bridge
-     * keeps only one Library query in flight. Any cancelled preload stays stale/unloaded and is
-     * retried after the newer request completes.
+     * Preloads neighbouring tabs' top-level listings one at a time after the active tab replies,
+     * since the bridge keeps only one Library query in flight and swiping always opens a tab at
+     * its top level. Any cancelled preload stays stale/unloaded and is retried after the newer
+     * request completes.
      */
     private fun startPreload(sequence: Long) {
         cancelPreload()
         if (core.reader.value != null) return
         val current = _state.value
-        if (current.searchActive) return
+        if (current.searchActive || current.path.isNotEmpty()) return
         val targets = neighbourTabs(current.browse).filter { needsLoad(current, it) }
         if (targets.isEmpty()) return
         preloadJob = viewModelScope.launch {
             for (target in targets) {
                 if (sequence != listingSequence || core.reader.value != null) return@launch
                 val snapshot = _state.value
-                if (snapshot.searchActive || !needsLoad(snapshot, target)) continue
-                val path = snapshot.pathFor(target)
+                if (snapshot.searchActive || snapshot.path.isNotEmpty() || !needsLoad(snapshot, target)) continue
                 val sort = snapshot.sort
                 val groupSort = snapshot.groupSortFor(target)
-                val query = queryForTab(target, path, sort, groupSort)
+                val query = queryForTab(target, emptyList(), sort, groupSort)
                 val listing = core.libraryListing(query, LibraryQuerySource.Library) ?: return@launch
                 if (sequence != listingSequence || core.reader.value != null) return@launch
-                applyTabListing(target, path, sort, groupSort, listing)
+                applyTabListing(target, sort, groupSort, listing)
             }
         }
     }
 
     private fun applyTabListing(
         target: LibraryBrowse,
-        path: List<LibrarySegment>,
         sort: LibrarySort,
         groupSort: LibraryGroupSort,
         listing: app.versoreader.shared.core.LibraryListing,
@@ -449,10 +472,8 @@ class LibraryViewModel(private val core: VersoCore) : ViewModel() {
         )
         var applied = false
         _state.update { current ->
-            if (current.browse == target) return@update current
-            if (current.pathFor(target) != path || current.sort != sort ||
-                current.groupSortFor(target) != groupSort
-            ) {
+            if (current.browse == target && current.path.isEmpty()) return@update current
+            if (current.sort != sort || current.groupSortFor(target) != groupSort) {
                 return@update current
             }
             applied = true
@@ -489,17 +510,28 @@ class LibraryViewModel(private val core: VersoCore) : ViewModel() {
         }
     }
 
-    fun setBrowse(browse: LibraryBrowse) {
+    /**
+     * Switches to [browse]. Tapping a tab ([restorePath] = true) restores its saved nested path;
+     * swiping to a tab ([restorePath] = false) opens it at its top level.
+     */
+    fun setBrowse(browse: LibraryBrowse, restorePath: Boolean = true) {
+        val current = _state.value
+        if (drill == null && browse == current.browse && !current.searchActive &&
+            (restorePath || current.path.isEmpty())
+        ) {
+            return
+        }
         if (drill != null) {
             drill = null
             detailsOrigin = null
         }
-        var cachedLoaded = false
+        var needsRefresh = false
         _state.update { state ->
-            val paths = state.paths + (state.browse to state.path)
-            val nextPath = paths[browse] ?: emptyList()
-            val cached = state.tabListings[browse]
-            cachedLoaded = cached?.books != null
+            val savedPaths = state.paths + (state.browse to state.path)
+            val nextPath = if (restorePath) savedPaths[browse].orEmpty() else emptyList()
+            val paths = if (restorePath) savedPaths else savedPaths + (browse to emptyList())
+            val cached = if (nextPath.isEmpty()) state.tabListings[browse] else null
+            needsRefresh = nextPath.isNotEmpty() || cached?.books == null || browse in staleTabs
             state.copy(
                 browse = browse,
                 path = nextPath,
@@ -519,7 +551,7 @@ class LibraryViewModel(private val core: VersoCore) : ViewModel() {
                 groupSort = state.groupSorts[browse] ?: LibraryGroupSort.Name,
             )
         }
-        if (!cachedLoaded || browse in staleTabs) {
+        if (needsRefresh) {
             refreshListing()
         } else {
             queryJob?.cancel()
@@ -533,16 +565,17 @@ class LibraryViewModel(private val core: VersoCore) : ViewModel() {
     }
 
     private fun setPath(path: List<LibrarySegment>) {
-        staleTabs += _state.value.browse
+        if (path.isNotEmpty()) staleTabs += _state.value.browse
         _state.update { state ->
+            val cached = if (path.isEmpty()) state.tabListings[state.browse] else null
             state.copy(
                 path = path,
                 paths = state.paths + (state.browse to path),
-                currentFolder = if (state.browse == LibraryBrowse.Folders) path.lastOrNull()?.key else null,
-                books = null,
-                groups = emptyList(),
-                seriesOrder = false,
-                tabListings = state.tabListings - state.browse,
+                currentFolder = cached?.currentFolder
+                    ?: if (state.browse == LibraryBrowse.Folders) path.lastOrNull()?.key else null,
+                books = cached?.books,
+                groups = cached?.groups.orEmpty(),
+                seriesOrder = cached?.seriesOrder ?: false,
                 searchActive = false,
                 query = "",
                 searchAll = false,
@@ -575,7 +608,6 @@ class LibraryViewModel(private val core: VersoCore) : ViewModel() {
                 books = null,
                 groups = emptyList(),
                 seriesOrder = false,
-                tabListings = if (isCurrentOpen) state.tabListings else state.tabListings - state.browse,
                 searchActive = true,
                 query = "",
                 searchAll = false,
@@ -662,7 +694,6 @@ class LibraryViewModel(private val core: VersoCore) : ViewModel() {
                     current.paths[LibraryBrowse.Folders].orEmpty()
                 }
                 val rewritten = rewriteFolderPath(foldersPath, change.edits)
-                val foldersPathChanged = rewritten != foldersPath
                 val newPath = if (current.browse == LibraryBrowse.Folders) rewritten else current.path
                 val newPaths = if (current.browse == LibraryBrowse.Folders ||
                     current.paths.containsKey(LibraryBrowse.Folders)
@@ -671,15 +702,9 @@ class LibraryViewModel(private val core: VersoCore) : ViewModel() {
                 } else {
                     current.paths
                 }
-                val nextTabs = if (foldersPathChanged && current.browse != LibraryBrowse.Folders) {
-                    current.tabListings - LibraryBrowse.Folders
-                } else {
-                    current.tabListings
-                }
                 current.copy(
                     path = newPath,
                     paths = newPaths,
-                    tabListings = nextTabs,
                     currentFolder = if (current.browse == LibraryBrowse.Folders) {
                         rewritten.lastOrNull()?.key ?: current.currentFolder
                     } else {
@@ -781,7 +806,7 @@ class LibraryViewModel(private val core: VersoCore) : ViewModel() {
             details = state.details,
             detailsLoading = state.detailsLoading,
         )
-        staleTabs += browse
+        if (path.isNotEmpty()) staleTabs += browse
         _state.update { current ->
             current.copy(
                 browse = browse,
@@ -791,7 +816,6 @@ class LibraryViewModel(private val core: VersoCore) : ViewModel() {
                 books = null,
                 groups = emptyList(),
                 seriesOrder = false,
-                tabListings = current.tabListings - browse,
                 searchActive = false,
                 query = "",
                 searchAll = false,
@@ -811,14 +835,6 @@ class LibraryViewModel(private val core: VersoCore) : ViewModel() {
         val restored = active.origin.view
         staleTabs += LibraryBrowse.entries
         _state.update { current ->
-            val keptTabs = current.tabListings.filterKeys { tab ->
-                if (!restored.searchActive && tab == restored.browse) {
-                    false
-                } else {
-                    val restoredPath = if (tab == restored.browse) restored.path else restored.paths[tab].orEmpty()
-                    current.pathFor(tab) == restoredPath
-                }
-            }
             current.copy(
                 browse = restored.browse,
                 path = restored.path,
@@ -833,7 +849,6 @@ class LibraryViewModel(private val core: VersoCore) : ViewModel() {
                 books = null,
                 groups = emptyList(),
                 seriesOrder = false,
-                tabListings = keptTabs,
                 detailsBook = active.detailsBook,
                 details = active.details,
                 detailsLoading = active.detailsLoading,
@@ -893,7 +908,6 @@ class LibraryViewModel(private val core: VersoCore) : ViewModel() {
                 books = null,
                 groups = emptyList(),
                 seriesOrder = false,
-                tabListings = it.tabListings - it.browse,
                 searchActive = false,
                 query = "",
                 searchAll = false,

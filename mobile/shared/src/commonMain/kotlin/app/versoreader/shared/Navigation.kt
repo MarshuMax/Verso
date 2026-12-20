@@ -23,6 +23,8 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -30,11 +32,13 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import app.versoreader.shared.design.Layout
 import app.versoreader.shared.design.VersoIcons
 import app.versoreader.shared.i18n.tr
 import app.versoreader.shared.settings.SettingsPage
+import kotlin.math.abs
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
@@ -166,25 +170,157 @@ internal fun tabBarStep(position: Float, tabCount: Int, rtl: Boolean): Float {
 }
 
 /** Only the selected, settled page takes focus and remains reachable to TalkBack. */
+internal fun isPagerIndexActive(page: Int, selectedIndex: Int, settledPage: Int): Boolean =
+    page == selectedIndex && page == settledPage
+
+/** Only the selected, settled page takes focus and remains reachable to TalkBack. */
 internal fun isPagerPageActive(page: Int, selectedTab: Tab, settledPage: Int): Boolean =
-    page == selectedTab.ordinal && page == settledPage
+    isPagerIndexActive(page, selectedTab.ordinal, settledPage)
 
 /** Initial syncs and reduced motion jump directly instead of animating across pages. */
 internal fun shouldSnapPager(firstSync: Boolean, reduced: Boolean): Boolean = firstSync || reduced
 
+/** Initial syncs, reduced motion, and jumps across more than one page snap directly. */
+internal fun shouldSnapPagerJump(
+    firstSync: Boolean,
+    reduced: Boolean,
+    currentPage: Int,
+    targetPage: Int,
+): Boolean = firstSync || reduced || abs(targetPage - currentPage) > 1
+
 /**
- * Coordinates a model-owned [Tab] with a [HorizontalPager] so programmatic changes
+ * Stops sideways scroll/fling past the ends of a horizontal strip (such as Library's tab chips)
+ * from bubbling up to an enclosing pager and switching pages.
+ */
+internal fun blockHorizontalScrollConnection(): NestedScrollConnection =
+    object : NestedScrollConnection {
+        override fun onPostScroll(
+            consumed: Offset,
+            available: Offset,
+            source: NestedScrollSource,
+        ): Offset = Offset(available.x, 0f)
+
+        override suspend fun onPostFling(
+            consumed: Velocity,
+            available: Velocity,
+        ): Velocity = Velocity(available.x, 0f)
+    }
+
+/**
+ * Whether an unconsumed horizontal scroll/fling from the inner Library pager should carry on
+ * to the outer Home/Library/Notes pager.
+ *
+ * Only drags that started on the first tab (swiping toward Home) or last tab (swiping toward
+ * Notes) hand over, so a fast swipe from an adjacent tab never overshoots past the end.
+ */
+internal fun shouldHandOverLibrarySwipe(
+    startPage: Int,
+    lastPage: Int,
+    deltaX: Float,
+    rtl: Boolean,
+): Boolean {
+    if (deltaX == 0f || lastPage < 0) return false
+    val towardStart = if (rtl) deltaX < 0f else deltaX > 0f
+    return if (towardStart) startPage == 0 else startPage == lastPage
+}
+
+/**
+ * Tracks a single touch gesture on the inner Library pager so unconsumed drags at either end
+ * hand over cleanly to the outer pager while drags starting on middle tabs stay contained.
+ */
+internal class LibrarySwipeHandover(
+    private val pageCount: Int,
+    private val currentPage: () -> Int,
+    private val settledPage: () -> Int,
+    private val isScrollInProgress: () -> Boolean,
+) {
+    private var gestureStartPage: Int? = null
+    private var handedOverToOuter: Boolean = false
+
+    val hasActiveGesture: Boolean
+        get() = gestureStartPage != null
+
+    val isHandedOver: Boolean
+        get() = handedOverToOuter
+
+    fun onGestureStart() {
+        gestureStartPage = if (isScrollInProgress()) currentPage() else settledPage()
+        handedOverToOuter = false
+    }
+
+    fun onGestureEnd() {
+        gestureStartPage = null
+        handedOverToOuter = false
+    }
+
+    /** Returns the horizontal delta to consume (blocking the outer pager). */
+    fun onPostScroll(availableX: Float, rtl: Boolean, userInput: Boolean): Float {
+        if (availableX == 0f) return 0f
+        if (!userInput) return availableX
+        val start = gestureStartPage ?: (if (isScrollInProgress()) currentPage() else settledPage()).also {
+            gestureStartPage = it
+        }
+        if (handedOverToOuter || shouldHandOverLibrarySwipe(start, pageCount - 1, availableX, rtl)) {
+            handedOverToOuter = true
+            return 0f
+        }
+        return availableX
+    }
+
+    /** Returns the horizontal velocity to consume (blocking the outer pager). */
+    fun onPostFling(availableX: Float, rtl: Boolean): Float {
+        val start = gestureStartPage
+        val passThrough = handedOverToOuter ||
+            (start != null && shouldHandOverLibrarySwipe(start, pageCount - 1, availableX, rtl))
+        onGestureEnd()
+        return if (passThrough) 0f else availableX
+    }
+}
+
+/** Nested-scroll bridge connecting [LibrarySwipeHandover] to Compose's gesture pipeline. */
+internal fun librarySwipeHandoverConnection(
+    handover: LibrarySwipeHandover,
+    rtl: Boolean,
+): NestedScrollConnection = object : NestedScrollConnection {
+    override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+        if (source == NestedScrollSource.UserInput && available.x != 0f && !handover.hasActiveGesture) {
+            handover.onGestureStart()
+        }
+        return Offset.Zero
+    }
+
+    override fun onPostScroll(
+        consumed: Offset,
+        available: Offset,
+        source: NestedScrollSource,
+    ): Offset {
+        val blocked = handover.onPostScroll(
+            availableX = available.x,
+            rtl = rtl,
+            userInput = source == NestedScrollSource.UserInput,
+        )
+        return Offset(blocked, 0f)
+    }
+
+    override suspend fun onPostFling(
+        consumed: Velocity,
+        available: Velocity,
+    ): Velocity = Velocity(handover.onPostFling(available.x, rtl), 0f)
+}
+
+/**
+ * Coordinates a model-owned page index with a [HorizontalPager] so programmatic changes
  * (taps, Back, links, process restore) are never overridden by intermediate settled pages,
  * and interrupted user swipes emit nothing.
  */
-internal class TabPagerCoordinator(initialTab: Tab) {
-    var selectedTab: Tab = initialTab
+internal class PagerCoordinator(initialIndex: Int, private val pageCount: Int) {
+    var selectedIndex: Int = initialIndex
         private set
-    private var pendingTarget: Tab? = null
+    private var pendingTarget: Int? = null
 
-    fun onModelTab(tab: Tab, settledPage: Int) {
-        selectedTab = tab
-        pendingTarget = if (settledPage == tab.ordinal) null else tab
+    fun onModelIndex(index: Int, settledPage: Int) {
+        selectedIndex = index
+        pendingTarget = if (settledPage == index) null else index
     }
 
     fun onUserDragStart() {
@@ -192,26 +328,45 @@ internal class TabPagerCoordinator(initialTab: Tab) {
     }
 
     /**
-     * Returns the new [Tab] only when a non-programmatic scroll has settled on a page
-     * different from [selectedTab].
+     * Returns the new index only when a non-programmatic scroll has settled on a page
+     * different from [selectedIndex].
      */
-    fun onPagerState(settledPage: Int, isScrollInProgress: Boolean): Tab? {
+    fun onPagerState(settledPage: Int, isScrollInProgress: Boolean): Int? {
         if (isScrollInProgress) return null
         val target = pendingTarget
         if (target != null) {
-            if (settledPage == target.ordinal) {
+            if (settledPage == target) {
                 pendingTarget = null
             }
             return null
         }
-        val settled = Tab.entries.getOrNull(settledPage) ?: return null
-        return if (settled != selectedTab) {
-            selectedTab = settled
-            settled
+        if (settledPage !in 0 until pageCount) return null
+        return if (settledPage != selectedIndex) {
+            selectedIndex = settledPage
+            settledPage
         } else {
             null
         }
     }
+}
+
+/**
+ * Coordinates a model-owned [Tab] with a [HorizontalPager] so programmatic changes
+ * (taps, Back, links, process restore) are never overridden by intermediate settled pages,
+ * and interrupted user swipes emit nothing.
+ */
+internal class TabPagerCoordinator(initialTab: Tab) {
+    private val coordinator = PagerCoordinator(initialTab.ordinal, Tab.entries.size)
+
+    val selectedTab: Tab
+        get() = Tab.entries[coordinator.selectedIndex]
+
+    fun onModelTab(tab: Tab, settledPage: Int) = coordinator.onModelIndex(tab.ordinal, settledPage)
+
+    fun onUserDragStart() = coordinator.onUserDragStart()
+
+    fun onPagerState(settledPage: Int, isScrollInProgress: Boolean): Tab? =
+        coordinator.onPagerState(settledPage, isScrollInProgress)?.let(Tab.entries::getOrNull)
 }
 
 /** Keeps an offscreen or unsettled pager page out of keyboard focus and TalkBack reach. */

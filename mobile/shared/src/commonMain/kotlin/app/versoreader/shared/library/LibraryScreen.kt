@@ -6,6 +6,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -33,7 +34,12 @@ import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items as listItems
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PagerDefaults
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -53,10 +59,12 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
@@ -66,7 +74,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
@@ -76,7 +88,15 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import app.versoreader.shared.LibrarySwipeHandover
 import app.versoreader.shared.LocalReducedMotion
+import app.versoreader.shared.PagerCoordinator
+import app.versoreader.shared.STANDARD_MS
+import app.versoreader.shared.blockHorizontalScrollConnection
+import app.versoreader.shared.isPagerIndexActive
+import app.versoreader.shared.librarySwipeHandoverConnection
+import app.versoreader.shared.pagerPageActive
+import app.versoreader.shared.shouldSnapPagerJump
 import app.versoreader.shared.core.BookItem
 import app.versoreader.shared.core.BookStatus
 import app.versoreader.shared.core.CollectionPreviews
@@ -95,6 +115,8 @@ import app.versoreader.shared.imports.ImportStatusLine
 import app.versoreader.shared.ui.VersoIcons as UiIcons
 import coil3.ImageLoader
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -131,6 +153,8 @@ fun LibraryScreen(
     onGoToPath: (Int) -> Unit = {},
     savedPosition: (String) -> LibraryPosition = { LibraryPosition() },
     onPositionChange: (String, LibraryPosition) -> Unit = { _, _ -> },
+    canSwipe: Boolean = true,
+    onBrowseSwipe: (LibraryBrowse) -> Unit = onBrowseChange,
 ) {
     Scaffold(
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
@@ -190,38 +214,167 @@ fun LibraryScreen(
                     )
                 }
                 ImportStatusLine(importStatus, Modifier.padding(horizontal = gutter))
-                LibraryTools(
-                    state = state,
-                    gutter = gutter,
-                    onSortChange = onSortChange,
-                    onGroupSortChange = onGroupSortChange,
-                    onNewCollection = onNewCollection,
-                    onNewFolder = onNewFolder,
-                    onStartSelection = onStartSelection,
-                    onCancelSelection = onCancelSelection,
-                    onSelectAll = onSelectAll,
-                    onSelectionActions = onSelectionActions,
-                    onOpenCurrentGroupActions = onOpenCurrentGroupActions,
-                )
-                LibraryContent(
-                    state = state,
-                    imageLoader = imageLoader,
-                    gutter = gutter,
-                    wide = wide,
-                    collectionPreviews = collectionPreviews,
-                    showSeriesBadges = showSeriesBadges,
-                    showFormatBadges = showFormatBadges,
-                    savedPosition = savedPosition,
-                    onPositionChange = onPositionChange,
-                    onOpenGroup = onOpenGroup,
-                    onOpenBook = onOpenBook,
-                    onBookActions = onBookActions,
-                    onGroupActions = onGroupActions,
-                    onToggleSelectBook = onToggleSelectBook,
-                    onToggleSelectGroup = onToggleSelectGroup,
-                    onImport = onImport,
-                )
+                val pageContent: @Composable (LibraryUiState) -> Unit = { pageState ->
+                    Column(modifier = Modifier.fillMaxSize()) {
+                        LibraryTools(
+                            state = pageState,
+                            gutter = gutter,
+                            onSortChange = onSortChange,
+                            onGroupSortChange = onGroupSortChange,
+                            onNewCollection = onNewCollection,
+                            onNewFolder = onNewFolder,
+                            onStartSelection = onStartSelection,
+                            onCancelSelection = onCancelSelection,
+                            onSelectAll = onSelectAll,
+                            onSelectionActions = onSelectionActions,
+                            onOpenCurrentGroupActions = onOpenCurrentGroupActions,
+                        )
+                        LibraryContent(
+                            state = pageState,
+                            imageLoader = imageLoader,
+                            gutter = gutter,
+                            wide = wide,
+                            collectionPreviews = collectionPreviews,
+                            showSeriesBadges = showSeriesBadges,
+                            showFormatBadges = showFormatBadges,
+                            savedPosition = savedPosition,
+                            onPositionChange = onPositionChange,
+                            onOpenGroup = onOpenGroup,
+                            onOpenBook = onOpenBook,
+                            onBookActions = onBookActions,
+                            onGroupActions = onGroupActions,
+                            onToggleSelectBook = onToggleSelectBook,
+                            onToggleSelectGroup = onToggleSelectGroup,
+                            onImport = onImport,
+                        )
+                    }
+                }
+                if (!state.searchActive && state.path.isEmpty()) {
+                    LibraryTabPager(
+                        browse = state.browse,
+                        userScrollEnabled = canSwipe && !state.selectionActive,
+                        onBrowseSettled = onBrowseSwipe,
+                        modifier = Modifier.weight(1f),
+                    ) { pageBrowse ->
+                        pageContent(state.pageState(pageBrowse))
+                    }
+                } else {
+                    Box(modifier = Modifier.weight(1f)) {
+                        pageContent(state)
+                    }
+                }
             }
+        }
+    }
+}
+
+@Composable
+private fun LibraryTabPager(
+    browse: LibraryBrowse,
+    userScrollEnabled: Boolean,
+    onBrowseSettled: (LibraryBrowse) -> Unit,
+    modifier: Modifier = Modifier,
+    pageContent: @Composable (LibraryBrowse) -> Unit,
+) {
+    val reduced = LocalReducedMotion.current
+    val focusManager = LocalFocusManager.current
+    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+    val state = rememberPagerState(initialPage = browse.ordinal) { LibraryBrowse.entries.size }
+    val coordinator = remember(state) {
+        PagerCoordinator(browse.ordinal, LibraryBrowse.entries.size).also {
+            it.onModelIndex(browse.ordinal, state.settledPage)
+        }
+    }
+    val handover = remember(state) {
+        LibrarySwipeHandover(
+            pageCount = LibraryBrowse.entries.size,
+            currentPage = { state.currentPage },
+            settledPage = { state.settledPage },
+            isScrollInProgress = { state.isScrollInProgress },
+        )
+    }
+    val handoverConnection = remember(handover, rtl) {
+        librarySwipeHandoverConnection(handover, rtl)
+    }
+    var initialized by remember(state) { mutableStateOf(false) }
+    var lastBrowse by remember(state) { mutableStateOf(browse) }
+    val latestOnBrowseSettled by rememberUpdatedState(onBrowseSettled)
+    val latestBrowse by rememberUpdatedState(browse)
+
+    SideEffect {
+        if (browse.ordinal != coordinator.selectedIndex) {
+            coordinator.onModelIndex(browse.ordinal, state.settledPage)
+        }
+    }
+    LaunchedEffect(state, browse, reduced) {
+        val firstSync = !initialized
+        initialized = true
+        if (!firstSync && lastBrowse != browse) {
+            focusManager.clearFocus()
+        }
+        lastBrowse = browse
+        coordinator.onModelIndex(browse.ordinal, state.settledPage)
+        if (state.currentPage != browse.ordinal || state.currentPageOffsetFraction != 0f) {
+            val scrollJob = launch {
+                if (shouldSnapPagerJump(firstSync, reduced, state.currentPage, browse.ordinal)) {
+                    state.scrollToPage(browse.ordinal)
+                } else {
+                    state.animateScrollToPage(browse.ordinal, animationSpec = tween(STANDARD_MS))
+                }
+            }
+            scrollJob.join()
+            // A touch-stop or nested-scroll drag cancels the scroll without emitting
+            // DragInteraction.Start on this pager; release pendingTarget and reconcile.
+            if (scrollJob.isCancelled && isActive) {
+                coordinator.onUserDragStart()
+                if (!state.isScrollInProgress) {
+                    val next = coordinator.onPagerState(state.settledPage, false)
+                    if (next != null && next != latestBrowse.ordinal) {
+                        latestOnBrowseSettled(LibraryBrowse.entries[next])
+                    }
+                }
+            }
+        }
+    }
+    LaunchedEffect(state) {
+        launch {
+            state.interactionSource.interactions.collect { interaction ->
+                if (interaction is DragInteraction.Start) {
+                    coordinator.onUserDragStart()
+                    if (!handover.isHandedOver) handover.onGestureStart()
+                } else if (interaction is DragInteraction.Cancel) {
+                    handover.onGestureEnd()
+                }
+            }
+        }
+        snapshotFlow { state.settledPage to state.isScrollInProgress }
+            .distinctUntilChanged()
+            .collect { (settledPage, scrolling) ->
+                val next = coordinator.onPagerState(settledPage, scrolling)
+                if (next != null && next != latestBrowse.ordinal) {
+                    latestOnBrowseSettled(LibraryBrowse.entries[next])
+                }
+            }
+    }
+
+    val flingBehavior = if (reduced) {
+        PagerDefaults.flingBehavior(state = state, snapAnimationSpec = snap())
+    } else {
+        PagerDefaults.flingBehavior(state = state)
+    }
+
+    HorizontalPager(
+        state = state,
+        modifier = modifier.fillMaxSize().nestedScroll(handoverConnection),
+        userScrollEnabled = userScrollEnabled,
+        beyondViewportPageCount = 1,
+        flingBehavior = flingBehavior,
+        key = { LibraryBrowse.entries[it].name },
+    ) { page ->
+        val item = LibraryBrowse.entries[page]
+        val active = isPagerIndexActive(page, browse.ordinal, state.settledPage)
+        Box(Modifier.fillMaxSize().pagerPageActive(active)) {
+            pageContent(item)
         }
     }
 }
@@ -332,6 +485,7 @@ private fun LibraryTabs(
 ) {
     val listState = rememberLazyListState()
     val reduced = LocalReducedMotion.current
+    val scrollBlocker = remember { blockHorizontalScrollConnection() }
     LaunchedEffect(selected, reduced) {
         val index = LibraryBrowse.entries.indexOf(selected)
         if (index >= 0) {
@@ -340,7 +494,7 @@ private fun LibraryTabs(
     }
     LazyRow(
         state = listState,
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().nestedScroll(scrollBlocker),
         contentPadding = PaddingValues(horizontal = gutter, vertical = 4.dp),
         horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {

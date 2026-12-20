@@ -1,5 +1,8 @@
 package app.versoreader.shared
 
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.unit.Velocity
 import app.versoreader.shared.settings.SettingsPage
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.flow
@@ -229,5 +232,123 @@ class NavigationTest {
         assertFalse(isPagerPageActive(0, Tab.Notes, settledPage = 2))
         assertFalse(isPagerPageActive(1, Tab.Notes, settledPage = 2))
         assertTrue(isPagerPageActive(2, Tab.Notes, settledPage = 2))
+    }
+
+    @Test
+    fun libraryPagerHandsOverOnlyAtFirstAndLastEndsInLtrAndRtl() = runTest {
+        var current = 0
+        var settled = 0
+        var scrolling = false
+        val handover = LibrarySwipeHandover(
+            pageCount = 7,
+            currentPage = { current },
+            settledPage = { settled },
+            isScrollInProgress = { scrolling },
+        )
+        val ltr = librarySwipeHandoverConnection(handover, rtl = false)
+        val rtl = librarySwipeHandoverConnection(handover, rtl = true)
+
+        // LTR: at first tab (0), dragging right hands over to Home and fling follows.
+        assertEquals(Offset.Zero, ltr.onPreScroll(Offset(18f, 0f), NestedScrollSource.UserInput))
+        assertEquals(Offset.Zero, ltr.onPostScroll(Offset.Zero, Offset(18f, 0f), NestedScrollSource.UserInput))
+        assertEquals(Velocity.Zero, ltr.onPostFling(Velocity.Zero, Velocity(900f, 0f)))
+
+        // LTR: at last tab (6), dragging left hands over to Notes and fling follows.
+        current = 6
+        settled = 6
+        assertEquals(Offset.Zero, ltr.onPreScroll(Offset(-20f, 0f), NestedScrollSource.UserInput))
+        assertEquals(Offset.Zero, ltr.onPostScroll(Offset.Zero, Offset(-20f, 0f), NestedScrollSource.UserInput))
+        assertEquals(Velocity.Zero, ltr.onPostFling(Velocity.Zero, Velocity(-1100f, 0f)))
+
+        // LTR: fast swipe from Folders (1) into All Books (0) never overshoots into Home.
+        current = 1
+        settled = 1
+        assertEquals(Offset.Zero, ltr.onPreScroll(Offset(30f, 0f), NestedScrollSource.UserInput))
+        current = 0
+        scrolling = true
+        assertEquals(Offset(24f, 0f), ltr.onPostScroll(Offset(6f, 0f), Offset(24f, 0f), NestedScrollSource.UserInput))
+        assertEquals(Velocity(800f, 0f), ltr.onPostFling(Velocity(100f, 0f), Velocity(800f, 0f)))
+        scrolling = false
+
+        // LTR: fast swipe from Status (5) into Collections (6) never overshoots into Notes.
+        current = 5
+        settled = 5
+        assertEquals(Offset.Zero, ltr.onPreScroll(Offset(-30f, 0f), NestedScrollSource.UserInput))
+        current = 6
+        scrolling = true
+        assertEquals(Offset(-18f, 0f), ltr.onPostScroll(Offset(-12f, 0f), Offset(-18f, 0f), NestedScrollSource.UserInput))
+        assertEquals(Velocity(-700f, 0f), ltr.onPostFling(Velocity(-50f, 0f), Velocity(-700f, 0f)))
+        scrolling = false
+
+        // RTL: first tab (0) hands over on negative X (toward Home), last tab (6) on positive X (toward Notes).
+        current = 0
+        settled = 0
+        assertEquals(Offset.Zero, rtl.onPreScroll(Offset(-15f, 0f), NestedScrollSource.UserInput))
+        assertEquals(Offset.Zero, rtl.onPostScroll(Offset.Zero, Offset(-15f, 0f), NestedScrollSource.UserInput))
+        assertEquals(Velocity.Zero, rtl.onPostFling(Velocity.Zero, Velocity(-600f, 0f)))
+
+        current = 6
+        settled = 6
+        assertEquals(Offset.Zero, rtl.onPreScroll(Offset(15f, 0f), NestedScrollSource.UserInput))
+        assertEquals(Offset.Zero, rtl.onPostScroll(Offset.Zero, Offset(15f, 0f), NestedScrollSource.UserInput))
+        assertEquals(Velocity.Zero, rtl.onPostFling(Velocity.Zero, Velocity(600f, 0f)))
+
+        // RTL: swipe from adjacent tab (1) never overshoots into Home.
+        current = 1
+        settled = 1
+        assertEquals(Offset.Zero, rtl.onPreScroll(Offset(-25f, 0f), NestedScrollSource.UserInput))
+        current = 0
+        assertEquals(Offset(-25f, 0f), rtl.onPostScroll(Offset.Zero, Offset(-25f, 0f), NestedScrollSource.UserInput))
+        assertEquals(Velocity(-500f, 0f), rtl.onPostFling(Velocity.Zero, Velocity(-500f, 0f)))
+
+        // Non-user-input (animation/side effect) never hands over even at an end.
+        current = 0
+        settled = 0
+        assertEquals(Offset(12f, 0f), ltr.onPostScroll(Offset.Zero, Offset(12f, 0f), NestedScrollSource.SideEffect))
+    }
+
+    @Test
+    fun libraryTabRowSidewaysScrollNeverBubblesToChangePage() = runTest {
+        val blocker = blockHorizontalScrollConnection()
+        assertEquals(
+            Offset(42f, 0f),
+            blocker.onPostScroll(Offset.Zero, Offset(42f, 15f), NestedScrollSource.UserInput),
+        )
+        assertEquals(
+            Offset(-38f, 0f),
+            blocker.onPostScroll(Offset(-5f, 0f), Offset(-38f, -10f), NestedScrollSource.UserInput),
+        )
+        assertEquals(
+            Velocity(1200f, 0f),
+            blocker.onPostFling(Velocity.Zero, Velocity(1200f, 300f)),
+        )
+        assertEquals(
+            Velocity(-950f, 0f),
+            blocker.onPostFling(Velocity.Zero, Velocity(-950f, -200f)),
+        )
+    }
+
+    @Test
+    fun distantLibraryTabsJumpWhileAdjacentTabsAnimate() {
+        assertFalse(shouldSnapPagerJump(firstSync = false, reduced = false, currentPage = 0, targetPage = 1))
+        assertFalse(shouldSnapPagerJump(firstSync = false, reduced = false, currentPage = 3, targetPage = 2))
+        assertTrue(shouldSnapPagerJump(firstSync = false, reduced = false, currentPage = 0, targetPage = 2))
+        assertTrue(shouldSnapPagerJump(firstSync = false, reduced = false, currentPage = 6, targetPage = 1))
+        assertTrue(shouldSnapPagerJump(firstSync = true, reduced = false, currentPage = 0, targetPage = 1))
+        assertTrue(shouldSnapPagerJump(firstSync = false, reduced = true, currentPage = 0, targetPage = 1))
+    }
+
+    @Test
+    fun pagerCoordinatorHandlesMultiTabJumpsAndInterruptedSwipes() {
+        val coordinator = PagerCoordinator(initialIndex = 0, pageCount = 7)
+        coordinator.onModelIndex(index = 5, settledPage = 0)
+        assertNull(coordinator.onPagerState(settledPage = 2, isScrollInProgress = false))
+        assertEquals(5, coordinator.selectedIndex)
+        assertNull(coordinator.onPagerState(settledPage = 5, isScrollInProgress = false))
+
+        coordinator.onUserDragStart()
+        assertNull(coordinator.onPagerState(settledPage = 5, isScrollInProgress = true))
+        assertEquals(4, coordinator.onPagerState(settledPage = 4, isScrollInProgress = false))
+        assertEquals(4, coordinator.selectedIndex)
     }
 }
