@@ -84,7 +84,10 @@ data class PhoneSettings(
     val typography: TypographySettings,
     val pageLayout: PageLayoutSettings,
     val tapZones: TapZone,
+    /** Reading theme used while the app is in light mode. */
     val theme: Theme,
+    /** Reading theme used while the app is in dark or black mode. */
+    val themeDark: Theme,
     val appPalette: AppearancePalette,
     val appMode: AppearanceMode,
     val language: String,

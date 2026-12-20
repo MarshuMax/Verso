@@ -74,6 +74,8 @@ internal class AndroidReaderSession(
 
     override fun settingsChanged() = run("settings_changed") { it.settingsChanged() }
 
+    override fun setAppDark(dark: Boolean) = run("set_app_dark") { it.setAppDark(dark) }
+
     override fun resize(screen: ReaderScreen) = run("resize") { it.resize(screen.toRust()) }
 
     override suspend fun background(): Boolean {

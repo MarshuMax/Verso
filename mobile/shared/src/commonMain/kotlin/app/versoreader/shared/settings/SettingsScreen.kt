@@ -66,6 +66,8 @@ import app.versoreader.shared.core.PhoneSettings
 import app.versoreader.shared.core.Strings
 import app.versoreader.shared.design.AccessibilityAnnouncement
 import app.versoreader.shared.design.Layout
+import app.versoreader.shared.core.Theme
+import app.versoreader.shared.design.PaperPreviewChoices
 import app.versoreader.shared.design.RowAction
 import app.versoreader.shared.design.VersoButton
 import app.versoreader.shared.design.VersoChoices
@@ -543,6 +545,18 @@ private fun ChoiceRow(row: SettingChoice, strings: Strings, actions: SettingsAct
                     }
                 }
             }
+        }
+        row.look == ChoiceLook.PaperPreviews -> {
+            val themeLabels = row.options.mapNotNull { option ->
+                themeFromSettingValue(option.value)?.let { it to labels.getValue(option) }
+            }.toMap()
+            val selected = themeFromSettingValue(row.selected) ?: Theme.Light
+            VersoControlLabel(row.name.resolve(strings), Modifier.padding(top = 12.dp, bottom = 6.dp))
+            PaperPreviewChoices(
+                selected = selected,
+                label = { themeLabels[it].orEmpty() },
+                onSelect = { actions.onChoice(row.id, it.settingValue()) },
+            )
         }
         else -> {
             val selected = row.options.firstOrNull { it.value == row.selected } ?: row.options.firstOrNull() ?: return

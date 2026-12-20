@@ -187,6 +187,8 @@ class SettingsViewModel(
 
     fun setTheme(theme: Theme) = edit { it.withTheme(theme) }
 
+    fun setThemeDark(theme: Theme) = edit { it.withThemeDark(theme) }
+
     fun setAppPalette(palette: AppearancePalette) = edit { it.withAppPalette(palette) }
 
     fun setAppMode(mode: AppearanceMode) = edit { it.withAppMode(mode) }
@@ -204,6 +206,7 @@ class SettingsViewModel(
     fun onChoice(rowId: String, value: String) {
         when (rowId) {
             SettingIds.Paper -> themeFromSettingValue(value)?.let(::setTheme)
+            SettingIds.PaperDark -> themeFromSettingValue(value)?.let(::setThemeDark)
             SettingIds.Typeface -> if (value.isNotBlank()) setFont(value)
             SettingIds.AppTheme -> appPaletteFromSettingValue(value)?.let(::setAppPalette)
             SettingIds.AppMode -> appModeFromSettingValue(value)?.let(::setAppMode)

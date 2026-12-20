@@ -389,6 +389,11 @@ class SettingsViewModelTest {
         assertEquals(AppearancePalette.Warm, core.phoneSettings.appPalette)
         assertEquals(AppearanceMode.Black, core.phoneSettings.appMode)
         assertEquals(Theme.Light, core.phoneSettings.theme, "the app's theme leaves reading paper alone")
+        assertEquals(Theme.Dark, core.phoneSettings.themeDark, "the app's theme leaves dark reading paper alone")
+        settings.onChoice(SettingIds.PaperDark, "black")
+        advanceUntilIdle()
+        assertEquals(Theme.Black, core.phoneSettings.themeDark)
+        assertEquals(Theme.Light, core.phoneSettings.theme)
         assertEquals(Theme.Light, reader.state.value.settings?.theme)
         assertEquals("Literata", core.phoneSettings.typography.font)
 

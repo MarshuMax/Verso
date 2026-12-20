@@ -26,11 +26,11 @@ pub(super) struct TextSettings {
 }
 
 impl TextSettings {
-    pub(super) fn of(settings: &SettingsFile) -> Self {
+    pub(super) fn of(settings: &SettingsFile, app_dark: bool) -> Self {
         Self {
             typography: settings.typography.clone(),
             page_layout: settings.page_layout.clone(),
-            theme: settings.theme,
+            theme: settings.reading_theme(app_dark),
         }
     }
 }
@@ -127,12 +127,20 @@ impl Session {
         });
     }
 
+    pub(super) fn set_app_dark(&mut self, dark: bool) -> bool {
+        if self.app_dark == dark {
+            return false;
+        }
+        self.app_dark = dark;
+        self.settings_changed()
+    }
+
     pub(super) fn settings_changed(&mut self) -> bool {
         // While loading, the open reads them itself.
         if self.phase != Phase::Open {
             return false;
         }
-        let before = std::mem::replace(&mut self.applied, TextSettings::of(&self.settings.get()));
+        let before = std::mem::replace(&mut self.applied, TextSettings::of(&self.settings.get(), self.app_dark));
         let now = &self.applied;
         let contrast_changed = !self.fixed && now.typography.contrast != before.typography.contrast;
         let moves = if self.fixed {

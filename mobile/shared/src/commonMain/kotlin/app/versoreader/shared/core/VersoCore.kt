@@ -245,7 +245,7 @@ interface VersoCore {
      * Opens a book for reading. One book is open at a time; the next can open
      * once [ReaderSession.close] has answered or the session ended.
      */
-    suspend fun openReader(bookId: String, screen: ReaderScreen): OpenReaderResult
+    suspend fun openReader(bookId: String, screen: ReaderScreen, appDark: Boolean = false): OpenReaderResult
 }
 
 /** A book in a library snapshot. */

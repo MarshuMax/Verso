@@ -51,7 +51,9 @@ import app.versoreader.shared.core.ReaderContents
 import app.versoreader.shared.core.ReaderLayout
 import app.versoreader.shared.core.ReaderPage
 import app.versoreader.shared.core.Theme
+import app.versoreader.shared.design.PaperPreviewChoices
 import app.versoreader.shared.design.VersoControlLabel
+import app.versoreader.shared.settings.readingTheme
 import app.versoreader.shared.design.VersoMenu
 import app.versoreader.shared.design.VersoRange
 import app.versoreader.shared.design.VersoRow
@@ -111,6 +113,7 @@ internal fun ReaderSheetsHost(
             )
             ReaderSheet.Settings -> SettingsSheet(
                 settings = state.settings,
+                appDark = state.appDark,
                 fonts = state.availableFonts,
                 fixed = state.layout?.fixed == true,
                 onThemeChange = onThemeChange,
@@ -365,6 +368,7 @@ private fun GoToSheet(
 @Composable
 private fun SettingsSheet(
     settings: PhoneSettings?,
+    appDark: Boolean,
     fonts: List<String>,
     fixed: Boolean,
     onThemeChange: (Theme) -> Unit,
@@ -401,6 +405,7 @@ private fun SettingsSheet(
             }
             else -> SettingsControls(
                 settings = settings,
+                appDark = appDark,
                 fonts = fonts,
                 onThemeChange = onThemeChange,
                 onFontChange = onFontChange,
@@ -420,6 +425,7 @@ private fun SettingsSheet(
 @Composable
 private fun SettingsControls(
     settings: PhoneSettings,
+    appDark: Boolean,
     fonts: List<String>,
     onThemeChange: (Theme) -> Unit,
     onFontChange: (String) -> Unit,
@@ -457,22 +463,17 @@ private fun SettingsControls(
         valueText = { tr("reader-settings-line-spacing-value", mapOf("percent" to it.roundToInt().toString())) },
         onChange = { onLineSpacingChange(it.roundToInt()) },
     )
-    VersoControlLabel(tr("reader-settings-theme"))
-    Row(
-        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        listOf(
-            Theme.Light to "reader-theme-light",
-            Theme.Sepia to "reader-theme-sepia",
-            Theme.Dark to "reader-theme-dark",
-            Theme.Black to "reader-theme-black",
-        ).forEach { (theme, labelId) ->
-            FilterChip(
-                selected = settings.theme == theme,
-                onClick = { if (settings.theme != theme) onThemeChange(theme) },
-                label = { Text(tr(labelId)) },
-            )
-        }
-    }
+    val activeTheme = settings.readingTheme(appDark)
+    val themeLabels = mapOf(
+        Theme.Light to tr("reader-theme-light"),
+        Theme.Sepia to tr("reader-theme-sepia"),
+        Theme.Dark to tr("reader-theme-dark"),
+        Theme.Black to tr("reader-theme-black"),
+    )
+    VersoControlLabel(tr(if (appDark) "settings-paper-dark" else "settings-paper-light"))
+    PaperPreviewChoices(
+        selected = activeTheme,
+        label = { themeLabels.getValue(it) },
+        onSelect = { theme -> if (activeTheme != theme) onThemeChange(theme) },
+    )
 }

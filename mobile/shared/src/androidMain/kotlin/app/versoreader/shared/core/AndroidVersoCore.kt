@@ -980,11 +980,11 @@ class AndroidVersoCore(
         return started
     }
 
-    override suspend fun openReader(bookId: String, screen: ReaderScreen): OpenReaderResult =
+    override suspend fun openReader(bookId: String, screen: ReaderScreen, appDark: Boolean): OpenReaderResult =
         suspendCancellableCoroutine { continuation ->
             val posted = dispatcher.post {
                 if (!continuation.isActive) return@post
-                val result = openReaderNow(bookId, screen)
+                val result = openReaderNow(bookId, screen, appDark)
                 continuation.resume(result) { _, _, _ ->
                     // Nobody took the session: the next book must be able to open.
                     val session = (result as? OpenReaderResult.Opened)?.session as? AndroidReaderSession
@@ -994,7 +994,7 @@ class AndroidVersoCore(
             if (!posted && continuation.isActive) continuation.resume(OpenReaderResult.NotReady)
         }
 
-    private fun openReaderNow(bookId: String, screen: ReaderScreen): OpenReaderResult {
+    private fun openReaderNow(bookId: String, screen: ReaderScreen, appDark: Boolean): OpenReaderResult {
         val app = app ?: return OpenReaderResult.NotReady
         return try {
             // The reader prepares the book's language only once the dictionary exists.
@@ -1003,7 +1003,7 @@ class AndroidVersoCore(
             } catch (e: MobileException) {
                 VersoLog.w("VersoCore", "dictionary start failed: $e")
             }
-            val session = AndroidReaderSession(bookId, app.openReader(bookId, screen.toRust()), dispatcher, {
+            val session = AndroidReaderSession(bookId, app.openReader(bookId, screen.toRust(), appDark), dispatcher, {
                 scanAgain(bookId)
             }) { ended ->
                 if (activeReader.value === ended) activeReader.value = null
@@ -2040,6 +2040,7 @@ private fun RustPhoneSettings.toModel() = PhoneSettings(
     pageLayout = pageLayout.toModel(),
     tapZones = tapZones.toModel(),
     theme = theme.toModel(),
+    themeDark = themeDark.toModel(),
     appPalette = appPalette.toModel(),
     appMode = appMode.toModel(),
     language = language,
@@ -2055,6 +2056,7 @@ private fun PhoneSettings.toRust() = RustPhoneSettings(
     pageLayout = pageLayout.toRust(),
     tapZones = tapZones.toRust(),
     theme = theme.toRust(),
+    themeDark = themeDark.toRust(),
     appPalette = appPalette.toRust(),
     appMode = appMode.toRust(),
     language = language,

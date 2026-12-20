@@ -69,7 +69,14 @@ internal const val LINE_SPACING_MAX = 200
 internal const val MARGINS_MIN = 2
 internal const val MARGINS_MAX = 20
 
+internal fun PhoneSettings.readingTheme(appDark: Boolean): Theme = if (appDark) themeDark else theme
+
 internal fun PhoneSettings.withTheme(theme: Theme) = copy(theme = theme)
+
+internal fun PhoneSettings.withThemeDark(theme: Theme) = copy(themeDark = theme)
+
+internal fun PhoneSettings.withReadingTheme(theme: Theme, appDark: Boolean) =
+    if (appDark) copy(themeDark = theme) else copy(theme = theme)
 
 internal fun PhoneSettings.withAppPalette(palette: AppearancePalette) = copy(appPalette = palette)
 

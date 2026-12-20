@@ -57,6 +57,8 @@ class FakeReaderSession(
     val neighbourCalls = mutableListOf<Boolean>()
     val pixelRequests = mutableListOf<ReaderPage>()
     var settingsChanges = 0
+    val appDarkChanges = mutableListOf<Boolean>()
+    var openedAppDark = false
     var inBackground = false
     var closed = false
     /** When set, the next turn reports this event instead of drawing the next page. */
@@ -441,6 +443,10 @@ class FakeReaderSession(
 
     override fun settingsChanged() {
         settingsChanges += 1
+    }
+
+    override fun setAppDark(dark: Boolean) {
+        appDarkChanges += dark
     }
 
     override fun resize(screen: ReaderScreen) {

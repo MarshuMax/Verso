@@ -311,7 +311,12 @@ impl App {
     /// events. One book is open at a time (`ReaderOpen`): its place and
     /// highlights have one writer each, and the engine holds one book.
     /// After `close_book`, the next book can open once `Closed` arrived.
-    pub fn open_reader(&self, book_id: String, screen: ReaderScreen) -> Result<Arc<ReaderSession>, MobileError> {
+    pub fn open_reader(
+        &self,
+        book_id: String,
+        screen: ReaderScreen,
+        app_dark: bool,
+    ) -> Result<Arc<ReaderSession>, MobileError> {
         self.guarded("App::open_reader", || {
             screen.check()?;
             let library = self.library.lock_unpoisoned().clone().ok_or(MobileError::NotReady)?;
@@ -327,6 +332,7 @@ impl App {
                 hold,
                 book,
                 screen,
+                app_dark,
                 self.waker.clone(),
                 self.dictionary.clone(),
             )

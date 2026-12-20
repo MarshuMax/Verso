@@ -73,6 +73,7 @@ import app.versoreader.shared.core.HighlightStyle
 import app.versoreader.shared.core.SelectionHandle
 import app.versoreader.shared.core.Theme
 import app.versoreader.shared.i18n.tr
+import app.versoreader.shared.settings.readingTheme
 import app.versoreader.shared.ui.VersoIcons
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -157,7 +158,11 @@ data class ReaderActions(
 
 /** The paper the open book is drawn on; fixed pages keep their own white. */
 internal val ReaderUiState.paper: Theme
-    get() = if (layout?.fixed == true) Theme.Light else settings?.theme ?: Theme.Light
+    get() = if (layout?.fixed == true) {
+        Theme.Light
+    } else {
+        settings?.readingTheme(appDark) ?: if (appDark) Theme.Dark else Theme.Light
+    }
 
 internal val Theme.isLight: Boolean get() = this == Theme.Light || this == Theme.Sepia
 

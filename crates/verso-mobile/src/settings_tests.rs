@@ -56,6 +56,7 @@ fn phone_settings_round_trip_and_unknown_key_survives() {
         .unwrap();
     let updated = saved.get();
     assert_eq!(updated.theme, Theme::Dark);
+    assert_eq!(updated.theme_dark, Theme::Sepia, "changing light paper keeps dark paper independent");
     assert_eq!(updated.language, "en", "unknown languages normalize to English");
     assert_eq!(updated.typography.size_pt, 15.0);
     assert_eq!(updated.progress_sync.readest.username, "me@example.test");
@@ -77,16 +78,29 @@ fn invalid_settings_field_only_resets_that_field_and_keeps_unknown_keys() {
     let paths = phone_test_paths(dir.path());
     std::fs::create_dir_all(&paths.data).unwrap();
     let path = paths.data.join("settings.json");
-    std::fs::write(&path, r#"{"theme":"purple","language":"en","future_key":7,"page_layout":{"margins":{"sides":5}}}"#)
-        .unwrap();
-    let saved = SavedSettings::load(paths);
-    let loaded = saved.get();
+    std::fs::write(
+        &path,
+        r#"{"theme":"purple","theme_dark":"black","language":"en","future_key":7,"page_layout":{"margins":{"sides":5}}}"#,
+    )
+    .unwrap();
+    let loaded = SavedSettings::load(paths.clone()).get();
     assert_eq!(loaded.theme, Theme::Light, "unknown theme resets to default");
+    assert_eq!(loaded.theme_dark, Theme::Black, "valid theme_dark survives invalid theme");
     assert_eq!(loaded.language, "en");
     assert_eq!(loaded.page_layout.margins.sides, 5);
     assert_eq!(loaded.extra.get("future_key"), Some(&serde_json::json!(7)));
     assert_eq!(loaded.app_palette, AppearancePalette::Modern);
     assert_eq!(loaded.app_mode, AppearanceMode::System);
+
+    std::fs::write(&path, r#"{"theme":"sepia","theme_dark":"purple","language":"en"}"#).unwrap();
+    let loaded = SavedSettings::load(paths.clone()).get();
+    assert_eq!(loaded.theme, Theme::Sepia, "valid theme survives invalid theme_dark");
+    assert_eq!(loaded.theme_dark, Theme::Dark, "unknown theme_dark resets to its default");
+
+    std::fs::write(&path, r#"{"theme":"purple","language":"en"}"#).unwrap();
+    let loaded = SavedSettings::load(paths).get();
+    assert_eq!(loaded.theme, Theme::Light, "unknown theme resets to default");
+    assert_eq!(loaded.theme_dark, Theme::Dark, "missing theme_dark keeps its default when theme was invalid");
 }
 
 #[test]
@@ -114,6 +128,7 @@ fn old_settings_files_keep_their_values_and_gain_defaulted_appearance() {
     assert_eq!(loaded.typography.size_pt, 17.0);
     assert_eq!(loaded.page_layout.margins.sides, 7);
     assert_eq!(loaded.theme, Theme::Sepia, "reading paper is kept");
+    assert_eq!(loaded.theme_dark, Theme::Sepia, "existing reading paper is copied to dark mode");
     assert_eq!(loaded.language, "en", "an explicit saved language is kept");
     assert!(loaded.progress_sync.on);
     assert_eq!(loaded.progress_sync.username, "alice");
@@ -134,6 +149,7 @@ fn old_settings_files_keep_their_values_and_gain_defaulted_appearance() {
     assert_eq!(updated.app_palette, AppearancePalette::Modern);
     assert_eq!(updated.app_mode, AppearanceMode::System);
     assert_eq!(updated.theme, Theme::Dark);
+    assert_eq!(updated.theme_dark, Theme::Sepia, "changing light paper keeps dark paper independent");
 }
 
 #[test]
@@ -146,6 +162,7 @@ fn appearance_settings_round_trip_and_language_choices_normalize() {
     assert_eq!(fresh.app_palette, AppearancePalette::Modern);
     assert_eq!(fresh.app_mode, AppearanceMode::System);
     assert_eq!(fresh.theme, Theme::Light, "reading paper is independent");
+    assert_eq!(fresh.theme_dark, Theme::Dark, "new installs follow dark mode with dark paper");
 
     let saved = SavedSettings::load(paths.clone());
     saved
@@ -168,6 +185,7 @@ fn appearance_settings_round_trip_and_language_choices_normalize() {
     assert_eq!(raw["app_mode"], "black");
     assert_eq!(raw["language"], "phone");
     assert_eq!(raw["theme"], "light");
+    assert_eq!(raw["theme_dark"], "dark");
     assert_eq!(raw["first_launch_done"], true);
     let reloaded = SavedSettings::load(paths).get();
     assert_eq!(reloaded, updated);
@@ -247,6 +265,7 @@ fn invalid_appearance_field_resets_only_that_field() {
     assert_eq!(loaded.app_palette, AppearancePalette::Warm);
     assert_eq!(loaded.app_mode, AppearanceMode::System, "invalid app mode resets to its default");
     assert_eq!(loaded.theme, Theme::Sepia, "reading paper is untouched");
+    assert_eq!(loaded.theme_dark, Theme::Sepia, "existing reading paper still migrates alongside an invalid app mode");
     assert_eq!(loaded.language, "phone");
     assert_eq!(loaded.extra.get("future_key"), Some(&serde_json::json!(9)));
 }

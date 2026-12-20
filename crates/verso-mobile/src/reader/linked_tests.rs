@@ -173,7 +173,7 @@ fn discovery_leaves_streams_for_the_reader_and_reopens_check_their_content() {
     let staging = shelf.app.paths.cache.join("staging");
     assert!(!staging.exists());
     for _ in 0..2 {
-        let session = shelf.app.open_reader(id.clone(), tests::SCREEN).unwrap();
+        let session = shelf.app.open_reader(id.clone(), tests::SCREEN, false).unwrap();
         laid_out(&session);
         assert!(staging.exists());
         session.close_book().unwrap();
@@ -182,7 +182,7 @@ fn discovery_leaves_streams_for_the_reader_and_reopens_check_their_content() {
         assert_eq!(list(), id);
     }
     std::fs::copy(fixtures.join("images.epub"), &original).unwrap();
-    let session = shelf.app.open_reader(id.clone(), tests::SCREEN).unwrap();
+    let session = shelf.app.open_reader(id.clone(), tests::SCREEN, false).unwrap();
     wait(&session, |event| matches!(event, ReaderEvent::OpenFailed { reason: ReaderFailure::LinkedChanged, .. }));
     closed(&session);
     assert_ne!(list(), id);
@@ -199,7 +199,7 @@ fn a_first_open_before_background_reading_saves_identity_before_a_date_change() 
     let first = list_dated(&library, &folder, 100, true);
     folder.revoked.store(false, Ordering::SeqCst);
     assert!(first.metadata_pending);
-    let session = shelf.app.open_reader(first.id.clone(), tests::SCREEN).unwrap();
+    let session = shelf.app.open_reader(first.id.clone(), tests::SCREEN, false).unwrap();
     laid_out(&session);
     session.close_book().unwrap();
     closed(&session);
@@ -225,7 +225,7 @@ fn a_linked_book_is_read_marked_and_reopened_through_its_provider() {
     let library = shelf.app.library().unwrap();
     for name in ["reader.epub", "text.pdf"] {
         let id = link(&library, name, name, None);
-        let open = || shelf.app.open_reader(id.clone(), tests::SCREEN).unwrap();
+        let open = || shelf.app.open_reader(id.clone(), tests::SCREEN, false).unwrap();
         folder.asked.store(0, Ordering::SeqCst);
         let session = open();
         let (_, first) = laid_out(&session);
@@ -314,7 +314,7 @@ fn every_linked_format_reopens_at_its_place_after_a_restart_without_a_listing() 
     for (id, name, mime) in files {
         std::fs::copy(fixtures.join(id), dir.path().join(id)).unwrap();
         let book = link(&library, id, name, mime);
-        let session = shelf.app.open_reader(book.clone(), tests::SCREEN).unwrap();
+        let session = shelf.app.open_reader(book.clone(), tests::SCREEN, false).unwrap();
         let (layout, mut page) = laid_out(&session);
         assert!(present(&session, &page));
         if layout.pages > 1 {
@@ -359,7 +359,7 @@ fn every_linked_format_reopens_at_its_place_after_a_restart_without_a_listing() 
         |event| matches!(event, LibraryEvent::Snapshot { snapshot } if snapshot.books.len() == files.len()),
     );
     for (id, book, at) in &read {
-        let session = shelf.app.open_reader(book.clone(), tests::SCREEN).unwrap();
+        let session = shelf.app.open_reader(book.clone(), tests::SCREEN, false).unwrap();
         let (_, page) = laid_out(&session);
         assert_eq!(page.page, *at, "{id}");
         wait_ready(&session);
@@ -372,7 +372,7 @@ fn every_linked_format_reopens_at_its_place_after_a_restart_without_a_listing() 
     // Other bytes than the ones added, then none: neither is the book's end.
     let (id, book, _) = &read[0];
     let fails = |reason| {
-        let session = shelf.app.open_reader(book.clone(), tests::SCREEN).unwrap();
+        let session = shelf.app.open_reader(book.clone(), tests::SCREEN, false).unwrap();
         wait(&session, |event| matches!(event, ReaderEvent::OpenFailed { reason: r, .. } if *r == reason));
         closed(&session);
     };

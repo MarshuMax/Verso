@@ -39,7 +39,7 @@ enum class SettingsPage(val id: String) {
 enum class SettingKind { Page, Switch, Choice, Range, Stepper, Heading, Note, Paragraph, Info, Link, Action, Folder }
 
 /** How a choice is drawn. [Menu] is for a list whose length isn't known, such as fonts. */
-enum class ChoiceLook { Chips, Menu, List, ThemeCards }
+enum class ChoiceLook { Chips, Menu, List, ThemeCards, PaperPreviews }
 
 enum class SettingIcon {
     BookOpen, Typeface, BookText, BookA, Palette, Languages, HelpCircle, Info, ScrollText, Heart,
@@ -257,6 +257,7 @@ internal object SettingIds {
     const val Dictionaries = "dictionaries"
     const val TextSize = "text-size"
     const val Paper = "paper"
+    const val PaperDark = "paper-dark"
     const val Typeface = "typeface"
     const val LineSpacing = "line-spacing"
     const val Margins = "margins"
@@ -820,9 +821,18 @@ private fun textRows(settings: PhoneSettings, fonts: List<String>): List<Setting
         ),
         SettingChoice(
             id = SettingIds.Paper,
-            name = key("reader-settings-theme"),
+            name = key("settings-paper-light"),
             options = themeOptions(),
             selected = settings.theme.settingValue(),
+            look = ChoiceLook.PaperPreviews,
+            words = "settings-words-paper",
+        ),
+        SettingChoice(
+            id = SettingIds.PaperDark,
+            name = key("settings-paper-dark"),
+            options = themeOptions(),
+            selected = settings.themeDark.settingValue(),
+            look = ChoiceLook.PaperPreviews,
             words = "settings-words-paper",
         ),
         SettingHeading(SettingIds.TextSectionLetters, key("settings-section-letters")),

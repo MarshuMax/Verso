@@ -283,7 +283,10 @@ pub struct PhoneSettings {
     pub typography: TypographySettings,
     pub page_layout: PageLayoutSettings,
     pub tap_zones: TapZone,
+    /// Reading theme used while the app is in light mode.
     pub theme: Theme,
+    /// Reading theme used while the app is in dark or black mode.
+    pub theme_dark: Theme,
     pub app_palette: AppearancePalette,
     pub app_mode: AppearanceMode,
     pub language: String,
@@ -307,6 +310,7 @@ pub(crate) struct SettingsFile {
     pub page_layout: PageLayout,
     pub tap_zones: verso_core::reader::TapZones,
     pub theme: Theme,
+    pub theme_dark: Theme,
     pub app_palette: AppearancePalette,
     pub app_mode: AppearanceMode,
     pub language: String,
@@ -333,7 +337,8 @@ impl Default for SettingsFile {
             typography: Typography { font: DEFAULT_BOOK_FONT.into(), ..Typography::default() },
             page_layout: PageLayout::default(),
             tap_zones: verso_core::reader::TapZones::default(),
-            theme: Theme::default(),
+            theme: Theme::Light,
+            theme_dark: Theme::Dark,
             app_palette: AppearancePalette::default(),
             app_mode: AppearanceMode::default(),
             language: crate::strings::FOLLOW_PHONE.to_owned(),
@@ -352,6 +357,11 @@ impl Default for SettingsFile {
 }
 
 impl SettingsFile {
+    /// The reading theme for the app's current light or dark (including black) mode.
+    pub(crate) fn reading_theme(&self, app_dark: bool) -> Theme {
+        if app_dark { self.theme_dark } else { self.theme }
+    }
+
     pub(crate) fn normalize(mut self) -> Self {
         self.typography.normalize();
         self.page_layout.normalize();
@@ -404,6 +414,7 @@ impl From<&SettingsFile> for PhoneSettings {
             },
             tap_zones: settings.tap_zones.into(),
             theme: settings.theme,
+            theme_dark: settings.theme_dark,
             app_palette: settings.app_palette,
             app_mode: settings.app_mode,
             language: settings.language.clone(),
@@ -450,6 +461,7 @@ impl SettingsFile {
         self.page_layout.margins.bottom = settings.page_layout.margins_bottom;
         self.tap_zones = settings.tap_zones.into();
         self.theme = settings.theme;
+        self.theme_dark = settings.theme_dark;
         self.app_palette = settings.app_palette;
         self.app_mode = settings.app_mode;
         self.language = settings.language.clone();
@@ -461,11 +473,12 @@ impl SettingsFile {
     }
 }
 
-const KNOWN_KEYS: [&str; 16] = [
+const KNOWN_KEYS: [&str; 17] = [
     "typography",
     "page_layout",
     "tap_zones",
     "theme",
+    "theme_dark",
     "app_palette",
     "app_mode",
     "language",
@@ -486,19 +499,33 @@ pub(crate) fn read_settings(path: &std::path::Path) -> anyhow::Result<SettingsFi
     let Some(fields) = read_to_edit::<Map<String, Value>>(path)? else {
         return Ok(SettingsFile::default());
     };
+    let has_theme = fields.contains_key("theme");
+    let has_theme_dark = fields.contains_key("theme_dark");
     match serde_json::from_value::<SettingsFile>(Value::Object(fields.clone())) {
-        Ok(settings) => Ok(settings),
+        Ok(mut settings) => {
+            // Existing files saved one theme before dark mode got its own: copy it to both.
+            if !has_theme_dark && has_theme {
+                settings.theme_dark = settings.theme;
+            }
+            Ok(settings)
+        }
         Err(e) => {
             log::warn!("ignoring invalid {}: {e}", path.display());
             let mut settings = SettingsFile::default();
             let mut extra = Map::new();
+            let mut theme_parsed = false;
             for (key, value) in fields {
                 let known = KNOWN_KEYS.contains(&key.as_str());
                 let parsed = match key.as_str() {
                     "typography" => serde_json::from_value(value.clone()).map(|v| settings.typography = v).is_ok(),
                     "page_layout" => serde_json::from_value(value.clone()).map(|v| settings.page_layout = v).is_ok(),
                     "tap_zones" => serde_json::from_value(value.clone()).map(|v| settings.tap_zones = v).is_ok(),
-                    "theme" => serde_json::from_value(value.clone()).map(|v| settings.theme = v).is_ok(),
+                    "theme" => {
+                        let ok = serde_json::from_value(value.clone()).map(|v| settings.theme = v).is_ok();
+                        theme_parsed = ok;
+                        ok
+                    }
+                    "theme_dark" => serde_json::from_value(value.clone()).map(|v| settings.theme_dark = v).is_ok(),
                     "app_palette" => serde_json::from_value(value.clone()).map(|v| settings.app_palette = v).is_ok(),
                     "app_mode" => serde_json::from_value(value.clone()).map(|v| settings.app_mode = v).is_ok(),
                     "language" => serde_json::from_value(value.clone()).map(|v| settings.language = v).is_ok(),
@@ -538,6 +565,9 @@ pub(crate) fn read_settings(path: &std::path::Path) -> anyhow::Result<SettingsFi
                 } else {
                     extra.insert(key, value);
                 }
+            }
+            if !has_theme_dark && theme_parsed {
+                settings.theme_dark = settings.theme;
             }
             settings.extra = extra;
             Ok(settings)

@@ -482,7 +482,7 @@ class FakeVersoCore : VersoCore {
     /** While set, [openReader] waits for it before creating the session. */
     var openGate: CompletableDeferred<Unit>? = null
 
-    override suspend fun openReader(bookId: String, screen: ReaderScreen): OpenReaderResult {
+    override suspend fun openReader(bookId: String, screen: ReaderScreen, appDark: Boolean): OpenReaderResult {
         openGate?.await()
         (reader.value as? FakeReaderSession)?.takeIf { !it.closed }?.let {
             return OpenReaderResult.AlreadyOpen(it.bookId)
@@ -490,6 +490,8 @@ class FakeVersoCore : VersoCore {
         var opened: FakeReaderSession? = null
         val session = FakeReaderSession(bookId) {
             if (reader.value === opened) reader.value = null
+        }.apply {
+            openedAppDark = appDark
         }
         opened = session
         reader.value = session
@@ -536,6 +538,7 @@ private fun defaultPhoneSettings() = PhoneSettings(
     ),
     tapZones = TapZone.Standard,
     theme = Theme.Light,
+    themeDark = Theme.Dark,
     appPalette = AppearancePalette.Modern,
     appMode = AppearanceMode.System,
     language = "phone",

@@ -56,6 +56,8 @@ class SettingsSearchTest {
             "reader-settings-size" to "Text size",
             "reader-settings-size-value" to "{ \$size } pt",
             "reader-settings-theme" to "Paper",
+            "settings-paper-light" to "Paper in light mode",
+            "settings-paper-dark" to "Paper in dark mode",
             "reader-theme-light" to "Light",
             "reader-theme-sepia" to "Sepia",
             "reader-theme-dark" to "Dark",
@@ -191,7 +193,7 @@ class SettingsSearchTest {
         )
         assertEquals(
             listOf(
-                "reading|", "text|", "text|text-size", "text|paper", "text|typeface",
+                "reading|", "text|", "text|text-size", "text|paper", "text|paper-dark", "text|typeface",
                 "text|line-spacing", "layout|", "layout|margins",
                 "appearance|", "language|", "language|app-language", "appearance|theme", "appearance|mode",
                 "home-library|", "home-library|show-reading-stats", "home-library|collection-previews",
@@ -209,10 +211,13 @@ class SettingsSearchTest {
         assertEquals("10 pt", size.value)
         assertEquals("Reading › Text · 10 pt", size.subtitle)
         val paper = entries.first { it.key == "text|paper" }
-        assertEquals("Paper", paper.name)
+        assertEquals("Paper in light mode", paper.name)
         assertEquals("Light", paper.value)
         assertTrue(paper.keywords.contains("Dark"), "choice names are searchable")
         assertTrue(paper.keywords.any { it.contains("night") }, "the words message is resolved")
+        val paperDark = entries.first { it.key == "text|paper-dark" }
+        assertEquals("Paper in dark mode", paperDark.name)
+        assertEquals("Dark", paperDark.value)
         assertEquals("Literata · 10", entries.first { it.key == "text|" }.value)
         assertEquals("Reading · Literata · 10", entries.first { it.key == "text|" }.subtitle)
         assertEquals("3 mm", entries.first { it.key == "layout|margins" }.value)
@@ -311,7 +316,11 @@ class SettingsSearchTest {
 
         assertEquals(listOf("text|typeface"), searchSettings(entries, "typ").take(1).map { it.key })
         assertEquals("text|paper", searchSettings(entries, "night").first().key)
-        assertEquals("appearance|mode", searchSettings(entries, "dark").first().key, "a name match ranks before keywords")
+        assertEquals(
+            setOf("text|paper-dark", "appearance|mode"),
+            searchSettings(entries, "dark").take(2).map { it.key }.toSet(),
+            "name matches rank before keywords",
+        )
         assertEquals("text|paper", searchSettings(entries, "night").first().key)
         assertEquals("text|typeface", searchSettings(entries, "noto").first().key)
         assertEquals("appearance|theme", searchSettings(entries, "warm").first().key)

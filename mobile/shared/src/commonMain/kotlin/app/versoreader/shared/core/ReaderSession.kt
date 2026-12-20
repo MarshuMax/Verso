@@ -62,6 +62,9 @@ interface ReaderSession {
     /** The saved settings changed: a new [layout] follows when they touch the page. */
     fun settingsChanged()
 
+    /** The app switched between light and dark (including black) mode without saving settings. */
+    fun setAppDark(dark: Boolean)
+
     /** The page area has a new size; a new [layout] follows. */
     fun resize(screen: ReaderScreen)
 

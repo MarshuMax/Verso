@@ -127,6 +127,8 @@ struct Session {
     writer: Option<Writer>,
 
     screen: ReaderScreen,
+    /// Whether the app is in dark or black mode; selects `theme_dark` vs `theme`.
+    app_dark: bool,
     applied: TextSettings,
     /// The generation the book opened with; its text map carries it or a later one.
     opened: u64,
@@ -332,6 +334,13 @@ impl ReaderSession {
     /// it. True when they do either.
     pub fn settings_changed(&self) -> Result<bool, MobileError> {
         self.with("ReaderSession::settings_changed", Session::settings_changed)
+    }
+
+    /// The app switched between light and dark (including black) mode. Uses
+    /// the saved reading theme for that mode without saving settings, and lays
+    /// the book out once when that theme differs. True when it starts a layout.
+    pub fn set_app_dark(&self, dark: bool) -> Result<bool, MobileError> {
+        self.with("ReaderSession::set_app_dark", |s| s.set_app_dark(dark))
     }
 
     /// The page area has a new size (rotation, split screen).

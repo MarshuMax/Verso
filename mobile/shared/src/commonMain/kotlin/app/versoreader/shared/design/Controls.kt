@@ -1,10 +1,13 @@
 package app.versoreader.shared.design
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -17,6 +20,7 @@ import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -28,11 +32,14 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import app.versoreader.shared.core.Theme
 import kotlin.math.roundToInt
 
 internal val controlTarget = Modifier.sizeIn(minWidth = Layout.touchTarget, minHeight = Layout.touchTarget)
@@ -356,4 +363,99 @@ fun VersoField(
         label = { Text(label) }, shape = MaterialTheme.shapes.medium, isError = error != null,
         supportingText = error?.let { { Text(it) } },
     )
+}
+
+/** The real page background and text colors matching `crates/verso-mobile/src/reader/types.rs`. */
+data class PaperPreviewColors(val background: Color, val text: Color)
+
+fun paperPreviewColors(theme: Theme): PaperPreviewColors = when (theme) {
+    Theme.Light -> PaperPreviewColors(background = Color(0xFFFFFFFF), text = Color(0xFF000000))
+    Theme.Sepia -> PaperPreviewColors(background = Color(0xFFF6ECD9), text = Color(0xFF4A3828))
+    Theme.Dark -> PaperPreviewColors(background = Color(0xFF1C1B1A), text = Color(0xFFD6D3CE))
+    Theme.Black -> PaperPreviewColors(background = Color(0xFF000000), text = Color(0xFFC4C4C4))
+}
+
+/** Four small page previews drawn in each reading theme's real paper and text colors. */
+@Composable
+fun PaperPreviewChoices(
+    selected: Theme,
+    label: (Theme) -> String,
+    onSelect: (Theme) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val themes = listOf(Theme.Light, Theme.Sepia, Theme.Dark, Theme.Black)
+    Row(
+        modifier = modifier.fillMaxWidth().selectableGroup(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        themes.forEach { theme ->
+            val isSelected = theme == selected
+            val colors = paperPreviewColors(theme)
+            val cardShape = RoundedCornerShape(14.dp)
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .sizeIn(minHeight = Layout.touchTarget)
+                    .clip(cardShape)
+                    .background(
+                        if (isSelected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+                        else Color.Transparent,
+                        cardShape,
+                    )
+                    .border(
+                        width = if (isSelected) 2.dp else 1.dp,
+                        color = if (isSelected) MaterialTheme.colorScheme.primary
+                        else MaterialTheme.colorScheme.outlineVariant,
+                        shape = cardShape,
+                    )
+                    .selectable(
+                        selected = isSelected,
+                        role = Role.RadioButton,
+                        onClick = { onSelect(theme) },
+                    )
+                    .padding(horizontal = 6.dp, vertical = 8.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(50.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(colors.background)
+                        .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f), RoundedCornerShape(8.dp))
+                        .padding(horizontal = 7.dp, vertical = 6.dp),
+                    verticalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        text = "Aa",
+                        color = colors.text,
+                        fontSize = 14.sp,
+                        lineHeight = 16.sp,
+                        fontWeight = FontWeight.Medium,
+                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Box(
+                            Modifier.fillMaxWidth().height(2.dp)
+                                .clip(RoundedCornerShape(1.dp))
+                                .background(colors.text.copy(alpha = 0.45f)),
+                        )
+                        Box(
+                            Modifier.fillMaxWidth(0.72f).height(2.dp)
+                                .clip(RoundedCornerShape(1.dp))
+                                .background(colors.text.copy(alpha = 0.35f)),
+                        )
+                    }
+                }
+                Text(
+                    text = label(theme),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
 }

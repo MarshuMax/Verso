@@ -373,6 +373,7 @@ impl ReaderSession {
         hold: OpenBook,
         book: Book,
         screen: ReaderScreen,
+        app_dark: bool,
         waker: Arc<dyn Waker>,
         dictionary: crate::dictionary::DictionarySlot,
     ) -> Result<Arc<Self>, MobileError> {
@@ -399,7 +400,8 @@ impl ReaderSession {
             lease,
             fixed,
             store,
-            applied: TextSettings::of(&settings.get()),
+            app_dark,
+            applied: TextSettings::of(&settings.get(), app_dark),
             settings,
             thread,
             bridge: bridge.clone(),
@@ -515,7 +517,7 @@ impl Session {
         self.hidden_sections = saved.hidden_sections;
         self.saved_pdf = saved.pdf.clone();
         self.pdf = saved.pdf;
-        self.applied = TextSettings::of(&self.settings.get());
+        self.applied = TextSettings::of(&self.settings.get(), self.app_dark);
         self.send_open();
         self.opened = self.cache.generation;
     }

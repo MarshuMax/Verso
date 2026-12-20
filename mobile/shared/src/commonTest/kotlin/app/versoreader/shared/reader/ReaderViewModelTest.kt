@@ -1596,4 +1596,87 @@ class ReaderViewModelTest {
         assertTrue(viewModel.annotations.value.selectionMenu)
         viewModel.viewModelScope.cancel()
     }
+
+    @Test
+    fun readerOpensInDarkModeAndChangesModeWithoutSavingSettings() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        core.phoneSettings = core.phoneSettings.copy(theme = Theme.Sepia, themeDark = Theme.Black)
+        val viewModel = ReaderViewModel(core, FakePageDecoder(), FakeSharing())
+
+        viewModel.open("book", screen, appDark = true)
+        advanceUntilIdle()
+        val session = core.reader.value as FakeReaderSession
+        assertTrue(session.openedAppDark)
+        assertTrue(viewModel.state.value.appDark)
+        assertEquals(Theme.Black, viewModel.state.value.paper)
+        assertTrue(session.appDarkChanges.isEmpty())
+
+        // Changing the theme in dark mode edits themeDark, not theme.
+        viewModel.setTheme(Theme.Dark)
+        advanceUntilIdle()
+        assertEquals(Theme.Sepia, core.phoneSettings.theme)
+        assertEquals(Theme.Dark, core.phoneSettings.themeDark)
+        assertEquals(1, session.settingsChanges)
+        val updatesAfterQuickControl = core.settingsUpdates.size
+
+        // Switching to light mode passes the change without saving settings.
+        viewModel.setAppDark(false)
+        viewModel.setAppDark(false)
+        advanceUntilIdle()
+        assertEquals(listOf(false), session.appDarkChanges)
+        assertFalse(viewModel.state.value.appDark)
+        assertEquals(Theme.Sepia, viewModel.state.value.paper)
+        assertEquals(updatesAfterQuickControl, core.settingsUpdates.size)
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun appDarkChangeWaitsForSelectionNoteAndSearch() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        core.phoneSettings = core.phoneSettings.copy(theme = Theme.Light, themeDark = Theme.Dark)
+        val viewModel = ReaderViewModel(core, FakePageDecoder(), FakeSharing())
+        val session = open(core, viewModel)
+        advanceUntilIdle()
+
+        // 1. Wait while a selection is open.
+        viewModel.startSelection(120, 200)
+        advanceUntilIdle()
+        assertNotNull(viewModel.annotations.value.selection)
+        viewModel.setAppDark(true)
+        advanceUntilIdle()
+        assertTrue(session.appDarkChanges.isEmpty(), "waits during selection")
+        assertFalse(viewModel.state.value.appDark, "paper stays matched to the rendered page")
+        viewModel.dismissSelection()
+        advanceUntilIdle()
+        assertEquals(listOf(true), session.appDarkChanges, "applies once selection closes")
+        assertTrue(viewModel.state.value.appDark)
+
+        // 2. Wait while a note editor is open; switching back before close skips the change.
+        viewModel.startSelection(120, 200)
+        advanceUntilIdle()
+        viewModel.openSelectionNote()
+        advanceUntilIdle()
+        assertNotNull(viewModel.annotations.value.noteEditor)
+        viewModel.setAppDark(false)
+        advanceUntilIdle()
+        assertEquals(listOf(true), session.appDarkChanges, "waits during note")
+        viewModel.setAppDark(true)
+        viewModel.cancelNote()
+        advanceUntilIdle()
+        assertEquals(listOf(true), session.appDarkChanges, "returning to current mode skips relayout")
+
+        // 3. Wait while search is open.
+        viewModel.openSearch()
+        advanceUntilIdle()
+        assertNotNull(viewModel.state.value.search)
+        viewModel.setAppDark(false)
+        advanceUntilIdle()
+        assertEquals(listOf(true), session.appDarkChanges, "waits during search")
+        viewModel.closeSearch()
+        advanceUntilIdle()
+        assertEquals(listOf(true, false), session.appDarkChanges, "applies once search closes")
+        assertFalse(viewModel.state.value.appDark)
+        assertTrue(core.settingsUpdates.isEmpty(), "mode changes never save settings")
+        viewModel.viewModelScope.cancel()
+    }
 }

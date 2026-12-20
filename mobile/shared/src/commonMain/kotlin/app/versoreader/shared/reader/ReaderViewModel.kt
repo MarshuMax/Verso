@@ -35,7 +35,7 @@ import app.versoreader.shared.settings.withFont
 import app.versoreader.shared.settings.withFontSize
 import app.versoreader.shared.settings.withLineSpacing
 import app.versoreader.shared.settings.withMargins
-import app.versoreader.shared.settings.withTheme
+import app.versoreader.shared.settings.withReadingTheme
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.coroutines.coroutineContext
 import kotlin.time.TimeSource
@@ -47,6 +47,9 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
@@ -117,6 +120,8 @@ data class ReaderUiState(
     val contents: ReaderContents? = null,
     /** The saved phone settings; null until read. */
     val settings: PhoneSettings? = null,
+    /** Whether the open reader is using dark mode's saved reading paper (dark or black). */
+    val appDark: Boolean = false,
     /** The book font families the engine registered, sorted. */
     val availableFonts: List<String> = emptyList(),
     val failure: ReaderFailure? = null,
@@ -197,6 +202,9 @@ class ReaderViewModel(
 
     private var latestScreen: ReaderScreen? = null
     private var sessionOpenedScreen: ReaderScreen? = null
+    private var latestAppDark = false
+    private var sessionAppDark: Boolean? = null
+    private var pendingAppDark: Boolean? = null
     private var leaving = false
     private var saveFailureReported = false
     private var noticeSequence = 0L
@@ -287,6 +295,16 @@ class ReaderViewModel(
                 }
             }
         }
+        viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
+            combine(
+                annotationController.ui.map { it.selection != null || it.noteEditor != null },
+                _state.map { it.search != null },
+            ) { annBlocked, searchBlocked -> annBlocked || searchBlocked }
+                .distinctUntilChanged()
+                .collect { blocked ->
+                    if (!blocked) flushPendingAppDark()
+                }
+        }
         viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) { settingsStore.load() }
         viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
             core.lookupResults.collect(::onLookupResult)
@@ -294,18 +312,60 @@ class ReaderViewModel(
     }
 
     /** Activity recreation keeps the live session. Only a fresh model needs the saved request. */
-    fun restore(bookId: String?, screen: ReaderScreen) {
-        if (bookId != null && requestedBookId == null) open(bookId, screen)
+    fun restore(bookId: String?, screen: ReaderScreen, appDark: Boolean = latestAppDark) {
+        if (bookId != null && requestedBookId == null) open(bookId, screen, appDark)
     }
 
     /** Opens [bookId], closing a different open book first. */
-    fun open(bookId: String, screen: ReaderScreen) {
+    fun open(bookId: String, screen: ReaderScreen, appDark: Boolean = latestAppDark) {
         latestScreen = screen
+        latestAppDark = appDark
         val request = OpenRequest(bookId, screen)
         pendingOpen = request
         if (bound != null && bound?.bookId != bookId) teardownSession()
-        _state.update { it.copy(visible = true, failure = null) }
+        _state.update { it.copy(visible = true, failure = null, appDark = sessionAppDark ?: appDark) }
         openRequests.trySend(request)
+    }
+
+    /** Passes the app's light or dark (including black) mode without saving settings. */
+    fun setAppDark(dark: Boolean) {
+        latestAppDark = dark
+        val session = bound ?: run {
+            _state.update { if (it.appDark == dark) it else it.copy(appDark = dark) }
+            return
+        }
+        if (sessionAppDark == dark) {
+            pendingAppDark = null
+            return
+        }
+        if (themeChangeBlocked()) {
+            pendingAppDark = dark
+            return
+        }
+        applyAppDark(session, dark)
+    }
+
+    private fun themeChangeBlocked(): Boolean {
+        val annotations = annotationController.ui.value
+        return annotations.selection != null || annotations.noteEditor != null || _state.value.search != null
+    }
+
+    private fun applyAppDark(session: ReaderSession, dark: Boolean) {
+        pendingAppDark = null
+        sessionAppDark = dark
+        _state.update { if (it.appDark == dark) it else it.copy(appDark = dark) }
+        session.setAppDark(dark)
+    }
+
+    private fun flushPendingAppDark() {
+        val dark = pendingAppDark ?: return
+        val session = bound ?: return
+        if (themeChangeBlocked()) return
+        if (sessionAppDark == dark) {
+            pendingAppDark = null
+            return
+        }
+        applyAppDark(session, dark)
     }
 
     private suspend fun handleOpen(request: OpenRequest) {
@@ -320,12 +380,13 @@ class ReaderViewModel(
         var attempts = 0
         while (pendingOpen === request) {
             val screen = latestScreen ?: request.screen
-            val result = core.openReader(request.bookId, screen)
+            val appDark = latestAppDark
+            val result = core.openReader(request.bookId, screen, appDark)
             // The next queued request will close or reuse any superseded session.
             if (pendingOpen !== request) return
             when (result) {
                 is OpenReaderResult.Opened -> {
-                    bindSession(result.session, screen)
+                    bindSession(result.session, screen, appDark)
                     return
                 }
                 is OpenReaderResult.AlreadyOpen -> {
@@ -1096,8 +1157,11 @@ class ReaderViewModel(
         viewModelScope.launch { settingsStore.refreshFonts() }
     }
 
-    /** Changes the reading theme, saves it and lays the book out again once. */
-    fun setTheme(theme: Theme) = editSettings { it.withTheme(theme) }
+    /** Changes the reading theme for the app mode in use, saves it and lays the book out again once. */
+    fun setTheme(theme: Theme) {
+        val dark = sessionAppDark ?: latestAppDark
+        editSettings { it.withReadingTheme(theme, dark) }
+    }
 
     fun setFont(font: String) = editSettings { it.withFont(font) }
 
@@ -1296,10 +1360,15 @@ class ReaderViewModel(
         return "${tenths / 10}.${tenths % 10}"
     }
 
-    private fun bindSession(session: ReaderSession, openedScreen: ReaderScreen? = null) {
+    private fun bindSession(
+        session: ReaderSession,
+        openedScreen: ReaderScreen? = null,
+        openedAppDark: Boolean? = null,
+    ) {
         if (bound === session) {
             if (!_state.value.visible) _state.update { it.copy(visible = true) }
             resizeBoundToLatest(session)
+            applyPendingOrLatestAppDark(session)
             return
         }
         teardownSession()
@@ -1307,10 +1376,12 @@ class ReaderViewModel(
         annotationController.bind(session)
         leaving = false
         sessionOpenedScreen = openedScreen
-        _state.update { it.copy(visible = true, barsVisible = false, sheet = null) }
+        sessionAppDark = openedAppDark ?: latestAppDark
+        _state.update { it.copy(visible = true, barsVisible = false, sheet = null, appDark = sessionAppDark == true) }
         updateCovered()
         if (_state.value.settings == null) viewModelScope.launch { settingsStore.load() }
         resizeBoundToLatest(session)
+        applyPendingOrLatestAppDark(session)
         sessionJobs += viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
             session.layout.collect { layout ->
                 if (layout != null && bound === session) onLayout(session, layout)
@@ -1346,6 +1417,15 @@ class ReaderViewModel(
         session.resize(screen)
     }
 
+    private fun applyPendingOrLatestAppDark(session: ReaderSession) {
+        if (sessionAppDark == latestAppDark) return
+        if (themeChangeBlocked()) {
+            pendingAppDark = latestAppDark
+            return
+        }
+        applyAppDark(session, latestAppDark)
+    }
+
     private fun teardownSession() {
         bound = null
         activeSearchId = null
@@ -1373,6 +1453,8 @@ class ReaderViewModel(
         slideTiming = null
         current = null
         sessionOpenedScreen = null
+        sessionAppDark = null
+        pendingAppDark = null
         saveFailureReported = false
         cache.clear()
         desiredKeys = emptySet()

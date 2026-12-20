@@ -368,7 +368,7 @@ fun App(
                         )
                     }
                     val openBook: (BookItem) -> Unit = { book ->
-                        readerViewModel.open(book.id, viewport.screen)
+                        readerViewModel.open(book.id, viewport.screen, dark)
                     }
                     var tab by rememberSaveable { mutableStateOf(Tab.Home) }
                     val pages = rememberSaveableStateHolder()
@@ -401,6 +401,7 @@ fun App(
                     val covered = modal || firstLaunchShow != false || target.destination == Destination.Dictionaries ||
                         target.destination.isSettings
                     SideEffect { readerViewModel.setAppScreenCovered(covered) }
+                    SideEffect { readerViewModel.setAppDark(dark) }
                     readerDisplay.systemBarAppearance(
                         when {
                             firstLaunchShow != false -> true
@@ -430,7 +431,7 @@ fun App(
                         restore = { ReaderRestore(it) },
                     )) { ReaderRestore(null) }
                     LaunchedEffect(Unit) {
-                        if (importState.openBook == null) readerViewModel.restore(restore.bookId, viewport.screen)
+                        if (importState.openBook == null) readerViewModel.restore(restore.bookId, viewport.screen, dark)
                     }
                     LaunchedEffect(readerState.visible, viewport.screen) {
                         if (readerState.visible) readerViewModel.resize(viewport.screen)
@@ -525,7 +526,7 @@ fun App(
                                             onBack = {
                                                 if (libraryViewModel.closeDetails()) tab = Tab.Home
                                             },
-                                            onRead = { readerViewModel.open(detailsBook.id, viewport.screen) },
+                                            onRead = { readerViewModel.open(detailsBook.id, viewport.screen, dark) },
                                             onDelete = { libraryViewModel.deleteBook(detailsBook.id, detailsBook.title) },
                                             onMarkFinished = { finished ->
                                                 bookActionsViewModel.applyBookAction(

@@ -89,7 +89,11 @@ impl Shelf {
     }
 
     pub(super) fn open(&self, fixture: &str) -> Arc<ReaderSession> {
-        self.app.open_reader(self.id(fixture), SCREEN).unwrap()
+        self.open_mode(fixture, false)
+    }
+
+    pub(super) fn open_mode(&self, fixture: &str, app_dark: bool) -> Arc<ReaderSession> {
+        self.app.open_reader(self.id(fixture), SCREEN, app_dark).unwrap()
     }
 
     /// Where `books/<id>.json` says the book is.
@@ -313,7 +317,7 @@ fn a_failed_jump_does_not_cancel_a_newer_one() {
 fn one_book_is_open_at_a_time_and_closing_leads_home() {
     let shelf = Shelf::new(&["reader.epub", "library2.epub"]);
     let session = shelf.open("reader.epub");
-    let refused = |fixture: &str| match shelf.app.open_reader(shelf.id(fixture), SCREEN) {
+    let refused = |fixture: &str| match shelf.app.open_reader(shelf.id(fixture), SCREEN, false) {
         Err(MobileError::ReaderOpen { id }) => id,
         other => panic!("{:?}", other.map(|_| "opened")),
     };
@@ -598,6 +602,79 @@ fn presented_prepares_dictionaries_for_the_book_language() {
     assert_eq!(fresh.prepared_language_for_test(), None);
     present(&session, &page);
     assert!(fresh.prepared_language_for_test().is_some());
+    session.close_book().unwrap();
+    closed(&session);
+}
+
+#[test]
+fn reader_follows_app_dark_mode_without_saving_settings_and_skips_pdfs() {
+    let shelf = Shelf::new(&["reader.epub", "text.pdf"]);
+    let mut settings = shelf.app.settings().unwrap();
+    settings.theme = Theme::Sepia;
+    settings.theme_dark = Theme::Black;
+    shelf.app.update_settings(settings).unwrap();
+    let settings_path = shelf.app.paths.data.join("settings.json");
+    let before_bytes = std::fs::read(&settings_path).unwrap();
+
+    // Opens directly in dark mode with theme_dark.
+    let session = shelf.open_mode("reader.epub", true);
+    let (black, first) = laid_out(&session);
+    assert_eq!(black.background_color, 0xFF00_0000);
+    assert!(present(&session, &first));
+    assert!(session.go_to_page(2).unwrap());
+    let events = wait(&session, |event| matches!(event, ReaderEvent::Page { page } if page.page == 2));
+    let at_two = events
+        .into_iter()
+        .rev()
+        .find_map(|event| match event {
+            ReaderEvent::Page { page } if page.page == 2 => Some(page),
+            _ => None,
+        })
+        .unwrap();
+    assert!(present(&session, &at_two));
+
+    // Switching to light mode mid-book lays out once, keeps the passage, and doesn't save settings.
+    assert!(!session.set_app_dark(true).unwrap(), "same mode does nothing");
+    assert!(session.set_app_dark(false).unwrap());
+    let (sepia, after) = laid_out(&session);
+    assert_eq!(sepia.generation, black.generation + 1, "lays out exactly once");
+    assert_eq!(sepia.background_color, 0xFFF6_ECD9);
+    assert_eq!(after.page, at_two.page, "keeps the passage");
+    assert_eq!(std::fs::read(&settings_path).unwrap(), before_bytes, "does not save settings");
+    session.close_book().unwrap();
+    closed(&session);
+
+    // Editing the inactive theme does not relayout the open book.
+    let session = shelf.open_mode("reader.epub", false);
+    let (light_open, _) = laid_out(&session);
+    let mut settings = shelf.app.settings().unwrap();
+    settings.theme_dark = Theme::Dark;
+    shelf.app.update_settings(settings).unwrap();
+    assert!(!session.settings_changed().unwrap(), "inactive theme change does not relayout");
+    assert!(session.set_app_dark(true).unwrap());
+    let (dark_layout, _) = laid_out(&session);
+    assert_eq!(dark_layout.generation, light_open.generation + 1);
+    assert_eq!(dark_layout.background_color, 0xFF1C_1B1A);
+    session.close_book().unwrap();
+    closed(&session);
+
+    // Choosing the same theme for both modes avoids relayout on mode switch.
+    let mut settings = shelf.app.settings().unwrap();
+    settings.theme = Theme::Sepia;
+    settings.theme_dark = Theme::Sepia;
+    shelf.app.update_settings(settings).unwrap();
+    let session = shelf.open_mode("reader.epub", false);
+    laid_out(&session);
+    assert!(!session.set_app_dark(true).unwrap(), "matching themes do not relayout");
+    session.close_book().unwrap();
+    closed(&session);
+
+    // PDFs are not laid out again when switching modes.
+    let session = shelf.open_mode("text.pdf", false);
+    laid_out(&session);
+    assert!(!session.set_app_dark(true).unwrap(), "PDF does not relayout for dark mode");
+    let extra = session.drain().unwrap();
+    assert!(!extra.iter().any(|e| matches!(e, ReaderEvent::Layout { .. })));
     session.close_book().unwrap();
     closed(&session);
 }
