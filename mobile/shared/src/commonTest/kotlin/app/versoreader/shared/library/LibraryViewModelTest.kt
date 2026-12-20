@@ -409,6 +409,97 @@ class LibraryViewModelTest {
     }
 
     @Test
+    fun sortingKeepsTheViewIdentityAndStartsAtTheTop() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val group = LibraryGroup("author", "An Author", 1)
+        core.onLibraryListing = { query, _ ->
+            if (query.browse == LibraryBrowse.Authors && query.group == null) {
+                LibraryListing(emptyList(), listOf(group))
+            } else {
+                LibraryListing(listOf(book("a", "First")), emptyList())
+            }
+        }
+        val model = LibraryViewModel(core)
+        advanceUntilIdle()
+        val bookKey = model.state.value.viewKey()
+        model.rememberPosition(LibraryPosition(4, 12))
+        model.setSort(LibrarySort.Author)
+        assertEquals(bookKey, model.state.value.viewKey(), "book sort leaves the view's identity")
+        assertEquals(LibraryPosition(), model.savedPosition(), "changing sort starts at the top")
+        advanceUntilIdle()
+        assertEquals(LibraryPosition(), model.savedPosition(), "the old sort's row is not restored")
+
+        model.setBrowse(LibraryBrowse.Authors)
+        advanceUntilIdle()
+        val groupKey = model.state.value.viewKey()
+        model.rememberPosition(LibraryPosition(4, 12))
+        model.setGroupSort(LibraryGroupSort.MostBooks)
+        assertEquals(groupKey, model.state.value.viewKey(), "group sort leaves the view's identity")
+        assertEquals(LibraryPosition(), model.savedPosition(), "changing group sort starts at the top")
+        advanceUntilIdle()
+        model.viewModelScope.cancel()
+    }
+
+    @Test
+    fun aSecondSortDuringTheFirstAppliesOnlyTheLatestAndStartsAtTheTop() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val authorGate = CompletableDeferred<LibraryListing>()
+        val titleGate = CompletableDeferred<LibraryListing>()
+        var allBookTitleQueries = 0
+        core.onLibraryListing = { query, _ ->
+            if (query.browse != LibraryBrowse.AllBooks) {
+                LibraryListing(emptyList(), emptyList())
+            } else {
+                when (query.sort) {
+                    LibrarySort.Author -> authorGate.await()
+                    LibrarySort.Title -> {
+                        allBookTitleQueries++
+                        if (allBookTitleQueries == 1) {
+                            LibraryListing(listOf(book("old", "Old")), emptyList())
+                        } else {
+                            titleGate.await()
+                        }
+                    }
+                    else -> LibraryListing(emptyList(), emptyList())
+                }
+            }
+        }
+        core.librarySnapshot.value = LibrarySnapshot(
+            revision = 1,
+            partial = false,
+            cached = false,
+            books = listOf(book("old", "Old")),
+        )
+        val model = LibraryViewModel(core)
+        advanceUntilIdle()
+        assertEquals(listOf("old"), model.state.value.books?.map { it.id })
+        val initialRevision = model.state.value.listingRevision
+        model.rememberPosition(LibraryPosition(5, 10))
+
+        model.setSort(LibrarySort.Author)
+        runCurrent()
+        assertEquals(LibraryPosition(), model.savedPosition(), "a sort drops the old order's row")
+        assertEquals(listOf("old"), model.state.value.books?.map { it.id }, "old rows stay until a reply")
+        assertEquals(initialRevision, model.state.value.listingRevision)
+
+        model.rememberPosition(LibraryPosition(3, 4))
+        model.setSort(LibrarySort.Title)
+        runCurrent()
+        assertEquals(LibraryPosition(), model.savedPosition(), "the second sort also starts at the top")
+        authorGate.complete(LibraryListing(listOf(book("author", "Author")), emptyList()))
+        runCurrent()
+        assertEquals(listOf("old"), model.state.value.books?.map { it.id }, "the first sort's late reply is ignored")
+        assertEquals(initialRevision, model.state.value.listingRevision)
+
+        titleGate.complete(LibraryListing(listOf(book("latest", "Latest")), emptyList()))
+        advanceUntilIdle()
+        assertEquals(listOf("latest"), model.state.value.books?.map { it.id })
+        assertEquals(initialRevision + 1, model.state.value.listingRevision)
+        assertEquals(LibraryPosition(), model.savedPosition())
+        model.viewModelScope.cancel()
+    }
+
+    @Test
     fun returningToAViewRestoresItsRememberedRowAndPosition() = runTest(dispatcher) {
         val core = FakeVersoCore()
         val item = book("a", "First")

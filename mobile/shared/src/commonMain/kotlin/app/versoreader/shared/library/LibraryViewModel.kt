@@ -93,6 +93,10 @@ data class LibraryUiState(
     /** The visible books; null until the first listing arrives. */
     val books: List<BookItem>? = null,
     val groups: List<LibraryGroup> = emptyList(),
+    /** Counts listing replies adopted by the active view, even when the rows are unchanged. */
+    val listingRevision: Long = 0,
+    /** Counts sort or group-sort changes, so the UI can reset scroll even after a quick second change. */
+    val sortRevision: Long = 0,
     /** Each tab's cached top-level listing, keyed by tab, for instant switching and the Library pager. */
     val tabListings: Map<LibraryBrowse, LibraryTabListing> = emptyMap(),
     /** Layout for views that contain groups; independent from [bookLayout]. */
@@ -194,8 +198,6 @@ internal fun libraryViewKey(
     browse: LibraryBrowse,
     path: List<LibrarySegment>,
     hasGroups: Boolean,
-    sort: LibrarySort,
-    groupSort: LibraryGroupSort,
     groupLayout: LibraryViewMode,
     bookLayout: LibraryViewMode,
     searchActive: Boolean = false,
@@ -204,22 +206,19 @@ internal fun libraryViewKey(
     val pathKey = path.joinToString("\u001f") { it.key }
     if (searchActive) {
         val scope = if (searchAll) "all" else "here"
-        return "search|${browse.name}|$pathKey|$scope|${bookLayout.name}|${sort.name}"
+        return "search|${browse.name}|$pathKey|$scope|${bookLayout.name}"
     }
-    val scrollSort = if (libraryUsesGroupSort(browse, path)) "g:${groupSort.name}" else "b:${sort.name}"
     val layout = if (hasGroups) groupLayout else bookLayout
     val kind = if (hasGroups) "groups" else "books"
-    return "${browse.name}|$pathKey|$scrollSort|${layout.name}|$kind"
+    return "${browse.name}|$pathKey|${layout.name}|$kind"
 }
 
-internal fun LibraryUiState.viewKey(): String = libraryViewKey(
+internal fun LibraryUiState.viewKey(layout: LibraryViewMode = viewMode): String = libraryViewKey(
     browse = browse,
     path = path,
     hasGroups = groups.isNotEmpty(),
-    sort = sort,
-    groupSort = groupSort,
-    groupLayout = groupLayout,
-    bookLayout = bookLayout,
+    groupLayout = if (!searchActive && groups.isNotEmpty()) layout else groupLayout,
+    bookLayout = if (searchActive || groups.isEmpty()) layout else bookLayout,
     searchActive = searchActive,
     searchAll = searchAll,
 )
@@ -411,6 +410,7 @@ class LibraryViewModel(private val core: VersoCore) : ViewModel() {
                 current.copy(
                     books = visible,
                     groups = listing.groups,
+                    listingRevision = current.listingRevision + 1,
                     seriesOrder = listing.seriesOrder,
                     currentFolder = listing.folder,
                     tabListings = if (cacheTopLevel) {
@@ -869,17 +869,31 @@ class LibraryViewModel(private val core: VersoCore) : ViewModel() {
     }
 
     fun setSort(sort: LibrarySort) {
-        if (sort != _state.value.sort) {
+        val changed = sort != _state.value.sort
+        if (changed) {
             staleTabs += LibraryBrowse.entries
+            scrollPositions.clear()
         }
-        _state.update { it.copy(sort = sort) }
+        _state.update {
+            it.copy(sort = sort, sortRevision = it.sortRevision + if (changed) 1 else 0)
+        }
         refreshListing()
     }
 
     /** Changes the group order for the current view; other views keep their own. */
     fun setGroupSort(groupSort: LibraryGroupSort) {
+        val changed = groupSort != _state.value.groupSort
+        if (changed) {
+            scrollPositions.clear()
+        }
         staleTabs += _state.value.browse
-        _state.update { it.copy(groupSort = groupSort, groupSorts = it.groupSorts + (it.browse to groupSort)) }
+        _state.update {
+            it.copy(
+                groupSort = groupSort,
+                groupSorts = it.groupSorts + (it.browse to groupSort),
+                sortRevision = it.sortRevision + if (changed) 1 else 0,
+            )
+        }
         refreshListing()
     }
 

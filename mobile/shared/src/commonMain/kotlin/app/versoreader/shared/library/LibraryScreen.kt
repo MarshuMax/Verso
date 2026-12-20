@@ -1,5 +1,6 @@
 package app.versoreader.shared.library
 
+import androidx.compose.animation.Crossfade
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -117,6 +118,9 @@ import coil3.ImageLoader
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+
+/** Duration of sort placement, layout crossfade and scroll-back motion; reduced motion snaps. */
+internal fun libraryMotionMillis(reducedMotion: Boolean): Int = if (reducedMotion) 0 else STANDARD_MS
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -771,11 +775,18 @@ private fun LibraryContent(
             onImport = onImport,
         )
         else -> {
-            val viewKey = state.viewKey()
+            val reducedMotion = LocalReducedMotion.current
+            val motionMs = libraryMotionMillis(reducedMotion)
+            val animateMotion = motionMs > 0
+            Crossfade(
+                targetState = state.viewMode,
+                animationSpec = tween(motionMs),
+            ) { mode ->
+            val viewKey = state.viewKey(mode)
             key(viewKey) {
                 val initial = savedPosition(viewKey)
                 val groups = if (state.searchActive) emptyList() else state.groups
-                val grid = state.viewMode == LibraryViewMode.Grid
+                val grid = mode == LibraryViewMode.Grid
                 val columns = if (wide) 12 else 6
                 if (grid) {
                     val maxIndex = (groups.size + books.size + if (groups.isNotEmpty() && books.isNotEmpty()) 1 else 0)
@@ -788,6 +799,9 @@ private fun LibraryContent(
                         snapshotFlow {
                             LibraryPosition(gridState.firstVisibleItemIndex, gridState.firstVisibleItemScrollOffset)
                         }.distinctUntilChanged().collect { onPositionChange(viewKey, it) }
+                    }
+                    ResetScrollAfterSort(state) {
+                        if (animateMotion) gridState.animateScrollToItem(0) else gridState.scrollToItem(0)
                     }
                 LazyVerticalGrid(
                     columns = GridCells.Fixed(columns),
@@ -813,6 +827,7 @@ private fun LibraryContent(
                                 }
                             },
                             onLongClick = { onGroupActions(group) },
+                            modifier = if (animateMotion) Modifier.animateItem(placementSpec = tween(motionMs)) else Modifier,
                         )
                     }
                     if (groups.isNotEmpty() && books.isNotEmpty()) {
@@ -845,6 +860,7 @@ private fun LibraryContent(
                                 }
                             },
                             onLongClick = { onBookActions(book) },
+                            modifier = if (animateMotion) Modifier.animateItem(placementSpec = tween(motionMs)) else Modifier,
                         )
                     }
                 }
@@ -859,6 +875,9 @@ private fun LibraryContent(
                     snapshotFlow {
                         LibraryPosition(listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset)
                     }.distinctUntilChanged().collect { onPositionChange(viewKey, it) }
+                }
+                ResetScrollAfterSort(state) {
+                    if (animateMotion) listState.animateScrollToItem(0) else listState.scrollToItem(0)
                 }
                 LazyColumn(
                     state = listState,
@@ -881,6 +900,7 @@ private fun LibraryContent(
                                 }
                             },
                             onLongClick = { onGroupActions(group) },
+                            modifier = if (animateMotion) Modifier.animateItem(placementSpec = tween(motionMs)) else Modifier,
                         )
                     }
                     if (groups.isNotEmpty() && books.isNotEmpty()) {
@@ -912,10 +932,33 @@ private fun LibraryContent(
                             },
                             onLongClick = { onBookActions(book) },
                             onMoreClick = { onBookActions(book) },
+                            modifier = if (animateMotion) Modifier.animateItem(placementSpec = tween(motionMs)) else Modifier,
                         )
                     }
                 }
                 }
+            }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ResetScrollAfterSort(state: LibraryUiState, scrollToTop: suspend () -> Unit) {
+    val latestScrollToTop by rememberUpdatedState(scrollToTop)
+    var seenSortRevision by remember { mutableStateOf(state.sortRevision) }
+    var seenListing by remember { mutableStateOf(state.listingRevision) }
+    var pending by remember { mutableStateOf(false) }
+    LaunchedEffect(state.sortRevision, state.listingRevision) {
+        if (state.sortRevision != seenSortRevision) {
+            seenSortRevision = state.sortRevision
+            pending = true
+        }
+        if (state.listingRevision != seenListing) {
+            seenListing = state.listingRevision
+            if (pending) {
+                pending = false
+                latestScrollToTop()
             }
         }
     }
@@ -1026,10 +1069,11 @@ private fun GroupGridItem(
     selected: Boolean,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val name = groupDisplayName(group, browse)
     Column(
-        modifier = Modifier.fillMaxWidth()
+        modifier = modifier.fillMaxWidth()
             .then(
                 if (selectionActive) {
                     Modifier.semantics { this.selected = selected }
@@ -1103,9 +1147,10 @@ private fun GroupRow(
     selected: Boolean,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val name = groupDisplayName(group, browse)
-    Column(modifier = Modifier.fillMaxWidth()) {
+    Column(modifier = modifier.fillMaxWidth()) {
         Row(
             modifier = Modifier.fillMaxWidth()
                 .then(
@@ -1330,20 +1375,23 @@ private fun BookGridItem(
     selected: Boolean,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val seriesBadge = bookSeriesBadge(book, showSeriesBadges)
     val formatBadge = bookFormatBadge(book, showFormatBadges)
     Column(
-        modifier = if (selectionActive) {
-            Modifier.semantics { this.selected = selected }
-                .clickable(role = Role.Checkbox, onClick = onClick)
-        } else {
-            Modifier.combinedClickable(
-                onClick = onClick,
-                onLongClick = onLongClick,
-                onLongClickLabel = tr("book-actions-for", mapOf("title" to book.title)),
-            )
-        },
+        modifier = modifier.then(
+            if (selectionActive) {
+                Modifier.semantics { this.selected = selected }
+                    .clickable(role = Role.Checkbox, onClick = onClick)
+            } else {
+                Modifier.combinedClickable(
+                    onClick = onClick,
+                    onLongClick = onLongClick,
+                    onLongClickLabel = tr("book-actions-for", mapOf("title" to book.title)),
+                )
+            },
+        ),
     ) {
         Box(modifier = Modifier.fillMaxWidth().aspectRatio(2f / 3f)) {
             BookCover(
@@ -1465,13 +1513,14 @@ internal fun BookRow(
     selectionActive: Boolean = false,
     selected: Boolean = false,
     onMoreClick: (() -> Unit)? = null,
+    modifier: Modifier = Modifier,
 ) {
     val formatBadge = bookFormatBadge(book, showFormatBadges)
     val authorLine = listOfNotNull(
         book.authors.takeIf { it.isNotBlank() },
         formatBadge,
     ).joinToString(" · ")
-    Column(modifier = Modifier.fillMaxWidth()) {
+    Column(modifier = modifier.fillMaxWidth()) {
         Row(
             modifier = Modifier.fillMaxWidth()
                 .then(
