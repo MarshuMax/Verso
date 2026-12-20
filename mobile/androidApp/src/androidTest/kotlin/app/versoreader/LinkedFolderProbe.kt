@@ -172,9 +172,12 @@ class LinkedFolderProbe {
         return folders
     }
 
-    private inner class Provider(tree: Uri, val entries: Map<String, Entry>) : BookSource {
+    private inner class Provider(
+        tree: Uri,
+        val entries: Map<String, Entry>,
+        private val source: AndroidBookSource = AndroidBookSource(resolver),
+    ) : BookSource by source {
         val opens = AtomicInteger()
-        private val source = AndroidBookSource(resolver)
         private val folder = LinkedFolder(tree.toString(), requireNotNull(tree.authority), "VersoProbe")
 
         override fun openBook(treeUri: String, documentId: String): Int {
