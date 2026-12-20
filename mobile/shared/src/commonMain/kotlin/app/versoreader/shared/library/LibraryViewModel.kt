@@ -248,7 +248,7 @@ class LibraryViewModel(private val core: VersoCore) : ViewModel() {
                     cancelPreload()
                 } else if (listingStale) {
                     refreshListing()
-                } else if (!_state.value.searchActive && _state.value.books != null) {
+                } else if (listingJob?.isActive != true && !_state.value.searchActive && _state.value.books != null) {
                     startPreload(listingSequence)
                 }
             }
@@ -809,8 +809,16 @@ class LibraryViewModel(private val core: VersoCore) : ViewModel() {
         val active = drill ?: return
         drill = null
         val restored = active.origin.view
-        if (!restored.searchActive) staleTabs += restored.browse
+        staleTabs += LibraryBrowse.entries
         _state.update { current ->
+            val keptTabs = current.tabListings.filterKeys { tab ->
+                if (!restored.searchActive && tab == restored.browse) {
+                    false
+                } else {
+                    val restoredPath = if (tab == restored.browse) restored.path else restored.paths[tab].orEmpty()
+                    current.pathFor(tab) == restoredPath
+                }
+            }
             current.copy(
                 browse = restored.browse,
                 path = restored.path,
@@ -825,11 +833,7 @@ class LibraryViewModel(private val core: VersoCore) : ViewModel() {
                 books = null,
                 groups = emptyList(),
                 seriesOrder = false,
-                tabListings = if (restored.searchActive) {
-                    current.tabListings
-                } else {
-                    current.tabListings - restored.browse
-                },
+                tabListings = keptTabs,
                 detailsBook = active.detailsBook,
                 details = active.details,
                 detailsLoading = active.detailsLoading,

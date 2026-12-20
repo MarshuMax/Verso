@@ -1110,6 +1110,79 @@ class LibraryViewModelTest {
         model.viewModelScope.cancel()
     }
 
+    @Test
+    fun closingReaderWhileActiveListingIsInFlightDoesNotStartPreloadOverIt() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val sortGate = CompletableDeferred<LibraryListing>()
+        var folderQueries = 0
+        core.onLibraryListing = { query, _ ->
+            when {
+                query.browse == LibraryBrowse.AllBooks && query.sort == LibrarySort.Author -> sortGate.await()
+                query.browse == LibraryBrowse.Folders -> {
+                    folderQueries++
+                    LibraryListing(listOf(book("f", "F")), emptyList())
+                }
+                else -> LibraryListing(listOf(book("a", "A")), emptyList())
+            }
+        }
+        core.librarySnapshot.value = LibrarySnapshot(1, partial = false, cached = false, books = listOf(book("a", "A")))
+        val model = LibraryViewModel(core)
+        advanceUntilIdle()
+        assertEquals(1, folderQueries)
+
+        // Start a sort (old books stay visible) and open/close a book while it is still in flight.
+        model.setSort(LibrarySort.Author)
+        runCurrent()
+        core.reader.value = FakeReaderSession("a")
+        runCurrent()
+        core.reader.value = null
+        runCurrent()
+        assertEquals(1, folderQueries, "preload must wait for the in-flight active listing")
+
+        sortGate.complete(LibraryListing(listOf(book("a2", "Sorted")), emptyList()))
+        advanceUntilIdle()
+        assertEquals(listOf("a2"), model.state.value.books?.map { it.id })
+        assertEquals(2, folderQueries, "preload runs after the active listing finishes")
+        model.viewModelScope.cancel()
+    }
+
+    @Test
+    fun exitingDetailsDrillDropsDrilledTabCacheWhenPathRestores() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val a = book("a", "Alpha")
+        val authorGroup = LibraryGroup("auth-1", "An Author", 1)
+        core.onLibraryListing = { query, _ ->
+            when {
+                query.browse == LibraryBrowse.Authors && query.group == null ->
+                    LibraryListing(emptyList(), listOf(authorGroup))
+                query.browse == LibraryBrowse.Authors && query.group == "auth-1" ->
+                    LibraryListing(listOf(a), emptyList())
+                else -> LibraryListing(listOf(a), emptyList())
+            }
+        }
+        core.librarySnapshot.value = LibrarySnapshot(1, partial = false, cached = false, books = listOf(a))
+        val model = LibraryViewModel(core)
+        advanceUntilIdle()
+
+        model.openBook(a)
+        advanceUntilIdle()
+        model.openFromDetails(LibraryBrowse.Authors, listOf(LibrarySegment("auth-1", "An Author")))
+        advanceUntilIdle()
+        assertEquals(listOf("a"), model.state.value.tabListing(LibraryBrowse.Authors).books?.map { it.id })
+
+        // Returning to Details restores paths (Authors back to top level) and drops its nested cache.
+        model.closeGroup()
+        advanceUntilIdle()
+        assertNull(model.state.value.tabListing(LibraryBrowse.Authors).books)
+
+        model.closeDetails()
+        model.setBrowse(LibraryBrowse.Authors)
+        advanceUntilIdle()
+        assertEquals(listOf("auth-1"), model.state.value.groups.map { it.key })
+        assertTrue(model.state.value.books!!.isEmpty())
+        model.viewModelScope.cancel()
+    }
+
     private fun book(
         id: String,
         title: String,
