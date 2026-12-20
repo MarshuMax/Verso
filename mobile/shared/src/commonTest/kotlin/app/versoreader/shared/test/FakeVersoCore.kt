@@ -77,7 +77,7 @@ class FakeVersoCore : VersoCore {
     var groups: List<LibraryGroup> = emptyList()
     var listingSeriesOrder = false
     /** Optional query-dependent listing reply for navigation and lazy-loading tests. */
-    var onLibraryListing: (suspend (LibraryQuery, LibraryQuerySource) -> LibraryListing)? = null
+    var onLibraryListing: (suspend (LibraryQuery, LibraryQuerySource) -> LibraryListing?)? = null
     val listingQueries = mutableListOf<LibraryQuery>()
     val listingSources = mutableListOf<LibraryQuerySource>()
     val deletedBatches = mutableListOf<List<String>>()
@@ -239,7 +239,7 @@ class FakeVersoCore : VersoCore {
         return null
     }
 
-    override suspend fun libraryListing(query: LibraryQuery, source: LibraryQuerySource): LibraryListing {
+    override suspend fun libraryListing(query: LibraryQuery, source: LibraryQuerySource): LibraryListing? {
         listingQueries += query
         listingSources += source
         onLibraryListing?.let { return it(query, source) }

@@ -1,5 +1,7 @@
 package app.versoreader.shared.covers
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -8,17 +10,24 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import app.versoreader.shared.LocalReducedMotion
 import coil3.ImageLoader
 import coil3.PlatformContext
 import coil3.compose.AsyncImagePainter
@@ -61,7 +70,8 @@ private class CoverFetcher(
         return SourceFetchResult(
             source = ImageSource(Buffer().apply { write(png) }, options.fileSystem),
             mimeType = "image/png",
-            dataSource = DataSource.MEMORY,
+            // Coming from the core's cache, not Coil's memory cache, so cold loads fade in.
+            dataSource = DataSource.DISK,
         )
     }
 }
@@ -85,6 +95,13 @@ fun versoImageLoader(context: PlatformContext, loader: CoverLoader): ImageLoader
 
 /** Share of the heap covers may hold in memory. */
 internal const val COVER_MEMORY_FRACTION = 0.10
+
+/** Duration for a cold cover fading in over its placeholder. */
+internal const val COVER_FADE_MS = 150
+
+/** Whether a loaded cover should fade in over its placeholder. */
+internal fun shouldFadeCover(dataSource: DataSource, reducedMotion: Boolean): Boolean =
+    !reducedMotion && dataSource != DataSource.MEMORY_CACHE
 
 /** The letter drawn when a book has no cover art or its cover can't be read. */
 internal fun coverPlaceholderInitial(title: String): String = title.trim().take(1).uppercase().ifEmpty { "?" }
@@ -116,29 +133,58 @@ fun BookCover(
 
 @Composable
 private fun CoverArtwork(coverKey: String, title: String, imageLoader: ImageLoader, small: Boolean) {
+    val reducedMotion = LocalReducedMotion.current
     val painter = rememberAsyncImagePainter(
         model = CoverKey(coverKey, small),
         imageLoader = imageLoader,
         contentScale = ContentScale.Crop,
     )
     val state by painter.state.collectAsState()
-    if (state is AsyncImagePainter.State.Success) {
+    val success = state as? AsyncImagePainter.State.Success
+    val fade = remember(coverKey, small) { Animatable(0f) }
+    var settled by remember(coverKey, small) { mutableStateOf(false) }
+    LaunchedEffect(coverKey, small, success, reducedMotion) {
+        if (success == null) {
+            settled = false
+            fade.snapTo(0f)
+        } else if (!shouldFadeCover(success.result.dataSource, reducedMotion) || settled) {
+            fade.snapTo(1f)
+            settled = true
+        } else {
+            fade.snapTo(0f)
+            fade.animateTo(1f, tween(COVER_FADE_MS))
+            settled = true
+        }
+    }
+    if (success == null) {
+        CoverPlaceholder(title)
+    } else {
+        val animate = shouldFadeCover(success.result.dataSource, reducedMotion) && !settled
+        if (animate) {
+            CoverPlaceholder(title, accessible = false)
+        }
         Image(
             painter = painter,
             contentDescription = tr("book-cover", mapOf("title" to title)),
             contentScale = ContentScale.Crop,
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier.fillMaxSize().graphicsLayer {
+                alpha = if (animate) fade.value else 1f
+            },
         )
-    } else {
-        CoverPlaceholder(title)
     }
 }
 
 @Composable
-private fun CoverPlaceholder(title: String) {
+private fun CoverPlaceholder(title: String, accessible: Boolean = true) {
     val description = tr("book-cover", mapOf("title" to title))
     Box(
-        Modifier.fillMaxSize().semantics { contentDescription = description },
+        Modifier.fillMaxSize().then(
+            if (accessible) {
+                Modifier.semantics { contentDescription = description }
+            } else {
+                Modifier.clearAndSetSemantics {}
+            },
+        ),
         contentAlignment = Alignment.Center,
     ) {
         Text(
