@@ -1032,7 +1032,11 @@ fn dangerous_paths_and_unbounded_or_duplicate_provider_replies_are_refused() {
     let (change, error) =
         operation(&library, || library.create_linked_folder(format!("{root_path}/Old/."), "New".into()));
     assert_eq!((change, error), (None, Some(LinkedFileError::InvalidName)));
-    let deep = format!("{root_path}/{}", vec!["a"; 65].join("/"));
+    let (_, error) = operation(&library, || library.create_linked_folder(root_path.clone(), "New.SDR".into()));
+    assert_eq!(error, Some(LinkedFileError::InvalidName));
+    let (_, error) = operation(&library, || library.rename_linked_folder(format!("{root_path}/Old"), "New.Sdr".into()));
+    assert_eq!(error, Some(LinkedFileError::InvalidName));
+    let deep = format!("{root_path}/{}", vec!["a"; 64].join("/"));
     let (change, error) = operation(&library, || library.create_linked_folder(deep, "New".into()));
     assert_eq!((change, error), (None, Some(LinkedFileError::InvalidName)));
     assert_eq!(provider.mutations(), before);

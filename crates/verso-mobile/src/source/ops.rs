@@ -697,8 +697,8 @@ fn check_children_name_collision(children: &[ProviderDocument], key: &str) -> bo
 
 fn create_folder(discovery: &mut Discovery, parent_path: &str, raw_name: &str) -> FileOutcome {
     let name = match folder_name(raw_name) {
-        Ok(name) => name.to_owned(),
-        Err(_) => return FileOutcome::error(LinkedFileError::InvalidName),
+        Ok(name) if safe_folder_segment(name) => name.to_owned(),
+        _ => return FileOutcome::error(LinkedFileError::InvalidName),
     };
     let links = discovery.links.clone();
     let directory = match directory_of(&links) {
@@ -706,6 +706,7 @@ fn create_folder(discovery: &mut Discovery, parent_path: &str, raw_name: &str) -
         Err(error) => return FileOutcome::error(error),
     };
     let (folder, parent_rel) = match split_folder(&links, &directory, parent_path) {
+        Ok((_, rel)) if rel.len() >= MAX_DEPTH => return FileOutcome::error(LinkedFileError::InvalidName),
         Ok(value) => value,
         Err(error) => return FileOutcome::error(error),
     };
@@ -832,8 +833,8 @@ fn apply_rename(
 
 fn rename_folder(discovery: &mut Discovery, request_id: u64, folder_path: &str, raw_name: &str) -> FileOutcome {
     let name = match folder_name(raw_name) {
-        Ok(name) => name.to_owned(),
-        Err(_) => return FileOutcome::error(LinkedFileError::InvalidName),
+        Ok(name) if safe_folder_segment(name) => name.to_owned(),
+        _ => return FileOutcome::error(LinkedFileError::InvalidName),
     };
     let links = discovery.links.clone();
     let mut directory = match directory_of(&links) {

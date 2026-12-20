@@ -398,8 +398,19 @@ impl LibraryIndex {
                 source::folder(&book.path).is_some_and(|(_, folder)| folder == *p || folder.starts_with(p))
             })
         });
-        // Never read, so no content could ever bring it back.
-        self.books.retain(|b| !(b.metadata_pending && b.fingerprint.is_empty() && retired.contains(&b.path)));
+        // Pending books have no fingerprint to recover them later. Keep an
+        // explicit move until it can reclaim its id below, but drop missing ones.
+        let pending_moves: HashMap<_, _> = incoming
+            .iter()
+            .filter(|(_, book)| book.metadata_pending && book.fingerprint.is_empty())
+            .filter_map(|(old, book)| Some((old.as_ref()?, &book.stamp)))
+            .collect();
+        self.books.retain(|b| {
+            !b.metadata_pending
+                || !b.fingerprint.is_empty()
+                || !retired.contains(&b.path)
+                || pending_moves.get(&b.path).copied() == Some(&b.stamp)
+        });
         let mut old_paths = HashMap::new();
         let mut by_content = HashMap::new();
         let mut used = HashSet::new();
@@ -809,6 +820,15 @@ mod identity_tests {
             available: true,
             metadata_pending: false,
         }
+    }
+    #[test]
+    fn moving_a_pending_linked_book_keeps_its_id_for_undo() {
+        let mut index = LibraryIndex::default();
+        let mut pending = intake::unread_book("/verso-linked/store/tree-slot/a.epub".as_ref(), Stamp::default());
+        let ids = index.reconcile_links(&[(None, pending.clone())], &[]);
+        let old = std::mem::replace(&mut pending.path, "/verso-linked/store/tree-slot/New/a.epub".into());
+        assert_eq!(index.reconcile_links(&[(Some(old), pending)], &[]), ids);
+        assert_eq!(index.books.len(), 1);
     }
     #[test]
     fn received_book_beats_tombstone_of_same_content() {
