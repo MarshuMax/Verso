@@ -92,6 +92,7 @@ import uniffi.verso_mobile.PageLayoutSettings as RustPageLayoutSettings
 import uniffi.verso_mobile.ParagraphsMode as RustParagraphsMode
 import uniffi.verso_mobile.PhoneSettings as RustPhoneSettings
 import uniffi.verso_mobile.ProgressLineMode as RustProgressLineMode
+import uniffi.verso_mobile.Rotation as RustRotation
 import uniffi.verso_mobile.SizeLimit as RustSizeLimit
 import uniffi.verso_mobile.Stats as RustStats
 import uniffi.verso_mobile.StatsBar as RustStatsBar
@@ -2057,6 +2058,9 @@ private fun RustPhoneSettings.toModel() = PhoneSettings(
     formatBadges = formatBadges,
     bookmarkCorner = bookmarkCorner,
     pageAnimation = pageAnimation,
+    rotation = rotation.toModel(),
+    keepScreenOn = keepScreenOn,
+    volumeButtons = volumeButtons,
 )
 
 private fun PhoneSettings.toRust() = RustPhoneSettings(
@@ -2075,6 +2079,9 @@ private fun PhoneSettings.toRust() = RustPhoneSettings(
     formatBadges = formatBadges,
     bookmarkCorner = bookmarkCorner,
     pageAnimation = pageAnimation,
+    rotation = rotation.toRust(),
+    keepScreenOn = keepScreenOn,
+    volumeButtons = volumeButtons,
 )
 
 private fun RustTypographySettings.toModel() = TypographySettings(
@@ -2243,6 +2250,18 @@ private fun TapZone.toRust(): RustTapZone = when (this) {
     TapZone.Mirrored -> RustTapZone.MIRRORED
     TapZone.Halves -> RustTapZone.HALVES
     TapZone.SwipeOnly -> RustTapZone.SWIPE_ONLY
+}
+
+private fun RustRotation.toModel(): Rotation = when (this) {
+    RustRotation.FOLLOW_PHONE -> Rotation.FollowPhone
+    RustRotation.PORTRAIT -> Rotation.Portrait
+    RustRotation.LANDSCAPE -> Rotation.Landscape
+}
+
+private fun Rotation.toRust(): RustRotation = when (this) {
+    Rotation.FollowPhone -> RustRotation.FOLLOW_PHONE
+    Rotation.Portrait -> RustRotation.PORTRAIT
+    Rotation.Landscape -> RustRotation.LANDSCAPE
 }
 
 private fun RustParagraphsMode.toModel(): ParagraphsMode = when (this) {

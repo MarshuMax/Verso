@@ -1,21 +1,26 @@
 package app.versoreader.shared.reader
 
 import android.app.Activity
+import android.content.pm.ActivityInfo
 import android.graphics.Color
 import android.graphics.Rect
 import android.os.Build
 import android.util.DisplayMetrics
+import android.view.KeyEvent
 import android.view.WindowInsets
+import android.view.WindowManager
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import app.versoreader.shared.core.ReaderScreen
+import app.versoreader.shared.core.Rotation
 
 // The scrims enableEdgeToEdge uses.
 private val LIGHT_SCRIM = Color.argb(0xe6, 0xff, 0xff, 0xff)
@@ -23,6 +28,14 @@ private val DARK_SCRIM = Color.argb(0x80, 0x1b, 0x1b, 0x1b)
 
 /** The composition-side reader platform pieces; holds the activity it is shown in. */
 class AndroidReaderDisplay(private val activity: Activity) : ReaderDisplay {
+    private var effectsOwner: Any? = null
+    private var readingActive = false
+    private var foreground = true
+    private var rotation = Rotation.FollowPhone
+    private var keepScreenOn = false
+    private var volumeButtons = false
+    private var turnHandler: ((Boolean) -> Unit)? = null
+
     @Composable
     override fun viewport(): ReaderViewport {
         val configuration = LocalConfiguration.current
@@ -118,6 +131,100 @@ class AndroidReaderDisplay(private val activity: Activity) : ReaderDisplay {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 view.systemGestureExclusionRects = rects.map { Rect(it.left, it.top, it.right, it.bottom) }
             }
+        }
+    }
+
+    @Composable
+    override fun readingEffects(
+        active: Boolean,
+        rotation: Rotation,
+        keepScreenOn: Boolean,
+        volumeButtons: Boolean,
+        onTurn: (forward: Boolean) -> Unit,
+    ) {
+        val latestOnTurn = rememberUpdatedState(onTurn)
+        val owner = remember { Any() }
+        DisposableEffect(owner) {
+            onDispose {
+                if (effectsOwner === owner) {
+                    effectsOwner = null
+                    readingActive = false
+                    turnHandler = null
+                    // A rotation-triggered recreation keeps the new activity's effects.
+                    if (!activity.isChangingConfigurations && !activity.isDestroyed) applyEffects()
+                }
+            }
+        }
+        DisposableEffect(owner, active, rotation, keepScreenOn, volumeButtons) {
+            effectsOwner = owner
+            readingActive = active
+            this@AndroidReaderDisplay.rotation = rotation
+            this@AndroidReaderDisplay.keepScreenOn = keepScreenOn
+            this@AndroidReaderDisplay.volumeButtons = volumeButtons
+            turnHandler = { forward -> latestOnTurn.value(forward) }
+            applyEffects()
+            onDispose {}
+        }
+    }
+
+    /** Tells the display whether the app is in the foreground; leaving restores system behaviour. */
+    fun setAppForeground(foreground: Boolean) {
+        if (this.foreground == foreground) return
+        this.foreground = foreground
+        applyEffects()
+    }
+
+    /** Handles a volume key event, returning true when the reader consumed it. */
+    fun handleVolumeKeyEvent(event: KeyEvent): Boolean {
+        val key = when (event.keyCode) {
+            KeyEvent.KEYCODE_VOLUME_DOWN -> ReaderVolumeKey.Down
+            KeyEvent.KEYCODE_VOLUME_UP -> ReaderVolumeKey.Up
+            else -> return false
+        }
+        val action = volumeKeyAction(
+            key = key,
+            down = event.action == KeyEvent.ACTION_DOWN,
+            repeat = event.repeatCount > 0,
+            enabled = volumeButtons,
+            readerTopmost = readingActive && foreground,
+        )
+        return when (action) {
+            VolumeKeyAction.System -> false
+            VolumeKeyAction.Consume -> true
+            VolumeKeyAction.TurnForward -> {
+                turnHandler?.invoke(true)
+                true
+            }
+            VolumeKeyAction.TurnBack -> {
+                turnHandler?.invoke(false)
+                true
+            }
+        }
+    }
+
+    private fun applyEffects() {
+        if (activity.isDestroyed) return
+        val reading = readingActive && foreground
+        val wantedOrientation = if (reading) {
+            when (rotation) {
+                Rotation.FollowPhone -> ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                Rotation.Portrait -> ActivityInfo.SCREEN_ORIENTATION_USER_PORTRAIT
+                Rotation.Landscape -> ActivityInfo.SCREEN_ORIENTATION_USER_LANDSCAPE
+            }
+        } else {
+            ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        }
+        if (activity.requestedOrientation != wantedOrientation) {
+            activity.requestedOrientation = wantedOrientation
+        }
+        val window = activity.window
+        val flags = window.attributes.flags
+        val wantedKeepOn = reading && keepScreenOn
+        val hasKeepOn = (flags and WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) != 0
+        if (wantedKeepOn && !hasKeepOn) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        } else if (!wantedKeepOn && hasKeepOn) {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         }
     }
 }

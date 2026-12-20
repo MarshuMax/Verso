@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use verso_core::paths::CorePaths;
 
-use crate::settings::{AppearanceMode, AppearancePalette, CollectionPreviews, SavedSettings, TapZone, Theme};
+use crate::settings::{AppearanceMode, AppearancePalette, CollectionPreviews, Rotation, SavedSettings, TapZone, Theme};
 
 fn phone_test_paths(root: &std::path::Path) -> Arc<CorePaths> {
     let config = crate::app::AppConfig {
@@ -157,6 +157,9 @@ fn old_settings_files_keep_their_values_and_gain_defaulted_appearance() {
         loaded.bookmark_corner && loaded.page_animation,
         "older files default bookmark corner and page animation on"
     );
+    assert_eq!(loaded.rotation, Rotation::FollowPhone, "older files follow the phone");
+    assert!(loaded.keep_screen_on, "older files keep the screen on while reading");
+    assert!(!loaded.volume_buttons, "older files leave volume keys to the system");
     assert_eq!(loaded.extra.get("future_key"), Some(&serde_json::json!([1, 2, 3])));
 
     // Saving an unrelated edit doesn't rewrite the old values.
@@ -245,6 +248,59 @@ fn library_preview_and_badge_settings_round_trip() {
 }
 
 #[test]
+fn screen_settings_round_trip_and_unknown_rotation_resets_only_itself() {
+    let dir = tempfile::tempdir().unwrap();
+    let paths = phone_test_paths(dir.path());
+    std::fs::create_dir_all(&paths.data).unwrap();
+    let saved = SavedSettings::load(paths.clone());
+    let fresh = saved.get();
+    assert_eq!(fresh.rotation, Rotation::FollowPhone);
+    assert!(fresh.keep_screen_on, "new installs keep the screen on while reading");
+    assert!(!fresh.volume_buttons, "new installs leave volume keys to the system");
+
+    saved
+        .update(|file| {
+            file.rotation = Rotation::Landscape;
+            file.keep_screen_on = false;
+            file.volume_buttons = true;
+        })
+        .unwrap();
+    let updated = saved.get();
+    assert_eq!(updated.rotation, Rotation::Landscape);
+    assert!(!updated.keep_screen_on);
+    assert!(updated.volume_buttons);
+    let raw: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(paths.data.join("settings.json")).unwrap()).unwrap();
+    assert_eq!(raw["rotation"], "landscape");
+    assert_eq!(raw["keep_screen_on"], false);
+    assert_eq!(raw["volume_buttons"], true);
+    assert_eq!(SavedSettings::load(paths.clone()).get(), updated);
+
+    let path = paths.data.join("settings.json");
+    std::fs::write(
+        &path,
+        r#"{"rotation":"sideways","keep_screen_on":false,"volume_buttons":true,"future_key":"kept"}"#,
+    )
+    .unwrap();
+    let damaged = SavedSettings::load(paths.clone());
+    let loaded = damaged.get();
+    assert_eq!(loaded.rotation, Rotation::FollowPhone, "unknown rotation resets to follow phone");
+    assert!(!loaded.keep_screen_on, "valid keep screen on survives");
+    assert!(loaded.volume_buttons, "valid volume buttons survives");
+    assert_eq!(loaded.extra.get("future_key"), Some(&serde_json::json!("kept")));
+    damaged.update(|file| file.rotation = Rotation::Portrait).unwrap();
+    let fixed = damaged.get();
+    assert_eq!(fixed.rotation, Rotation::Portrait);
+    assert!(!fixed.keep_screen_on);
+    assert!(fixed.volume_buttons);
+    let raw: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    assert_eq!(raw["rotation"], "portrait");
+    assert_eq!(raw["future_key"], "kept");
+    assert!(raw.get("rotation").is_some() && raw.get("future_key").is_some());
+    assert_eq!(SavedSettings::load(paths).get(), fixed);
+}
+
+#[test]
 fn hiding_home_statistics_keeps_the_goal_and_history() {
     let dir = tempfile::tempdir().unwrap();
     let paths = phone_test_paths(dir.path());
@@ -294,3 +350,4 @@ fn invalid_appearance_field_resets_only_that_field() {
     assert_eq!(loaded.language, "phone");
     assert_eq!(loaded.extra.get("future_key"), Some(&serde_json::json!(9)));
 }
+

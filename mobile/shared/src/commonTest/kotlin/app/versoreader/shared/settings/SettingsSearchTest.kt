@@ -42,11 +42,12 @@ class SettingsSearchTest {
         private val messages = mapOf(
             "settings-title" to "Settings",
             "settings-reading" to "Reading",
-            "settings-reading-hint" to "Text, page layout and page turns",
+            "settings-reading-hint" to "Text, page layout, page turns and screen",
             "settings-dictionaries-hint" to "Download and manage dictionaries",
             "settings-text" to "Text",
             "settings-page-layout" to "Page layout",
             "settings-page-turns" to "Page turns",
+            "settings-page-screen" to "Screen",
             "settings-tap-zones" to "Tap zones",
             "settings-tap-zones-edges" to "Edges",
             "settings-tap-zones-left-handed" to "Left-handed",
@@ -57,7 +58,14 @@ class SettingsSearchTest {
             "settings-tap-zones-halves-note" to "Tap the left half to go back and the right half to go forward. Tap the middle to show controls.",
             "settings-tap-zones-swipe-only-note" to "Swipe left or right to turn pages. Tap anywhere to show controls.",
             "settings-bookmark-corner" to "Tap the top-right corner to bookmark",
+            "settings-volume-buttons" to "Turn pages with the volume buttons",
             "settings-page-animation" to "Page-turn animation",
+            "settings-keep-screen-on" to "Keep the screen on while reading",
+            "settings-rotation" to "Rotation",
+            "settings-rotation-follow-phone" to "Follow phone",
+            "settings-rotation-portrait" to "Portrait",
+            "settings-rotation-landscape" to "Landscape",
+            "settings-screen-stays-on" to "Stays on while reading",
             "settings-page-animation-hint" to "Slides the page in the reading direction.",
             "settings-reading-direction" to "Reading direction",
             "settings-direction-automatic" to "Automatic",
@@ -89,14 +97,18 @@ class SettingsSearchTest {
             "reader-settings-line-spacing-value" to "{ \$percent }%",
             "reader-settings-margins" to "Side margins",
             "reader-settings-margins-value" to "{ \$mm } mm",
-            "settings-words-reading" to "book, text, layout, font, paper, spacing, reading",
+            "settings-words-reading" to "book, text, layout, font, paper, spacing, reading, screen, rotation, orientation, volume, buttons, wake, sleep",
             "settings-words-dictionaries" to "lookup, dictionary, dictionaries, definitions, language",
             "settings-words-text" to "font, size, paper, spacing, theme, typography, book styles",
             "settings-words-layout" to "margins, header, footer, page layout, spacing",
             "settings-words-page-turns" to "page turns, tap, swipe, gestures, touch, direction",
             "settings-words-tap-zones" to "standard, touch, turn pages, left-handed, halves, swipe, gestures",
             "settings-words-bookmark-corner" to "corner, ribbon, save page, remove bookmark",
+            "settings-words-volume-buttons" to "keys, buttons, page up, page down, keyboard",
             "settings-words-page-animation" to "motion, slide, transition, animate",
+            "settings-words-screen" to "display, wake, sleep, rotation, orientation, portrait, landscape",
+            "settings-words-keep-screen-on" to "awake, sleep, timeout, display",
+            "settings-words-rotation" to "orientation, lock, portrait, landscape, rotate",
             "settings-words-reading-direction" to "direction, right to left, left to right, rtl, arabic, book",
             "settings-words-size" to "font size, bigger, smaller, text",
             "settings-words-paper" to "background, color, theme, paper, dark, night",
@@ -222,7 +234,8 @@ class SettingsSearchTest {
             listOf(
                 "reading|", "text|", "text|text-size", "text|paper", "text|paper-dark", "typeface|",
                 "text|line-spacing", "layout|", "layout|margins",
-                "turns|", "turns|tap-zones", "turns|bookmark-corner", "turns|page-animation",
+                "turns|", "turns|tap-zones", "turns|bookmark-corner", "turns|volume-buttons", "turns|page-animation",
+                "screen|", "screen|keep-screen-on", "screen|rotation",
                 "appearance|", "language|", "language|app-language", "appearance|theme", "appearance|mode",
                 "home-library|", "home-library|show-reading-stats", "home-library|collection-previews",
                 "home-library|series-badges", "home-library|format-badges", "storage|",
@@ -378,6 +391,9 @@ class SettingsSearchTest {
         val lang = searchSettings(entries, "Spanish").map { it.key }
         assertTrue("language|app-language" in lang)
         assertEquals("guide|", searchSettings(entries, "instructions").first().key)
+        assertTrue(searchSettings(entries, "rotation").any { it.key == "screen|rotation" })
+        assertTrue(searchSettings(entries, "keys").any { it.key == "turns|volume-buttons" })
+        assertTrue(searchSettings(entries, "awake").any { it.key == "screen|keep-screen-on" })
         assertTrue("about|version" in searchSettings(entries, "version").map { it.key })
         assertTrue("license|source" in searchSettings(entries, "github").map { it.key })
         assertTrue("credits|" in searchSettings(entries, "credits").map { it.key })

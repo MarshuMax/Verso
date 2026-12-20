@@ -77,6 +77,17 @@ pub enum TapZone {
     SwipeOnly,
 }
 
+/// How the reader's screen turns while reading.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]
+#[serde(rename_all = "snake_case")]
+pub enum Rotation {
+    /// Follow the phone and its rotation lock.
+    #[default]
+    FollowPhone,
+    Portrait,
+    Landscape,
+}
+
 /// How paragraphs are set apart.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, uniffi::Enum)]
 pub enum ParagraphsMode {
@@ -291,6 +302,12 @@ pub struct PhoneSettings {
     pub bookmark_corner: bool,
     /// Slide the page in the reading direction when turning.
     pub page_animation: bool,
+    /// How the screen turns while reading.
+    pub rotation: Rotation,
+    /// Keep the screen awake while reading.
+    pub keep_screen_on: bool,
+    /// Turn pages with the volume buttons while reading.
+    pub volume_buttons: bool,
 }
 
 /// The file's shape: core settings plus phone-only fields. Unknown top-level
@@ -313,6 +330,9 @@ pub(crate) struct SettingsFile {
     pub format_badges: bool,
     pub bookmark_corner: bool,
     pub page_animation: bool,
+    pub rotation: Rotation,
+    pub keep_screen_on: bool,
+    pub volume_buttons: bool,
     pub progress_sync: SyncConfig,
     /// What the daily reading goal counts, with the Kindle's key names; the
     /// other kind's value is kept. Read and written by `Stats`.
@@ -343,6 +363,9 @@ impl Default for SettingsFile {
             format_badges: true,
             bookmark_corner: true,
             page_animation: true,
+            rotation: Rotation::default(),
+            keep_screen_on: true,
+            volume_buttons: false,
             progress_sync: SyncConfig::default(),
             daily_goal_kind: GoalKind::default(),
             daily_reading_goal_mins: 0,
@@ -421,6 +444,9 @@ impl From<&SettingsFile> for PhoneSettings {
             format_badges: settings.format_badges,
             bookmark_corner: settings.bookmark_corner,
             page_animation: settings.page_animation,
+            rotation: settings.rotation,
+            keep_screen_on: settings.keep_screen_on,
+            volume_buttons: settings.volume_buttons,
         }
     }
 }
@@ -470,10 +496,13 @@ impl SettingsFile {
         self.format_badges = settings.format_badges;
         self.bookmark_corner = settings.bookmark_corner;
         self.page_animation = settings.page_animation;
+        self.rotation = settings.rotation;
+        self.keep_screen_on = settings.keep_screen_on;
+        self.volume_buttons = settings.volume_buttons;
     }
 }
 
-const KNOWN_KEYS: [&str; 19] = [
+const KNOWN_KEYS: [&str; 22] = [
     "typography",
     "page_layout",
     "tap_zones",
@@ -489,6 +518,9 @@ const KNOWN_KEYS: [&str; 19] = [
     "format_badges",
     "bookmark_corner",
     "page_animation",
+    "rotation",
+    "keep_screen_on",
+    "volume_buttons",
     "progress_sync",
     "daily_goal_kind",
     "daily_reading_goal_mins",
@@ -551,6 +583,13 @@ pub(crate) fn read_settings(path: &std::path::Path) -> anyhow::Result<SettingsFi
                     }
                     "page_animation" => {
                         serde_json::from_value(value.clone()).map(|v| settings.page_animation = v).is_ok()
+                    }
+                    "rotation" => serde_json::from_value(value.clone()).map(|v| settings.rotation = v).is_ok(),
+                    "keep_screen_on" => {
+                        serde_json::from_value(value.clone()).map(|v| settings.keep_screen_on = v).is_ok()
+                    }
+                    "volume_buttons" => {
+                        serde_json::from_value(value.clone()).map(|v| settings.volume_buttons = v).is_ok()
                     }
                     "daily_goal_kind" => {
                         serde_json::from_value(value.clone()).map(|v| settings.daily_goal_kind = v).is_ok()

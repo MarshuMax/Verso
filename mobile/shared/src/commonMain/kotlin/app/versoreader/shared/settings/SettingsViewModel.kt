@@ -11,6 +11,7 @@ import app.versoreader.shared.core.EnglishLanguagePlatform
 import app.versoreader.shared.core.FOLLOW_PHONE
 import app.versoreader.shared.core.LanguagePlatform
 import app.versoreader.shared.core.PhoneSettings
+import app.versoreader.shared.core.Rotation
 import app.versoreader.shared.core.TapZone
 import app.versoreader.shared.core.Theme
 import app.versoreader.shared.core.VersoCore
@@ -215,6 +216,12 @@ class SettingsViewModel(
 
     fun setPageAnimation(enabled: Boolean) = edit { it.withPageAnimation(enabled) }
 
+    fun setRotation(rotation: Rotation) = edit { it.withRotation(rotation) }
+
+    fun setKeepScreenOn(enabled: Boolean) = edit { it.withKeepScreenOn(enabled) }
+
+    fun setVolumeButtons(enabled: Boolean) = edit { it.withVolumeButtons(enabled) }
+
     fun onChoice(rowId: String, value: String) {
         when (rowId) {
             SettingIds.Paper -> themeFromSettingValue(value)?.let(::setTheme)
@@ -224,6 +231,7 @@ class SettingsViewModel(
             SettingIds.AppLanguage -> setAppLanguage(value)
             SettingIds.CollectionPreviews -> collectionPreviewsFromSettingValue(value)?.let(::setCollectionPreviews)
             SettingIds.TapZones -> tapZoneFromSettingValue(value)?.let(::setTapZones)
+            SettingIds.Rotation -> rotationFromSettingValue(value)?.let(::setRotation)
         }
     }
 
@@ -248,7 +256,9 @@ class SettingsViewModel(
             SettingIds.SeriesBadges -> setSeriesBadges(value)
             SettingIds.FormatBadges -> setFormatBadges(value)
             SettingIds.BookmarkCorner -> setBookmarkCorner(value)
+            SettingIds.VolumeButtons -> setVolumeButtons(value)
             SettingIds.PageAnimation -> setPageAnimation(value)
+            SettingIds.KeepScreenOn -> setKeepScreenOn(value)
         }
     }
 

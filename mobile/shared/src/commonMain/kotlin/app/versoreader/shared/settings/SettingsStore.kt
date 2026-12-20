@@ -4,6 +4,7 @@ import app.versoreader.shared.core.AppearanceMode
 import app.versoreader.shared.core.AppearancePalette
 import app.versoreader.shared.core.BookFont
 import app.versoreader.shared.core.PhoneSettings
+import app.versoreader.shared.core.Rotation
 import app.versoreader.shared.core.TapZone
 import app.versoreader.shared.core.Theme
 import app.versoreader.shared.core.VersoCore
@@ -102,6 +103,12 @@ internal fun PhoneSettings.withTapZones(zone: TapZone) = copy(tapZones = zone)
 internal fun PhoneSettings.withBookmarkCorner(enabled: Boolean) = copy(bookmarkCorner = enabled)
 
 internal fun PhoneSettings.withPageAnimation(enabled: Boolean) = copy(pageAnimation = enabled)
+
+internal fun PhoneSettings.withRotation(rotation: Rotation) = copy(rotation = rotation)
+
+internal fun PhoneSettings.withKeepScreenOn(enabled: Boolean) = copy(keepScreenOn = enabled)
+
+internal fun PhoneSettings.withVolumeButtons(enabled: Boolean) = copy(volumeButtons = enabled)
 
 internal fun PhoneSettings.withFont(font: String) = copy(typography = typography.copy(font = font))
 

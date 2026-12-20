@@ -479,6 +479,65 @@ class ReaderViewModelTest {
     }
 
     @Test
+    fun rotationMidTurnSettlesTheRelayoutOnceAtTheSamePlace() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val viewModel = ReaderViewModel(core, FakePageDecoder(), FakeSharing())
+        val session = open(core, viewModel)
+        advanceUntilIdle()
+        assertEquals(listOf(1L to 0), session.presented.map { it.generation to it.page })
+
+        viewModel.turn(forward = true)
+        advanceUntilIdle()
+        val oldSlide = assertNotNull(viewModel.state.value.slide)
+        assertEquals(1, oldSlide.to.page.page)
+        assertEquals(listOf(1L to 0), session.presented.map { it.generation to it.page }, "mid-slide stays unsettled")
+
+        val landscape = ReaderScreen(width = 600, height = 400, dpi = 160)
+        viewModel.resize(landscape)
+        advanceUntilIdle()
+        assertEquals(listOf(landscape), session.sizes)
+
+        // The relayout keeps the reading place at page 1 in the new generation.
+        val nextGeneration = session.layout.value!!.generation + 1
+        session.layout.value = session.layout.value!!.copy(generation = nextGeneration, pages = 7)
+        session.page.value = session.pageAt(1)
+        advanceUntilIdle()
+
+        assertEquals(
+            listOf(1L to 0, nextGeneration to 1),
+            session.presented.map { it.generation to it.page },
+            "the outgoing generation's turn is not settled and the relayout settles once",
+        )
+        assertEquals(nextGeneration, viewModel.state.value.layout?.generation)
+        assertEquals(1, viewModel.state.value.page?.page?.page)
+        assertNull(viewModel.state.value.slide)
+
+        // A late finish from before the rotation cannot settle or save anything.
+        viewModel.onSlideFinished(oldSlide.id)
+        viewModel.onSlideFinished(oldSlide.id)
+        advanceUntilIdle()
+        assertEquals(
+            listOf(1L to 0, nextGeneration to 1),
+            session.presented.map { it.generation to it.page },
+        )
+
+        // Turning again after the rotation still settles the next page once.
+        viewModel.turn(forward = true)
+        advanceUntilIdle()
+        val nextSlide = assertNotNull(viewModel.state.value.slide)
+        assertEquals(2, nextSlide.to.page.page)
+        viewModel.onSlideFinished(nextSlide.id)
+        viewModel.onSlideFinished(nextSlide.id)
+        advanceUntilIdle()
+        assertEquals(
+            listOf(1L to 0, nextGeneration to 1, nextGeneration to 2),
+            session.presented.map { it.generation to it.page },
+        )
+        assertEquals(session.presented.size, session.presented.map { it.generation to it.page }.distinct().size)
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
     fun aSettingsChangeSavesAndRelayoutsOnce() = runTest(dispatcher) {
         val core = FakeVersoCore()
         val viewModel = ReaderViewModel(core, FakePageDecoder(), FakeSharing())

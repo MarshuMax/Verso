@@ -73,6 +73,44 @@ class ReaderTurnsTest {
     }
 
     @Test
+    fun volumeKeysTurnOncePerPressAndOnlyWhileReading() {
+        assertEquals(
+            VolumeKeyAction.TurnForward,
+            volumeKeyAction(ReaderVolumeKey.Down, down = true, repeat = false, enabled = true, readerTopmost = true),
+        )
+        assertEquals(
+            VolumeKeyAction.TurnBack,
+            volumeKeyAction(ReaderVolumeKey.Up, down = true, repeat = false, enabled = true, readerTopmost = true),
+        )
+        for (key in ReaderVolumeKey.entries) {
+            assertEquals(
+                VolumeKeyAction.Consume,
+                volumeKeyAction(key, down = true, repeat = true, enabled = true, readerTopmost = true),
+                "auto-repeat is consumed without another turn",
+            )
+            assertEquals(
+                VolumeKeyAction.Consume,
+                volumeKeyAction(key, down = false, repeat = false, enabled = true, readerTopmost = true),
+                "the release is consumed with its press",
+            )
+            assertEquals(
+                VolumeKeyAction.System,
+                volumeKeyAction(key, down = true, repeat = false, enabled = false, readerTopmost = true),
+                "off passes the key to the system",
+            )
+            assertEquals(
+                VolumeKeyAction.System,
+                volumeKeyAction(key, down = true, repeat = false, enabled = true, readerTopmost = false),
+                "outside the reader the key reaches the system",
+            )
+            assertEquals(
+                VolumeKeyAction.System,
+                volumeKeyAction(key, down = false, repeat = false, enabled = false, readerTopmost = false),
+            )
+        }
+    }
+
+    @Test
     fun swipesTurnForwardWithTheBookDirection() {
         assertEquals(true, swipeTurnsForward(-10f, rtl = false))
         assertEquals(false, swipeTurnsForward(10f, rtl = false))

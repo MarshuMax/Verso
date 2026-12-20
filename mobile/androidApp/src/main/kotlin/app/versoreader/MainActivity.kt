@@ -6,6 +6,7 @@ import android.content.res.Configuration
 import android.os.Bundle
 import android.provider.Settings
 import android.text.TextUtils
+import android.view.KeyEvent
 import android.view.View
 import android.view.ViewTreeObserver
 import androidx.activity.ComponentActivity
@@ -111,6 +112,21 @@ class MainActivity : ComponentActivity() {
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
         (application as VersoApplication).languagePlatform.refresh()
+    }
+
+    override fun onStart() {
+        super.onStart()
+        readerDisplay.setAppForeground(true)
+    }
+
+    override fun onStop() {
+        super.onStop()
+        if (!isChangingConfigurations) readerDisplay.setAppForeground(false)
+    }
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (readerDisplay.handleVolumeKeyEvent(event)) return true
+        return super.dispatchKeyEvent(event)
     }
 
     override fun onDestroy() {

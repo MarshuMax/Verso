@@ -5,6 +5,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import app.versoreader.shared.core.PagePixels
 import app.versoreader.shared.core.ReaderImage
 import app.versoreader.shared.core.ReaderScreen
+import app.versoreader.shared.core.Rotation
 
 /** A decoded page or picture; the bitmap is null only in tests without a graphics backend. */
 class PageBitmap(val bitmap: ImageBitmap?)
@@ -53,5 +54,18 @@ interface ReaderDisplay {
     /** Keeps the system edge back gesture out of small touch targets, such as selection handles. */
     @Composable
     fun excludeSystemGestures(rects: List<ReaderGestureRect>) {}
+
+    /**
+     * Applies the reader's screen and button behaviour while [active]: rotation,
+     * keeping the screen awake and turning pages with the volume keys.
+     */
+    @Composable
+    fun readingEffects(
+        active: Boolean,
+        rotation: Rotation,
+        keepScreenOn: Boolean,
+        volumeButtons: Boolean,
+        onTurn: (forward: Boolean) -> Unit,
+    ) {}
 }
 

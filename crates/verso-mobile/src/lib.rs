@@ -46,7 +46,7 @@ pub use reader::{
 };
 pub use settings::{
     AppearanceMode, AppearancePalette, BarItem, BarSettings, CollectionPreviews, PageLayoutSettings, ParagraphsMode,
-    PhoneSettings, ProgressLineMode, TapZone, TextAlignment, Theme, TypographySettings,
+    PhoneSettings, ProgressLineMode, Rotation, TapZone, TextAlignment, Theme, TypographySettings,
 };
 pub use source::{
     BookSource, DocumentCapabilities, LinkFailure, LinkedDeletePreview, LinkedDocument, LinkedFileChange,

@@ -13,6 +13,7 @@ import app.versoreader.shared.core.LinkedScan
 import app.versoreader.shared.core.LinkedStep
 import app.versoreader.shared.core.PhoneSettings
 import app.versoreader.shared.core.ReadingDirection
+import app.versoreader.shared.core.Rotation
 import app.versoreader.shared.core.Strings
 import app.versoreader.shared.core.TapZone
 import app.versoreader.shared.core.Theme
@@ -29,6 +30,7 @@ enum class SettingsPage(val id: String) {
     Typeface("typeface"),
     PageLayout("layout"),
     Turns("turns"),
+    Screen("screen"),
     ReadingDirection("reading-direction"),
     Appearance("appearance"),
     Language("language"),
@@ -277,7 +279,10 @@ internal object SettingIds {
     const val TapZones = "tap-zones"
     const val TurnsNote = "turns-note"
     const val BookmarkCorner = "bookmark-corner"
+    const val VolumeButtons = "volume-buttons"
     const val PageAnimation = "page-animation"
+    const val KeepScreenOn = "keep-screen-on"
+    const val Rotation = "rotation"
     const val ReadingDirection = "reading-direction"
     const val ReadingDirectionNote = "reading-direction-note"
     const val LineSpacing = "line-spacing"
@@ -398,6 +403,25 @@ private fun TapZone.nameKey(): String = when (this) {
     TapZone.SwipeOnly -> "settings-tap-zones-swipe-only"
 }
 
+internal fun Rotation.settingValue(): String = when (this) {
+    Rotation.FollowPhone -> "follow_phone"
+    Rotation.Portrait -> "portrait"
+    Rotation.Landscape -> "landscape"
+}
+
+internal fun rotationFromSettingValue(value: String): Rotation? = when (value) {
+    "follow_phone" -> Rotation.FollowPhone
+    "portrait" -> Rotation.Portrait
+    "landscape" -> Rotation.Landscape
+    else -> null
+}
+
+private fun Rotation.nameKey(): String = when (this) {
+    Rotation.FollowPhone -> "settings-rotation-follow-phone"
+    Rotation.Portrait -> "settings-rotation-portrait"
+    Rotation.Landscape -> "settings-rotation-landscape"
+}
+
 private fun TapZone.noteKey(): String = when (this) {
     TapZone.Standard -> "settings-tap-zones-edges-note"
     TapZone.Mirrored -> "settings-tap-zones-left-handed-note"
@@ -463,6 +487,9 @@ fun settingsPage(
         )
         SettingsPage.Turns -> SettingsPageData(
             page, key("settings-page-turns"), settings?.let(::turnsRows).orEmpty(),
+        )
+        SettingsPage.Screen -> SettingsPageData(
+            page, key("settings-page-screen"), settings?.let(::screenRows).orEmpty(),
         )
         SettingsPage.ReadingDirection -> SettingsPageData(
             page, key("settings-reading-direction"), readingDirectionRows(origin),
@@ -745,6 +772,16 @@ private fun readingRows(settings: PhoneSettings, origin: SettingsOrigin): List<S
                 target = SettingsTarget.Page(SettingsPage.Turns),
             ),
         )
+        add(
+            SettingPageRow(
+                id = SettingsPage.Screen.id,
+                name = key("settings-page-screen"),
+                value = readingScreenValue(settings),
+                icon = SettingIcon.Smartphone,
+                words = "settings-words-screen",
+                target = SettingsTarget.Page(SettingsPage.Screen),
+            ),
+        )
         if (origin.fromReader) {
             add(
                 SettingPageRow(
@@ -779,11 +816,44 @@ private fun turnsRows(settings: PhoneSettings): List<SettingRow> = listOf(
         words = "settings-words-bookmark-corner",
     ),
     SettingSwitch(
+        id = SettingIds.VolumeButtons,
+        name = key("settings-volume-buttons"),
+        checked = settings.volumeButtons,
+        words = "settings-words-volume-buttons",
+    ),
+    SettingSwitch(
         id = SettingIds.PageAnimation,
         name = key("settings-page-animation"),
         hint = key("settings-page-animation-hint"),
         checked = settings.pageAnimation,
         words = "settings-words-page-animation",
+    ),
+)
+
+private fun readingScreenValue(settings: PhoneSettings): SettingText {
+    val rotation = key(settings.rotation.nameKey())
+    return if (settings.keepScreenOn) {
+        SettingText.Combine(listOf(rotation, key("settings-screen-stays-on")))
+    } else {
+        rotation
+    }
+}
+
+private fun screenRows(settings: PhoneSettings): List<SettingRow> = listOf(
+    SettingSwitch(
+        id = SettingIds.KeepScreenOn,
+        name = key("settings-keep-screen-on"),
+        checked = settings.keepScreenOn,
+        words = "settings-words-keep-screen-on",
+    ),
+    SettingChoice(
+        id = SettingIds.Rotation,
+        name = key("settings-rotation"),
+        options = Rotation.entries.map { rotation ->
+            SettingChoiceOption(rotation.settingValue(), key(rotation.nameKey()))
+        },
+        selected = settings.rotation.settingValue(),
+        words = "settings-words-rotation",
     ),
 )
 

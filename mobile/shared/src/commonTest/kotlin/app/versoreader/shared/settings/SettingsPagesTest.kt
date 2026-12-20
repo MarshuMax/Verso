@@ -8,6 +8,7 @@ import app.versoreader.shared.core.LinkedProblem
 import app.versoreader.shared.core.LinkedScan
 import app.versoreader.shared.core.LinkedStep
 import app.versoreader.shared.core.ReadingDirection
+import app.versoreader.shared.core.Rotation
 import app.versoreader.shared.core.TapZone
 import app.versoreader.shared.test.FakeVersoCore
 import kotlin.test.Test
@@ -55,13 +56,17 @@ class SettingsPagesTest {
         val noteId = (page.rows.filterIsInstance<SettingNote>().single().name as SettingText.Key).id
         assertEquals("settings-tap-zones-edges-note", noteId)
         val switches = page.rows.filterIsInstance<SettingSwitch>()
-        assertEquals(listOf(SettingIds.BookmarkCorner, SettingIds.PageAnimation), switches.map { it.id })
         assertEquals(
-            listOf("settings-bookmark-corner", "settings-page-animation"),
+            listOf(SettingIds.BookmarkCorner, SettingIds.VolumeButtons, SettingIds.PageAnimation),
+            switches.map { it.id },
+        )
+        assertEquals(
+            listOf("settings-bookmark-corner", "settings-volume-buttons", "settings-page-animation"),
             switches.map { (it.name as SettingText.Key).id },
         )
-        assertEquals("settings-page-animation-hint", (switches[1].hint as SettingText.Key).id)
-        assertTrue(switches.all { it.checked }, "new users start with corner bookmark and animation on")
+        assertEquals("settings-page-animation-hint", (switches[2].hint as SettingText.Key).id)
+        assertTrue(switches[0].checked && switches[2].checked, "new users start with corner bookmark and animation on")
+        assertEquals(false, switches[1].checked, "new users leave volume keys to the system")
 
         val quiet = settingsPage(
             SettingsPage.Turns,
@@ -90,14 +95,29 @@ class SettingsPagesTest {
         val app = settingsPage(SettingsPage.Reading, settings)
         val appRows = app.rows.filterIsInstance<SettingPageRow>()
         assertEquals(
-            listOf(SettingsPage.Text.id, SettingsPage.PageLayout.id, SettingsPage.Turns.id),
+            listOf(SettingsPage.Text.id, SettingsPage.PageLayout.id, SettingsPage.Turns.id, SettingsPage.Screen.id),
             appRows.map { it.id },
         )
-        val turns = appRows.last()
+        val turns = appRows.first { it.id == SettingsPage.Turns.id }
         assertEquals(SettingsPage.Turns, (turns.target as SettingsTarget.Page).page)
         assertEquals(SettingIcon.ArrowRight, turns.icon)
         assertEquals("settings-tap-zones-left-handed", (turns.value as SettingText.Key).id)
+        val screen = appRows.last()
+        assertEquals(SettingsPage.Screen, (screen.target as SettingsTarget.Page).page)
+        assertEquals(SettingIcon.Smartphone, screen.icon)
+        assertEquals("settings-page-screen", (screen.name as SettingText.Key).id)
+        val screenValue = screen.value as SettingText.Combine
+        assertEquals(
+            listOf("settings-rotation-follow-phone", "settings-screen-stays-on"),
+            screenValue.parts.map { (it as SettingText.Key).id },
+        )
         assertTrue(app.rows.none { it.id == SettingIds.ReadingDirection })
+
+        val screenWithoutWake = settingsPage(
+            SettingsPage.Reading,
+            settings.copy(rotation = Rotation.Landscape, keepScreenOn = false),
+        ).rows.filterIsInstance<SettingPageRow>().single { it.id == SettingsPage.Screen.id }
+        assertEquals("settings-rotation-landscape", (screenWithoutWake.value as SettingText.Key).id)
 
         val reader = settingsPage(
             SettingsPage.Reading,
@@ -112,6 +132,44 @@ class SettingsPagesTest {
             listOf("settings-direction-automatic", "settings-direction-right-to-left"),
             value.parts.map { (it as SettingText.Key).id },
         )
+    }
+
+    @Test
+    fun screenPageShowsKeepAwakeAndRotationChoices() {
+        val settings = FakeVersoCore().phoneSettings
+        val page = settingsPage(SettingsPage.Screen, settings)
+        assertEquals("settings-page-screen", (page.title as SettingText.Key).id)
+        val toggle = page.rows.filterIsInstance<SettingSwitch>().single()
+        assertEquals(SettingIds.KeepScreenOn, toggle.id)
+        assertEquals("settings-keep-screen-on", (toggle.name as SettingText.Key).id)
+        assertEquals("settings-words-keep-screen-on", toggle.words)
+        assertTrue(toggle.checked, "new users keep the screen on while reading")
+        val choice = page.rows.filterIsInstance<SettingChoice>().single()
+        assertEquals(SettingIds.Rotation, choice.id)
+        assertEquals("settings-rotation", (choice.name as SettingText.Key).id)
+        assertEquals("settings-words-rotation", choice.words)
+        assertEquals(ChoiceLook.Chips, choice.look)
+        assertEquals(listOf("follow_phone", "portrait", "landscape"), choice.options.map { it.value })
+        assertEquals(
+            listOf(
+                "settings-rotation-follow-phone",
+                "settings-rotation-portrait",
+                "settings-rotation-landscape",
+            ),
+            choice.options.map { (it.name as SettingText.Key).id },
+        )
+        assertEquals("follow_phone", choice.selected)
+        assertTrue(settingsPage(SettingsPage.Screen, settings = null).rows.isEmpty())
+
+        val changed = settingsPage(
+            SettingsPage.Screen,
+            settings.copy(rotation = Rotation.Portrait, keepScreenOn = false),
+        )
+        assertEquals(false, changed.rows.filterIsInstance<SettingSwitch>().single().checked)
+        assertEquals("portrait", changed.rows.filterIsInstance<SettingChoice>().single().selected)
+        assertEquals(Rotation.Landscape, rotationFromSettingValue("landscape"))
+        assertEquals(Rotation.FollowPhone, rotationFromSettingValue("follow_phone"))
+        assertEquals(null, rotationFromSettingValue("sideways"))
     }
 
     @Test

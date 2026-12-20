@@ -46,6 +46,7 @@ import app.versoreader.shared.core.EnglishLanguagePlatform
 import app.versoreader.shared.core.LanguagePlatform
 import app.versoreader.shared.core.LibraryBrowse
 import app.versoreader.shared.core.LibraryGroup
+import app.versoreader.shared.core.Rotation
 import app.versoreader.shared.core.Sharing
 import app.versoreader.shared.core.VersoCore
 import app.versoreader.shared.design.InterfaceMode
@@ -424,6 +425,13 @@ fun App(
                     )
                     readerDisplay.immersive(
                         target.destination == Destination.Reader && !covered && !readerState.barsVisible,
+                    )
+                    readerDisplay.readingEffects(
+                        active = target.destination == Destination.Reader && !covered,
+                        rotation = phoneSettings?.rotation ?: Rotation.FollowPhone,
+                        keepScreenOn = phoneSettings?.keepScreenOn ?: true,
+                        volumeButtons = phoneSettings?.volumeButtons ?: false,
+                        onTurn = { forward -> readerViewModel.turn(forward) },
                     )
                     var linkFailed by remember { mutableStateOf(false) }
                     val settingsScrollKeys = rememberSaveable(

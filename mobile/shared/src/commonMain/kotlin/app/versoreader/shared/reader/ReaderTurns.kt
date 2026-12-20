@@ -28,6 +28,33 @@ internal fun readerTapAction(x: Float, y: Float, rtl: Boolean, tapZone: TapZone)
 /** Whether a horizontal swipe of [totalDx] turns forward in this book's direction. */
 internal fun swipeTurnsForward(totalDx: Float, rtl: Boolean): Boolean = if (rtl) totalDx > 0 else totalDx < 0
 
+/** The volume button pressed over the reader. Down turns forward and Up goes back. */
+internal enum class ReaderVolumeKey { Up, Down }
+
+/** What the app does with a volume key event. */
+internal enum class VolumeKeyAction { System, Consume, TurnForward, TurnBack }
+
+/**
+ * The volume-button rule for the reader. While the reader is on top and
+ * volume page turns are enabled, the first press turns once and every other
+ * event (held auto-repeat and release) is consumed without turning. Outside
+ * that state the key belongs to the system.
+ */
+internal fun volumeKeyAction(
+    key: ReaderVolumeKey,
+    down: Boolean,
+    repeat: Boolean,
+    enabled: Boolean,
+    readerTopmost: Boolean,
+): VolumeKeyAction {
+    if (!enabled || !readerTopmost) return VolumeKeyAction.System
+    if (!down || repeat) return VolumeKeyAction.Consume
+    return when (key) {
+        ReaderVolumeKey.Down -> VolumeKeyAction.TurnForward
+        ReaderVolumeKey.Up -> VolumeKeyAction.TurnBack
+    }
+}
+
 /** The previous or next contents entry from [page]; null at the edges or without contents. */
 internal fun chapterTarget(entries: List<ContentsEntry>, page: Int, forward: Boolean): ContentsEntry? {
     if (entries.isEmpty()) return null

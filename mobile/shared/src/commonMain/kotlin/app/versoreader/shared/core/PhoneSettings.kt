@@ -15,6 +15,9 @@ enum class AppearanceMode { System, Light, Dark, Black }
 /** How the page is divided into tap zones. Book direction is separate. */
 enum class TapZone { Standard, Mirrored, Halves, SwipeOnly }
 
+/** How the reader's screen turns while reading. */
+enum class Rotation { FollowPhone, Portrait, Landscape }
+
 /** How paragraphs are set apart. */
 enum class ParagraphsMode { Book, Indented, Spaced }
 
@@ -105,4 +108,10 @@ data class PhoneSettings(
     val bookmarkCorner: Boolean = true,
     /** Slide the page in the reading direction when turning. */
     val pageAnimation: Boolean = true,
+    /** How the screen turns while reading. */
+    val rotation: Rotation = Rotation.FollowPhone,
+    /** Keep the screen awake while reading. */
+    val keepScreenOn: Boolean = true,
+    /** Turn pages with the volume buttons while reading. */
+    val volumeButtons: Boolean = false,
 )

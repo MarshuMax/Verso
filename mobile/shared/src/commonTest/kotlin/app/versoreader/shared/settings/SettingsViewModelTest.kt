@@ -11,6 +11,7 @@ import app.versoreader.shared.core.FOLLOW_PHONE
 import app.versoreader.shared.core.LibrarySnapshot
 import app.versoreader.shared.core.LocaleInfo
 import app.versoreader.shared.core.ReaderScreen
+import app.versoreader.shared.core.Rotation
 import app.versoreader.shared.core.TapZone
 import app.versoreader.shared.core.Theme
 import app.versoreader.shared.destination
@@ -176,7 +177,51 @@ class SettingsViewModelTest {
         advanceUntilIdle()
         assertTrue(core.phoneSettings.bookmarkCorner)
         assertTrue(core.phoneSettings.pageAnimation)
-        assertTrue(settingsPage(SettingsPage.Turns, settings.settings.value).rows.filterIsInstance<SettingSwitch>().all { it.checked })
+        val restored = settingsPage(SettingsPage.Turns, settings.settings.value).rows
+            .filterIsInstance<SettingSwitch>().associateBy { it.id }
+        assertTrue(restored.getValue(SettingIds.BookmarkCorner).checked)
+        assertTrue(restored.getValue(SettingIds.PageAnimation).checked)
+        assertEquals(false, restored.getValue(SettingIds.VolumeButtons).checked)
+        reader.viewModelScope.cancel()
+        settings.viewModelScope.cancel()
+    }
+
+    @Test
+    fun screenRotationKeepAwakeAndVolumeButtonsSaveAndUpdateTheReader() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val settings = SettingsViewModel(core)
+        val reader = ReaderViewModel(
+            core, FakePageDecoder(), FakeSharing(), settingsStore = settings.store,
+        )
+        reader.open("book", screen)
+        advanceUntilIdle()
+        assertEquals(Rotation.FollowPhone, core.phoneSettings.rotation)
+        assertTrue(core.phoneSettings.keepScreenOn)
+        assertFalse(core.phoneSettings.volumeButtons)
+        assertEquals(Rotation.FollowPhone, reader.state.value.settings?.rotation)
+
+        settings.onChoice(SettingIds.Rotation, "landscape")
+        settings.onToggle(SettingIds.KeepScreenOn, false)
+        settings.onToggle(SettingIds.VolumeButtons, true)
+        advanceUntilIdle()
+        assertEquals(Rotation.Landscape, core.phoneSettings.rotation)
+        assertFalse(core.phoneSettings.keepScreenOn)
+        assertTrue(core.phoneSettings.volumeButtons)
+        assertEquals(Rotation.Landscape, reader.state.value.settings?.rotation)
+        assertFalse(reader.state.value.settings?.keepScreenOn ?: true)
+        assertTrue(reader.state.value.settings?.volumeButtons ?: false)
+
+        val screenRows = settingsPage(SettingsPage.Screen, settings.settings.value).rows
+        assertEquals(false, screenRows.filterIsInstance<SettingSwitch>().single().checked)
+        assertEquals("landscape", screenRows.filterIsInstance<SettingChoice>().single().selected)
+        val turns = settingsPage(SettingsPage.Turns, settings.settings.value).rows.filterIsInstance<SettingSwitch>()
+        assertTrue(turns.single { it.id == SettingIds.VolumeButtons }.checked)
+
+        val saves = core.settingsUpdates.size
+        settings.onChoice(SettingIds.Rotation, "sideways")
+        advanceUntilIdle()
+        assertEquals(saves, core.settingsUpdates.size, "an unknown rotation is ignored")
+        assertEquals(Rotation.Landscape, core.phoneSettings.rotation)
         reader.viewModelScope.cancel()
         settings.viewModelScope.cancel()
     }
