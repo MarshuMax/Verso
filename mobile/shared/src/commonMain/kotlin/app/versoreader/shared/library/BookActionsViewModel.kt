@@ -981,10 +981,9 @@ class BookActionsViewModel(
         viewModelScope.launch {
             val requestId = core.previewLinkedDelete(targets)
             if (requestId == null) {
-                _state.update { current ->
-                    val active = current.sheet as? ActionsSheet.PendingDelete ?: return@update current
-                    if (active.token != token) current else current.copy(sheet = null)
-                }
+                val active = _state.value.sheet as? ActionsSheet.PendingDelete
+                if (active?.token != token) return@launch
+                _state.update { it.copy(sheet = null) }
                 postNotice("file-error-failed")
             } else {
                 pendingPreviews[requestId] = PendingPreview(token = token, title = title, targets = targets)

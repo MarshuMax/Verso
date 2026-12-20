@@ -42,6 +42,7 @@ import app.versoreader.shared.design.VersoConfirmation
 import app.versoreader.shared.design.VersoIcons as DesignIcons
 import app.versoreader.shared.design.VersoRow
 import app.versoreader.shared.design.VersoSheet
+import app.versoreader.shared.design.controlTarget
 import app.versoreader.shared.i18n.isolateBidi
 import app.versoreader.shared.i18n.tr
 import coil3.ImageLoader
@@ -761,8 +762,8 @@ fun BookActionsSheets(
                         )
                     } else {
                         Box(
-                            modifier = Modifier.heightIn(min = 36.dp)
-                                .clickable(role = Role.Button) { onNavigateMove(sheet.treeRoot) }
+                            modifier = controlTarget
+                                .clickable(enabled = !sheet.busy, role = Role.Button) { onNavigateMove(sheet.treeRoot) }
                                 .padding(horizontal = 6.dp),
                             contentAlignment = Alignment.Center,
                         ) {
@@ -791,8 +792,8 @@ fun BookActionsSheets(
                                 )
                             } else {
                                 Box(
-                                    modifier = Modifier.heightIn(min = 36.dp)
-                                        .clickable(role = Role.Button) { onNavigateMove(path) }
+                                    modifier = controlTarget
+                                        .clickable(enabled = !sheet.busy, role = Role.Button) { onNavigateMove(path) }
                                         .padding(horizontal = 6.dp),
                                     contentAlignment = Alignment.Center,
                                 ) {

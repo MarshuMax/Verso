@@ -863,6 +863,14 @@ class BookActionsViewModelTest {
             listOf(LinkedFileTarget.Book("k1")),
             SelectionTitle.Single("Book"),
         )
+        viewModel.dismissSheet()
+        advanceUntilIdle()
+        assertNull(viewModel.state.value.notice)
+
+        viewModel.openDeleteLinked(
+            listOf(LinkedFileTarget.Book("k1")),
+            SelectionTitle.Single("Book"),
+        )
         advanceUntilIdle()
         assertNull(viewModel.state.value.sheet)
         assertEquals("file-error-failed", viewModel.state.value.notice?.messageId)
