@@ -75,17 +75,36 @@ class DiscoveryViewModel(
         }
         viewModelScope.launch {
             core.librarySnapshot.collect { snapshot ->
-                val books = snapshot?.books?.filter { it.available }
-                val linked = books?.count { it.linked }
-                val managed = books?.let { all -> all.count { !it.linked } }
-                edit {
-                    it.copy(
-                        settings = it.settings.copy(
-                            bookCount = books?.size,
-                            linkedBooks = linked,
-                            managedBooks = managed,
-                        ),
-                    )
+                val count: Int?
+                val linked: Int?
+                val managed: Int?
+                if (snapshot == null) {
+                    count = null
+                    linked = null
+                    managed = null
+                } else {
+                    var total = 0
+                    var linkedCount = 0
+                    for (book in snapshot.books) {
+                        if (!book.available) continue
+                        total++
+                        if (book.linked) linkedCount++
+                    }
+                    count = total
+                    linked = linkedCount
+                    managed = total - linkedCount
+                }
+                val current = _state.value.settings
+                if (current.bookCount != count || current.linkedBooks != linked || current.managedBooks != managed) {
+                    edit {
+                        it.copy(
+                            settings = it.settings.copy(
+                                bookCount = count,
+                                linkedBooks = linked,
+                                managedBooks = managed,
+                            ),
+                        )
+                    }
                 }
             }
         }

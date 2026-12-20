@@ -253,18 +253,20 @@ internal class LinkedScanner(
     /** Books that had joined by name were read, or couldn't be. */
     fun onRead(remaining: Long, failed: List<LinkedFailure>, error: ImportError? = null) {
         scope.launch {
-            failed.forEach(::add)
+            val failuresChanged = failed.fold(false) { any, failure -> add(failure) || any }
             stateFlow.update {
                 val left = remaining.coerceIn(0, Int.MAX_VALUE.toLong()).toInt()
                 val total = maxOf(it.total, left)
+                val shown = if (failuresChanged) currentFailures() else it.failures
                 it.copy(
                     unread = remaining,
                     total = total,
                     read = (total - left).coerceIn(0, total),
+                    failures = shown,
+                    failed = failedTotal,
                     error = error ?: it.error,
                 )
             }
-            showFailures()
         }
     }
 
@@ -346,15 +348,17 @@ internal class LinkedScanner(
                 remember(listOf(listing), complete = false)
                 run.waiting += reply.waiting
                 run.unreadable += reply.failures.count { it.error is ImportError.Io }
-                reply.failures.forEach(::add)
-                showFailures()
+                val failuresChanged = reply.failures.fold(false) { any, failure -> add(failure) || any }
                 stateFlow.update {
                     val left = reply.unread.coerceIn(0, Int.MAX_VALUE.toLong()).toInt()
                     val total = maxOf(it.total + reply.found, left)
+                    val shown = if (failuresChanged) currentFailures() else it.failures
                     it.copy(
                         total = total,
                         unread = reply.unread,
                         read = (total - left).coerceIn(0, total),
+                        failures = shown,
+                        failed = failedTotal,
                     )
                 }
                 true
@@ -379,26 +383,32 @@ internal class LinkedScanner(
         // Files refused before were read again for the batches.
         when (val reply = library.reconcile(listings, false)) {
             is LinkedReply.Saved -> {
+                var failuresChanged = false
                 for (listing in listings) {
                     listing.documents.forEach {
                         val key = listing.folder.authority to it.id
-                        failures.remove(key)
+                        if (failures.remove(key) != null) failuresChanged = true
                         failureFolders.remove(key)
-                        if (failedKeys.remove(key)) failedTotal = (failedTotal - 1).coerceAtLeast(0)
+                        if (failedKeys.remove(key)) {
+                            failedTotal = (failedTotal - 1).coerceAtLeast(0)
+                            failuresChanged = true
+                        }
                     }
                 }
                 remember(listings, complete = true)
-                reply.failures.forEach(::add)
-                showFailures()
+                reply.failures.forEach { if (add(it)) failuresChanged = true }
                 stateFlow.update {
                     val left = reply.unread.coerceIn(0, Int.MAX_VALUE.toLong()).toInt()
                     val total = maxOf(it.total, reply.found, left)
+                    val shown = if (failuresChanged) currentFailures() else it.failures
                     it.copy(
                         running = false,
                         waiting = reply.waiting,
                         unread = reply.unread,
                         total = total,
                         read = (total - left).coerceIn(0, total),
+                        failures = shown,
+                        failed = failedTotal,
                     )
                 }
             }
@@ -426,22 +436,30 @@ internal class LinkedScanner(
         }
     }
 
-    private fun add(failure: LinkedFailure) {
+    /** Returns whether the shown failure list or total changed. */
+    private fun add(failure: LinkedFailure): Boolean {
         // Pictures, hidden files and a README aren't failed books.
         val other = failure.error == ImportError.UnsupportedFormat ||
             failure.error == ImportError.HiddenText ||
             failure.name.startsWith('.')
-        if (other) return
+        if (other) return false
         val key = failure.authority to failure.id
         val origins = listedIn[key].orEmpty().toSet()
         if (!failedKeys.add(key)) {
             failureFolders.getOrPut(key) { HashSet() }.addAll(origins)
-            if (failures.containsKey(key)) failures[key] = bounded(failure)
-            return
+            if (failures.containsKey(key)) {
+                val next = bounded(failure)
+                if (failures[key] != next) {
+                    failures[key] = next
+                    return true
+                }
+            }
+            return false
         }
         failedTotal += 1
         failureFolders[key] = origins.toMutableSet()
         if (failures.size < LinkedScan.MAX_FAILURES) failures[key] = bounded(failure)
+        return true
     }
 
     private fun bounded(failure: LinkedFailure): LinkedFailure {
@@ -451,9 +469,8 @@ internal class LinkedScanner(
         return failure.copy(name = name.substring(0, end) + "…")
     }
 
-    private fun showFailures() = stateFlow.update {
-        it.copy(failures = failures.values.take(LinkedScan.MAX_FAILURES), failed = failedTotal)
-    }
+    private fun currentFailures(): List<LinkedFailure> =
+        if (failedTotal == 0) emptyList() else failures.values.take(LinkedScan.MAX_FAILURES)
 
     private fun show(folder: LinkedFolder, change: (LinkedFolderScan) -> LinkedFolderScan) = stateFlow.update { state ->
         state.copy(folders = state.folders.map { if (it.folder.uri == folder.uri) change(it) else it })

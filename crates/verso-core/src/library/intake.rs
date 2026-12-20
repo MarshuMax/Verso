@@ -801,6 +801,24 @@ pub fn metadata(path: &Path, format: BookFormat) -> anyhow::Result<Metadata> {
     }
 }
 
+/// Like [`metadata`], reusing an already-opened seekable reader when the
+/// format reader works on Rust streams (all except MuPDF-backed PDF/comics).
+pub fn metadata_from_reader<R: io::Read + io::Seek>(
+    path: &Path,
+    format: BookFormat,
+    reader: R,
+    size: u64,
+) -> anyhow::Result<Metadata> {
+    match format {
+        BookFormat::Epub => super::epub::read_metadata_from_reader(reader),
+        BookFormat::Fb2 => super::fb2::read_metadata_from_reader(reader),
+        BookFormat::Text => super::text::read_metadata_from_reader(reader),
+        BookFormat::Markdown => crate::markdown::read_metadata_from_reader(path, reader, size),
+        BookFormat::Pdf => super::pdf::read_metadata(path),
+        BookFormat::Comic => super::comic::read_metadata(path),
+    }
+}
+
 /// Renames `part` to `name` in `dir`, or `Name (2).<ext>`, `Name (3).<ext>`, …
 /// on a clash (including an orphan `.sdr` sidecar), never overwriting.
 /// Returns the final path.

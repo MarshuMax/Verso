@@ -417,12 +417,7 @@ impl LibraryIndex {
                 || pending_moves.get(&b.path).copied() == Some(&b.stamp)
         });
         let mut old_paths = HashMap::new();
-        let mut by_content = HashMap::new();
-        let mut used = HashSet::new();
         for (i, b) in self.books.iter_mut().enumerate() {
-            used.insert(b.id.clone());
-            used.insert(b.annotation_id.clone());
-            used.insert(b.legacy_id.clone());
             if !source::is_linked(&b.path) {
                 continue;
             }
@@ -430,17 +425,12 @@ impl LibraryIndex {
                 b.available = false;
             }
             old_paths.insert(b.path.clone(), i);
-            if !b.fingerprint.is_empty() {
-                by_content.entry(b.fingerprint.clone()).and_modify(|v| *v = None).or_insert(Some(i));
-            }
         }
-        let mut multiple = HashSet::new();
-        let mut seen = HashSet::new();
-        for (_, book) in incoming {
-            if !seen.insert(&book.fingerprint) {
-                multiple.insert(&book.fingerprint);
-            }
-        }
+        // Built lazily: in-place updates for books already added by name never
+        // need content matching or fresh IDs.
+        let mut by_content: Option<HashMap<String, Option<usize>>> = None;
+        let mut used: Option<HashSet<String>> = None;
+        let mut multiple: Option<HashSet<&String>> = None;
         let mut ids = Vec::with_capacity(incoming.len());
         for (old, book) in incoming {
             let mut next = book.clone();
@@ -461,6 +451,25 @@ impl LibraryIndex {
             if !book.id.is_empty() {
                 continue;
             }
+            let by_content = by_content.get_or_insert_with(|| {
+                let mut map = HashMap::new();
+                for (i, b) in self.books.iter().enumerate() {
+                    if source::is_linked(&b.path) && !b.fingerprint.is_empty() {
+                        map.entry(b.fingerprint.clone()).and_modify(|v| *v = None).or_insert(Some(i));
+                    }
+                }
+                map
+            });
+            let multiple = multiple.get_or_insert_with(|| {
+                let mut dup = HashSet::new();
+                let mut seen = HashSet::new();
+                for (_, book) in incoming {
+                    if !seen.insert(&book.fingerprint) {
+                        dup.insert(&book.fingerprint);
+                    }
+                }
+                dup
+            });
             let same = old.as_ref().and_then(|path| old_paths.get(path)).copied().or_else(|| {
                 if multiple.contains(&book.fingerprint) {
                     return None;
@@ -478,7 +487,16 @@ impl LibraryIndex {
             } else {
                 // A replacement gets its own display path and both new ids,
                 // even for identical names, sizes or embedded identifiers.
-                let id = fresh_id(&next, &used);
+                let used = used.get_or_insert_with(|| {
+                    let mut set = HashSet::with_capacity(self.books.len() * 3);
+                    for b in &self.books {
+                        set.insert(b.id.clone());
+                        set.insert(b.annotation_id.clone());
+                        set.insert(b.legacy_id.clone());
+                    }
+                    set
+                });
+                let id = fresh_id(&next, used);
                 used.insert(id.clone());
                 next.annotation_id = id.clone();
                 next.id = id.clone();

@@ -210,11 +210,11 @@ pub(super) fn preview(discovery: &mut Discovery, request: u64, items: Vec<Linked
 }
 
 pub(super) fn confirm(discovery: &mut Discovery, plan: DeletePlan) -> OpResult<FileOutcome> {
-    let links = &discovery.links;
-    let mut directory = directory_of(links)?;
+    let links = discovery.links.clone();
+    let mut directory = directory_of(&links)?;
     let source = source_of(discovery)?;
     let index = discovery.worker.current_for_edit().map_err(failed)?;
-    let check = Check::new(links, &index, &directory, &source, &plan.chosen)?;
+    let check = Check::new(&links, &index, &directory, &source, &plan.chosen)?;
     let mut failures = Vec::new();
     let mut removed = Vec::new();
     let mut changes = Vec::new();
@@ -241,8 +241,8 @@ pub(super) fn confirm(discovery: &mut Discovery, plan: DeletePlan) -> OpResult<F
     }
     let mut error = None;
     if !deleted_ids.is_empty() {
-        discovery.queue.retain(|job| directory.routes.contains_key(&job.path));
-        error = Discovery::persist(links, &directory).err().map(failed);
+        discovery.retain_queue(|path| directory.routes.contains_key(path));
+        error = Discovery::persist(&links, &directory).err().map(failed);
         discovery.worker.apply_sync(changes);
     }
     Ok(FileOutcome {

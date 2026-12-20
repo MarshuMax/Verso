@@ -754,12 +754,12 @@ fn reading_is_tried_again_after_timeouts_and_goes_on_after_a_stop_or_a_restart()
     let files = Files::new();
     app.set_book_source(Some(files.clone())).unwrap();
     let library = app.library().unwrap();
-    // Times out once for its content, then (after both reads) for its cover.
+    // Times out once for its content, then for its cover (content reads metadata in one open).
     let late = files.book("late.epub", "library3.epub");
-    files.errors.lock_unpoisoned().insert("late.epub".into(), [libc::ETIMEDOUT, 0, 0, libc::ETIMEDOUT].into());
+    files.errors.lock_unpoisoned().insert("late.epub".into(), [libc::ETIMEDOUT, 0, libc::ETIMEDOUT].into());
     let book = update(&library, vec![part("a", vec![late])]).remove(0);
     until("a cover at the second try", || matches!(by_id(&library, &book.id).cover, Cover::Ready(_)));
-    assert_eq!(files.opens("late.epub"), 5);
+    assert_eq!(files.opens("late.epub"), 4);
 
     // One that never answers is left after a few tries, by name.
     let dead = files.book("dead.epub", "library2.epub");
@@ -1285,4 +1285,87 @@ fn collections_follow_a_linked_books_id_through_a_move_and_unlink_reconnect() {
     assert_eq!(summaries(&library)[0].id, collection_id);
     assert_eq!(summaries(&library)[0].available_count, 1);
     assert_eq!(app.store.collections().unwrap()[0].books, vec![book.id]);
+}
+
+#[test]
+fn a_newly_listed_book_opens_once_without_a_date_query_and_checks_size() {
+    struct CountingProvider {
+        reader_bytes: Vec<u8>,
+        other_bytes: Vec<u8>,
+        opens: AtomicUsize,
+        checks: AtomicUsize,
+        swap_stale: std::sync::atomic::AtomicBool,
+    }
+    impl BookSource for CountingProvider {
+        fn open_book(&self, _: String, id: String) -> i32 {
+            self.opens.fetch_add(1, Ordering::SeqCst);
+            let mut tmp = tempfile::tempfile().unwrap();
+            let bytes = if id == "stale" && self.swap_stale.load(Ordering::SeqCst) {
+                &self.other_bytes
+            } else {
+                &self.reader_bytes
+            };
+            std::io::Write::write_all(&mut tmp, bytes).unwrap();
+            std::io::Seek::seek(&mut tmp, std::io::SeekFrom::Start(0)).unwrap();
+            tmp.into_raw_fd()
+        }
+        fn modified_ms(&self, _: String, _: String) -> Option<u64> {
+            self.checks.fetch_add(1, Ordering::SeqCst);
+            Some(500)
+        }
+        fn root_document(&self, _: String) -> ProviderDocumentReply {
+            ProviderDocumentReply { document: None, problem: Some(ProviderProblem::Unsupported) }
+        }
+        fn document_children(&self, _: String, _: String) -> ProviderListing {
+            ProviderListing { documents: Vec::new(), problem: Some(ProviderProblem::Unsupported) }
+        }
+        fn create_folder(&self, _: String, _: String, _: String) -> ProviderMutation {
+            ProviderMutation { document_id: None, problem: Some(ProviderProblem::Unsupported) }
+        }
+        fn rename_document(&self, _: String, _: String, _: String) -> ProviderMutation {
+            ProviderMutation { document_id: None, problem: Some(ProviderProblem::Unsupported) }
+        }
+        fn delete_original_book(&self, _: String, _: crate::ProviderDocument) -> crate::ProviderMutation {
+            unreachable!()
+        }
+        fn move_document(&self, _: String, _: String, _: String, _: String) -> ProviderMutation {
+            ProviderMutation { document_id: None, problem: Some(ProviderProblem::Unsupported) }
+        }
+    }
+
+    let reader_bytes = std::fs::read(fixture("reader.epub")).unwrap();
+    let other_bytes = std::fs::read(fixture("images.epub")).unwrap();
+    assert_ne!(reader_bytes.len(), other_bytes.len());
+    let provider = Arc::new(CountingProvider {
+        reader_bytes: reader_bytes.clone(),
+        other_bytes,
+        opens: AtomicUsize::new(0),
+        checks: AtomicUsize::new(0),
+        swap_stale: std::sync::atomic::AtomicBool::new(false),
+    });
+    let (_, app) = test_app(TestWaker::new());
+    let library = app.library().unwrap();
+    wait_event(&library, |e| matches!(e, LibraryEvent::Snapshot { .. }));
+    app.set_book_source(Some(provider.clone())).unwrap();
+
+    // Fresh dated EPUB: read_next opens it once, reuses the descriptor for metadata,
+    // and skips the redundant modified_ms IPC query.
+    let fresh = update(&library, vec![listing("a", vec![doc("fresh", "fresh.epub")])]).remove(0);
+    let fresh = by_id(&library, &fresh.id);
+    assert!(!fresh.metadata_pending);
+    assert_eq!(provider.opens.load(Ordering::SeqCst), 1);
+    assert_eq!(provider.checks.load(Ordering::SeqCst), 0);
+
+    // If the file's size changes before background reading, fstat catches it without
+    // modified_ms IPC: the entry stays pending and is marked changed for the next open.
+    provider.swap_stale.store(true, Ordering::SeqCst);
+    let mut stale_doc = doc("stale", "stale.epub");
+    stale_doc.size = Some(provider.other_bytes.len() as u64 + 1);
+    let batch = join(&library, vec![listing("b", vec![stale_doc])], false);
+    let stale_id = batch.books[0].id.clone();
+    until("stale book marked changed", || {
+        matches!(check_linked(&library, &stale_id), crate::library::LinkedBookCheck::Changed { .. })
+    });
+    assert!(by_id(&library, &stale_id).metadata_pending);
+    assert_eq!(provider.checks.load(Ordering::SeqCst), 0);
 }

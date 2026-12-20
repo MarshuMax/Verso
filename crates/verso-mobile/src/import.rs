@@ -4,7 +4,7 @@
 //! library worker's add.
 
 use std::fs::File;
-use std::io::{Read, Write};
+use std::io::{Cursor, Read, Seek, SeekFrom, Write};
 use std::path::Path;
 
 use verso_core::library::Book;
@@ -185,31 +185,81 @@ pub(crate) fn linked_name(name: &str, size: Option<u64>, text: &TextFiles) -> Re
 /// Reads a linked book's entry for the library worker without making a copy:
 /// first what refuses it cheaply, then its metadata and its fingerprint.
 pub(crate) fn linked_book(path: &Path, text: &TextFiles, stopped: &dyn Fn() -> bool) -> Result<Book, Unread> {
+    linked_book_inner(path, text, stopped, None)
+}
+
+/// Like [`linked_book`], for a freshly listed book whose route size is checked
+/// locally from `fstat` without a separate provider `modified_ms` query.
+pub(crate) fn linked_book_unchecked(
+    path: &Path,
+    text: &TextFiles,
+    stopped: &dyn Fn() -> bool,
+    expected_size: u64,
+) -> Result<Book, Unread> {
+    linked_book_inner(path, text, stopped, Some(expected_size))
+}
+
+fn linked_book_inner(
+    path: &Path,
+    text: &TextFiles,
+    stopped: &dyn Fn() -> bool,
+    expected_size: Option<u64>,
+) -> Result<Book, Unread> {
     let refused = Unread::Refused;
     let name = path.file_name().unwrap_or_default().to_string_lossy();
     let format = BookFormat::from_path(path).ok_or(refused(ImportError::UnsupportedFormat))?;
-    let mut reader = source::open(path).map_err(unread)?;
+    let mut reader =
+        if expected_size.is_some() { source::open_unchecked(path) } else { source::open(path) }.map_err(unread)?;
     // The file's own size, whatever the provider listed.
-    linked_name(&name, Some(reader.size().map_err(unread)?), text).map_err(refused)?;
+    let file_size = reader.size().map_err(unread)?;
+    if let Some(expected) = expected_size
+        && file_size != expected
+    {
+        return Err(Unread::Provider(source::stale("the document changed since it was listed")));
+    }
+    linked_name(&name, Some(file_size), text).map_err(refused)?;
     let mut buf = Vec::with_capacity(CHUNK);
-    let mut next = |buf: &mut Vec<u8>| {
+    let next = |reader: &mut source::Reader, buf: &mut Vec<u8>| {
         buf.clear();
         reader.by_ref().take(CHUNK as u64).read_to_end(buf).map_err(unread)
     };
-    next(&mut buf)?;
+    next(&mut reader, &mut buf)?;
     intake::sniff(format, &name, &buf).map_err(|e| refused(map_intake(e)))?;
-    let metadata = intake::metadata(path, format).map_err(|e| unparsed(format, e))?;
+    // Reuse the open descriptor for formats that read from Rust streams; small
+    // files that fit in the first chunk skip seeking and re-reading altogether.
+    let whole_in_buf = (buf.len() as u64) == file_size;
+    let metadata = if whole_in_buf && !matches!(format, BookFormat::Pdf | BookFormat::Comic) {
+        intake::metadata_from_reader(path, format, Cursor::new(&buf), file_size)
+    } else if !matches!(format, BookFormat::Pdf | BookFormat::Comic) {
+        reader.seek(SeekFrom::Start(0)).map_err(unread)?;
+        intake::metadata_from_reader(path, format, &mut reader, file_size)
+    } else {
+        intake::metadata(path, format)
+    }
+    .map_err(|e| unparsed(format, e))?;
     let mut size = 0;
     let mut hasher = Hasher::new();
-    while !buf.is_empty() {
+    if whole_in_buf {
         if stopped() {
             return Err(Unread::Stopped);
         }
-        size += buf.len() as u64;
-        // It may still be growing.
+        size = buf.len() as u64;
         check_size(format, &name, size).map_err(refused)?;
         hasher.update(&buf);
-        next(&mut buf)?;
+    } else {
+        if !matches!(format, BookFormat::Pdf | BookFormat::Comic) {
+            reader.seek(SeekFrom::Start(buf.len() as u64)).map_err(unread)?;
+        }
+        while !buf.is_empty() {
+            if stopped() {
+                return Err(Unread::Stopped);
+            }
+            size += buf.len() as u64;
+            // It may still be growing.
+            check_size(format, &name, size).map_err(refused)?;
+            hasher.update(&buf);
+            next(&mut reader, &mut buf)?;
+        }
     }
     let mut book = intake::library_book(path, metadata, hasher.finish()).map_err(|e| refused(map_intake(e)))?;
     book.stamp.size = size;

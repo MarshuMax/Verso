@@ -63,9 +63,13 @@ pub fn normalize_bytes(bytes: &[u8]) -> Result<&str> {
 pub fn read_file(path: &Path) -> Result<String> {
     let file = crate::library::source::open(path)?;
     let size = file.size()?;
+    read_file_from_reader(file, size)
+}
+
+fn read_file_from_reader<R: Read>(reader: R, size: u64) -> Result<String> {
     ensure!(size <= MAX_BYTES as u64, "Markdown file exceeds {MAX_BYTES} bytes");
     let mut bytes = Vec::with_capacity(size.min(MAX_BYTES as u64) as usize);
-    file.take(MAX_BYTES as u64 + 1).read_to_end(&mut bytes)?;
+    reader.take(MAX_BYTES as u64 + 1).read_to_end(&mut bytes)?;
     let had_bom = bytes.starts_with(&[0xEF, 0xBB, 0xBF]);
     normalize_bytes(&bytes)?;
     if had_bom {
@@ -192,6 +196,12 @@ fn validated_cover_for_metadata(book_path: Option<&Path>, raw_cover: &str) -> Op
 /// final filename after renaming.
 pub fn read_metadata(path: &Path) -> Result<Metadata> {
     let input = read_file(path)?;
+    Ok(extract_metadata(Some(path), &input))
+}
+
+/// Reads metadata from an already-opened Markdown reader of known `size`.
+pub fn read_metadata_from_reader<R: Read>(path: &Path, reader: R, size: u64) -> Result<Metadata> {
+    let input = read_file_from_reader(reader, size)?;
     Ok(extract_metadata(Some(path), &input))
 }
 

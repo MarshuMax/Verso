@@ -186,20 +186,52 @@ impl Caller<'_> {
     }
 }
 
+type ProviderJob = Box<dyn FnOnce() + Send>;
+
 #[derive(Clone)]
 struct Provider {
     prefix: PathBuf,
     opener: Arc<dyn Opener>,
     calls: Arc<Calls>,
+    idle: Arc<Mutex<Vec<mpsc::Sender<ProviderJob>>>>,
 }
 
 impl Provider {
     fn new(prefix: PathBuf, opener: Arc<dyn Opener>) -> Self {
-        Self { prefix, opener, calls: Arc::default() }
+        Self { prefix, opener, calls: Arc::default(), idle: Arc::default() }
     }
 
-    /// Runs `call` on a thread of its own. What a call left behind returns
-    /// too late is dropped with its reply, which closes a descriptor.
+    fn dispatch(&self, mut job: ProviderJob) -> io::Result<()> {
+        loop {
+            let worker = self.idle.lock_unpoisoned().pop();
+            let Some(tx) = worker else { break };
+            match tx.send(job) {
+                Ok(()) => return Ok(()),
+                Err(mpsc::SendError(unsent)) => job = unsent,
+            }
+        }
+        let idle = self.idle.clone();
+        std::thread::Builder::new().name("verso-source".into()).spawn(move || {
+            job();
+            let (tx, rx) = mpsc::channel::<ProviderJob>();
+            loop {
+                {
+                    let mut pool = idle.lock_unpoisoned();
+                    if pool.len() >= CALLS {
+                        return;
+                    }
+                    pool.push(tx.clone());
+                }
+                let Ok(next) = rx.recv() else { return };
+                next();
+            }
+        })?;
+        Ok(())
+    }
+
+    /// Runs `call` on a pooled worker thread (spawned only when none is idle,
+    /// so hung calls stay isolated behind their slot). What a call left behind
+    /// returns too late is dropped with its reply, which closes a descriptor.
     fn ask<T: Send + 'static>(
         &self,
         caller: Caller,
@@ -211,10 +243,10 @@ impl Provider {
         }
         let opener = self.opener.clone();
         let (tx, rx) = mpsc::channel();
-        std::thread::Builder::new().name("verso-source".into()).spawn(move || {
+        self.dispatch(Box::new(move || {
             let _place = place;
             let _ = tx.send(call(&*opener));
-        })?;
+        }))?;
         let asked = Instant::now();
         loop {
             if caller.stopped() {
@@ -233,11 +265,11 @@ impl Provider {
 
     /// The book's descriptor, checked unless it is a stream, whose length
     /// isn't known yet.
-    fn open(&self, path: &Path, caller: Caller) -> io::Result<File> {
+    fn open(&self, path: &Path, caller: Caller, verify: bool) -> io::Result<File> {
         let path = path.to_owned();
         self.ask(caller, move |opener| {
             let file = opener.open(&path)?;
-            if is_seekable(&file) {
+            if verify && is_seekable(&file) {
                 opener.check(&path, file.metadata()?.len(), false)?;
             }
             Ok(file)
@@ -352,6 +384,13 @@ pub fn open(path: &Path) -> io::Result<Reader> {
     if is_linked(path) { SOURCES.open(path) } else { File::open(path).map(Reader::File) }
 }
 
+/// Opens the book at `path` without calling [`Opener::check`]. For background
+/// metadata reading of a newly listed book whose route size the caller checks
+/// from the returned descriptor; the reader always calls [`open`] or [`hold`].
+pub fn open_unchecked(path: &Path) -> io::Result<Reader> {
+    if is_linked(path) { SOURCES.open_with(path, false) } else { File::open(path).map(Reader::File) }
+}
+
 /// A descriptor an engine may own, read by position only. None for an
 /// ordinary path, which engines open themselves.
 pub fn descriptor(path: &Path) -> io::Result<Option<OwnedFd>> {
@@ -403,22 +442,26 @@ impl Sources {
     }
 
     fn open(&self, path: &Path) -> io::Result<Reader> {
+        self.open_with(path, true)
+    }
+
+    fn open_with(&self, path: &Path, verify: bool) -> io::Result<Reader> {
         if let Some(file) = self.held(path)? {
             return Ok(Reader::Held { file, at: 0 });
         }
-        seekable(self.provider(path)?.open(path, Caller::Background(&|| false))?).map(Reader::File)
+        seekable(self.provider(path)?.open(path, Caller::Background(&|| false), verify)?).map(Reader::File)
     }
 
     fn descriptor(&self, path: &Path) -> io::Result<OwnedFd> {
         match self.held(path)? {
             Some(file) => Ok(file.try_clone()?.into()),
-            None => Ok(seekable(self.provider(path)?.open(path, Caller::Background(&|| false))?)?.into()),
+            None => Ok(seekable(self.provider(path)?.open(path, Caller::Background(&|| false), true)?)?.into()),
         }
     }
 
     fn hold(&'static self, path: &Path, staging: &Staging, stop: &AtomicBool) -> io::Result<Held> {
         let provider = self.provider(path)?;
-        let mut file = provider.open(path, Caller::Reader(stop))?;
+        let mut file = provider.open(path, Caller::Reader(stop), true)?;
         let staged = !is_seekable(&file);
         if staged {
             file = stage(file, staging, stop)?;

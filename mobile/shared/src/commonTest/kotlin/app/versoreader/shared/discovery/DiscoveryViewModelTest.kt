@@ -17,6 +17,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
@@ -363,6 +364,51 @@ class DiscoveryViewModelTest {
         )
         runCurrent()
         assertNull(viewModel.state.value.importStatus)
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun snapshotsWithUnchangedBookCountsDoNotEmit() = runTest(dispatcher) {
+        val core = FakeVersoCore().apply {
+            linkedFoldersList += folder
+            librarySnapshot.value = LibrarySnapshot(
+                revision = 1,
+                partial = false,
+                cached = false,
+                books = listOf(book("a", linked = true)),
+            )
+        }
+        val viewModel = DiscoveryViewModel(core, FakeImporter())
+        advanceUntilIdle()
+        var emissions = 0
+        val job = launch { viewModel.state.collect { emissions++ } }
+        runCurrent()
+        val before = emissions
+
+        core.librarySnapshot.value = LibrarySnapshot(
+            revision = 2,
+            partial = false,
+            cached = false,
+            books = listOf(book("a", linked = true)),
+        )
+        runCurrent()
+        assertEquals(before, emissions)
+
+        core.librarySnapshot.value = LibrarySnapshot(
+            revision = 3,
+            partial = false,
+            cached = false,
+            books = listOf(
+                book("a", linked = true),
+                book("b", linked = false),
+            ),
+        )
+        runCurrent()
+        assertEquals(before + 1, emissions)
+        assertEquals(2, viewModel.state.value.settings.bookCount)
+        assertEquals(1, viewModel.state.value.settings.linkedBooks)
+        assertEquals(1, viewModel.state.value.settings.managedBooks)
+        job.cancel()
         viewModel.viewModelScope.cancel()
     }
 }

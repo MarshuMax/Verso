@@ -248,7 +248,11 @@ pub fn refuse_drm(path: &Path) -> Result<()> {
 /// FUSE round trip on the Kindle) unbuffered. A seek drops the buffer, so
 /// each entry read refills it.
 pub(super) fn open(path: &Path) -> Result<ZipArchive<BufReader<source::Reader>>> {
-    let zip = ZipArchive::new(BufReader::with_capacity(BUFFER, source::open(path)?))?;
+    open_reader(source::open(path)?)
+}
+
+fn open_reader<R: Read + Seek>(reader: R) -> Result<ZipArchive<BufReader<R>>> {
+    let zip = ZipArchive::new(BufReader::with_capacity(BUFFER, reader))?;
     ensure!(zip.len() <= 50_000, "too many EPUB entries");
     Ok(zip)
 }
@@ -271,7 +275,12 @@ pub(super) fn package<R: Read + Seek>(zip: &mut ZipArchive<R>) -> Result<(String
 /// from the filename. Callers reading a temporary `.part` file fill the title
 /// from the final filename after renaming.
 pub fn read_metadata(path: &Path) -> Result<Metadata> {
-    let mut zip = open(path)?;
+    read_metadata_from_reader(source::open(path)?)
+}
+
+/// Reads package metadata from an already-opened seekable EPUB reader.
+pub fn read_metadata_from_reader<R: Read + Seek>(reader: R) -> Result<Metadata> {
+    let mut zip = open_reader(reader)?;
     let (package_path, package) = package(&mut zip)?;
     let mut result = Metadata { synopsis: Some(false), version: Metadata::VERSION, ..Metadata::default() };
     let mut cover_id = "";

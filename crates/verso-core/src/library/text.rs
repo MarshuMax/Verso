@@ -43,8 +43,11 @@ fn encoding(head: &[u8], whole: bool) -> Result<&'static Encoding> {
 }
 
 /// Streams the file's decoded text to `visit` until it returns false.
-fn decode(path: &Path, mut visit: impl FnMut(&str) -> bool) -> Result<()> {
-    let mut file = crate::library::source::open(path)?;
+fn decode(path: &Path, visit: impl FnMut(&str) -> bool) -> Result<()> {
+    decode_reader(crate::library::source::open(path)?, visit)
+}
+
+fn decode_reader<R: Read>(mut file: R, mut visit: impl FnMut(&str) -> bool) -> Result<()> {
     let mut chunk = Vec::with_capacity(PROBE);
     (&mut file).take(PROBE as u64).read_to_end(&mut chunk)?;
     let mut last = chunk.len() < PROBE;
@@ -74,8 +77,13 @@ pub fn read(path: &Path) -> Result<Metadata> {
 
 /// [`read`] without the title (an upload's `.part` file has the wrong name).
 pub fn read_metadata(path: &Path) -> Result<Metadata> {
+    read_metadata_from_reader(crate::library::source::open(path)?)
+}
+
+/// Reads plain-text metadata from an already-opened reader.
+pub fn read_metadata_from_reader<R: Read>(reader: R) -> Result<Metadata> {
     let (mut length, mut space, mut sample) = (0u64, false, String::new());
-    decode(path, |text| {
+    decode_reader(reader, |text| {
         for c in text.chars() {
             let blank = c.is_ascii_whitespace();
             if !(blank && space) {

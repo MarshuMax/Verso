@@ -816,6 +816,7 @@ fn reconcile_folder_update(
     let mut queue_moves = HashMap::new();
     apply_route_moves(index, &route_moves, &mut incoming, &mut queue_moves);
     repath_queue(&mut discovery.queue, &queue_moves);
+    discovery.rebuild_queued();
     if !missing.is_empty() {
         source.rescan();
     }
@@ -1485,6 +1486,7 @@ fn execute_move_plans(
             let mut queue_moves = HashMap::new();
             apply_route_moves(&index, &moves, &mut incoming, &mut queue_moves);
             repath_queue(&mut discovery.queue, &queue_moves);
+            discovery.rebuild_queued();
             edits.push(LinkedFileEdit {
                 target: plan.target.clone(),
                 result: LinkedFileTarget::Book { id: book_id.clone() },

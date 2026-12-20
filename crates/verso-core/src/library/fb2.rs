@@ -20,7 +20,7 @@ use anyhow::{Context, Result, bail, ensure};
 use base64::Engine;
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::{Reader, XmlVersion};
-use std::io::{BufRead, BufReader, Read};
+use std::io::{BufRead, BufReader, Read, Seek};
 use std::path::Path;
 
 /// The most XML read from an FB2, zipped or not.
@@ -42,8 +42,12 @@ const CREATOR_LIMIT: usize = 100;
 /// entry of a zipped one (a file starting with a ZIP header), at most
 /// [`XML_LIMIT`] bytes of it.
 fn with_xml<T>(path: &Path, read: impl FnOnce(&mut dyn BufRead) -> Result<T>) -> Result<T> {
+    with_xml_reader(super::source::open(path)?, read)
+}
+
+fn with_xml_reader<R: Read + Seek, T>(reader: R, read: impl FnOnce(&mut dyn BufRead) -> Result<T>) -> Result<T> {
     // Told by content, not by name: an upload's `.part` file has neither.
-    let mut file = BufReader::with_capacity(BUFFER, super::source::open(path)?);
+    let mut file = BufReader::with_capacity(BUFFER, reader);
     if !file.fill_buf()?.starts_with(b"PK\x03\x04") {
         return read(&mut file.take(XML_LIMIT));
     }
@@ -61,6 +65,11 @@ fn with_xml<T>(path: &Path, read: impl FnOnce(&mut dyn BufRead) -> Result<T>) ->
 /// name (an upload's `.part` file has the wrong one).
 pub fn read_metadata(path: &Path) -> Result<Metadata> {
     with_xml(path, |xml| Ok(walk(xml, Pass::Metadata)?.metadata))
+}
+
+/// Reads FB2 metadata from an already-opened seekable reader.
+pub fn read_metadata_from_reader<R: Read + Seek>(reader: R) -> Result<Metadata> {
+    with_xml_reader(reader, |xml| Ok(walk(xml, Pass::Metadata)?.metadata))
 }
 
 /// [`read_metadata`] with an empty title filled from the file name.
