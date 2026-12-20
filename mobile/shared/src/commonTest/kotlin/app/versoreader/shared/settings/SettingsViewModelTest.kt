@@ -82,7 +82,7 @@ class SettingsViewModelTest {
 
         // A change on a Settings page shows in the quick sheet's model.
         settings.onRange(SettingIds.TextSize, 14)
-        settings.onChoice(SettingIds.Typeface, "Noto Serif")
+        settings.setFont("Noto Serif")
         advanceUntilIdle()
         assertEquals(14f, core.phoneSettings.typography.sizePt)
         assertEquals("Noto Serif", core.phoneSettings.typography.font)
@@ -238,6 +238,68 @@ class SettingsViewModelTest {
         settings.close()
         assertNull(settings.state.value.page)
         assertEquals(0, settings.state.value.depth)
+
+        reader.viewModelScope.cancel()
+        settings.viewModelScope.cancel()
+    }
+
+    @Test
+    fun typefacePageReturnsToItsOriginFromSettingsAndTheReader() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val settings = SettingsViewModel(core)
+        fun top(reader: Boolean = false, page: SettingsPage? = settings.state.value.page) =
+            destination(
+                Tab.Home, group = false, search = false, stats = false, details = false,
+                reader = reader, dictionaries = false, settings = page,
+            )
+
+        // From Settings: Reading -> Text -> Typeface, and Back returns to Text.
+        settings.openRoot()
+        advanceUntilIdle()
+        settings.openPage(SettingsPage.Reading)
+        settings.openPage(SettingsPage.Text)
+        settings.openPage(SettingsPage.Typeface)
+        assertEquals(
+            listOf(SettingsPage.Root, SettingsPage.Reading, SettingsPage.Text, SettingsPage.Typeface),
+            settings.state.value.path,
+        )
+        assertEquals(Destination.Settings, top())
+        settings.setFont("Noto Serif")
+        advanceUntilIdle()
+        assertEquals("Noto Serif", core.phoneSettings.typography.font)
+        settings.back()
+        assertEquals(
+            listOf(SettingsPage.Root, SettingsPage.Reading, SettingsPage.Text),
+            settings.state.value.path,
+        )
+        assertEquals(SettingsPage.Text, settings.state.value.page)
+
+        // From the reader: the quick sheet opens Typeface directly and Back returns to the book.
+        settings.close()
+        val reader = ReaderViewModel(
+            core, FakePageDecoder(), FakeSharing(), settingsStore = settings.store,
+        )
+        reader.open("book", screen)
+        advanceUntilIdle()
+        reader.openSettingsSheet()
+        advanceUntilIdle()
+        assertEquals(ReaderSheet.Settings, reader.state.value.sheet)
+
+        reader.dismissSheet()
+        settings.openTypeface()
+        advanceUntilIdle()
+        assertEquals(listOf(SettingsPage.Typeface), settings.state.value.path)
+        assertEquals(SettingsOrigin(fromReader = true), settings.state.value.origin)
+        assertNull(reader.state.value.sheet, "the quick sheet is skipped when the typeface page opens")
+        assertEquals(Destination.Settings, top(reader = reader.state.value.visible))
+        settings.setFont("Literata")
+        advanceUntilIdle()
+        assertEquals("Literata", reader.state.value.settings?.typography?.font)
+
+        settings.back()
+        assertNull(settings.state.value.page)
+        assertEquals(SettingsOrigin(), settings.state.value.origin)
+        assertEquals(Destination.Reader, top(reader = reader.state.value.visible))
 
         reader.viewModelScope.cancel()
         settings.viewModelScope.cancel()

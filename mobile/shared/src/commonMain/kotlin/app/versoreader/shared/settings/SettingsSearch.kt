@@ -184,7 +184,14 @@ internal fun settingsSearchEntries(
     fun resolveWords(id: String?): List<String> =
         id?.takeIf { it.isNotBlank() }?.let { listOf(strings.t(it)) }.orEmpty()
 
-    fun pageEntry(target: SettingsTarget, title: SettingText, row: SettingPageRow, path: List<String>, groupIcon: SettingIcon?) {
+    fun pageEntry(
+        target: SettingsTarget,
+        title: SettingText,
+        row: SettingPageRow,
+        path: List<String>,
+        groupIcon: SettingIcon?,
+        extraKeywords: List<String> = emptyList(),
+    ) {
         val name = title.resolve(strings)
         val rowName = row.name.resolve(strings)
         val aliases = if (rowName != name) listOf(rowName) else emptyList()
@@ -195,7 +202,7 @@ internal fun settingsSearchEntries(
             path = path,
             icon = groupIcon,
             value = row.searchValue(strings),
-            keywords = resolveWords(row.words),
+            keywords = (resolveWords(row.words) + extraKeywords).distinct(),
         )
     }
 
@@ -217,7 +224,12 @@ internal fun settingsSearchEntries(
     fun addPage(page: SettingsPage, parentPath: List<String>, groupIcon: SettingIcon?, linkRow: SettingPageRow) {
         if (!seen.add(page.id)) return
         val data = settingsPage(page, settings, fonts, origin, language, version, discovery)
-        pageEntry(SettingsTarget.Page(page), data.title, linkRow, parentPath, groupIcon)
+        val extraKeywords = if (page == SettingsPage.Typeface) {
+            typefaceChoices(fonts, settings?.typography?.font.orEmpty()).map { it.name }
+        } else {
+            emptyList()
+        }
+        pageEntry(SettingsTarget.Page(page), data.title, linkRow, parentPath, groupIcon, extraKeywords)
         val childPath = parentPath + data.title.resolve(strings)
         for (row in data.rows) {
             when (row) {

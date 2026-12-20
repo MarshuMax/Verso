@@ -45,7 +45,6 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.versoreader.shared.core.AnnotationItem
-import app.versoreader.shared.core.BookFont
 import app.versoreader.shared.core.ContentsEntry
 import app.versoreader.shared.core.PhoneSettings
 import app.versoreader.shared.core.ReaderContents
@@ -55,7 +54,6 @@ import app.versoreader.shared.core.Theme
 import app.versoreader.shared.design.PaperPreviewChoices
 import app.versoreader.shared.design.VersoControlLabel
 import app.versoreader.shared.settings.readingTheme
-import app.versoreader.shared.design.VersoMenu
 import app.versoreader.shared.design.VersoRange
 import app.versoreader.shared.design.VersoRow
 import app.versoreader.shared.design.VersoStepper
@@ -76,7 +74,7 @@ internal fun ReaderSheetsHost(
     onGoToPage: (String) -> Boolean,
     onGoToPercent: (String) -> Boolean,
     onThemeChange: (Theme) -> Unit,
-    onFontChange: (String) -> Unit,
+    onTypeface: () -> Unit,
     onFontSizeStep: (Int) -> Unit,
     onMarginsChange: (Int) -> Unit,
     onLineSpacingChange: (Int) -> Unit,
@@ -115,10 +113,9 @@ internal fun ReaderSheetsHost(
             ReaderSheet.Settings -> SettingsSheet(
                 settings = state.settings,
                 appDark = state.appDark,
-                fonts = state.availableFonts,
                 fixed = state.layout?.fixed == true,
                 onThemeChange = onThemeChange,
-                onFontChange = onFontChange,
+                onTypeface = onTypeface,
                 onFontSizeStep = onFontSizeStep,
                 onMarginsChange = onMarginsChange,
                 onLineSpacingChange = onLineSpacingChange,
@@ -370,10 +367,9 @@ private fun GoToSheet(
 private fun SettingsSheet(
     settings: PhoneSettings?,
     appDark: Boolean,
-    fonts: List<BookFont>,
     fixed: Boolean,
     onThemeChange: (Theme) -> Unit,
-    onFontChange: (String) -> Unit,
+    onTypeface: () -> Unit,
     onFontSizeStep: (Int) -> Unit,
     onMarginsChange: (Int) -> Unit,
     onLineSpacingChange: (Int) -> Unit,
@@ -407,9 +403,8 @@ private fun SettingsSheet(
             else -> SettingsControls(
                 settings = settings,
                 appDark = appDark,
-                fonts = fonts,
                 onThemeChange = onThemeChange,
-                onFontChange = onFontChange,
+                onTypeface = onTypeface,
                 onFontSizeStep = onFontSizeStep,
                 onMarginsChange = onMarginsChange,
                 onLineSpacingChange = onLineSpacingChange,
@@ -427,18 +422,18 @@ private fun SettingsSheet(
 private fun SettingsControls(
     settings: PhoneSettings,
     appDark: Boolean,
-    fonts: List<BookFont>,
     onThemeChange: (Theme) -> Unit,
-    onFontChange: (String) -> Unit,
+    onTypeface: () -> Unit,
     onFontSizeStep: (Int) -> Unit,
     onMarginsChange: (Int) -> Unit,
     onLineSpacingChange: (Int) -> Unit,
 ) {
-    val currentFont = settings.typography.font
-    val fontOptions = remember(fonts, currentFont) {
-        (fonts.map { it.name } + currentFont).filter { it.isNotBlank() }.distinct().sorted()
-    }
-    VersoMenu(tr("reader-settings-font"), fontOptions, currentFont, { it }, onFontChange)
+    VersoRow(
+        title = tr("reader-settings-font"),
+        hint = settings.typography.font.ifBlank { "Lora" },
+        icon = app.versoreader.shared.design.VersoIcons.Typeface,
+        onClick = onTypeface,
+    )
     VersoStepper(
         label = tr("reader-settings-size"),
         value = settings.typography.sizePt.roundToInt(),

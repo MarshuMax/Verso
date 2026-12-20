@@ -97,6 +97,7 @@ import app.versoreader.shared.settings.SettingsScreen
 import app.versoreader.shared.settings.SettingsSearchScreen
 import app.versoreader.shared.settings.SettingsTarget
 import app.versoreader.shared.settings.SettingsViewModel
+import app.versoreader.shared.settings.TypefacePage
 import app.versoreader.shared.stats.StatsActions
 import app.versoreader.shared.stats.StatsScreen
 import app.versoreader.shared.stats.StatsViewModel
@@ -325,7 +326,12 @@ fun App(
                             onGoToPage = { readerViewModel.goToPage(it) },
                             onGoToPercent = { readerViewModel.goToPercent(it) },
                             onThemeChange = readerViewModel::setTheme,
-                            onFontChange = readerViewModel::setFont,
+                            onTypeface = {
+                                readerViewModel.dismissSheet()
+                                settingsViewModel.openTypeface(
+                                    fixed = readerViewModel.state.value.layout?.fixed == true,
+                                )
+                            },
                             onFontSizeStep = readerViewModel::stepFontSize,
                             onMarginsChange = readerViewModel::setMargins,
                             onLineSpacingChange = readerViewModel::setLineSpacing,
@@ -610,8 +616,8 @@ fun App(
                                             )
                                         }
                                         pages.SaveableStateProvider(settingsScrollKey(page, depth)) {
-                                            if (page == SettingsPage.Search) {
-                                                SettingsSearchScreen(
+                                            when (page) {
+                                                SettingsPage.Search -> SettingsSearchScreen(
                                                     query = settingsState.searchQuery,
                                                     focusToken = settingsState.searchFocusToken,
                                                     settings = phoneSettings,
@@ -622,8 +628,13 @@ fun App(
                                                     version = appVersion,
                                                     discovery = discoveryState.settings,
                                                 )
-                                            } else {
-                                                SettingsScreen(
+                                                SettingsPage.Typeface -> TypefacePage(
+                                                    fonts = availableFonts,
+                                                    selected = phoneSettings?.typography?.font.orEmpty(),
+                                                    onSelect = settingsViewModel::setFont,
+                                                    onBack = settingsViewModel::back,
+                                                )
+                                                else -> SettingsScreen(
                                                     page = page,
                                                     settings = phoneSettings,
                                                     fonts = availableFonts,

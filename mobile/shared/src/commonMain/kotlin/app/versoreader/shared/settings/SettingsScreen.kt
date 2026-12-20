@@ -75,7 +75,6 @@ import app.versoreader.shared.design.VersoChoices
 import app.versoreader.shared.design.VersoControlLabel
 import app.versoreader.shared.design.VersoHeader
 import app.versoreader.shared.design.VersoIcons
-import app.versoreader.shared.design.VersoMenu
 import app.versoreader.shared.design.VersoRange
 import app.versoreader.shared.design.VersoRow
 import app.versoreader.shared.design.VersoScene
@@ -451,13 +450,6 @@ private fun ChoiceRow(row: SettingChoice, strings: Strings, actions: SettingsAct
     val labels = row.options.associateWith { it.name.resolve(strings) }
     val select = { option: SettingChoiceOption -> actions.onChoice(row.id, option.value) }
     when {
-        row.look == ChoiceLook.Menu -> {
-            val selected = row.options.firstOrNull { it.value == row.selected } ?: row.options.firstOrNull() ?: return
-            VersoMenu(
-                row.name.resolve(strings), row.options, selected, labels::getValue, select,
-                Modifier.padding(top = 8.dp),
-            )
-        }
         row.look == ChoiceLook.List -> {
             if (!row.bare) VersoSection(row.name.resolve(strings))
             Column(Modifier.fillMaxWidth().selectableGroup()) {

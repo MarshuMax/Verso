@@ -24,6 +24,7 @@ enum class SettingsPage(val id: String) {
     Root("settings"),
     Reading("reading"),
     Text("text"),
+    Typeface("typeface"),
     PageLayout("layout"),
     Appearance("appearance"),
     Language("language"),
@@ -39,8 +40,8 @@ enum class SettingsPage(val id: String) {
 
 enum class SettingKind { Page, Switch, Choice, Range, Stepper, Heading, Note, Paragraph, Info, Link, Action, Folder }
 
-/** How a choice is drawn. [Menu] is for a list whose length isn't known, such as fonts. */
-enum class ChoiceLook { Chips, Menu, List, ThemeCards, PaperPreviews }
+/** How a choice is drawn. */
+enum class ChoiceLook { Chips, List, ThemeCards, PaperPreviews }
 
 enum class SettingIcon {
     BookOpen, Typeface, BookText, BookA, Palette, Languages, HelpCircle, Info, ScrollText, Heart,
@@ -382,8 +383,9 @@ fun settingsPage(
             page, key("settings-reading"), settings?.let(::readingRows).orEmpty(),
         )
         SettingsPage.Text -> SettingsPageData(
-            page, key("settings-text"), settings?.let { textRows(it, fonts) }.orEmpty(),
+            page, key("settings-text"), settings?.let(::textRows).orEmpty(),
         )
+        SettingsPage.Typeface -> SettingsPageData(page, key("reader-settings-font"), emptyList())
         SettingsPage.PageLayout -> SettingsPageData(
             page, key("settings-page-layout"), settings?.let(::layoutRows).orEmpty(),
         )
@@ -804,9 +806,8 @@ private fun creditsRows(): List<SettingRow> = listOf(
     sourceLink(),
 )
 
-private fun textRows(settings: PhoneSettings, fonts: List<BookFont>): List<SettingRow> {
+private fun textRows(settings: PhoneSettings): List<SettingRow> {
     val currentFont = settings.typography.font.ifBlank { "Lora" }
-    val fontOptions = (fonts.map { it.name } + currentFont).filter { it.isNotBlank() }.distinct().sorted()
     return listOf(
         SettingHeading(SettingIds.TextSectionPage, key("settings-section-page")),
         SettingStepper(
@@ -837,12 +838,11 @@ private fun textRows(settings: PhoneSettings, fonts: List<BookFont>): List<Setti
             words = "settings-words-paper",
         ),
         SettingHeading(SettingIds.TextSectionLetters, key("settings-section-letters")),
-        SettingChoice(
+        SettingPageRow(
             id = SettingIds.Typeface,
             name = key("reader-settings-font"),
-            options = fontOptions.map { SettingChoiceOption(it, SettingText.Raw(it)) },
-            selected = currentFont,
-            look = ChoiceLook.Menu,
+            value = SettingText.Raw(currentFont),
+            target = SettingsTarget.Page(SettingsPage.Typeface),
             words = "settings-words-typeface",
         ),
         SettingHeading(SettingIds.TextSectionLines, key("settings-section-lines")),

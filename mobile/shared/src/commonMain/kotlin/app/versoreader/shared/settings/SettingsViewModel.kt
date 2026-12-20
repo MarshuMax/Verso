@@ -111,6 +111,10 @@ class SettingsViewModel(
     fun openReading(fixed: Boolean = false) =
         show(SettingsPage.Reading, SettingsOrigin(fromReader = true, fixedPage = fixed))
 
+    /** Opens the typeface page directly, used by the reader's quick sheet. */
+    fun openTypeface(fixed: Boolean = false) =
+        show(SettingsPage.Typeface, SettingsOrigin(fromReader = true, fixedPage = fixed))
+
     /** Opens Files and discovery directly, used by Home's discovery notice. */
     fun openFilesAndDiscovery() =
         show(SettingsPage.FilesAndDiscovery, SettingsOrigin())
@@ -208,7 +212,6 @@ class SettingsViewModel(
         when (rowId) {
             SettingIds.Paper -> themeFromSettingValue(value)?.let(::setTheme)
             SettingIds.PaperDark -> themeFromSettingValue(value)?.let(::setThemeDark)
-            SettingIds.Typeface -> if (value.isNotBlank()) setFont(value)
             SettingIds.AppTheme -> appPaletteFromSettingValue(value)?.let(::setAppPalette)
             SettingIds.AppMode -> appModeFromSettingValue(value)?.let(::setAppMode)
             SettingIds.AppLanguage -> setAppLanguage(value)
@@ -271,6 +274,8 @@ class SettingsViewModel(
             mark = mark,
             origin = origin,
         )
-        if (page == SettingsPage.Text) viewModelScope.launch { store.refreshFonts() }
+        if (page == SettingsPage.Text || page == SettingsPage.Typeface) {
+            viewModelScope.launch { store.refreshFonts() }
+        }
     }
 }

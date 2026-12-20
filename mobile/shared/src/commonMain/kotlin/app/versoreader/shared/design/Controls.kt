@@ -207,40 +207,6 @@ fun <T> VersoChoices(
     }
 }
 
-/** One choice out of a list too long or too open-ended for [VersoChoices], such as fonts. */
-@Composable
-fun <T> VersoMenu(
-    label: String, options: List<T>, selected: T, name: (T) -> String, onSelect: (T) -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    var open by remember { mutableStateOf(false) }
-    Row(
-        modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically,
-    ) {
-        VersoControlLabel(label, Modifier.weight(1f))
-        Box {
-            OutlinedButton(
-                onClick = { open = true },
-                modifier = Modifier.heightIn(min = Layout.touchTarget).semantics { contentDescription = "$label, ${name(selected)}" },
-            ) { Text(name(selected), maxLines = 1, overflow = TextOverflow.Ellipsis) }
-            DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-                options.forEach { option ->
-                    DropdownMenuItem(
-                        text = { Text(name(option)) },
-                        onClick = {
-                            open = false
-                            if (option != selected) onSelect(option)
-                        },
-                        modifier = Modifier.semantics { this.selected = option == selected },
-                        trailingIcon = { if (option == selected) Icon(VersoIcons.Check, null) },
-                    )
-                }
-            }
-        }
-    }
-}
-
 @Composable
 fun VersoControlLabel(text: String, modifier: Modifier = Modifier) {
     Text(text = text, modifier = modifier, style = MaterialTheme.typography.bodyMedium)

@@ -194,7 +194,7 @@ class SettingsSearchTest {
         )
         assertEquals(
             listOf(
-                "reading|", "text|", "text|text-size", "text|paper", "text|paper-dark", "text|typeface",
+                "reading|", "text|", "text|text-size", "text|paper", "text|paper-dark", "typeface|",
                 "text|line-spacing", "layout|", "layout|margins",
                 "appearance|", "language|", "language|app-language", "appearance|theme", "appearance|mode",
                 "home-library|", "home-library|show-reading-stats", "home-library|collection-previews",
@@ -315,7 +315,7 @@ class SettingsSearchTest {
         assertEquals(listOf("text|", "text|text-size"), text.take(2))
         assertTrue("reading|" in text, "a keyword match comes after name matches")
 
-        assertEquals(listOf("text|typeface"), searchSettings(entries, "typ").take(1).map { it.key })
+        assertEquals(listOf("typeface|"), searchSettings(entries, "typ").take(1).map { it.key })
         assertEquals("text|paper", searchSettings(entries, "night").first().key)
         assertEquals(
             setOf("text|paper-dark", "appearance|mode"),
@@ -323,7 +323,7 @@ class SettingsSearchTest {
             "name matches rank before keywords",
         )
         assertEquals("text|paper", searchSettings(entries, "night").first().key)
-        assertEquals("text|typeface", searchSettings(entries, "noto").first().key)
+        assertEquals("typeface|", searchSettings(entries, "noto").first().key)
         assertEquals("appearance|theme", searchSettings(entries, "warm").first().key)
         val lang = searchSettings(entries, "Spanish").map { it.key }
         assertTrue("language|app-language" in lang)
