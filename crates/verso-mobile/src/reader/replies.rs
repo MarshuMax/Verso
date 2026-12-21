@@ -161,6 +161,9 @@ impl Session {
             Reply::FixedRegion { generation, request_id, page, frame, pixels } => {
                 self.receive_fixed_region(generation, request_id, page, frame, pixels);
             }
+            Reply::FixedContinuous { generation, request_id, continuous, pixels } => {
+                self.receive_fixed_continuous(generation, request_id, continuous, pixels);
+            }
             Reply::Jumped { jump, page } if page.generation == current => {
                 // Presented already, so only this reaches its places.
                 let stayed = jump == self.jump

@@ -117,6 +117,11 @@ const OUTLINE_ENTRIES: usize = 50_000;
 pub const FIXED_OVERLAP: f32 = 0.15;
 /// Upper bound on fixed-page stops per axis, matching [`MAX_SLICES`].
 const MAX_FIXED_STOPS: usize = 256;
+/// Maximum pages retained or composed in a Continuous fixed-page window, even
+/// for hostile PDFs with tiny 1pt pages.
+pub const MAX_CONTINUOUS_WINDOW: usize = 16;
+/// Vertical gap between consecutive pages in Continuous mode, in dp.
+pub const CONTINUOUS_GAP_DP: f32 = 12.0;
 
 /// How a page is fit to the screen.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -295,6 +300,9 @@ pub struct PdfView {
     /// Invert rendered page colors and margins (white on black).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub invert: bool,
+    /// Continuous vertical scrolling across fixed pages (mobile; default false = Single).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub continuous: bool,
     /// True when a phone user customized this book's view instead of
     /// following the shared PDF and comic defaults.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -316,6 +324,7 @@ impl Default for PdfView {
             contrast_percent: None,
             zoom_percent: None,
             invert: false,
+            continuous: false,
             customized: false,
             boxes: None,
         }
@@ -693,6 +702,245 @@ pub fn fixed_zoom_around(
     let next_x = if new_dx > 0.0 { ((content_x * scale_ratio - to.0) / new_dx).clamp(0.0, 1.0) } else { 0.0 };
     let next_y = if new_dy > 0.0 { ((content_y * scale_ratio - to.1) / new_dy).clamp(0.0, 1.0) } else { 0.0 };
     (next_zoom, next_x, next_y)
+}
+
+/// Viewport metrics for one page in Continuous fixed-page mode.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FixedPageMetrics {
+    pub page: usize,
+    pub base: f32,
+    pub scale: f32,
+    pub wide: f32,
+    pub tall: f32,
+    pub dx: f32,
+    /// Vertical distance from this page's top to the next page's top (`tall + gap_px`).
+    pub slot: f32,
+}
+
+/// Geometry and bounded window metadata for one rendered Continuous viewport.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ContinuousFrame {
+    pub leading: usize,
+    pub pan_x: f32,
+    pub pan_y: f32,
+    pub frame: FixedFrame,
+    pub viewport_h: i32,
+    pub slot_height: f32,
+    pub max_pan_y: f32,
+    pub window_lo: usize,
+    pub window_hi: usize,
+    pub window_metrics: Vec<FixedPageMetrics>,
+    pub at_end: bool,
+}
+
+/// Progress in basis points (`0..=10_000`) for 0-based `page` of `pages`.
+pub fn page_progress(page: usize, pages: usize) -> u32 {
+    if pages <= 1 { 0 } else { ((page.min(pages - 1) as u64 * 10_000) / (pages as u64 - 1)) as u32 }
+}
+
+/// Computes viewport metrics for `page` in Continuous mode, handling variable
+/// page aspect ratios cleanly.
+pub fn fixed_page_metrics(
+    page: usize,
+    size: (f32, f32),
+    crop: Option<CropBox>,
+    view: View,
+    zoom_percent: u16,
+    gap_px: f32,
+    viewport: (i32, i32),
+) -> FixedPageMetrics {
+    let f = fixed_frame(size, crop, view, zoom_percent, (0.0, 0.0), viewport);
+    let gap = if gap_px.is_finite() { gap_px.max(0.0) } else { 0.0 };
+    FixedPageMetrics {
+        page,
+        base: f.base,
+        scale: f.scale,
+        wide: f.wide,
+        tall: f.tall,
+        dx: f.dx,
+        slot: (f.tall + gap).max(1.0),
+    }
+}
+
+/// Maximum fractional `pan_y` on the last page so scrolling stops when the
+/// bottom of the last page reaches the bottom of the viewport (or `0.0` when
+/// the last page fits inside the viewport).
+pub fn continuous_max_pan_y(tall: f32, slot: f32, vh: i32) -> f32 {
+    if !tall.is_finite() || !slot.is_finite() || slot <= 0.0 || vh <= 0 {
+        return 0.0;
+    }
+    ((tall - vh as f32).max(0.0) / slot).clamp(0.0, 1.0)
+}
+
+/// Number of vertical stops across `slot` pixels in Continuous mode, spacing
+/// steps by at most 85% of the viewport height (`rows = ceil(slot / (vh * 0.85))`).
+pub fn continuous_rows(slot: f32, vh: i32) -> usize {
+    if !slot.is_finite() || slot < 1.0 || vh <= 0 {
+        1
+    } else {
+        let step_max = f64::from(vh) * 0.85;
+        (f64::from(slot) / step_max).ceil().clamp(1.0, MAX_FIXED_STOPS as f64) as usize
+    }
+}
+
+/// Current 0-based reading-order stop index `(index, total)` in Continuous mode.
+pub fn continuous_stop_index(cols: usize, rows: usize, pan: (f32, f32), rtl: bool) -> (usize, usize) {
+    let cols = cols.max(1);
+    let rows = rows.max(1);
+    let x = if pan.0.is_finite() { pan.0.clamp(0.0, 1.0) } else { 0.0 };
+    let y = if pan.1.is_finite() { pan.1.clamp(0.0, 1.0) } else { 0.0 };
+    let logical_x = if rtl { 1.0 - x } else { x };
+    let col = ((logical_x * cols.saturating_sub(1) as f32).round() as usize).min(cols - 1);
+    let row = ((y * rows as f32).round() as usize).min(rows - 1);
+    (row * cols + col, cols.saturating_mul(rows))
+}
+
+/// Steps through the stop grid in reading order in Continuous mode (`dir = +1` or `-1`).
+/// Returns `Ok((pan_x, pan_y, next_index, total))` when staying on the page,
+/// or `Err((enter_x, enter_y))` when crossing onto the adjacent page.
+pub fn continuous_step(
+    cols: usize,
+    rows: usize,
+    pan: (f32, f32),
+    dir: i32,
+    rtl: bool,
+) -> std::result::Result<(f32, f32, usize, usize), (f32, f32)> {
+    let cols = cols.max(1);
+    let rows = rows.max(1);
+    let (current, total) = continuous_stop_index(cols, rows, pan, rtl);
+    let next = current as i64 + i64::from(dir);
+    if next < 0 || next >= total as i64 {
+        let enter_x = if (dir > 0) == rtl { 1.0 } else { 0.0 };
+        let enter_y = if dir > 0 { 0.0 } else { (rows.saturating_sub(1) as f32) / (rows as f32) };
+        return Err((enter_x, enter_y));
+    }
+    let next = next as usize;
+    let next_col = next % cols;
+    let next_row = next / cols;
+    let raw_x = (next_col as f32) / (cols.saturating_sub(1).max(1) as f32);
+    let next_x = if rtl { 1.0 - raw_x } else { raw_x };
+    let next_y = (next_row as f32) / (rows as f32);
+    Ok((next_x, next_y, next, total))
+}
+
+/// Computes `(zoom_percent, pan_x, pan_y)` when pinching in Continuous mode,
+/// keeping the content point under `from` anchored at `to`.
+pub fn continuous_zoom_around(
+    before: FixedPageMetrics,
+    pan: (f32, f32),
+    viewport: (i32, i32),
+    from: (f32, f32),
+    to: (f32, f32),
+    factor: f32,
+    gap_px: f32,
+) -> (u16, f32, f32) {
+    let vw = viewport.0.max(1) as f32;
+    let old_scale = before.scale.max(f32::EPSILON);
+    let base = before.base.max(f32::EPSILON);
+    let factor = if factor.is_finite() && factor > 0.0 { factor } else { 1.0 };
+    let ratio = (old_scale / base) * factor * 100.0;
+    let next_zoom = PdfView::ZOOM_PERCENT.clamp(ratio.round() as i32) as u16;
+    let new_scale = base * (f32::from(next_zoom) / 100.0);
+    let scale_ratio = new_scale / old_scale;
+    let new_wide = before.wide * scale_ratio;
+    let new_tall = before.tall * scale_ratio;
+    let new_dx = (new_wide - vw).max(0.0);
+    let gap = if gap_px.is_finite() { gap_px.max(0.0) } else { 0.0 };
+    let new_slot = (new_tall + gap).max(1.0);
+    let content_x = pan.0.clamp(0.0, 1.0) * before.dx + from.0 - ((vw - before.wide) / 2.0).max(0.0);
+    let content_y = pan.1.clamp(0.0, 1.0) * before.slot + from.1;
+    let next_x = if new_dx > 0.0 { ((content_x * scale_ratio - to.0) / new_dx).clamp(0.0, 1.0) } else { 0.0 };
+    let next_y = ((content_y * scale_ratio - to.1) / new_slot).clamp(0.0, 1.0);
+    (next_zoom, next_x, next_y)
+}
+
+/// Computes the bounded window `[lo..=hi]` and visible page slices `(page, top_y, metrics)`
+/// for a Continuous viewport starting at `leading` with fractional offset `pan_y`.
+/// Never exceeds [`MAX_CONTINUOUS_WINDOW`] pages regardless of book length or page heights.
+pub fn continuous_window_bounds(
+    leading: usize,
+    pan_y: f32,
+    pages: usize,
+    vh: i32,
+    mut metrics_for: impl FnMut(usize) -> FixedPageMetrics,
+) -> (usize, usize, Vec<(usize, f32, FixedPageMetrics)>) {
+    if pages == 0 || vh <= 0 {
+        return (0, 0, Vec::new());
+    }
+    let last = pages - 1;
+    let leading = leading.min(last);
+    let m0 = metrics_for(leading);
+    let clamped_y = if leading == last {
+        pan_y.clamp(0.0, continuous_max_pan_y(m0.tall, m0.slot, vh))
+    } else {
+        pan_y.clamp(0.0, 1.0)
+    };
+    let mut visible = Vec::new();
+    let mut y = -clamped_y * m0.slot;
+    let vh_f = vh as f32;
+    let max_visible = MAX_CONTINUOUS_WINDOW.saturating_sub(2).max(1);
+    let mut i = leading;
+    let mut current_metrics = Some(m0);
+    while i <= last && visible.len() < max_visible {
+        let m = current_metrics.take().unwrap_or_else(|| metrics_for(i));
+        if y >= vh_f && !visible.is_empty() {
+            break;
+        }
+        visible.push((i, y, m));
+        y += m.slot;
+        i += 1;
+    }
+    let last_visible = visible.last().map_or(leading, |v| v.0);
+    let lo = leading.saturating_sub(1);
+    let hi = (last_visible + 1).min(last).min(lo + MAX_CONTINUOUS_WINDOW - 1);
+    (lo, hi, visible)
+}
+
+/// Advances `(leading, pan_y)` vertically by `delta_y` pixels across variable
+/// page heights, returning `(new_leading, new_pan_y, at_end, overscroll)`.
+pub fn scroll_continuous(
+    leading: usize,
+    pan_y: f32,
+    delta_y: f32,
+    pages: usize,
+    vh: i32,
+    mut metrics_for: impl FnMut(usize) -> FixedPageMetrics,
+) -> (usize, f32, bool, f32) {
+    if pages == 0 || vh <= 0 {
+        return (0, 0.0, true, 0.0);
+    }
+    let last = pages - 1;
+    let mut page = leading.min(last);
+    let mut m = metrics_for(page);
+    let delta = if delta_y.is_finite() { delta_y } else { 0.0 };
+    let mut y = (if pan_y.is_finite() { pan_y.clamp(0.0, 1.0) } else { 0.0 }) * m.slot + delta;
+    while y >= m.slot && page < last {
+        y -= m.slot;
+        page += 1;
+        m = metrics_for(page);
+    }
+    while y < 0.0 && page > 0 {
+        page -= 1;
+        m = metrics_for(page);
+        y += m.slot;
+    }
+    if page == 0 && y < 0.0 {
+        y = 0.0;
+    }
+    let mut at_end = false;
+    let mut overscroll = 0.0;
+    if page == last {
+        let end = (m.tall - vh as f32).max(0.0);
+        if y >= end {
+            overscroll = y - end;
+            y = end;
+            at_end = true;
+        } else if y >= end - 1.0 {
+            at_end = true;
+        }
+    }
+    let next_pan_y = if m.slot > 0.0 { (y / m.slot).clamp(0.0, 1.0) } else { 0.0 };
+    (page, next_pan_y, at_end, overscroll)
 }
 
 /// The parts of a page in [`View::Zoom`], in reading order, with at least
@@ -1835,6 +2083,169 @@ impl PdfDocument {
         let frame = self.fixed_geometry(page, view, zoom_percent, pan)?;
         self.draw_frame(page, frame.part(), out, stride, n, dark)?;
         Ok(frame)
+    }
+
+    /// Renders a Continuous fixed-page viewport starting from `leading` at
+    /// fractional `(pan_x, pan_y)` (after applying any `scroll_delta_y`),
+    /// composing only the visible pages inside the bounded window `[lo..=hi]`
+    /// into `out` without mutating `self.page` or `self.part`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw_fixed_continuous(
+        &mut self,
+        leading: usize,
+        view: View,
+        zoom_percent: u16,
+        pan: (f32, f32),
+        scroll_delta_y: f32,
+        gap_px: f32,
+        out: &mut [u8],
+        stride: usize,
+        n: usize,
+        dark: bool,
+    ) -> Result<ContinuousFrame> {
+        let (screen_w, screen_h) = (self.screen.0 as usize, self.screen.1 as usize);
+        ensure!(stride >= screen_w * n && out.len() >= stride * screen_h, "page buffer too small");
+        let vp = (self.viewport.w, self.viewport.h);
+        ensure!(vp.0 > 0 && vp.1 > 0, "empty viewport");
+        let pan_x = if pan.0.is_finite() { pan.0.clamp(0.0, 1.0) } else { 0.0 };
+        let initial_pan_y = if pan.1.is_finite() { pan.1.clamp(0.0, 1.0) } else { 0.0 };
+        let pages = self.pages;
+        let last = pages.saturating_sub(1);
+
+        let metrics_of = |doc: &mut Self, p: usize| -> FixedPageMetrics {
+            let size = doc.size(p).unwrap_or((600.0, 840.0));
+            let crop = doc.crop(p);
+            fixed_page_metrics(p, size, crop, view, zoom_percent, gap_px, vp)
+        };
+
+        let (resolved_leading, resolved_pan_y, at_end) = if scroll_delta_y.is_finite() && scroll_delta_y.abs() > 0.0 {
+            let (p, py, end, _) =
+                scroll_continuous(leading, initial_pan_y, scroll_delta_y, pages, vp.1, |idx| metrics_of(self, idx));
+            (p, py, end)
+        } else {
+            let p = leading.min(last);
+            let m = metrics_of(self, p);
+            let max_y = if p == last { continuous_max_pan_y(m.tall, m.slot, vp.1) } else { 1.0 };
+            let py = initial_pan_y.clamp(0.0, max_y);
+            let end = p == last && py * m.slot >= (m.tall - vp.1 as f32).max(0.0) - 1.0;
+            (p, py, end)
+        };
+
+        let (lo, hi, visible) =
+            continuous_window_bounds(resolved_leading, resolved_pan_y, pages, vp.1, |idx| metrics_of(self, idx));
+
+        let mut window_metrics = Vec::with_capacity(hi.saturating_sub(lo) + 1);
+        for p in lo..=hi {
+            window_metrics.push(metrics_of(self, p));
+        }
+
+        // Fill screen background (outer bars in margin color, viewport in subtle gap tone).
+        let margin = if self.view.invert { 0u8 } else { 255u8 };
+        let gap_bg = if self.view.invert { 24u8 } else { 236u8 };
+        let fill_rect = |buf: &mut [u8], rx: usize, ry: usize, rw: usize, rh: usize, shade: u8| {
+            for row in buf[ry * stride..].chunks_mut(stride).take(rh) {
+                let slice = &mut row[rx * n..(rx + rw) * n];
+                if shade == 255 || n != 4 {
+                    slice.fill(shade);
+                } else {
+                    for px in slice.as_chunks_mut::<4>().0 {
+                        px[0] = shade;
+                        px[1] = shade;
+                        px[2] = shade;
+                        px[3] = 255;
+                    }
+                }
+            }
+        };
+        fill_rect(out, 0, 0, screen_w, screen_h, margin);
+        fill_rect(out, self.viewport.x as usize, self.viewport.y as usize, vp.0 as usize, vp.1 as usize, gap_bg);
+
+        let flip = if (dark && self.comic) ^ self.view.invert { 0xff } else { 0 };
+        let clamp_i32 = |v: f64| v.round().clamp((i32::MIN / 2) as f64, (i32::MAX / 2) as f64) as i32;
+
+        for &(page_idx, top_y, m) in &visible {
+            let vis_top = top_y.max(0.0);
+            let vis_bot = (top_y + m.tall).min(vp.1 as f32);
+            if vis_bot <= vis_top {
+                continue;
+            }
+            let draw_h = (vis_bot - vis_top).round().clamp(1.0, vp.1 as f32) as i32;
+            let at_y = vis_top.round().clamp(0.0, (vp.1 - draw_h) as f32) as i32;
+            let draw_w = m.wide.round().clamp(1.0, vp.0 as f32) as i32;
+            let at_x =
+                ((vp.0 as f64 - f64::from(m.wide)) / 2.0).max(0.0).round().clamp(0.0, (vp.0 - draw_w) as f64) as i32;
+
+            let (pw, ph) = self.size(page_idx).unwrap_or((600.0, 840.0));
+            let b = self.crop(page_idx).filter(|b| b.valid()).unwrap_or(CropBox {
+                left: 0.0,
+                top: 0.0,
+                right: 1.0,
+                bottom: 1.0,
+            });
+            let (x0, y0) = (f64::from(b.left) * f64::from(pw), f64::from(b.top) * f64::from(ph));
+            let src_x = clamp_i32(x0 * f64::from(m.scale) + f64::from(pan_x) * f64::from(m.dx));
+            let src_y = clamp_i32(y0 * f64::from(m.scale) + f64::from(vis_top - top_y));
+            let src = Rect::new(src_x, src_y, draw_w, draw_h);
+
+            let x = self.viewport.x + at_x;
+            let y = self.viewport.y + at_y;
+            if x < 0
+                || y < 0
+                || x.saturating_add(draw_w) > self.screen.0 as i32
+                || y.saturating_add(draw_h) > self.screen.1 as i32
+            {
+                continue;
+            }
+            let offset = y as usize * stride + x as usize * n;
+            let images = self.pdf.render(page_idx, m.scale, src, n, out, offset, stride)?;
+            self.images.insert(page_idx, images);
+            let dither = images && n == 1;
+            if self.gamma.is_none() && flip == 0 && !dither {
+                continue;
+            }
+            let rows =
+                out[offset..].chunks_mut(stride).take(draw_h as usize).map(|row| &mut row[..draw_w as usize * n]);
+            if dither {
+                for (row, line) in rows.enumerate() {
+                    if let Some(gamma) = &self.gamma {
+                        apply_table(line, 1, gamma);
+                    }
+                    dither_row(line, x as usize, y as usize + row);
+                    if flip != 0 {
+                        line.iter_mut().for_each(|v| *v ^= flip);
+                    }
+                }
+            } else if n == 4 && self.gamma.is_none() {
+                rows.for_each(flip_rgb);
+            } else {
+                let table = std::array::from_fn(|v| self.gamma.as_ref().map_or(v as u8, |g| g[v]) ^ flip);
+                rows.for_each(|line| apply_table(line, n, &table));
+            }
+        }
+
+        let leading_metrics = metrics_of(self, resolved_leading);
+        let mut frame = self.fixed_geometry(resolved_leading, view, zoom_percent, (pan_x, resolved_pan_y))?;
+        frame.dy = leading_metrics.slot;
+        frame.rows = continuous_rows(leading_metrics.slot, vp.1);
+        let max_pan_y = if resolved_leading == last {
+            continuous_max_pan_y(leading_metrics.tall, leading_metrics.slot, vp.1)
+        } else {
+            1.0
+        };
+
+        Ok(ContinuousFrame {
+            leading: resolved_leading,
+            pan_x,
+            pan_y: resolved_pan_y,
+            frame,
+            viewport_h: vp.1,
+            slot_height: leading_metrics.slot,
+            max_pan_y,
+            window_lo: lo,
+            window_hi: hi,
+            window_metrics,
+            at_end,
+        })
     }
 
     fn draw_frame(
@@ -3112,5 +3523,58 @@ mod tests {
         let mut rgba = vec![0u8; (w * h * 4) as usize];
         d.draw_rgba(&mut rgba, w as usize * 4, false).unwrap();
         assert!(rgba.as_chunks::<4>().0.iter().all(|p| p[3] == 255));
+    }
+
+    #[test]
+    fn continuous_window_bounds_mixed_sizes_and_serde_compat() {
+        let vp = (400, 800);
+        let gap = 12.0;
+        // Mixed sizes: portrait, landscape, very tall, short strip.
+        let sizes = [(600.0, 840.0), (1200.0, 400.0), (500.0, 1400.0), (600.0, 300.0)];
+        let metrics = |p: usize| fixed_page_metrics(p, sizes[p % sizes.len()], None, View::Width, 100, gap, vp);
+
+        // Window for a 1,000-page book stays strictly bounded (<= MAX_CONTINUOUS_WINDOW).
+        let (lo, hi, visible) = continuous_window_bounds(500, 0.25, 1000, vp.1, metrics);
+        assert_eq!(lo, 499);
+        assert!(hi >= 501 && hi - lo < MAX_CONTINUOUS_WINDOW);
+        assert!(!visible.is_empty());
+
+        // Hostile 1,000-page book of tiny 10pt-tall pages still respects MAX_CONTINUOUS_WINDOW.
+        let tiny = |p: usize| fixed_page_metrics(p, (600.0, 10.0), None, View::Width, 100, 1.0, vp);
+        let (t_lo, t_hi, t_vis) = continuous_window_bounds(100, 0.0, 1000, vp.1, tiny);
+        assert_eq!(t_lo, 99);
+        assert!(t_hi - t_lo < MAX_CONTINUOUS_WINDOW);
+        assert!(t_vis.len() <= MAX_CONTINUOUS_WINDOW);
+
+        // Scrolling across mixed page sizes walks each page's own slot height and stops at end.
+        let m0 = metrics(0);
+        let m1 = metrics(1);
+        let (p, py, at_end, over) = scroll_continuous(0, 0.0, m0.slot + m1.slot * 0.5, 4, vp.1, metrics);
+        assert_eq!(p, 1);
+        assert!((py - 0.5).abs() < 1e-3);
+        assert!(!at_end);
+        assert_eq!(over, 0.0);
+
+        // Scrolling past the end stops at the last page and reports overscroll.
+        let (end_p, _, at_end, over) = scroll_continuous(0, 0.0, 50_000.0, 4, vp.1, metrics);
+        assert_eq!(end_p, 3);
+        assert!(at_end);
+        assert!(over > 0.0);
+
+        // Backwards compatibility: PdfView without `continuous` defaults to false and omits it when false.
+        let old: PdfView = serde_json::from_str(r#"{"view":"page","crop":true,"contrast":0,"boxes":null}"#).unwrap();
+        assert!(!old.continuous);
+        let default_json = serde_json::to_string(&PdfView::default()).unwrap();
+        assert!(!default_json.contains("continuous"), "{default_json}");
+        let cont_json = serde_json::to_string(&PdfView { continuous: true, ..PdfView::default() }).unwrap();
+        assert!(cont_json.contains(r#""continuous":true"#), "{cont_json}");
+
+        // BookState::fixed_offset lenient deserialization: missing or invalid reads as None.
+        let bad_offset: crate::store::BookState =
+            serde_json::from_str(r#"{"position":"pdf:1","fixed_offset":{"x":2.5,"y":-0.1}}"#).unwrap();
+        assert_eq!(bad_offset.fixed_offset, None);
+        let good_offset: crate::store::BookState =
+            serde_json::from_str(r#"{"position":"pdf:1","fixed_offset":{"x":0.25,"y":0.6}}"#).unwrap();
+        assert_eq!(good_offset.fixed_offset, Some(crate::store::FixedOffset { x: 0.25, y: 0.6 }));
     }
 }

@@ -1243,6 +1243,18 @@ class ReaderViewModel(
         session.commitFixedPinch(fromX, fromY, toX, toY, factor)
     }
 
+    fun scrollFixed(deltaX: Float, deltaY: Float) {
+        val session = bound ?: return
+        if (leaving || _state.value.layout?.fixed != true) return
+        session.scrollFixed(deltaX, deltaY)
+    }
+
+    fun settleFixedScroll() {
+        val session = bound ?: return
+        if (leaving || _state.value.layout?.fixed != true) return
+        session.settleFixedScroll()
+    }
+
     fun openMore() = openSheet(ReaderSheet.More)
 
     fun openDirection() = openSheet(ReaderSheet.Direction)
@@ -2059,6 +2071,7 @@ class ReaderViewModel(
                     ),
                 )
             }
+            ReaderEvent.FixedEndReached -> Unit
             is ReaderEvent.Failed -> {
                 platform.logDebug("Reader", "reader failed: ${event.detail}")
                 chapterStep = null

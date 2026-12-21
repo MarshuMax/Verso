@@ -51,9 +51,13 @@ enum class FixedFit { Page, Width, Zoom }
 /** How a fixed-page book trims its margins. */
 enum class FixedCrop { Off, Auto, Manual }
 
+/** How pages of a fixed-page book flow. */
+enum class FixedLayout { Single, Continuous }
+
 /** Shared defaults or one book's view settings for PDFs and comics. */
 data class FixedPageView(
     val fit: FixedFit = FixedFit.Page,
+    val layout: FixedLayout = FixedLayout.Single,
     val crop: FixedCrop = FixedCrop.Off,
     val cropLeft: Int = 4,
     val cropTop: Int = 4,

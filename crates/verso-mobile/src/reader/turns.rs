@@ -233,7 +233,7 @@ impl Session {
     }
 
     fn prefetch(&mut self) {
-        if self.previewing() {
+        if self.previewing() || self.is_fixed_continuous() {
             return;
         }
         let turning = Turning {

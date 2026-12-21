@@ -148,10 +148,11 @@ impl Session {
         if self.pdf_customized && self.pdf.as_ref() == Some(&next) {
             return false;
         }
-        let fit_changed = self.pdf.as_ref().is_some_and(|old| old.view != next.view);
-        if fit_changed {
+        let reset_offset =
+            self.pdf.as_ref().is_some_and(|old| old.view != next.view || old.continuous != next.continuous);
+        if reset_offset {
             self.anchor = verso_core::document::pdf::position(self.target.0, 0);
-            self.fixed_state.clear_for_page(false);
+            self.fixed_state.clear_for_layout(false);
         } else {
             self.fixed_state.clear_for_layout(true);
         }
@@ -178,13 +179,8 @@ impl Session {
             ..Default::default()
         };
         let next = self.applied.fixed_view.to_pdf_view(Some(&cached), false);
-        let fit_changed = self.pdf.as_ref().is_some_and(|old| old.view != next.view);
-        if fit_changed {
-            self.anchor = verso_core::document::pdf::position(self.target.0, 0);
-            self.fixed_state.clear_for_page(false);
-        } else {
-            self.fixed_state.clear_for_layout(true);
-        }
+        self.anchor = verso_core::document::pdf::position(self.target.0, 0);
+        self.fixed_state.clear_for_layout(false);
         self.pdf_customized = false;
         self.pdf = Some(next);
         self.saved_pdf = Some(cached.clone());
@@ -319,9 +315,9 @@ impl Session {
             let fixed_changed = !self.pdf_customized && now.fixed_view != before.fixed_view;
             if fixed_changed {
                 let next = now.fixed_view.to_pdf_view(self.pdf.as_ref(), false);
-                if self.pdf.as_ref().is_some_and(|old| old.view != next.view) {
+                if self.pdf.as_ref().is_some_and(|old| old.view != next.view || old.continuous != next.continuous) {
                     self.anchor = verso_core::document::pdf::position(self.target.0, 0);
-                    self.fixed_state.clear_for_page(false);
+                    self.fixed_state.clear_for_layout(false);
                 }
                 self.pdf = Some(next);
             }

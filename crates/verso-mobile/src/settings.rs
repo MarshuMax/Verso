@@ -446,11 +446,21 @@ pub enum FixedCrop {
     Manual,
 }
 
+/// How pages of a fixed-page book (PDF or comic) flow on the phone.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]
+#[serde(rename_all = "snake_case")]
+pub enum FixedLayout {
+    #[default]
+    Single,
+    Continuous,
+}
+
 /// Shared defaults or one book's view settings for PDFs and comics.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
 #[serde(default)]
 pub struct FixedPageView {
     pub fit: FixedFit,
+    pub layout: FixedLayout,
     pub crop: FixedCrop,
     pub crop_left: u32,
     pub crop_top: u32,
@@ -467,6 +477,7 @@ impl Default for FixedPageView {
     fn default() -> Self {
         Self {
             fit: FixedFit::Page,
+            layout: FixedLayout::Single,
             crop: FixedCrop::Off,
             crop_left: 4,
             crop_top: 4,
@@ -484,6 +495,7 @@ impl FixedPageView {
         let max_trim = u32::from(verso_core::document::pdf::ManualCrop::MAX_PERCENT);
         Self {
             fit: self.fit,
+            layout: self.layout,
             crop: self.crop,
             crop_left: self.crop_left.min(max_trim),
             crop_top: self.crop_top.min(max_trim),
@@ -528,6 +540,7 @@ impl FixedPageView {
             contrast_percent: Some(v.contrast as u16),
             zoom_percent: Some(v.zoom as u16),
             invert: v.invert,
+            continuous: v.layout == FixedLayout::Continuous,
             customized,
             boxes: existing.and_then(|e| e.boxes),
         }
@@ -540,6 +553,7 @@ impl FixedPageView {
             View::Zoom => FixedFit::Zoom,
             _ => FixedFit::Page,
         };
+        let layout = if pdf.continuous { FixedLayout::Continuous } else { FixedLayout::Single };
         let crop = match pdf.effective_crop_mode() {
             CropMode::Off => FixedCrop::Off,
             CropMode::Manual => FixedCrop::Manual,
@@ -548,6 +562,7 @@ impl FixedPageView {
         let manual = pdf.effective_manual_crop();
         Self {
             fit,
+            layout,
             crop,
             crop_left: u32::from(manual.left),
             crop_top: u32::from(manual.top),

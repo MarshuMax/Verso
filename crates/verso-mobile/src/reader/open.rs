@@ -540,6 +540,11 @@ impl Session {
             } else {
                 Some(self.applied.fixed_view.to_pdf_view(saved.pdf.as_ref(), false))
             };
+            if self.pdf.as_ref().is_some_and(|p| p.continuous)
+                && let Some(offset) = saved.fixed_offset.filter(|o| o.valid())
+            {
+                self.fixed_state.restore_saved_offset(offset);
+            }
         } else {
             self.pdf_customized = false;
             self.pdf = saved.pdf;

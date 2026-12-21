@@ -488,6 +488,19 @@ impl ReaderSession {
         self.with("ReaderSession::commit_fixed_pinch", |s| s.commit_fixed_pinch(from_x, from_y, to_x, to_y, factor))
     }
 
+    /// Scrolls a Continuous fixed-page book by `(delta_x, delta_y)` viewport
+    /// pixels (positive `delta_y` scrolls forward/down). Coalesced in the book
+    /// thread; stops at the end until a separate forward pull after settling.
+    pub fn scroll_fixed(&self, delta_x: f32, delta_y: f32) -> Result<bool, MobileError> {
+        self.with("ReaderSession::scroll_fixed", |s| s.scroll_fixed(delta_x, delta_y, Moment::now()))
+    }
+
+    /// Marks the end of a Continuous scroll gesture (finger lift / wheel idle),
+    /// arming the separate-forward-pull finish guard only when settled at the end.
+    pub fn settle_fixed_scroll(&self) -> Result<(), MobileError> {
+        self.with("ReaderSession::settle_fixed_scroll", |s| s.settle_fixed_scroll())
+    }
+
     /// Sets this book's leave-notes-out-of-progress switch, saving it with the
     /// book. Refused when it would leave no page counting toward progress;
     /// fixed pages and books with no marked notes are unavailable.

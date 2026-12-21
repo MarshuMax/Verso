@@ -61,16 +61,26 @@ impl Session {
         if self.phase != Phase::Open || generation != self.cache.generation {
             return false;
         }
+        let continuous = self.is_fixed_continuous();
+        let last = self.hidden.last_main_page(self.pages);
         let again = self.shown.as_ref().is_some_and(|p| (p.generation, p.number, p.part) == (generation, number, part));
         if !again {
-            // Gone from the cache: newer turns have already passed it.
-            let Some(page) = self.cache.get(number, part) else { return false };
+            // Gone from the cache: newer turns have already passed it. In
+            // Continuous mode, leading pages rendered via `Command::FixedContinuous`
+            // live in `fixed_state.region` rather than `PageCache`.
+            let Some(page) = self.cache.get(number, part).or_else(|| {
+                (continuous && part == 0 && self.fixed_state.region_pixels(generation, number).is_some())
+                    .then(|| self.continuous_shown_page(generation, number))
+            }) else {
+                return false;
+            };
             if !self.selection.has_pending_restore() {
                 self.clear_selection_state();
             }
             // Quick turns can skip presenting a page, which `step_between` reads
             // as a jump; for the return history they are still turns.
-            let stepped = self.stepping && self.shown.as_ref().is_some_and(|from| from.generation == generation);
+            let stepped =
+                (self.stepping || continuous) && self.shown.as_ref().is_some_and(|from| from.generation == generation);
             let turn = match self.shown.as_deref() {
                 Some(from) if stepped => step_between(from, &page),
                 _ => Turn::Jump,
@@ -79,7 +89,11 @@ impl Session {
                 self.stepping = false;
             }
             self.stats_turn = turn;
-            self.status.turned(turn == Turn::Forward);
+            // In Continuous mode, scrolling onto (or partially revealing) the
+            // last page must not mark the book finished; only a separate forward
+            // pull after settling at the end finishes it.
+            let forward_status = turn == Turn::Forward && (!continuous || page.number < last);
+            self.status.turned(forward_status);
             if let Some(sample) = self.sampler.shown(at.mono, page.offset, turn) {
                 self.speed.add(sample);
                 self.global_speed.add(sample);
@@ -95,11 +109,19 @@ impl Session {
             // The same page drawn again (contrast or annotations): keep the
             // latest pixels while still counting it as the same reading page.
             self.shown = Some(page);
+            if continuous && self.fixed_state.offset_dirty() {
+                self.save_pending = true;
+            }
+        } else if continuous
+            && part == 0
+            && self.fixed_state.region_pixels(generation, number).is_some()
+            && self.fixed_state.offset_dirty()
+        {
+            self.save_pending = true;
         }
         self.apply_search_hit_mark();
         self.restore_pending_selection();
         self.save(at);
-        let last = self.hidden.last_main_page(self.pages);
         if let Some(status) = self.status.presented(self.shown.as_deref(), last, &self.book.id, at.unix)
             && let Some(writer) = &self.writer
         {
@@ -139,11 +161,14 @@ impl Session {
         }
         let pruned = self.sections_pruned.then(|| self.hidden_sections.clone());
         let text = self.text.as_deref();
-        let place = verso_core::reader::presented(page, &self.hidden, text, pruned, self.speed, at.unix);
+        let mut place = verso_core::reader::presented(page, &self.hidden, text, pruned, self.speed, at.unix);
+        let saved_offset = self.is_fixed_continuous().then(|| self.fixed_state.current_offset());
+        place.fixed_offset = saved_offset;
         match writer.save(place) {
             Ok(()) => {
                 self.save_pending = false;
                 self.sections_pruned = false;
+                self.fixed_state.mark_offset_saved(saved_offset);
             }
             Err(e) => self.events.push(ReaderEvent::SaveFailed { detail: format!("{e:#}") }),
         }

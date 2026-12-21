@@ -89,6 +89,12 @@ internal class AndroidReaderSession(
     override fun commitFixedPinch(fromX: Float, fromY: Float, toX: Float, toY: Float, factor: Float) =
         run("commit_fixed_pinch") { it.commitFixedPinch(fromX, fromY, toX, toY, factor) }
 
+    override fun scrollFixed(deltaX: Float, deltaY: Float) =
+        run("scroll_fixed") { it.scrollFixed(deltaX, deltaY) }
+
+    override fun settleFixedScroll() =
+        run("settle_fixed_scroll") { it.settleFixedScroll() }
+
     override suspend fun setHideNotes(on: Boolean): ExclusionChange =
         ask("set_hide_notes", ExclusionChange.Unavailable) { it.setHideNotes(on).toModel() }
 
@@ -239,6 +245,7 @@ internal class AndroidReaderSession(
                 is RustReaderEvent.FixedViewport -> emit(ReaderEvent.FixedViewport(event.viewport.toModel()))
                 is RustReaderEvent.FixedViewStep ->
                     emit(ReaderEvent.FixedViewStep(event.page.toInt(), event.view.toInt(), event.views.toInt()))
+                RustReaderEvent.FixedEndReached -> emit(ReaderEvent.FixedEndReached)
                 is RustReaderEvent.Preview ->
                     emit(ReaderEvent.Preview(event.requestId.toLong(), event.pixels.toModel()))
                 is RustReaderEvent.Chrome -> emit(ReaderEvent.Chrome(event.chrome.toModel()))
@@ -365,6 +372,13 @@ private fun RustFixedViewport.toModel() = FixedViewport(
     drawY = drawY,
     drawWidth = drawWidth,
     drawHeight = drawHeight,
+    continuous = continuous,
+    slotHeight = slotHeight,
+    maxPanY = maxPanY,
+    windowLo = windowLo.toInt(),
+    windowHi = windowHi.toInt(),
+    atEnd = atEnd,
+    endArmed = endArmed,
 )
 
 private fun RustReaderLayout.toModel() = ReaderLayout(

@@ -490,6 +490,7 @@ class SettingsPagesTest {
         assertEquals(
             listOf(
                 SettingIds.FixedFit,
+                SettingIds.FixedLayout,
                 SettingIds.FixedTrim,
                 SettingIds.FixedContrast,
                 SettingIds.FixedInvert,
@@ -503,6 +504,7 @@ class SettingsPagesTest {
         assertEquals(
             listOf(
                 SettingIds.FixedFit,
+                SettingIds.FixedLayout,
                 SettingIds.FixedTrim,
                 SettingIds.FixedTrimLeft,
                 SettingIds.FixedTrimRight,
@@ -525,6 +527,7 @@ class SettingsPagesTest {
                 SettingIds.FixedFit,
                 SettingIds.FixedZoom,
                 "fixed-zoom-note",
+                SettingIds.FixedLayout,
                 SettingIds.FixedTrim,
                 SettingIds.FixedContrast,
                 SettingIds.FixedInvert,

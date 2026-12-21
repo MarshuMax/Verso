@@ -74,6 +74,8 @@ class FakeReaderSession(
     val fixedPanCalls = mutableListOf<Pair<Float, Float>>()
     val fixedDoubleTapCalls = mutableListOf<Pair<Float, Float>>()
     val fixedPinchCalls = mutableListOf<List<Float>>()
+    val fixedScrollCalls = mutableListOf<Pair<Float, Float>>()
+    var fixedScrollSettleCalls = 0
     var currentFixedViewport: FixedViewport? = null
     val hideNotesCalls = mutableListOf<Boolean>()
     val sectionLeftOutCalls = mutableListOf<Triple<String, Int, Boolean>>()
@@ -483,6 +485,14 @@ class FakeReaderSession(
 
     override fun commitFixedPinch(fromX: Float, fromY: Float, toX: Float, toY: Float, factor: Float) {
         fixedPinchCalls += listOf(fromX, fromY, toX, toY, factor)
+    }
+
+    override fun scrollFixed(deltaX: Float, deltaY: Float) {
+        fixedScrollCalls += deltaX to deltaY
+    }
+
+    override fun settleFixedScroll() {
+        fixedScrollSettleCalls++
     }
 
     override suspend fun setHideNotes(on: Boolean): ExclusionChange {

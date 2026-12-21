@@ -114,6 +114,10 @@ pub struct BookState {
     /// A malformed value reads as none rather than failing the whole file.
     #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "lenient_mark")]
     pub reading_mark: Option<ReadingMark>,
+    /// Fractional offset within the leading fixed page in Continuous mode,
+    /// persisted so resize/reopen lands at the same spot. Older builds ignore it.
+    #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "lenient_fixed_offset")]
+    pub fixed_offset: Option<FixedOffset>,
 }
 /// The status and Home-visibility fields of a [`BookState`], without its place
 /// in the book. Menu actions edit these fields and Undo restores them without
@@ -191,6 +195,43 @@ pub struct ReadingMark {
     /// Start position of the page where the mark was placed (`Page::position`).
     pub page_position: Position,
 }
+/// Fractional pan/offset within the leading page of a continuous fixed-page
+/// book (`0..=1` on both axes), persisted so reopening lands on the same spot.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct FixedOffset {
+    /// Horizontal pan fraction across available travel (`0..=1`).
+    pub x: f32,
+    /// Vertical offset fraction within the leading page's slot (`0..=1`).
+    pub y: f32,
+}
+
+impl FixedOffset {
+    pub fn valid(self) -> bool {
+        self.x.is_finite() && self.y.is_finite() && (0.0..=1.0).contains(&self.x) && (0.0..=1.0).contains(&self.y)
+    }
+
+    pub fn clamped(self) -> Self {
+        Self {
+            x: if self.x.is_finite() { self.x.clamp(0.0, 1.0) } else { 0.0 },
+            y: if self.y.is_finite() { self.y.clamp(0.0, 1.0) } else { 0.0 },
+        }
+    }
+}
+
+/// `BookState::fixed_offset` as read: anything outside finite `0..=1` reads as none.
+fn lenient_fixed_offset<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<FixedOffset>, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Offset {
+        Offset(FixedOffset),
+        Other(serde::de::IgnoredAny),
+    }
+    Ok(match Offset::deserialize(d)? {
+        Offset::Offset(offset) if offset.valid() => Some(offset),
+        _ => None,
+    })
+}
+
 /// `BookState::reading_mark` as read: anything but a valid mark reads as none.
 fn lenient_mark<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<ReadingMark>, D::Error> {
     #[derive(Deserialize)]
@@ -1197,6 +1238,7 @@ impl BookState {
         if p.speed.is_some() {
             self.reading_speed = p.speed;
         }
+        self.fixed_offset = p.fixed_offset.filter(|o| o.valid());
         // Finished is sticky: opening a finished book to look something up
         // keeps it.
         if fresh_open {
@@ -1461,6 +1503,7 @@ mod tests {
                 raw_progress: Some(4200),
                 hidden_sections: None,
                 speed: None,
+                fixed_offset: None,
                 at: 10,
             },
             false,
@@ -1476,6 +1519,7 @@ mod tests {
                 raw_progress: Some(4000),
                 hidden_sections: None,
                 speed: None,
+                fixed_offset: None,
                 at: 11,
             },
             false,

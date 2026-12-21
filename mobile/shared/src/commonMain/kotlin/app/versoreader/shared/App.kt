@@ -355,6 +355,8 @@ fun App(
                             onFixedPan = readerViewModel::setFixedPan,
                             onFixedDoubleTap = readerViewModel::doubleTapFixed,
                             onFixedPinchCommit = readerViewModel::commitFixedPinch,
+                            onFixedScroll = readerViewModel::scrollFixed,
+                            onFixedScrollSettle = readerViewModel::settleFixedScroll,
                             onMore = readerViewModel::openMore,
                             onDirection = readerViewModel::openDirection,
                             onSavedPassages = readerViewModel::openAnnotations,

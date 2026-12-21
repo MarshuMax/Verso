@@ -368,3 +368,136 @@ fn zoom_steps_reverse_rtl_rotation_and_double_tap() {
     comic.close_book().unwrap();
     closed(&comic);
 }
+
+#[test]
+fn continuous_fixed_scrolling_bounds_preservation_and_end_pull_guard() {
+    use crate::settings::FixedLayout;
+    let shelf = Shelf::new(&["text.pdf"]);
+    let session = shelf.open("text.pdf");
+    let (layout, first) = laid_out(&session);
+    assert!(layout.pages >= 2, "fixture must have multiple pages");
+    assert!(present(&session, &first));
+
+    let wait_continuous = |s: &super::ReaderSession| -> (super::FixedViewport, Option<super::ReaderPage>, bool) {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let mut vp = None;
+        let mut page = None;
+        let mut ended = false;
+        while std::time::Instant::now() < deadline {
+            for ev in s.drain().unwrap() {
+                match ev {
+                    super::ReaderEvent::FixedViewport { viewport } => vp = Some(viewport),
+                    super::ReaderEvent::Page { page: p } => page = Some(p),
+                    super::ReaderEvent::FixedEndReached => ended = true,
+                    _ => {}
+                }
+            }
+            if vp.is_some() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        (vp.expect("continuous viewport"), page, ended)
+    };
+
+    // Enable Continuous + Width fit (pages taller than viewport for partial-reveal checks).
+    let view = FixedPageView { fit: FixedFit::Width, layout: FixedLayout::Continuous, ..FixedPageView::default() };
+    assert!(session.set_fixed_view(view).unwrap());
+    let (cont_layout, _) = laid_out(&session);
+    assert_eq!(cont_layout.fixed_view.map(|v| v.layout), Some(FixedLayout::Continuous));
+    let (vp0, p0, _) = wait_continuous(&session);
+    assert!(vp0.continuous);
+    assert!(vp0.window_hi - vp0.window_lo < verso_core::document::pdf::MAX_CONTINUOUS_WINDOW as u32);
+    if let Some(p) = &p0 {
+        assert!(present(&session, p));
+    }
+
+    // Fast scrolling burst coalesces cleanly and lands on a valid leading page + offset.
+    for _ in 0..8 {
+        assert!(session.scroll_fixed(0.0, 90.0).unwrap());
+    }
+    let (vp_scrolled, p_scrolled, ended) = wait_continuous(&session);
+    assert!(!ended);
+    assert!(vp_scrolled.page > 0 || vp_scrolled.pan_y > 0.1, "scrolled forward: {vp_scrolled:?}");
+    assert!(vp_scrolled.window_hi - vp_scrolled.window_lo < verso_core::document::pdf::MAX_CONTINUOUS_WINDOW as u32);
+    let scrolled_page = p_scrolled.expect("continuous page event");
+    assert!(session.pixels(scrolled_page.generation, scrolled_page.page, 0).unwrap().is_some());
+    assert!(present(&session, &scrolled_page));
+    assert!(flushed(&session));
+
+    // Saved BookState records leading page and fractional fixed_offset.
+    let saved_mid = shelf.saved(&session).expect("saved state after present");
+    assert_eq!(saved_mid.page, vp_scrolled.page as usize);
+    let saved_off = saved_mid.fixed_offset.expect("persisted fixed_offset");
+    assert!((saved_off.y - vp_scrolled.pan_y).abs() < 1e-3);
+
+    // Zoom preserves leading page; resize (rotation) preserves leading page + offset.
+    assert!(session.commit_fixed_pinch(200.0, 200.0, 200.0, 200.0, 1.5).unwrap());
+    let (vp_zoomed, p_zoomed, _) = wait_continuous(&session);
+    assert_eq!(vp_zoomed.page, vp_scrolled.page);
+    if let Some(p) = &p_zoomed {
+        assert!(present(&session, p));
+    }
+    session.resize(super::ReaderScreen { width: 800, height: 480, dpi: 160 }).unwrap();
+    let (_, _) = laid_out(&session);
+    let (vp_rot, p_rot, _) = wait_continuous(&session);
+    assert_eq!(vp_rot.page, vp_zoomed.page);
+    assert!((vp_rot.pan_y - vp_zoomed.pan_y).abs() < 1e-2);
+    if let Some(p) = &p_rot {
+        assert!(present(&session, p));
+    }
+    assert!(flushed(&session));
+
+    // Reopen restores leading page and fractional fixed_offset.
+    session.close_book().unwrap();
+    closed(&session);
+    let reopened = shelf.open("text.pdf");
+    let (re_layout, _) = laid_out(&reopened);
+    assert_eq!(re_layout.fixed_view.map(|v| v.layout), Some(FixedLayout::Continuous));
+    let (vp_re, p_re, _) = wait_continuous(&reopened);
+    assert_eq!(vp_re.page, vp_rot.page);
+    assert!((vp_re.pan_y - vp_rot.pan_y).abs() < 1e-2);
+    if let Some(p) = &p_re {
+        assert!(present(&reopened, p));
+    }
+
+    // Scrolling to the end in one gesture (even with huge overscroll) stops at the end
+    // and does NOT finish on partial reveal or before a separate forward pull.
+    assert!(reopened.scroll_fixed(0.0, 50_000.0).unwrap());
+    let (vp_end, p_end, ended_early) = wait_continuous(&reopened);
+    assert!(!ended_early, "single gesture reaching end must not finish");
+    assert_eq!(vp_end.page + 1, re_layout.pages);
+    assert!(vp_end.at_end);
+    assert!(!vp_end.end_armed);
+    if let Some(p) = &p_end {
+        assert!(present(&reopened, p));
+    }
+    assert!(flushed(&reopened));
+    assert!(!shelf.saved(&reopened).unwrap().finished, "reaching end without separate pull must not finish");
+
+    // Settle arms the end guard; scrolling backward disarms it.
+    reopened.settle_fixed_scroll().unwrap();
+    let (vp_armed, _, _) = wait_continuous(&reopened);
+    assert!(vp_armed.end_armed);
+    assert!(reopened.scroll_fixed(0.0, -80.0).unwrap());
+    let (vp_disarmed, _, _) = wait_continuous(&reopened);
+    assert!(!vp_disarmed.end_armed);
+
+    // Return to end, settle, then pull forward separately: now finishes cleanly.
+    assert!(reopened.scroll_fixed(0.0, 200.0).unwrap());
+    let (vp_back_at_end, _, ended_before_settle) = wait_continuous(&reopened);
+    assert!(vp_back_at_end.at_end);
+    assert!(!ended_before_settle);
+    reopened.settle_fixed_scroll().unwrap();
+    let (vp_rearmed, _, _) = wait_continuous(&reopened);
+    assert!(vp_rearmed.end_armed);
+
+    assert!(reopened.scroll_fixed(0.0, 200.0).unwrap());
+    let (_, _, finished_event) = wait_continuous(&reopened);
+    assert!(finished_event, "separate forward pull after settling at end triggers FixedEndReached");
+    assert!(flushed(&reopened));
+    assert!(shelf.saved(&reopened).unwrap().finished, "book marked finished after separate forward pull");
+
+    reopened.close_book().unwrap();
+    closed(&reopened);
+}

@@ -535,6 +535,7 @@ mod tests {
             raw_progress: None,
             hidden_sections: None,
             speed: None,
+            fixed_offset: None,
             at: 99,
         })?;
         writer.flush()?;

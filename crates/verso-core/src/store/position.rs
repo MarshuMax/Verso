@@ -3,7 +3,7 @@
 //! Reading statistics ride the same FIFO, best effort: a failed write is
 //! logged and retried at the next barrier, never reported. Their derived
 //! files wait until the queue is idle, after the barrier's acknowledgement.
-use super::{BookState, BookWrite, HiddenSection, ReadingMark, Store};
+use super::{BookState, BookWrite, FixedOffset, HiddenSection, ReadingMark, Store};
 use crate::stats::{Sitting, Title, store::Finish, store::Recorder};
 use crate::{device::Waker, reader::speed::ReadingSpeed};
 use crate::{
@@ -26,6 +26,8 @@ pub struct Presented {
     pub hidden_sections: Option<Vec<HiddenSection>>,
     /// The book's reading speed, when it has samples.
     pub speed: Option<ReadingSpeed>,
+    /// Fractional offset within the leading fixed page in Continuous mode.
+    pub fixed_offset: Option<FixedOffset>,
     pub at: u64,
 }
 /// Something chosen for the book in the lookup card.
@@ -614,6 +616,7 @@ mod tests {
             raw_progress: None,
             hidden_sections: None,
             speed: None,
+            fixed_offset: None,
             at: 42,
         }
     }
@@ -1040,6 +1043,7 @@ mod tests {
             raw_progress: None,
             hidden_sections: None,
             speed: None,
+            fixed_offset: None,
             at,
         };
         // First presented save of the session updates home.json so the book becomes resume.
@@ -1179,6 +1183,7 @@ mod tests {
             raw_progress: None,
             hidden_sections: None,
             speed: None,
+            fixed_offset: None,
             at: 0,
         }
     }
@@ -1190,6 +1195,7 @@ mod tests {
             raw_progress: raw,
             hidden_sections: sections,
             speed: None,
+            fixed_offset: None,
             at: 42,
         }
     }

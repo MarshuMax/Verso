@@ -91,6 +91,7 @@ import app.versoreader.shared.settings.SettingRange
 import app.versoreader.shared.settings.SettingSwitch
 import app.versoreader.shared.settings.fixedCropFromSettingValue
 import app.versoreader.shared.settings.fixedFitFromSettingValue
+import app.versoreader.shared.settings.fixedLayoutFromSettingValue
 import app.versoreader.shared.settings.fixedViewRows
 import app.versoreader.shared.settings.resolve
 import app.versoreader.shared.ui.VersoIcons
@@ -747,6 +748,8 @@ private fun ViewSheet(
                             when (row.id) {
                                 SettingIds.FixedFit -> fixedFitFromSettingValue(option.value)
                                     ?.let { onChange(view.copy(fit = it)) }
+                                SettingIds.FixedLayout -> fixedLayoutFromSettingValue(option.value)
+                                    ?.let { onChange(view.copy(layout = it)) }
                                 SettingIds.FixedTrim -> fixedCropFromSettingValue(option.value)
                                     ?.let { onChange(view.copy(crop = it)) }
                             }

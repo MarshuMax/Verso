@@ -115,6 +115,7 @@ import uniffi.verso_mobile.TypographySettings as RustTypographySettings
 import uniffi.verso_mobile.Waker
 import uniffi.verso_mobile.FixedCrop as RustFixedCrop
 import uniffi.verso_mobile.FixedFit as RustFixedFit
+import uniffi.verso_mobile.FixedLayout as RustFixedLayout
 import uniffi.verso_mobile.FixedPageLimits as RustFixedPageLimits
 import uniffi.verso_mobile.FixedPageView as RustFixedPageView
 import uniffi.verso_mobile.ReadingReset as RustReadingReset
@@ -2271,6 +2272,10 @@ internal fun RustFixedPageView.toModel() = FixedPageView(
         RustFixedFit.WIDTH -> FixedFit.Width
         RustFixedFit.ZOOM -> FixedFit.Zoom
     },
+    layout = when (layout) {
+        RustFixedLayout.SINGLE -> FixedLayout.Single
+        RustFixedLayout.CONTINUOUS -> FixedLayout.Continuous
+    },
     crop = when (crop) {
         RustFixedCrop.OFF -> FixedCrop.Off
         RustFixedCrop.AUTO -> FixedCrop.Auto
@@ -2290,6 +2295,10 @@ internal fun FixedPageView.toRust() = RustFixedPageView(
         FixedFit.Page -> RustFixedFit.PAGE
         FixedFit.Width -> RustFixedFit.WIDTH
         FixedFit.Zoom -> RustFixedFit.ZOOM
+    },
+    layout = when (layout) {
+        FixedLayout.Single -> RustFixedLayout.SINGLE
+        FixedLayout.Continuous -> RustFixedLayout.CONTINUOUS
     },
     crop = when (crop) {
         FixedCrop.Off -> RustFixedCrop.OFF

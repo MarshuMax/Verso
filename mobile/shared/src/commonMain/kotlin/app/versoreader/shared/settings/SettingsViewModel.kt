@@ -341,6 +341,8 @@ class SettingsViewModel(
     fun onChoice(rowId: String, value: String) {
         when (rowId) {
             SettingIds.FixedFit -> fixedFitFromSettingValue(value)?.let { fit -> setFixedView { it.copy(fit = fit) } }
+            SettingIds.FixedLayout -> fixedLayoutFromSettingValue(value)
+                ?.let { layout -> setFixedView { it.copy(layout = layout) } }
             SettingIds.FixedTrim -> fixedCropFromSettingValue(value)?.let { crop -> setFixedView { it.copy(crop = crop) } }
             SettingIds.Paper -> themeFromSettingValue(value)?.let(::setTheme)
             SettingIds.PaperDark -> themeFromSettingValue(value)?.let(::setThemeDark)

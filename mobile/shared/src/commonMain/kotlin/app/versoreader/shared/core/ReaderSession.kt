@@ -54,6 +54,12 @@ interface ReaderSession {
     /** Commits a pinch gesture keeping ([fromX], [fromY]) anchored at ([toX], [toY]) while scaling by [factor]. */
     fun commitFixedPinch(fromX: Float, fromY: Float, toX: Float, toY: Float, factor: Float) {}
 
+    /** Scrolls a Continuous fixed-page book by ([deltaX], [deltaY]) viewport pixels (positive deltaY scrolls forward). */
+    fun scrollFixed(deltaX: Float, deltaY: Float) {}
+
+    /** Marks the end of a Continuous scroll gesture so a separate forward pull at the end can finish. */
+    fun settleFixedScroll() {}
+
     /**
      * Sets this book's leave-notes-out-of-progress switch, saving it with the
      * book. Refused when it would leave no page counting toward progress; fixed
@@ -567,6 +573,13 @@ data class FixedViewport(
     val drawY: Int,
     val drawWidth: Int,
     val drawHeight: Int,
+    val continuous: Boolean = false,
+    val slotHeight: Float = pageHeight,
+    val maxPanY: Float = 1f,
+    val windowLo: Int = page,
+    val windowHi: Int = page,
+    val atEnd: Boolean = false,
+    val endArmed: Boolean = false,
 )
 
 sealed interface ReaderEvent {
@@ -578,6 +591,9 @@ sealed interface ReaderEvent {
 
     /** Feedback after stepping between overlapping views within one fixed page. */
     data class FixedViewStep(val page: Int, val view: Int, val views: Int) : ReaderEvent
+
+    /** A separate forward pull after settling at the end of a Continuous fixed-page book finished it. */
+    data object FixedEndReached : ReaderEvent
 
     /**
      * The current passage laid out with unsaved text settings, in answer to

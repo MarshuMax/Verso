@@ -48,6 +48,7 @@ pub fn presented(
         raw_progress: (page.progress != progress).then_some(page.progress),
         hidden_sections: pruned,
         speed: (speed.samples > 0).then_some(speed),
+        fixed_offset: None,
         at,
     }
 }

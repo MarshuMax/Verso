@@ -149,6 +149,8 @@ data class ReaderActions(
     val onFixedPan: (Float, Float) -> Unit = { _, _ -> },
     val onFixedDoubleTap: (Float, Float) -> Unit = { _, _ -> },
     val onFixedPinchCommit: (Float, Float, Float, Float, Float) -> Unit = { _, _, _, _, _ -> },
+    val onFixedScroll: (Float, Float) -> Unit = { _, _ -> },
+    val onFixedScrollSettle: () -> Unit = {},
     val onMore: () -> Unit,
     val onDirection: () -> Unit,
     val onSavedPassages: () -> Unit,
@@ -494,6 +496,7 @@ private fun ReaderScreenBody(
                         var totalDy = 0f
                         var dragging = false
                         var panningFixed = false
+                        var scrollingContinuous = false
                         var pinched = false
                         var pinchStartCentroid = Offset.Zero
                         var pinchLastCentroid = Offset.Zero
@@ -537,6 +540,7 @@ private fun ReaderScreenBody(
                                         pinchFactor = 1f
                                         dragging = false
                                         panningFixed = false
+                                        scrollingContinuous = false
                                         dragOffset = 0f
                                     }
                                     if (zoom.isFinite() && zoom > 0f) {
@@ -581,6 +585,9 @@ private fun ReaderScreenBody(
                                     if (longPressed) {
                                         change.consume()
                                         latestActions.value.onSelectionEnd()
+                                    } else if (scrollingContinuous) {
+                                        change.consume()
+                                        latestActions.value.onFixedScrollSettle()
                                     } else if (panningFixed) {
                                         val vp = latestState.value.fixedViewport
                                         if (vp != null) {
@@ -713,9 +720,23 @@ private fun ReaderScreenBody(
                                     movedTooFar = true
                                 }
                                 val vp = latestState.value.fixedViewport
+                                val isContinuous = isFixed && vp?.continuous == true
                                 val canPanX = isFixed && (vp?.travelX ?: 0f) > 0.5f
                                 val canPanY = isFixed && (vp?.travelY ?: 0f) > 0.5f
-                                if (!panningFixed && !dragging && (canPanX || canPanY) &&
+                                if (isContinuous && !scrollingContinuous && !dragging) {
+                                    if (!canPanX && abs(totalDx) > slop && abs(totalDx) > abs(totalDy)) {
+                                        dragging = true
+                                    } else if (abs(totalDy) > slop || (canPanX && abs(totalDx) > slop)) {
+                                        scrollingContinuous = true
+                                        change.consume()
+                                        latestActions.value.onFixedScroll(if (canPanX) -totalDx else 0f, -totalDy)
+                                        continue
+                                    }
+                                } else if (scrollingContinuous) {
+                                    change.consume()
+                                    latestActions.value.onFixedScroll(if (canPanX) -dx else 0f, -dy)
+                                    continue
+                                } else if (!panningFixed && !dragging && (canPanX || canPanY) &&
                                     ((canPanX && abs(totalDx) > slop) || (canPanY && abs(totalDy) > slop))
                                 ) {
                                     // If only vertical pan is available and gesture is clearly horizontal, swipe steps instead.
@@ -762,6 +783,7 @@ private fun ReaderScreenBody(
                             }
                         } finally {
                             if (longPressed && !ended) latestActions.value.onSelectionEnd()
+                            if (scrollingContinuous && !ended) latestActions.value.onFixedScrollSettle()
                         }
                     }
                 },

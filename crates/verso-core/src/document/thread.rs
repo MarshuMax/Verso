@@ -226,6 +226,21 @@ pub enum Command {
         pan_y: f32,
         dark: bool,
     },
+    /// Renders a Continuous fixed-page viewport starting at `leading` and
+    /// fractional `(pan_x, pan_y)` (plus any overflow `scroll_delta_y`),
+    /// composing only visible pages in the bounded window into one pooled buffer.
+    FixedContinuous {
+        generation: u64,
+        request_id: u64,
+        leading: usize,
+        view: pdf::View,
+        zoom_percent: u16,
+        pan_x: f32,
+        pan_y: f32,
+        scroll_delta_y: f32,
+        gap_px: f32,
+        dark: bool,
+    },
     /// Draws the following pages at this `Typography::contrast`, in the
     /// same layout and generation.
     Contrast(i32),
@@ -359,6 +374,13 @@ pub enum Reply {
         request_id: u64,
         page: usize,
         frame: pdf::FixedFrame,
+        pixels: pool::PixelBuf,
+    },
+    /// One Continuous viewport drawn in answer to `Command::FixedContinuous`.
+    FixedContinuous {
+        generation: u64,
+        request_id: u64,
+        continuous: pdf::ContinuousFrame,
         pixels: pool::PixelBuf,
     },
     /// The page at the anchor in a partial layout (`Command::Layout` with
@@ -1120,6 +1142,56 @@ impl EngineLoop {
                     }
                 }
             }
+            Command::FixedContinuous {
+                generation: g,
+                request_id,
+                leading,
+                view,
+                zoom_percent,
+                pan_x,
+                pan_y,
+                scroll_delta_y,
+                gap_px,
+                dark: req_dark,
+            } => {
+                let dark = self.dark.load(Ordering::Acquire);
+                if g == self.generation
+                    && req_dark == dark
+                    && let (Some(Book::Pdf(d)), Some(p)) = (&mut self.doc, &self.pool)
+                {
+                    let n = match self.color {
+                        ColorMode::Gray8 => 1,
+                        ColorMode::Color32 => 4,
+                    };
+                    let stride = self.dimensions.0 as usize * n;
+                    let mut pixels = p.take();
+                    match d.draw_fixed_continuous(
+                        leading,
+                        view,
+                        zoom_percent,
+                        (pan_x, pan_y),
+                        scroll_delta_y,
+                        gap_px,
+                        pixels.as_mut_slice(),
+                        stride,
+                        n,
+                        dark,
+                    ) {
+                        Ok(continuous) => {
+                            self.out.send(Reply::FixedContinuous { generation: g, request_id, continuous, pixels })
+                        }
+                        Err(e) => {
+                            log::warn!("fixed continuous page {}: {e:#}", leading + 1);
+                            self.out.send(Reply::PageFailed {
+                                generation: g,
+                                number: leading,
+                                part: 0,
+                                message: format!("{e:#}"),
+                            });
+                        }
+                    }
+                }
+            }
             Command::Position { generation: g, position, jump } => {
                 if g == self.generation
                     && let (Some(d), Some(p)) = (&mut self.doc, &self.pool)
@@ -1573,6 +1645,7 @@ fn schedule(
                     | Command::Position { .. }
                     | Command::Offset { .. }
                     | Command::FixedRegion { .. }
+                    | Command::FixedContinuous { .. }
                     | Command::Panel(_)
                     // Answers about the shown page: they don't move the
                     // reader, so the prefetches they overtake stay useful.
@@ -1669,6 +1742,39 @@ fn coalesce(
             Err(_) => break,
         }
     }
+    while matches!(c, Command::FixedContinuous { .. }) {
+        let merge = |older: Command, mut newer: Command| -> Command {
+            if let (
+                Command::FixedContinuous { generation: g1, leading: l1, pan_y: py1, scroll_delta_y: d1, .. },
+                Command::FixedContinuous { generation: g2, leading: l2, pan_y: py2, scroll_delta_y: d2, .. },
+            ) = (&older, &mut newer)
+                && g1 == g2
+                && l1 == l2
+                && (py1 - *py2).abs() < 1e-6
+                && *d1 != 0.0
+                && *d2 != 0.0
+            {
+                *d2 += *d1;
+            }
+            newer
+        };
+        if matches!(pending.front(), Some(Command::FixedContinuous { .. })) {
+            let next = pending.pop_front().unwrap();
+            c = merge(c, next);
+            continue;
+        }
+        if !pending.is_empty() {
+            break;
+        }
+        match rx.try_recv() {
+            Ok(next @ Command::FixedContinuous { .. }) => c = merge(c, next),
+            Ok(next) => {
+                pending.push_back(next);
+                break;
+            }
+            Err(_) => break,
+        }
+    }
     Some(c)
 }
 /// Whether the command reads or moves through the current layout (`generation`),
@@ -1678,6 +1784,7 @@ fn needs_full_layout(c: &Command, generation: u64) -> bool {
         Command::Resolve { generation, .. }
         | Command::Page { generation, .. }
         | Command::FixedRegion { generation, .. }
+        | Command::FixedContinuous { generation, .. }
         | Command::Position { generation, .. }
         | Command::Offset { generation, .. } => *generation,
         Command::Opening(r) => r.generation,

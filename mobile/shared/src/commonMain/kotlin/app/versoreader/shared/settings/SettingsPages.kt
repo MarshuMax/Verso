@@ -8,6 +8,7 @@ import app.versoreader.shared.core.CollectionPreviews
 import app.versoreader.shared.core.FOLLOW_PHONE
 import app.versoreader.shared.core.FixedCrop
 import app.versoreader.shared.core.FixedFit
+import app.versoreader.shared.core.FixedLayout
 import app.versoreader.shared.core.FixedPageView
 import app.versoreader.shared.core.LinkedFolder
 import app.versoreader.shared.core.LinkedFolderScan
@@ -331,6 +332,7 @@ internal object SettingIds {
     const val Rotation = "rotation"
     const val FixedFit = "fixed-fit"
     const val FixedZoom = "fixed-zoom"
+    const val FixedLayout = "fixed-layout"
     const val FixedTrim = "fixed-trim"
     const val FixedTrimLeft = "fixed-left"
     const val FixedTrimRight = "fixed-right"
@@ -588,6 +590,22 @@ internal fun FixedCrop.nameKey(): String = when (this) {
     FixedCrop.Manual -> "settings-fixed-trim-manual"
 }
 
+internal fun FixedLayout.settingValue(): String = when (this) {
+    FixedLayout.Single -> "single"
+    FixedLayout.Continuous -> "continuous"
+}
+
+internal fun fixedLayoutFromSettingValue(value: String): FixedLayout? = when (value) {
+    "single" -> FixedLayout.Single
+    "continuous" -> FixedLayout.Continuous
+    else -> null
+}
+
+internal fun FixedLayout.nameKey(): String = when (this) {
+    FixedLayout.Single -> "settings-fixed-layout-single"
+    FixedLayout.Continuous -> "settings-fixed-layout-continuous"
+}
+
 /** Shared rows for PDF/comic defaults (Settings) and per-book View (reader sheet). */
 fun fixedViewRows(
     view: FixedPageView,
@@ -619,6 +637,15 @@ fun fixedViewRows(
         )
         add(SettingNote(id = "fixed-zoom-note", name = key("settings-fixed-zoom-note")))
     }
+    add(
+        SettingChoice(
+            id = SettingIds.FixedLayout,
+            name = key("settings-fixed-layout"),
+            options = FixedLayout.entries.map { SettingChoiceOption(it.settingValue(), key(it.nameKey())) },
+            selected = view.layout.settingValue(),
+            words = "settings-words-fixed-layout",
+        ),
+    )
     add(
         SettingChoice(
             id = SettingIds.FixedTrim,

@@ -2588,9 +2588,13 @@ class ReaderViewModelTest {
         viewModel.setFixedPan(0.5f, 0.25f)
         viewModel.doubleTapFixed(120f, 300f)
         viewModel.commitFixedPinch(100f, 200f, 110f, 210f, 1.5f)
+        viewModel.scrollFixed(12f, 240f)
+        viewModel.settleFixedScroll()
         assertEquals(listOf(0.5f to 0.25f), session.fixedPanCalls)
         assertEquals(listOf(120f to 300f), session.fixedDoubleTapCalls)
         assertEquals(listOf(listOf(100f, 200f, 110f, 210f, 1.5f)), session.fixedPinchCalls)
+        assertEquals(listOf(12f to 240f), session.fixedScrollCalls)
+        assertEquals(1, session.fixedScrollSettleCalls)
         viewModel.viewModelScope.cancel()
     }
 }
