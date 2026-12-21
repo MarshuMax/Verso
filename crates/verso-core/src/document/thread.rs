@@ -224,6 +224,13 @@ pub enum Command {
         position: Position,
         jump: u64,
     },
+    /// Replies with `Jumped` carrying `jump` on the first screen page whose
+    /// text offset is at least `offset` (reflowable books).
+    Offset {
+        generation: u64,
+        offset: u64,
+        jump: u64,
+    },
     Close,
     /// Lays out the books likely to be opened next in a background process
     /// at these settings. Closes the open book first; a
@@ -695,7 +702,7 @@ impl EngineLoop {
                 }
             }
             let jump = match &command {
-                Command::Position { jump, .. } => Some(*jump),
+                Command::Position { jump, .. } | Command::Offset { jump, .. } => Some(*jump),
                 _ => None,
             };
             if let Err(e) = self.handle(command) {
@@ -1056,6 +1063,28 @@ impl EngineLoop {
                         d,
                         g,
                         at,
+                        self.dimensions,
+                        self.color,
+                        p,
+                        self.annotation_revision,
+                        &self.annotations,
+                        self.hidden_annotation.as_deref(),
+                        dark,
+                    )?;
+                    self.out.send(Reply::Jumped { jump, page });
+                }
+            }
+            Command::Offset { generation: g, offset, jump } => {
+                if g == self.generation
+                    && let (Some(d), Some(p)) = (&mut self.doc, &self.pool)
+                {
+                    let Book::Cre(cre) = d else { return Ok(()) };
+                    let target = cre.page_for_offset(offset);
+                    let dark = self.dark.load(Ordering::Acquire);
+                    let page = render(
+                        d,
+                        g,
+                        Some((target, 0)),
                         self.dimensions,
                         self.color,
                         p,
@@ -1474,6 +1503,7 @@ fn schedule(
                     | Command::Hinting(_)
                     | Command::Hide { .. }
                     | Command::Position { .. }
+                    | Command::Offset { .. }
                     | Command::Panel(_)
                     // Answers about the shown page: they don't move the
                     // reader, so the prefetches they overtake stay useful.
@@ -1490,7 +1520,7 @@ fn schedule(
             let first = rest.pop_front().expect("found at i");
             let first = coalesce(first, rx, &mut rest, dark).expect("only pages are skipped");
             pending.push_front(c);
-            if matches!(first, Command::Position { .. }) {
+            if matches!(first, Command::Position { .. } | Command::Offset { .. }) {
                 pending.retain(|p| match *p {
                     Command::Page { generation, number, part, prefetch: true, .. } if generation == g => {
                         dropped.push((generation, number, part));
@@ -1561,7 +1591,8 @@ fn needs_full_layout(c: &Command, generation: u64) -> bool {
     let g = match c {
         Command::Resolve { generation, .. }
         | Command::Page { generation, .. }
-        | Command::Position { generation, .. } => *generation,
+        | Command::Position { generation, .. }
+        | Command::Offset { generation, .. } => *generation,
         Command::Opening(r) => r.generation,
         Command::Select { request, .. } => request.generation,
         Command::Link(r) => r.generation,

@@ -78,7 +78,6 @@ impl Session {
             return false;
         }
         self.clear_selection_state();
-        self.clear_back();
         self.cancel_pending_link();
         self.cancel_pending_image();
         self.cancel_search_hit();
@@ -115,6 +114,24 @@ impl Session {
         self.jump = self.next_jump;
         self.jump_destination = Some(position.clone());
         self.send(Command::Position { generation: self.cache.generation, position, jump: self.jump });
+    }
+
+    /// Jumps to the first screen page whose text offset is at least `offset`,
+    /// using the same jump reply path as `jump_to`.
+    pub(super) fn jump_to_offset(&mut self, offset: u64) {
+        if !self.laid_out() {
+            return;
+        }
+        self.clear_selection_state();
+        self.cancel_pending_link();
+        self.cancel_pending_image();
+        self.cancel_search_hit();
+        self.pending_page = None;
+        self.stepping = false;
+        self.next_jump += 1;
+        self.jump = self.next_jump;
+        self.jump_destination = None;
+        self.send(Command::Offset { generation: self.cache.generation, offset, jump: self.jump });
     }
 
     /// The target is drawn: tells Kotlin, and draws the pages beside it.

@@ -20,6 +20,7 @@ import app.versoreader.shared.core.ReaderEvent
 import app.versoreader.shared.core.ReaderFailure
 import app.versoreader.shared.core.ReaderFootnote
 import app.versoreader.shared.core.ReaderImage
+import app.versoreader.shared.core.ReaderJump
 import app.versoreader.shared.core.ReaderLayout
 import app.versoreader.shared.core.ReaderPage
 import app.versoreader.shared.core.ReaderScreen
@@ -27,6 +28,7 @@ import app.versoreader.shared.core.ReaderSelection
 import app.versoreader.shared.core.ReaderSession
 import app.versoreader.shared.core.ReaderTap
 import app.versoreader.shared.core.ReadingDirection
+import app.versoreader.shared.core.ReturnHistory
 import app.versoreader.shared.core.SearchHitMark
 import app.versoreader.shared.core.SearchSnapshot
 import app.versoreader.shared.core.SelectionHandle
@@ -52,6 +54,7 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -82,11 +85,17 @@ data class ReaderSlide(
     val initialProgress: Float,
 )
 
+/** How long the Return button shows its page label before shrinking to an arrow. */
+internal const val RETURN_LABEL_MS = 4_000L
+
+/** How many page turns after a jump the Return button stays on the page (and Back returns). */
+internal const val RETURN_ON_PAGE_TURNS = 5
+
 /** A short reader message: a failed page or layout, a failed save, or annotations. */
 enum class ReaderMessage {
     PageFailed, Failed, SaveFailed, AnnotationsLoadFailed, AnnotationsSaveFailed,
     BookmarkFailed, HighlightNotSaved, NoteNotSaved, StyleNotSaved, ExportFailed,
-    ImageFailed, ExternalLinkFailed,
+    ImageFailed, ExternalLinkFailed, ReturnClosed,
 }
 
 data class ReaderNotice(val id: Long, val message: ReaderMessage)
@@ -128,6 +137,10 @@ data class ReaderUiState(
     val search: ReaderSearchUi? = null,
     /** A link jump left a way back; Rust decides when the stack changes. */
     val canGoBack: Boolean = false,
+    /** The open book's return history (places, newest page/label, turns since jumping). */
+    val returnHistory: ReturnHistory = ReturnHistory(),
+    /** Whether the Return button shows its page label (4 seconds after a jump, until a turn). */
+    val returnLabelVisible: Boolean = false,
     /** A footnote over the page its marker is on. */
     val footnote: ReaderFootnoteUi? = null,
     /** The dictionary lookup card over the page. */
@@ -287,6 +300,11 @@ class ReaderViewModel(
     private var lookupId: Long? = null
     /** A result that arrived before the core said which request it started. */
     private var earlyLookup: LookupResult? = null
+
+    private data class ReturnKey(val places: Int, val page: Int?, val label: String?)
+    private var lastReturnKey: ReturnKey? = null
+    private var returnLabelJob: Job? = null
+    private var returnHistoryToken = 0L
 
     init {
         viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
@@ -474,6 +492,8 @@ class ReaderViewModel(
         noteEditorCovered = false
         viewerToken++
         resetLookup()
+        resetReturnTimer()
+        returnHistoryToken++
         releaseViewer(_state.value.viewer)
         _state.update {
             it.copy(
@@ -484,6 +504,8 @@ class ReaderViewModel(
                 search = null,
                 contents = null,
                 canGoBack = false,
+                returnHistory = ReturnHistory(),
+                returnLabelVisible = false,
                 footnote = null,
                 lookup = null,
                 externalLink = null,
@@ -735,7 +757,7 @@ class ReaderViewModel(
         if (item.startPosition.isEmpty() && item.page == null) return
         val session = prepareJump() ?: return
         if (item.startPosition.isNotEmpty()) {
-            session.goToPosition(item.startPosition)
+            session.jumpToPosition(item.startPosition, ReaderJump.Passage)
         } else {
             session.goToPage(item.page!!.coerceAtLeast(0))
         }
@@ -899,7 +921,7 @@ class ReaderViewModel(
         val target = _state.value.footnote?.footnote?.targetPosition ?: return
         dismissFootnote()
         val session = prepareJump() ?: return
-        session.goToPosition(target)
+        session.jumpToPosition(target, ReaderJump.Reference)
         finishJump()
     }
 
@@ -933,6 +955,7 @@ class ReaderViewModel(
         viewModelScope.launch {
             try {
                 session.goBack()
+                if (bound === session) refreshReturnHistory(session)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {
@@ -941,10 +964,117 @@ class ReaderViewModel(
         }
     }
 
-    /** System Back: overlays close first, then returns from a jump, then leaves the book. */
+    /** Clears the return history and offers Undo. */
+    fun clearReturnHistory() {
+        val session = bound ?: return
+        if (leaving || _state.value.returnHistory.places == 0) return
+        resetReturnTimer()
+        _state.update { it.copy(canGoBack = false, returnHistory = ReturnHistory(), returnLabelVisible = false) }
+        viewModelScope.launch {
+            val cleared = try {
+                session.clearReturnHistory()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                platform.logDebug("Reader", "clearing return history failed: $e")
+                false
+            }
+            if (bound !== session) return@launch
+            if (cleared) showNotice(ReaderMessage.ReturnClosed)
+            refreshReturnHistory(session)
+        }
+    }
+
+    /** Undoes clearing the return history. */
+    fun undoClearReturnHistory() {
+        val session = bound ?: return
+        if (leaving) return
+        viewModelScope.launch {
+            try {
+                session.restoreReturnHistory()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                platform.logDebug("Reader", "restoring return history failed: $e")
+            }
+            if (bound === session) refreshReturnHistory(session)
+        }
+    }
+
+    private fun resetReturnTimer() {
+        returnLabelJob?.cancel()
+        returnLabelJob = null
+        lastReturnKey = null
+    }
+
+    /** Reads the latest return history on the FIFO dispatcher (after presented/Back/closeSearch). */
+    private fun refreshReturnHistory(session: ReaderSession) {
+        val token = ++returnHistoryToken
+        viewModelScope.launch {
+            val history = try {
+                session.returnHistory()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                platform.logDebug("Reader", "reading return history failed: $e")
+                return@launch
+            }
+            if (bound !== session || token != returnHistoryToken) return@launch
+            applyReturnHistory(history)
+        }
+    }
+
+    private fun applyReturnHistory(history: ReturnHistory) {
+        if (history.places == 0) {
+            resetReturnTimer()
+            _state.update {
+                if (!it.canGoBack && it.returnHistory.places == 0 && !it.returnLabelVisible) {
+                    it
+                } else {
+                    it.copy(canGoBack = false, returnHistory = ReturnHistory(), returnLabelVisible = false)
+                }
+            }
+            return
+        }
+        val key = ReturnKey(history.places, history.page, history.label)
+        val expanded = if (history.turns == 0) {
+            if (key != lastReturnKey) {
+                lastReturnKey = key
+                returnLabelJob?.cancel()
+                returnLabelJob = viewModelScope.launch {
+                    delay(RETURN_LABEL_MS)
+                    if (lastReturnKey == key) {
+                        _state.update { state ->
+                            if (state.returnLabelVisible) state.copy(returnLabelVisible = false) else state
+                        }
+                    }
+                }
+                true
+            } else {
+                _state.value.returnLabelVisible
+            }
+        } else {
+            returnLabelJob?.cancel()
+            returnLabelJob = null
+            false
+        }
+        _state.update {
+            it.copy(
+                canGoBack = true,
+                returnHistory = history,
+                returnLabelVisible = expanded,
+            )
+        }
+    }
+
+    /**
+     * System Back: overlays close first, then returns during the five-turn
+     * window, then leaves the book (even if controls reveal older history).
+     */
     fun onSystemBack() {
         val current = _state.value
         val annotations = annotationController.ui.value
+        val inReturnWindow = current.returnHistory.places > 0 && current.returnHistory.turns <= RETURN_ON_PAGE_TURNS
         when {
             current.viewer != null -> closeViewer()
             current.externalLink != null -> dismissExternalLink()
@@ -956,7 +1086,7 @@ class ReaderViewModel(
             annotations.highlightMenu != null -> annotationController.closeHighlightMenu()
             annotations.selection != null || annotations.selectionMenu -> annotationController.dismissSelection()
             current.sheet != null -> dismissSheet()
-            current.canGoBack -> goBack()
+            inReturnWindow -> goBack()
             else -> leave()
         }
     }
@@ -1078,7 +1208,7 @@ class ReaderViewModel(
         val session = prepareJump() ?: return
         chapterStep = page.generation to target.page
         if (target.position.isNotEmpty()) {
-            session.goToPosition(target.position)
+            session.jumpToPosition(target.position, ReaderJump.Seek)
         } else {
             session.goToPage(target.page.coerceAtLeast(0))
         }
@@ -1136,7 +1266,9 @@ class ReaderViewModel(
         activeSearchId = null
         val bars = if (fromBar) false else current.barsVisible
         _state.update { it.copy(search = null, barsVisible = bars) }
-        bound?.clearSearch()
+        val session = bound
+        session?.clearSearch()
+        if (session != null) refreshReturnHistory(session)
         updateCovered()
     }
 
@@ -1490,7 +1622,7 @@ class ReaderViewModel(
     fun selectContentsEntry(entry: ContentsEntry) {
         val session = prepareJump() ?: return
         if (entry.position.isNotEmpty()) {
-            session.goToPosition(entry.position)
+            session.jumpToPosition(entry.position, ReaderJump.Seek)
         } else {
             session.goToPage(entry.page.coerceAtLeast(0))
         }
@@ -1686,6 +1818,8 @@ class ReaderViewModel(
                 if (bound === session) onEvent(session, event)
             }
         }
+        // Adopt any history kept by a live session across activity recreation.
+        refreshReturnHistory(session)
     }
 
     private fun resizeBoundToLatest(session: ReaderSession) {
@@ -1718,6 +1852,8 @@ class ReaderViewModel(
         noteEditorCovered = false
         viewerToken++
         resetLookup()
+        resetReturnTimer()
+        returnHistoryToken++
         releaseViewer(_state.value.viewer)
         annotationController.unbind()
         sessionJobs.forEach { it.cancel() }
@@ -1757,6 +1893,8 @@ class ReaderViewModel(
                 sheet = null,
                 search = null,
                 canGoBack = false,
+                returnHistory = ReturnHistory(),
+                returnLabelVisible = false,
                 footnote = null,
                 lookup = null,
                 externalLink = null,
@@ -1837,7 +1975,17 @@ class ReaderViewModel(
             is ReaderEvent.Footnote -> onFootnote(event.footnote)
             is ReaderEvent.ExternalLink -> onExternalLink(event.url)
             is ReaderEvent.LinkJump -> onLinkJump()
-            is ReaderEvent.Back -> _state.update { it.copy(canGoBack = event.canGoBack) }
+            is ReaderEvent.Back -> {
+                if (!event.canGoBack) {
+                    resetReturnTimer()
+                    _state.update {
+                        it.copy(canGoBack = false, returnHistory = ReturnHistory(), returnLabelVisible = false)
+                    }
+                } else {
+                    _state.update { it.copy(canGoBack = true) }
+                    refreshReturnHistory(session)
+                }
+            }
             is ReaderEvent.Image -> onImage(session, event.image)
             is ReaderEvent.ImageFailed -> {
                 platform.logDebug("Reader", "image failed: " + event.detail)
@@ -2252,6 +2400,7 @@ class ReaderViewModel(
         if (presented == stamp) return
         presented = stamp
         session.presented(page)
+        refreshReturnHistory(session)
     }
 
     private fun keyOf(page: ReaderPage) = PageKey(page.generation, page.page, page.part)

@@ -300,5 +300,118 @@ fn go_to_a_generated_page_agrees_with_the_footer_when_sections_are_left_out() {
     assert!(session.go_to_numbered_page(target).unwrap());
     let chrome = last_chrome(&wait(&session, |event| matches!(event, ReaderEvent::Chrome { .. }))).unwrap();
     let label: u32 = chrome.page_label.parse().unwrap();
-    assert!(label.abs_diff(target) <= 1, "asked for {target}, landed on {label}");
+    assert_eq!(label, target, "asked for {target}, landed on {label}");
+}
+
+/// Minimal stored-entry ZIP writer for an EPUB fixture in tests.
+fn write_stored_zip(entries: &[(&str, &[u8])]) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut central = Vec::new();
+    for (name, data) in entries {
+        let mut crc = flate2::Crc::new();
+        crc.update(data);
+        let sum = crc.sum();
+        let len = data.len() as u32;
+        let offset = out.len() as u32;
+        let name_len = name.len() as u16;
+        out.extend_from_slice(&0x04034b50u32.to_le_bytes());
+        out.extend_from_slice(&20u16.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(&0u32.to_le_bytes());
+        out.extend_from_slice(&sum.to_le_bytes());
+        out.extend_from_slice(&len.to_le_bytes());
+        out.extend_from_slice(&len.to_le_bytes());
+        out.extend_from_slice(&name_len.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(name.as_bytes());
+        out.extend_from_slice(data);
+
+        central.extend_from_slice(&0x02014b50u32.to_le_bytes());
+        central.extend_from_slice(&20u16.to_le_bytes());
+        central.extend_from_slice(&20u16.to_le_bytes());
+        central.extend_from_slice(&0u16.to_le_bytes());
+        central.extend_from_slice(&0u16.to_le_bytes());
+        central.extend_from_slice(&0u32.to_le_bytes());
+        central.extend_from_slice(&sum.to_le_bytes());
+        central.extend_from_slice(&len.to_le_bytes());
+        central.extend_from_slice(&len.to_le_bytes());
+        central.extend_from_slice(&name_len.to_le_bytes());
+        central.extend_from_slice(&0u16.to_le_bytes());
+        central.extend_from_slice(&0u16.to_le_bytes());
+        central.extend_from_slice(&0u16.to_le_bytes());
+        central.extend_from_slice(&0u16.to_le_bytes());
+        central.extend_from_slice(&0u32.to_le_bytes());
+        central.extend_from_slice(&offset.to_le_bytes());
+        central.extend_from_slice(name.as_bytes());
+    }
+    let cd_offset = out.len() as u32;
+    let cd_size = central.len() as u32;
+    let count = entries.len() as u16;
+    out.extend_from_slice(&central);
+    out.extend_from_slice(&0x06054b50u32.to_le_bytes());
+    out.extend_from_slice(&0u16.to_le_bytes());
+    out.extend_from_slice(&0u16.to_le_bytes());
+    out.extend_from_slice(&count.to_le_bytes());
+    out.extend_from_slice(&count.to_le_bytes());
+    out.extend_from_slice(&cd_size.to_le_bytes());
+    out.extend_from_slice(&cd_offset.to_le_bytes());
+    out.extend_from_slice(&0u16.to_le_bytes());
+    out
+}
+
+#[test]
+fn go_to_a_generated_page_is_exact_even_when_pictures_push_text_down() {
+    let mut body = String::from("<h1>One</h1>");
+    // Eight page-breaking plates at the front push all text toward the end,
+    // so spreading text evenly across screen pages would land on the plates.
+    for i in 0..8 {
+        body.push_str(&format!(
+            "<div style='page-break-before:always;page-break-after:always'><svg xmlns='http://www.w3.org/2000/svg' width='360' height='540'><rect width='360' height='540' fill='#ccc'/><text x='10' y='40'>P{i}</text></svg></div>"
+        ));
+    }
+    for i in 0..80 {
+        body.push_str(&format!(
+            "<p>Paragraph {i}: coastal lighthouses guide ferries across the evening tide between Old Pier and North Light with a steady bell ringing across the harbor water.</p>"
+        ));
+    }
+    let xhtml = format!(
+        "<?xml version='1.0' encoding='utf-8'?><html xmlns='http://www.w3.org/1999/xhtml'><head><title>Illustrated</title></head><body>{body}</body></html>"
+    );
+    let container = b"<?xml version='1.0'?><container version='1.0' xmlns='urn:oasis:names:tc:opendocument:xmlns:container'><rootfiles><rootfile full-path='content.opf' media-type='application/oebps-package+xml'/></rootfiles></container>";
+    let opf = b"<?xml version='1.0' encoding='utf-8'?><package xmlns='http://www.idpf.org/2007/opf' version='2.0' unique-identifier='id'><metadata xmlns:dc='http://purl.org/dc/elements/1.1/'><dc:title>Illustrated</dc:title><dc:language>en</dc:language><dc:identifier id='id'>ill-1</dc:identifier></metadata><manifest><item id='c1' href='c1.xhtml' media-type='application/xhtml+xml'/></manifest><spine><itemref idref='c1'/></spine></package>";
+    let bytes = write_stored_zip(&[
+        ("mimetype", b"application/epub+zip"),
+        ("META-INF/container.xml", container),
+        ("content.opf", opf),
+        ("c1.xhtml", xhtml.as_bytes()),
+    ]);
+    let shelf = Shelf::with_books(1, |books| {
+        std::fs::write(books.join("illustrated.epub"), &bytes).unwrap();
+    });
+    let mut settings = shelf.app.settings().unwrap();
+    settings.page_numbers = PageNumberSource::Book;
+    shelf.app.update_settings(settings).unwrap();
+    let session = shelf.open("illustrated.epub");
+    let s = settle(&session);
+    let total = s.layout.numbered_pages;
+    assert!(total >= 3, "expected multiple generated pages, got {total}");
+    let target = 2;
+    assert!(session.go_to_numbered_page(target).unwrap());
+    let chrome = last_chrome(&wait(&session, |event| matches!(event, ReaderEvent::Chrome { .. }))).unwrap();
+    assert_eq!(
+        chrome.page_label,
+        target.to_string(),
+        "asked for {target}, got {} on screen page {}",
+        chrome.page_label,
+        chrome.page
+    );
+    // Verify the linear spread across screen pages would have missed (landed before page 2).
+    let linear_raw = ((u64::from(target - 1) * 1800) * u64::from(s.layout.pages))
+        .div_ceil(session.state.lock_unpoisoned().text.as_ref().unwrap().length) as u32;
+    assert!(
+        chrome.page > linear_raw,
+        "plates shifted page {target} past the linear guess {linear_raw} to {}",
+        chrome.page
+    );
 }

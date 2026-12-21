@@ -85,7 +85,10 @@ impl Session {
         }
     }
 
-    /// Moves the target to the user's 1-based number in the active numbering.
+    /// Moves the target to the user's 1-based number in the active numbering,
+    /// recording a manual seek in the return history. Generated book pages
+    /// ask the engine for the first screen page at or after that offset so
+    /// books with many pictures land on the right page.
     pub(super) fn go_to_numbered_page(&mut self, number: u32) -> bool {
         if !self.laid_out() || number == 0 {
             return false;
@@ -94,27 +97,26 @@ impl Session {
         if total == 0 || number > total {
             return false;
         }
+        if self.applied.page_numbers == PageNumbers::Book
+            && self.page_map.is_empty()
+            && let GeneratedPages::Generated(stable) = self.stable_pages()
+            && stable.length > 0
+        {
+            let offset = u64::from(number.saturating_sub(1)) * u64::from(stable.chars.max(1));
+            self.remember(super::history::Leave::Seek);
+            self.jump_to_offset(offset);
+            return true;
+        }
         let raw = self.raw_page_for_number(number);
-        self.go_to(raw.min(self.pages.saturating_sub(1)), 0, false)
+        self.seek(|s| s.go_to(raw.min(s.pages.saturating_sub(1)), 0, false))
     }
 
     fn raw_page_for_number(&self, number: u32) -> usize {
-        if self.applied.page_numbers == PageNumbers::Book && !self.page_map.is_empty() {
-            if let Some(page) = self.page_map.screen_page_for_number(number) {
-                return page;
-            }
-        } else if self.applied.page_numbers == PageNumbers::Book
-            && let GeneratedPages::Generated(stable) = self.stable_pages()
+        if self.applied.page_numbers == PageNumbers::Book
+            && !self.page_map.is_empty()
+            && let Some(page) = self.page_map.screen_page_for_number(number)
         {
-            // Generated pages divide all of the book's text, left-out
-            // sections included: land on the first screen page that starts
-            // at or after that page's share of it.
-            if stable.length == 0 {
-                return 0;
-            }
-            let offset = u128::from(number.saturating_sub(1)) * u128::from(stable.chars.max(1));
-            let page = (offset * self.pages as u128).div_ceil(u128::from(stable.length));
-            return (page as usize).min(self.pages.saturating_sub(1));
+            return page;
         }
         self.hidden.main_page((number - 1) as usize, self.pages)
     }

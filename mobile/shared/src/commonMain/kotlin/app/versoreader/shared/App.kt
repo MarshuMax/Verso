@@ -342,6 +342,8 @@ fun App(
                             onSlideFinished = readerViewModel::onSlideFinished,
                             onBack = readerViewModel::leave,
                             onGoBack = readerViewModel::goBack,
+                            onClearReturn = readerViewModel::clearReturnHistory,
+                            onUndoClearReturn = readerViewModel::undoClearReturnHistory,
                             onProgress = readerViewModel::goToProgress,
                             onNoticeShown = readerViewModel::noticeShown,
                             onContents = readerViewModel::openContents,

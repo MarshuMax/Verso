@@ -1234,6 +1234,34 @@ impl CreDocument {
         u64::try_from(unsafe { sys::verso_cre_text_offset(self.raw, std::ptr::null()) }).ok()
     }
 
+    /// First screen page whose top text offset is at least `target`, or the
+    /// last page when none reaches it. Uses `go_to_page` without rendering so
+    /// books with many pictures still land on the page whose footer shows that
+    /// generated book page.
+    pub(crate) fn page_for_offset(&mut self, target: u64) -> usize {
+        let last = self.page_count().saturating_sub(1);
+        if target == 0 || last == 0 {
+            return 0;
+        }
+        let mut lo = 0usize;
+        let mut hi = last;
+        while lo < hi {
+            let mid = lo + (hi - lo) / 2;
+            self.go_to_page(mid);
+            let offset = if mid == 0 {
+                Some(0)
+            } else {
+                u64::try_from(unsafe { sys::verso_cre_text_offset(self.raw, std::ptr::null()) }).ok()
+            };
+            if offset.is_some_and(|off| off >= target) {
+                hi = mid;
+            } else {
+                lo = mid + 1;
+            }
+        }
+        lo
+    }
+
     #[cfg(test)]
     pub fn has_images(&mut self) -> bool {
         (unsafe { sys::verso_cre_images(self.raw) }) > 0

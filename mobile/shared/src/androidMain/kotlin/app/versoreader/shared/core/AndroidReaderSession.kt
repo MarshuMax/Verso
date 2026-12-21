@@ -18,11 +18,13 @@ import uniffi.verso_mobile.ReaderChrome as RustReaderChrome
 import uniffi.verso_mobile.ReaderContents as RustReaderContents
 import uniffi.verso_mobile.ReaderEvent as RustReaderEvent
 import uniffi.verso_mobile.ReaderFailure as RustReaderFailure
+import uniffi.verso_mobile.ReaderJump as RustReaderJump
 import uniffi.verso_mobile.ReaderLayout as RustReaderLayout
 import uniffi.verso_mobile.ReaderPage as RustReaderPage
 import uniffi.verso_mobile.ReaderScreen as RustReaderScreen
 import uniffi.verso_mobile.ReaderSession as RustReaderSession
 import uniffi.verso_mobile.ReadingDirection as RustReadingDirection
+import uniffi.verso_mobile.ReturnHistory as RustReturnHistory
 import uniffi.verso_mobile.SelectionHandle as RustSelectionHandle
 
 /**
@@ -81,6 +83,18 @@ internal class AndroidReaderSession(
         run("go_to_progress") { it.goToProgress(progress.coerceIn(0, 10_000).toUInt()) }
 
     override fun goToPosition(position: String) = run("go_to_position") { it.goToPosition(position) }
+
+    override fun jumpToPosition(position: String, why: ReaderJump) =
+        run("jump_to_position") { it.jumpToPosition(position, why.toRust()) }
+
+    override suspend fun returnHistory(): ReturnHistory =
+        ask("return_history", ReturnHistory()) { it.returnHistory().toModel() }
+
+    override suspend fun clearReturnHistory(): Boolean =
+        ask("clear_return_history", false) { it.clearReturnHistory() }
+
+    override suspend fun restoreReturnHistory(): Boolean =
+        ask("restore_return_history", false) { it.restoreReturnHistory() }
 
     override fun presented(page: ReaderPage) =
         run("presented") { it.presented(page.generation.toULong(), page.page.toUInt(), page.part.toUInt()) }
@@ -280,6 +294,21 @@ internal fun ReaderScreen.toRust() = RustReaderScreen(
     width = width.coerceAtLeast(0).toUInt(),
     height = height.coerceAtLeast(0).toUInt(),
     dpi = dpi.coerceAtLeast(0).toUInt(),
+)
+
+private fun ReaderJump.toRust() = when (this) {
+    ReaderJump.Seek -> RustReaderJump.SEEK
+    ReaderJump.Link -> RustReaderJump.LINK
+    ReaderJump.Reference -> RustReaderJump.REFERENCE
+    ReaderJump.Passage -> RustReaderJump.PASSAGE
+    ReaderJump.Sync -> RustReaderJump.SYNC
+}
+
+private fun RustReturnHistory.toModel() = ReturnHistory(
+    places = places.toInt(),
+    page = page?.toInt(),
+    label = label,
+    turns = turns.toInt(),
 )
 
 private fun RustReaderLayout.toModel() = ReaderLayout(

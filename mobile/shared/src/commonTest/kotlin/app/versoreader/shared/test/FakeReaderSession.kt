@@ -10,6 +10,7 @@ import app.versoreader.shared.core.HighlightStyle
 import app.versoreader.shared.core.PagePixels
 import app.versoreader.shared.core.ReaderContents
 import app.versoreader.shared.core.ReaderEvent
+import app.versoreader.shared.core.ReaderJump
 import app.versoreader.shared.core.ReaderLayout
 import app.versoreader.shared.core.ReaderPage
 import app.versoreader.shared.core.ReaderScreen
@@ -17,6 +18,7 @@ import app.versoreader.shared.core.ReaderSelection
 import app.versoreader.shared.core.ReaderSession
 import app.versoreader.shared.core.ReaderTap
 import app.versoreader.shared.core.ReadingDirection
+import app.versoreader.shared.core.ReturnHistory
 import app.versoreader.shared.core.SelectionHandle
 import app.versoreader.shared.core.SelectionHandleGeometry
 import app.versoreader.shared.core.SelectionRect
@@ -55,6 +57,7 @@ class FakeReaderSession(
 
     val presented = mutableListOf<ReaderPage>()
     val positions = mutableListOf<String>()
+    val jumps = mutableListOf<Pair<String, ReaderJump>>()
     val pageJumps = mutableListOf<Int>()
     val numberedJumps = mutableListOf<Int>()
     val progressJumps = mutableListOf<Int>()
@@ -84,6 +87,10 @@ class FakeReaderSession(
     val tapCalls = mutableListOf<Pair<Int, Int>>()
     var backAvailable = false
     var goBackCalls = 0
+    var returnHistoryState = ReturnHistory()
+    private var clearedHistory: ReturnHistory? = null
+    var clearReturnCalls = 0
+    var restoreReturnCalls = 0
     var inspectImageResult = false
     val imageInspections = mutableListOf<Pair<Int, Int>>()
     val selectionStarts = mutableListOf<Pair<Int, Int>>()
@@ -236,9 +243,12 @@ class FakeReaderSession(
 
     override suspend fun goBack(): Boolean {
         goBackCalls += 1
-        if (!backAvailable) return false
+        if (!backAvailable && returnHistoryState.places == 0) return false
         backAvailable = false
-        emit(ReaderEvent.Back(canGoBack = false))
+        val remaining = (returnHistoryState.places - 1).coerceAtLeast(0)
+        returnHistoryState = if (remaining == 0) ReturnHistory() else returnHistoryState.copy(places = remaining, turns = 0)
+        backAvailable = remaining > 0
+        emit(ReaderEvent.Back(canGoBack = backAvailable))
         return true
     }
 
@@ -464,6 +474,33 @@ class FakeReaderSession(
 
     override fun goToPosition(position: String) {
         positions += position
+    }
+
+    override fun jumpToPosition(position: String, why: ReaderJump) {
+        positions += position
+        jumps += position to why
+    }
+
+    override suspend fun returnHistory(): ReturnHistory = returnHistoryState
+
+    override suspend fun clearReturnHistory(): Boolean {
+        clearReturnCalls += 1
+        if (returnHistoryState.places == 0) return false
+        clearedHistory = returnHistoryState
+        returnHistoryState = ReturnHistory()
+        backAvailable = false
+        emit(ReaderEvent.Back(canGoBack = false))
+        return true
+    }
+
+    override suspend fun restoreReturnHistory(): Boolean {
+        restoreReturnCalls += 1
+        val saved = clearedHistory ?: return false
+        clearedHistory = null
+        returnHistoryState = saved
+        backAvailable = saved.places > 0
+        emit(ReaderEvent.Back(canGoBack = backAvailable))
+        return true
     }
 
     override fun presented(page: ReaderPage) {

@@ -58,7 +58,7 @@ impl Shelf {
         })
     }
 
-    fn with_books(count: usize, populate: impl FnOnce(&Path)) -> Self {
+    pub(super) fn with_books(count: usize, populate: impl FnOnce(&Path)) -> Self {
         let mut engine = ENGINE.lock_unpoisoned();
         let (dir, app) = test_app(TestWaker::new());
         let thread = engine.get_or_insert_with(|| {

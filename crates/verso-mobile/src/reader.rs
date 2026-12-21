@@ -313,7 +313,7 @@ impl ReaderSession {
     /// (screen pages, publisher pages or stable generated pages), as a manual
     /// seek. False when it is outside the numbering or the layout isn't ready.
     pub fn go_to_numbered_page(&self, page: u32) -> Result<bool, MobileError> {
-        self.with("ReaderSession::go_to_numbered_page", |s| s.seek(|s| s.go_to_numbered_page(page)))
+        self.with("ReaderSession::go_to_numbered_page", |s| s.go_to_numbered_page(page))
     }
 
     /// Jumps to a share of the book, in basis points (`0..=10_000`) of its
@@ -335,10 +335,22 @@ impl ReaderSession {
         self.with("ReaderSession::jump_to_position", |s| s.jump_for(Position(position), why))
     }
 
-    /// The return history: how many places, the newest one's page, and the
-    /// turns since the last jump.
+    /// The return history: how many places, the newest one's page, its label,
+    /// and the turns since the last jump.
     pub fn return_history(&self) -> Result<ReturnHistory, MobileError> {
         self.with("ReaderSession::return_history", |s| s.return_history())
+    }
+
+    /// Clears the return history, keeping it so `restore_return_history` can
+    /// undo it. False when there were no places to clear.
+    pub fn clear_return_history(&self) -> Result<bool, MobileError> {
+        self.with("ReaderSession::clear_return_history", |s| s.clear_return_history())
+    }
+
+    /// Restores the return history cleared by `clear_return_history`. False
+    /// when nothing is saved for Undo.
+    pub fn restore_return_history(&self) -> Result<bool, MobileError> {
+        self.with("ReaderSession::restore_return_history", |s| s.restore_return_history())
     }
 
     /// Starts a new in-book search, replacing any running one. Snapshots arrive

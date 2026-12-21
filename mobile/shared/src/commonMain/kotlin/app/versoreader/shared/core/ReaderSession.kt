@@ -65,6 +65,18 @@ interface ReaderSession {
     /** Jumps to a position, such as a [ContentsEntry]'s. */
     fun goToPosition(position: String)
 
+    /** Jumps to a position for [why], which decides how the return history keeps the place left. */
+    fun jumpToPosition(position: String, why: ReaderJump)
+
+    /** The return history for the Return button: places, newest page and label, and turns since jumping. */
+    suspend fun returnHistory(): ReturnHistory
+
+    /** Clears the return history, keeping it for Undo ([restoreReturnHistory]). */
+    suspend fun clearReturnHistory(): Boolean
+
+    /** Restores the return history cleared by [clearReturnHistory]. */
+    suspend fun restoreReturnHistory(): Boolean
+
     /**
      * [page] reached the screen and settled there. Only this saves the
      * reading place; a page of an old layout saves nothing.
@@ -281,6 +293,17 @@ data class ReaderContents(
     val mainPages: Int = 0,
     val hideNotes: Boolean = false,
     val hideNotesAvailable: Boolean = false,
+)
+
+/** Why the reader jumps to a position, deciding what the return history keeps of the place it leaves. */
+enum class ReaderJump { Seek, Link, Reference, Passage, Sync }
+
+/** The return history of the open book, for the Return button. */
+data class ReturnHistory(
+    val places: Int = 0,
+    val page: Int? = null,
+    val label: String? = null,
+    val turns: Int = 0,
 )
 
 /** What changing what counts toward progress did. */

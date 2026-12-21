@@ -6,7 +6,7 @@ use verso_core::document::thread::LinkRequest;
 use verso_core::document::{Link, Position};
 use verso_core::geom::{Point, Rect};
 
-use super::history::{History, Leave, Place, Spot};
+use super::history::{Cleared, History, Leave, Place, Spot};
 use super::types::{ReaderEvent, ReaderFootnote, ReaderJump, ReaderTap, ReturnHistory};
 use super::{Phase, Session};
 
@@ -15,6 +15,7 @@ pub(super) struct LinkState {
     pending: Option<LinkRequest>,
     next_id: u64,
     history: History,
+    cleared: Option<Cleared>,
 }
 
 impl Session {
@@ -157,10 +158,6 @@ impl Session {
         true
     }
 
-    /// Kept for the call in `turns`: turns and seeks no longer drop the way
-    /// back; reaching a remembered page does (`settle_history`).
-    pub(super) fn clear_back(&mut self) {}
-
     /// A newly presented page: counts a turn, then drops the places it reaches.
     pub(super) fn history_presented(&mut self, turned: bool) {
         if turned {
@@ -169,9 +166,38 @@ impl Session {
         self.settle_history();
     }
 
-    /// The search trip is over; its place now behaves like any other.
+    /// The search trip is over; its place now behaves like any other, and
+    /// closing on a remembered page drops it right away.
     pub(super) fn end_search_trip(&mut self) {
         self.links.history.end_search();
+        self.settle_history();
+    }
+
+    /// Clears the return history, keeping it for Undo (`restore_return_history`).
+    pub(super) fn clear_return_history(&mut self) -> bool {
+        if self.phase != Phase::Open {
+            return false;
+        }
+        let Some(cleared) = self.links.history.clear() else {
+            return false;
+        };
+        self.links.cleared = Some(cleared);
+        self.history_changed();
+        true
+    }
+
+    /// Undoes the last `clear_return_history` and rechecks the shown page.
+    pub(super) fn restore_return_history(&mut self) -> bool {
+        if self.phase != Phase::Open {
+            return false;
+        }
+        let Some(cleared) = self.links.cleared.take() else {
+            return false;
+        };
+        self.links.history.restore(cleared);
+        self.history_changed();
+        self.settle_history();
+        true
     }
 
     /// Drops the places the displayed page reaches: it, and every later one.
@@ -204,11 +230,21 @@ impl Session {
     pub(super) fn return_history(&self) -> ReturnHistory {
         let history = &self.links.history;
         let open = self.phase == Phase::Open;
-        let page = history
-            .last()
-            .filter(|place| open && place.generation == self.cache.generation)
-            .map(|place| place.page as u32);
-        ReturnHistory { places: if open { history.len() as u32 } else { 0 }, page, turns: history.turns() }
+        let last = history.last().filter(|_| open);
+        let page = last.filter(|place| place.generation == self.cache.generation).map(|place| place.page as u32);
+        let label = last.and_then(|place| {
+            let numbering = self.page_numbering();
+            if place.generation == self.cache.generation {
+                numbering.point_label(place.page, place.offset)
+            } else if numbering.uses_generated()
+                && let verso_core::document::GeneratedPages::Generated(stable) = self.stable_pages()
+            {
+                place.offset.map(|offset| stable.point_label(offset))
+            } else {
+                None
+            }
+        });
+        ReturnHistory { places: if open { history.len() as u32 } else { 0 }, page, label, turns: history.turns() }
     }
 
     /// Returns to the newest remembered place. False when there is none.

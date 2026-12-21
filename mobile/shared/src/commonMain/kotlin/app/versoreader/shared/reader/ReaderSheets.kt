@@ -607,6 +607,27 @@ private fun ContentsNotesSwitch(
         )
     }
 }
+/** What the Go to sheet's single input field parses to. */
+internal sealed interface GoToTarget {
+    data class Page(val page: Int) : GoToTarget
+    data class Percent(val percent: Int) : GoToTarget
+}
+
+/** Parses `"48"` as a 1-based page (`1..maxPage`) or `"65%"` as a percentage (`0..100`). */
+internal fun parseGoToInput(input: String, maxPage: Int): GoToTarget? {
+    val trimmed = input.trim()
+    if (trimmed.isEmpty()) return null
+    if (trimmed.endsWith('%')) {
+        val raw = trimmed.dropLast(1)
+        if (raw.isEmpty() || !raw.all(Char::isDigit)) return null
+        val percent = raw.toIntOrNull() ?: return null
+        return if (percent in 0..100) GoToTarget.Percent(percent) else null
+    }
+    if (!trimmed.all(Char::isDigit)) return null
+    val page = trimmed.toIntOrNull() ?: return null
+    return if (maxPage > 0 && page in 1..maxPage) GoToTarget.Page(page) else null
+}
+
 @Composable
 private fun GoToSheet(
     layout: ReaderLayout?,
@@ -616,10 +637,15 @@ private fun GoToSheet(
 ) {
     val pages = layout?.numberedPages ?: 0
     val hasLayout = layout != null && layout.pages > 0
-    var pageInput by remember { mutableStateOf("") }
-    var pageError by remember { mutableStateOf(false) }
-    var percentInput by remember { mutableStateOf("") }
-    var percentError by remember { mutableStateOf(false) }
+    var input by remember { mutableStateOf("") }
+    var invalid by remember { mutableStateOf(false) }
+    val submit: () -> Unit = {
+        when (val target = parseGoToInput(input, pages)) {
+            is GoToTarget.Page -> if (!onGoToPage(target.page.toString())) invalid = true
+            is GoToTarget.Percent -> if (!hasLayout || !onGoToPercent(target.percent.toString())) invalid = true
+            null -> invalid = true
+        }
+    }
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -628,52 +654,36 @@ private fun GoToSheet(
             .padding(bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        SheetHeader(tr("reader-go-to"), onDismiss)
+        SheetHeader(tr("reader-go-to-title"), onDismiss)
         OutlinedTextField(
-            value = pageInput,
-            onValueChange = {
-                pageInput = it.filter(Char::isDigit)
-                pageError = false
+            value = input,
+            onValueChange = { next ->
+                input = next.filter { it.isDigit() || it == '%' }
+                invalid = false
             },
             modifier = Modifier.fillMaxWidth(),
             singleLine = true,
-            label = { Text(tr("reader-go-to-page", mapOf("pages" to pages.coerceAtLeast(1).toString()))) },
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-        )
-        if (pageError) {
-            Text(
-                text = tr("reader-go-to-invalid-page", mapOf("pages" to pages.coerceAtLeast(1).toString())),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.error,
-            )
-        }
-        Button(
-            onClick = { if (!onGoToPage(pageInput)) pageError = true },
-            enabled = pages > 0,
-        ) {
-            Text(tr("reader-go-to-go"))
-        }
-        OutlinedTextField(
-            value = percentInput,
-            onValueChange = {
-                percentInput = it.filter(Char::isDigit)
-                percentError = false
+            label = { Text(tr("reader-go-to-input")) },
+            placeholder = { Text(tr("reader-go-to-placeholder")) },
+            isError = invalid,
+            supportingText = {
+                Text(
+                    tr(
+                        if (invalid) "reader-go-to-invalid" else "reader-go-to-hint",
+                        mapOf("pages" to pages.coerceAtLeast(1).toString()),
+                    ),
+                )
             },
-            modifier = Modifier.fillMaxWidth(),
-            singleLine = true,
-            label = { Text(tr("reader-go-to-percent")) },
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+            keyboardOptions = KeyboardOptions(
+                keyboardType = KeyboardType.Number,
+                imeAction = androidx.compose.ui.text.input.ImeAction.Go,
+            ),
+            keyboardActions = androidx.compose.foundation.text.KeyboardActions(onGo = { submit() }),
         )
-        if (percentError) {
-            Text(
-                text = tr("reader-go-to-invalid-percent"),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.error,
-            )
-        }
         Button(
-            onClick = { if (!onGoToPercent(percentInput)) percentError = true },
+            onClick = submit,
             enabled = hasLayout,
+            modifier = Modifier.fillMaxWidth(),
         ) {
             Text(tr("reader-go-to-go"))
         }

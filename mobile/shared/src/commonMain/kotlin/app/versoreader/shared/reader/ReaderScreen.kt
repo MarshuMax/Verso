@@ -1,13 +1,16 @@
 package app.versoreader.shared.reader
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.Canvas
@@ -93,16 +96,22 @@ import app.versoreader.shared.core.AnnotationItem
 import app.versoreader.shared.core.ContentsEntry
 import app.versoreader.shared.core.HighlightColor
 import app.versoreader.shared.core.HighlightStyle
-import app.versoreader.shared.core.ReaderLayout
+import app.versoreader.shared.core.ReaderChrome
 import app.versoreader.shared.core.ReaderContents
+import app.versoreader.shared.core.ReaderLayout
 import app.versoreader.shared.core.ReaderPage
 import app.versoreader.shared.core.ReadingDirection
+import app.versoreader.shared.core.ReturnHistory
 import app.versoreader.shared.core.SelectionHandle
 import app.versoreader.shared.core.TextSettingsLimits
 import app.versoreader.shared.core.Theme
 import app.versoreader.shared.design.VersoIcons
 import app.versoreader.shared.design.dimAlpha
+import app.versoreader.shared.design.showUndo
+import app.versoreader.shared.i18n.LocalStrings
 import app.versoreader.shared.i18n.tr
+import app.versoreader.shared.settings.ReaderBarField
+import app.versoreader.shared.settings.readerBarText
 import app.versoreader.shared.settings.readingTheme
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -123,6 +132,8 @@ data class ReaderActions(
     val onSlideFinished: (Long) -> Unit,
     val onBack: () -> Unit,
     val onGoBack: () -> Unit,
+    val onClearReturn: () -> Unit,
+    val onUndoClearReturn: () -> Unit,
     val onProgress: (Int) -> Unit,
     val onNoticeShown: (Long) -> Unit,
     val onContents: () -> Unit,
@@ -304,10 +315,17 @@ private fun ReaderScreenBody(
         val spec = readerMessageSpec(active.message)
         if (spec.args.isEmpty()) tr(spec.id) else tr(spec.id, spec.args)
     }
+    val undoLabel = tr("common-undo")
     val snackbarHostState = remember { SnackbarHostState() }
     LaunchedEffect(notice?.id) {
         if (notice != null && noticeText != null) {
-            snackbarHostState.showSnackbar(noticeText, duration = SnackbarDuration.Short)
+            if (notice.message == ReaderMessage.ReturnClosed) {
+                if (snackbarHostState.showUndo(noticeText, undoLabel)) {
+                    latestActions.value.onUndoClearReturn()
+                }
+            } else {
+                snackbarHostState.showSnackbar(noticeText, duration = SnackbarDuration.Short)
+            }
             onNoticeShown(notice.id)
         }
     }
@@ -617,11 +635,15 @@ private fun ReaderScreenBody(
                     .semantics { contentDescription = loadingLabel },
             )
         }
+        val footerRoom = state.settings?.let {
+            furniturePlacement(it.pageLayout, state.layout?.fixed == true).footerRoom
+        } ?: 24f
+        val bottomInset = with(density) { viewport.bottom.toDp() }
         SnackbarHost(
             hostState = snackbarHostState,
             modifier = Modifier
                 .align(Alignment.BottomCenter)
-                .padding(bottom = if (controlsVisible) 208.dp else 16.dp),
+                .padding(bottom = if (controlsVisible) 208.dp else bottomInset + footerRoom.dp + 8.dp),
         )
         ReaderAnnotationOverlays(
             ui = annotations,
@@ -636,13 +658,21 @@ private fun ReaderScreenBody(
             viewport = viewport,
             actions = actions,
         )
-        val showBack = state.canGoBack && state.footnote == null && state.lookup == null && state.externalLink == null &&
-            state.viewer == null && state.search == null && state.sheet == null
-        if (showBack) {
-            ReaderBackButton(
-                viewport = viewport,
-                barsVisible = controlsVisible,
-                onClick = actions.onGoBack,
+        val showReturnOnPage = !controlsVisible &&
+            state.returnHistory.places > 0 &&
+            state.returnHistory.turns <= RETURN_ON_PAGE_TURNS &&
+            state.search == null &&
+            !coversPage(state, annotations)
+        if (showReturnOnPage) {
+            ReaderReturnPill(
+                history = state.returnHistory,
+                labelVisible = state.returnLabelVisible,
+                onReturn = actions.onGoBack,
+                onClose = actions.onClearReturn,
+                elevated = true,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = bottomInset + footerRoom.dp + 8.dp),
             )
         }
         val footnote = state.footnote
@@ -772,37 +802,106 @@ private fun ReaderScreenBody(
 }
 
 @Composable
-private fun BoxScope.ReaderBackButton(
-    viewport: ReaderViewport,
-    barsVisible: Boolean,
-    onClick: () -> Unit,
+private fun ReaderReturnPill(
+    history: ReturnHistory,
+    labelVisible: Boolean,
+    onReturn: () -> Unit,
+    onClose: () -> Unit,
+    modifier: Modifier = Modifier,
+    elevated: Boolean = false,
 ) {
-    val density = LocalDensity.current
-    val startInset = with(density) { viewport.startInset(LocalLayoutDirection.current).toDp() }
-    val bottomInset = with(density) { viewport.bottom.toDp() }
-    val bottom = bottomInset + if (barsVisible) 208.dp else 16.dp
-    val label = tr("reader-back")
+    val label = if (history.label != null) {
+        tr("reader-return-page", mapOf("page" to history.label))
+    } else {
+        tr("reader-return")
+    }
+    val closeLabel = tr("reader-return-close")
+    val reducedMotion = LocalReducedMotion.current
+    val collapseMs = if (reducedMotion) 0 else SHORT_MS
     Surface(
-        onClick = onClick,
-        modifier = Modifier
-            .align(Alignment.BottomStart)
-            .padding(start = startInset + 12.dp, bottom = bottom)
+        modifier = modifier
+            .height(48.dp)
             .blockPointerInput()
-            .semantics { contentDescription = label },
+            .animateContentSize(tween(collapseMs, easing = StandardEasing)),
         shape = RoundedCornerShape(24.dp),
-        color = MaterialTheme.colorScheme.surface,
-        tonalElevation = 3.dp,
-        shadowElevation = 6.dp,
+        color = MaterialTheme.colorScheme.primaryContainer,
+        contentColor = MaterialTheme.colorScheme.primary,
+        shadowElevation = if (elevated) 2.dp else 0.dp,
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+            modifier = Modifier.height(48.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Icon(VersoIcons.Back, contentDescription = null, modifier = Modifier.size(18.dp))
-            Spacer(Modifier.width(4.dp))
-            Text(label, style = MaterialTheme.typography.labelLarge)
+            Row(
+                modifier = Modifier
+                    .height(48.dp)
+                    .clickable(role = Role.Button, onClick = onReturn)
+                    .semantics { contentDescription = label }
+                    .padding(start = 14.dp, end = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(VersoIcons.Undo, contentDescription = null, modifier = Modifier.size(18.dp))
+                AnimatedVisibility(
+                    visible = labelVisible,
+                    enter = expandHorizontally(tween(collapseMs, easing = StandardEasing)) + fadeIn(tween(collapseMs)),
+                    exit = shrinkHorizontally(tween(collapseMs, easing = StandardEasing)) + fadeOut(tween(collapseMs)),
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Spacer(Modifier.width(7.dp))
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.labelLarge,
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                    }
+                }
+            }
+            IconButton(
+                onClick = onClose,
+                modifier = Modifier.size(48.dp),
+            ) {
+                Icon(VersoIcons.Close, contentDescription = closeLabel, modifier = Modifier.size(18.dp))
+            }
         }
     }
+}
+
+/** What the navigation panel shows while the page slider is dragged, without touching the engine. */
+internal data class SliderPreview(
+    val chapter: String,
+    val pageLabel: String,
+    val percent: Int,
+)
+
+/** Computes chapter, page label and percentage for a slider drag at [progress] (`0..10_000`). */
+internal fun previewSliderPosition(
+    progress: Int,
+    layout: ReaderLayout?,
+    contents: ReaderContents?,
+    chrome: ReaderChrome?,
+): SliderPreview {
+    val clamped = progress.coerceIn(0, 10_000)
+    val fraction = clamped / 10_000f
+    val percent = (clamped / 100f).roundToInt().coerceIn(0, 100)
+    val rawPages = layout?.pages ?: 1
+    val rawPage = if (rawPages > 1) (fraction * (rawPages - 1)).roundToInt().coerceIn(0, rawPages - 1) else 0
+    val chapter = contents?.entries
+        ?.takeIf { layout == null || it.isNotEmpty() && contents.generation == layout.generation }
+        ?.lastOrNull { it.page <= rawPage }
+        ?.title
+        ?.takeIf { it.isNotBlank() }
+        ?: chrome?.takeIf { layout == null || it.generation == layout.generation }?.chapter?.takeIf { it.isNotBlank() }
+        ?: layout?.title.orEmpty()
+    val total = layout?.numberedPages?.takeIf { it > 0 }
+        ?: layout?.mainPages?.takeIf { it > 0 }
+        ?: rawPages.coerceAtLeast(1)
+    val number = (fraction * (total - 1).coerceAtLeast(0)).roundToInt().coerceIn(0, (total - 1).coerceAtLeast(0)) + 1
+    return SliderPreview(
+        chapter = chapter,
+        pageLabel = "$number / $total",
+        percent = percent,
+    )
 }
 
 private fun pagePoint(position: Offset, viewport: ReaderViewport): Pair<Float, Float> {
@@ -888,8 +987,33 @@ private fun ReaderBars(
     val pageProgress = page?.progress ?: 0
     var sliderValue by remember { mutableFloatStateOf(0f) }
     var sliderDragging by remember { mutableStateOf(false) }
+    LaunchedEffect(visible) {
+        if (!visible) {
+            sliderDragging = false
+            sliderValue = pageProgress.toFloat()
+        }
+    }
     LaunchedEffect(pageProgress, page?.generation) {
         if (!sliderDragging) sliderValue = pageProgress.toFloat()
+    }
+    val sliderPreview = if (sliderDragging) {
+        previewSliderPosition(
+            progress = sliderValue.roundToInt(),
+            layout = layout,
+            contents = contents,
+            chrome = state.chrome,
+        )
+    } else {
+        null
+    }
+    val shownChapterTitle = sliderPreview?.chapter ?: chapterTitle
+    val strings = LocalStrings.current
+    val shownTimeLeft = if (!sliderDragging) {
+        state.chrome?.takeIf { layout != null && it.generation == layout.generation }
+            ?.let { readerBarText(ReaderBarField.ChapterTime, it, strings, "", null) }
+            .orEmpty()
+    } else {
+        ""
     }
     Box(modifier = Modifier.fillMaxSize()) {
         AnimatedVisibility(
@@ -972,6 +1096,17 @@ private fun ReaderBars(
                         .padding(start = startInset + gutter, end = endInset + gutter)
                         .padding(top = 8.dp, bottom = bottomInset + 16.dp),
                 ) {
+                    if (state.returnHistory.places > 0) {
+                        ReaderReturnPill(
+                            history = state.returnHistory,
+                            labelVisible = state.returnLabelVisible,
+                            onReturn = actions.onGoBack,
+                            onClose = actions.onClearReturn,
+                            modifier = Modifier
+                                .align(Alignment.CenterHorizontally)
+                                .padding(bottom = 4.dp),
+                        )
+                    }
                     CompositionLocalProvider(LocalLayoutDirection provides bookDirection) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -997,7 +1132,7 @@ private fun ReaderBars(
                                 ),
                             ) {
                                 Text(
-                                    text = chapterTitle,
+                                    text = shownChapterTitle,
                                     style = MaterialTheme.typography.titleMedium,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
@@ -1079,21 +1214,29 @@ private fun ReaderBars(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         if (page != null && layout != null) {
+                            val pageLabel = sliderPreview?.pageLabel ?: page.label.ifBlank {
+                                "${page.page + 1} / ${layout.pages}"
+                            }
+                            val percentValue = sliderPreview?.percent ?: page.percent
                             Text(
-                                text = page.label.ifBlank {
-                                    tr(
-                                        "reader-page-of",
-                                        mapOf("page" to (page.page + 1).toString(), "pages" to layout.pages.toString()),
-                                    )
-                                },
+                                text = tr("reader-position-page", mapOf("label" to pageLabel)),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f),
                             )
+                            if (shownTimeLeft.isNotEmpty()) {
+                                Text(
+                                    text = shownTimeLeft,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.padding(horizontal = 8.dp),
+                                )
+                            }
                             Text(
-                                text = tr("reading-progress", mapOf("percent" to page.percent.toString())),
+                                text = tr("reading-progress", mapOf("percent" to percentValue.toString())),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,

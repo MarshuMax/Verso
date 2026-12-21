@@ -73,6 +73,15 @@ pub(super) enum Leave {
     Jump,
 }
 
+/// A cleared return history, kept so Undo can bring it back.
+#[derive(Clone, Debug)]
+pub(super) struct Cleared {
+    places: Vec<Place>,
+    turns: u32,
+    search: Option<u64>,
+    seeking: bool,
+}
+
 #[derive(Debug, Default)]
 pub(super) struct History {
     places: Vec<Place>,
@@ -156,6 +165,47 @@ impl History {
         self.search = None;
         self.seeking = false;
         self.places.pop()
+    }
+
+    /// Empties the history, returning a snapshot for Undo (`restore`).
+    pub(super) fn clear(&mut self) -> Option<Cleared> {
+        if self.places.is_empty() {
+            return None;
+        }
+        let cleared = Cleared {
+            places: std::mem::take(&mut self.places),
+            turns: self.turns,
+            search: self.search.take(),
+            seeking: self.seeking,
+        };
+        self.turns = 0;
+        self.seeking = false;
+        Some(cleared)
+    }
+
+    /// Restores a cleared history. If no new places were pushed, its turn
+    /// count picks up any turns made since clearing; otherwise the restored
+    /// places sit beneath the newer ones, capped at `LIMIT`.
+    pub(super) fn restore(&mut self, cleared: Cleared) {
+        if self.places.is_empty() {
+            let turned_since = self.turns;
+            self.places = cleared.places;
+            self.turns = cleared.turns.saturating_add(turned_since);
+            if turned_since == 0 {
+                self.search = cleared.search;
+                self.seeking = cleared.seeking;
+            } else {
+                self.search = None;
+                self.seeking = false;
+            }
+        } else {
+            let mut combined = cleared.places;
+            combined.append(&mut self.places);
+            if combined.len() > LIMIT {
+                combined.drain(..combined.len() - LIMIT);
+            }
+            self.places = combined;
+        }
     }
 
     pub(super) fn last(&self) -> Option<&Place> {

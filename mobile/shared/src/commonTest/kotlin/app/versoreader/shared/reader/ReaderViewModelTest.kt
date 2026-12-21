@@ -18,10 +18,12 @@ import app.versoreader.shared.core.ReaderContents
 import app.versoreader.shared.core.ReaderEvent
 import app.versoreader.shared.core.ReaderFootnote
 import app.versoreader.shared.core.ReaderImage
+import app.versoreader.shared.core.ReaderJump
 import app.versoreader.shared.core.ReaderScreen
 import app.versoreader.shared.core.ReaderSelection
 import app.versoreader.shared.core.ReaderTap
 import app.versoreader.shared.core.ReadingDirection
+import app.versoreader.shared.core.ReturnHistory
 import app.versoreader.shared.core.SearchHitMark
 import app.versoreader.shared.core.SearchMatch
 import app.versoreader.shared.core.SearchSnapshot
@@ -47,6 +49,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
@@ -1760,6 +1763,7 @@ class ReaderViewModelTest {
         val session = open(core, viewModel)
         advanceUntilIdle()
         session.backAvailable = true
+        session.returnHistoryState = ReturnHistory(places = 1, page = 0, label = "1", turns = 0)
         session.emit(ReaderEvent.Back(canGoBack = true))
         advanceUntilIdle()
         assertTrue(viewModel.state.value.canGoBack)
@@ -2188,6 +2192,123 @@ class ReaderViewModelTest {
         assertTrue(viewModel.goToPage("12"))
         advanceUntilIdle()
         assertEquals(listOf(12), session.numberedJumps)
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun returnLabelTurnsFiveTurnWindowUndoAndJumpKinds() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val viewModel = ReaderViewModel(core, FakePageDecoder(), FakeSharing())
+        val session = open(core, viewModel)
+        advanceUntilIdle()
+
+        // Jump kinds: Contents and chapter arrows are Seek, passages are Passage, footnotes are Reference.
+        val entry = ContentsEntry(title = "Two", level = 0, page = 4, position = "/ch2")
+        session.contents.value = ReaderContents(generation = 1, pending = false, entries = listOf(entry))
+        advanceUntilIdle()
+        viewModel.selectContentsEntry(entry)
+        viewModel.nextChapter()
+        viewModel.selectAnnotation(highlight(id = "a1", start = "/hl1", end = "/hl1e"))
+        session.emit(
+            ReaderEvent.Footnote(
+                ReaderFootnote(label = "1", paragraphs = listOf("note"), targetPosition = "/fn1"),
+            ),
+        )
+        advanceUntilIdle()
+        viewModel.goToFootnote()
+        advanceUntilIdle()
+        assertEquals(
+            listOf(
+                "/ch2" to ReaderJump.Seek,
+                "/ch2" to ReaderJump.Seek,
+                "/hl1" to ReaderJump.Passage,
+                "/fn1" to ReaderJump.Reference,
+            ),
+            session.jumps,
+        )
+
+        // Label stays visible for 4 seconds, then shrinks.
+        session.returnHistoryState = ReturnHistory(places = 1, page = 0, label = "1", turns = 0)
+        session.emit(ReaderEvent.Back(canGoBack = true))
+        advanceTimeBy(100)
+        assertTrue(viewModel.state.value.returnLabelVisible)
+        advanceTimeBy(RETURN_LABEL_MS)
+        assertFalse(viewModel.state.value.returnLabelVisible)
+
+        // A turn collapses a fresh label and keeps Back active through turn 5, then exits on turn 6.
+        session.returnHistoryState = ReturnHistory(places = 2, page = 2, label = "3", turns = 0)
+        session.emit(ReaderEvent.Back(canGoBack = true))
+        advanceTimeBy(100)
+        assertTrue(viewModel.state.value.returnLabelVisible)
+        session.returnHistoryState = ReturnHistory(places = 2, page = 2, label = "3", turns = 5)
+        session.emit(ReaderEvent.Back(canGoBack = true))
+        advanceTimeBy(100)
+        assertFalse(viewModel.state.value.returnLabelVisible)
+        viewModel.onSystemBack()
+        advanceUntilIdle()
+        assertEquals(1, session.goBackCalls, "Back returns during the five-turn window")
+        assertFalse(session.closed)
+
+        // After five turns, Back exits even when controls reveal older history.
+        session.returnHistoryState = ReturnHistory(places = 1, page = 0, label = "1", turns = 6)
+        session.emit(ReaderEvent.Back(canGoBack = true))
+        advanceTimeBy(100)
+        viewModel.showControls()
+        viewModel.onSystemBack()
+        advanceUntilIdle()
+        assertEquals(1, session.goBackCalls, "older history does not intercept Back")
+        assertTrue(session.closed)
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun clearAndUndoReturnHistoryAndSliderPreviewNeverSaves() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val viewModel = ReaderViewModel(core, FakePageDecoder(), FakeSharing())
+        val session = open(core, viewModel)
+        advanceUntilIdle()
+
+        session.returnHistoryState = ReturnHistory(places = 2, page = 4, label = "5", turns = 0)
+        session.emit(ReaderEvent.Back(canGoBack = true))
+        advanceTimeBy(100)
+        assertEquals(2, viewModel.state.value.returnHistory.places)
+
+        viewModel.clearReturnHistory()
+        advanceTimeBy(100)
+        assertEquals(1, session.clearReturnCalls)
+        assertEquals(0, viewModel.state.value.returnHistory.places)
+        assertEquals(ReaderMessage.ReturnClosed, viewModel.state.value.notice?.message)
+
+        viewModel.undoClearReturnHistory()
+        advanceTimeBy(100)
+        assertEquals(1, session.restoreReturnCalls)
+        assertEquals(2, viewModel.state.value.returnHistory.places)
+
+        // Slider preview computes chapter/page/percent without touching the session or saving.
+        val layout = assertNotNull(session.layout.value)
+        val contents = ReaderContents(
+            generation = layout.generation,
+            pending = false,
+            entries = listOf(
+                ContentsEntry(title = "Opening", level = 0, page = 0, position = "/c1"),
+                ContentsEntry(title = "Middle", level = 0, page = 5, position = "/c2"),
+            ),
+        )
+        val presentedBefore = session.presented.size
+        val jumpsBefore = session.progressJumps.size
+        val preview = previewSliderPosition(6_000, layout, contents, chrome = null)
+        assertEquals("Middle", preview.chapter)
+        assertEquals(60, preview.percent)
+        assertEquals(presentedBefore, session.presented.size)
+        assertEquals(jumpsBefore, session.progressJumps.size)
+
+        // Go to single-field parser accepts page or percentage and rejects out-of-range inputs.
+        assertEquals(GoToTarget.Page(12), parseGoToInput("12", 50))
+        assertEquals(GoToTarget.Percent(65), parseGoToInput("65%", 50))
+        assertNull(parseGoToInput("0", 50))
+        assertNull(parseGoToInput("51", 50))
+        assertNull(parseGoToInput("101%", 50))
+        assertNull(parseGoToInput("abc", 50))
         viewModel.viewModelScope.cancel()
     }
 }
