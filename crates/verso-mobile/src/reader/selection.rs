@@ -791,6 +791,7 @@ impl Session {
         }
         if self.selection.selected().is_none()
             && !self.selection.busy()
+            && !self.selection.has_pending_restore()
             && self.adjusting.as_ref().is_some_and(|adjust| adjust.seeded)
         {
             // The range couldn't be selected again: nothing is left to adjust.

@@ -2251,7 +2251,11 @@ class ReaderViewModel(
             }
             ReaderEvent.SaveRecovered -> saveFailureReported = false
             is ReaderEvent.Annotations -> annotationController.onEvent(event)
-            is ReaderEvent.Selection -> annotationController.onEvent(event)
+            is ReaderEvent.Selection -> {
+                annotationController.onEvent(event)
+                // A new layout dropped the passage: the palette has nothing left to save.
+                if (event.selection == null && _state.value.sheet == ReaderSheet.HighlightPalette) dismissSheet()
+            }
             is ReaderEvent.Search -> onSearchSnapshot(event.search)
             is ReaderEvent.SearchHit -> onSearchHitMark(event.hit)
             is ReaderEvent.HighlightAdjust -> annotationController.onEvent(event)

@@ -1369,6 +1369,13 @@ class ReaderViewModelTest {
         assertNull(viewModel.annotations.value.palette)
         assertTrue(viewModel.annotations.value.selectionMenu, "closing the palette goes back to the selection's menu")
         viewModel.openHighlightPalette()
+        session.showSelection(null)
+        advanceUntilIdle()
+        assertNull(viewModel.state.value.sheet, "a passage dropped by a new layout closes the palette")
+        assertNull(viewModel.annotations.value.palette)
+        session.showSelection(selection())
+        advanceUntilIdle()
+        viewModel.openHighlightPalette()
 
         viewModel.paletteHighlight()
         advanceUntilIdle()

@@ -263,6 +263,7 @@ internal fun ReaderSheetsHost(
             )
             ReaderSheet.HighlightPalette -> HighlightPaletteSheet(
                 palette = annotations.palette,
+                canSave = annotations.selection?.canSave == true,
                 onStyle = onPaletteStyle,
                 onColor = onPaletteColor,
                 onSave = onPaletteSave,
@@ -280,6 +281,7 @@ internal fun ReaderSheetsHost(
 @Composable
 private fun HighlightPaletteSheet(
     palette: ReaderHighlightPalette?,
+    canSave: Boolean,
     onStyle: (HighlightStyle) -> Unit,
     onColor: (HighlightColor) -> Unit,
     onSave: () -> Unit,
@@ -314,7 +316,7 @@ private fun HighlightPaletteSheet(
                 )
             }
         }
-        Button(onClick = onSave, modifier = Modifier.fillMaxWidth().padding(top = 4.dp)) {
+        Button(onClick = onSave, enabled = canSave, modifier = Modifier.fillMaxWidth().padding(top = 4.dp)) {
             Text(tr("reader-selection-highlight"))
         }
     }
