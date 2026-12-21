@@ -48,6 +48,7 @@ import app.versoreader.shared.core.EnglishLanguagePlatform
 import app.versoreader.shared.core.LanguagePlatform
 import app.versoreader.shared.core.LibraryBrowse
 import app.versoreader.shared.core.LibraryGroup
+import app.versoreader.shared.core.NotesScope
 import app.versoreader.shared.core.Rotation
 import app.versoreader.shared.core.Sharing
 import app.versoreader.shared.core.VersoCore
@@ -85,6 +86,11 @@ import app.versoreader.shared.library.LibraryScreen
 import app.versoreader.shared.library.LibraryUiState
 import app.versoreader.shared.library.LibraryViewModel
 import app.versoreader.shared.library.isLinkedFolderPath
+import app.versoreader.shared.notes.NotesActions
+import app.versoreader.shared.notes.NotesScreen
+import app.versoreader.shared.notes.NotesUiState
+import app.versoreader.shared.notes.NotesViewModel
+import app.versoreader.shared.notes.ScopedNotesScreen
 import app.versoreader.shared.reader.FooterTarget
 import app.versoreader.shared.reader.LinkOpener
 import app.versoreader.shared.reader.PageDecoder
@@ -248,8 +254,13 @@ fun App(
                         key = "stats:$coreKey",
                         factory = viewModelFactory { initializer { StatsViewModel(core) } },
                     )
+                    val notesViewModel: NotesViewModel = viewModel(
+                        key = "notes:$coreKey",
+                        factory = viewModelFactory { initializer { NotesViewModel(core) } },
+                    )
                     val homeState by homeViewModel.state.collectAsState()
                     val statsState by statsViewModel.state.collectAsState()
+                    val notesState by notesViewModel.state.collectAsState()
                     val dictionariesState by dictionariesViewModel.state.collectAsState()
                     val libraryState by libraryViewModel.state.collectAsState()
                     val bookActionsState by bookActionsViewModel.state.collectAsState()
@@ -486,6 +497,7 @@ fun App(
                             statsState.visible, detailsBook != null, readerState.visible, dictionariesState.visible,
                             settingsState.page,
                             homeSearch = tab == Tab.Home && homeState.search.active,
+                            notesBook = tab == Tab.Notes && notesState.scoped != null,
                         ),
                         settingsState.page,
                         settingsState.depth,
@@ -517,6 +529,33 @@ fun App(
                             volumeButtonsTurn(readerState, annotationState),
                         onTurn = { forward -> readerViewModel.turn(forward) },
                     )
+                    val notesActions = remember(notesViewModel, libraryViewModel, homeViewModel) {
+                        NotesActions(
+                            onTab = notesViewModel::setTab,
+                            onToggleSearch = notesViewModel::toggleSearch,
+                            onQuery = notesViewModel::setQuery,
+                            onShow = notesViewModel::setShow,
+                            onColor = notesViewModel::setColor,
+                            onSort = notesViewModel::setSort,
+                            onBooksSort = notesViewModel::setBooksSort,
+                            onClearFilters = notesViewModel::clearFilters,
+                            onOpenBook = { book -> notesViewModel.openScoped(NotesScope.Book(book.key), book) },
+                            onCloseScoped = notesViewModel::closeScoped,
+                            onScopedToggleSearch = notesViewModel::scopedToggleSearch,
+                            onScopedQuery = notesViewModel::scopedSetQuery,
+                            onScopedShow = notesViewModel::scopedSetShow,
+                            onScopedColor = notesViewModel::scopedSetColor,
+                            onScopedSort = notesViewModel::scopedSetSort,
+                            onScopedClearFilters = notesViewModel::scopedClearFilters,
+                            onLoadMoreEntries = notesViewModel::loadMoreEntries,
+                            onLoadMoreBooks = notesViewModel::loadMoreBooks,
+                            onLoadMoreScoped = notesViewModel::loadMoreScoped,
+                            onRetry = notesViewModel::retry,
+                            onShown = notesViewModel::onShown,
+                            onScopedShown = notesViewModel::onScopedShown,
+                            onBrowseLibrary = { selectTab(Tab.Library) },
+                        )
+                    }
                     var linkFailed by remember { mutableStateOf(false) }
                     val settingsScrollKeys = rememberSaveable(
                         saver = listSaver<MutableSet<String>, String>({ it.toList() }, { it.toMutableSet() }),
@@ -583,6 +622,7 @@ fun App(
                                         if (libraryViewModel.closeDetails()) tab = Tab.Home
                                     }
                                     Destination.Stats -> statsViewModel.close()
+                                    Destination.NotesBook -> notesViewModel.closeScoped()
                                     Destination.Search -> {
                                         if (libraryState.selectionActive) libraryViewModel.cancelSelection()
                                         else libraryViewModel.closeSearch()
@@ -600,6 +640,18 @@ fun App(
                                 }
                             }) { pageMotion ->
                                 when (target.destination) {
+                                    Destination.NotesBook -> {
+                                        val scoped = notesState.scoped
+                                        if (scoped != null) {
+                                            ScopedNotesScreen(
+                                                scoped = scoped,
+                                                imageLoader = imageLoader,
+                                                actions = notesActions,
+                                                savedPosition = notesViewModel::savedPosition,
+                                                onPositionChange = notesViewModel::rememberPosition,
+                                            )
+                                        }
+                                    }
                                     Destination.Stats -> {
                                         val statsActions = remember(statsViewModel) {
                                             StatsActions(
@@ -873,6 +925,9 @@ fun App(
                                                                 showFormatBadges = phoneSettings?.formatBadges ?: true,
                                                                 library = libraryViewModel,
                                                                 bookActions = bookActionsViewModel,
+                                                                notesState = notesState,
+                                                                notes = notesViewModel,
+                                                                notesActions = notesActions,
                                                                 canSwipeLibrary = !modal,
                                                                 openBook = openBook,
                                                                 onRefreshReading = homeViewModel::refreshReading,
@@ -1036,6 +1091,9 @@ private fun TabContent(
     showFormatBadges: Boolean,
     library: LibraryViewModel,
     bookActions: BookActionsViewModel,
+    notesState: NotesUiState,
+    notes: NotesViewModel,
+    notesActions: NotesActions,
     canSwipeLibrary: Boolean,
     openBook: (BookItem) -> Unit,
     onRefreshReading: () -> Unit,
@@ -1161,8 +1219,12 @@ private fun TabContent(
             canSwipe = canSwipeLibrary,
             onBrowseSwipe = { library.setBrowse(it, restorePath = false) },
         )
-        Tab.Notes -> Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
-            Text(tr("nav-notes-pending"), style = MaterialTheme.typography.bodyLarge)
-        }
+        Tab.Notes -> NotesScreen(
+            state = notesState,
+            imageLoader = imageLoader,
+            actions = notesActions,
+            savedPosition = notes::savedPosition,
+            onPositionChange = notes::rememberPosition,
+        )
     }
 }

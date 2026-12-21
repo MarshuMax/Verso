@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
@@ -40,6 +41,7 @@ import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -48,6 +50,7 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -207,6 +210,77 @@ fun VersoChip(
     }
 }
 
+
+/**
+ * A filter chip: tonal and borderless, filled with the accent once chosen.
+ * [swatch] shows a colour dot before the label (a colour filter). The row of
+ * them scrolls sideways; the chosen one is the only bold surface.
+ */
+@Composable
+fun VersoFilterChip(
+    label: String,
+    selected: Boolean,
+    modifier: Modifier = Modifier,
+    swatch: Color? = null,
+    onClick: () -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    Surface(
+        modifier.then(controlTarget).selectable(selected, role = Role.RadioButton, onClick = onClick),
+        shape = Layout.pill,
+        color = if (selected) colors.primary else colors.primaryContainer,
+        contentColor = if (selected) colors.onPrimary else colors.onSurfaceVariant,
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(7.dp),
+        ) {
+            if (swatch != null) {
+                Box(Modifier.size(14.dp).clip(CircleShape).background(swatch))
+            }
+            Text(label, style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight(650)), maxLines = 1)
+        }
+    }
+}
+
+/**
+ * A tab screen's header: its title, an optional back arrow and trailing
+ * actions, at the height the Home, Library and Notes tabs share. A pushed page
+ * passes `headlineSmall` as [titleStyle], like Library's nested pages.
+ */
+@Composable
+fun VersoScreenHeader(
+    title: String,
+    backLabel: String? = null,
+    onBack: (() -> Unit)? = null,
+    titleStyle: TextStyle = MaterialTheme.typography.displaySmall,
+    actions: @Composable RowScope.() -> Unit = {},
+) {
+    val screenHeight = LocalWindowInfo.current.containerDpSize.height
+    val height = (screenHeight * 0.09f).coerceIn(60.dp, 80.dp)
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier.fillMaxWidth().height(height)
+                .padding(horizontal = (Layout.gutter(maxWidth) - 10.dp).coerceAtLeast(0.dp)),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (onBack != null) {
+                IconButton(onClick = onBack) { DirectionIcon(VersoIcons.Back, backLabel) }
+            }
+            Text(
+                text = title,
+                modifier = Modifier.weight(1f)
+                    .padding(start = if (onBack == null) 10.dp else 0.dp)
+                    .semantics { heading() },
+                style = titleStyle,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            actions()
+        }
+    }
+}
 @Composable
 fun <T> VersoChoices(
     options: List<T>, selected: T, label: (T) -> String, onSelect: (T) -> Unit,

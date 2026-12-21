@@ -17,6 +17,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import kotlinx.coroutines.launch
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
@@ -82,6 +83,12 @@ private fun Gallery(reading: FontFamily, mode: InterfaceMode, setMode: (Interfac
                 }
                 VersoSection("Appearance")
                 VersoChoices(InterfaceMode.entries, mode, { it.name }, setMode)
+                VersoSection("Filters")
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    VersoFilterChip("All", selected = true) {}
+                    VersoFilterChip("Notes", selected = false) {}
+                    VersoFilterChip("Blue", selected = false, swatch = Color(0xFF64B5F6)) {}
+                }
                 VersoSection("Visual foundations")
                 for (palette in Palette.entries) {
                     for (sample in InterfaceMode.entries) {

@@ -5,7 +5,61 @@ open-failed = Verso couldn't start. Free some space on your device and open it a
 nav-home = Home
 nav-library = Library
 nav-notes = Notes
-nav-notes-pending = For now, open a book to see its notes.
+notes-search = Search notes
+notes-search-close = Close search
+notes-search-placeholder = Search quotes, notes, books…
+notes-search-scoped-placeholder = Search in this book…
+notes-tab-all = All
+notes-tab-books = Books
+notes-sort-current = Sort: { $sort }
+notes-sort-newest = Newest
+notes-sort-newest-first = Newest first
+notes-sort-oldest = Oldest
+notes-sort-oldest-first = Oldest first
+notes-sort-by-book = By book
+notes-sort-book-order = Book order
+notes-sort-recent = Recent
+notes-sort-recently-annotated = Recently annotated
+notes-sort-most-notes = Most notes
+notes-sort-title = Title
+notes-filter-all = All
+notes-filter-notes = Notes
+notes-filter-highlights = Highlights
+notes-filter-bookmarks = Bookmarks
+notes-color = Color
+notes-color-all = All colors
+notes-count-highlights =
+    { $count ->
+        [one] { $count } highlight
+       *[other] { $count } highlights
+    }
+notes-count-bookmarks =
+    { $count ->
+        [one] { $count } bookmark
+       *[other] { $count } bookmarks
+    }
+notes-count-notes =
+    { $count ->
+        [one] { $count } note
+       *[other] { $count } notes
+    }
+notes-removed = Removed
+notes-removed-from-library = Removed from library
+notes-bookmarked-page = Bookmarked page
+notes-all-books = All books
+notes-untitled = Untitled
+notes-empty-books-title = No notes yet
+notes-empty-books-search-title = No matching books
+notes-empty-books-note = Highlight a passage or bookmark a page while reading.
+notes-empty-books-search-note = Try another word or clear the search.
+notes-empty-title = No saved passages yet
+notes-empty-search-title = No matching entries
+notes-empty-note = Bookmark a page or hold a word in a book to save a passage.
+notes-empty-search-note = Try another filter or search term.
+notes-clear-filters = Clear filters
+notes-browse-library = Browse library
+notes-load-failed = Notes couldn't be loaded.
+notes-retry = Try again
 home-menu = More options
 home-menu-stats = Stats
 continue-reading = Continue reading

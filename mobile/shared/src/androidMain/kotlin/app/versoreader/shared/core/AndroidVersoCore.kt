@@ -91,6 +91,21 @@ import uniffi.verso_mobile.LookupResult as RustLookupResult
 import uniffi.verso_mobile.LookupSpan as RustLookupSpan
 import uniffi.verso_mobile.LookupState as RustLookupState
 import uniffi.verso_mobile.MobileException
+import uniffi.verso_mobile.NoteEntry as RustNoteEntry
+import uniffi.verso_mobile.Notes as RustNotes
+import uniffi.verso_mobile.NotesBook as RustNotesBook
+import uniffi.verso_mobile.NotesBookLine as RustNotesBookLine
+import uniffi.verso_mobile.NotesBookSort as RustNotesBookSort
+import uniffi.verso_mobile.NotesBooks as RustNotesBooks
+import uniffi.verso_mobile.NotesCounts as RustNotesCounts
+import uniffi.verso_mobile.NotesEditFailure as RustNotesEditFailure
+import uniffi.verso_mobile.NotesEntries as RustNotesEntries
+import uniffi.verso_mobile.NotesEvent as RustNotesEvent
+import uniffi.verso_mobile.NotesQuery as RustNotesQuery
+import uniffi.verso_mobile.NotesScope as RustNotesScope
+import uniffi.verso_mobile.NotesShow as RustNotesShow
+import uniffi.verso_mobile.NotesSkipped as RustNotesSkipped
+import uniffi.verso_mobile.NotesSort as RustNotesSort
 import uniffi.verso_mobile.PageLayoutSettings as RustPageLayoutSettings
 import uniffi.verso_mobile.PageNumberSource as RustPageNumberSource
 import uniffi.verso_mobile.ParagraphsMode as RustParagraphsMode
@@ -174,6 +189,9 @@ class AndroidVersoCore(
     private var stats: RustStats? = null
     private val statsFlow = MutableSharedFlow<StatsEvent>(extraBufferCapacity = 32)
     override val statsEvents: SharedFlow<StatsEvent> = statsFlow.asSharedFlow()
+    private var notes: RustNotes? = null
+    private val notesFlow = MutableSharedFlow<NotesEvent>(extraBufferCapacity = 32)
+    override val notesEvents: SharedFlow<NotesEvent> = notesFlow.asSharedFlow()
     private val lookups = MutableSharedFlow<LookupResult>(extraBufferCapacity = 32)
     private val packsFlow = MutableStateFlow<PacksSnapshot?>(null)
     private val manageFailures = MutableSharedFlow<DictionaryManageError>(extraBufferCapacity = 16)
@@ -1021,6 +1039,95 @@ class AndroidVersoCore(
         }
     }
 
+    override suspend fun requestNotesEntries(query: NotesQuery, limit: Int): Long? = onDispatcher {
+        try {
+            notesObject()?.entries(query.toRust(), limit.coerceIn(1, NOTES_PAGE).toUInt())?.toLong()
+        } catch (e: MobileException) {
+            VersoLog.e("VersoCore", "notes entries failed: $e")
+            null
+        }
+    }
+
+    override suspend fun requestNotesEntriesPage(list: Long, offset: Int, limit: Int): Long? = onDispatcher {
+        try {
+            notesObject()
+                ?.entriesPage(list.toULong(), offset.coerceAtLeast(0).toUInt(), limit.coerceIn(1, NOTES_PAGE).toUInt())
+                ?.toLong()
+        } catch (e: MobileException) {
+            VersoLog.e("VersoCore", "notes entries page failed: $e")
+            null
+        }
+    }
+
+    override suspend fun requestNotesBooks(text: String, sort: NotesBookSort, limit: Int): Long? = onDispatcher {
+        try {
+            notesObject()?.books(text, sort.toRust(), limit.coerceIn(1, NOTES_PAGE).toUInt())?.toLong()
+        } catch (e: MobileException) {
+            VersoLog.e("VersoCore", "notes books failed: $e")
+            null
+        }
+    }
+
+    override suspend fun requestNotesBooksPage(list: Long, offset: Int, limit: Int): Long? = onDispatcher {
+        try {
+            notesObject()
+                ?.booksPage(list.toULong(), offset.coerceAtLeast(0).toUInt(), limit.coerceIn(1, NOTES_PAGE).toUInt())
+                ?.toLong()
+        } catch (e: MobileException) {
+            VersoLog.e("VersoCore", "notes books page failed: $e")
+            null
+        }
+    }
+
+    override suspend fun setNoteNote(key: String, id: String, note: String?): Long? = onDispatcher {
+        try {
+            notesObject()?.setNote(key, id, note)?.toLong()
+        } catch (e: MobileException) {
+            VersoLog.e("VersoCore", "notes set_note failed: $e")
+            null
+        }
+    }
+
+    override suspend fun setNoteStyle(
+        key: String,
+        id: String,
+        style: HighlightStyle,
+        color: HighlightColor,
+    ): Long? = onDispatcher {
+        try {
+            notesObject()?.setStyle(key, id, style.toRust(), color.toRust())?.toLong()
+        } catch (e: MobileException) {
+            VersoLog.e("VersoCore", "notes set_style failed: $e")
+            null
+        }
+    }
+
+    override suspend fun removeNote(key: String, id: String): Long? = onDispatcher {
+        try {
+            notesObject()?.remove(key, id)?.toLong()
+        } catch (e: MobileException) {
+            VersoLog.e("VersoCore", "notes remove failed: $e")
+            null
+        }
+    }
+
+    override suspend fun noteSaves(): Long? = onDispatcher {
+        try {
+            notesObject()?.saves()?.toLong()
+        } catch (e: MobileException) {
+            VersoLog.e("VersoCore", "notes saves failed: $e")
+            null
+        }
+    }
+
+    /** The app's notes object, started on first use and again after its thread died; only on the dispatcher. */
+    private fun notesObject(): RustNotes? {
+        notes?.let { return it }
+        val started = app?.notes() ?: return null
+        notes = started
+        return started
+    }
+
     /** The app's stats object, started on first use and again after its thread died; only on the dispatcher. */
     private fun statsObject(): RustStats? {
         stats?.let { return it }
@@ -1184,12 +1291,14 @@ class AndroidVersoCore(
                 }
                 dictionary?.close()
                 stats?.close()
+                notes?.close()
                 app?.close()
                 rustStrings?.close()
                 retiredStrings.forEach { it.close() }
                 retiredStrings.clear()
                 dictionary = null
                 stats = null
+                notes = null
                 app = null
                 rustStrings = null
                 currentLanguageCode = null
@@ -1257,6 +1366,10 @@ class AndroidVersoCore(
         } catch (_: Exception) {
         }
         try {
+            notes?.close()
+        } catch (_: Exception) {
+        }
+        try {
             app?.close()
         } catch (_: Exception) {
         }
@@ -1267,6 +1380,7 @@ class AndroidVersoCore(
         library = null
         dictionary = null
         stats = null
+        notes = null
         app = null
         rustStrings = null
         currentLanguageCode = null
@@ -1319,6 +1433,11 @@ class AndroidVersoCore(
         } catch (t: Throwable) {
             VersoLog.e("VersoCore", "stats drain failed: $t")
         }
+        try {
+            drainNotes()
+        } catch (t: Throwable) {
+            VersoLog.e("VersoCore", "notes drain failed: $t")
+        }
     }
 
     private fun drainFonts() {
@@ -1354,6 +1473,32 @@ class AndroidVersoCore(
             }
             if (model != null && !statsFlow.tryEmit(model)) {
                 VersoLog.w("VersoCore", "stats result dropped: a collector is behind")
+            }
+        }
+    }
+
+    private fun drainNotes() {
+        val notes = notes ?: return
+        for (event in notes.drain()) {
+            val model = when (event) {
+                is RustNotesEvent.Entries -> NotesEvent.Entries(event.requestId.toLong(), event.entries.toModel())
+                is RustNotesEvent.Books -> NotesEvent.Books(event.requestId.toLong(), event.books.toModel())
+                is RustNotesEvent.Edited ->
+                    NotesEvent.Edited(event.requestId.toLong(), event.key, event.id, event.replacement)
+                is RustNotesEvent.EditFailed ->
+                    NotesEvent.EditFailed(event.requestId.toLong(), event.key, event.id, event.failure.toModel())
+                RustNotesEvent.WorkerGone -> {
+                    // The next request asks the app for a fresh notes object.
+                    this.notes = null
+                    try {
+                        notes.close()
+                    } catch (_: Exception) {
+                    }
+                    NotesEvent.WorkerGone
+                }
+            }
+            if (!notesFlow.tryEmit(model)) {
+                VersoLog.w("VersoCore", "notes result dropped: a collector is behind")
             }
         }
     }
@@ -1578,6 +1723,100 @@ private fun RustLookupMatch.toModel() = LookupMatch(
     dictionaryName = dictionaryName,
     query = query,
     headwords = headwords,
+)
+
+private fun NotesQuery.toRust() = RustNotesQuery(
+    scope = scope.toRust(),
+    show = show.toRust(),
+    color = color?.toRust(),
+    text = text,
+    sort = sort.toRust(),
+)
+
+private fun NotesScope.toRust(): RustNotesScope = when (this) {
+    NotesScope.All -> RustNotesScope.All
+    is NotesScope.Book -> RustNotesScope.Book(key)
+    is NotesScope.LibraryBook -> RustNotesScope.LibraryBook(id)
+}
+
+private fun NotesShow.toRust(): RustNotesShow = when (this) {
+    NotesShow.All -> RustNotesShow.ALL
+    NotesShow.Notes -> RustNotesShow.NOTES
+    NotesShow.Highlights -> RustNotesShow.HIGHLIGHTS
+    NotesShow.Bookmarks -> RustNotesShow.BOOKMARKS
+}
+
+private fun NotesSort.toRust(): RustNotesSort = when (this) {
+    NotesSort.Newest -> RustNotesSort.NEWEST
+    NotesSort.Oldest -> RustNotesSort.OLDEST
+    NotesSort.ByBook -> RustNotesSort.BY_BOOK
+    NotesSort.BookOrder -> RustNotesSort.BOOK_ORDER
+}
+
+private fun NotesBookSort.toRust(): RustNotesBookSort = when (this) {
+    NotesBookSort.Recent -> RustNotesBookSort.RECENT
+    NotesBookSort.MostEntries -> RustNotesBookSort.MOST_ENTRIES
+    NotesBookSort.Title -> RustNotesBookSort.TITLE
+}
+
+private fun RustNotesEditFailure.toModel(): NotesEditFailure = when (this) {
+    RustNotesEditFailure.Missing -> NotesEditFailure.Missing
+    RustNotesEditFailure.Busy -> NotesEditFailure.Busy
+    is RustNotesEditFailure.Failed -> NotesEditFailure.Failed(detail)
+}
+
+private fun RustNotesEntries.toModel() = NotesEntries(
+    list = list.toLong(),
+    offset = offset.toInt(),
+    total = total.toInt(),
+    entries = entries.map { it.toModel() },
+    counts = counts.toModel(),
+    book = book?.toModel(),
+    skipped = skipped.toModel(),
+    limited = limited,
+    outdated = outdated,
+)
+
+private fun RustNotesBooks.toModel() = NotesBooks(
+    list = list.toLong(),
+    offset = offset.toInt(),
+    total = total.toInt(),
+    lines = lines.map { it.toModel() },
+    skipped = skipped.toModel(),
+    limited = limited,
+    outdated = outdated,
+)
+
+private fun RustNotesBookLine.toModel() = NotesBookLine(book = book.toModel(), counts = counts.toModel(), latest = latest)
+
+private fun RustNotesBook.toModel() = NotesBook(
+    key = key,
+    bookId = bookId,
+    available = available,
+    title = title,
+    authors = authors,
+)
+
+private fun RustNotesCounts.toModel() = NotesCounts(
+    highlights = highlights.toInt(),
+    bookmarks = bookmarks.toInt(),
+    notes = notes.toInt(),
+)
+
+private fun RustNotesSkipped.toModel() = NotesSkipped(books = books.toInt(), entries = entries.toInt())
+
+private fun RustNoteEntry.toModel() = NoteEntry(
+    id = id,
+    book = book.toModel(),
+    kind = kind.toModel(),
+    style = style.toModel(),
+    color = color.toModel(),
+    quotation = quotation,
+    note = note,
+    chapter = chapter,
+    created = created,
+    startPosition = startPosition,
+    endPosition = endPosition,
 )
 
 private fun RustPacksSnapshot.toModel() = PacksSnapshot(

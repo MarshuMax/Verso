@@ -54,13 +54,13 @@ internal enum class Tab(val label: String) {
 // The existing screen models own their data and dismissal. Project their path
 // into one destination so covered screens can't keep focus or intercept Back.
 internal enum class Destination(val depth: Int) {
-    Home(0), Library(0), Notes(0), Group(1), Search(2), HomeSearch(2),
+    Home(0), Library(0), Notes(0), NotesBook(1), Group(1), Search(2), HomeSearch(2),
     Stats(3), Details(3), Reader(4), Dictionaries(6), Settings(5);
 
     val tab: Tab? get() = when (this) {
         Home, HomeSearch -> Tab.Home
         Library, Group, Search -> Tab.Library
-        Notes -> Tab.Notes
+        Notes, NotesBook -> Tab.Notes
         else -> null
     }
 
@@ -116,6 +116,7 @@ internal fun destination(
     details: Boolean, reader: Boolean, dictionaries: Boolean,
     settings: SettingsPage? = null,
     homeSearch: Boolean = false,
+    notesBook: Boolean = false,
 ): Destination = when {
     dictionaries -> Destination.Dictionaries
     settings != null -> Destination.Settings
@@ -124,6 +125,7 @@ internal fun destination(
     stats -> Destination.Stats
     homeSearch -> Destination.HomeSearch
     tab == Tab.Home -> Destination.Home
+    notesBook && tab == Tab.Notes -> Destination.NotesBook
     tab == Tab.Notes -> Destination.Notes
     search -> Destination.Search
     group -> Destination.Group

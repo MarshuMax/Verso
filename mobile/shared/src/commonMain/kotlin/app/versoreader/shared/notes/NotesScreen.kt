@@ -1,0 +1,940 @@
+package app.versoreader.shared.notes
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import app.versoreader.shared.core.AnnotationKind
+import app.versoreader.shared.core.HighlightColor
+import app.versoreader.shared.core.HighlightStyle
+import app.versoreader.shared.core.NoteEntry
+import app.versoreader.shared.core.NotesBook
+import app.versoreader.shared.core.NotesBookLine
+import app.versoreader.shared.core.NotesBookSort
+import app.versoreader.shared.core.NotesCounts
+import app.versoreader.shared.core.NotesShow
+import app.versoreader.shared.core.NotesSort
+import app.versoreader.shared.covers.BookCover
+import app.versoreader.shared.design.Layout
+import app.versoreader.shared.design.VersoFilterChip
+import app.versoreader.shared.design.VersoIcons as DesignIcons
+import app.versoreader.shared.design.VersoScreenHeader
+import app.versoreader.shared.design.highlightLine
+import app.versoreader.shared.design.highlightSwatch
+import app.versoreader.shared.design.readingFont
+import app.versoreader.shared.design.shortDate
+import app.versoreader.shared.i18n.tr
+import app.versoreader.shared.reader.colorLabel
+import coil3.ImageLoader
+import kotlinx.coroutines.flow.distinctUntilChanged
+
+/** What the Notes screens ask of their view model. */
+class NotesActions(
+    val onTab: (NotesTab) -> Unit,
+    val onToggleSearch: () -> Unit,
+    val onQuery: (String) -> Unit,
+    val onShow: (NotesShow) -> Unit,
+    val onColor: (HighlightColor?) -> Unit,
+    val onSort: (NotesSort) -> Unit,
+    val onBooksSort: (NotesBookSort) -> Unit,
+    val onClearFilters: () -> Unit,
+    val onOpenBook: (NotesBook) -> Unit,
+    val onCloseScoped: () -> Unit,
+    val onScopedToggleSearch: () -> Unit,
+    val onScopedQuery: (String) -> Unit,
+    val onScopedShow: (NotesShow) -> Unit,
+    val onScopedColor: (HighlightColor?) -> Unit,
+    val onScopedSort: (NotesSort) -> Unit,
+    val onScopedClearFilters: () -> Unit,
+    val onLoadMoreEntries: () -> Unit,
+    val onLoadMoreBooks: () -> Unit,
+    val onLoadMoreScoped: () -> Unit,
+    val onRetry: () -> Unit,
+    val onShown: () -> Unit,
+    val onScopedShown: () -> Unit,
+    val onBrowseLibrary: () -> Unit,
+)
+
+/** The Notes tab: every saved passage, or the books that have them. */
+@Composable
+fun NotesScreen(
+    state: NotesUiState,
+    imageLoader: ImageLoader,
+    actions: NotesActions,
+    savedPosition: (String) -> NotesPosition = { NotesPosition() },
+    onPositionChange: (String, NotesPosition) -> Unit = { _, _ -> },
+) {
+    LaunchedEffect(state.tab) { actions.onShown() }
+    Scaffold(contentWindowInsets = WindowInsets(0, 0, 0, 0)) { padding ->
+        BoxWithConstraints(modifier = Modifier.fillMaxSize().padding(padding).statusBarsPadding()) {
+            val gutter = Layout.gutter(maxWidth)
+            Column(modifier = Modifier.fillMaxSize()) {
+                NotesHeader(state.searchOpen, actions)
+                if (state.searchOpen) {
+                    NotesSearchField(
+                        query = state.query,
+                        placeholder = tr("notes-search-placeholder"),
+                        onQuery = actions.onQuery,
+                        onClose = actions.onToggleSearch,
+                        gutter = gutter,
+                    )
+                }
+                NotesTabBar(state, actions, gutter)
+                if (state.tab == NotesTab.All) {
+                    NotesFilterRow(
+                        show = state.show,
+                        color = state.color,
+                        onShow = actions.onShow,
+                        onColor = actions.onColor,
+                        gutter = gutter,
+                    )
+                    EntriesList(
+                        list = state.entries,
+                        scoped = false,
+                        covers = state.covers,
+                        imageLoader = imageLoader,
+                        viewKey = "notes:all",
+                        emptyFiltered = state.show != NotesShow.All || state.color != null || state.query.isNotBlank(),
+                        savedPosition = savedPosition,
+                        onPositionChange = onPositionChange,
+                        onLoadMore = actions.onLoadMoreEntries,
+                        onRetry = actions.onRetry,
+                        onClearFilters = actions.onClearFilters,
+                        onBrowseLibrary = actions.onBrowseLibrary,
+                        gutter = gutter,
+                    )
+                } else {
+                    BooksList(
+                        list = state.books,
+                        covers = state.covers,
+                        imageLoader = imageLoader,
+                        searched = state.query.isNotBlank(),
+                        viewKey = "notes:books",
+                        savedPosition = savedPosition,
+                        onPositionChange = onPositionChange,
+                        onOpenBook = actions.onOpenBook,
+                        onLoadMore = actions.onLoadMoreBooks,
+                        onRetry = actions.onRetry,
+                        gutter = gutter,
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** One book's saved passages, pushed over the Notes tab. */
+@Composable
+fun ScopedNotesScreen(
+    scoped: ScopedNotes,
+    imageLoader: ImageLoader,
+    actions: NotesActions,
+    savedPosition: (String) -> NotesPosition = { NotesPosition() },
+    onPositionChange: (String, NotesPosition) -> Unit = { _, _ -> },
+) {
+    LaunchedEffect(scoped.scope) { actions.onScopedShown() }
+    Scaffold(contentWindowInsets = WindowInsets(0, 0, 0, 0)) { padding ->
+        BoxWithConstraints(modifier = Modifier.fillMaxSize().padding(padding).statusBarsPadding()) {
+            val gutter = Layout.gutter(maxWidth)
+            Column(modifier = Modifier.fillMaxSize()) {
+                ScopedHeader(scoped, actions)
+                if (scoped.searchOpen) {
+                    NotesSearchField(
+                        query = scoped.query,
+                        placeholder = tr("notes-search-scoped-placeholder"),
+                        onQuery = actions.onScopedQuery,
+                        onClose = actions.onScopedToggleSearch,
+                        gutter = gutter,
+                    )
+                }
+                ScopedBar(scoped, actions, gutter)
+                NotesFilterRow(
+                    show = scoped.show,
+                    color = scoped.color,
+                    onShow = actions.onScopedShow,
+                    onColor = actions.onScopedColor,
+                    gutter = gutter,
+                )
+                EntriesList(
+                    list = scoped.entries,
+                    scoped = true,
+                    covers = emptyMap(),
+                    imageLoader = imageLoader,
+                    viewKey = "notes:book:" + scoped.scope.toString(),
+                    emptyFiltered = scoped.show != NotesShow.All || scoped.color != null || scoped.query.isNotBlank(),
+                    savedPosition = savedPosition,
+                    onPositionChange = onPositionChange,
+                    onLoadMore = actions.onLoadMoreScoped,
+                    onRetry = actions.onRetry,
+                    onClearFilters = actions.onScopedClearFilters,
+                    onBrowseLibrary = null,
+                    gutter = gutter,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun NotesHeader(searchOpen: Boolean, actions: NotesActions) {
+    VersoScreenHeader(title = tr("nav-notes")) {
+        IconButton(onClick = actions.onToggleSearch) {
+            Icon(
+                imageVector = if (searchOpen) DesignIcons.Close else DesignIcons.Search,
+                contentDescription = tr(if (searchOpen) "notes-search-close" else "notes-search"),
+            )
+        }
+    }
+}
+
+@Composable
+private fun ScopedHeader(scoped: ScopedNotes, actions: NotesActions) {
+    VersoScreenHeader(
+        title = scoped.book?.title?.takeIf { it.isNotBlank() } ?: tr("nav-notes"),
+        backLabel = tr("library-back"),
+        onBack = actions.onCloseScoped,
+        titleStyle = MaterialTheme.typography.headlineSmall,
+    ) {
+        IconButton(onClick = actions.onScopedToggleSearch) {
+            Icon(
+                imageVector = if (scoped.searchOpen) DesignIcons.Close else DesignIcons.Search,
+                contentDescription = tr(if (scoped.searchOpen) "notes-search-close" else "notes-search"),
+            )
+        }
+    }
+}
+
+@Composable
+private fun NotesSearchField(
+    query: String,
+    placeholder: String,
+    onQuery: (String) -> Unit,
+    onClose: () -> Unit,
+    gutter: Dp,
+) {
+    val focusRequester = remember { FocusRequester() }
+    val keyboard = LocalSoftwareKeyboardController.current
+    LaunchedEffect(Unit) {
+        focusRequester.requestFocus()
+        keyboard?.show()
+    }
+    OutlinedTextField(
+        value = query,
+        onValueChange = onQuery,
+        modifier = Modifier.fillMaxWidth().padding(horizontal = gutter, vertical = 4.dp)
+            .focusRequester(focusRequester),
+        singleLine = true,
+        placeholder = { Text(placeholder) },
+        leadingIcon = { Icon(DesignIcons.Search, contentDescription = null) },
+        trailingIcon = {
+            if (query.isNotEmpty()) {
+                IconButton(onClick = { onQuery("") }) {
+                    Icon(DesignIcons.Close, contentDescription = tr("library-search-clear"))
+                }
+            } else {
+                IconButton(onClick = onClose) {
+                    Icon(DesignIcons.Close, contentDescription = tr("notes-search-close"))
+                }
+            }
+        },
+    )
+}
+
+@Composable
+private fun NotesTabBar(state: NotesUiState, actions: NotesActions, gutter: Dp) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = gutter, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        NotesSegment(tab = state.tab, onTab = actions.onTab)
+        Spacer(Modifier.weight(1f))
+        if (state.tab == NotesTab.All) {
+            val labels = allSorts.map { tr(sortLabelId(it)) }
+            SortMenuButton(
+                label = tr(sortButtonId(state.sort)),
+                options = labels,
+                selectedIndex = allSorts.indexOf(state.sort).coerceAtLeast(0),
+                onPick = { actions.onSort(allSorts[it]) },
+            )
+        } else {
+            val labels = NotesBookSort.entries.map { tr(bookSortLabelId(it)) }
+            SortMenuButton(
+                label = tr(bookSortButtonId(state.booksSort)),
+                options = labels,
+                selectedIndex = state.booksSort.ordinal,
+                onPick = { actions.onBooksSort(NotesBookSort.entries[it]) },
+            )
+        }
+    }
+}
+
+@Composable
+private fun ScopedBar(scoped: ScopedNotes, actions: NotesActions, gutter: Dp) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = gutter, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Row(
+            modifier = Modifier.heightIn(min = Layout.touchTarget).clip(Layout.pill)
+                .background(MaterialTheme.colorScheme.surfaceVariant)
+                .clickable(role = Role.Button, onClick = actions.onCloseScoped)
+                .padding(horizontal = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Icon(
+                imageVector = DesignIcons.Notes,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(16.dp),
+            )
+            Text(
+                text = tr("notes-all-books"),
+                color = MaterialTheme.colorScheme.primary,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+            )
+        }
+        Spacer(Modifier.weight(1f))
+        val labels = scopedSorts.map { tr(scopedSortLabelId(it)) }
+        SortMenuButton(
+            label = tr(scopedSortLabelId(scoped.sort)),
+            options = labels,
+            selectedIndex = scopedSorts.indexOf(scoped.sort).coerceAtLeast(0),
+            onPick = { actions.onScopedSort(scopedSorts[it]) },
+        )
+    }
+}
+
+/** The All tab's sorts, in the order the menu lists them. */
+private val allSorts = listOf(NotesSort.Newest, NotesSort.Oldest, NotesSort.ByBook)
+
+/** The scoped view's sorts, in the order the menu lists them. */
+private val scopedSorts = listOf(NotesSort.BookOrder, NotesSort.Newest, NotesSort.Oldest)
+
+@Composable
+private fun NotesSegment(tab: NotesTab, onTab: (NotesTab) -> Unit) {
+    Row(
+        modifier = Modifier.clip(Layout.pill).background(MaterialTheme.colorScheme.surfaceVariant)
+            .padding(3.dp).selectableGroup(),
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        SegmentButton(tr("notes-tab-all"), tab == NotesTab.All) { onTab(NotesTab.All) }
+        SegmentButton(tr("notes-tab-books"), tab == NotesTab.Books) { onTab(NotesTab.Books) }
+    }
+}
+
+@Composable
+private fun SegmentButton(label: String, selected: Boolean, onClick: () -> Unit) {
+    Box(
+        modifier = Modifier.clip(Layout.pill)
+            .background(if (selected) MaterialTheme.colorScheme.surface else Color.Transparent)
+            .selectable(selected = selected, role = Role.Tab, onClick = onClick)
+            .heightIn(min = 36.dp).padding(horizontal = 16.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = label,
+            color = if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+        )
+    }
+}
+
+@Composable
+private fun SortMenuButton(label: String, options: List<String>, selectedIndex: Int, onPick: (Int) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    val description = tr("notes-sort-current", mapOf("sort" to label))
+    Box {
+        Row(
+            modifier = Modifier.heightIn(min = Layout.touchTarget).clip(Layout.pill)
+                .clickable(role = Role.Button) { open = true }
+                .semantics { contentDescription = description }
+                .padding(horizontal = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Icon(
+                imageVector = DesignIcons.ArrowDownUp,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(16.dp),
+            )
+            Text(
+                text = label,
+                color = MaterialTheme.colorScheme.primary,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+            )
+        }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            options.forEachIndexed { index, option ->
+                DropdownMenuItem(
+                    text = { Text(option) },
+                    onClick = {
+                        open = false
+                        onPick(index)
+                    },
+                    trailingIcon = {
+                        if (index == selectedIndex) Icon(DesignIcons.Check, contentDescription = null)
+                    },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun NotesFilterRow(
+    show: NotesShow,
+    color: HighlightColor?,
+    onShow: (NotesShow) -> Unit,
+    onColor: (HighlightColor?) -> Unit,
+    gutter: Dp,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())
+            .padding(horizontal = gutter, vertical = 2.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        VersoFilterChip(label = tr("notes-filter-all"), selected = show == NotesShow.All) {
+            onShow(NotesShow.All)
+        }
+        VersoFilterChip(label = tr("notes-filter-notes"), selected = show == NotesShow.Notes) {
+            onShow(NotesShow.Notes)
+        }
+        VersoFilterChip(label = tr("notes-filter-highlights"), selected = show == NotesShow.Highlights) {
+            onShow(NotesShow.Highlights)
+        }
+        VersoFilterChip(label = tr("notes-filter-bookmarks"), selected = show == NotesShow.Bookmarks) {
+            onShow(NotesShow.Bookmarks)
+        }
+        if (show != NotesShow.Bookmarks) ColorFilterChip(color = color, onColor = onColor)
+    }
+}
+
+@Composable
+private fun ColorFilterChip(color: HighlightColor?, onColor: (HighlightColor?) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        VersoFilterChip(
+            label = if (color == null) tr("notes-color") else tr(colorLabel(color)),
+            selected = color != null,
+            swatch = color?.let { highlightSwatch(it) },
+        ) {
+            open = true
+        }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            DropdownMenuItem(
+                text = { Text(tr("notes-color-all")) },
+                onClick = {
+                    open = false
+                    onColor(null)
+                },
+                trailingIcon = { if (color == null) Icon(DesignIcons.Check, contentDescription = null) },
+            )
+            HighlightColor.entries.forEach { option ->
+                DropdownMenuItem(
+                    text = {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Box(Modifier.size(16.dp).clip(CircleShape).background(highlightSwatch(option)))
+                            Text(tr(colorLabel(option)))
+                        }
+                    },
+                    onClick = {
+                        open = false
+                        onColor(option)
+                    },
+                    trailingIcon = { if (color == option) Icon(DesignIcons.Check, contentDescription = null) },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun EntriesList(
+    list: NotesEntriesState,
+    scoped: Boolean,
+    covers: Map<String, String?>,
+    imageLoader: ImageLoader,
+    viewKey: String,
+    emptyFiltered: Boolean,
+    savedPosition: (String) -> NotesPosition,
+    onPositionChange: (String, NotesPosition) -> Unit,
+    onLoadMore: () -> Unit,
+    onRetry: () -> Unit,
+    onClearFilters: () -> Unit,
+    onBrowseLibrary: (() -> Unit)?,
+    gutter: Dp,
+) {
+    if (list.loaded && list.entries.isEmpty()) {
+        NotesEmpty(
+            icon = DesignIcons.Bookmark,
+            title = tr(if (emptyFiltered) "notes-empty-search-title" else "notes-empty-title"),
+            body = tr(if (emptyFiltered) "notes-empty-search-note" else "notes-empty-note"),
+            actionLabel = when {
+                emptyFiltered -> tr("notes-clear-filters")
+                onBrowseLibrary != null -> tr("notes-browse-library")
+                else -> null
+            },
+            onAction = when {
+                emptyFiltered -> onClearFilters
+                onBrowseLibrary != null -> onBrowseLibrary
+                else -> null
+            },
+        )
+        return
+    }
+    if (!list.loaded && list.failed) {
+        NotesEmpty(
+            icon = DesignIcons.Bookmark,
+            title = tr("notes-load-failed"),
+            body = null,
+            actionLabel = tr("notes-retry"),
+            onAction = onRetry,
+        )
+        return
+    }
+    if (!list.loaded) return
+    val position = savedPosition(viewKey)
+    val listState = rememberLazyListState(position.index, position.offset)
+    LaunchedEffect(listState, viewKey) {
+        snapshotFlow { NotesPosition(listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset) }
+            .distinctUntilChanged()
+            .collect { onPositionChange(viewKey, it) }
+    }
+    LazyColumn(
+        state = listState,
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(start = gutter, end = gutter, top = 4.dp, bottom = 22.dp),
+    ) {
+        items(list.entries, key = { it.id }) { entry ->
+            NotesEntryCard(
+                entry = entry,
+                scoped = scoped,
+                coverKey = entry.book.bookId?.let { covers[it] },
+                imageLoader = imageLoader,
+            )
+        }
+        if (list.failed) {
+            item(key = "retry") {
+                Box(Modifier.fillMaxWidth().padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
+                    TextButton(onClick = onRetry) { Text(tr("notes-retry")) }
+                }
+            }
+        } else if (list.hasMore) {
+            item(key = "more:" + list.list + ":" + list.entries.size) {
+                LaunchedEffect(list.list, list.entries.size) { onLoadMore() }
+                Box(Modifier.fillMaxWidth().padding(vertical = 16.dp), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.dp)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun BooksList(
+    list: NotesBooksState,
+    covers: Map<String, String?>,
+    imageLoader: ImageLoader,
+    searched: Boolean,
+    viewKey: String,
+    savedPosition: (String) -> NotesPosition,
+    onPositionChange: (String, NotesPosition) -> Unit,
+    onOpenBook: (NotesBook) -> Unit,
+    onLoadMore: () -> Unit,
+    onRetry: () -> Unit,
+    gutter: Dp,
+) {
+    if (list.loaded && list.lines.isEmpty()) {
+        NotesEmpty(
+            icon = DesignIcons.Notes,
+            title = tr(if (searched) "notes-empty-books-search-title" else "notes-empty-books-title"),
+            body = tr(if (searched) "notes-empty-books-search-note" else "notes-empty-books-note"),
+            actionLabel = null,
+            onAction = null,
+        )
+        return
+    }
+    if (!list.loaded && list.failed) {
+        NotesEmpty(
+            icon = DesignIcons.Notes,
+            title = tr("notes-load-failed"),
+            body = null,
+            actionLabel = tr("notes-retry"),
+            onAction = onRetry,
+        )
+        return
+    }
+    if (!list.loaded) return
+    val position = savedPosition(viewKey)
+    val listState = rememberLazyListState(position.index, position.offset)
+    LaunchedEffect(listState, viewKey) {
+        snapshotFlow { NotesPosition(listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset) }
+            .distinctUntilChanged()
+            .collect { onPositionChange(viewKey, it) }
+    }
+    LazyColumn(
+        state = listState,
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(start = gutter, end = gutter, top = 4.dp, bottom = 22.dp),
+    ) {
+        items(list.lines, key = { it.book.key }) { line ->
+            NotesBookRow(
+                line = line,
+                coverKey = line.book.bookId?.let { covers[it] },
+                imageLoader = imageLoader,
+                onClick = { onOpenBook(line.book) },
+            )
+        }
+        if (list.failed) {
+            item(key = "retry") {
+                Box(Modifier.fillMaxWidth().padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
+                    TextButton(onClick = onRetry) { Text(tr("notes-retry")) }
+                }
+            }
+        } else if (list.hasMore) {
+            item(key = "more:" + list.list + ":" + list.lines.size) {
+                LaunchedEffect(list.list, list.lines.size) { onLoadMore() }
+                Box(Modifier.fillMaxWidth().padding(vertical = 16.dp), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.dp)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun NotesEmpty(
+    icon: ImageVector,
+    title: String,
+    body: String?,
+    actionLabel: String?,
+    onAction: (() -> Unit)?,
+) {
+    Column(
+        modifier = Modifier.fillMaxSize().padding(horizontal = 32.dp, vertical = 40.dp),
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(30.dp))
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.padding(top = 14.dp),
+        )
+        if (body != null) {
+            Text(
+                text = body,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = 6.dp),
+            )
+        }
+        if (actionLabel != null && onAction != null) {
+            TextButton(onClick = onAction, modifier = Modifier.padding(top = 10.dp)) { Text(actionLabel) }
+        }
+    }
+}
+
+@Composable
+private fun NotesEntryCard(
+    entry: NoteEntry,
+    scoped: Boolean,
+    coverKey: String?,
+    imageLoader: ImageLoader,
+) {
+    val reading = readingFont()
+    Column(modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            if (!scoped) {
+                BookCover(
+                    coverKey = coverKey,
+                    title = entry.book.title,
+                    imageLoader = imageLoader,
+                    modifier = Modifier.width(34.dp).aspectRatio(2f / 3f),
+                    small = true,
+                    elevation = 1.dp,
+                )
+                Spacer(Modifier.width(12.dp))
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                if (!scoped) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = entry.book.title,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
+                        if (entry.book.removed) {
+                            Spacer(Modifier.width(6.dp))
+                            RemovedTag()
+                        }
+                    }
+                }
+                val meta = entryMeta(entry)
+                if (meta.isNotEmpty()) {
+                    Text(
+                        text = meta,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(top = if (scoped) 0.dp else 2.dp),
+                    )
+                }
+            }
+        }
+        Spacer(Modifier.height(10.dp))
+        val note = entry.note
+        when (entry.kind) {
+            AnnotationKind.Bookmark -> Column {
+                Row(verticalAlignment = Alignment.Top) {
+                    Icon(
+                        imageVector = DesignIcons.Bookmark,
+                        contentDescription = tr("reader-annotations-bookmark"),
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(18.dp).padding(top = 1.dp),
+                    )
+                    Spacer(Modifier.width(9.dp))
+                    Text(
+                        text = entry.quotation.ifBlank { tr("notes-bookmarked-page") },
+                        style = MaterialTheme.typography.bodyMedium.copy(fontFamily = reading),
+                    )
+                }
+                if (!note.isNullOrBlank()) {
+                    // The mockup sets both notes at the quote's indent, not the bookmark's text.
+                    Text(
+                        text = note,
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.padding(top = 10.dp, start = 16.dp),
+                    )
+                }
+            }
+            AnnotationKind.Highlight -> Row(modifier = Modifier.height(IntrinsicSize.Min)) {
+                Box(
+                    modifier = Modifier.width(3.dp).fillMaxHeight().background(
+                        highlightLine(entry.color, MaterialTheme.colorScheme.surface.luminance() < 0.5f),
+                    ),
+                )
+                Spacer(Modifier.width(13.dp))
+                Column {
+                    Text(
+                        text = entry.quotation,
+                        style = MaterialTheme.typography.bodyLarge.copy(
+                            fontFamily = reading,
+                            textDecoration = when (entry.style) {
+                                HighlightStyle.Underline -> TextDecoration.Underline
+                                HighlightStyle.Strikethrough -> TextDecoration.LineThrough
+                                HighlightStyle.Highlight -> null
+                            },
+                        ),
+                    )
+                    if (!note.isNullOrBlank()) {
+                        Text(
+                            text = note,
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.padding(top = 10.dp),
+                        )
+                    }
+                }
+            }
+        }
+    }
+    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+}
+
+@Composable
+private fun RemovedTag() {
+    Text(
+        text = tr("notes-removed"),
+        style = MaterialTheme.typography.labelSmall,
+        fontWeight = FontWeight.SemiBold,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.clip(Layout.pill).background(MaterialTheme.colorScheme.surfaceVariant)
+            .padding(horizontal = 7.dp, vertical = 2.dp),
+    )
+}
+
+@Composable
+private fun NotesBookRow(
+    line: NotesBookLine,
+    coverKey: String?,
+    imageLoader: ImageLoader,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        BookCover(
+            coverKey = coverKey,
+            title = line.book.title,
+            imageLoader = imageLoader,
+            modifier = Modifier.width(50.dp).aspectRatio(2f / 3f),
+            small = true,
+        )
+        Spacer(Modifier.width(15.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = line.book.title.ifBlank { tr("notes-untitled") },
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (line.book.authors.isNotBlank()) {
+                Text(
+                    text = line.book.authors,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(top = 2.dp),
+                )
+            }
+            val counts = countsLine(line.counts)
+            val sub = if (line.book.removed) {
+                listOfNotNull(counts.takeIf { it.isNotEmpty() }, tr("notes-removed-from-library")).joinToString(" · ")
+            } else {
+                counts
+            }
+            if (sub.isNotEmpty()) {
+                Text(
+                    text = sub,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(top = 2.dp),
+                )
+            }
+        }
+        Icon(DesignIcons.ChevronRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+}
+
+@Composable
+private fun entryMeta(entry: NoteEntry): String = listOfNotNull(
+    if (entry.kind == AnnotationKind.Bookmark) tr("reader-annotations-bookmark") else null,
+    entry.chapter.takeIf { it.isNotBlank() },
+    entry.created.takeIf { it.isNotBlank() }?.let { shortDate(it) }?.takeIf { it.isNotBlank() },
+).joinToString(" · ")
+
+@Composable
+private fun countsLine(counts: NotesCounts): String {
+    val parts = buildList {
+        if (counts.highlights > 0) add(tr("notes-count-highlights", counts.highlights.toLong()))
+        if (counts.bookmarks > 0) add(tr("notes-count-bookmarks", counts.bookmarks.toLong()))
+        if (counts.notes > 0) add(tr("notes-count-notes", counts.notes.toLong()))
+    }
+    return parts.joinToString(" · ")
+}
+
+private fun sortLabelId(sort: NotesSort): String = when (sort) {
+    NotesSort.Newest -> "notes-sort-newest-first"
+    NotesSort.Oldest -> "notes-sort-oldest-first"
+    NotesSort.ByBook -> "notes-sort-by-book"
+    NotesSort.BookOrder -> "notes-sort-book-order"
+}
+
+private fun sortButtonId(sort: NotesSort): String = when (sort) {
+    NotesSort.Newest -> "notes-sort-newest"
+    NotesSort.Oldest -> "notes-sort-oldest"
+    NotesSort.ByBook -> "notes-sort-by-book"
+    NotesSort.BookOrder -> "notes-sort-book-order"
+}
+
+private fun bookSortLabelId(sort: NotesBookSort): String = when (sort) {
+    NotesBookSort.Recent -> "notes-sort-recently-annotated"
+    NotesBookSort.MostEntries -> "notes-sort-most-notes"
+    NotesBookSort.Title -> "notes-sort-title"
+}
+
+private fun bookSortButtonId(sort: NotesBookSort): String = when (sort) {
+    NotesBookSort.Recent -> "notes-sort-recent"
+    NotesBookSort.MostEntries -> "notes-sort-most-notes"
+    NotesBookSort.Title -> "notes-sort-title"
+}
+
+private fun scopedSortLabelId(sort: NotesSort): String = when (sort) {
+    NotesSort.BookOrder -> "notes-sort-book-order"
+    NotesSort.Newest -> "notes-sort-newest-first"
+    NotesSort.Oldest -> "notes-sort-oldest-first"
+    NotesSort.ByBook -> "notes-sort-by-book"
+}

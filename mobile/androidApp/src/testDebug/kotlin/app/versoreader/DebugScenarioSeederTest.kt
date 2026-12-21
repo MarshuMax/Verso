@@ -72,6 +72,7 @@ class DebugScenarioSeederTest {
         assertEquals(DebugScenario.Empty, parseScenario("empty"))
         assertEquals(DebugScenario.Single, parseScenario("single"))
         assertEquals(DebugScenario.FirstLaunch, parseScenario("first-launch"))
+        assertEquals(DebugScenario.Notes, parseScenario("notes"))
         assertNull(parseScenario("unknown"))
         assertTrue(DebugHarness.isScenarioControlAvailable)
 
@@ -90,6 +91,18 @@ class DebugScenarioSeederTest {
                 scenarioRoot = singleRoot,
             ).seed(DebugScenario.Single)
             assertEquals(1, singleIds.size)
+
+            // Notes seeds the same four books plus their saved passages, one deleted book's too.
+            val notesRoot = File(tempRoot, "notes")
+            val notesIds = DebugScenarioSeeder(
+                assetOpener = { asset -> File(fixturesDir, asset).inputStream() },
+                scenarioRoot = notesRoot,
+            ).seed(DebugScenario.Notes)
+            assertEquals(4, notesIds.size)
+            val annotations = File(notesRoot, "files/verso/annotations")
+            assertTrue(File(annotations, "book-${notesIds.first()}.json").isFile)
+            assertTrue(File(annotations, "waves-2.json").isFile)
+            assertTrue(File(annotations, "book-persuasion-removed.json").isFile)
         } finally {
             tempRoot.deleteRecursively()
         }

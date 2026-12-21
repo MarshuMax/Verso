@@ -676,12 +676,14 @@ private fun RustReaderPageText.toModel() = ReaderPageText(
     truncated = truncated,
 )
 
+internal fun uniffi.verso_mobile.AnnotationKind.toModel(): AnnotationKind = when (this) {
+    uniffi.verso_mobile.AnnotationKind.HIGHLIGHT -> AnnotationKind.Highlight
+    uniffi.verso_mobile.AnnotationKind.BOOKMARK -> AnnotationKind.Bookmark
+}
+
 private fun uniffi.verso_mobile.AnnotationItem.toModel() = AnnotationItem(
     id = id,
-    kind = when (kind) {
-        uniffi.verso_mobile.AnnotationKind.HIGHLIGHT -> AnnotationKind.Highlight
-        uniffi.verso_mobile.AnnotationKind.BOOKMARK -> AnnotationKind.Bookmark
-    },
+    kind = kind.toModel(),
     style = style.toModel(),
     color = color.toModel(),
     quotation = quotation,

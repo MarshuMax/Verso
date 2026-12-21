@@ -198,6 +198,7 @@ internal enum class DebugScenario(val canonicalName: String) {
     Empty("empty"),
     Single("single"),
     FirstLaunch("first-launch"),
+    Notes("notes"),
 }
 
 internal fun parseScenario(raw: String): DebugScenario? = when (raw.trim().lowercase(Locale.ROOT)) {
@@ -205,6 +206,7 @@ internal fun parseScenario(raw: String): DebugScenario? = when (raw.trim().lower
     "empty" -> DebugScenario.Empty
     "single" -> DebugScenario.Single
     "first-launch" -> DebugScenario.FirstLaunch
+    "notes" -> DebugScenario.Notes
     else -> null
 }
 
@@ -219,6 +221,22 @@ internal data class SeedBookSpec(
  * Seeds a scenario directory cleanly from fixture assets. Kept free of Android
  * framework types so unit tests can verify repeatability and isolation directly.
  */
+/** Escapes [text] for a JSON string value. */
+private fun jsonString(text: String): String = buildString {
+    append('"')
+    for (ch in text) {
+        when (ch) {
+            '"' -> append("\\\"")
+            '\\' -> append("\\\\")
+            '\n' -> append("\\n")
+            '\r' -> append("\\r")
+            '\t' -> append("\\t")
+            else -> if (ch < ' ') append("\\u%04x".format(ch.code)) else append(ch)
+        }
+    }
+    append('"')
+}
+
 internal class DebugScenarioSeeder(
     private val assetOpener: (String) -> InputStream,
     private val scenarioRoot: File,
@@ -240,6 +258,7 @@ internal class DebugScenarioSeeder(
         }
         val specs = specsFor(scenario)
         val ids = mutableListOf<String>()
+        val idsByPath = mutableMapOf<String, String>()
         for (spec in specs) {
             val dest = File(booksDir, spec.relativePath)
             dest.parentFile?.mkdirs()
@@ -248,6 +267,7 @@ internal class DebugScenarioSeeder(
             }
             val id = bookIdWithSize(dest.name, dest.length())
             ids += id
+            idsByPath[spec.relativePath] = id
             if (spec.lastOpenedEpochSec > 0 || spec.progressBp > 0) {
                 // Continue reading requires a position. Each fixture has two chapters of 18 paragraphs.
                 val paragraph = (spec.progressBp * 36 / 10_000).coerceIn(0, 35)
@@ -256,8 +276,201 @@ internal class DebugScenarioSeeder(
                 File(bookStatesDir, "$id.json").writeText(json)
             }
         }
+        if (scenario == DebugScenario.Notes) {
+            seedAnnotations(filesDir, idsByPath)
+        }
         return ids
     }
+
+    /**
+     * The Notes scenario's saved passages: the mockup's entries for the four
+     * seeded books, plus one book deleted from the library whose manifest
+     * kept its name (shown as Removed).
+     */
+    private fun seedAnnotations(filesDir: File, idsByPath: Map<String, String>) {
+        val dir = File(filesDir, "verso/annotations")
+        check(dir.mkdirs() || dir.isDirectory) { "cannot create $dir" }
+        for ((path, records) in notesAnnotations) {
+            val key = idsByPath[path] ?: continue
+            val name = notesBookNames.getValue(path)
+            for (record in records) {
+                File(dir, "${record.id}.json").writeText(record.json(key))
+            }
+            val ids = records.joinToString(",") { "\"" + it.id + "\"" }
+            File(dir, "book-$key.json").writeText(manifest(ids, name.first, name.second))
+        }
+        // A book the library no longer has: its entries stay, named by its manifest.
+        val gone = notesRemovedBook
+        for (record in gone.records) {
+            File(dir, "${record.id}.json").writeText(record.json(gone.key))
+        }
+        val goneIds = gone.records.joinToString(",") { "\"" + it.id + "\"" }
+        File(dir, "book-${gone.key}.json").writeText(manifest(goneIds, gone.title, gone.authors))
+    }
+
+    private fun manifest(recordIds: String, title: String, authors: String): String =
+        """{"version":1,"records":[$recordIds],"sources":[],""" +
+            """"book":{"title":${jsonString(title)},"authors":${jsonString(authors)}}}"""
+
+    private data class SeedNote(
+        val id: String,
+        val kind: String,
+        val style: String?,
+        val color: String?,
+        val start: String,
+        val end: String,
+        val quotation: String,
+        val note: String?,
+        val chapter: String,
+        val created: String,
+    ) {
+        fun json(book: String): String = buildString {
+            append("{\"version\":1")
+            if (kind == "bookmark") append(",\"kind\":\"bookmark\"")
+            if (style != null) append(",\"style\":").append(jsonString(style))
+            if (color != null) append(",\"color\":").append(jsonString(color))
+            append(",\"id\":").append(jsonString(id))
+            append(",\"book\":").append(jsonString(book))
+            append(",\"fingerprint\":\"\"")
+            append(",\"range\":{\"start\":").append(jsonString(start)).append(",\"end\":").append(jsonString(end)).append("}")
+            append(",\"quotation\":").append(jsonString(quotation))
+            append(",\"created\":").append(jsonString(created))
+            append(",\"chapter\":").append(jsonString(chapter))
+            append(",\"note\":").append(note?.let(::jsonString) ?: "null")
+            append(",\"provenance\":null}")
+        }
+    }
+
+    private data class SeedRemovedBook(
+        val key: String,
+        val title: String,
+        val authors: String,
+        val records: List<SeedNote>,
+    )
+
+    private val notesBookNames = mapOf(
+        "Fiction/the-waves.epub" to ("The Waves" to "Virginia Woolf"),
+        "Fiction/Science fiction/Dune/dune.epub" to ("Dune" to "Frank Herbert"),
+        "Classics/the-secret-garden.epub" to ("The Secret Garden" to "Frances Hodgson Burnett"),
+        "Classics/the-odyssey.epub" to ("The Odyssey" to "Homer"),
+    )
+
+    /** Matches the mockup's Notes scenario entries, oldest first per book. */
+    private val notesAnnotations: Map<String, List<SeedNote>> = mapOf(
+        "Fiction/the-waves.epub" to listOf(
+            SeedNote(
+                id = "waves-2",
+                kind = "highlight",
+                style = "underline",
+                color = "blue",
+                start = "/body/DocFragment[2]/body[1]/p[7]/text()[1].0",
+                end = "/body/DocFragment[2]/body[1]/p[7]/text()[1].43",
+                quotation = "A gull crossed the pale sky above the pier",
+                note = null,
+                chapter = "Chapter 1",
+                created = "2026-12-16 21:40:00",
+            ),
+            SeedNote(
+                id = "waves-1",
+                kind = "highlight",
+                style = null,
+                color = "yellow",
+                start = "/body/DocFragment[4]/body[1]/p[12]/text()[1].0",
+                end = "/body/DocFragment[4]/body[1]/p[12]/text()[1].40",
+                quotation = "From the open window I could see the sea",
+                note = "An opening framed like a painting.",
+                chapter = "Chapter 3",
+                created = "2026-12-18 19:15:00",
+            ),
+            SeedNote(
+                id = "waves-bm",
+                kind = "bookmark",
+                style = null,
+                color = null,
+                start = "/body/DocFragment[4]/body[1]/p[12]/text()[1].0",
+                end = "/body/DocFragment[4]/body[1]/p[12]/text()[1].40",
+                quotation = "From the open window I could see the sea.",
+                note = "Compare this shoreline description with the ending.",
+                chapter = "Chapter 3",
+                created = "2026-12-18 19:12:00",
+            ),
+        ),
+        "Fiction/Science fiction/Dune/dune.epub" to listOf(
+            SeedNote(
+                id = "dune-1",
+                kind = "highlight",
+                style = null,
+                color = "orange",
+                start = "/body/DocFragment[3]/body[1]/p[9]/text()[1].0",
+                end = "/body/DocFragment[3]/body[1]/p[9]/text()[1].60",
+                quotation = "The tide retreated across the dark stones along the harbor wall",
+                note = "Good reminder of how slow the water cycle is described here.",
+                chapter = "Chapter 2",
+                created = "2026-12-17 08:15:00",
+            ),
+            SeedNote(
+                id = "dune-bm",
+                kind = "bookmark",
+                style = null,
+                color = null,
+                start = "/body/DocFragment[5]/body[1]/p[1]/text()[1].0",
+                end = "/body/DocFragment[5]/body[1]/p[1]/text()[1].9",
+                quotation = "Chapter 4",
+                note = null,
+                chapter = "Chapter 4",
+                created = "2026-12-17 08:30:00",
+            ),
+        ),
+        "Classics/the-secret-garden.epub" to listOf(
+            SeedNote(
+                id = "garden-1",
+                kind = "highlight",
+                style = "strikethrough",
+                color = "pink",
+                start = "/body/DocFragment[2]/body[1]/p[3]/text()[1].0",
+                end = "/body/DocFragment[2]/body[1]/p[3]/text()[1].48",
+                quotation = "The bell rang twice from the far headland before dusk",
+                note = "Recurring sound motif.",
+                chapter = "Book I",
+                created = "2026-12-14 22:05:00",
+            ),
+        ),
+        "Classics/the-odyssey.epub" to listOf(
+            SeedNote(
+                id = "odyssey-1",
+                kind = "highlight",
+                style = null,
+                color = "green",
+                start = "/body/DocFragment[3]/body[1]/p[5]/text()[1].0",
+                end = "/body/DocFragment[3]/body[1]/p[5]/text()[1].47",
+                quotation = "Small boats waited in the shelter of the stone jetty",
+                note = null,
+                chapter = "Chapter 2",
+                created = "2026-12-11 17:50:00",
+            ),
+        ),
+    )
+
+    /** A book deleted from the library: its manifest keeps its name. */
+    private val notesRemovedBook = SeedRemovedBook(
+        key = "persuasion-removed",
+        title = "Persuasion",
+        authors = "Jane Austen",
+        records = listOf(
+            SeedNote(
+                id = "persuasion-1",
+                kind = "highlight",
+                style = null,
+                color = "yellow",
+                start = "/body/DocFragment[2]/body[1]/p[4]/text()[1].0",
+                end = "/body/DocFragment[2]/body[1]/p[4]/text()[1].45",
+                quotation = "She had been forced into prudence in her youth",
+                note = "The novel's whole argument in one line.",
+                chapter = "Chapter 1",
+                created = "2026-12-08 20:10:00",
+            ),
+        ),
+    )
 
     companion object {
         // Matches notes/mockups/android/explorations/data.js Home books.
@@ -271,7 +484,7 @@ internal class DebugScenarioSeeder(
                     lastOpenedEpochSec = 1_797_638_400L,
                 ),
             )
-            DebugScenario.Home -> listOf(
+            DebugScenario.Notes, DebugScenario.Home -> listOf(
                 SeedBookSpec(
                     assetName = "the-waves.epub",
                     relativePath = "Fiction/the-waves.epub",

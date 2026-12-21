@@ -1,0 +1,158 @@
+package app.versoreader.shared.core
+
+/** The most entries or books one Notes reply holds. */
+const val NOTES_PAGE = 100
+
+/** Which entries a Notes list holds. */
+sealed interface NotesScope {
+    /** Every book's. */
+    data object All : NotesScope
+
+    /** One book's, by its [NotesBook.key]; a deleted book's too. */
+    data class Book(val key: String) : NotesScope
+
+    /** One library book's, by its library id (from the reader or Book details). */
+    data class LibraryBook(val id: String) : NotesScope
+}
+
+/** Which entries a list shows. */
+enum class NotesShow { All, Notes, Highlights, Bookmarks }
+
+/** How one book's entries, or every book's, are sorted. */
+enum class NotesSort {
+    Newest,
+    Oldest,
+
+    /** By title, then each book in reading order. */
+    ByBook,
+
+    /** Reading order (for one book). */
+    BookOrder,
+}
+
+/** How the books with entries are sorted. */
+enum class NotesBookSort {
+    /** The book with the newest entry first. */
+    Recent,
+
+    /** The most highlights and bookmarks first. */
+    MostEntries,
+    Title,
+}
+
+/** A Notes query: scope, filter, words and sort. */
+data class NotesQuery(
+    val scope: NotesScope,
+    val show: NotesShow = NotesShow.All,
+    /** Highlights of one colour; ignored when showing bookmarks. */
+    val color: HighlightColor? = null,
+    /** Words to find in the quotation, note, chapter, title or authors. */
+    val text: String = "",
+    val sort: NotesSort = NotesSort.Newest,
+)
+
+/** A scope's highlights, bookmarks and entries with a note. */
+data class NotesCounts(val highlights: Int = 0, val bookmarks: Int = 0, val notes: Int = 0) {
+    val entries: Int get() = highlights + bookmarks
+}
+
+/** A book with saved entries. */
+data class NotesBook(
+    /** Its entries' book identity: scopes a list and names it in edits. */
+    val key: String,
+    /** Its library entry; null once the book was deleted (Removed). */
+    val bookId: String?,
+    /** Whether the library entry's file is there to open. */
+    val available: Boolean,
+    /** Empty when nothing names it any more. */
+    val title: String,
+    val authors: String,
+) {
+    /** Deleted from the library; its entries stay, named by what the manifest kept. */
+    val removed: Boolean get() = bookId == null
+}
+
+/** One saved highlight or bookmark as the Notes lists show it. */
+data class NoteEntry(
+    val id: String,
+    val book: NotesBook,
+    val kind: AnnotationKind,
+    val style: HighlightStyle,
+    val color: HighlightColor,
+    val quotation: String,
+    val note: String?,
+    val chapter: String,
+    /** Local time to the minute, as the reader's list shows it. */
+    val created: String,
+    val startPosition: String,
+    val endPosition: String,
+)
+
+/** Records Notes couldn't read and left out. */
+data class NotesSkipped(val books: Int = 0, val entries: Int = 0)
+
+/** Part of a list of entries: [entries] start at [offset] of [total]. */
+data class NotesEntries(
+    /** Names the list for the next page. */
+    val list: Long = 0,
+    val offset: Int = 0,
+    val total: Int = 0,
+    val entries: List<NoteEntry> = emptyList(),
+    /** The scope and words' entries before [NotesQuery.show] and colour narrow them. */
+    val counts: NotesCounts = NotesCounts(),
+    /** The scoped book, when the list is one book's and it has entries. */
+    val book: NotesBook? = null,
+    val skipped: NotesSkipped = NotesSkipped(),
+    /** More was saved than Notes reads; the list holds only part of it. */
+    val limited: Boolean = false,
+    /** Something was saved since the list was made: ask again to see it. */
+    val outdated: Boolean = false,
+)
+
+/** One book of the books list with its counts and newest entry. */
+data class NotesBookLine(val book: NotesBook, val counts: NotesCounts, val latest: String)
+
+/** Part of the list of books: [lines] start at [offset] of [total]. */
+data class NotesBooks(
+    val list: Long = 0,
+    val offset: Int = 0,
+    val total: Int = 0,
+    val lines: List<NotesBookLine> = emptyList(),
+    val skipped: NotesSkipped = NotesSkipped(),
+    val limited: Boolean = false,
+    val outdated: Boolean = false,
+)
+
+/** Why an entry edit didn't apply. */
+sealed interface NotesEditFailure {
+    /** The entry isn't saved any more (changed or removed since the list). */
+    data object Missing : NotesEditFailure
+
+    /** The book is open and can't take the edit yet; try again. */
+    data object Busy : NotesEditFailure
+
+    /** Saving failed. */
+    data class Failed(val detail: String) : NotesEditFailure
+}
+
+/** Notes events as the bridge drains them. */
+sealed interface NotesEvent {
+    /** A list of entries, or a further page of one. */
+    data class Entries(val requestId: Long, val entries: NotesEntries) : NotesEvent
+
+    /** The list of books, or a further page of it. */
+    data class Books(val requestId: Long, val books: NotesBooks) : NotesEvent
+
+    /** An edit was saved; lists made before are outdated. */
+    data class Edited(val requestId: Long, val key: String, val id: String, val replacement: String?) : NotesEvent
+
+    data class EditFailed(
+        val requestId: Long,
+        val key: String,
+        val id: String,
+        val failure: NotesEditFailure,
+    ) : NotesEvent
+
+    /** The Notes thread died; the next request opens a new object. */
+    data object WorkerGone : NotesEvent
+}

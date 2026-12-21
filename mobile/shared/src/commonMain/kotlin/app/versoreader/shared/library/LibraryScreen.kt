@@ -78,7 +78,6 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalLayoutDirection
-import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -110,6 +109,7 @@ import app.versoreader.shared.covers.BookCover
 import app.versoreader.shared.design.Layout
 import app.versoreader.shared.design.VersoChip
 import app.versoreader.shared.design.VersoIcons as DesignIcons
+import app.versoreader.shared.design.VersoScreenHeader
 import app.versoreader.shared.i18n.tr
 import app.versoreader.shared.imports.ImportStatus
 import app.versoreader.shared.imports.ImportStatusLine
@@ -176,7 +176,6 @@ fun LibraryScreen(
                     onOpenSearch = onOpenSearch,
                     onToggleViewMode = onToggleViewMode,
                     onImport = onImport,
-                    gutter = gutter,
                 )
                 if (state.searchActive) {
                     OutlinedTextField(
@@ -391,10 +390,7 @@ private fun LibraryHeader(
     onOpenSearch: () -> Unit,
     onToggleViewMode: () -> Unit,
     onImport: () -> Unit,
-    gutter: Dp,
 ) {
-    val screenHeight = LocalWindowInfo.current.containerDpSize.height
-    val height = (screenHeight * 0.09f).coerceIn(60.dp, 80.dp)
     val nested = state.path.isNotEmpty()
     val canGoBack = state.searchActive || nested || state.fromDetails
     val title = when {
@@ -402,27 +398,24 @@ private fun LibraryHeader(
         nested -> segmentName(state.path.last(), state.browse)
         else -> tr("library-title")
     }
-    Row(
-        modifier = Modifier.fillMaxWidth().height(height).padding(start = (gutter - 10.dp).coerceAtLeast(0.dp), end = (gutter - 10.dp).coerceAtLeast(0.dp)),
-        verticalAlignment = Alignment.CenterVertically,
+    VersoScreenHeader(
+        title = title,
+        backLabel = if (canGoBack) {
+            tr(if (state.searchActive || (state.fromDetails && !nested)) "library-back" else "library-go-up")
+        } else {
+            null
+        },
+        onBack = if (canGoBack) {
+            { if (state.searchActive) onCloseSearch() else onCloseGroup() }
+        } else {
+            null
+        },
+        titleStyle = if (!state.searchActive && !nested) {
+            MaterialTheme.typography.displaySmall
+        } else {
+            MaterialTheme.typography.headlineSmall
+        },
     ) {
-        if (canGoBack) {
-            IconButton(onClick = { if (state.searchActive) onCloseSearch() else onCloseGroup() }) {
-                val backLabel = if (state.searchActive || (state.fromDetails && !nested)) "library-back" else "library-go-up"
-                Icon(UiIcons.ArrowBack, contentDescription = tr(backLabel))
-            }
-        }
-        Text(
-            text = title,
-            modifier = Modifier.weight(1f).padding(start = if (canGoBack) 0.dp else 10.dp),
-            style = if (!state.searchActive && !nested) {
-                MaterialTheme.typography.displaySmall
-            } else {
-                MaterialTheme.typography.headlineSmall
-            },
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
         if (!state.searchActive) {
             IconButton(onClick = onOpenSearch) {
                 Icon(UiIcons.Search, contentDescription = tr("library-search"))

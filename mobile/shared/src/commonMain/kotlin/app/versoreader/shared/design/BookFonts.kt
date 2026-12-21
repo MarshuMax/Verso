@@ -24,6 +24,13 @@ internal fun rememberBookFontFamily(font: BookFont?): FontFamily? {
     return loaded
 }
 
+/**
+ * The reading serif (Lora), the reader's own book text: used where the
+ * interface quotes a book outside the page, like a saved passage.
+ */
+@Composable
+internal expect fun readingFont(): FontFamily
+
 /** Returns an already-cached book font family without disk I/O, or null on a miss. */
 internal expect fun cachedBookFontFamily(file: String, index: Int): FontFamily?
 

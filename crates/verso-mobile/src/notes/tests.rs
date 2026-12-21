@@ -99,6 +99,37 @@ fn a_list_pages_as_it_was_made_while_saves_land_and_keeps_a_deleted_books_name()
 }
 
 #[test]
+fn a_scoped_query_in_book_order_lists_entries_as_the_scoped_view_reads_them() {
+    let (_dir, app, notes) = notes_app();
+    let at = |id: &str, start: &str, created: &str| {
+        let mut r = record(id, created);
+        r.range.start.0 = start.to_owned();
+        r
+    };
+    commit_gone(
+        &app,
+        [
+            at("late", "/body/DocFragment[1]/body[1]/p[10]/text()[1].2", "2026-11-01"),
+            at("early", "/body/DocFragment[1]/body[1]/p[2]/text()[1]", "2026-11-02"),
+            at("middle", "/body/DocFragment[1]/body[1]/p[9]/text()[1].30", "2026-11-03"),
+        ],
+    );
+
+    // What the scoped Notes view asks for: one book, book order.
+    let query = NotesQuery {
+        scope: NotesScope::Book { key: "gone".into() },
+        show: NotesShow::All,
+        color: None,
+        text: String::new(),
+        sort: NotesSort::BookOrder,
+    };
+    let request = notes.entries(query, MAX_PAGE).unwrap();
+    let entries = entries_of(&wait(&notes, |_| true), request);
+    let ids: Vec<&str> = entries.entries.iter().map(|e| e.id.as_str()).collect();
+    assert_eq!(ids, ["early", "middle", "late"], "positions compare numbers by value");
+}
+
+#[test]
 fn replaced_queries_and_pages_of_replaced_lists_never_arrive() {
     let (_dir, app, notes) = notes_app();
     commit_gone(&app, (0..3).map(|i| record(&i.to_string(), "2026-11-01")));
