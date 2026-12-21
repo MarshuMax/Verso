@@ -47,7 +47,7 @@ fn stardict_data(stem: &str, name: &str, entries: &[(&str, &str)]) -> Vec<(Strin
     vec![(format!("{stem}.ifo"), ifo.into_bytes()), (format!("{stem}.idx"), idx), (format!("{stem}.dict"), data)]
 }
 
-fn write_stardict(ifo: &Path, name: &str, entries: &[(&str, &str)]) {
+pub(crate) fn write_stardict(ifo: &Path, name: &str, entries: &[(&str, &str)]) {
     fs::create_dir_all(ifo.parent().unwrap()).unwrap();
     let stem = ifo.file_stem().unwrap().to_string_lossy();
     for (relative, bytes) in stardict_data(&stem, name, entries) {
@@ -193,6 +193,7 @@ fn lookup_finds_a_fixture_word_and_its_base_form() {
     assert_eq!((forms.query.as_str(), forms.count, forms.parts), ("cats", 1, false));
     assert_eq!(definition.entries[0].headword, "cat");
     assert_eq!(result.matches[0].base_forms, Some(1));
+    assert!(result.sets.iter().any(|set| set.id == DEFAULT), "the card can offer the groups: {:?}", result.sets);
 }
 
 #[test]

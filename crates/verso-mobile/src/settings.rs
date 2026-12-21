@@ -103,6 +103,17 @@ pub enum CollectionPreviews {
     Stacks,
 }
 
+/// Where the definition card sits: on the side of the selection with more
+/// room, or always above or below it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]
+#[serde(rename_all = "snake_case")]
+pub enum DefinitionPosition {
+    #[default]
+    Automatic,
+    Above,
+    Below,
+}
+
 /// The app interface's light or dark appearance.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]
 #[serde(rename_all = "snake_case")]
@@ -681,6 +692,10 @@ pub struct PhoneSettings {
     pub fixed_view: FixedPageView,
     /// What a new highlight saves with; the reader's palette changes it too.
     pub highlight: HighlightMark,
+    /// Where the reader's definition card sits.
+    pub definition_position: DefinitionPosition,
+    /// Show definitions in larger text.
+    pub large_definitions: bool,
 }
 
 /// The reading settings a Reset covers: the Text settings, the reading paper
@@ -943,6 +958,8 @@ pub(crate) struct SettingsFile {
     pub daily_reading_goal_pages: u32,
     /// What a new highlight saves with; the phone's `Settings::highlight`.
     pub highlight: Mark,
+    pub definition_position: DefinitionPosition,
+    pub large_definitions: bool,
     #[serde(flatten)]
     pub extra: Map<String, Value>,
 }
@@ -982,6 +999,8 @@ impl Default for SettingsFile {
             daily_reading_goal_mins: 0,
             daily_reading_goal_pages: 0,
             highlight: Mark::default(),
+            definition_position: DefinitionPosition::default(),
+            large_definitions: false,
             extra: Map::new(),
         }
     }
@@ -1052,6 +1071,8 @@ impl From<&SettingsFile> for PhoneSettings {
             brightness: settings.brightness,
             fixed_view: settings.fixed_view,
             highlight: HighlightMark::from_core(settings.highlight),
+            definition_position: settings.definition_position,
+            large_definitions: settings.large_definitions,
         }
     }
 }
@@ -1090,6 +1111,8 @@ impl SettingsFile {
         self.brightness = settings.brightness;
         self.fixed_view = settings.fixed_view;
         self.highlight = settings.highlight.to_core();
+        self.definition_position = settings.definition_position;
+        self.large_definitions = settings.large_definitions;
     }
 }
 
@@ -1101,7 +1124,7 @@ const MAX_PAGE_CHARS: u32 = 5_000;
 const BRIGHTNESS: Steps = Steps::new(25, 100, 1);
 const MAX_BRIGHTNESS: u32 = BRIGHTNESS.max as u32;
 
-const KNOWN_KEYS: [&str; 30] = [
+const KNOWN_KEYS: [&str; 32] = [
     "typography",
     "page_layout",
     "brightness",
@@ -1132,6 +1155,8 @@ const KNOWN_KEYS: [&str; 30] = [
     "daily_reading_goal_mins",
     "daily_reading_goal_pages",
     "highlight",
+    "definition_position",
+    "large_definitions",
 ];
 
 /// Reads settings field by field when the whole file doesn't parse, keeping
@@ -1220,6 +1245,12 @@ pub(crate) fn read_settings(path: &std::path::Path) -> anyhow::Result<SettingsFi
                         serde_json::from_value(value.clone()).map(|v| settings.progress_sync = v).is_ok()
                     }
                     "highlight" => serde_json::from_value(value.clone()).map(|v| settings.highlight = v).is_ok(),
+                    "definition_position" => {
+                        serde_json::from_value(value.clone()).map(|v| settings.definition_position = v).is_ok()
+                    }
+                    "large_definitions" => {
+                        serde_json::from_value(value.clone()).map(|v| settings.large_definitions = v).is_ok()
+                    }
                     _ => false,
                 };
                 if known {

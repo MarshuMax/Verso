@@ -2404,6 +2404,96 @@ class ReaderViewModelTest {
     }
 
     @Test
+    fun followedEntriesAndTypedWordsGoBackOneByOneAndLeaveTheSelection() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val viewModel = ReaderViewModel(core, FakePageDecoder(), FakeSharing())
+        val session = open(core, viewModel)
+        advanceUntilIdle()
+        session.showSelection(selection("boats"))
+        advanceUntilIdle()
+        viewModel.lookupSelection()
+        advanceUntilIdle()
+        core.lookupResults.emit(lookupResult(1, "boats"))
+        advanceUntilIdle()
+        viewModel.showLookupDictionary("Beta")
+        core.lookupResults.emit(lookupResult(1, "boats", "Beta"))
+        advanceUntilIdle()
+        viewModel.showLookupDetails(true)
+        viewModel.lookupText("water")
+        advanceUntilIdle()
+        viewModel.editLookup()
+        viewModel.lookupText("  salt   water ")
+        advanceUntilIdle()
+        val lookup = { viewModel.state.value.lookup }
+        assertEquals("salt water", lookup()?.query)
+        assertFalse(lookup()!!.editing)
+        assertEquals(listOf("boats"), core.selectedLookups, "only the held word brings its phrase")
+        assertEquals("boats", viewModel.annotations.value.selection?.text)
+
+        viewModel.onSystemBack()
+        assertEquals("water", lookup()?.query)
+        viewModel.onSystemBack()
+        assertEquals("boats", lookup()?.query)
+        assertEquals("Beta", lookup()?.result?.dictionary?.id, "its definition shows at once")
+        core.shownDictionaries.clear()
+        advanceUntilIdle()
+        core.lookupResults.emit(lookupResult(core.nextLookupId, "boats"))
+        advanceUntilIdle()
+        assertEquals(listOf("Beta"), core.shownDictionaries, "and the dictionary picked for it opens again")
+        assertEquals("Beta", lookup()?.result?.dictionary?.id)
+        assertTrue(lookup()!!.details)
+        viewModel.onSystemBack()
+        assertFalse(lookup()!!.details, "the details close before the card")
+
+        viewModel.lookupText("boat")
+        viewModel.lookupText("ship")
+        assertTrue(lookup()!!.changed)
+        viewModel.restoreLookup()
+        assertEquals("boats", lookup()?.query)
+        assertFalse(lookup()!!.changed)
+        viewModel.lookupText("boat")
+        viewModel.noteLookup()
+        val target = viewModel.annotations.value.noteEditor?.target as ReaderNoteTarget.NewHighlight
+        assertEquals("boats", target.quotation, "Note keeps the selected text")
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun theCardWaitsForTheDictionariesPageAndLooksItsWordUpAgain() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val viewModel = ReaderViewModel(core, FakePageDecoder(), FakeSharing())
+        val session = open(core, viewModel)
+        advanceUntilIdle()
+        session.showSelection(selection("cat"))
+        advanceUntilIdle()
+        viewModel.lookupSelection()
+        advanceUntilIdle()
+        val missing = lookupResult(1, "cat")
+            .copy(state = LookupState.NoDictionaries, dictionary = null, matches = emptyList())
+        core.lookupResults.emit(missing)
+        advanceUntilIdle()
+
+        viewModel.manageDictionaries()
+        session.dictionarySetId = "at-sea"
+        advanceUntilIdle()
+        assertEquals(listOf("cat"), core.lookups, "nothing is looked up behind the page")
+        viewModel.setAppScreenCovered(false)
+        advanceUntilIdle()
+        assertEquals(listOf("cat", "cat"), core.lookups)
+        assertEquals("at-sea", viewModel.state.value.lookup?.groupId, "a group chosen there shows on the card")
+        core.lookupResults.emit(lookupResult(2, "cat"))
+        advanceUntilIdle()
+        assertEquals(LookupState.Found, viewModel.state.value.lookup?.result?.state)
+        assertEquals("cat", viewModel.annotations.value.selection?.text)
+
+        viewModel.chooseLookupGroup(null)
+        advanceUntilIdle()
+        assertEquals(listOf<String?>(null), session.dictionarySetCalls)
+        assertEquals(3, core.lookups.size, "another group is asked for the same word")
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
     fun aSingleWordLongPressOpensTheCardAndADragStillGivesTheMenu() = runTest(dispatcher) {
         val core = FakeVersoCore()
         val viewModel = ReaderViewModel(core, FakePageDecoder(), FakeSharing())
@@ -2418,7 +2508,7 @@ class ReaderViewModelTest {
         viewModel.endSelectionTouch()
         advanceUntilIdle()
         assertEquals(listOf("word"), core.lookups)
-        assertTrue(viewModel.state.value.lookup?.fromSelection == true)
+        assertEquals(listOf("word"), core.selectedLookups, "a held word may match the phrase around it")
         assertFalse(viewModel.annotations.value.selectionMenu, "the card replaces the menu")
         assertEquals("word", viewModel.annotations.value.selection?.text)
 

@@ -500,9 +500,12 @@ class FakeVersoCore : VersoCore {
     val lookups = mutableListOf<String>()
     val shownDictionaries = mutableListOf<String>()
     var nextLookupId = 0L
+    /** The lookups that asked for the phrase around the held word. */
+    val selectedLookups = mutableListOf<String>()
 
-    override suspend fun lookupWord(text: String): Long {
+    override suspend fun lookupWord(text: String, selected: Boolean): Long {
         lookups += text
+        if (selected) selectedLookups += text
         return ++nextLookupId
     }
 

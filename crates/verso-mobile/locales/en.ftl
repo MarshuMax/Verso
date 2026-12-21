@@ -451,6 +451,17 @@ reader-selection-select-text = Select text
 reader-selection-select-text-hint = Hold any word on the page, or choose one below
 reader-selection-select-text-loading = Finding words on this page…
 reader-selection-select-text-empty = No selectable words found on this page.
+lookup-title = Dictionary
+lookup-edit = Look up another word than “{ $query }”
+lookup-search = Look up
+lookup-restore = Restore selected text
+lookup-details = Details
+lookup-details-count =
+    { $count ->
+        [one] { $count } dictionary
+       *[other] { $count } dictionaries
+    }
+lookup-previous = Previous entry
 lookup-searching = Searching…
 lookup-preparing = Preparing { $name }…
 lookup-base-form-of = Base form of “{ $query }”
@@ -709,7 +720,7 @@ settings-text-note = These settings apply to every book except PDFs and comics.
 settings-layout-note = PDFs and comics have their own margins.
 settings-all-reading = All reading settings
 settings-words-reading = book, text, layout, font, paper, spacing, reading, screen, rotation, orientation, volume, buttons, wake, sleep, highlight, colour, style
-settings-words-dictionaries = lookup, dictionary, dictionaries, definitions, language
+settings-words-dictionaries = lookup, dictionary, dictionaries, definitions, language, position, text size
 settings-words-text = font, size, paper, spacing, theme, typography, book styles
 settings-words-layout = margins, header, footer, page layout, spacing
 settings-words-page-turns = page turns, tap, swipe, gestures, touch, direction
@@ -808,6 +819,14 @@ dictionaries-category-to-english = Other languages to English
 dictionaries-category-thesaurus = Thesauruses
 dictionaries-category-monolingual = Single-language dictionaries
 dictionaries-failed-note = Nothing was installed.
+dictionaries-definitions = Definitions
+dictionaries-definition-position = Position
+dictionaries-definition-automatic = Automatic
+dictionaries-definition-above = Above
+dictionaries-definition-below = Below
+dictionaries-definition-size = Definition text size
+dictionaries-definition-standard = Standard
+dictionaries-definition-large = Large
 dictionaries-book-group = Group for this book
 dictionaries-book-group-auto = The book’s language decides
 dictionaries-groups = Dictionary groups

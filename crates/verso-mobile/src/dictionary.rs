@@ -15,13 +15,14 @@
 mod lookup;
 mod packs;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 mod types;
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use verso_core::device::Waker as CoreWaker;
+use verso_core::dictionary::ContextWindow;
 use verso_core::dictionary::downloads::Source;
 use verso_core::dictionary::sets::{DEFAULT, Edit, Selection};
 use verso_core::dictionary::worker::Worker;
@@ -31,12 +32,13 @@ use verso_update::Version;
 
 use crate::bridge::{self, Waker};
 use crate::error::MobileError;
+use crate::reader::ReaderSession;
 
 pub use types::{
     BatteryReading, DictionaryEvent, DictionaryManageError, DictionarySet, DictionaryWarning, InstalledDictionary,
     LookupBaseForms, LookupBlock, LookupBlockKind, LookupDictionary, LookupEntry, LookupError, LookupMatch,
-    LookupPreparing, LookupResult, LookupSpan, LookupState, PackCatalog, PackCategory, PackError, PackFailure,
-    PackInfo, PackKind, PackStep, PackVariant, PackWorking, PacksSnapshot, SetDictionary,
+    LookupPreparing, LookupResult, LookupSet, LookupSpan, LookupState, PackCatalog, PackCategory, PackError,
+    PackFailure, PackInfo, PackKind, PackStep, PackVariant, PackWorking, PacksSnapshot, SetDictionary,
 };
 
 /// The app's lazy dictionary slot, shared with the reader session so
@@ -48,6 +50,7 @@ struct ActiveLookup {
     core_id: u64,
     query: String,
     selection: Selection,
+    context: Option<ContextWindow>,
     /// The core worker's revision when it ran; another one means its session
     /// can no longer open a match.
     revision: u64,
@@ -166,6 +169,38 @@ impl Dictionary {
         })
     }
 
+    fn start_lookup(&self, text: &str, language: Option<String>, context: Option<ContextWindow>) -> u64 {
+        let query = lookup::clean_query(text);
+        let mut state = self.state.lock_unpoisoned();
+        state.next_request += 1;
+        let request_id = state.next_request;
+        state.latest_request = request_id;
+        state.pending_lookup = None;
+        let refused = if query.is_empty() {
+            Some((LookupState::NotFound, None))
+        } else if query.chars().count() > lookup::MAX_QUERY_CHARS {
+            Some((LookupState::Error, Some(LookupError::QueryTooLong { max_chars: lookup::MAX_QUERY_CHARS as u32 })))
+        } else {
+            None
+        };
+        if let Some((reason, error)) = refused {
+            state.active_lookup = None;
+            self.lookup.cancel();
+            state.pending_lookup = Some(lookup::refused(request_id, &query, reason, error));
+            drop(state);
+            self.waker.wake();
+            return request_id;
+        }
+        let selection = Selection {
+            book_set: state.prepared_book_set.clone(),
+            language: language.unwrap_or_else(|| state.prepared_language.clone().unwrap_or_default()),
+        };
+        let core_id = self.lookup.lookup_context(query.clone(), false, selection.clone(), context.clone());
+        let revision = self.lookup.revision();
+        state.active_lookup = Some(ActiveLookup { request_id, core_id, query, selection, context, revision });
+        request_id
+    }
+
     fn guarded<T>(&self, what: &str, f: impl FnOnce() -> Result<T, MobileError>) -> Result<T, MobileError> {
         if self.closed.load(Ordering::SeqCst) {
             return Err(MobileError::Closed);
@@ -183,39 +218,15 @@ impl Dictionary {
     /// Starts a lookup; its result arrives in `drain` with the returned id.
     /// A newer lookup replaces any earlier one.
     pub fn lookup(&self, text: String, book_language: Option<String>) -> Result<u64, MobileError> {
-        self.guarded("Dictionary::lookup", || {
-            let query = lookup::clean_query(&text);
-            let mut state = self.state.lock_unpoisoned();
-            state.next_request += 1;
-            let request_id = state.next_request;
-            state.latest_request = request_id;
-            state.pending_lookup = None;
-            if query.is_empty() {
-                state.active_lookup = None;
-                self.lookup.cancel();
-                state.pending_lookup = Some(lookup::refused(request_id, &query, LookupState::NotFound, None));
-                drop(state);
-                self.waker.wake();
-                return Ok(request_id);
-            }
-            if query.chars().count() > lookup::MAX_QUERY_CHARS {
-                state.active_lookup = None;
-                self.lookup.cancel();
-                let error = LookupError::QueryTooLong { max_chars: lookup::MAX_QUERY_CHARS as u32 };
-                state.pending_lookup = Some(lookup::refused(request_id, &query, LookupState::Error, Some(error)));
-                drop(state);
-                self.waker.wake();
-                return Ok(request_id);
-            }
-            let selection = Selection {
-                book_set: state.prepared_book_set.clone(),
-                language: book_language.unwrap_or_else(|| state.prepared_language.clone().unwrap_or_default()),
-            };
-            let core_id = self.lookup.lookup_context(query.clone(), false, selection.clone(), None);
-            let revision = self.lookup.revision();
-            state.active_lookup = Some(ActiveLookup { request_id, core_id, query, selection, revision });
-            Ok(request_id)
-        })
+        self.guarded("Dictionary::lookup", || Ok(self.start_lookup(&text, book_language, None)))
+    }
+
+    /// Like `lookup` for the word held in `reader`, preferring a longer
+    /// phrase the dictionary has around it on the page ("gave up" for "gave").
+    pub fn lookup_selection(&self, text: String, reader: Arc<ReaderSession>) -> Result<u64, MobileError> {
+        // A session that ended only loses the phrase, not the lookup.
+        let context = reader.lookup_context().unwrap_or_default();
+        self.guarded("Dictionary::lookup_selection", || Ok(self.start_lookup(&text, None, context)))
     }
 
     /// Shows another dictionary's definition for the latest lookup. The
@@ -230,8 +241,12 @@ impl Dictionary {
             let revision = self.lookup.revision();
             if let Some(active) = state.active_lookup.as_mut() {
                 if active.revision != revision {
-                    active.core_id =
-                        self.lookup.lookup_context(active.query.clone(), false, active.selection.clone(), None);
+                    active.core_id = self.lookup.lookup_context(
+                        active.query.clone(),
+                        false,
+                        active.selection.clone(),
+                        active.context.clone(),
+                    );
                     active.revision = self.lookup.revision();
                 }
                 self.lookup.open(&dictionary_id);

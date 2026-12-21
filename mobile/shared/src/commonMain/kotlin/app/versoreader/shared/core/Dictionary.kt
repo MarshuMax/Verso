@@ -27,7 +27,11 @@ data class LookupResult(
     /** Every dictionary that matched, in lookup order. */
     val matches: List<LookupMatch>,
     val error: LookupError?,
+    /** Every dictionary group, for choosing the book's. */
+    val sets: List<LookupSet> = emptyList(),
 )
+
+data class LookupSet(val id: String, val name: String)
 
 data class LookupPreparing(val dictionaryId: String, val dictionaryName: String)
 

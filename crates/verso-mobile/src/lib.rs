@@ -28,8 +28,8 @@ pub use bridge::Waker;
 pub use dictionary::{
     BatteryReading, Dictionary, DictionaryEvent, DictionaryManageError, DictionarySet, DictionaryWarning,
     InstalledDictionary, LookupBaseForms, LookupBlock, LookupBlockKind, LookupDictionary, LookupEntry, LookupError,
-    LookupMatch, LookupPreparing, LookupResult, LookupSpan, LookupState, PackCatalog, PackCategory, PackError,
-    PackFailure, PackInfo, PackKind, PackStep, PackVariant, PackWorking, PacksSnapshot, SetDictionary,
+    LookupMatch, LookupPreparing, LookupResult, LookupSet, LookupSpan, LookupState, PackCatalog, PackCategory,
+    PackError, PackFailure, PackInfo, PackKind, PackStep, PackVariant, PackWorking, PacksSnapshot, SetDictionary,
 };
 pub use error::{ImportError, MobileError, SizeLimit};
 pub use fonts::BookFont;
@@ -51,10 +51,11 @@ pub use reader::{
     SearchSnapshot, SelectionAdjust, SelectionHandle, SelectionHandleGeometry, SelectionRect, note_limit,
 };
 pub use settings::{
-    AppearanceMode, AppearancePalette, BarItem, BarSettings, CollectionPreviews, FixedCrop, FixedFit, FixedLayout,
-    FixedPageLimits, FixedPageView, HighlightMark, PageLayoutSettings, PageNumberSource, ParagraphsMode, PhoneSettings,
-    ProgressLineMode, ProgressScope, ReadingReset, ReadingSettings, Rotation, SettingLimits, TapZone, TextAlignment,
-    TextSettingsLimits, Theme, TypographySettings, fixed_page_limits, text_settings_limits,
+    AppearanceMode, AppearancePalette, BarItem, BarSettings, CollectionPreviews, DefinitionPosition, FixedCrop,
+    FixedFit, FixedLayout, FixedPageLimits, FixedPageView, HighlightMark, PageLayoutSettings, PageNumberSource,
+    ParagraphsMode, PhoneSettings, ProgressLineMode, ProgressScope, ReadingReset, ReadingSettings, Rotation,
+    SettingLimits, TapZone, TextAlignment, TextSettingsLimits, Theme, TypographySettings, fixed_page_limits,
+    text_settings_limits,
 };
 pub use source::{
     BookSource, DocumentCapabilities, LinkFailure, LinkedDeletePreview, LinkedDocument, LinkedFileChange,

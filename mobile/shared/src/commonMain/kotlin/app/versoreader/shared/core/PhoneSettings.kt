@@ -24,6 +24,9 @@ enum class AppearancePalette { Modern, Warm, Solarized, Gruvbox, Nord, Dracula, 
 /** How group previews draw their sample covers. */
 enum class CollectionPreviews { Mosaics, Stacks }
 
+/** Where the definition card sits: on the side of the selection with more room, or always one side of it. */
+enum class DefinitionPosition { Automatic, Above, Below }
+
 /** The app interface's light or dark appearance. */
 enum class AppearanceMode { System, Light, Dark, Black }
 
@@ -253,4 +256,7 @@ data class PhoneSettings(
     val fixedView: FixedPageView = FixedPageView(),
     /** What a new highlight saves with. */
     val highlight: HighlightMark = HighlightMark(),
+    val definitionPosition: DefinitionPosition = DefinitionPosition.Automatic,
+    /** Show definitions in larger text. */
+    val largeDefinitions: Boolean = false,
 )

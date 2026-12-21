@@ -49,6 +49,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import app.versoreader.shared.core.DefinitionPosition
 import app.versoreader.shared.core.PackCategory
 import app.versoreader.shared.core.PackError
 import app.versoreader.shared.core.PackInfo
@@ -56,7 +57,9 @@ import app.versoreader.shared.core.PackKind
 import app.versoreader.shared.core.PackStep
 import app.versoreader.shared.design.Layout
 import app.versoreader.shared.design.VersoButton
+import app.versoreader.shared.design.VersoChoices
 import app.versoreader.shared.design.VersoConfirmation
+import app.versoreader.shared.design.VersoControlLabel
 import app.versoreader.shared.design.VersoIcons
 import app.versoreader.shared.design.VersoRow
 import app.versoreader.shared.design.VersoScreenHeader
@@ -93,7 +96,15 @@ class DictionariesActions(
     val onSetGroupEnabled: (String, String, Boolean) -> Unit,
     val onMoveGroup: (String, String, Int) -> Unit,
     val onResetGroupOrder: (String) -> Unit,
+    val onDefinitionPosition: (DefinitionPosition) -> Unit,
+    val onLargeDefinitions: (Boolean) -> Unit,
 )
+
+/** How the reader's definition card looks, a phone setting. */
+data class DefinitionOptions(val position: DefinitionPosition, val large: Boolean)
+
+/** A group the open book can look up in; [hint] names its dictionaries. */
+internal data class BookGroupOption(val id: String, val name: String, val hint: String = "")
 
 /** The dictionary id of the core's main list, which is not a group to edit. */
 internal const val MAIN_DICTIONARY_SET = "default"
@@ -104,7 +115,7 @@ internal const val MAIN_DICTIONARY_SET = "default"
  * downloads, searchable and grouped by what they explain.
  */
 @Composable
-fun DictionariesScreen(state: DictionariesUiState, actions: DictionariesActions) {
+fun DictionariesScreen(state: DictionariesUiState, definitions: DefinitionOptions, actions: DictionariesActions) {
     val strings = LocalStrings.current
     val snackbar = rememberDictionariesSnackbar(state, actions)
     LaunchedEffect(state.removed?.id) {
@@ -169,6 +180,8 @@ fun DictionariesScreen(state: DictionariesUiState, actions: DictionariesActions)
                             showArrow = true,
                         ) { creatingGroup = true }
                     }
+                    item(key = "definitions-header") { VersoSection(tr("dictionaries-definitions")) }
+                    item(key = "definitions") { DefinitionSettings(definitions, actions) }
                     item(key = "downloads-header") { VersoSection(tr("dictionaries-available")) }
                     item(key = "downloads-search") {
                         DownloadSearchField(state.downloadQuery, actions.onSearchDownloads)
@@ -196,7 +209,7 @@ fun DictionariesScreen(state: DictionariesUiState, actions: DictionariesActions)
     }
     if (choosingBookGroup) {
         BookGroupDialog(
-            groups = state.groups,
+            groups = state.groups.map { BookGroupOption(it.id, it.name, groupSummary(it)) },
             chosen = state.bookSetId,
             onChoose = {
                 choosingBookGroup = false
@@ -520,6 +533,37 @@ private fun DownloadSearchField(query: String, onQuery: (String) -> Unit) {
 }
 
 @Composable
+private fun DefinitionSettings(options: DefinitionOptions, actions: DictionariesActions) {
+    val positions = DefinitionPosition.entries.associateWith {
+        tr(
+            when (it) {
+                DefinitionPosition.Automatic -> "dictionaries-definition-automatic"
+                DefinitionPosition.Above -> "dictionaries-definition-above"
+                DefinitionPosition.Below -> "dictionaries-definition-below"
+            },
+        )
+    }
+    val standard = tr("dictionaries-definition-standard")
+    val large = tr("dictionaries-definition-large")
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        VersoControlLabel(tr("dictionaries-definition-position"))
+        VersoChoices(
+            options = DefinitionPosition.entries,
+            selected = options.position,
+            label = { positions.getValue(it) },
+            onSelect = actions.onDefinitionPosition,
+        )
+        VersoControlLabel(tr("dictionaries-definition-size"), Modifier.padding(top = 8.dp))
+        VersoChoices(
+            options = listOf(false, true),
+            selected = options.large,
+            label = { if (it) large else standard },
+            onSelect = actions.onLargeDefinitions,
+        )
+    }
+}
+
+@Composable
 private fun CategoryHeading(category: PackCategory) {
     Text(
         text = tr(
@@ -537,8 +581,8 @@ private fun CategoryHeading(category: PackCategory) {
 }
 
 @Composable
-private fun BookGroupDialog(
-    groups: List<GroupEntry>,
+internal fun BookGroupDialog(
+    groups: List<BookGroupOption>,
     chosen: String?,
     onChoose: (String?) -> Unit,
     onDismiss: () -> Unit,
@@ -577,10 +621,9 @@ private fun BookGroupDialog(
                         RadioButton(selected = group.id == chosen, onClick = { onChoose(group.id) })
                         Column(Modifier.padding(start = 8.dp, top = 10.dp, bottom = 10.dp)) {
                             Text(group.name, style = MaterialTheme.typography.titleMedium)
-                            val hint = groupSummary(group)
-                            if (hint.isNotEmpty()) {
+                            if (group.hint.isNotEmpty()) {
                                 Text(
-                                    hint,
+                                    group.hint,
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )

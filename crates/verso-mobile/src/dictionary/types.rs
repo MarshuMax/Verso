@@ -95,6 +95,8 @@ pub struct LookupResult {
     pub dictionary: Option<LookupDictionary>,
     /// Every dictionary that matched, in lookup order.
     pub matches: Vec<LookupMatch>,
+    /// Every dictionary group, for choosing the book's from the card.
+    pub sets: Vec<LookupSet>,
     pub warnings: Vec<DictionaryWarning>,
     pub error: Option<LookupError>,
 }
@@ -166,6 +168,14 @@ pub struct LookupSpan {
     pub muted: bool,
     pub phonetic: bool,
     pub link: bool,
+}
+
+/// A dictionary group a lookup can use instead of the one the book's
+/// language chooses.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct LookupSet {
+    pub id: String,
+    pub name: String,
 }
 
 /// A dictionary that matched a lookup, with its compact index hits.

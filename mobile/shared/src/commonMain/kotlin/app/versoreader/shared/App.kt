@@ -44,6 +44,7 @@ import app.versoreader.shared.core.BatteryMonitor
 import app.versoreader.shared.core.BookAction
 import app.versoreader.shared.core.BookItem
 import app.versoreader.shared.core.CollectionPreviews
+import app.versoreader.shared.core.DefinitionPosition
 import app.versoreader.shared.core.EnglishLanguagePlatform
 import app.versoreader.shared.core.FileSaver
 import app.versoreader.shared.core.LanguagePlatform
@@ -63,6 +64,7 @@ import app.versoreader.shared.design.toPalette
 import app.versoreader.shared.design.VersoNoticeHost
 import app.versoreader.shared.design.VersoTheme
 import app.versoreader.shared.design.showUndo
+import app.versoreader.shared.dictionaries.DefinitionOptions
 import app.versoreader.shared.dictionaries.DictionariesActions
 import app.versoreader.shared.dictionaries.DictionariesScreen
 import app.versoreader.shared.dictionaries.DictionariesViewModel
@@ -99,6 +101,7 @@ import app.versoreader.shared.notes.NotesViewModel
 import app.versoreader.shared.notes.ScopedNotesScreen
 import app.versoreader.shared.reader.FooterTarget
 import app.versoreader.shared.reader.LinkOpener
+import app.versoreader.shared.reader.LookupActions
 import app.versoreader.shared.reader.PageDecoder
 import app.versoreader.shared.reader.ReaderActions
 import app.versoreader.shared.reader.ReaderDisplay
@@ -488,16 +491,22 @@ fun App(
                             onNoteCancel = readerViewModel::cancelNote,
                             onNoteDiscard = readerViewModel::discardNote,
                             onNoteKeepEditing = readerViewModel::keepEditingNote,
-                            onLookupDictionary = readerViewModel::showLookupDictionary,
-                            onLookupText = readerViewModel::lookupText,
-                            onLookupDismiss = readerViewModel::dismissLookup,
+                            lookup = LookupActions(
+                                onDictionary = readerViewModel::showLookupDictionary,
+                                onLookup = readerViewModel::lookupText,
+                                onEdit = readerViewModel::editLookup,
+                                onRestore = readerViewModel::restoreLookup,
+                                onBack = readerViewModel::lookupBack,
+                                onDetails = readerViewModel::showLookupDetails,
+                                onGroup = readerViewModel::chooseLookupGroup,
+                                onOpenDictionaries = {
+                                    readerViewModel.manageDictionaries()
+                                    dictionariesViewModel.open()
+                                },
+                                onClose = readerViewModel::dismissLookup,
+                            ),
                             onLookupHighlight = readerViewModel::highlightLookup,
                             onLookupNote = readerViewModel::noteLookup,
-                            onOpenDictionaries = {
-                                readerViewModel.setAppScreenCovered(true)
-                                readerViewModel.dismissLookup()
-                                dictionariesViewModel.open()
-                            },
                             onFootnoteDismiss = readerViewModel::dismissFootnote,
                             onFootnoteGoTo = readerViewModel::goToFootnote,
                             onExternalLinkOpen = readerViewModel::openExternalLink,
@@ -712,7 +721,7 @@ fun App(
                                     else -> selectTab(Tab.Home)
                                 }
                             }) { pageMotion ->
-                                val dictionariesActions = remember(dictionariesViewModel) {
+                                val dictionariesActions = remember(dictionariesViewModel, settingsViewModel) {
                                     DictionariesActions(
                                         onBack = dictionariesViewModel::close,
                                         onRefresh = dictionariesViewModel::refresh,
@@ -736,6 +745,8 @@ fun App(
                                         onSetGroupEnabled = dictionariesViewModel::setGroupEnabled,
                                         onMoveGroup = dictionariesViewModel::moveGroupDictionary,
                                         onResetGroupOrder = dictionariesViewModel::resetGroupOrder,
+                                        onDefinitionPosition = settingsViewModel::setDefinitionPosition,
+                                        onLargeDefinitions = settingsViewModel::setLargeDefinitions,
                                     )
                                 }
                                 when (target.destination) {
@@ -828,7 +839,14 @@ fun App(
                                         )
                                     }
                                     Destination.Dictionaries ->
-                                        DictionariesScreen(state = dictionariesState, actions = dictionariesActions)
+                                        DictionariesScreen(
+                                            state = dictionariesState,
+                                            definitions = DefinitionOptions(
+                                                phoneSettings?.definitionPosition ?: DefinitionPosition.Automatic,
+                                                phoneSettings?.largeDefinitions == true,
+                                            ),
+                                            actions = dictionariesActions,
+                                        )
                                     Destination.DictionaryGroup ->
                                         DictionaryGroupScreen(state = dictionariesState, actions = dictionariesActions)
                                     Destination.Settings -> {

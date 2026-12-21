@@ -66,6 +66,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -341,6 +342,8 @@ class ReaderViewModel(
     private var lookupId: Long? = null
     /** A result that arrived before the core said which request it started. */
     private var earlyLookup: LookupResult? = null
+    /** The Dictionaries page was opened from the card. */
+    private var managingDictionaries = false
 
     private data class ReturnKey(val places: Int, val page: Int?, val label: String?)
     private var lastReturnKey: ReturnKey? = null
@@ -402,6 +405,16 @@ class ReaderViewModel(
         viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) { _limits.value = core.textSettingsLimits() }
         viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
             core.lookupResults.collect(::onLookupResult)
+        }
+        viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
+            // A dictionary that finished downloading or was turned on may have the word.
+            core.packs.map { packs -> packs?.dictionaries?.map { it.id to it.enabled } }
+                .distinctUntilChanged()
+                .drop(1)
+                .collect {
+                    val result = _state.value.lookup?.result ?: return@collect
+                    if (!managingDictionaries && result.state != LookupState.Found) runLookup()
+                }
         }
     }
 
@@ -825,6 +838,7 @@ class ReaderViewModel(
     fun paletteHighlight() {
         annotationController.paletteHighlight()
         dismissSheet()
+        if (_state.value.lookup != null) closeLookupCard()
     }
 
     /** Starts adjusting the highlighted text of the open highlight menu, keeping its note. */
@@ -927,43 +941,104 @@ class ReaderViewModel(
 
     /** The card for [selection], which stays selected under it for Highlight and Note. */
     private fun lookupSelected(selection: ReaderSelection) {
-        val rows = selection.rects.map { it.y + it.height / 2 }
-        val anchorY = if (rows.isEmpty()) (latestScreen?.height ?: 0) / 2 else rows.sum() / rows.size
-        startLookup(selection.text, anchorY, fromSelection = true)
+        val query = lookupQuery(selection.text)
+        if (query.isEmpty() || leaving) return
+        val session = bound ?: return
+        _state.update {
+            it.copy(lookup = ReaderLookupUi(listOf(LookupVisit(query))), footnote = null, barsVisible = false)
+        }
+        updateCovered()
+        runLookup()
+        loadLookupGroup(session)
     }
 
     /** Highlights the selection the card was opened for and closes the card. */
     fun highlightLookup() {
-        if (_state.value.lookup?.fromSelection != true) return
+        if (_state.value.lookup == null) return
         annotationController.highlightSelection()
         closeLookupCard()
     }
 
     /** Opens the note editor for the selection the card was opened for and closes the card. */
     fun noteLookup() {
-        if (_state.value.lookup?.fromSelection != true) return
+        if (_state.value.lookup == null) return
         annotationController.openSelectionNote()
         closeLookupCard()
     }
 
-    /** Looks up a cross-reference tapped inside a definition, keeping the card where it is. */
+    /**
+     * Looks up [text], followed in a definition or typed over the word. The
+     * selection on the page stays, and Back returns to the entry before it.
+     */
     fun lookupText(text: String) {
-        val anchorY = _state.value.lookup?.anchorY ?: (latestScreen?.height ?: 0) / 2
-        startLookup(text, anchorY, fromSelection = false)
+        val lookup = _state.value.lookup ?: return
+        val next = lookup.visit(text)
+        setLookup(next)
+        if (next.visits !== lookup.visits) runLookup()
     }
 
-    private fun startLookup(text: String, anchorY: Int, fromSelection: Boolean) {
-        val query = text.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }.joinToString(" ")
-        if (query.isEmpty() || leaving || bound == null) return
+    /** Returns to the selected text, forgetting the entries followed from it. */
+    fun restoreLookup() {
+        val lookup = _state.value.lookup ?: return
+        setLookup(lookup.restored())
+        runLookup()
+    }
+
+    /** Back on the card: the field, the entry before, the details and then the card itself. */
+    fun lookupBack() {
+        val lookup = _state.value.lookup ?: return
+        val previous = lookup.back() ?: return dismissLookup()
+        setLookup(previous)
+        if (previous.visits !== lookup.visits) runLookup()
+    }
+
+    fun editLookup() {
+        _state.value.lookup?.let { setLookup(it.copy(editing = true)) }
+    }
+
+    /** Opens or closes the full entry over the card. */
+    fun showLookupDetails(open: Boolean) {
+        _state.value.lookup?.let { setLookup(it.copy(details = open, editing = false)) }
+    }
+
+    /** Chooses the group this book looks up in, null for its language's, and looks the word up in it. */
+    fun chooseLookupGroup(groupId: String?) {
+        val lookup = _state.value.lookup ?: return
+        val session = bound ?: return
+        session.setDictionarySet(groupId)
+        setLookup(lookup.copy(groupId = groupId).updateCurrent { it.copy(dictionaryId = null) })
+        runLookup()
+    }
+
+    /** The Dictionaries page opens over the reader; the card waits and looks its word up again on return. */
+    fun manageDictionaries() {
+        managingDictionaries = _state.value.lookup != null
+        setAppScreenCovered(true)
+    }
+
+    private fun setLookup(lookup: ReaderLookupUi) {
+        _state.update { if (it.lookup == null) it else it.copy(lookup = lookup) }
+    }
+
+    private fun loadLookupGroup(session: ReaderSession) {
+        viewModelScope.launch {
+            val group = session.dictionarySet()
+            if (bound !== session) return@launch
+            _state.update { state -> state.lookup?.let { state.copy(lookup = it.copy(groupId = group)) } ?: state }
+        }
+    }
+
+    /** Asks for the card's current entry, keeping a definition it already has until the answer is in. */
+    private fun runLookup() {
+        val lookup = _state.value.lookup ?: return
+        val query = lookup.query
         val token = ++lookupToken
         lookupId = null
         earlyLookup = null
         lookupJob?.cancel()
-        _state.update { it.copy(lookup = ReaderLookupUi(query, null, anchorY, fromSelection), footnote = null, barsVisible = false) }
-        updateCovered()
         lookupJob = viewModelScope.launch {
             val id = try {
-                core.lookupWord(query)
+                core.lookupWord(query, selected = lookup.visits.size == 1)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {
@@ -979,6 +1054,8 @@ class ReaderViewModel(
             val early = earlyLookup
             earlyLookup = null
             if (early != null && early.requestId == id) showLookupResult(early)
+            // An entry returned to opens in the dictionary picked for it.
+            _state.value.lookup?.current?.dictionaryId?.let { openLookupDictionary(it) }
         }
     }
 
@@ -1005,20 +1082,27 @@ class ReaderViewModel(
     }
 
     private fun showLookupResult(result: LookupResult) {
-        _state.update { state -> state.lookup?.let { state.copy(lookup = it.copy(result = result)) } ?: state }
+        _state.update { state ->
+            val lookup = state.lookup ?: return@update state
+            if (!lookup.current.accepts(result)) return@update state
+            state.copy(lookup = lookup.updateCurrent { it.copy(result = result) })
+        }
     }
 
     /** Shows another matching dictionary's definition for the word on the card. */
     fun showLookupDictionary(dictionaryId: String) {
-        if (_state.value.lookup == null) return
-        viewModelScope.launch {
-            try {
-                core.showLookupDictionary(dictionaryId)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Throwable) {
-                platform.logDebug("Reader", "showing a dictionary failed: $e")
-            }
+        val lookup = _state.value.lookup ?: return
+        setLookup(lookup.updateCurrent { it.copy(dictionaryId = dictionaryId) })
+        viewModelScope.launch { openLookupDictionary(dictionaryId) }
+    }
+
+    private suspend fun openLookupDictionary(dictionaryId: String) {
+        try {
+            core.showLookupDictionary(dictionaryId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            platform.logDebug("Reader", "showing a dictionary failed: $e")
         }
     }
 
@@ -1037,6 +1121,7 @@ class ReaderViewModel(
     }
 
     private fun resetLookup() {
+        managingDictionaries = false
         lookupToken++
         val hadLookup = lookupJob != null || lookupId != null
         if (hadLookup) {
@@ -1234,7 +1319,7 @@ class ReaderViewModel(
         when {
             current.viewer != null -> closeViewer()
             current.externalLink != null -> dismissExternalLink()
-            current.lookup != null -> dismissLookup()
+            current.lookup != null -> lookupBack()
             current.footnote != null -> dismissFootnote()
             annotations.discardConfirm -> annotationController.keepEditingNote()
             annotations.noteEditor != null -> annotationController.cancelNote()
@@ -1288,7 +1373,13 @@ class ReaderViewModel(
         if (appScreenCovered == active) return
         appScreenCovered = active
         updateCovered()
-        if (!active) presentIfSettled()
+        if (active) return
+        presentIfSettled()
+        if (managingDictionaries) {
+            managingDictionaries = false
+            runLookup()
+            bound?.let(::loadLookupGroup)
+        }
     }
 
     private fun onNoteEditorCovered(active: Boolean) {
@@ -1442,7 +1533,11 @@ class ReaderViewModel(
         when (current.sheet) {
             // Adjust selection goes back to the passage and its menu.
             ReaderSheet.AdjustSelection -> if (current.lookup == null) annotationController.restoreSelectionMenu()
-            ReaderSheet.HighlightPalette -> annotationController.closeHighlightPalette()
+            ReaderSheet.HighlightPalette -> {
+                annotationController.closeHighlightPalette()
+                // Opened from the card, it goes back to the card.
+                if (current.lookup != null) annotationController.closeMenus()
+            }
             else -> {}
         }
         updateCovered()

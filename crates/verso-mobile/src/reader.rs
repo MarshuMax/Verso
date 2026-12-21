@@ -264,6 +264,14 @@ struct Session {
 }
 
 impl ReaderSession {
+    /// The words around the held word, for a lookup that prefers the longest
+    /// dictionary match; None for a dragged or adjusted selection.
+    pub(crate) fn lookup_context(&self) -> Result<Option<verso_core::dictionary::ContextWindow>, MobileError> {
+        self.with("ReaderSession::lookup_context", |s| {
+            s.selection.selected().and_then(|selection| selection.context.as_ref()).map(Into::into)
+        })
+    }
+
     /// Runs `f` on the session, waking the dispatcher for events it left.
     /// A panic ends the session: what was presented is still saved, and the
     /// next drains bring `WorkerGone` and `Closed`. After the end, calls do

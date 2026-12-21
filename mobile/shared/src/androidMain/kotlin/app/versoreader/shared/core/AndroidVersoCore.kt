@@ -40,6 +40,7 @@ import uniffi.verso_mobile.CollectionAction as RustCollectionAction
 import uniffi.verso_mobile.CollectionChange as RustCollectionChange
 import uniffi.verso_mobile.CollectionError as RustCollectionError
 import uniffi.verso_mobile.CollectionPreviews as RustCollectionPreviews
+import uniffi.verso_mobile.DefinitionPosition as RustDefinitionPosition
 import uniffi.verso_mobile.CollectionSummary as RustCollectionSummary
 import uniffi.verso_mobile.Dictionary as RustDictionary
 import uniffi.verso_mobile.DictionaryManageError as RustDictionaryManageError
@@ -925,9 +926,15 @@ class AndroidVersoCore(
             }
         }
 
-    override suspend fun lookupWord(text: String): Long? = onDispatcher {
+    override suspend fun lookupWord(text: String, selected: Boolean): Long? = onDispatcher {
         try {
-            dictionaryObject()?.lookup(text, null)?.toLong()
+            val dictionary = dictionaryObject()
+            val reader = if (selected) activeReader.value?.rustSession else null
+            if (reader != null) {
+                dictionary?.lookupSelection(text, reader)?.toLong()
+            } else {
+                dictionary?.lookup(text, null)?.toLong()
+            }
         } catch (e: MobileException) {
             VersoLog.e("VersoCore", "lookup failed: $e")
             null
@@ -1785,6 +1792,7 @@ private fun RustLookupResult.toModel() = LookupResult(
     dictionary = dictionary?.toModel(),
     matches = matches.map { it.toModel() },
     error = error?.toModel(),
+    sets = sets.map { LookupSet(it.id, it.name) },
 )
 
 private fun RustLookupState.toModel() = when (this) {
@@ -2543,6 +2551,8 @@ private fun RustPhoneSettings.toModel() = PhoneSettings(
     brightness = brightness.toInt(),
     fixedView = fixedView.toModel(),
     highlight = highlight.toModel(),
+    definitionPosition = definitionPosition.toModel(),
+    largeDefinitions = largeDefinitions,
 )
 
 private fun PhoneSettings.toRust() = RustPhoneSettings(
@@ -2571,6 +2581,8 @@ private fun PhoneSettings.toRust() = RustPhoneSettings(
     brightness = brightness.coerceAtLeast(0).toUInt(),
     fixedView = fixedView.toRust(),
     highlight = highlight.toRust(),
+    definitionPosition = definitionPosition.toRust(),
+    largeDefinitions = largeDefinitions,
 )
 
 private fun RustTypographySettings.toModel() = TypographySettings(
@@ -2866,6 +2878,18 @@ private fun AppearancePalette.toRust(): RustAppearancePalette = when (this) {
     AppearancePalette.Nord -> RustAppearancePalette.NORD
     AppearancePalette.Dracula -> RustAppearancePalette.DRACULA
     AppearancePalette.Catppuccin -> RustAppearancePalette.CATPPUCCIN
+}
+
+private fun RustDefinitionPosition.toModel(): DefinitionPosition = when (this) {
+    RustDefinitionPosition.AUTOMATIC -> DefinitionPosition.Automatic
+    RustDefinitionPosition.ABOVE -> DefinitionPosition.Above
+    RustDefinitionPosition.BELOW -> DefinitionPosition.Below
+}
+
+private fun DefinitionPosition.toRust(): RustDefinitionPosition = when (this) {
+    DefinitionPosition.Automatic -> RustDefinitionPosition.AUTOMATIC
+    DefinitionPosition.Above -> RustDefinitionPosition.ABOVE
+    DefinitionPosition.Below -> RustDefinitionPosition.BELOW
 }
 
 private fun RustCollectionPreviews.toModel(): CollectionPreviews = when (this) {

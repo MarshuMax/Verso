@@ -98,6 +98,7 @@ import app.versoreader.shared.SHORT_MS
 import app.versoreader.shared.STANDARD_MS
 import app.versoreader.shared.core.AnnotationItem
 import app.versoreader.shared.core.ContentsEntry
+import app.versoreader.shared.core.DefinitionPosition
 import app.versoreader.shared.core.FixedPageView
 import app.versoreader.shared.core.HighlightColor
 import app.versoreader.shared.core.HighlightStyle
@@ -231,12 +232,9 @@ data class ReaderActions(
     val onNoteCancel: () -> Unit,
     val onNoteDiscard: () -> Unit = {},
     val onNoteKeepEditing: () -> Unit = {},
-    val onLookupDictionary: (String) -> Unit,
-    val onLookupText: (String) -> Unit,
-    val onLookupDismiss: () -> Unit,
+    val lookup: LookupActions,
     val onLookupHighlight: () -> Unit,
     val onLookupNote: () -> Unit,
-    val onOpenDictionaries: () -> Unit,
     val onFootnoteDismiss: () -> Unit,
     val onFootnoteGoTo: () -> Unit,
     val onExternalLinkOpen: () -> Unit,
@@ -1078,17 +1076,18 @@ private fun ReaderScreenBody(
         }
         val lookup = state.lookup
         if (lookup != null) {
+            val large = state.settings?.largeDefinitions == true
             ReaderLookupCard(
                 lookup = lookup,
+                annotations = annotations,
                 viewport = viewport,
-                canSave = annotations.selection?.canSave == true,
-                onShowDictionary = actions.onLookupDictionary,
-                onLookup = actions.onLookupText,
-                onHighlight = actions.onLookupHighlight,
-                onNote = actions.onLookupNote,
-                onOpenDictionaries = actions.onOpenDictionaries,
-                onClose = actions.onLookupDismiss,
+                position = state.settings?.definitionPosition ?: DefinitionPosition.Automatic,
+                large = large,
+                highlightColor = state.settings?.highlight?.color ?: HighlightColor.Yellow,
+                lookupActions = actions.lookup,
+                actions = actions,
             )
+            if (lookup.details) ReaderLookupSheet(lookup, large, actions.lookup)
         }
         val sheet = state.sheet
         if (sheet != null) {

@@ -1,168 +1,484 @@
 package app.versoreader.shared.reader
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.paneTitle
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLinkStyles
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withLink
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import app.versoreader.shared.core.DefinitionPosition
+import app.versoreader.shared.core.HighlightColor
 import app.versoreader.shared.core.LookupBlock
 import app.versoreader.shared.core.LookupBlockKind
 import app.versoreader.shared.core.LookupDictionary
 import app.versoreader.shared.core.LookupError
 import app.versoreader.shared.core.LookupResult
 import app.versoreader.shared.core.LookupState
+import app.versoreader.shared.design.highlightSwatch
+import app.versoreader.shared.design.readingFont
 import app.versoreader.shared.i18n.isolateBidi
 import app.versoreader.shared.i18n.tr
+import app.versoreader.shared.design.VersoIcons as DesignIcons
 import app.versoreader.shared.ui.VersoIcons
 
+/** One entry of the card's history: the text looked up, the dictionary picked for it and its answer. */
+data class LookupVisit(
+    val query: String,
+    /** The dictionary the user picked; null shows the first that has the word. */
+    val dictionaryId: String? = null,
+    /** The latest answer; null while the first one is on its way. */
+    val result: LookupResult? = null,
+) {
+    /**
+     * Whether [next] replaces the answer. A definition shown before stays until
+     * the new answer is complete, and a picked dictionary that has the word is
+     * waited for instead of showing the first dictionary's entry again.
+     */
+    fun accepts(next: LookupResult): Boolean {
+        if (result?.state == LookupState.Found && !next.complete) return false
+        val picked = dictionaryId ?: return true
+        return next.state != LookupState.Found || next.dictionary?.id == picked ||
+            next.matches.none { it.dictionaryId == picked }
+    }
+}
+
 /**
- * The lookup card over the page: the text asked, the latest result for it (null
- * while the request is going out), and the page pixel row the selection was on
- * so the card sits on the other half of the page.
+ * The definition card over the page. [visits] starts with the selected text;
+ * following an entry or typing another word adds to it and never changes the
+ * selection, which Highlight and Note act on.
  */
 data class ReaderLookupUi(
-    val query: String,
-    val result: LookupResult?,
-    val anchorY: Int,
-    /** Opened for the selected text, so Highlight and Note act on that selection. */
-    val fromSelection: Boolean = false,
+    val visits: List<LookupVisit>,
+    /** The word is being typed over on the card. */
+    val editing: Boolean = false,
+    /** The full entry is open over the card. */
+    val details: Boolean = false,
+    /** The group chosen for this book; null while its language decides. */
+    val groupId: String? = null,
+) {
+    val current: LookupVisit get() = visits.last()
+
+    /** The text shown now, which every tool on the card starts from. */
+    val query: String get() = current.query
+    val result: LookupResult? get() = current.result
+
+    /** Whether the card moved on from the selected text. */
+    val changed: Boolean get() = query != visits.first().query
+
+    /** With [text] looked up next; blank text and the word already shown only close the field. */
+    fun visit(text: String): ReaderLookupUi {
+        val next = lookupQuery(text)
+        if (next.isEmpty() || next.equals(query, ignoreCase = true)) return copy(editing = false)
+        val kept = if (visits.size < MAX_LOOKUP_VISITS) visits else visits.take(1) + visits.drop(2)
+        return copy(visits = kept + LookupVisit(next), editing = false)
+    }
+
+    fun restored(): ReaderLookupUi = copy(visits = visits.take(1), editing = false)
+
+    /** One Back: out of the field, to the entry before, out of the details; null closes the card. */
+    fun back(): ReaderLookupUi? = when {
+        editing -> copy(editing = false)
+        visits.size > 1 -> copy(visits = visits.dropLast(1))
+        details -> copy(details = false)
+        else -> null
+    }
+
+    fun updateCurrent(change: (LookupVisit) -> LookupVisit): ReaderLookupUi =
+        copy(visits = visits.dropLast(1) + change(current))
+}
+
+/** Each visit keeps its definition, so the history is bounded; the selected text always stays. */
+internal const val MAX_LOOKUP_VISITS = 30
+
+internal fun lookupQuery(text: String): String =
+    text.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }.joinToString(" ")
+
+/** The entry's headword, and the text looked up when it is another form: "go" for "went". */
+internal fun lookupTitle(query: String, result: LookupResult?): Pair<String, String?> {
+    val dictionary = result?.dictionary ?: return query to null
+    // A phrase around the held word may have matched instead of the word.
+    val asked = result.matches.firstOrNull { it.dictionaryId == dictionary.id }?.query?.ifBlank { null } ?: query
+    val word = dictionary.entries.firstOrNull()?.headword.orEmpty()
+    if (word.isBlank() || dictionary.baseForms?.parts == true) return asked to null
+    return word to asked.takeUnless { it.equals(word, ignoreCase = true) }
+}
+
+/** The page edge the card sits at, and the most height it takes there. */
+internal data class LookupPlace(val above: Boolean, val maxHeight: Int)
+
+/**
+ * Places the card in a page [height] tall whose selection covers [top] to
+ * [bottom]. A chosen side with less room than [minHeight], which a card needs
+ * to be of use, gives way to the roomier one, so the card covers the selection
+ * only when neither side has that much.
+ */
+internal fun lookupPlace(
+    position: DefinitionPosition,
+    top: Int,
+    bottom: Int,
+    height: Int,
+    minHeight: Int,
+): LookupPlace {
+    val below = height - bottom
+    val above = when (position) {
+        DefinitionPosition.Above if top >= minHeight -> true
+        DefinitionPosition.Below if below >= minHeight -> false
+        else -> top > below
+    }
+    val room = if (above) top else below
+    return LookupPlace(above, room.coerceAtMost(height * 3 / 5).coerceAtLeast(minHeight).coerceAtMost(height))
+}
+
+/** What the card and its details ask of the reader. */
+class LookupActions(
+    val onDictionary: (String) -> Unit,
+    val onLookup: (String) -> Unit,
+    val onEdit: () -> Unit,
+    val onRestore: () -> Unit,
+    val onBack: () -> Unit,
+    val onDetails: (Boolean) -> Unit,
+    val onGroup: (String?) -> Unit,
+    val onOpenDictionaries: () -> Unit,
+    val onClose: () -> Unit,
 )
 
-/** A dictionary lookup card over its page, scrollable when the definition is long. */
+/** The definition beside the selection, with the actions on the selected text under it. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun ReaderLookupCard(
     lookup: ReaderLookupUi,
+    annotations: ReaderAnnotationUi,
     viewport: ReaderViewport,
-    canSave: Boolean,
-    onShowDictionary: (String) -> Unit,
-    onLookup: (String) -> Unit,
-    onHighlight: () -> Unit,
-    onNote: () -> Unit,
-    onOpenDictionaries: () -> Unit,
-    onClose: () -> Unit,
+    position: DefinitionPosition,
+    large: Boolean,
+    highlightColor: HighlightColor,
+    lookupActions: LookupActions,
+    actions: ReaderActions,
 ) {
     val density = LocalDensity.current
-    val pageHeight = viewport.screen.height.toFloat().coerceAtLeast(1f)
-    val cardAtBottom = lookup.anchorY.toFloat() < pageHeight / 2f
-    val maxHeight = with(density) { (pageHeight * 0.6f).toDp() }
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(
-                start = with(density) { viewport.startInset(LocalLayoutDirection.current).toDp() } + 10.dp,
-                top = with(density) { viewport.top.toDp() } + 8.dp,
-                end = with(density) { viewport.endInset(LocalLayoutDirection.current).toDp() } + 10.dp,
-                bottom = with(density) { viewport.bottom.toDp() } + 8.dp,
-            ),
-    ) {
+    val height = viewport.top + viewport.screen.height + viewport.bottom
+    val canSave = annotations.selection?.canSave == true
+    // A new layout drops the selection; the card stays where it was.
+    var span by remember { mutableStateOf(viewport.top to viewport.top) }
+    annotations.selection?.rects?.takeIf { it.isNotEmpty() }?.let { rects ->
+        span = viewport.top + rects.minOf { it.y } to viewport.top + rects.maxOf { it.y + it.height }
+    }
+    val place = with(density) {
+        // The handles' lines and dots reach past the text.
+        val handles = (HANDLE_GAP + HANDLE_DOT_RADIUS * 2).roundToPx()
+        val least = (250 * density.fontScale.coerceIn(1f, 1.5f)).dp.roundToPx()
+        lookupPlace(position, span.first - handles, span.second + handles, height, least)
+    }
+    val pane = tr("lookup-title")
+    Box(Modifier.fillMaxSize().imePadding()) {
         Surface(
             modifier = Modifier
-                .align(if (cardAtBottom) Alignment.BottomCenter else Alignment.TopCenter)
+                .align(if (place.above) Alignment.TopCenter else Alignment.BottomCenter)
+                .widthIn(max = 640.dp)
                 .fillMaxWidth()
-                .heightIn(max = maxHeight)
+                .heightIn(max = with(density) { place.maxHeight.toDp() })
+                .semantics { paneTitle = pane }
                 .blockPointerInput(),
-            shape = RoundedCornerShape(16.dp),
+            shape = if (place.above) {
+                RoundedCornerShape(bottomStart = 22.dp, bottomEnd = 22.dp)
+            } else {
+                RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp)
+            },
             color = MaterialTheme.colorScheme.surface,
-            tonalElevation = 3.dp,
-            shadowElevation = 8.dp,
+            shadowElevation = 12.dp,
         ) {
-            Column(modifier = Modifier.padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 12.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        text = lookup.result?.query?.ifEmpty { null } ?: lookup.query,
-                        style = MaterialTheme.typography.titleMedium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
-                    )
-                    IconButton(onClick = onClose) {
-                        Icon(VersoIcons.Close, contentDescription = tr("common-close"))
-                    }
-                }
-                val result = lookup.result
-                val matches = result?.matches.orEmpty()
-                if (matches.size > 1) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState())
-                            .padding(end = 8.dp, bottom = 6.dp),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        val shownId = result?.dictionary?.id
-                        matches.forEach { match ->
-                            FilterChip(
-                                selected = match.dictionaryId == shownId,
-                                onClick = { onShowDictionary(match.dictionaryId) },
-                                label = { Text(match.dictionaryName, maxLines = 1) },
-                            )
+            val direction = LocalLayoutDirection.current
+            Column(
+                Modifier.padding(
+                    start = with(density) { viewport.startInset(direction).toDp() } + 16.dp,
+                    end = with(density) { viewport.endInset(direction).toDp() } + 16.dp,
+                    top = (if (place.above) with(density) { viewport.top.toDp() } else 0.dp) + 8.dp,
+                    bottom = (if (place.above) 0.dp else with(density) { viewport.bottom.toDp() }) + 6.dp,
+                ),
+            ) {
+                if (lookup.editing) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        LookupField(lookup.query, lookupActions.onLookup, Modifier.weight(1f), focused = true)
+                        IconButton(onClick = lookupActions.onBack) {
+                            Icon(VersoIcons.Close, contentDescription = tr("common-cancel"))
                         }
                     }
+                } else {
+                    LookupHeader(lookup, lookupActions)
                 }
-                // Lazy, so a definition of thousands of blocks only composes what is on screen.
+                val bodyStyle = definitionStyle(MaterialTheme.typography.bodyMedium, large)
                 LazyColumn(
+                    state = lookupListState(lookup),
                     modifier = Modifier
+                        .fillMaxWidth()
                         .weight(1f, fill = false)
-                        .padding(end = 8.dp),
+                        .padding(vertical = 4.dp)
+                        .semantics { liveRegion = LiveRegionMode.Polite },
                 ) {
-                    lookupItems(lookup, onLookup, onOpenDictionaries)
+                    lookupItems(lookup, bodyStyle, lookupActions.onLookup, lookupActions.onOpenDictionaries)
                 }
-                if (lookup.fromSelection) {
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                        TextButton(onClick = onHighlight, enabled = canSave) {
-                            Text(tr("reader-selection-highlight"))
-                        }
-                        TextButton(onClick = onNote, enabled = canSave) { Text(tr("reader-selection-note")) }
+                HorizontalDivider(Modifier.padding(vertical = 8.dp), color = MaterialTheme.colorScheme.outlineVariant)
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    // Sharing the width would cut large text off, so there each takes its own.
+                    val share = if (density.fontScale > 1.3f) Modifier else Modifier.weight(1f)
+                    LookupAction(
+                        label = tr("reader-selection-highlight"),
+                        enabled = canSave,
+                        onClick = actions.onLookupHighlight,
+                        onLongClick = actions.onSelectionHighlightHold,
+                        onLongClickLabel = tr("reader-selection-highlight-hold"),
+                        modifier = share,
+                        filled = true,
+                    ) {
+                        Box(Modifier.size(16.dp).background(highlightSwatch(highlightColor), CircleShape))
                     }
+                    LookupAction(
+                        label = tr("reader-selection-note"),
+                        enabled = canSave,
+                        onClick = actions.onLookupNote,
+                        modifier = share,
+                        filled = true,
+                    ) {
+                        Icon(DesignIcons.Pencil, contentDescription = null, modifier = Modifier.size(18.dp))
+                    }
+                    IconButton(onClick = actions.onSelectionAdjustMenu, enabled = annotations.selection != null) {
+                        Icon(DesignIcons.More, contentDescription = tr("reader-selection-adjust"))
+                    }
+                }
+                FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceAround) {
+                    LookupAction(tr("reader-action-copy"), actions.onSelectionCopy)
+                    LookupAction(tr("reader-selection-search"), actions.onSelectionSearch)
+                    LookupAction(tr("reader-action-share"), actions.onSelectionShare)
                 }
             }
         }
     }
 }
 
-private fun LazyListScope.lookupItems(
-    lookup: ReaderLookupUi,
+/** The word, which opens for typing, the way back to the selected text, and the full entry. */
+@Composable
+private fun LookupHeader(lookup: ReaderLookupUi, actions: LookupActions) {
+    val (word, asked) = lookupTitle(lookup.query, lookup.result)
+    val label = tr("lookup-edit", mapOf("query" to isolateBidi(lookup.query)))
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                modifier = Modifier
+                    .weight(1f, fill = false)
+                    .heightIn(min = 48.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable(onClickLabel = label, role = Role.Button, onClick = actions.onEdit),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    text = if (asked == null) word else isolateBidi(word) + " · " + isolateBidi(asked),
+                    style = MaterialTheme.typography.titleLarge.copy(
+                        fontFamily = readingFont(),
+                        fontWeight = FontWeight.SemiBold,
+                        // Tracking breaks up joined scripts such as Arabic.
+                        letterSpacing = 0.sp,
+                        textDirection = TextDirection.Content,
+                    ),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                Icon(
+                    DesignIcons.Pencil,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(16.dp),
+                )
+            }
+            if (lookup.changed) {
+                IconButton(onClick = actions.onRestore) {
+                    Icon(
+                        DesignIcons.Undo,
+                        contentDescription = tr("lookup-restore"),
+                        tint = MaterialTheme.colorScheme.primary,
+                    )
+                }
+            }
+        }
+        val matches = lookup.result?.matches?.size ?: 0
+        TextButton(onClick = { actions.onDetails(true) }) {
+            Text(if (matches > 1) tr("lookup-details-count", matches.toLong()) else tr("lookup-details"))
+        }
+        IconButton(onClick = actions.onClose) {
+            Icon(VersoIcons.Close, contentDescription = tr("common-close"))
+        }
+    }
+}
+
+/** Typing another word to look up; the text selected on the page doesn't change. */
+@Composable
+internal fun LookupField(
+    query: String,
     onLookup: (String) -> Unit,
-    onOpenDictionaries: () -> Unit,
+    modifier: Modifier = Modifier,
+    focused: Boolean = false,
+) {
+    var text by rememberSaveable(query, stateSaver = TextFieldValue.Saver) {
+        mutableStateOf(TextFieldValue(query, TextRange(if (focused) 0 else query.length, query.length)))
+    }
+    val focus = remember { FocusRequester() }
+    val label = tr("lookup-search")
+    OutlinedTextField(
+        value = text,
+        onValueChange = { text = it },
+        modifier = modifier.focusRequester(focus).semantics { contentDescription = label },
+        singleLine = true,
+        shape = MaterialTheme.shapes.medium,
+        textStyle = MaterialTheme.typography.bodyLarge.copy(textDirection = TextDirection.Content),
+        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+        keyboardActions = KeyboardActions(onSearch = { onLookup(text.text) }),
+        trailingIcon = {
+            IconButton(onClick = { onLookup(text.text) }, enabled = text.text.isNotBlank()) {
+                Icon(VersoIcons.Search, contentDescription = tr("lookup-search"))
+            }
+        },
+    )
+    if (focused) LaunchedEffect(focus) { focus.requestFocus() }
+}
+
+/** One action on the selected text; holding it does [onLongClick] when there is one. */
+@Composable
+private fun LookupAction(
+    label: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    filled: Boolean = false,
+    onLongClick: (() -> Unit)? = null,
+    onLongClickLabel: String? = null,
+    icon: (@Composable () -> Unit)? = null,
+) {
+    val accent = MaterialTheme.colorScheme.primary
+    Row(
+        modifier = modifier
+            .heightIn(min = 48.dp)
+            .clip(RoundedCornerShape(24.dp))
+            .background(if (filled) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
+            .combinedClickable(
+                enabled = enabled,
+                role = Role.Button,
+                onClick = onClick,
+                onLongClick = onLongClick,
+                onLongClickLabel = onLongClickLabel,
+            )
+            .alpha(if (enabled) 1f else 0.38f)
+            .padding(horizontal = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(7.dp, Alignment.CenterHorizontally),
+    ) {
+        if (icon != null) CompositionLocalProvider(LocalContentColor provides accent, content = icon)
+        Text(
+            label,
+            style = MaterialTheme.typography.labelLarge,
+            color = accent,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+/** A fresh scroll position for each entry shown. */
+@Composable
+internal fun lookupListState(lookup: ReaderLookupUi): LazyListState =
+    remember(lookup.visits.size, lookup.query, lookup.result?.dictionary?.id) { LazyListState() }
+
+/** Definitions follow their own text's direction, whatever the interface's is. */
+internal fun definitionStyle(base: TextStyle, large: Boolean): TextStyle = base.copy(
+    fontSize = if (large) base.fontSize * LARGE_DEFINITION else base.fontSize,
+    lineHeight = if (large) base.lineHeight * LARGE_DEFINITION else base.lineHeight,
+    letterSpacing = 0.sp,
+    textDirection = TextDirection.Content,
+)
+
+private const val LARGE_DEFINITION = 1.33f
+
+/** The answer for the entry shown, or what stands in the way of one. */
+internal fun LazyListScope.lookupItems(
+    lookup: ReaderLookupUi,
+    style: TextStyle,
+    onLookup: (String) -> Unit,
+    onOpenDictionaries: (() -> Unit)?,
 ) {
     val result = lookup.result
     if (result == null) {
@@ -170,7 +486,9 @@ private fun LazyListScope.lookupItems(
         return
     }
     when (result.state) {
-        LookupState.Found -> result.dictionary?.let { lookupDefinitionItems(it, onLookup) }
+        LookupState.Found -> result.dictionary?.let {
+            lookupDefinitionItems(it, lookupTitle(lookup.query, result).first, style, onLookup)
+        }
         LookupState.Searching -> item { LookupProgress(tr("lookup-searching")) }
         LookupState.Indexing -> item {
             LookupProgress(
@@ -212,10 +530,10 @@ private fun LookupProgress(text: String) {
 
 /** A message that points at the Dictionaries screen, with a button that opens it. */
 @Composable
-private fun LookupMessageWithDictionaries(text: String, buttonLabel: String, onOpenDictionaries: () -> Unit) {
+private fun LookupMessageWithDictionaries(text: String, buttonLabel: String, onOpenDictionaries: (() -> Unit)?) {
     Column {
         LookupMessage(text)
-        TextButton(onClick = onOpenDictionaries) { Text(buttonLabel) }
+        if (onOpenDictionaries != null) TextButton(onClick = onOpenDictionaries) { Text(buttonLabel) }
     }
 }
 
@@ -230,7 +548,12 @@ private fun LookupMessage(text: String) {
 }
 
 /** One lazy item per block, so only the blocks on screen are composed. */
-private fun LazyListScope.lookupDefinitionItems(dictionary: LookupDictionary, onLookup: (String) -> Unit) {
+private fun LazyListScope.lookupDefinitionItems(
+    dictionary: LookupDictionary,
+    title: String,
+    style: TextStyle,
+    onLookup: (String) -> Unit,
+) {
     val forms = dictionary.baseForms
     if (forms != null) {
         item {
@@ -245,17 +568,18 @@ private fun LazyListScope.lookupDefinitionItems(dictionary: LookupDictionary, on
     }
     dictionary.entries.forEachIndexed { index, entry ->
         if (index > 0) item { HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp)) }
-        if (entry.headword.isNotBlank()) {
+        // The title already names the first entry.
+        if (entry.headword.isNotBlank() && (index > 0 || entry.headword != title)) {
             item {
                 Text(
                     text = entry.headword,
-                    style = MaterialTheme.typography.titleMedium,
+                    style = MaterialTheme.typography.titleMedium.copy(textDirection = TextDirection.Content),
                     fontWeight = FontWeight.Bold,
                     modifier = Modifier.padding(bottom = 4.dp),
                 )
             }
         }
-        items(entry.blocks) { block -> LookupBlockView(block, onLookup) }
+        items(entry.blocks) { block -> LookupBlockView(block, style, onLookup) }
     }
     item {
         Text(
@@ -268,7 +592,7 @@ private fun LazyListScope.lookupDefinitionItems(dictionary: LookupDictionary, on
 }
 
 @Composable
-private fun LookupBlockView(block: LookupBlock, onLookup: (String) -> Unit) {
+private fun LookupBlockView(block: LookupBlock, style: TextStyle, onLookup: (String) -> Unit) {
     val indent = (block.depth.coerceIn(0, 6) * 12).dp
     when (block.kind) {
         LookupBlockKind.Gap -> Spacer(Modifier.height(8.dp))
@@ -282,8 +606,8 @@ private fun LookupBlockView(block: LookupBlock, onLookup: (String) -> Unit) {
             val text = remember(block, muted, link) { styledBlock(block, muted, link, onLookup) }
             Text(
                 text = text,
-                style = if (heading) MaterialTheme.typography.titleSmall else MaterialTheme.typography.bodyMedium,
-                modifier = Modifier.padding(start = indent, bottom = 4.dp),
+                style = if (heading) style.copy(fontWeight = FontWeight.Bold) else style,
+                modifier = Modifier.fillMaxWidth().padding(start = indent, bottom = 4.dp),
             )
         }
     }
@@ -292,8 +616,8 @@ private fun LookupBlockView(block: LookupBlock, onLookup: (String) -> Unit) {
 /** The block's text with its spans; a link span looks its own text up. */
 private fun styledBlock(
     block: LookupBlock,
-    muted: androidx.compose.ui.graphics.Color,
-    link: androidx.compose.ui.graphics.Color,
+    muted: Color,
+    link: Color,
     onLookup: (String) -> Unit,
 ): AnnotatedString = buildAnnotatedString {
     val text = block.text
@@ -307,7 +631,7 @@ private fun styledBlock(
         val style = SpanStyle(
             fontWeight = if (span.bold) FontWeight.Bold else null,
             fontStyle = if (span.italic) FontStyle.Italic else null,
-            color = if (span.muted) muted else androidx.compose.ui.graphics.Color.Unspecified,
+            color = if (span.muted) muted else Color.Unspecified,
             fontFamily = if (span.phonetic) FontFamily.SansSerif else null,
         )
         val piece = text.substring(span.start, span.end)

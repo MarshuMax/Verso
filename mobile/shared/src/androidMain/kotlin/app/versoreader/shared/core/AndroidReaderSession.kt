@@ -45,6 +45,9 @@ internal class AndroidReaderSession(
     private val onEnded: (AndroidReaderSession) -> Unit,
 ) : ReaderSession {
     private var handle: RustReaderSession? = handle
+
+    /** The live session for another bridge object's call, on the dispatcher; null once it ended. */
+    val rustSession: RustReaderSession? get() = handle
     private val layoutFlow = MutableStateFlow<ReaderLayout?>(null)
     private val contentsFlow = MutableStateFlow<ReaderContents?>(null)
     private val pageFlow = MutableStateFlow<ReaderPage?>(null)

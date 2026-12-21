@@ -207,9 +207,10 @@ interface VersoCore {
      * Starts a lookup of [text] in the dictionaries for the open book's
      * language (Rust passes the language the reader resolved, detection
      * included, when it prepared the book); a newer lookup replaces the older. Returns its request id, or
-     * null when the dictionaries aren't available.
+     * null when the dictionaries aren't available. With [selected], the text is
+     * the word held in the open book, and a longer phrase around it wins.
      */
-    suspend fun lookupWord(text: String): Long?
+    suspend fun lookupWord(text: String, selected: Boolean = false): Long?
 
     /** Shows another matching dictionary's definition for the latest lookup. */
     suspend fun showLookupDictionary(dictionaryId: String)

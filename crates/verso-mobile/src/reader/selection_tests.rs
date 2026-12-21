@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 use super::selection::several_words;
 use super::tests::{Shelf, closed, laid_out, present, wait};
 use super::*;
+use crate::dictionary::DictionaryEvent;
 use crate::settings::Theme;
 
 fn wait_annotations_ready(session: &ReaderSession) -> AnnotationsSnapshot {
@@ -173,6 +174,51 @@ fn word_selection_drag_highlight_paints_hits_and_reopens() {
     assert_eq!(reopened.selection().unwrap(), None);
     reopened.close_book().unwrap();
     assert!(closed(&reopened).contains(&ReaderEvent::Closed { saved: true }));
+}
+
+#[test]
+fn a_held_word_is_looked_up_with_the_phrase_around_it() {
+    let shelf = Shelf::new(&["selection.epub"]);
+    let session = shelf.open("selection.epub");
+    let (_layout, page) = laid_out(&session);
+    assert!(present(&session, &page));
+    // A word with another after it in its paragraph.
+    let (held, context) = (50..400)
+        .step_by(24)
+        .find_map(|y| {
+            let held = try_word(&session, 60, y)?;
+            let context = session.lookup_context().unwrap()?;
+            (context.anchor + 1 < context.units.len()).then_some((held, context))
+        })
+        .expect("a held word has its neighbours");
+    let units: Vec<_> = context.units.iter().map(|unit| &context.text[unit.clone()]).collect();
+    assert_eq!(units[context.anchor], held.text);
+    let phrase = units[context.anchor..=context.anchor + 1].join(" ");
+    crate::dictionary::tests::write_stardict(
+        &shelf.dir.path().join("files/verso/dictionaries/phrases.ifo"),
+        "Phrases",
+        &[(&phrase, "two words")],
+    );
+    let dictionary = shelf.app.dictionary().unwrap();
+    let found = |request: u64| {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            for event in dictionary.drain().unwrap() {
+                if let DictionaryEvent::Lookup { result } = event
+                    && result.request_id == request
+                    && result.complete
+                {
+                    return result.matches.first().map(|matched| matched.query.clone());
+                }
+            }
+            assert!(Instant::now() < deadline, "timed out waiting for the lookup");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
+    let selected = dictionary.lookup_selection(held.text.clone(), session.clone()).unwrap();
+    assert_eq!(found(selected), Some(phrase));
+    let typed = dictionary.lookup(held.text, None).unwrap();
+    assert_eq!(found(typed), None, "a typed word has no neighbours");
 }
 
 #[test]

@@ -11,7 +11,7 @@ use verso_core::network::Unreached;
 use verso_update::Error as ReleaseError;
 use verso_update::{MAX_PACKS, Pack};
 
-use super::lookup::{MAX_DETAIL_CHARS, MAX_ID_CHARS, MAX_NAME_CHARS, clip_chars, warnings_from_reply};
+use super::lookup::{MAX_DETAIL_CHARS, MAX_ID_CHARS, MAX_NAME_CHARS, MAX_SETS, clip_chars, warnings_from_reply};
 use super::types::{
     BatteryReading, DictionaryManageError, DictionarySet, DictionaryWarning, InstalledDictionary, PackCatalog,
     PackCategory, PackError, PackFailure, PackInfo, PackKind, PackStep, PackVariant, PackWorking, PacksSnapshot,
@@ -19,7 +19,6 @@ use super::types::{
 };
 
 const MAX_DICTIONARIES: usize = 1024;
-const MAX_SETS: usize = 64;
 const MAX_DESCRIPTION_CHARS: usize = 512;
 const MAX_URL_CHARS: usize = 1024;
 const MAX_DICTIONARY_ID_CHARS: usize = 4096;

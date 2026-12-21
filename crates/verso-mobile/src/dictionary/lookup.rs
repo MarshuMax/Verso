@@ -6,7 +6,7 @@ use verso_core::dictionary::{BlockKind, Entry, Notice, Span, Style};
 
 use super::types::{
     DictionaryWarning, LookupBaseForms, LookupBlock, LookupBlockKind, LookupDictionary, LookupEntry, LookupError,
-    LookupMatch, LookupPreparing, LookupResult, LookupSpan, LookupState,
+    LookupMatch, LookupPreparing, LookupResult, LookupSet, LookupSpan, LookupState,
 };
 
 /// Same limit as the phone's lookup fields.
@@ -17,6 +17,7 @@ const MAX_TEXT_BYTES: usize = 256 * 1024;
 const MAX_SPANS_PER_BLOCK: usize = 1024;
 const MAX_MATCHES: usize = 64;
 const MAX_HEADWORDS: usize = 16;
+pub(super) const MAX_SETS: usize = 64;
 pub(super) const MAX_NAME_CHARS: usize = 512;
 pub(super) const MAX_ID_CHARS: usize = 1024;
 pub(super) const MAX_DETAIL_CHARS: usize = 1024;
@@ -46,6 +47,7 @@ pub(super) fn refused(request_id: u64, query: &str, state: LookupState, error: O
         preparing: None,
         dictionary: None,
         matches: Vec::new(),
+        sets: Vec::new(),
         warnings: Vec::new(),
         error,
     }
@@ -58,6 +60,12 @@ pub(super) fn result_from_reply(request_id: u64, query: String, reply: &Reply) -
         dictionary_name: clip_chars(dictionary_name(reply, id), MAX_NAME_CHARS),
     });
     let matches = reply.matches.iter().take(MAX_MATCHES).map(|m| match_item(reply, m)).collect();
+    let sets = reply
+        .sets
+        .iter()
+        .take(MAX_SETS)
+        .map(|set| LookupSet { id: clip_chars(&set.id, MAX_ID_CHARS), name: clip_chars(&set.name, MAX_NAME_CHARS) })
+        .collect();
     let (state, dictionary, error) = match &reply.state {
         Some(State::Definition { entries, base_forms }) => {
             let selected = reply.selected.as_deref().unwrap_or_default();
@@ -80,7 +88,18 @@ pub(super) fn result_from_reply(request_id: u64, query: String, reply: &Reply) -
         Some(State::NoResult) => (LookupState::Searching, None, None),
         Some(State::Error) | None => (LookupState::Error, None, Some(LookupError::ReadFailed)),
     };
-    LookupResult { request_id, query, state, complete: reply.complete, preparing, dictionary, matches, warnings, error }
+    LookupResult {
+        request_id,
+        query,
+        state,
+        complete: reply.complete,
+        preparing,
+        dictionary,
+        matches,
+        sets,
+        warnings,
+        error,
+    }
 }
 
 fn dictionary_name<'a>(reply: &'a Reply, id: &'a str) -> &'a str {
