@@ -429,6 +429,7 @@ fun App(
                             onFootnoteDismiss = readerViewModel::dismissFootnote,
                             onFootnoteGoTo = readerViewModel::goToFootnote,
                             onExternalLinkOpen = readerViewModel::openExternalLink,
+                            onExternalLinkCopy = readerViewModel::copyExternalLink,
                             onExternalLinkDismiss = readerViewModel::dismissExternalLink,
                             onViewerClose = readerViewModel::closeViewer,
                             onViewerImageDisposed = readerViewModel::onViewerImageDisposed,

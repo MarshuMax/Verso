@@ -626,6 +626,7 @@ reader-footnote-go-to = Go to note
 reader-footnote-empty = This note has no text.
 reader-external-link-title = Open link?
 reader-external-link-open = Open
+reader-external-link-copy = Copy link
 reader-image-close = Close picture
 reader-image-loading = Loading picture
 

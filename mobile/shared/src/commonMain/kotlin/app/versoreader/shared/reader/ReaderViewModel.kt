@@ -175,7 +175,7 @@ data class ReaderUiState(
 class ReaderViewModel(
     private val core: VersoCore,
     private val platform: PageDecoder,
-    sharing: Sharing,
+    private val sharing: Sharing,
     private val linkOpener: LinkOpener = LinkOpener { false },
     private val settingsStore: SettingsStore = SettingsStore(core),
 ) : ViewModel() {
@@ -944,6 +944,14 @@ class ReaderViewModel(
             false
         }
         if (!opened) showNotice(ReaderMessage.ExternalLinkFailed)
+    }
+
+    /** Copies the link without opening it, then closes the dialog. */
+    fun copyExternalLink() {
+        val url = _state.value.externalLink ?: return
+        _state.update { it.copy(externalLink = null) }
+        updateCovered()
+        sharing.copyText(url)
     }
 
     fun dismissExternalLink() {

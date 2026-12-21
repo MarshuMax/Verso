@@ -204,6 +204,7 @@ data class ReaderActions(
     val onFootnoteDismiss: () -> Unit,
     val onFootnoteGoTo: () -> Unit,
     val onExternalLinkOpen: () -> Unit,
+    val onExternalLinkCopy: () -> Unit,
     val onExternalLinkDismiss: () -> Unit,
     val onViewerClose: () -> Unit,
     val onViewerImageDisposed: (ImageBitmap) -> Unit,
@@ -779,7 +780,17 @@ private fun ReaderScreenBody(
             AlertDialog(
                 onDismissRequest = actions.onExternalLinkDismiss,
                 title = { Text(tr("reader-external-link-title")) },
-                text = { Text(externalLink, style = MaterialTheme.typography.bodyMedium) },
+                text = {
+                    Column {
+                        Text(externalLink, style = MaterialTheme.typography.bodyMedium)
+                        TextButton(
+                            onClick = actions.onExternalLinkCopy,
+                            contentPadding = PaddingValues(horizontal = 0.dp, vertical = 8.dp),
+                        ) {
+                            Text(tr("reader-external-link-copy"))
+                        }
+                    }
+                },
                 confirmButton = {
                     TextButton(onClick = actions.onExternalLinkOpen) {
                         Text(tr("reader-external-link-open"))

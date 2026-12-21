@@ -338,6 +338,16 @@ fn a_footnote_link_returns_its_text() {
     assert!(text.contains("First note"), "{footnote:?}");
     assert!(!footnote.target_position.is_empty());
     assert!(!session.can_go_back().unwrap(), "a footnote popup adds no place to return to");
+    // "Open in book" jumps to the note, and the way back leads to the passage it left.
+    session.jump_to_position(footnote.target_position, ReaderJump::Reference).unwrap();
+    let arrived = current_page(&session);
+    assert!(present(&session, &arrived));
+    assert!(session.can_go_back().unwrap(), "opening the note keeps the way back");
+    assert!(session.go_back().unwrap());
+    let returned = current_page(&session);
+    assert!(present(&session, &returned));
+    assert_eq!(returned.page, page.page, "Return goes back to the passage the note was opened from");
+    assert!(!session.can_go_back().unwrap(), "returning took the only place");
     // Tapping away from any link is not a link tap.
     assert!(!session.tap_link(1, 1).unwrap());
 }
@@ -499,6 +509,7 @@ fn inspecting_a_page_image_returns_valid_rgba_pixels() {
     assert!(image.width > 0 && image.height > 0);
     assert_eq!(image.rgba.len(), (image.width * image.height * 4) as usize);
     assert!(image.rgba.as_chunks::<4>().0.iter().all(|pixel| pixel[3] == 255), "opaque RGBA");
+    assert!(!session.can_go_back().unwrap(), "opening a picture adds no place to return to");
     assert!(!session.inspect_image_at(1, 1).unwrap(), "no image at the page corner");
 }
 

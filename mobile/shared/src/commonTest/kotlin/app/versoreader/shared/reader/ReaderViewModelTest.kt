@@ -1926,6 +1926,26 @@ class ReaderViewModelTest {
     }
 
     @Test
+    fun copyingTheLinkDoesNotOpenIt() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val opener = FakeLinkOpener()
+        val sharing = FakeSharing()
+        val viewModel = ReaderViewModel(core, FakePageDecoder(), sharing, opener)
+        val session = open(core, viewModel)
+        advanceUntilIdle()
+
+        session.emit(ReaderEvent.ExternalLink("https://example.com/"))
+        advanceUntilIdle()
+        viewModel.copyExternalLink()
+        advanceUntilIdle()
+        assertEquals(listOf("https://example.com/"), sharing.copied)
+        assertTrue(opener.opened.isEmpty(), "copying never opens the link")
+        assertNull(viewModel.state.value.externalLink)
+        assertEquals(listOf(true, false), session.covered)
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
     fun aFootnoteOpensOverItsMarkerAndGoToNoteJumps() = runTest(dispatcher) {
         val core = FakeVersoCore()
         val viewModel = ReaderViewModel(core, FakePageDecoder(), FakeSharing())
@@ -1949,6 +1969,35 @@ class ReaderViewModelTest {
         advanceUntilIdle()
         assertEquals(listOf("/notes/1"), session.positions)
         assertNull(viewModel.state.value.footnote)
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun dismissingTheFootnoteDoesNotJumpOrLeaveAWayBack() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val viewModel = ReaderViewModel(core, FakePageDecoder(), FakeSharing())
+        val session = open(core, viewModel)
+        advanceUntilIdle()
+        session.tapResult = ReaderTap.Link
+        viewModel.onTap(0.5f, 0.5f, 150, 250)
+        advanceUntilIdle()
+        session.emit(ReaderEvent.Footnote(ReaderFootnote("1", listOf("First note."), "/notes/1")))
+        advanceUntilIdle()
+        assertNotNull(viewModel.state.value.footnote)
+
+        // Back closes the popup without moving the page or leaving a way back.
+        viewModel.onSystemBack()
+        advanceUntilIdle()
+        assertNull(viewModel.state.value.footnote)
+        assertTrue(session.jumps.isEmpty(), "dismissing the note doesn't jump")
+        assertEquals(0, session.goBackCalls)
+        assertFalse(session.closed)
+        assertFalse(viewModel.state.value.canGoBack, "a dismissed note adds no place to return to")
+
+        // Nothing covers the page now, so Back leaves the book.
+        viewModel.onSystemBack()
+        advanceUntilIdle()
+        assertTrue(session.closed)
         viewModel.viewModelScope.cancel()
     }
 
