@@ -24,7 +24,8 @@ impl Session {
             hidden: &self.hidden,
             pages: self.pages,
             skip_hidden: self.skip_hidden && !self.fixed,
-            parts: self.fixed,
+            // `step_fixed` moves within a fixed page, by regions.
+            parts: false,
         }
     }
 
@@ -175,6 +176,7 @@ impl Session {
             self.anchor = page.position.clone();
             self.anchor_progress = page.progress;
         }
+        self.drop_outdated_page(page.number);
         let described = self.describe(page);
         self.events.push(ReaderEvent::Page { page: described });
         self.fixed_page_announced();
@@ -242,7 +244,7 @@ impl Session {
             hidden: &self.hidden,
             pages: self.pages,
             skip_hidden: self.skip_hidden && !self.fixed,
-            parts: self.fixed,
+            parts: false,
         };
         let ahead = self.cache.prefetch(self.target, &turning);
         for (number, part) in ahead {
@@ -268,6 +270,9 @@ impl Session {
 
     pub(super) fn neighbour(&self, forward: bool) -> Option<ReaderPage> {
         if !self.laid_out() {
+            return None;
+        }
+        if self.fixed && self.steps_within_page(forward) {
             return None;
         }
         let (number, part) = self.cache.neighbour(self.target, forward, &self.turning())?;

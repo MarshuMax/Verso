@@ -393,3 +393,72 @@ fn hit_testing_links_and_images_on_either_side_of_spread() {
     img_session.close_book().unwrap();
     closed(&img_session);
 }
+
+/// A long press on some word of the shown spread, still held.
+fn hold_word(session: &ReaderSession) {
+    for y in (60..300).step_by(16) {
+        for x in (40..360).step_by(24) {
+            assert!(session.start_selection(x, y).unwrap());
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while session.state.lock_unpoisoned().selection.busy() {
+                assert!(Instant::now() < deadline);
+                session.drain().unwrap();
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            if session.selection().unwrap().is_some_and(|s| !s.text.is_empty()) {
+                return;
+            }
+        }
+    }
+    panic!("no word on the spread");
+}
+
+#[test]
+fn a_selection_continues_past_a_spread_and_cancels_back_to_it() {
+    let shelf = Shelf::new(&["reader.epub"]);
+    enable_two_pages(&shelf);
+    let session = shelf.app.open_reader(shelf.id("reader.epub"), LANDSCAPE, false).unwrap();
+    let (layout, first) = laid_out(&session);
+    assert_eq!(layout.columns, 2);
+    assert!(present(&session, &first));
+    assert!(session.turn(true).unwrap());
+    let spread = next_page(&session);
+    assert!(present(&session, &spread));
+    let position = |s: &ReaderSession| s.state.lock_unpoisoned().shown.as_ref().unwrap().position.clone();
+    let start = position(&session);
+
+    // Held at the edge: one page, then the page after the passage's. Moving
+    // the finger while that is laid out keeps the selection.
+    hold_word(&session);
+    let word = session.selection().unwrap().unwrap();
+    assert!(session.continue_selection_page(true).unwrap());
+    assert!(session.drag_selection(390, 390).unwrap());
+    let (single, page) = laid_out(&session);
+    assert_eq!(single.columns, 1);
+    assert!(present(&session, &page));
+    let next = next_page(&session);
+    assert_eq!(next.page, page.page + 1, "the continuation outlives the layout");
+
+    // Cancelled there: the spread the press began on, with nothing selected.
+    assert!(session.cancel_selection_drag().unwrap());
+    let (again, page) = laid_out(&session);
+    assert_eq!((again.columns, page.page), (2, spread.page));
+    assert!(present(&session, &page));
+    assert_eq!(position(&session), start);
+    assert_eq!(session.selection().unwrap(), None);
+
+    // Lifted while the page is laid out: the passage still continues.
+    hold_word(&session);
+    assert!(session.continue_selection_page(true).unwrap());
+    assert!(session.end_handle_drag().unwrap());
+    let (_, page) = laid_out(&session);
+    assert!(present(&session, &page));
+    let next = next_page(&session);
+    assert!(present(&session, &next));
+    wait(&session, |e| {
+        matches!(e, ReaderEvent::Selection { selection: Some(s) }
+            if s.end_page >= next.page && s.text.len() > word.text.len())
+    });
+    session.close_book().unwrap();
+    closed(&session);
+}

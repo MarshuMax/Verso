@@ -685,6 +685,8 @@ pub fn fixed_zoom_around(
     to: (f32, f32),
     factor: f32,
 ) -> (u16, f32, f32) {
+    let finite = |(x, y): (f32, f32)| (if x.is_finite() { x } else { 0.0 }, if y.is_finite() { y } else { 0.0 });
+    let (pan, from, to) = (finite(pan), finite(from), finite(to));
     let (vw, vh) = (viewport.0.max(1) as f32, viewport.1.max(1) as f32);
     let old_scale = before.scale.max(f32::EPSILON);
     let base = before.base.max(f32::EPSILON);
@@ -834,6 +836,8 @@ pub fn continuous_zoom_around(
     factor: f32,
     gap_px: f32,
 ) -> (u16, f32, f32) {
+    let finite = |(x, y): (f32, f32)| (if x.is_finite() { x } else { 0.0 }, if y.is_finite() { y } else { 0.0 });
+    let (pan, from, to) = (finite(pan), finite(from), finite(to));
     let vw = viewport.0.max(1) as f32;
     let old_scale = before.scale.max(f32::EPSILON);
     let base = before.base.max(f32::EPSILON);
@@ -1810,6 +1814,17 @@ impl PdfDocument {
             self.part = 0;
         }
         self.part();
+    }
+
+    /// Draws the following pages at a fit and zoom chosen by a gesture. The
+    /// crop, contrast and page stay, unlike `set_view`.
+    pub fn set_fixed_mode(&mut self, view: View, zoom_percent: u16) {
+        let zoom_percent = Some(PdfView::ZOOM_PERCENT.clamp(i32::from(zoom_percent)) as u16);
+        if (self.view.view, self.view.zoom_percent) != (view, zoom_percent) {
+            self.view.view = view;
+            self.view.zoom_percent = zoom_percent;
+            self.part = 0;
+        }
     }
 
     fn rebuild_gamma(&mut self) {
@@ -3475,6 +3490,16 @@ mod tests {
         let zoom_120 = fixed_frame(size, None, View::Zoom, 120, (0.5, 0.5), portrait);
         let (clamped_lo, _, _) = fixed_zoom_around(zoom_120, (0.5, 0.5), portrait, (200.0, 400.0), (200.0, 400.0), 0.2);
         assert_eq!(clamped_lo, 100);
+        // Non-finite touches or pans never reach the saved pan.
+        let bad = (f32::NAN, f32::INFINITY);
+        let metrics = fixed_page_metrics(0, size, None, View::Zoom, 400, 8.0, portrait);
+        for (pan, from, to) in
+            [(bad, (0.0, 0.0), (0.0, 0.0)), ((0.5, 0.5), bad, (0.0, 0.0)), ((0.5, 0.5), (0.0, 0.0), bad)]
+        {
+            let (_, fx, fy) = fixed_zoom_around(zoom_400, pan, portrait, from, to, 1.1);
+            let (_, cx, cy) = continuous_zoom_around(metrics, pan, portrait, from, to, 1.1, 8.0);
+            assert!([fx, fy, cx, cy].iter().all(|v| (0.0..=1.0).contains(v)), "{pan:?} {from:?} {to:?}");
+        }
 
         // View::Zoom round-trips as "zoom" and old JSON without zoom_percent defaults to 180.
         let old: PdfView = serde_json::from_str(r#"{"view":"page","crop":true,"contrast":0,"boxes":null}"#).unwrap();

@@ -2,9 +2,9 @@ package app.versoreader.shared.reader
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.absolutePadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
@@ -121,10 +121,10 @@ internal fun groupedParagraphs(paragraphs: List<String>, maxNodes: Int = MAX_PAR
 }
 
 /**
- * Exposes the displayed page's extractable paragraphs (or image-only/empty
- * disclosures) to screen readers inside the page viewport without drawing or
+ * Exposes the displayed page's extractable paragraphs to screen readers inside the page viewport without drawing or
  * intercepting pointer input. Logical Unicode order is preserved and
- * [LocalLayoutDirection] matches the page progression.
+ * [LocalLayoutDirection] matches the page progression. An image-only or empty
+ * page adds nothing: the page's own description says so.
  */
 @Composable
 internal fun PageTextSemanticsOverlay(
@@ -134,36 +134,21 @@ internal fun PageTextSemanticsOverlay(
     modifier: Modifier = Modifier,
 ) {
     val density = LocalDensity.current
-    val startDp = with(density) { viewport.left.toDp() }
+    val leftDp = with(density) { viewport.left.toDp() }
     val topDp = with(density) { viewport.top.toDp() }
-    val endDp = with(density) { viewport.right.toDp() }
+    val rightDp = with(density) { viewport.right.toDp() }
     val bottomDp = with(density) { viewport.bottom.toDp() }
     val layoutDirection = if (content.rtl) LayoutDirection.Rtl else LayoutDirection.Ltr
     CompositionLocalProvider(LocalLayoutDirection provides layoutDirection) {
         Column(
             modifier = modifier
                 .fillMaxSize()
-                .padding(start = startDp, top = topDp, end = endDp, bottom = bottomDp)
+                // The insets are the screen's, whatever way the book reads.
+                .absolutePadding(left = leftDp, top = topDp, right = rightDp, bottom = bottomDp)
                 .semantics { isTraversalGroup = true },
         ) {
             when (content.status) {
-                PageTextStatus.Loading -> Unit
-                PageTextStatus.ImageOnly -> {
-                    val notice = strings.t("reader-page-text-image-only")
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .semantics { contentDescription = notice },
-                    )
-                }
-                PageTextStatus.NoText -> {
-                    val notice = strings.t("reader-page-text-empty")
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .semantics { contentDescription = notice },
-                    )
-                }
+                PageTextStatus.Loading, PageTextStatus.ImageOnly, PageTextStatus.NoText -> Unit
                 PageTextStatus.Available -> {
                     val nodes = groupedParagraphs(content.paragraphs)
                     for (paragraph in nodes) {

@@ -1583,6 +1583,9 @@ static bool select_sentence(ldomXRange anchor, ldomXRange &out) {
     return true;
 }
 
+// The most words one page offers for selection; an index past it selects nothing.
+static const int MAX_PAGE_WORDS = 512;
+
 static void collect_page_word_ranges(LVDocView *v, int page, int max_words, std::vector<ldomXRange> &out) {
     out.clear();
     if (max_words <= 0) return;
@@ -1590,6 +1593,13 @@ static void collect_page_word_ranges(LVDocView *v, int page, int max_words, std:
     if (visible.isNull()) return;
     ldomXPointerEx scan = visible->getStart();
     ldomXPointerEx vis_end = visible->getEnd();
+    // As in verso_cre_page_opening: the range can end after the next page's
+    // first line.
+    if (page + 1 < v->getPageCount()) {
+        LVRef<ldomXRange> next = screen_range(v, page + 1);
+        if (!next.isNull() && !next->getStart().isNull() && ldomXPointerEx(next->getStart()).compare(vis_end) < 0)
+            vis_end = next->getStart();
+    }
     if (!scan.isText() && !scan.nextVisibleText(false)) return;
     while (!scan.isNull() && scan.compare(vis_end) < 0 && (int)out.size() < max_words) {
         if (!scan.isText() || scan.getOffset() >= scan.getNode()->getText().length()) {
@@ -1631,7 +1641,7 @@ int verso_cre_select(VersoCreDoc *doc, int page, int mode, int x, int y,
         if (mode == 0 && !word_at(doc, lvPoint(x, y), range)) return 0;
         if (mode == 1 && !extend_at(v, lvPoint(x, y), range)) return 0;
         if (mode == 7) {
-            if (x < 0) return 0;
+            if (x < 0 || x >= MAX_PAGE_WORDS) return 0;
             std::vector<ldomXRange> words;
             collect_page_word_ranges(v, page, x + 1, words);
             if (x >= (int)words.size()) return 0;
@@ -1711,7 +1721,7 @@ int verso_cre_page_words(VersoCreDoc *doc, int page, int max_words, char *buf, i
         if (v->getCurPage() != page)
             v->goToPage(page, false, true, false);
         std::vector<ldomXRange> words;
-        collect_page_word_ranges(v, page, std::min(max_words, 512), words);
+        collect_page_word_ranges(v, page, std::min(max_words, MAX_PAGE_WORDS), words);
         lString32 out;
         for (size_t i = 0; i < words.size(); ++i) {
             if (i > 0) out.append(U"\n");

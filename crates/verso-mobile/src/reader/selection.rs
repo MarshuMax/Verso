@@ -6,8 +6,9 @@
 //! `Selecting::fit` leaves "not while a touch holds the selection" to the app:
 //! `SelectionState::touch_holds` records that for it.
 
+use unicode_script::{Script, UnicodeScript};
 use verso_core::document::thread::{Command, PageWordsRequest, SelectionRequest};
-use verso_core::document::{Selection, SelectionQuery, TextRange};
+use verso_core::document::{Position, Selection, SelectionQuery, TextRange};
 use verso_core::geom::{Point, Rect};
 use verso_core::reader::selection::{Received, Selecting};
 
@@ -19,7 +20,10 @@ use super::{Phase, Session};
 
 #[derive(Clone)]
 struct DragOrigin {
+    /// The layout `page` counts in; a two-page fallback starts another.
+    generation: u64,
     page: usize,
+    position: Position,
     range: Option<TextRange>,
 }
 
@@ -140,7 +144,38 @@ fn handle_geometry(selection: &Selection, handle: SelectionHandle) -> SelectionH
     }
 }
 
+/// Whether `text` has more than one of the units a long press selects: words,
+/// or characters in the scripts written without spaces (`no_space_letter` in
+/// `verso_cre.cpp`). A vowel sign there counts as one more, which at worst
+/// offers a Shorten that changes nothing.
+pub(super) fn several_words(text: &str) -> bool {
+    let spaceless = |c: char| {
+        matches!(
+            c.script(),
+            Script::Han
+                | Script::Hiragana
+                | Script::Katakana
+                | Script::Thai
+                | Script::Lao
+                | Script::Khmer
+                | Script::Myanmar
+        )
+    };
+    text.split_whitespace().count() > 1
+        || text.chars().any(spaceless) && text.chars().filter(|c| c.is_alphanumeric()).count() > 1
+}
+
 impl Session {
+    /// The page a drag starts on, to go back to when it is cancelled.
+    fn drag_origin(&self, range: Option<TextRange>) -> Option<DragOrigin> {
+        self.shown.as_ref().map(|page| DragOrigin {
+            generation: page.generation,
+            page: page.number,
+            position: page.position.clone(),
+            range,
+        })
+    }
+
     /// Takes the released passage once the phone's touch handling consumed
     /// it, for the session tests.
     #[cfg(test)]
@@ -175,7 +210,7 @@ impl Session {
             && !selection.range.start.0.is_empty()
             && !selection.range.end.0.is_empty();
         let end_page = selection.end_page.max(selection.start_page) as u32;
-        let can_shorten = selection.text.split_whitespace().count() > 1 || end_page > selection.start_page as u32;
+        let can_shorten = end_page > selection.start_page as u32 || several_words(&selection.text);
         Some(ReaderSelection {
             generation,
             page,
@@ -231,14 +266,14 @@ impl Session {
             return false;
         };
         let before = self.selection_snapshot();
-        let origin = DragOrigin { page: context.page, range: None };
+        let origin = self.drag_origin(None);
         let selecting = &mut self.selection.selecting;
         let thread = &self.thread;
         thread.with_worker(|worker| selecting.word(Point::new(x, y), context, worker));
         self.selection.generation = None;
         self.selection.page = None;
         self.selection.held = None;
-        self.selection.drag_origin = Some(origin);
+        self.selection.drag_origin = origin;
         if self.selection_snapshot() != before {
             self.emit_selection();
         }
@@ -247,10 +282,10 @@ impl Session {
 
     /// Starts dragging `handle` of the active selection.
     pub(super) fn begin_handle_drag(&mut self, handle: SelectionHandle) -> bool {
-        let Some(context) = self.selection_context() else {
+        if self.selection_context().is_none() {
             self.clear_selection_state();
             return false;
-        };
+        }
         let Some((visible, has_rects, origin_range)) = self.selection.selected().map(|selected| {
             let visible = if handle == SelectionHandle::Start { selected.start_visible } else { selected.end_visible };
             (visible, !selected.rects.is_empty(), selected.range.clone())
@@ -264,7 +299,7 @@ impl Session {
         let index = if handle == SelectionHandle::Start { 0 } else { 1 };
         self.selection.selecting.grab(index);
         self.selection.held = Some(handle);
-        self.selection.drag_origin = Some(DragOrigin { page: context.page, range: Some(origin_range) });
+        self.selection.drag_origin = self.drag_origin(Some(origin_range));
         if self.selection_snapshot() != before {
             self.emit_selection();
         }
@@ -275,6 +310,10 @@ impl Session {
     /// focus point queued while a request is in flight, coalescing touch moves.
     pub(super) fn drag_selection(&mut self, x: i32, y: i32) -> bool {
         let Some(context) = self.selection_context() else {
+            if self.selection.has_pending_restore() {
+                // The page is being laid out for this very selection.
+                return true;
+            }
             self.clear_selection_state();
             return false;
         };
@@ -300,8 +339,20 @@ impl Session {
     /// last reply arrives. The release is consumed once here when no reply is
     /// pending, otherwise when the final reply is received.
     pub(super) fn end_handle_drag(&mut self) -> bool {
+        // A page turn under way finishes the selection once its page shows. A
+        // two-page fallback has already let go of the touch.
+        let mut continuing = false;
+        if let Some((.., release_when_done)) = &mut self.selection.pending_edge_turn {
+            continuing = !std::mem::replace(release_when_done, true);
+        }
+        if let Some((_, release_when_done)) = &mut self.selection.pending_fallback_edge {
+            continuing |= !std::mem::replace(release_when_done, true);
+        }
         if self.selection.held.is_none() && !self.selection.selecting.dragging() {
-            return false;
+            if continuing {
+                self.selection.drag_origin = None;
+            }
+            return continuing;
         }
         let Some(context) = self.selection_context() else {
             self.clear_selection_state();
@@ -314,7 +365,6 @@ impl Session {
         let _ = selecting.take_released();
         self.selection.held = None;
         self.selection.drag_origin = None;
-        self.selection.pending_edge_turn = None;
         if self.layout_two_pages {
             if !self.selection.busy() {
                 if let Some(range) = self.selection.selected().map(|s| s.range.clone()) {
@@ -345,10 +395,26 @@ impl Session {
         self.selection.follow_end_on_reply = false;
         self.selection.fallback_on_reply = false;
         let current_page = self.shown.as_ref().map(|p| p.number);
+        if self.laying_out || origin.generation != self.cache.generation {
+            // Dropped to one page since: `origin.page` counts spreads.
+            let restore = origin.range.is_some();
+            self.clear_selection_state();
+            self.selection.fallback = restore;
+            self.selection.pending_restore = origin.range;
+            self.anchor = origin.position;
+            self.anchor_held = None;
+            self.relayout_with(false, true);
+            return true;
+        }
         match origin.range {
             Some(range) => {
                 self.selection.selecting.extend();
                 self.selection.selecting.set_anchor(range.clone());
+                // A continuation's page may still be on its way.
+                if self.target.0 != origin.page {
+                    self.selection.keep_on_turn = true;
+                    self.go_to(origin.page, 0, false);
+                }
                 if current_page == Some(origin.page)
                     && let Some(context) = self.selection_context()
                 {
@@ -358,14 +424,12 @@ impl Session {
                     return true;
                 }
                 self.selection.pending_restore = Some(range);
-                self.selection.keep_on_turn = true;
-                self.go_to(origin.page, 0, false);
                 true
             }
             None => {
                 let had_fallback = self.selection.fallback;
                 self.clear_selection_state();
-                if current_page.is_some() && current_page != Some(origin.page) {
+                if self.target.0 != origin.page {
                     self.go_to(origin.page, 0, false);
                 } else if had_fallback && self.phase == Phase::Open && self.two_pages() != self.layout_two_pages {
                     self.relayout();
@@ -437,6 +501,8 @@ impl Session {
             SelectionAdjust::ContinueNextPage => self.continue_selection_page(true),
             SelectionAdjust::ShowStart => {
                 if start_page == context.page {
+                    // The menu comes back with the selection's event.
+                    self.emit_selection();
                     return true;
                 }
                 self.selection.selecting.extend();
@@ -447,6 +513,7 @@ impl Session {
             }
             SelectionAdjust::ShowEnd => {
                 if end_page == context.page {
+                    self.emit_selection();
                     return true;
                 }
                 self.selection.selecting.extend();
@@ -590,8 +657,10 @@ impl Session {
             });
             return;
         }
-        if let Some((forward, release_when_done)) = self.selection.pending_fallback_edge.take()
-            && self.selection.selected().is_some()
+        // Right after a two-page fallback the selection is still being asked
+        // for: `receive_selection` goes on from there.
+        if self.selection.selected().is_some()
+            && let Some((forward, release_when_done)) = self.selection.pending_fallback_edge.take()
         {
             let target = if forward { context.page + 1 } else { context.page.saturating_sub(1) };
             if target != context.page && target < self.pages {

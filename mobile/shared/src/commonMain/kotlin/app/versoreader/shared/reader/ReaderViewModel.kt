@@ -212,7 +212,7 @@ class ReaderViewModel(
         onNotice = ::showNotice,
         onWordSelected = { selection -> lookupSelected(selection) },
         onSelectionMoved = ::closeLookupCard,
-        dragSlop = { (latestScreen?.dpi ?: 160) * 12 / 160 },
+        dragSlop = { SELECTION_DRAG_SLOP_DP * (latestScreen?.dpi ?: 160) / 160 },
     )
 
     /** Selection, annotations and their menus over the page. */
@@ -1318,7 +1318,10 @@ class ReaderViewModel(
     fun copyPageText() {
         val state = _state.value
         val content = resolveAccessiblePageContent(state.page?.page, state.pageText, state.layout?.rtl == true)
-        if (content.text.isNotBlank()) sharing.copyText(content.text)
+        if (content.text.isNotBlank()) {
+            sharing.copyText(content.text)
+            showNotice(ReaderMessage.Copied)
+        }
     }
 
     fun sharePageText() {
@@ -1354,6 +1357,9 @@ class ReaderViewModel(
         val current = _state.value
         if (current.sheet == null) return
         _state.update { it.copy(sheet = null) }
+        if (current.sheet == ReaderSheet.AdjustSelection && current.lookup == null) {
+            annotationController.restoreSelectionMenu()
+        }
         updateCovered()
     }
 
@@ -1586,7 +1592,8 @@ class ReaderViewModel(
         _state.update {
             it.copy(
                 sheet = sheet,
-                barsVisible = true,
+                // Adjust selection goes back to the passage and its menu, not to the controls.
+                barsVisible = it.barsVisible || sheet != ReaderSheet.AdjustSelection,
                 contentsExpanded = initialContentsExpanded(current.contents, current.page?.page),
                 exclusionError = null,
             )
@@ -2065,6 +2072,7 @@ class ReaderViewModel(
                 chrome = null,
                 page = null,
                 pageText = null,
+                pageWords = null,
                 slide = null,
                 previous = null,
                 next = null,
@@ -2594,7 +2602,10 @@ class ReaderViewModel(
         if (held != null && current?.page?.generation?.let { it != held } == true) dropTextPreview()
         _state.update {
             val freshPageText = it.pageText?.takeIf { text -> text.matches(current?.page) }
-            it.copy(page = current, slide = slide, pageText = freshPageText)
+            val freshPageWords = it.pageWords?.takeIf { words ->
+                words.generation == current?.page?.generation && words.page == current?.page?.page
+            }
+            it.copy(page = current, slide = slide, pageText = freshPageText, pageWords = freshPageWords)
         }
     }
 

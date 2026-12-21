@@ -196,6 +196,88 @@ class ReaderSelectionTest {
     }
 
     @Test
+    fun adjustSheetReturnsToTheSelectionMenuWithoutTheControls() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val viewModel = ReaderViewModel(core, FakePageDecoder(), FakeSharing())
+        val session = openReader(core, viewModel)
+        session.showSelection(selection("one two", canShorten = true))
+        advanceUntilIdle()
+        assertFalse(viewModel.state.value.barsVisible)
+
+        viewModel.openAdjustSelection()
+        assertFalse(viewModel.annotations.value.selectionMenu)
+        viewModel.dismissSheet()
+        assertTrue(viewModel.annotations.value.selectionMenu)
+        assertFalse(viewModel.state.value.barsVisible, "the sheet must not open the controls")
+
+        // Already on the start's page: the session repeats the selection, and the menu returns.
+        viewModel.openAdjustSelection()
+        viewModel.adjustSelection(SelectionAdjust.ShowStart)
+        advanceUntilIdle()
+        assertTrue(viewModel.annotations.value.selectionMenu)
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun continuingOntoAnotherPageEndsAsAPassage() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val viewModel = ReaderViewModel(core, FakePageDecoder(), FakeSharing())
+        val session = openReader(core, viewModel)
+        session.selectionAtStart = selection("mercury")
+        advanceUntilIdle()
+
+        viewModel.startSelection(80, 70)
+        advanceUntilIdle()
+        viewModel.continueSelectionPage(forward = true)
+        viewModel.endSelectionTouch()
+        advanceUntilIdle()
+        assertNull(viewModel.state.value.lookup, "a passage isn't looked up as one word")
+        assertTrue(viewModel.annotations.value.selectionMenu)
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun cancelledHandleDragBringsTheMenuBackWithTheSelection() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val viewModel = ReaderViewModel(core, FakePageDecoder(), FakeSharing())
+        val session = openReader(core, viewModel)
+        session.showSelection(selection("passage"))
+        advanceUntilIdle()
+
+        viewModel.beginHandleDrag(SelectionHandle.End)
+        viewModel.cancelSelectionTouch()
+        // Rust selects the passage from before the drag again.
+        session.showSelection(selection("passage"))
+        advanceUntilIdle()
+        assertTrue(viewModel.annotations.value.selectionMenu)
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun pageWordsLeaveWithTheirPageAndBook() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val viewModel = ReaderViewModel(core, FakePageDecoder(), FakeSharing())
+        openReader(core, viewModel)
+        viewModel.openSelectText()
+        advanceUntilIdle()
+        assertNotNull(viewModel.state.value.pageWords)
+        viewModel.dismissSheet()
+        viewModel.turn(forward = true)
+        advanceUntilIdle()
+        viewModel.state.value.slide?.let { viewModel.onSlideFinished(it.id) }
+        advanceUntilIdle()
+        assertNull(viewModel.state.value.pageWords, "another page's words")
+
+        viewModel.openSelectText()
+        advanceUntilIdle()
+        assertNotNull(viewModel.state.value.pageWords)
+        viewModel.leave()
+        advanceUntilIdle()
+        assertNull(viewModel.state.value.pageWords, "another book's words")
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
     fun copySelectionShowsCopiedNotice() = runTest(dispatcher) {
         val core = FakeVersoCore()
         val sharing = FakeSharing()

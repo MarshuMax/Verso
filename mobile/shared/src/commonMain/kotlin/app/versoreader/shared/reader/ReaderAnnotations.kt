@@ -20,6 +20,9 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 
+/** How far a long press may move and still select a single word. */
+internal const val SELECTION_DRAG_SLOP_DP = 12
+
 /** What a note editor saves: a new highlight from a selection, or an existing annotation's note. */
 sealed interface ReaderNoteTarget {
     /** The selection is copied so a relayout can clear it while the note stays. */
@@ -244,7 +247,8 @@ internal class ReaderAnnotationsController(
     fun cancelSelectionTouch() {
         val wasActive = touchActive
         touchActive = false
-        showMenuOnRelease = false
+        // A cancelled handle drag puts the passage back, and its menu with it.
+        showMenuOnRelease = wasActive && touchStart == null
         lookupOnRelease = false
         touchStart = null
         dragged = false
@@ -256,7 +260,10 @@ internal class ReaderAnnotationsController(
     fun continueSelectionPage(forward: Boolean) {
         val active = session ?: return
         onSelectionMoved()
-        if (!touchActive) {
+        if (touchActive) {
+            // Lifting now ends a passage, not a single word to look up.
+            dragged = true
+        } else {
             showMenuOnRelease = true
             lookupOnRelease = false
             _ui.update { it.copy(selectionMenu = false) }
@@ -310,6 +317,11 @@ internal class ReaderAnnotationsController(
             showMenuOnRelease = true
             lookupOnRelease = single
         }
+    }
+
+    /** Shows the selection's menu again after a sheet over it closed. */
+    fun restoreSelectionMenu() {
+        _ui.update { if (it.selection != null) it.copy(selectionMenu = true) else it }
     }
 
     /** Hides menus when a sheet opens or the page turns; Rust clears the selection. */

@@ -4,6 +4,7 @@
 
 use std::time::{Duration, Instant};
 
+use super::selection::several_words;
 use super::tests::{Shelf, closed, laid_out, present, wait};
 use super::*;
 use crate::settings::Theme;
@@ -536,4 +537,73 @@ fn multipage_edge_continuation_show_start_end_and_cancel_restore() {
 
     session.close_book().unwrap();
     assert!(closed(&session).contains(&ReaderEvent::Closed { saved: true }));
+}
+
+fn shown_page(session: &ReaderSession, number: u32) -> ReaderPage {
+    let found = |e: &ReaderEvent| match e {
+        ReaderEvent::Page { page } if page.page == number => Some(page.clone()),
+        _ => None,
+    };
+    wait(session, |e| found(e).is_some()).iter().rev().find_map(found).unwrap()
+}
+
+fn selected(session: &ReaderSession, what: impl Fn(&ReaderSelection) -> bool) -> ReaderSelection {
+    let found = |e: &ReaderEvent| match e {
+        ReaderEvent::Selection { selection: Some(s) } if what(s) => Some(s.clone()),
+        _ => None,
+    };
+    wait(session, |e| found(e).is_some()).iter().rev().find_map(found).unwrap()
+}
+
+#[test]
+fn a_page_turn_under_way_survives_lifting_and_goes_back_on_cancel() {
+    let shelf = Shelf::new(&["selection.epub"]);
+    let session = shelf.open("selection.epub");
+    let (_, page0) = laid_out(&session);
+    assert!(present(&session, &page0));
+    wait_annotations_ready(&session);
+    let (_, _, first) = find_word(&session);
+
+    // Cancelled before the next page shows: the same page and passage.
+    assert!(session.begin_handle_drag(SelectionHandle::End).unwrap());
+    assert!(session.continue_selection_page(true).unwrap());
+    assert!(session.cancel_selection_drag().unwrap());
+    let back = selected(&session, |s| s.can_save);
+    assert_eq!((back.page, &back.text), (page0.page, &first.text));
+    assert_eq!(session.state.lock_unpoisoned().target.0, page0.page as usize);
+
+    // Already where Show start or Show end leads: the selection is sent
+    // again, which brings its menu back.
+    for action in [SelectionAdjust::ShowStart, SelectionAdjust::ShowEnd] {
+        assert!(session.adjust_selection(action).unwrap());
+        assert_eq!(selected(&session, |_| true).text, first.text);
+    }
+
+    // Lifted before the next page shows: the passage goes on there.
+    assert!(session.begin_handle_drag(SelectionHandle::End).unwrap());
+    assert!(session.continue_selection_page(true).unwrap());
+    assert!(session.end_handle_drag().unwrap());
+    let page1 = shown_page(&session, page0.page + 1);
+    assert!(present(&session, &page1));
+    let passage = selected(&session, |s| s.end_page >= page1.page && s.can_save && s.text.len() > first.text.len());
+    assert_eq!(passage.start_position, first.start_position);
+    session.close_book().unwrap();
+    closed(&session);
+}
+
+#[test]
+fn several_words_counts_characters_where_scripts_have_no_spaces() {
+    for (text, several) in [
+        ("word", false),
+        ("don't", false),
+        ("two words", true),
+        ("漢", false),
+        ("漢。", false),
+        ("漢字", true),
+        ("かな", true),
+        ("ไทย", true),
+        ("한국어", false),
+    ] {
+        assert_eq!(several_words(text), several, "{text}");
+    }
 }

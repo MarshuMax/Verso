@@ -2,6 +2,8 @@
 //! and reset, manual/auto crop, contrast, inversion, stale-tile rejection,
 //! and reading-settings reset keeping per-book choices.
 
+use verso_core::lock::MutexExt;
+
 use super::tests::{Shelf, closed, flushed, laid_out, present};
 use crate::settings::{FixedCrop, FixedFit, FixedPageView, fixed_page_limits};
 
@@ -500,4 +502,97 @@ fn continuous_fixed_scrolling_bounds_preservation_and_end_pull_guard() {
 
     reopened.close_book().unwrap();
     closed(&reopened);
+}
+
+/// Drains the session until `done` holds for its state.
+fn settle(session: &super::ReaderSession, what: &str, mut done: impl FnMut(&super::Session) -> bool) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        session.drain().unwrap();
+        if done(&session.state.lock_unpoisoned()) {
+            return;
+        }
+        assert!(std::time::Instant::now() < deadline, "timed out: {what}");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+}
+
+#[test]
+fn a_gesture_changing_the_fit_redraws_the_pages_drawn_ahead() {
+    let shelf = Shelf::new(&["text.pdf"]);
+    let session = shelf.open("text.pdf");
+    let (_, first) = laid_out(&session);
+    assert!(present(&session, &first));
+    let drawn = |s: &super::Session, number: usize| s.cache.get(number, 0).map(|p| p.pixels.to_vec());
+    settle(&session, "the next page at Page fit", |s| drawn(s, 1).is_some());
+    let (page0, page1) = {
+        let state = session.state.lock_unpoisoned();
+        (drawn(&state, 0).unwrap(), drawn(&state, 1).unwrap())
+    };
+
+    // Laid out zoomed, then back to Page with a gesture.
+    let view = FixedPageView { fit: FixedFit::Zoom, zoom: 200, ..FixedPageView::default() };
+    assert!(session.set_fixed_view(view).unwrap());
+    let (_, wide) = laid_out(&session);
+    assert!(present(&session, &wide));
+    settle(&session, "the next page zoomed", |s| drawn(s, 1).is_some_and(|p| p != page1));
+    assert!(session.neighbour(true).unwrap().is_none_or(|next| (next.page, next.part) == (1, 0)));
+    assert!(session.set_fixed_zoom_pan(FixedFit::Page, 180, 0.0, 0.0).unwrap());
+    settle(&session, "the next page at Page fit again", |s| drawn(s, 1).is_some_and(|p| p == page1));
+
+    // The page left behind had the old fit too.
+    assert!(session.turn(true).unwrap());
+    settle(&session, "the page before at Page fit again", |s| drawn(s, 0).is_some_and(|p| p == page0));
+    session.close_book().unwrap();
+    closed(&session);
+}
+
+#[test]
+fn a_pinch_keeps_the_point_under_the_fingers_below_a_top_bar() {
+    let shelf = Shelf::new(&["text.pdf"]);
+    let mut settings = shelf.app.settings().unwrap();
+    settings.page_layout.top.on = true;
+    settings.page_layout.bottom.on = false;
+    shelf.app.update_settings(settings).unwrap();
+    let session = shelf.open("text.pdf");
+    laid_out(&session);
+    let before = wait_viewport(&session);
+    let top = {
+        let s = session.state.lock_unpoisoned();
+        let layout = s.effective_page_layout();
+        verso_core::document::pdf::viewport(s.screen.width, s.screen.height, s.thread.dpi(), &layout).y as f32
+    };
+    assert!(top > 0.0, "the top bar takes room");
+    // The page's own height at a touch `y` screen pixels down.
+    let content = |v: &super::FixedViewport, y: f32| (v.pan_y * v.travel_y + y - top - v.draw_y as f32) / v.scale;
+    assert!(session.commit_fixed_pinch(200.0, 420.0, 200.0, 420.0, 3.0).unwrap());
+    let after = wait_step_and_viewport(&session).vp.unwrap();
+    assert!(after.travel_y > 0.0 && after.pan_y > 0.0 && after.pan_y < 1.0, "{after:?}");
+    let moved = (content(&before, 420.0) - content(&after, 420.0)) * after.scale;
+    assert!(moved.abs() < 2.0, "the point moved {moved} px");
+    session.close_book().unwrap();
+    closed(&session);
+}
+
+#[test]
+fn scrolling_past_the_known_pages_adds_up_until_the_reply() {
+    use crate::settings::FixedLayout;
+    let shelf = Shelf::new(&["text.pdf"]);
+    let session = shelf.open("text.pdf");
+    laid_out(&session);
+    let view = FixedPageView { fit: FixedFit::Width, layout: FixedLayout::Continuous, ..FixedPageView::default() };
+    assert!(session.set_fixed_view(view).unwrap());
+    laid_out(&session);
+    wait_viewport(&session);
+    let mut state = session.state.lock_unpoisoned();
+    // As at a window's edge in a long book.
+    state.fixed_state.forget_window();
+    for (delta, pending) in [(300.0, 300.0), (200.0, 500.0), (-50.0, 450.0)] {
+        assert!(state.scroll_fixed(0.0, delta, verso_core::stats::tracker::Moment::now()));
+        assert_eq!(state.fixed_state.pending_overflow_y, pending);
+    }
+    drop(state);
+    settle(&session, "the scroll's reply", |s| s.fixed_state.pending_overflow_y == 0.0);
+    session.close_book().unwrap();
+    closed(&session);
 }

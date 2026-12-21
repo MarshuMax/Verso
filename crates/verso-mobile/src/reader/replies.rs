@@ -149,7 +149,7 @@ impl Session {
             }
             Reply::Page(page) if page.generation == current => {
                 if !self.page_current(&page) {
-                    // Drawn before the latest contrast or annotation paint:
+                    // Drawn before the latest contrast, annotation paint or fit:
                     // only the wanted page is asked for again.
                     self.cache.dropped(page.number, page.part);
                     if shows(&page, self.target.0, self.target.1) {
@@ -167,6 +167,7 @@ impl Session {
             }
             Reply::FixedRegion { generation, request_id, page, frame, pixels } => {
                 self.receive_fixed_region(generation, request_id, page, frame, pixels);
+                self.fixed_view_synced(generation, request_id);
             }
             Reply::FixedContinuous { generation, request_id, continuous, pixels } => {
                 self.receive_fixed_continuous(generation, request_id, continuous, pixels);
@@ -209,6 +210,8 @@ impl Session {
             }
             Reply::PageFailed { generation, number, part, message } if generation == current => {
                 self.cache.dropped(number, part);
+                // The region that changes the fit may be what failed.
+                self.fixed_state.end_resync();
                 log::error!("page {}: {message}", number + 1);
                 // A failed prefetch must not abandon a turn under way.
                 if number == self.target.0
@@ -246,13 +249,14 @@ impl Session {
         }
     }
 
-    /// Whether the page was drawn with the settings and annotation paint applied now.
+    /// Whether the page was drawn with the settings, annotation paint and
+    /// fixed-page fit applied now.
     fn page_current(&self, page: &Page) -> bool {
         let contrast_ok = self.fixed || page.contrast == Typography::CONTRAST.clamp(self.applied.typography.contrast);
         let paint_ok = self.annotations.service.is_none()
             || self.annotations.resolving
             || page.annotation_revision == self.annotations.painted;
-        contrast_ok && paint_ok
+        contrast_ok && paint_ok && !self.fixed_state.resyncing()
     }
 
     /// Keeps a page drawn now, with a fresh paint revision.

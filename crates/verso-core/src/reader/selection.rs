@@ -218,12 +218,14 @@ impl Selecting {
 
     /// Extends the active selection across a page turn toward `focus` on the
     /// new page while preserving `anchor`. When `quote_after` is true, asks
-    /// for the full multi-page text as soon as the extend reply lands.
+    /// for the full multi-page text as soon as the extend reply lands; else a
+    /// touch still holds the selection, and its `release` asks.
     pub fn continue_edge(&mut self, focus: Point, quote_after: bool, context: SelectionRequest, worker: &Worker) {
         self.extending = true;
         self.edited = true;
         self.needs_quote = true;
-        self.released = quote_after || self.dragging;
+        self.released = quote_after;
+        self.dragging = !quote_after;
         self.pending = None;
         self.queued = None;
         if let Some(anchor) = self.anchor.clone().or_else(|| self.selected.as_ref().map(|s| s.range.clone())) {

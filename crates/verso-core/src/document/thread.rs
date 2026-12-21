@@ -221,7 +221,9 @@ pub enum Command {
     },
     /// Renders one viewport-sized region of a fixed-page book at `view`,
     /// `zoom_percent` and fractional pan `(0..=1, 0..=1)` without changing
-    /// layout generation or mutating the page cache.
+    /// layout generation. Later `Page` commands draw at this view too, so the
+    /// reader drops pages that arrive before this command's reply when it
+    /// changes the view.
     FixedRegion {
         generation: u64,
         request_id: u64,
@@ -233,7 +235,8 @@ pub enum Command {
         dark: bool,
     },
     /// Renders a Continuous fixed-page viewport starting at `leading` and
-    /// fractional `(pan_x, pan_y)` (plus any overflow `scroll_delta_y`),
+    /// fractional `(pan_x, pan_y)` (plus any overflow `scroll_delta_y`: all of
+    /// it since the last reply taken, as the latest command replaces the rest),
     /// composing only visible pages in the bounded window into one pooled buffer.
     FixedContinuous {
         generation: u64,
@@ -1161,6 +1164,7 @@ impl EngineLoop {
                     };
                     let stride = self.dimensions.0 as usize * n;
                     let mut pixels = p.take();
+                    d.set_fixed_mode(view, zoom_percent);
                     match d.draw_fixed_region(
                         page,
                         view,
@@ -1806,31 +1810,15 @@ fn coalesce(
         }
     }
     while matches!(c, Command::FixedContinuous { .. }) {
-        let merge = |older: Command, mut newer: Command| -> Command {
-            if let (
-                Command::FixedContinuous { generation: g1, leading: l1, pan_y: py1, scroll_delta_y: d1, .. },
-                Command::FixedContinuous { generation: g2, leading: l2, pan_y: py2, scroll_delta_y: d2, .. },
-            ) = (&older, &mut newer)
-                && g1 == g2
-                && l1 == l2
-                && (py1 - *py2).abs() < 1e-6
-                && *d1 != 0.0
-                && *d2 != 0.0
-            {
-                *d2 += *d1;
-            }
-            newer
-        };
         if matches!(pending.front(), Some(Command::FixedContinuous { .. })) {
-            let next = pending.pop_front().unwrap();
-            c = merge(c, next);
+            c = pending.pop_front().unwrap();
             continue;
         }
         if !pending.is_empty() {
             break;
         }
         match rx.try_recv() {
-            Ok(next @ Command::FixedContinuous { .. }) => c = merge(c, next),
+            Ok(next @ Command::FixedContinuous { .. }) => c = next,
             Ok(next) => {
                 pending.push_back(next);
                 break;

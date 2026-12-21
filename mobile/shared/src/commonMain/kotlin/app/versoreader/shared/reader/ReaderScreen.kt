@@ -576,6 +576,9 @@ private fun ReaderScreenBody(
                         var dragEdgeTurnJob: Job? = null
                         var dragEdgeTurnDir = 0
                         val dragEdgeZonePx = with(density) { 32.dp.toPx() }
+                        val selectionSlopPx = with(density) { SELECTION_DRAG_SLOP_DP.dp.toPx() }
+                        // A press held still near an edge selects its word; only a drag turns pages.
+                        var selectionDragged = false
                         val slop = viewConfiguration.touchSlop
                         val longPressTimeout = viewConfiguration.longPressTimeoutMillis
                         val doubleTapTimeout = viewConfiguration.doubleTapTimeoutMillis
@@ -786,10 +789,14 @@ private fun ReaderScreenBody(
                                     change.consume()
                                     val p = pagePoint(change.position, viewport)
                                     latestActions.value.onSelectionDrag(p.first.roundToInt(), p.second.roundToInt())
+                                    val moved = change.position - down.position
+                                    if (abs(moved.x) > selectionSlopPx || abs(moved.y) > selectionSlopPx) {
+                                        selectionDragged = true
+                                    }
                                     val st = latestState.value
                                     val pg = st.page?.page?.page ?: 0
                                     val pages = st.layout?.pages ?: 0
-                                    val dir = edgeContinuationDirection(
+                                    val dir = if (!selectionDragged) 0 else edgeContinuationDirection(
                                         position = change.position,
                                         viewport = viewport,
                                         rtl = rtl,
@@ -893,6 +900,14 @@ private fun ReaderScreenBody(
                                 else latestActions.value.onSelectionEnd()
                             }
                             if (scrollingContinuous && !ended) latestActions.value.onFixedScrollSettle()
+                            if (!ended && (pinched || panningFixed)) {
+                                // Nothing was committed, so no new page will clear the preview.
+                                fixedPreviewScale = 1f
+                                fixedPreviewOffset = Offset.Zero
+                                fixedPreviewPivot = Offset.Zero
+                                fixedPreviewRevision = null
+                            }
+                            if (!ended && dragging) dragOffset = 0f
                         }
                     }
                 },

@@ -133,10 +133,10 @@ impl PageCache {
         let (page, part) = (target.0, self.resolve(target.0, target.1));
         if forward {
             match self.parts(page) {
-                Some(parts) if part + 1 < parts => Some((page, part + 1)),
+                Some(parts) if turning.parts && part + 1 < parts => Some((page, part + 1)),
                 _ => turning.page(page, true).map(|p| (p, 0)),
             }
-        } else if part > 0 && part != LAST_PART {
+        } else if turning.parts && part > 0 && part != LAST_PART {
             Some((page, part - 1))
         } else {
             let last = if turning.parts { LAST_PART } else { 0 };
@@ -158,8 +158,8 @@ impl PageCache {
     }
 }
 /// How pages turn in the current layout: its page count, its hidden
-/// sections and whether turns skip them, and whether pages show in parts
-/// (a PDF's).
+/// sections and whether turns skip them, and whether turns stop at each of a
+/// page's parts (a PDF's on the Kindle).
 pub struct Turning<'a> {
     pub hidden: &'a Hidden,
     pub pages: usize,
