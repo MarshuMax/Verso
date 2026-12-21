@@ -93,14 +93,14 @@ impl Session {
         let shown = self.shown.as_ref().filter(|p| p.generation == self.cache.generation).map(|p| p.number);
         self.hide_annotation(Some(id.to_owned()), shown == Some(page));
         self.clear_selection_state();
+        // Before the jump: one that lays the text out again ends the edit.
+        self.events.push(ReaderEvent::HighlightAdjust { id: Some(id.to_owned()) });
         if shown == Some(page) {
             self.seed_pending_adjustment();
         } else if !self.go_to(page, 0, false) {
             self.cancel_highlight_adjust();
-            return false;
         }
-        self.events.push(ReaderEvent::HighlightAdjust { id: Some(id.to_owned()) });
-        true
+        self.adjusting.is_some()
     }
 
     /// Seeds the adjustment waiting for its page (now shown) with the saved
@@ -130,6 +130,10 @@ impl Session {
             self.cancel_highlight_adjust();
             return false;
         };
+        if self.selection.unsettled() {
+            // The quotation of a range still changing is the one before it.
+            return false;
+        }
         let Some(index) = self.annotations.adjust_index(&adjust) else {
             self.cancel_highlight_adjust();
             return false;
@@ -182,6 +186,13 @@ impl Session {
         self.hide_annotation(None, repaint);
         self.events.push(ReaderEvent::HighlightAdjust { id: None });
         true
+    }
+
+    /// Ends the adjustment of record `id`, which was just removed or replaced.
+    fn end_adjustment_of(&mut self, id: &str) {
+        if self.adjusting.as_ref().is_some_and(|adjust| adjust.id == id) {
+            self.end_highlight_adjust(true);
+        }
     }
 
     /// Another page than the one the adjustment waits for was shown: the
@@ -421,6 +432,7 @@ impl Session {
         match self.annotations.set_note(index, note) {
             Ok(true) => {
                 let new_id = self.annotations.collection.records.get(index)?.id.clone();
+                self.end_adjustment_of(id);
                 self.emit_annotations();
                 Some(new_id)
             }
@@ -449,6 +461,7 @@ impl Session {
         match result {
             Ok(true) => {
                 let new_id = self.annotations.collection.records.get(index)?.id.clone();
+                self.end_adjustment_of(id);
                 self.emit_annotations();
                 Some(new_id)
             }
@@ -468,6 +481,7 @@ impl Session {
         let generation = self.cache.generation;
         let removed = self.thread.with_worker(|worker| self.annotations.remove(index, generation, worker));
         if removed {
+            self.end_adjustment_of(id);
             self.emit_annotations();
         }
         removed

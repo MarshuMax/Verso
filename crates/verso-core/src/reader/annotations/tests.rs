@@ -528,13 +528,13 @@ fn undoing_a_plain_removal_puts_the_exact_bookmarks_back_and_keeps_a_newer_one()
     state.add(newer.clone()).unwrap();
     // Its opening words arrived, as a ribbon tap's do: the resolution is in step.
     let at = state.collection.records.len() - 1;
-    state.resolved.push(Resolved { index: at, page: Some(1), last: 1, offset: None });
+    state.resolved.insert(0, Resolved { index: at, page: Some(1), last: 1, offset: None });
     state.pending = false;
 
     assert!(state.restore_removed_with(7, &mut |c| sent.push(c)));
     assert!(sent.is_empty(), "the layout is unchanged: the stored resolution is spliced back");
     assert_eq!(state.collection.manifest.records, ["h0", "b0", "h1", "b1", "b2", "newer"]);
-    assert_eq!(state.ordered(), vec![0, 1, 3, 4, 2, 5], "the restored pair keeps its place in reading order");
+    assert_eq!(state.ordered(), vec![5, 0, 1, 3, 4, 2], "the restored pair keeps its place in reading order");
     assert_eq!(state.pages(), vec![Some(2), Some(4), Some(6), Some(6), Some(6), Some(1)]);
     assert!(state.bookmarked(6) && state.bookmarks_on(6) == vec![3, 4]);
     assert_eq!(state.collection.records[5].id, newer.id, "the newer bookmark is untouched");

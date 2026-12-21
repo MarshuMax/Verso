@@ -1413,9 +1413,20 @@ class ReaderViewModelTest {
         assertEquals("h1", viewModel.annotations.value.adjusting)
         assertNull(viewModel.annotations.value.highlightMenu, "the menu hands over to the adjustment")
 
+        // A save that can't start leaves the edit open, with its menu.
+        session.showSelection(selection())
+        advanceUntilIdle()
+        session.saveAdjustResult = false
         viewModel.saveHighlightAdjust()
         advanceUntilIdle()
-        assertEquals(1, session.adjustSaves)
+        assertEquals(ReaderMessage.HighlightNotSaved, viewModel.state.value.notice?.message)
+        assertEquals("h1", viewModel.annotations.value.adjusting)
+        assertTrue(viewModel.annotations.value.selectionMenu)
+
+        session.saveAdjustResult = true
+        viewModel.saveHighlightAdjust()
+        advanceUntilIdle()
+        assertEquals(2, session.adjustSaves)
         assertNull(viewModel.annotations.value.adjusting)
         assertEquals(ReaderMessage.HighlightUpdated, viewModel.state.value.notice?.message)
 
@@ -1442,14 +1453,21 @@ class ReaderViewModelTest {
         viewModel.toggleBookmark()
         advanceUntilIdle()
         assertEquals(ReaderMessage.BookmarkAdded, viewModel.state.value.notice?.message)
-        assertEquals(ReaderNoticeAction.AddBookmarkNote(0), viewModel.state.value.notice?.action)
+        val offer = viewModel.state.value.notice?.action as? ReaderNoticeAction.AddBookmarkNote
+        assertEquals("/bm/start", offer?.startPosition)
 
-        viewModel.addBookmarkNote(0)
+        // A new text size moves the bookmark to another page before the tap.
+        val added = viewModel.annotations.value.annotations!!
+        session.updateAnnotations(added.copy(items = added.items.map { it.copy(page = 7, lastPage = 7) }))
+        advanceUntilIdle()
+        viewModel.addBookmarkNote("/bm/start")
         val target = viewModel.annotations.value.noteEditor?.target as? ReaderNoteTarget.Existing
         assertEquals("bookmark-1", target?.id)
         assertEquals(AnnotationKind.Bookmark, target?.kind)
         viewModel.cancelNote()
         assertNull(viewModel.annotations.value.noteEditor)
+        session.updateAnnotations(added)
+        advanceUntilIdle()
 
         viewModel.toggleBookmark()
         advanceUntilIdle()

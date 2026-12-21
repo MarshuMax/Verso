@@ -113,8 +113,8 @@ sealed interface ReaderNoticeAction {
     /** Puts back the bookmarks the notice's removal took. */
     data object UndoBookmarkRemoval : ReaderNoticeAction
 
-    /** Opens the note editor for the bookmark just added on [page]. */
-    data class AddBookmarkNote(val page: Int) : ReaderNoticeAction
+    /** Opens the note editor for the bookmark just added at [startPosition]; its page changes with the layout. */
+    data class AddBookmarkNote(val startPosition: String) : ReaderNoticeAction
 }
 
 data class ReaderNotice(
@@ -802,6 +802,7 @@ class ReaderViewModel(
 
     /** Opens the highlight palette (a hold on Highlight), showing the remembered style and colour. */
     fun openHighlightPalette() {
+        if (annotationController.ui.value.selection == null) return
         annotationController.openHighlightPalette()
         openSheet(ReaderSheet.HighlightPalette)
     }
@@ -825,8 +826,8 @@ class ReaderViewModel(
 
     fun restoreRemovedBookmark() = annotationController.restoreRemovedBookmark()
 
-    /** Opens the note editor for the bookmark just added on [page]. */
-    fun addBookmarkNote(page: Int) = annotationController.openBookmarkNote(page)
+    /** Opens the note editor for the bookmark just added at [startPosition]. */
+    fun addBookmarkNote(startPosition: String) = annotationController.openBookmarkNote(startPosition)
 
     /** Opens the note editor for the noted bookmark the removal confirmation names. */
     fun editBookmarkConfirmNote() = annotationController.editBookmarkConfirmNote()

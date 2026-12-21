@@ -175,7 +175,7 @@ data class ReaderActions(
     val onBookmarkConfirm: () -> Unit,
     val onBookmarkConfirmDismiss: () -> Unit,
     val onBookmarkConfirmEdit: () -> Unit = {},
-    val onBookmarkAddNote: (Int) -> Unit = {},
+    val onBookmarkAddNote: (String) -> Unit = {},
     val onUndoBookmarkRemoval: () -> Unit = {},
     val onDismissSheet: () -> Unit,
     val onContentsEntry: (ContentsEntry) -> Unit,
@@ -411,7 +411,7 @@ private fun ReaderScreenBody(
                     }
                 is ReaderNoticeAction.AddBookmarkNote ->
                     if (snackbarHostState.showAction(noticeText, addNoteLabel)) {
-                        latestActions.value.onBookmarkAddNote(action.page)
+                        latestActions.value.onBookmarkAddNote(action.startPosition)
                     }
             }
             onNoticeShown(notice.id)

@@ -308,6 +308,9 @@ fn adjusting_a_highlights_range_saves_it_and_cancel_puts_it_back() {
     // style and colour.
     assert!(session.begin_highlight_adjust(id.clone()).unwrap());
     wait(&session, |e| matches!(e, ReaderEvent::Selection { selection: Some(_) }));
+    assert!(session.begin_handle_drag(SelectionHandle::End).unwrap());
+    assert!(!session.save_highlight_adjust().unwrap(), "a range under the finger isn't saved");
+    assert!(session.end_handle_drag().unwrap());
     assert!(session.adjust_selection(SelectionAdjust::ExtendWord).unwrap());
     // The reply that moves the end comes with the rectangles, so wait for the
     // changed range itself.
@@ -381,6 +384,19 @@ fn adjusting_from_another_page_goes_to_the_highlight_and_a_turn_ends_it() {
     wait(&session, |e| matches!(e, ReaderEvent::HighlightAdjust { id: None }));
     assert!(!session.save_highlight_adjust().unwrap());
     go_to(page0.page);
+    assert!(session.start_selection(300, 300).unwrap());
+
+    // Turning back before the highlight's page is shown ends the edit too.
+    go_to(page0.page + 1);
+    assert!(session.begin_highlight_adjust(id.clone()).unwrap());
+    go_to(page0.page + 1);
+    wait(&session, |e| matches!(e, ReaderEvent::HighlightAdjust { id: None }));
+
+    // So does removing the highlight.
+    go_to(page0.page);
+    assert!(session.begin_highlight_adjust(id.clone()).unwrap());
+    assert!(session.delete_annotation(id).unwrap());
+    wait(&session, |e| matches!(e, ReaderEvent::HighlightAdjust { id: None }));
     assert!(session.start_selection(300, 300).unwrap());
     session.close_book().unwrap();
     assert!(closed(&session).contains(&ReaderEvent::Closed { saved: true }));

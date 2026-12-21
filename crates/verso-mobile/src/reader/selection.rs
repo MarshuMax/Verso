@@ -93,6 +93,11 @@ impl SelectionState {
         self.held.is_some() || self.selecting.dragging()
     }
 
+    /// The range is still changing: a touch holds it or a reply is due.
+    pub(super) fn unsettled(&self) -> bool {
+        self.busy() || self.touch_holds()
+    }
+
     fn clear(&mut self) {
         self.selecting.clear();
         self.generation = None;
@@ -784,6 +789,14 @@ impl Session {
         if after != before {
             self.events.push(ReaderEvent::Selection { selection: after });
         }
+        if self.selection.selected().is_none()
+            && !self.selection.busy()
+            && self.adjusting.as_ref().is_some_and(|adjust| adjust.seeded)
+        {
+            // The range couldn't be selected again: nothing is left to adjust.
+            self.end_highlight_adjust(true);
+            return;
+        }
         if self.selection.selected().is_none() && !self.selection.busy() && self.selection.fallback {
             self.selection.fallback = false;
             if self.phase == Phase::Open && self.two_pages() != self.layout_two_pages {
@@ -799,7 +812,7 @@ impl Session {
         color: HighlightColor,
         note: Option<String>,
     ) -> Option<String> {
-        if self.phase != Phase::Open || self.selection.busy() || self.selection.touch_holds() {
+        if self.phase != Phase::Open || self.selection.unsettled() {
             return None;
         }
         let selection = self.selection.selected()?.clone();

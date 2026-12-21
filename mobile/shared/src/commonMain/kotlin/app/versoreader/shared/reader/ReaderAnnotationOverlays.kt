@@ -224,7 +224,7 @@ internal fun ReaderAnnotationOverlays(
             dotRadius = with(density) { HANDLE_DOT_RADIUS.toPx() },
         )
         PositionedMenu(anchor = anchor, viewport = viewport) {
-            if (ui.adjusting != null) AdjustMenuContent(actions) else SelectionMenuContent(selection, actions)
+            if (ui.adjusting != null) AdjustMenuContent(selection, actions) else SelectionMenuContent(selection, actions)
         }
     }
     val highlightMenu = ui.highlightMenu
@@ -315,7 +315,7 @@ private fun PositionedMenu(
 /** The menu while a saved highlight's range is adjusted: adjust, cancel or save it. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun AdjustMenuContent(actions: ReaderActions) {
+private fun AdjustMenuContent(selection: ReaderSelection, actions: ReaderActions) {
     Surface(
         shape = RoundedCornerShape(18.dp),
         color = MaterialTheme.colorScheme.surface,
@@ -339,7 +339,8 @@ private fun AdjustMenuContent(actions: ReaderActions) {
                 MenuTextButton(label = tr("common-cancel"), onClick = actions.onHighlightAdjustCancel)
                 MenuTextButton(
                     label = tr("reader-highlight-save-range"),
-                    color = MaterialTheme.colorScheme.primary,
+                    enabled = selection.canSave,
+                    color = if (selection.canSave) MaterialTheme.colorScheme.primary else Color.Unspecified,
                     onClick = actions.onHighlightAdjustSave,
                 )
             }

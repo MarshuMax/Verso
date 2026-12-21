@@ -182,6 +182,8 @@ internal class ReaderAnnotationsController(
     }
 
     fun onLayoutChanged(generation: Long) {
+        // Rust drops a bookmark asked for in the old layout, and pages count anew.
+        pendingBookmarkPage = null
         val current = _ui.value
         val staleSelection = current.selection != null && current.selection.generation != generation
         val confirm = current.bookmarkConfirm
@@ -237,12 +239,14 @@ internal class ReaderAnnotationsController(
             highlightMenu = nextMenu,
             annotationsLoadFailed = if (annotations.ready) false else current.annotationsLoadFailed,
         )
-        // The new bookmark arrived: offer its note.
-        val pending = pendingBookmarkPage
-        if (pending != null && pending in annotations.bookmarkedPages) {
-            pendingBookmarkPage = null
-            onNotice(ReaderMessage.BookmarkAdded, ReaderNoticeAction.AddBookmarkNote(pending))
-        }
+        offerBookmarkNote()
+    }
+
+    /** Offers a note for the bookmark just asked for, once it arrived. */
+    private fun offerBookmarkNote() {
+        val item = bookmarkOn(pendingBookmarkPage ?: return) ?: return
+        pendingBookmarkPage = null
+        onNotice(ReaderMessage.BookmarkAdded, ReaderNoticeAction.AddBookmarkNote(item.startPosition))
     }
 
     /** Starts a long-press selection touch at page pixel (x, y). */
@@ -627,6 +631,8 @@ internal class ReaderAnnotationsController(
                 onNotice(ReaderMessage.HighlightUpdated, null)
             } else {
                 onNotice(ReaderMessage.HighlightNotSaved, null)
+                // The edit stays open, so its menu has to come back.
+                if (_ui.value.adjusting != null) restoreSelectionMenu()
             }
         }
     }
@@ -682,7 +688,7 @@ internal class ReaderAnnotationsController(
     /** Opens the note editor for the noted bookmark the confirmation names. */
     fun editBookmarkConfirmNote() {
         val page = bookmarkConfirmPage ?: return
-        val item = bookmarkOn(page, withNote = true) ?: return
+        val item = bookmarkOn(page) { !it.note.isNullOrBlank() } ?: return
         dismissBookmarkConfirm()
         openAnnotationNote(item)
     }
@@ -698,23 +704,31 @@ internal class ReaderAnnotationsController(
         scope.launch { active.restoreRemovedBookmark() }
     }
 
-    /** Opens the note editor for the bookmark on [page], for the Add note notice. */
-    fun openBookmarkNote(page: Int) {
-        val item = bookmarkOn(page, withNote = false) ?: return
+    /** Opens the note editor for the bookmark at [startPosition], for the Add note notice. */
+    fun openBookmarkNote(startPosition: String) {
+        // A draft already open isn't replaced.
+        if (_ui.value.noteEditor != null) return
+        val item = _ui.value.annotations?.items.orEmpty().firstOrNull {
+            it.kind == AnnotationKind.Bookmark && it.startPosition == startPosition
+        } ?: return
         openAnnotationNote(item)
     }
 
-    private fun bookmarkOn(page: Int, withNote: Boolean): AnnotationItem? =
+    private fun bookmarkOn(page: Int, matches: (AnnotationItem) -> Boolean = { true }): AnnotationItem? =
         _ui.value.annotations?.items.orEmpty().firstOrNull { item ->
             item.kind == AnnotationKind.Bookmark &&
                 item.page != null &&
                 page in item.page..(item.lastPage ?: item.page) &&
-                (!withNote || !item.note.isNullOrBlank())
+                matches(item)
         }
 
     private fun handleBookmarkToggle(page: Int, result: BookmarkToggle) {
         when (result) {
-            BookmarkToggle.Requested -> pendingBookmarkPage = page
+            BookmarkToggle.Requested -> {
+                pendingBookmarkPage = page
+                // It may have arrived before this answer did.
+                offerBookmarkNote()
+            }
             BookmarkToggle.Removed -> {
                 bookmarkConfirmPage = null
                 onNotice(ReaderMessage.BookmarkRemoved, ReaderNoticeAction.UndoBookmarkRemoval)

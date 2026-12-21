@@ -108,8 +108,15 @@ impl Annotations {
         if splice {
             let mut placed: Vec<_> = entries.into_iter().map(|(_, _, at, resolved)| (at, resolved)).collect();
             placed.sort_unstable_by_key(|(at, _)| *at);
+            let mut next = 0;
             for (at, resolved) in placed {
-                self.resolved.insert(at.min(self.resolved.len()), resolved);
+                // Entries added or removed since moved the place it had: it
+                // still belongs among its own page's, in reading order.
+                let first = self.resolved.iter().filter(|e| e.page.is_some_and(|p| Some(p) < resolved.page)).count();
+                let here = self.resolved.iter().filter(|e| e.page == resolved.page).count();
+                let at = at.clamp(first, first + here).max(next);
+                next = at + 1;
+                self.resolved.insert(at, resolved);
             }
         } else {
             self.resolve_with(generation, send);
