@@ -120,6 +120,13 @@ internal fun PhoneSettings.withLineSpacing(lineSpacing: Int) = copy(
     typography = typography.copy(lineSpacing = lineSpacing.coerceIn(LINE_SPACING_MIN, LINE_SPACING_MAX)),
 )
 
-internal fun PhoneSettings.withMargins(mm: Int) = copy(
-    pageLayout = pageLayout.copy(marginsSides = mm.coerceIn(MARGINS_MIN, MARGINS_MAX)),
-)
+internal fun PhoneSettings.withMargins(mm: Int): PhoneSettings {
+    val clamped = mm.coerceIn(MARGINS_MIN, MARGINS_MAX)
+    return copy(
+        pageLayout = pageLayout.copy(
+            marginsSides = clamped,
+            marginsTop = clamped,
+            marginsBottom = clamped,
+        ),
+    )
+}

@@ -314,7 +314,7 @@ private fun ContentsTabContent(
                     )
                     Spacer(Modifier.width(12.dp))
                     Text(
-                        text = (entry.page + 1).toString(),
+                        text = entry.label,
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -331,7 +331,8 @@ private fun GoToSheet(
     onGoToPercent: (String) -> Boolean,
     onDismiss: () -> Unit,
 ) {
-    val pages = layout?.pages ?: 0
+    val pages = layout?.numberedPages ?: 0
+    val hasLayout = layout != null && layout.pages > 0
     var pageInput by remember { mutableStateOf("") }
     var pageError by remember { mutableStateOf(false) }
     var percentInput by remember { mutableStateOf("") }
@@ -389,7 +390,7 @@ private fun GoToSheet(
         }
         Button(
             onClick = { if (!onGoToPercent(percentInput)) percentError = true },
-            enabled = pages > 0,
+            enabled = hasLayout,
         ) {
             Text(tr("reader-go-to-go"))
         }

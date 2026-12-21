@@ -44,7 +44,7 @@ enum class SettingsPage(val id: String) {
     SkippedFiles("skipped"),
 }
 
-enum class SettingKind { Page, Switch, Choice, Range, Stepper, Heading, Note, Paragraph, Info, Link, Action, Folder }
+enum class SettingKind { Page, Switch, Choice, Select, Preview, Range, Stepper, Heading, Note, Paragraph, Info, Link, Action, Folder }
 
 /** How a choice is drawn. */
 enum class ChoiceLook { Chips, List, ThemeCards, PaperPreviews, TapZones }
@@ -139,6 +139,28 @@ data class SettingChoice(
     override val words: String? = null,
 ) : SettingRow {
     override val kind: SettingKind = SettingKind.Choice
+}
+
+/** A compact label-and-pill dropdown, like the prototype's selects. */
+data class SettingSelect(
+    override val id: String,
+    override val name: SettingText,
+    val options: List<SettingChoiceOption>,
+    val selected: String,
+    override val hint: SettingText? = null,
+    override val words: String? = null,
+) : SettingRow {
+    override val kind: SettingKind = SettingKind.Select
+}
+
+/** A live page preview drawn by the screen instead of a standard row. */
+data class SettingPreview(
+    override val id: String,
+    override val name: SettingText = SettingText.Raw(""),
+    override val hint: SettingText? = null,
+    override val words: String? = null,
+) : SettingRow {
+    override val kind: SettingKind = SettingKind.Preview
 }
 
 data class SettingRange(
@@ -295,6 +317,19 @@ internal object SettingIds {
     const val TextSectionPage = "text-section-page"
     const val TextSectionLetters = "text-section-letters"
     const val TextSectionLines = "text-section-lines"
+    const val LayoutPreview = "layout-preview"
+    const val LayoutSectionHeaderFooter = "layout-section-header-footer"
+    const val LayoutHeader = "field-header"
+    const val LayoutFooterLeft = "field-left"
+    const val LayoutFooterRight = "field-right"
+    const val LayoutHeaderFooterNote = "layout-header-footer-note"
+    const val LayoutSectionProgress = "layout-section-progress"
+    const val ProgressBar = "progress-bar"
+    const val ProgressScope = "progress-scope"
+    const val LayoutProgressMarksNote = "layout-progress-marks-note"
+    const val LayoutSectionPages = "layout-section-pages"
+    const val PageNumbers = "page-numbers"
+    const val LayoutPageNumbersNote = "layout-page-numbers-note"
     const val LayoutSectionMargins = "layout-section-margins"
     const val TextNote = "text-note"
     const val LayoutNote = "layout-note"
@@ -551,7 +586,7 @@ fun settingsPage(
         )
         SettingsPage.Typeface -> SettingsPageData(page, key("reader-settings-font"), emptyList())
         SettingsPage.PageLayout -> SettingsPageData(
-            page, key("settings-page-layout"), settings?.let(::layoutRows).orEmpty(),
+            page, key("settings-page-layout"), settings?.let { layoutRows(it, origin) }.orEmpty(),
         )
         SettingsPage.Appearance -> SettingsPageData(
             page, key("settings-appearance"), settings?.let { appearanceRows(it, language) }.orEmpty(),
@@ -808,7 +843,10 @@ private fun readingRows(settings: PhoneSettings, origin: SettingsOrigin): List<S
             SettingPageRow(
                 id = SettingsPage.PageLayout.id,
                 name = key("settings-page-layout"),
-                value = key("settings-reading-layout-value", "mm" to settings.pageLayout.marginsSides.toString()),
+                value = settings.footerSummaryKeys()
+                    .takeIf { it.isNotEmpty() }
+                    ?.let { keys -> SettingText.Combine(keys.map { key(it) }) }
+                    ?: key("settings-layout-no-footer"),
                 icon = SettingIcon.BookText,
                 words = "settings-words-layout",
                 target = SettingsTarget.Page(SettingsPage.PageLayout),
@@ -1142,18 +1180,80 @@ private fun textRows(settings: PhoneSettings): List<SettingRow> {
     )
 }
 
-private fun layoutRows(settings: PhoneSettings): List<SettingRow> = listOf(
-    SettingHeading(SettingIds.LayoutSectionMargins, key("settings-section-margins")),
-    SettingRange(
-        id = SettingIds.Margins,
-        name = key("reader-settings-margins"),
-        value = settings.pageLayout.marginsSides,
-        min = MARGINS_MIN,
-        max = MARGINS_MAX,
-        step = 1,
-        valueKey = "reader-settings-margins-value",
-        valueArg = "mm",
-        words = "settings-words-margins",
-    ),
-    SettingNote(SettingIds.LayoutNote, key("settings-layout-note")),
+private fun barFieldSelect(id: String, nameKey: String, selected: ReaderBarField, words: String) = SettingSelect(
+    id = id,
+    name = key(nameKey),
+    options = ReaderBarField.entries.map { field -> SettingChoiceOption(field.settingValue, key(field.nameKey)) },
+    selected = selected.settingValue,
+    words = words,
 )
+
+private fun layoutRows(settings: PhoneSettings, origin: SettingsOrigin): List<SettingRow> = buildList {
+    add(SettingPreview(SettingIds.LayoutPreview))
+    add(SettingHeading(SettingIds.LayoutSectionHeaderFooter, key("settings-section-header-footer")))
+    add(barFieldSelect(SettingIds.LayoutHeader, "settings-layout-header", settings.headerField, "settings-words-layout-header"))
+    add(barFieldSelect(SettingIds.LayoutFooterLeft, "settings-layout-footer-left", settings.footerLeftField, "settings-words-layout-footer-left"))
+    add(barFieldSelect(SettingIds.LayoutFooterRight, "settings-layout-footer-right", settings.footerRightField, "settings-words-layout-footer-right"))
+    add(SettingNote(SettingIds.LayoutHeaderFooterNote, key("settings-layout-fields-note")))
+
+    add(SettingHeading(SettingIds.LayoutSectionProgress, key("settings-section-progress")))
+    val progressStyle = settings.progressBarStyle
+    add(
+        SettingChoice(
+            id = SettingIds.ProgressBar,
+            name = key("settings-layout-progress-bar"),
+            options = ProgressBarStyle.entries.map { style -> SettingChoiceOption(style.settingValue, key(style.nameKey)) },
+            selected = progressStyle.settingValue,
+            words = "settings-words-layout-progress-bar",
+        ),
+    )
+    if (progressStyle != ProgressBarStyle.Off) {
+        add(
+            SettingChoice(
+                id = SettingIds.ProgressScope,
+                name = key("settings-layout-progress-scope"),
+                options = listOf(
+                    SettingChoiceOption("book", key("settings-layout-scope-book")),
+                    SettingChoiceOption("chapter", key("settings-layout-scope-chapter")),
+                ),
+                selected = if (settings.progressScope == app.versoreader.shared.core.ProgressScope.Chapter) "chapter" else "book",
+                words = "settings-words-layout-progress-scope",
+            ),
+        )
+    }
+    if (progressStyle == ProgressBarStyle.Chapters) {
+        add(SettingNote(SettingIds.LayoutProgressMarksNote, key("settings-layout-marks-note")))
+    }
+    // Phase 29 part 2 adds Leave notes out of progress and Skip left-out sections here.
+
+    if (!origin.fixedPage) {
+        add(SettingHeading(SettingIds.LayoutSectionPages, key("settings-section-pages")))
+        add(
+            SettingChoice(
+                id = SettingIds.PageNumbers,
+                name = key("settings-layout-page-numbers"),
+                options = listOf(
+                    SettingChoiceOption("screen", key("settings-layout-page-numbers-screen")),
+                    SettingChoiceOption("book", key("settings-layout-page-numbers-book")),
+                ),
+                selected = if (settings.pageNumbers == app.versoreader.shared.core.PageNumberSource.Book) "book" else "screen",
+                words = "settings-words-layout-page-numbers",
+            ),
+        )
+        add(SettingNote(SettingIds.LayoutPageNumbersNote, key("settings-layout-page-numbers-note")))
+        // Phase 34 adds Two pages in landscape here.
+
+        add(SettingHeading(SettingIds.LayoutSectionMargins, key("settings-section-margins")))
+        add(
+            SettingChoice(
+                id = SettingIds.Margins,
+                name = key("settings-section-margins"),
+                options = MarginPreset.entries.map { preset -> SettingChoiceOption(preset.settingValue, key(preset.nameKey)) },
+                selected = settings.marginPreset.settingValue,
+                bare = true,
+                words = "settings-words-margins",
+            ),
+        )
+        add(SettingNote(SettingIds.LayoutNote, key("settings-layout-note")))
+    }
+}

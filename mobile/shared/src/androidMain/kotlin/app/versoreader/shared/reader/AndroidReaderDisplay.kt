@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.pm.ActivityInfo
 import android.graphics.Color
 import android.graphics.Rect
+import android.text.format.DateFormat
 import android.os.Build
 import android.util.DisplayMetrics
 import android.view.KeyEvent
@@ -11,16 +12,25 @@ import android.view.WindowInsets
 import android.view.WindowManager
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import app.versoreader.shared.core.AndroidBatteryMonitor
 import app.versoreader.shared.core.ReaderScreen
 import app.versoreader.shared.core.Rotation
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import kotlinx.coroutines.delay
 
 // The scrims enableEdgeToEdge uses.
 private val LIGHT_SCRIM = Color.argb(0xe6, 0xff, 0xff, 0xff)
@@ -226,5 +236,36 @@ class AndroidReaderDisplay(private val activity: Activity) : ReaderDisplay {
         } else if (!wantedKeepOn && hasKeepOn) {
             window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         }
+    }
+
+    @Composable
+    override fun clockText(): String {
+        val configuration = LocalConfiguration.current
+        val is24 = DateFormat.is24HourFormat(activity)
+        var now by remember { mutableStateOf(System.currentTimeMillis()) }
+        LaunchedEffect(is24) {
+            while (true) {
+                now = System.currentTimeMillis()
+                delay(60_000L - now % 60_000L + 50L)
+            }
+        }
+        return remember(now, is24, configuration) {
+            val locale = Locale.getDefault()
+            val skeleton = if (is24) "Hm" else "hm"
+            val pattern = DateFormat.getBestDateTimePattern(locale, skeleton)
+            SimpleDateFormat(pattern, locale).format(Date(now))
+        }
+    }
+
+    @Composable
+    override fun batteryPercent(): Int? {
+        var tick by remember { mutableStateOf(0) }
+        LaunchedEffect(Unit) {
+            while (true) {
+                delay(60_000L)
+                tick++
+            }
+        }
+        return remember(tick) { AndroidBatteryMonitor(activity).reading().percent }
     }
 }

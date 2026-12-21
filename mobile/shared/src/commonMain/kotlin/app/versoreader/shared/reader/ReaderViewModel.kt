@@ -13,6 +13,7 @@ import app.versoreader.shared.core.LookupState
 import app.versoreader.shared.core.OpenReaderResult
 import app.versoreader.shared.core.PagePixels
 import app.versoreader.shared.core.PhoneSettings
+import app.versoreader.shared.core.ReaderChrome
 import app.versoreader.shared.core.ReaderContents
 import app.versoreader.shared.core.ReaderEvent
 import app.versoreader.shared.core.ReaderFailure
@@ -33,6 +34,7 @@ import app.versoreader.shared.core.TapZone
 import app.versoreader.shared.core.Theme
 import app.versoreader.shared.core.VersoCore
 import app.versoreader.shared.settings.SettingsStore
+import app.versoreader.shared.settings.withCycledFooter
 import app.versoreader.shared.settings.withFont
 import app.versoreader.shared.settings.withFontSize
 import app.versoreader.shared.settings.withLineSpacing
@@ -98,6 +100,8 @@ data class ReaderUiState(
     /** The reader screen should cover the library. */
     val visible: Boolean = false,
     val layout: ReaderLayout? = null,
+    /** Values for the phone's persistent header, footer and progress bar. */
+    val chrome: ReaderChrome? = null,
     /** The page at rest; during a slide stays on the outgoing page until the slide finishes. */
     val page: ReaderPageImage? = null,
     val slide: ReaderSlide? = null,
@@ -967,6 +971,22 @@ class ReaderViewModel(
         updateCovered()
     }
 
+    /** Shows the reader controls without hiding them if they are already open. */
+    fun showControls() {
+        if (!_state.value.barsVisible) {
+            _state.update { it.copy(barsVisible = true) }
+            updateCovered()
+        }
+    }
+
+    /** Taps a footer field, cycling it through the phone footer choices. */
+    fun cycleFooter(left: Boolean) {
+        if (leaving || bound == null) return
+        viewModelScope.launch {
+            settingsStore.edit { it.withCycledFooter(left) }
+        }
+    }
+
     fun openContents() = openSheet(ReaderSheet.Contents)
 
     fun openAnnotations() = openSheet(ReaderSheet.Annotations)
@@ -1297,12 +1317,13 @@ class ReaderViewModel(
         session.goToProgress(progress.coerceIn(0, 10_000))
     }
 
-    /** Moves to the 1-based [page]; false when it isn't a page of the current layout. */
+    /** Moves to the 1-based [page] in the active numbering; false when it isn't valid. */
     fun goToPage(page: Int): Boolean {
         val layout = _state.value.layout ?: return false
-        if (page !in 1..layout.pages) return false
+        val total = layout.numberedPages
+        if (total <= 0 || page !in 1..total) return false
         val session = prepareJump() ?: return false
-        session.goToPage(page - 1)
+        session.goToNumberedPage(page)
         finishJump()
         return true
     }
@@ -1426,6 +1447,7 @@ class ReaderViewModel(
                 visible = true,
                 barsVisible = false,
                 sheet = null,
+                chrome = null,
                 appDark = openedAppDark ?: latestAppDark ?: it.appDark,
             )
         }
@@ -1518,6 +1540,7 @@ class ReaderViewModel(
         _state.update {
             it.copy(
                 layout = null,
+                chrome = null,
                 page = null,
                 slide = null,
                 previous = null,
@@ -1538,6 +1561,13 @@ class ReaderViewModel(
 
     private fun onEvent(session: ReaderSession, event: ReaderEvent) {
         when (event) {
+            is ReaderEvent.Chrome -> _state.update {
+                if (it.layout == null || event.chrome.generation == it.layout.generation) {
+                    it.copy(chrome = event.chrome)
+                } else {
+                    it
+                }
+            }
             is ReaderEvent.NeighbourReady -> {
                 val target = slide?.to?.page ?: current?.page ?: return
                 if (event.page.generation == target.generation) requestNeighbours(session, target)

@@ -13,6 +13,7 @@ import uniffi.verso_mobile.BookmarkToggle as RustBookmarkToggle
 import uniffi.verso_mobile.HighlightColor as RustHighlightColor
 import uniffi.verso_mobile.HighlightStyle as RustHighlightStyle
 import uniffi.verso_mobile.PagePixels as RustPagePixels
+import uniffi.verso_mobile.ReaderChrome as RustReaderChrome
 import uniffi.verso_mobile.ReaderContents as RustReaderContents
 import uniffi.verso_mobile.ReaderEvent as RustReaderEvent
 import uniffi.verso_mobile.ReaderFailure as RustReaderFailure
@@ -63,6 +64,9 @@ internal class AndroidReaderSession(
     }
 
     override fun goToPage(page: Int) = run("go_to_page") { it.goToPage(page.coerceAtLeast(0).toUInt()) }
+
+    override fun goToNumberedPage(page: Int) =
+        run("go_to_numbered_page") { it.goToNumberedPage(page.coerceAtLeast(1).toUInt()) }
 
     override fun goToProgress(progress: Int) =
         run("go_to_progress") { it.goToProgress(progress.coerceIn(0, 10_000).toUInt()) }
@@ -174,6 +178,7 @@ internal class AndroidReaderSession(
                 is RustReaderEvent.Layout -> layoutFlow.value = event.layout.toModel()
                 is RustReaderEvent.Contents -> contentsFlow.value = event.contents.toModel()
                 is RustReaderEvent.Page -> pageFlow.value = event.page.toModel()
+                is RustReaderEvent.Chrome -> emit(ReaderEvent.Chrome(event.chrome.toModel()))
                 is RustReaderEvent.Flushed -> pendingFlushes.remove(event.requestId)?.complete(event.saved)
                 is RustReaderEvent.NeighbourReady -> emit(ReaderEvent.NeighbourReady(event.page.toModel()))
                 is RustReaderEvent.OpenFailed -> {
@@ -274,6 +279,29 @@ private fun RustReaderLayout.toModel() = ReaderLayout(
     language = language,
     textColor = textColor.toLong(),
     backgroundColor = backgroundColor.toLong(),
+    mainPages = mainPages.toInt(),
+    numberedPages = numberedPages.toInt(),
+)
+
+private fun RustReaderChrome.toModel() = ReaderChrome(
+    generation = generation.toLong(),
+    title = title,
+    authors = authors,
+    chapter = chapter,
+    page = page.toInt(),
+    pages = pages.toInt(),
+    pageLabel = pageLabel,
+    pageTotalLabel = pageTotalLabel,
+    chapterPage = chapterPage.toInt(),
+    chapterPages = chapterPages.toInt(),
+    pagesLeftChapter = pagesLeftChapter.toInt(),
+    pagesLeftBook = pagesLeftBook.toInt(),
+    chapterMinutes = chapterMinutes.toInt(),
+    bookMinutes = bookMinutes.toInt(),
+    percent = percent.toInt(),
+    bookProgress = bookProgress.toInt(),
+    chapterProgress = chapterProgress.toInt(),
+    ticks = ticks.map { it.toInt() },
 )
 
 private fun RustReadingDirection.toModel(): ReadingDirection = when (this) {
@@ -292,8 +320,21 @@ private fun RustReaderContents.toModel() = ReaderContents(
     generation = generation.toLong(),
     pending = pending,
     entries = entries.map {
-        ContentsEntry(title = it.title, level = it.level.toInt(), page = it.page.toInt(), position = it.position)
+        ContentsEntry(
+            title = it.title,
+            level = it.level.toInt(),
+            page = it.page.toInt(),
+            position = it.position,
+            parent = it.parent?.toInt(),
+            hasChildren = it.hasChildren,
+            label = it.label,
+            leftOut = it.leftOut,
+            counted = it.counted,
+        )
     },
+    mainPages = mainPages.toInt(),
+    hideNotes = hideNotes,
+    hideNotesAvailable = hideNotesAvailable,
 )
 
 private fun RustReaderPage.toModel() = ReaderPage(
@@ -304,6 +345,8 @@ private fun RustReaderPage.toModel() = ReaderPage(
     parts = parts.toInt(),
     progress = progress.toInt(),
     percent = percent.toInt(),
+    label = label,
+    excluded = excluded,
 )
 
 private fun RustPagePixels.toModel() = PagePixels(width = width.toInt(), height = height.toInt(), rgba = rgba)
@@ -388,6 +431,8 @@ private fun uniffi.verso_mobile.SearchMatch.toModel() = SearchMatch(
     after = after,
     startPosition = startPosition,
     endPosition = endPosition,
+    label = label,
+    excluded = excluded,
 )
 
 private fun uniffi.verso_mobile.SearchSnapshot.toModel() = SearchSnapshot(

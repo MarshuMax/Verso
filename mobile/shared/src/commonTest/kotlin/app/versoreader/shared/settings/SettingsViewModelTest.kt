@@ -4,12 +4,15 @@ import androidx.lifecycle.viewModelScope
 import app.versoreader.shared.Destination
 import app.versoreader.shared.Tab
 import app.versoreader.shared.core.AppearanceMode
+import app.versoreader.shared.core.BarItem
 import app.versoreader.shared.core.AppearancePalette
 import app.versoreader.shared.core.BookItem
 import app.versoreader.shared.core.CollectionPreviews
 import app.versoreader.shared.core.FOLLOW_PHONE
 import app.versoreader.shared.core.LibrarySnapshot
 import app.versoreader.shared.core.LocaleInfo
+import app.versoreader.shared.core.PageNumberSource
+import app.versoreader.shared.core.ProgressScope
 import app.versoreader.shared.core.ReaderScreen
 import app.versoreader.shared.core.Rotation
 import app.versoreader.shared.core.TapZone
@@ -732,6 +735,70 @@ class SettingsViewModelTest {
         assertEquals(14f, core.phoneSettings.typography.sizePt)
         assertEquals(6, core.phoneSettings.pageLayout.marginsSides)
 
+        settings.viewModelScope.cancel()
+    }
+
+    @Test
+    fun pageLayoutChoicesSaveLiveAndHoldingAFieldMarksItOnItsPage() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val settings = SettingsViewModel(core)
+        val reader = ReaderViewModel(
+            core, FakePageDecoder(), FakeSharing(), settingsStore = settings.store,
+        )
+        reader.open("book", screen)
+        advanceUntilIdle()
+        val session = core.reader.value as FakeReaderSession
+        val changesBefore = session.settingsChanges
+
+        settings.onChoice(SettingIds.LayoutHeader, "title")
+        settings.onChoice(SettingIds.LayoutFooterLeft, "nothing")
+        settings.onChoice(SettingIds.ProgressBar, "chapters")
+        settings.onChoice(SettingIds.ProgressScope, "chapter")
+        settings.onChoice(SettingIds.PageNumbers, "book")
+        settings.onChoice(SettingIds.Margins, "wide")
+        advanceUntilIdle()
+        val saved = core.phoneSettings
+        val layout = saved.pageLayout
+        assertTrue(layout.top.on)
+        assertEquals(BarItem.BookTitle, layout.top.center)
+        assertEquals(null, layout.bottom.left)
+        assertEquals(BarItem.TimeLeftChapter, layout.bottom.right, "the other footer side stays")
+        assertTrue(layout.bottom.on)
+        assertTrue(layout.chapterMarks)
+        assertEquals(ProgressScope.Chapter, saved.progressScope)
+        assertEquals(PageNumberSource.Book, saved.pageNumbers)
+        assertEquals(10, layout.marginsSides)
+        assertEquals(10, layout.marginsTop)
+        assertEquals(10, layout.marginsBottom)
+        assertTrue(session.settingsChanges > changesBefore, "live reader settings follow")
+
+        // Restoring the left side and hiding the right turns the bar off only
+        // when both are empty; the sides stay independent.
+        settings.onChoice(SettingIds.LayoutFooterLeft, "page")
+        settings.onChoice(SettingIds.LayoutFooterRight, "nothing")
+        advanceUntilIdle()
+        assertEquals(BarItem.Page, core.phoneSettings.pageLayout.bottom.left)
+        assertEquals(null, core.phoneSettings.pageLayout.bottom.right)
+        assertTrue(core.phoneSettings.pageLayout.bottom.on)
+        settings.onChoice(SettingIds.LayoutFooterLeft, "nothing")
+        advanceUntilIdle()
+        assertEquals(null, core.phoneSettings.pageLayout.bottom.left)
+        assertFalse(core.phoneSettings.pageLayout.bottom.on)
+
+        settings.openPageLayout(markRowId = SettingIds.LayoutFooterRight, fixed = true)
+        assertEquals(SettingsPage.PageLayout, settings.state.value.page)
+        assertEquals(1, settings.state.value.depth)
+        assertEquals(SettingsOrigin(fromReader = true, fixedPage = true), settings.state.value.origin)
+        val mark = assertNotNull(settings.state.value.mark)
+        assertEquals(SettingsPage.PageLayout, mark.page)
+        assertEquals(1, mark.depth)
+        assertEquals(SettingIds.LayoutFooterRight, mark.rowId)
+        settings.finishMark(mark)
+        assertNull(settings.state.value.mark)
+        settings.back()
+        assertNull(settings.state.value.page, "Back returns from the directly opened page to the reader")
+
+        reader.viewModelScope.cancel()
         settings.viewModelScope.cancel()
     }
 }

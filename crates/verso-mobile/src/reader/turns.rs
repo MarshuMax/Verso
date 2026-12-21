@@ -128,6 +128,15 @@ impl Session {
         self.anchor_progress = page.progress;
         let described = self.describe(page);
         self.events.push(ReaderEvent::Page { page: described });
+        let numbering_pending = std::mem::take(&mut self.numbering_pending);
+        if numbering_pending {
+            self.announce_layout();
+            self.announce_contents();
+        }
+        self.emit_chrome_for(page);
+        if numbering_pending {
+            self.refresh_search_labels();
+        }
         self.start_pending_search();
         if let Some(position) = self.pending_jump.take() {
             return self.jump_to(position);
@@ -226,6 +235,11 @@ impl Session {
 
     pub(super) fn describe(&self, page: &Page) -> ReaderPage {
         let progress = main_progress(&self.hidden, self.text.as_deref(), page.progress, page.offset);
+        let label = {
+            let numbering = self.page_numbering();
+            let offset = self.page_offset(page);
+            numbering.position_label(page.number, offset, self.pages).unwrap_or_default()
+        };
         ReaderPage {
             revision: self.revisions.get(&(page.generation, page.number, page.part)).copied().unwrap_or(0),
             generation: page.generation,
@@ -234,7 +248,7 @@ impl Session {
             parts: page.parts as u32,
             progress,
             percent: book_percent(page.number, self.hidden.last_main_page(self.pages), progress),
-            label: self.hidden.label(page.number, self.pages),
+            label,
             excluded: matches!(self.hidden.page_number(page.number), PageNumber::Hidden { .. }),
         }
     }

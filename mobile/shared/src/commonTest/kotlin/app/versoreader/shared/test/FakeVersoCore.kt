@@ -39,9 +39,11 @@ import app.versoreader.shared.core.LanguageResolution
 import app.versoreader.shared.core.LookupResult
 import app.versoreader.shared.core.OpenReaderResult
 import app.versoreader.shared.core.PageLayoutSettings
+import app.versoreader.shared.core.PageNumberSource
 import app.versoreader.shared.core.ParagraphsMode
 import app.versoreader.shared.core.PhoneSettings
 import app.versoreader.shared.core.ProgressLineMode
+import app.versoreader.shared.core.ProgressScope
 import app.versoreader.shared.core.ReaderScreen
 import app.versoreader.shared.core.ReaderSession
 import app.versoreader.shared.core.Strings
@@ -528,14 +530,14 @@ private fun defaultPhoneSettings() = PhoneSettings(
         bookMargins = true,
     ),
     pageLayout = PageLayoutSettings(
-        top = BarSettings(on = false, left = BarItem.BookTitle, center = null, right = BarItem.Clock24h),
-        bottom = BarSettings(on = true, left = BarItem.ChapterTitle, center = BarItem.PageTotal, right = BarItem.Percent),
+        top = BarSettings(on = false, left = null, center = null, right = null),
+        bottom = BarSettings(on = true, left = BarItem.ChapterTitle, center = null, right = BarItem.TimeLeftChapter),
         progress = ProgressLineMode.Bottom,
-        chapterMarks = true,
+        chapterMarks = false,
         twoPages = false,
-        marginsSides = 3,
-        marginsTop = 2,
-        marginsBottom = 2,
+        marginsSides = 7,
+        marginsTop = 7,
+        marginsBottom = 7,
     ),
     tapZones = TapZone.Standard,
     theme = Theme.Light,
@@ -544,4 +546,6 @@ private fun defaultPhoneSettings() = PhoneSettings(
     appMode = AppearanceMode.System,
     language = "phone",
     showReadingStats = true,
+    progressScope = ProgressScope.Book,
+    pageNumbers = PageNumberSource.Screen,
 )

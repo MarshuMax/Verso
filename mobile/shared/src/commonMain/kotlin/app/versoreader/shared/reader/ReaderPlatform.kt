@@ -67,5 +67,13 @@ interface ReaderDisplay {
         volumeButtons: Boolean,
         onTurn: (forward: Boolean) -> Unit,
     ) {}
+
+    /** The device's current time in its 12/24-hour format, such as "9:41". */
+    @Composable
+    fun clockText(): String = ""
+
+    /** The device's battery percentage, or null when it is not known. */
+    @Composable
+    fun batteryPercent(): Int? = null
 }
 

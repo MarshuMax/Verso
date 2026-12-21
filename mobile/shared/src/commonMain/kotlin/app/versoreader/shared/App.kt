@@ -101,6 +101,7 @@ import app.versoreader.shared.settings.SettingsTarget
 import app.versoreader.shared.settings.SettingsViewModel
 import app.versoreader.shared.settings.TypefacePage
 import app.versoreader.shared.settings.readingDirectionFromSettingValue
+import app.versoreader.shared.settings.PageLayoutPreviewData
 import app.versoreader.shared.stats.StatsActions
 import app.versoreader.shared.stats.StatsScreen
 import app.versoreader.shared.stats.StatsViewModel
@@ -331,6 +332,20 @@ fun App(
                             onAnnotationDelete = readerViewModel::deleteAnnotation,
                             onGoToPage = { readerViewModel.goToPage(it) },
                             onGoToPercent = { readerViewModel.goToPercent(it) },
+                            onFooterCycle = readerViewModel::cycleFooter,
+                            onFooterHold = { left ->
+                                val fixed = readerViewModel.state.value.layout?.fixed == true
+                                readerViewModel.dismissSheet()
+                                settingsViewModel.openPageLayout(
+                                    markRowId = if (left) {
+                                        SettingIds.LayoutFooterLeft
+                                    } else {
+                                        SettingIds.LayoutFooterRight
+                                    },
+                                    fixed = fixed,
+                                )
+                            },
+                            onShowControls = readerViewModel::showControls,
                             onThemeChange = readerViewModel::setTheme,
                             onTypeface = {
                                 readerViewModel.dismissSheet()
@@ -673,6 +688,27 @@ fun App(
                                                         it.page == page && it.depth == depth
                                                     },
                                                     discovery = discoveryState.settings,
+                                                    preview = if (
+                                                        settingsOrigin.fromReader && readerState.visible
+                                                    ) {
+                                                        readerState.layout?.let { layout ->
+                                                            PageLayoutPreviewData(
+                                                                bitmap = readerState.page
+                                                                    ?.takeIf { it.page.generation == layout.generation }
+                                                                    ?.bitmap,
+                                                                chrome = readerState.chrome
+                                                                    ?.takeIf { it.generation == layout.generation },
+                                                                paper = readerState.paper,
+                                                                title = layout.title,
+                                                                authors = layout.authors,
+                                                                rtl = layout.rtl,
+                                                            )
+                                                        }
+                                                    } else {
+                                                        null
+                                                    },
+                                                    display = readerDisplay,
+                                                    appDark = dark,
                                                 )
                                             }
                                         }

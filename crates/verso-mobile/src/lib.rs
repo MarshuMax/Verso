@@ -40,14 +40,15 @@ pub use library::{
 };
 pub use reader::{
     AnnotationItem, AnnotationKind, AnnotationsSnapshot, BookmarkToggle, ContentsEntry, ExclusionChange,
-    HighlightColor, HighlightStyle, PagePixels, ReaderContents, ReaderEvent, ReaderFailure, ReaderFootnote,
-    ReaderImage, ReaderJump, ReaderLayout, ReaderPage, ReaderScreen, ReaderSelection, ReaderSession, ReaderTap,
-    ReadingDirection, ReturnHistory, SearchHitMark, SearchMatch, SearchSnapshot, SelectionHandle,
+    HighlightColor, HighlightStyle, PagePixels, ReaderChrome, ReaderContents, ReaderEvent, ReaderFailure,
+    ReaderFootnote, ReaderImage, ReaderJump, ReaderLayout, ReaderPage, ReaderScreen, ReaderSelection, ReaderSession,
+    ReaderTap, ReadingDirection, ReturnHistory, SearchHitMark, SearchMatch, SearchSnapshot, SelectionHandle,
     SelectionHandleGeometry, SelectionRect, note_limit,
 };
 pub use settings::{
-    AppearanceMode, AppearancePalette, BarItem, BarSettings, CollectionPreviews, PageLayoutSettings, ParagraphsMode,
-    PhoneSettings, ProgressLineMode, Rotation, TapZone, TextAlignment, Theme, TypographySettings,
+    AppearanceMode, AppearancePalette, BarItem, BarSettings, CollectionPreviews, PageLayoutSettings, PageNumberSource,
+    ParagraphsMode, PhoneSettings, ProgressLineMode, ProgressScope, Rotation, TapZone, TextAlignment, Theme,
+    TypographySettings,
 };
 pub use source::{
     BookSource, DocumentCapabilities, LinkFailure, LinkedDeletePreview, LinkedDocument, LinkedFileChange,

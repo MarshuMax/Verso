@@ -42,6 +42,12 @@ enum class TextAlignment { Book, Left, Justify }
 /** Which bar edge shows the reading progress line. */
 enum class ProgressLineMode { Off, Top, Bottom }
 
+/** Whether the phone progress line fills with the whole book or the current chapter. */
+enum class ProgressScope { Book, Chapter }
+
+/** What page numbers the phone shows outside its bars. */
+enum class PageNumberSource { Screen, Book }
+
 /** What one of a bar's three slots can show. */
 enum class BarItem {
     ChapterTitle,
@@ -52,6 +58,7 @@ enum class BarItem {
     PageInChapter,
     TimeLeftChapter,
     Percent,
+    Page,
     PageTotal,
     BookPage,
     TimeLeftBook,
@@ -133,4 +140,8 @@ data class PhoneSettings(
     val hideNotes: Boolean = false,
     /** Page turns jump over sections left out of progress. */
     val skipHidden: Boolean = false,
+    /** Whether the phone progress line fills with the whole book or the chapter. */
+    val progressScope: ProgressScope = ProgressScope.Book,
+    /** Screen pages or publisher/generated book pages on the phone. */
+    val pageNumbers: PageNumberSource = PageNumberSource.Screen,
 )

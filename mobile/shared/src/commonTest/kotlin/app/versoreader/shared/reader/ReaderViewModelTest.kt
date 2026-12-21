@@ -12,6 +12,7 @@ import app.versoreader.shared.core.LookupEntry
 import app.versoreader.shared.core.LookupMatch
 import app.versoreader.shared.core.LookupResult
 import app.versoreader.shared.core.LookupState
+import app.versoreader.shared.core.ReaderChrome
 import app.versoreader.shared.core.ReaderContents
 import app.versoreader.shared.core.ReaderEvent
 import app.versoreader.shared.core.ReaderFootnote
@@ -29,6 +30,8 @@ import app.versoreader.shared.core.SelectionRect
 import app.versoreader.shared.core.TapZone
 import app.versoreader.shared.core.Theme
 import app.versoreader.shared.settings.SettingsStore
+import app.versoreader.shared.settings.footerLeftField
+import app.versoreader.shared.settings.footerRightField
 import app.versoreader.shared.test.AddHighlightCall
 import app.versoreader.shared.test.FakeImageBitmap
 import app.versoreader.shared.test.FakeLinkOpener
@@ -669,7 +672,7 @@ class ReaderViewModelTest {
 
         assertTrue(viewModel.goToPage("3"))
         advanceUntilIdle()
-        assertEquals(listOf(2), session.pageJumps, "1-based page 3 becomes 0-based page 2")
+        assertEquals(listOf(3), session.numberedJumps, "Go to passes the 1-based page in the active numbering")
         assertEquals(2, session.page.value?.page)
         assertNull(viewModel.state.value.sheet)
         assertFalse(viewModel.state.value.barsVisible)
@@ -2000,6 +2003,95 @@ class ReaderViewModelTest {
         assertEquals(listOf(true, false), session.appDarkChanges, "applies once search closes")
         assertFalse(viewModel.state.value.appDark)
         assertTrue(core.settingsUpdates.isEmpty(), "mode changes never save settings")
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun footerCycleChangesOneSideAtATimeAndChromeEventsReachTheUi() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val viewModel = ReaderViewModel(core, FakePageDecoder(), FakeSharing())
+        val session = open(core, viewModel)
+        advanceUntilIdle()
+        assertEquals(app.versoreader.shared.settings.ReaderBarField.Chapter, viewModel.state.value.settings?.footerLeftField)
+        assertEquals(app.versoreader.shared.settings.ReaderBarField.ChapterTime, viewModel.state.value.settings?.footerRightField)
+        val before = session.settingsChanges
+
+        viewModel.cycleFooter(left = true)
+        advanceUntilIdle()
+        assertEquals(
+            app.versoreader.shared.settings.ReaderBarField.ChapterTime,
+            core.phoneSettings.footerLeftField,
+        )
+        assertEquals(
+            app.versoreader.shared.settings.ReaderBarField.ChapterTime,
+            core.phoneSettings.footerRightField,
+            "cycling the left side leaves the right alone",
+        )
+        assertTrue(session.settingsChanges > before)
+
+        viewModel.cycleFooter(left = false)
+        advanceUntilIdle()
+        assertEquals(
+            app.versoreader.shared.settings.ReaderBarField.ChapterTime,
+            core.phoneSettings.footerLeftField,
+        )
+        assertEquals(
+            app.versoreader.shared.settings.ReaderBarField.PagesLeftInChapter,
+            core.phoneSettings.footerRightField,
+        )
+
+        val chrome = ReaderChrome(
+            generation = 1,
+            title = "Book",
+            authors = "Author",
+            chapter = "One",
+            page = 0,
+            pages = 10,
+            pageLabel = "1",
+            pageTotalLabel = "1 / 10",
+            chapterPage = 1,
+            chapterPages = 10,
+            pagesLeftChapter = 9,
+            pagesLeftBook = 9,
+            chapterMinutes = 14,
+            bookMinutes = 14,
+            percent = 0,
+            bookProgress = 0,
+            chapterProgress = 0,
+            ticks = emptyList(),
+        )
+        session.emit(ReaderEvent.Chrome(chrome))
+        advanceUntilIdle()
+        assertEquals(chrome, viewModel.state.value.chrome)
+        // A chrome event for another layout generation is stale and dropped.
+        val stale = chrome.copy(generation = 99, pageLabel = "stale")
+        session.emit(ReaderEvent.Chrome(stale))
+        advanceUntilIdle()
+        assertEquals(chrome, viewModel.state.value.chrome)
+
+        viewModel.showControls()
+        assertTrue(viewModel.state.value.barsVisible)
+        viewModel.toggleBars()
+        assertFalse(viewModel.state.value.barsVisible)
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun goToUsesTheLayoutsActiveNumberingTotal() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val viewModel = ReaderViewModel(core, FakePageDecoder(), FakeSharing())
+        val session = open(core, viewModel)
+        advanceUntilIdle()
+        val layout = assertNotNull(session.layout.value)
+        session.layout.value = layout.copy(pages = 10, mainPages = 10, numberedPages = 12)
+        advanceUntilIdle()
+        assertEquals(12, viewModel.state.value.layout?.numberedPages)
+
+        assertFalse(viewModel.goToPage("0"))
+        assertFalse(viewModel.goToPage("13"), "validation uses the active numbering total")
+        assertTrue(viewModel.goToPage("12"))
+        advanceUntilIdle()
+        assertEquals(listOf(12), session.numberedJumps)
         viewModel.viewModelScope.cancel()
     }
 }

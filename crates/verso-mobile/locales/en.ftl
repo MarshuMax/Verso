@@ -459,7 +459,6 @@ settings-page-layout = Page layout
 settings-page-turns = Page turns
 settings-page-screen = Screen
 settings-reading-text-value = { $font } · { $size }
-settings-reading-layout-value = Side margins · { $mm } mm
 settings-tap-zones = Tap zones
 settings-tap-zones-edges = Edges
 settings-tap-zones-left-handed = Left-handed
@@ -882,3 +881,57 @@ import-status-unreadable =
         [one] 1 book couldn't be read yet
        *[other] { $count } books couldn't be read yet
     }
+
+reader-bar-page = Page { $page }
+reader-bar-pages-left =
+    { $count ->
+        [one] { $count } page left
+       *[other] { $count } pages left
+    }
+reader-bar-time-left = { $time } left
+reader-bar-battery = { $percent }%
+reader-bar-change = Change
+reader-bar-open-layout = Open Page layout
+reader-bar-show-controls = Show controls
+
+settings-layout-field-nothing = Nothing
+settings-layout-field-title = Title
+settings-layout-field-author = Author
+settings-layout-field-chapter = Chapter
+settings-layout-field-page = Page
+settings-layout-field-page-total = Page and total
+settings-layout-field-pages-left = Pages left in chapter
+settings-layout-field-chapter-time = Chapter time
+settings-layout-field-book-time = Book time
+settings-layout-field-percentage = Percentage
+settings-layout-field-clock = Clock
+settings-layout-field-battery = Battery
+settings-section-header-footer = Header and footer
+settings-section-progress = Progress
+settings-section-pages = Pages
+settings-layout-header = Header
+settings-layout-footer-left = Footer left
+settings-layout-footer-right = Footer right
+settings-layout-fields-note = While reading, tap a footer item to change it. Hold it to open this page.
+settings-layout-progress-bar = Progress bar
+settings-layout-progress-off = Off
+settings-layout-progress-continuous = Continuous
+settings-layout-progress-chapters = Chapters
+settings-layout-progress-scope = Show progress in
+settings-layout-scope-book = Book
+settings-layout-scope-chapter = Chapter
+settings-layout-marks-note = Chapter marks appear on the whole book bar.
+settings-layout-page-numbers = Page numbers
+settings-layout-page-numbers-screen = Screen pages
+settings-layout-page-numbers-book = Book pages
+settings-layout-page-numbers-note = Book pages are the publisher’s numbers when a book has them. In other books Verso counts pages that stay the same when you change the text size.
+settings-layout-margin-narrow = Narrow
+settings-layout-margin-medium = Medium
+settings-layout-margin-wide = Wide
+settings-layout-no-footer = No footer items
+settings-words-layout-header = header, top, running title, title
+settings-words-layout-footer-left = footer, bottom, left, chapter, clock, battery, page, time left, percentage
+settings-words-layout-footer-right = footer, bottom, right, chapter, clock, battery, page, time left, percentage
+settings-words-layout-progress-bar = progress bar, line, chapter marks
+settings-words-layout-progress-scope = progress bar, whole book, chapter
+settings-words-layout-page-numbers = page numbers, publisher, generated, screen pages, book pages

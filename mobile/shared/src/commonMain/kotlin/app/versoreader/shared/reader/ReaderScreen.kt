@@ -151,6 +151,9 @@ data class ReaderActions(
     val onAnnotationDelete: (AnnotationItem) -> Unit,
     val onGoToPage: (String) -> Boolean,
     val onGoToPercent: (String) -> Boolean,
+    val onFooterCycle: (left: Boolean) -> Unit,
+    val onFooterHold: (left: Boolean) -> Unit,
+    val onShowControls: () -> Unit,
     val onThemeChange: (Theme) -> Unit,
     val onTypeface: () -> Unit,
     val onFontSizeStep: (Int) -> Unit,
@@ -225,7 +228,7 @@ fun ReaderScreen(
     }
     display?.excludeSystemGestures(gestureRects)
     ReadingPaper(theme) {
-        ReaderScreenBody(state, annotations, viewport, actions)
+        ReaderScreenBody(state, annotations, viewport, actions, display)
     }
 }
 
@@ -235,6 +238,7 @@ private fun ReaderScreenBody(
     annotations: ReaderAnnotationUi,
     viewport: ReaderViewport,
     actions: ReaderActions,
+    display: ReaderDisplay?,
 ) {
     val onSlideFrame = actions.onSlideFrame
     val onSlideFinished = actions.onSlideFinished
@@ -581,6 +585,13 @@ private fun ReaderScreenBody(
                 drawBookmarkMark(viewport, bookmarkColor, bookmarkHalo)
             }
         }
+        ReaderFurnitureOverlay(
+            state = state,
+            annotations = annotations,
+            viewport = viewport,
+            actions = actions,
+            display = display,
+        )
         if (showLoading && state.page == null) {
             CircularProgressIndicator(
                 modifier = Modifier
@@ -1048,10 +1059,12 @@ private fun ReaderBars(
                     ) {
                         if (page != null && layout != null) {
                             Text(
-                                text = tr(
-                                    "reader-page-of",
-                                    mapOf("page" to (page.page + 1).toString(), "pages" to layout.pages.toString()),
-                                ),
+                                text = page.label.ifBlank {
+                                    tr(
+                                        "reader-page-of",
+                                        mapOf("page" to (page.page + 1).toString(), "pages" to layout.pages.toString()),
+                                    )
+                                },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,

@@ -289,21 +289,23 @@ impl Session {
             id: self.search.id,
             generation: self.cache.generation,
             query: self.search.query(),
-            matches: core
-                .hits
-                .iter()
-                .map(|hit| SearchMatch {
-                    page: hit.page as u32,
-                    label: self.hidden.point_label(hit.page),
-                    excluded: matches!(self.hidden.page_number(hit.page), PageNumber::Hidden { .. }),
-                    chapter: chapter_title(&self.toc, hit.page).map(|name| name.into_owned()).unwrap_or_default(),
-                    before: hit.before.clone(),
-                    matched: hit.matched.clone(),
-                    after: hit.after.clone(),
-                    start_position: hit.range.start.0.clone(),
-                    end_position: hit.range.end.0.clone(),
-                })
-                .collect(),
+            matches: {
+                let numbering = self.page_numbering();
+                core.hits
+                    .iter()
+                    .map(|hit| SearchMatch {
+                        page: hit.page as u32,
+                        label: numbering.point_label(hit.page, hit.offset).unwrap_or_default(),
+                        excluded: matches!(self.hidden.page_number(hit.page), PageNumber::Hidden { .. }),
+                        chapter: chapter_title(&self.toc, hit.page).map(|name| name.into_owned()).unwrap_or_default(),
+                        before: hit.before.clone(),
+                        matched: hit.matched.clone(),
+                        after: hit.after.clone(),
+                        start_position: hit.range.start.0.clone(),
+                        end_position: hit.range.end.0.clone(),
+                    })
+                    .collect()
+            },
             searching: pending || core.running(),
             done: !pending && (ending || core.status.is_none()),
             limited: core.status == Some(SearchStatus::Limited),
@@ -311,6 +313,15 @@ impl Session {
             pages: core.pages as u32,
             error: core.error.clone(),
         }
+    }
+
+    /// Re-words an active search after page numbering changed.
+    pub(super) fn refresh_search_labels(&mut self) {
+        if !self.search.active() {
+            return;
+        }
+        let snapshot = self.search_snapshot();
+        self.push_search_event(snapshot);
     }
 
     fn cleared_snapshot(&self) -> SearchSnapshot {

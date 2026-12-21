@@ -221,7 +221,7 @@ private fun SearchResultRow(match: SearchMatch, onClick: () -> Unit) {
         Text(
             text = tr(
                 "reader-search-result",
-                mapOf("chapter" to chapter, "page" to (match.page + 1).toString()),
+                mapOf("chapter" to chapter, "page" to match.label.ifBlank { (match.page + 1).toString() }),
             ),
             style = MaterialTheme.typography.labelMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,

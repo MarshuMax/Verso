@@ -89,9 +89,11 @@ import uniffi.verso_mobile.LookupSpan as RustLookupSpan
 import uniffi.verso_mobile.LookupState as RustLookupState
 import uniffi.verso_mobile.MobileException
 import uniffi.verso_mobile.PageLayoutSettings as RustPageLayoutSettings
+import uniffi.verso_mobile.PageNumberSource as RustPageNumberSource
 import uniffi.verso_mobile.ParagraphsMode as RustParagraphsMode
 import uniffi.verso_mobile.PhoneSettings as RustPhoneSettings
 import uniffi.verso_mobile.ProgressLineMode as RustProgressLineMode
+import uniffi.verso_mobile.ProgressScope as RustProgressScope
 import uniffi.verso_mobile.Rotation as RustRotation
 import uniffi.verso_mobile.SizeLimit as RustSizeLimit
 import uniffi.verso_mobile.Stats as RustStats
@@ -2063,6 +2065,8 @@ private fun RustPhoneSettings.toModel() = PhoneSettings(
     volumeButtons = volumeButtons,
     hideNotes = hideNotes,
     skipHidden = skipHidden,
+    progressScope = progressScope.toModel(),
+    pageNumbers = pageNumbers.toModel(),
 )
 
 private fun PhoneSettings.toRust() = RustPhoneSettings(
@@ -2086,6 +2090,8 @@ private fun PhoneSettings.toRust() = RustPhoneSettings(
     volumeButtons = volumeButtons,
     hideNotes = hideNotes,
     skipHidden = skipHidden,
+    progressScope = progressScope.toRust(),
+    pageNumbers = pageNumbers.toRust(),
 )
 
 private fun RustTypographySettings.toModel() = TypographySettings(
@@ -2165,6 +2171,7 @@ private fun RustBarItem.toModel(): BarItem = when (this) {
     RustBarItem.PAGE_IN_CHAPTER -> BarItem.PageInChapter
     RustBarItem.TIME_LEFT_CHAPTER -> BarItem.TimeLeftChapter
     RustBarItem.PERCENT -> BarItem.Percent
+    RustBarItem.PAGE -> BarItem.Page
     RustBarItem.PAGE_TOTAL -> BarItem.PageTotal
     RustBarItem.BOOK_PAGE -> BarItem.BookPage
     RustBarItem.TIME_LEFT_BOOK -> BarItem.TimeLeftBook
@@ -2182,6 +2189,7 @@ private fun BarItem.toRust(): RustBarItem = when (this) {
     BarItem.PageInChapter -> RustBarItem.PAGE_IN_CHAPTER
     BarItem.TimeLeftChapter -> RustBarItem.TIME_LEFT_CHAPTER
     BarItem.Percent -> RustBarItem.PERCENT
+    BarItem.Page -> RustBarItem.PAGE
     BarItem.PageTotal -> RustBarItem.PAGE_TOTAL
     BarItem.BookPage -> RustBarItem.BOOK_PAGE
     BarItem.TimeLeftBook -> RustBarItem.TIME_LEFT_BOOK
@@ -2332,4 +2340,24 @@ private fun ProgressLineMode.toRust(): RustProgressLineMode = when (this) {
     ProgressLineMode.Off -> RustProgressLineMode.OFF
     ProgressLineMode.Top -> RustProgressLineMode.TOP
     ProgressLineMode.Bottom -> RustProgressLineMode.BOTTOM
+}
+
+private fun RustProgressScope.toModel(): ProgressScope = when (this) {
+    RustProgressScope.BOOK -> ProgressScope.Book
+    RustProgressScope.CHAPTER -> ProgressScope.Chapter
+}
+
+private fun ProgressScope.toRust(): RustProgressScope = when (this) {
+    ProgressScope.Book -> RustProgressScope.BOOK
+    ProgressScope.Chapter -> RustProgressScope.CHAPTER
+}
+
+private fun RustPageNumberSource.toModel(): PageNumberSource = when (this) {
+    RustPageNumberSource.SCREEN -> PageNumberSource.Screen
+    RustPageNumberSource.BOOK -> PageNumberSource.Book
+}
+
+private fun PageNumberSource.toRust(): RustPageNumberSource = when (this) {
+    PageNumberSource.Screen -> RustPageNumberSource.SCREEN
+    PageNumberSource.Book -> RustPageNumberSource.BOOK
 }

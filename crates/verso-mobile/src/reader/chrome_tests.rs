@@ -1,0 +1,258 @@
+//! Phone page layout and reading furniture over the real engine: fresh
+//! numbering across footer, Contents and Go-to, time fallback and a stable
+//! passage across an intentional relayout.
+
+use std::time::{Duration, Instant};
+
+use verso_core::document::StablePages;
+use verso_core::lock::MutexExt;
+use verso_core::page_layout::PageNumbers;
+
+use super::tests::{Shelf, wait};
+use super::{Phase, ReaderSession};
+use crate::reader::types::{ReaderChrome, ReaderContents, ReaderEvent, ReaderLayout, ReaderPage};
+use crate::settings::PageNumberSource;
+
+struct Settled {
+    layout: ReaderLayout,
+    contents: ReaderContents,
+    chrome: ReaderChrome,
+}
+
+fn settle(session: &ReaderSession) -> Settled {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let (mut layout, mut contents, mut page, mut chrome): (
+        Option<ReaderLayout>,
+        Option<ReaderContents>,
+        Option<ReaderPage>,
+        Option<ReaderChrome>,
+    ) = (None, None, None, None);
+    loop {
+        for event in session.drain().unwrap() {
+            match event {
+                ReaderEvent::Layout { layout: l } => layout = Some(l),
+                ReaderEvent::Contents { contents: c } => contents = Some(c),
+                ReaderEvent::Page { page: p } => page = Some(p),
+                ReaderEvent::Chrome { chrome: c } => chrome = Some(c),
+                _ => {}
+            }
+        }
+        let ready = {
+            let s = session.state.lock_unpoisoned();
+            s.phase == Phase::Open
+                && !s.laying_out
+                && s.announced.is_some()
+                && (s.fixed || s.text.is_some())
+                && !s.contents_pending
+        };
+        if ready && layout.is_some() && contents.is_some() && chrome.is_some() {
+            // Drain anything queued by the same reply that made the state ready.
+            for event in session.drain().unwrap() {
+                match event {
+                    ReaderEvent::Layout { layout: l } => layout = Some(l),
+                    ReaderEvent::Contents { contents: c } => contents = Some(c),
+                    ReaderEvent::Page { page: p } => page = Some(p),
+                    ReaderEvent::Chrome { chrome: c } => chrome = Some(c),
+                    _ => {}
+                }
+            }
+            let _ = page;
+            return Settled { layout: layout.unwrap(), contents: contents.unwrap(), chrome: chrome.unwrap() };
+        }
+        assert!(Instant::now() < deadline, "timed out settling furniture");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+fn last_chrome(events: &[ReaderEvent]) -> Option<ReaderChrome> {
+    events.iter().rev().find_map(|event| match event {
+        ReaderEvent::Chrome { chrome } => Some(chrome.clone()),
+        _ => None,
+    })
+}
+
+fn last_layout(events: &[ReaderEvent]) -> Option<ReaderLayout> {
+    events.iter().rev().find_map(|event| match event {
+        ReaderEvent::Layout { layout } => Some(layout.clone()),
+        _ => None,
+    })
+}
+
+fn last_contents(events: &[ReaderEvent]) -> Option<ReaderContents> {
+    events.iter().rev().find_map(|event| match event {
+        ReaderEvent::Contents { contents } => Some(contents.clone()),
+        _ => None,
+    })
+}
+
+#[test]
+fn publisher_pages_agree_across_footer_contents_and_go_to() {
+    let shelf = Shelf::new(&["page-list.epub"]);
+    let mut settings = shelf.app.settings().unwrap();
+    settings.page_numbers = PageNumberSource::Book;
+    shelf.app.update_settings(settings).unwrap();
+    let session = shelf.open("page-list.epub");
+    let s = settle(&session);
+    assert_eq!(s.layout.numbered_pages, 12, "publisher map total");
+    let map = session.state.lock_unpoisoned().page_map.clone();
+    assert!(!map.is_empty());
+    for entry in &s.contents.entries {
+        let expected = map.point_label(PageNumbers::Book, entry.page as usize).unwrap_or_default();
+        assert_eq!(entry.label, expected, "\"{}\" uses the active publisher numbering", entry.title);
+    }
+    assert_eq!(s.chrome.page_label, map.point_label(PageNumbers::Book, s.chrome.page as usize).unwrap_or_default());
+
+    // Pick a contents entry with a plain numeric publisher page, then Go to
+    // that same book page and check the bar, page and Contents agree.
+    let entry = s
+        .contents
+        .entries
+        .iter()
+        .find(|e| e.label.parse::<u32>().is_ok_and(|n| (1..=12).contains(&n)))
+        .expect("a numbered contents entry");
+    let number: u32 = entry.label.parse().unwrap();
+    let expected_page = map.screen_page_for_number(number).unwrap();
+    assert!(session.go_to_numbered_page(number).unwrap());
+    let events = wait(&session, |event| match event {
+        ReaderEvent::Chrome { chrome } => chrome.page as usize == expected_page,
+        _ => false,
+    });
+    let chrome = last_chrome(&events).unwrap();
+    assert_eq!(chrome.page_label, number.to_string());
+    assert_eq!(chrome.page_total_label, format!("{number} / 12"));
+    let page = events.iter().rev().find_map(|event| match event {
+        ReaderEvent::Page { page } if page.page as usize == expected_page => Some(page.clone()),
+        _ => None,
+    });
+    assert_eq!(page.unwrap().label, chrome.page_total_label);
+
+    // Switching back to screen pages changes labels, Contents, layout total
+    // and Go-to without a relayout.
+    let generation = s.layout.generation;
+    let mut settings = shelf.app.settings().unwrap();
+    settings.page_numbers = PageNumberSource::Screen;
+    shelf.app.update_settings(settings).unwrap();
+    assert!(!session.settings_changed().unwrap(), "numbering relabels without a relayout");
+    let events = wait(&session, |event| match event {
+        ReaderEvent::Layout { layout } => layout.generation == generation && layout.numbered_pages != 12,
+        _ => false,
+    });
+    assert_eq!(last_layout(&events).unwrap().generation, generation, "numbering does not relayout");
+    let layout = last_layout(&events).unwrap();
+    let main = layout.main_pages;
+    assert_eq!(layout.numbered_pages, main);
+    let contents = last_contents(&events).unwrap();
+    let expecting = |screen: usize| {
+        let s = session.state.lock_unpoisoned();
+        s.hidden.point_label(screen)
+    };
+    for entry in &contents.entries {
+        assert_eq!(entry.label, expecting(entry.page as usize));
+    }
+    let chrome_after = last_chrome(&events).unwrap();
+    assert_eq!(chrome_after.generation, generation);
+    let expected_screen = {
+        let state = session.state.lock_unpoisoned();
+        state.hidden.main_page(2, state.pages)
+    };
+    assert!(session.go_to_numbered_page(3).unwrap());
+    let events = wait(
+        &session,
+        |event| matches!(event, ReaderEvent::Chrome { chrome } if chrome.page as usize == expected_screen),
+    );
+    let chrome = last_chrome(&events).unwrap();
+    assert_eq!(chrome.page_label, "3");
+    assert!(chrome.page_total_label.starts_with("3 / "), "screen bar label: {}", chrome.page_total_label);
+    assert!(chrome.page_total_label.ends_with(&format!(" / {main}")));
+}
+
+#[test]
+fn generated_pages_agree_and_keep_the_passage_across_relayout() {
+    let shelf = Shelf::new(&["reader.epub"]);
+    let mut settings = shelf.app.settings().unwrap();
+    settings.page_numbers = PageNumberSource::Book;
+    shelf.app.update_settings(settings).unwrap();
+    let session = shelf.open("reader.epub");
+    let s = settle(&session);
+    let total = s.layout.numbered_pages;
+    assert!(total > 2, "generated total {total}");
+    let stable = {
+        let state = session.state.lock_unpoisoned();
+        let text = state.text.as_ref().unwrap();
+        StablePages { length: text.length, chars: state.applied.page_chars }
+    };
+    assert_eq!(u64::from(total), stable.total());
+    assert!(s.chrome.page_total_label.ends_with(&format!(" / {total}")), "{}", s.chrome.page_total_label);
+    // Time fallback without measured speed: ceil(pages left * 1.5).
+    assert_eq!(s.chrome.chapter_minutes, (s.chrome.pages_left_chapter * 3).div_ceil(2));
+    assert_eq!(s.chrome.book_minutes, (s.chrome.pages_left_book * 3).div_ceil(2));
+    // Contents labels come from each entry's text offset in the same numbering.
+    {
+        let state = session.state.lock_unpoisoned();
+        let text = state.text.as_ref().unwrap();
+        for entry in &s.contents.entries {
+            let offset = text.starts.get(&entry.position).copied().unwrap_or(0);
+            assert_eq!(entry.label, stable.point_label(offset), "\"{}\" generated label", entry.title);
+        }
+    }
+    // The last numbered page lands on the last screen page and reads the total.
+    assert!(session.go_to_numbered_page(total).unwrap());
+    let events = wait(&session, |event| matches!(event, ReaderEvent::Chrome { .. }));
+    let last = last_chrome(&events).unwrap();
+    assert_eq!(last.page_label, total.to_string());
+    assert_eq!(last.page_total_label, format!("{total} / {total}"));
+    let page = events.iter().rev().find_map(|event| match event {
+        ReaderEvent::Page { page } => Some(page.clone()),
+        _ => None,
+    });
+    if let Some(page) = page {
+        assert_eq!(page.label, format!("{total} / {total}"));
+    }
+
+    assert!(session.go_to_numbered_page(1).unwrap());
+    let events = wait(&session, |event| matches!(event, ReaderEvent::Chrome { .. }));
+    let first = last_chrome(&events).unwrap();
+    assert_eq!(first.page_label, "1");
+    assert!(first.page_total_label.starts_with("1 / "));
+
+    // Move to a middle generated page and change margins: the passage stays
+    // put and its generated page label is layout-independent.
+    let target = (total / 2).max(2);
+    assert!(session.go_to_numbered_page(target).unwrap());
+    let events = wait(&session, |event| matches!(event, ReaderEvent::Chrome { .. }));
+    let before = last_chrome(&events).unwrap();
+    assert_eq!(before.page_label, target.to_string(), "Go to lands on that book page");
+    let anchor_before = session.state.lock_unpoisoned().anchor.0.clone();
+    assert!(!anchor_before.is_empty());
+    let mut settings = shelf.app.settings().unwrap();
+    settings.page_layout.margins_sides = 10;
+    settings.page_layout.margins_top = 10;
+    settings.page_layout.margins_bottom = 10;
+    shelf.app.update_settings(settings).unwrap();
+    assert!(session.settings_changed().unwrap(), "margins relayout the text");
+    let events = wait(&session, |event| match event {
+        ReaderEvent::Chrome { chrome } => chrome.generation > before.generation,
+        _ => false,
+    });
+    let after = last_chrome(&events).unwrap();
+    assert_eq!(after.generation, s.layout.generation + 1);
+    assert!(after.page_total_label.ends_with(&format!(" / {total}")));
+    assert_eq!(after.chapter, before.chapter, "the passage stays in its chapter");
+    assert!(
+        after
+            .page_label
+            .parse::<u32>()
+            .ok()
+            .zip(before.page_label.parse::<u32>().ok())
+            .is_some_and(|(a, b)| a.abs_diff(b) <= 1),
+        "generated page near the same passage: before={} after={}",
+        before.page_label,
+        after.page_label
+    );
+    // The anchor saved before the relayout still lands inside the page now shown.
+    session.go_to_position(anchor_before).unwrap();
+    let landed = wait(&session, |event| matches!(event, ReaderEvent::Chrome { .. }));
+    let landed_chrome = last_chrome(&landed).unwrap();
+    assert_eq!(landed_chrome.generation, after.generation);
+    assert_eq!(landed_chrome.page, after.page, "the anchored passage stayed on this page");
+}

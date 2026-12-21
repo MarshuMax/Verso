@@ -377,6 +377,26 @@ impl PageMap {
         (!label.is_empty()).then_some(label)
     }
 
+    /// The screen page that reads book number `number` in this publisher map:
+    /// the first marker whose cleaned numeric label is at least `number`, or
+    /// the last marker's page when none is. `None` for an empty map, a map
+    /// with no numeric label, or `number == 0`.
+    pub fn screen_page_for_number(&self, number: u32) -> Option<usize> {
+        if number == 0 {
+            return None;
+        }
+        let mut any_numeric = false;
+        for entry in &self.entries {
+            if let Ok(label) = clean_label(&entry.label).parse::<u32>() {
+                any_numeric = true;
+                if label >= number {
+                    return Some(entry.page);
+                }
+            }
+        }
+        any_numeric.then(|| self.entries.last().map(|entry| entry.page)).flatten()
+    }
+
     /// Label for the current reading position (Contents header, Reader Menu):
     /// `"N / total"` in `Screen` mode or with an empty map; `format_bar`
     /// (`"12–13 / 340"` or `"iv"`, `None` before the first marker) in `Book`

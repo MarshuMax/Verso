@@ -1,0 +1,324 @@
+package app.versoreader.shared.reader
+
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.TextUnit
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import app.versoreader.shared.core.PageLayoutSettings
+import app.versoreader.shared.core.ProgressLineMode
+import app.versoreader.shared.core.ProgressScope
+import app.versoreader.shared.core.ReaderChrome
+import app.versoreader.shared.core.Strings
+import app.versoreader.shared.i18n.LocalStrings
+import app.versoreader.shared.settings.ProgressBarStyle
+import app.versoreader.shared.settings.ProgressTrack
+import app.versoreader.shared.settings.ReaderBarField
+import app.versoreader.shared.settings.footerLeftField
+import app.versoreader.shared.settings.footerRightField
+import app.versoreader.shared.settings.headerField
+import app.versoreader.shared.settings.progressBarStyle
+import app.versoreader.shared.settings.readerBarText
+import kotlinx.coroutines.withTimeoutOrNull
+
+/** Long-press time on a footer field: the prototype's 520 ms. */
+internal const val FOOTER_HOLD_MS = 520L
+
+/** Millimetres to density-independent pixels at the baseline 160 dp per inch. */
+private const val MM_TO_DP = 160f / 25.4f
+
+/** Millimetres the engine keeps for a bar and for a progress line without and with chapter marks (core `page_layout`). */
+private const val BAR_MM = 3f
+private const val LINE_MM = 0.5f
+private const val TICK_MM = 1.2f
+
+/** Margins the engine gives PDFs and comics instead of the reader's. */
+private const val FIXED_MARGIN_MM = 2
+private const val FIXED_SIDE_MM = 3
+
+/** Half the height of a furniture text line, with a little air. */
+internal const val FURNITURE_TEXT_HALF_DP = 11f
+
+/** Where the furniture is centred, in dp from its screen edge, and the room the engine kept free of text. */
+internal data class FurniturePlacement(
+    val side: Float,
+    val headerCenter: Float,
+    val footerRoom: Float,
+    val footerCenter: Float,
+    val lineCenter: Float,
+)
+
+/** Keeps the furniture inside the room the engine reserved, whatever the margins and format. */
+internal fun furniturePlacement(layout: PageLayoutSettings, fixed: Boolean): FurniturePlacement {
+    val side = if (fixed) FIXED_SIDE_MM else layout.marginsSides
+    val top = if (fixed) FIXED_MARGIN_MM else layout.marginsTop
+    val bottom = if (fixed) FIXED_MARGIN_MM else layout.marginsBottom
+    val line = when {
+        layout.progress != ProgressLineMode.Bottom -> 0f
+        layout.chapterMarks -> TICK_MM
+        else -> LINE_MM
+    }
+    val room = (bottom + (if (layout.bottom.on) BAR_MM else 0f) + line) * MM_TO_DP
+    val footer = room - FURNITURE_TEXT_HALF_DP - 3f
+    val lineCenter = if (layout.bottom.on) (footer - FURNITURE_TEXT_HALF_DP + 2f) / 2f else room / 2f
+    return FurniturePlacement(
+        side = side * MM_TO_DP,
+        headerCenter = maxOf((top + BAR_MM) / 2f * MM_TO_DP, FURNITURE_TEXT_HALF_DP),
+        footerRoom = room,
+        footerCenter = footer,
+        lineCenter = lineCenter.coerceIn(3f, 16f),
+    )
+}
+
+/**
+ * The persistent header, footer fields and progress line of the phone reader.
+ * It sits over the page in the margins the engine reserved, hides under any
+ * temporary overlay, cycles a footer field on tap and opens Page layout on hold.
+ */
+@Composable
+internal fun ReaderFurnitureOverlay(
+    state: ReaderUiState,
+    annotations: ReaderAnnotationUi,
+    viewport: ReaderViewport,
+    actions: ReaderActions,
+    display: ReaderDisplay?,
+) {
+    val layout = state.layout ?: return
+    val chrome = state.chrome?.takeIf { it.generation == layout.generation } ?: return
+    val settings = state.settings ?: return
+    val shownPage = state.slide?.to?.page ?: state.page?.page ?: return
+    if (shownPage.generation != layout.generation) return
+    val hidden = state.barsVisible || state.sheet != null || state.search != null ||
+        state.footnote != null || state.lookup != null || state.externalLink != null ||
+        state.viewer != null || annotations.selection != null || annotations.selectionMenu ||
+        annotations.highlightMenu != null || annotations.noteEditor != null || annotations.bookmarkConfirm
+    if (hidden) return
+
+    val strings = LocalStrings.current
+    val ink = MaterialTheme.colorScheme.onBackground
+    val fields = listOf(settings.headerField, settings.footerLeftField, settings.footerRightField)
+    val clockText = if (ReaderBarField.Clock in fields) display?.clockText().orEmpty() else ""
+    val batteryPercent = if (ReaderBarField.Battery in fields) display?.batteryPercent() else null
+    val density = LocalDensity.current
+    val start = with(density) { viewport.left.toDp() }
+    val top = with(density) { viewport.top.toDp() }
+    val end = with(density) { viewport.right.toDp() }
+    val bottom = with(density) { viewport.bottom.toDp() }
+    val place = furniturePlacement(settings.pageLayout, layout.fixed)
+    val sideMargin = place.side.dp
+    // The room is in millimetres, so larger system text only grows as far as it fits.
+    val textSize = (12f * density.fontScale.coerceAtMost(1.3f) / density.fontScale).sp
+    val header = settings.headerField
+    val headerText = if (header == ReaderBarField.Nothing) {
+        ""
+    } else {
+        readerBarText(header, chrome, strings, clockText, batteryPercent)
+    }
+    val latestActions = rememberUpdatedState(actions)
+
+    Box(Modifier.fillMaxSize().padding(start = start, top = top, end = end, bottom = bottom)) {
+        if (headerText.isNotEmpty()) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
+                    .padding(start = sideMargin, end = sideMargin)
+                    .height((place.headerCenter * 2f).dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = headerText,
+                    color = ink.copy(alpha = 0.75f),
+                    fontSize = textSize,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        }
+        if (settings.progressBarStyle != ProgressBarStyle.Off) {
+            val book = settings.progressScope == ProgressScope.Book
+            val fraction = (if (book) chrome.bookProgress else chrome.chapterProgress) / 10_000f
+            val showTicks = book && settings.progressBarStyle == ProgressBarStyle.Chapters
+            val showControls = strings.t("reader-bar-show-controls")
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .padding(horizontal = sideMargin)
+                    .height((place.lineCenter * 2f).dp)
+                    .semantics(mergeDescendants = true) {
+                        role = Role.Button
+                        contentDescription = showControls
+                        onClick { latestActions.value.onShowControls(); true }
+                    }
+                    .pointerInput(Unit) {
+                        detectTapGestures { latestActions.value.onShowControls() }
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                ProgressTrack(
+                    fraction = fraction,
+                    ticks = if (showTicks) chrome.ticks else emptyList(),
+                    trackColor = ink.copy(alpha = 0.18f),
+                    fillColor = ink.copy(alpha = 0.80f),
+                    rtl = layout.rtl,
+                )
+            }
+        }
+        val leftField = settings.footerLeftField
+        val rightField = settings.footerRightField
+        if (leftField != ReaderBarField.Nothing || rightField != ReaderBarField.Nothing) {
+            // The touch target is taller than the room: it starts above the
+            // progress line and reaches a little over the page.
+            val slotBottom = minOf(place.footerCenter - FURNITURE_TEXT_HALF_DP, place.lineCenter * 2f).coerceAtLeast(0f)
+            Row(
+                Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .padding(start = sideMargin, end = sideMargin, bottom = slotBottom.dp),
+            ) {
+                listOf(leftField to true, rightField to false).forEach { (field, left) ->
+                    FooterSlot(
+                        field = field,
+                        left = left,
+                        chrome = chrome,
+                        strings = strings,
+                        clockText = clockText,
+                        batteryPercent = batteryPercent,
+                        ink = ink,
+                        textSize = textSize,
+                        textBottom = (place.footerCenter - FURNITURE_TEXT_HALF_DP - slotBottom).dp,
+                        onCycle = { latestActions.value.onFooterCycle(left) },
+                        onHold = { latestActions.value.onFooterHold(left) },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FooterSlot(
+    field: ReaderBarField,
+    left: Boolean,
+    chrome: ReaderChrome,
+    strings: Strings,
+    clockText: String,
+    batteryPercent: Int?,
+    ink: Color,
+    textSize: TextUnit,
+    textBottom: Dp,
+    onCycle: () -> Unit,
+    onHold: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    if (field == ReaderBarField.Nothing) {
+        Box(modifier.heightIn(min = 48.dp))
+        return
+    }
+    val text = readerBarText(field, chrome, strings, clockText, batteryPercent)
+    val latestOnCycle = rememberUpdatedState(onCycle)
+    val latestOnHold = rememberUpdatedState(onHold)
+    val cycleLabel = strings.t("reader-bar-change")
+    val holdLabel = strings.t("reader-bar-open-layout")
+    Box(
+        modifier = modifier
+            .heightIn(min = 48.dp)
+            .semantics(mergeDescendants = true) {
+                role = Role.Button
+                if (text.isNotEmpty()) contentDescription = text
+                onClick(label = cycleLabel) {
+                    latestOnCycle.value()
+                    true
+                }
+                customActions = listOf(
+                    CustomAccessibilityAction(holdLabel) {
+                        latestOnHold.value()
+                        true
+                    },
+                )
+            }
+            .pointerInput(left, field) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    down.consume()
+                    var tapped = false
+                    var moved = false
+                    val completed = withTimeoutOrNull(FOOTER_HOLD_MS) {
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                            if (!change.pressed) {
+                                tapped = true
+                                change.consume()
+                                break
+                            }
+                            if ((change.position - down.position).getDistance() > viewConfiguration.touchSlop) {
+                                moved = true
+                                break
+                            }
+                        }
+                        true
+                    }
+                    when {
+                        completed == null -> {
+                            latestOnHold.value()
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                change.consume()
+                                if (!change.pressed) break
+                            }
+                        }
+                        tapped && !moved -> latestOnCycle.value()
+                    }
+                }
+            },
+        contentAlignment = Alignment.BottomCenter,
+    ) {
+        Box(
+            Modifier.fillMaxWidth().padding(bottom = textBottom).height((FURNITURE_TEXT_HALF_DP * 2f).dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = text,
+                color = ink.copy(alpha = 0.75f),
+                fontSize = textSize,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = if (left) TextAlign.Start else TextAlign.End,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+    }
+}

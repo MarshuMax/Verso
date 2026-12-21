@@ -7,12 +7,12 @@ use verso_core::document::{ThemeColors, book_is_rtl};
 use verso_core::gfx::Color;
 use verso_core::library::PageProgression;
 use verso_core::library::format::BookFormat;
-use verso_core::page_layout::PageLayout;
+use verso_core::page_layout::{PageLayout, PageNumbers};
 use verso_core::reader::PageCache;
 
 use super::types::{ReaderEvent, ReaderLayout, ReaderScreen, ReadingDirection, argb, theme_colors};
 use super::{Phase, Session};
-use crate::settings::{SettingsFile, Theme};
+use crate::settings::{ProgressScope, SettingsFile, Theme};
 
 /// Pages the cache has room for: the target and the ones beside it.
 const CACHED_PAGES: usize = 3;
@@ -23,6 +23,9 @@ pub(super) struct TextSettings {
     pub(super) typography: Typography,
     pub(super) page_layout: PageLayout,
     pub(super) theme: Theme,
+    pub(super) progress_scope: ProgressScope,
+    pub(super) page_numbers: PageNumbers,
+    pub(super) page_chars: u32,
 }
 
 impl TextSettings {
@@ -31,6 +34,9 @@ impl TextSettings {
             typography: settings.typography.clone(),
             page_layout: settings.page_layout.clone(),
             theme: settings.reading_theme(app_dark),
+            progress_scope: settings.progress_scope,
+            page_numbers: settings.page_numbers.into(),
+            page_chars: settings.page_chars,
         }
     }
 }
@@ -98,6 +104,7 @@ impl Session {
             authors: self.metadata.authors.clone(),
             pages: self.pages as u32,
             main_pages: self.hidden.main_total(self.pages) as u32,
+            numbered_pages: self.numbered_pages(),
             columns: self.columns,
             fixed: self.fixed,
             rtl: self.turns_rtl(),
@@ -188,11 +195,20 @@ impl Session {
                 || now.theme != before.theme
                 || now.page_layout.moves_text(&before.page_layout, width, height, font_px, self.book_rtl())
         };
+        let numbering_changed = before.page_numbers != now.page_numbers || before.page_chars != now.page_chars;
+        let chrome_changed = before.page_layout.top.slots != now.page_layout.top.slots
+            || before.page_layout.bottom.slots != now.page_layout.bottom.slots
+            || before.progress_scope != now.progress_scope;
         let default_changed = std::mem::replace(&mut self.hide_notes_default, file.hide_notes) != file.hide_notes;
         let skip_changed = std::mem::replace(&mut self.skip_hidden, file.skip_hidden) != file.skip_hidden;
         if moves {
             self.relayout();
             return true;
+        }
+        if numbering_changed {
+            self.announce_numbering();
+        } else if chrome_changed {
+            self.emit_chrome();
         }
         if self.hide_notes.is_none() && default_changed {
             let main_before = self.hidden.main_total(self.pages);

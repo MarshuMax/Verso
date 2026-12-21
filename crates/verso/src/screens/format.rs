@@ -157,6 +157,7 @@ pub fn bar_item_label(item: BarItem, l10n: L10n) -> Cow<'static, str> {
         BarItem::PageInChapter => "bar-item-page-in-chapter",
         BarItem::TimeLeftChapter => "bar-item-time-left-chapter",
         BarItem::Percent => "bar-item-percent",
+        BarItem::Page => "bar-item-page",
         BarItem::PageTotal => "bar-item-page-total",
         BarItem::BookPage => "bar-item-book-page",
         BarItem::TimeLeftBook => "bar-item-time-left-book",

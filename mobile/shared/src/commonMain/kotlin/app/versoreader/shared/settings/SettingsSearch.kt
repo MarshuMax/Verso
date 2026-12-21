@@ -159,6 +159,7 @@ internal fun searchHighlight(name: String, tokens: List<String>): List<SearchTex
 internal fun SettingRow.searchValue(strings: Strings): String = when (this) {
     is SettingPageRow -> value?.resolve(strings) ?: hint?.resolve(strings).orEmpty()
     is SettingChoice -> options.firstOrNull { it.value == selected }?.name?.resolve(strings) ?: selected
+    is SettingSelect -> options.firstOrNull { it.value == selected }?.name?.resolve(strings) ?: selected
     is SettingRange -> strings.fmt(valueKey, mapOf(valueArg to value.toString()))
     is SettingStepper -> strings.fmt(valueKey, mapOf(valueArg to value.toString()))
     is SettingSwitch -> strings.t(if (checked) "settings-switch-on" else "settings-switch-off")
@@ -166,7 +167,7 @@ internal fun SettingRow.searchValue(strings: Strings): String = when (this) {
     is SettingLink -> hint?.resolve(strings) ?: url
     is SettingAction -> value?.resolve(strings) ?: hint?.resolve(strings).orEmpty()
     is SettingFolder -> hint?.resolve(strings).orEmpty()
-    is SettingHeading, is SettingNote, is SettingParagraph -> ""
+    is SettingHeading, is SettingNote, is SettingParagraph, is SettingPreview -> ""
 }
 
 internal fun settingsSearchEntries(
@@ -237,9 +238,9 @@ internal fun settingsSearchEntries(
                     is SettingsTarget.Page -> addPage(target.page, childPath, groupIcon, row)
                     SettingsTarget.Dictionaries -> pageEntry(target, row.name, row, childPath, groupIcon)
                 }
-                is SettingHeading, is SettingNote, is SettingParagraph -> Unit
-                is SettingChoice, is SettingRange, is SettingStepper, is SettingSwitch, is SettingInfo, is SettingLink,
-                is SettingAction, is SettingFolder,
+                is SettingHeading, is SettingNote, is SettingParagraph, is SettingPreview -> Unit
+                is SettingChoice, is SettingSelect, is SettingRange, is SettingStepper, is SettingSwitch, is SettingInfo,
+                is SettingLink, is SettingAction, is SettingFolder,
                 -> rowEntry(page, row, childPath, groupIcon)
             }
         }

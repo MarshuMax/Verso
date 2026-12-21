@@ -4,6 +4,7 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -18,6 +19,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -26,11 +28,14 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -50,6 +55,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
@@ -91,6 +97,7 @@ import app.versoreader.shared.i18n.isolateBidi
 import app.versoreader.shared.i18n.safeDisplayName
 import app.versoreader.shared.i18n.tr
 import app.versoreader.shared.imports.importErrorSpec
+import app.versoreader.shared.reader.ReaderDisplay
 import kotlinx.coroutines.delay
 
 /** What the Settings screen asks of its view model. */
@@ -114,6 +121,7 @@ class SettingsActions(
 )
 
 /** Renders any settings page from its plain row data. */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun SettingsScreen(
     page: SettingsPage,
@@ -125,6 +133,9 @@ fun SettingsScreen(
     version: String = "",
     mark: SettingsMark? = null,
     discovery: DiscoverySettings = DiscoverySettings(),
+    preview: PageLayoutPreviewData? = null,
+    display: ReaderDisplay? = null,
+    appDark: Boolean = false,
 ) {
     val strings = LocalStrings.current
     val data = remember(page, settings, fonts, origin, language, version, strings, discovery) {
@@ -236,22 +247,45 @@ fun SettingsScreen(
                             )
                         }
                     }
-                    itemsIndexed(data.rows, key = { _, row -> row.id }) { index, row ->
-                        val tinted = row.id == tintRowId
-                        val tint = if (tinted) Modifier.drawBehind {
-                            drawRoundRect(
-                                color = tintColor.copy(alpha = tintAlpha.value),
-                                topLeft = Offset(-10.dp.toPx(), 0f),
-                                size = Size(size.width + 20.dp.toPx(), size.height),
-                                cornerRadius = CornerRadius(14.dp.toPx()),
-                            )
-                        } else Modifier
-                        Column {
-                            Column(Modifier.fillMaxWidth().then(tint)) {
-                                SettingRowView(row, actions, onFolderMenu = { folderMenu = it })
+                    data.rows.forEachIndexed { index, row ->
+                        if (row is SettingPreview) {
+                            if (settings != null) {
+                                val fields = listOf(settings.headerField, settings.footerLeftField, settings.footerRightField)
+                                stickyHeader(key = row.id) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .background(MaterialTheme.colorScheme.background),
+                                    ) {
+                                        PageLayoutPreview(
+                                            settings = settings,
+                                            preview = preview,
+                                            appDark = appDark,
+                                            clockText = if (ReaderBarField.Clock in fields) display?.clockText().orEmpty() else "",
+                                            batteryPercent = if (ReaderBarField.Battery in fields) display?.batteryPercent() else null,
+                                        )
+                                    }
+                                }
                             }
-                            if (row is SettingPageRow && index != data.rows.lastIndex) {
-                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                        } else {
+                            item(key = row.id) {
+                                val tinted = row.id == tintRowId
+                                val tint = if (tinted) Modifier.drawBehind {
+                                    drawRoundRect(
+                                        color = tintColor.copy(alpha = tintAlpha.value),
+                                        topLeft = Offset(-10.dp.toPx(), 0f),
+                                        size = Size(size.width + 20.dp.toPx(), size.height),
+                                        cornerRadius = CornerRadius(14.dp.toPx()),
+                                    )
+                                } else Modifier
+                                Column {
+                                    Column(Modifier.fillMaxWidth().then(tint)) {
+                                        SettingRowView(row, actions, onFolderMenu = { folderMenu = it })
+                                    }
+                                    if (row is SettingPageRow && index != data.rows.lastIndex) {
+                                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                                    }
+                                }
                             }
                         }
                     }
@@ -351,6 +385,8 @@ private fun SettingRowView(
             )
         }
         is SettingChoice -> ChoiceRow(row, strings, actions)
+        is SettingSelect -> SelectRow(row, strings, actions)
+        is SettingPreview -> Unit
         is SettingRange -> {
             VersoRange(
                 label = row.name.resolve(strings),
@@ -445,6 +481,68 @@ private fun SettingRowView(
             action = RowAction(tr("discovery-folder-actions")) { onFolderMenu(row) },
             onClick = { onFolderMenu(row) },
         )
+    }
+}
+
+@Composable
+private fun SelectRow(row: SettingSelect, strings: Strings, actions: SettingsActions) {
+    var open by remember { mutableStateOf(false) }
+    val selectedText = row.options.firstOrNull { it.value == row.selected }?.name?.resolve(strings) ?: row.selected
+    Row(
+        modifier = Modifier.fillMaxWidth().heightIn(min = 54.dp).padding(vertical = 3.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = row.name.resolve(strings),
+            style = MaterialTheme.typography.titleMedium,
+            modifier = Modifier.weight(1f),
+        )
+        Box {
+            Surface(
+                onClick = { open = true },
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.secondaryContainer,
+                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                modifier = Modifier.heightIn(min = 48.dp).widthIn(max = 220.dp),
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = selectedText,
+                        style = MaterialTheme.typography.bodyMedium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    Icon(
+                        imageVector = VersoIcons.ChevronRight,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp).graphicsLayer { rotationZ = 90f },
+                    )
+                }
+            }
+            DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+                row.options.forEach { option ->
+                    val selected = option.value == row.selected
+                    DropdownMenuItem(
+                        text = { Text(option.name.resolve(strings)) },
+                        leadingIcon = if (selected) {
+                            { Icon(VersoIcons.Check, contentDescription = null) }
+                        } else {
+                            null
+                        },
+                        onClick = {
+                            open = false
+                            actions.onChoice(row.id, option.value)
+                        },
+                    )
+                }
+            }
+        }
     }
 }
 
@@ -579,7 +677,11 @@ private fun ChoiceRow(row: SettingChoice, strings: Strings, actions: SettingsAct
         }
         else -> {
             val selected = row.options.firstOrNull { it.value == row.selected } ?: row.options.firstOrNull() ?: return
-            VersoControlLabel(row.name.resolve(strings), Modifier.padding(top = 12.dp, bottom = 4.dp))
+            if (!row.bare) {
+                VersoControlLabel(row.name.resolve(strings), Modifier.padding(top = 12.dp, bottom = 4.dp))
+            } else {
+                Spacer(Modifier.padding(top = 4.dp))
+            }
             VersoChoices(row.options, selected, labels::getValue, select)
         }
     }

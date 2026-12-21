@@ -75,6 +75,8 @@ pub struct ReaderLayout {
     pub pages: u32,
     /// Pages that count toward progress (main pages) in this layout.
     pub main_pages: u32,
+    /// Pages in the active page numbering (screen pages, or publisher/generated book pages).
+    pub numbered_pages: u32,
     /// Book pages side by side on each page: 2 with two pages, else 1.
     pub columns: u32,
     /// A PDF or comic: text settings and themes don't apply.
@@ -91,6 +93,37 @@ pub struct ReaderLayout {
     /// The colours pages are drawn in, as 0xAARRGGBB.
     pub text_color: u32,
     pub background_color: u32,
+}
+
+/// Values for the phone's reading furniture: header and footer items, both
+/// progress fractions, chapter ticks and time left. Kotlin words and lays them out.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct ReaderChrome {
+    pub generation: u64,
+    pub title: String,
+    pub authors: String,
+    pub chapter: String,
+    /// Current raw screen page (0-based) and the layout's page count.
+    pub page: u32,
+    pub pages: u32,
+    /// The current page's number in the active numbering, and page and total.
+    pub page_label: String,
+    pub page_total_label: String,
+    /// The current page's place in its chapter, and the chapter's main page count.
+    pub chapter_page: u32,
+    pub chapter_pages: u32,
+    /// Pages left in the current chapter and in the book, after this page.
+    pub pages_left_chapter: u32,
+    pub pages_left_book: u32,
+    /// Minutes left in the chapter and book: measured from speed, else one and a half minutes a page.
+    pub chapter_minutes: u32,
+    pub book_minutes: u32,
+    /// Whole-book percentage (0..=100) and progress fractions in basis points.
+    pub percent: u32,
+    pub book_progress: u32,
+    pub chapter_progress: u32,
+    /// Chapter starts along the book in basis points (0..=10_000), for the progress bar's ticks.
+    pub ticks: Vec<u32>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
@@ -481,6 +514,11 @@ pub enum ReaderEvent {
     /// its pixels were drawn again under a higher `revision`.
     Page {
         page: ReaderPage,
+    },
+    /// The current page's reading furniture values changed (page, numbering,
+    /// exclusions or phone layout settings).
+    Chrome {
+        chrome: ReaderChrome,
     },
     /// A page beside the target is drawn (`neighbour`).
     NeighbourReady {

@@ -206,13 +206,30 @@ fun VersoChip(
 fun <T> VersoChoices(
     options: List<T>, selected: T, label: (T) -> String, onSelect: (T) -> Unit,
 ) {
+    val fontScale = LocalDensity.current.fontScale
     Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.primaryContainer) {
-        FlowRow(Modifier.fillMaxWidth().selectableGroup().padding(3.dp)) {
-            options.forEach { option ->
-                VersoChip(
-                    label(option), option == selected,
-                    Modifier.weight(1f).widthIn(min = 72.dp * LocalDensity.current.fontScale),
-                ) { onSelect(option) }
+        if (fontScale > 1.15f) {
+            // Let large labels keep their whole words; chips wrap to a new line
+            // instead of squeezing a single word mid-way.
+            FlowRow(
+                modifier = Modifier.fillMaxWidth().selectableGroup().padding(3.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                options.forEach { option ->
+                    VersoChip(label(option), option == selected, Modifier.widthIn(min = 72.dp)) {
+                        onSelect(option)
+                    }
+                }
+            }
+        } else {
+            FlowRow(Modifier.fillMaxWidth().selectableGroup().padding(3.dp)) {
+                options.forEach { option ->
+                    VersoChip(
+                        label(option), option == selected,
+                        Modifier.weight(1f).widthIn(min = 72.dp * fontScale),
+                    ) { onSelect(option) }
+                }
             }
         }
     }

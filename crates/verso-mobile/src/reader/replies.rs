@@ -63,6 +63,7 @@ impl Session {
                 self.flows = flows;
                 self.starts = starts;
                 self.pdf = pdf;
+                self.latch_stable_screen();
                 // The crop computed on the first open, or a corrected view.
                 if let (Some(view), Some(writer)) = (&self.pdf, &self.writer)
                     && self.saved_pdf.as_ref() != Some(view)
@@ -97,12 +98,21 @@ impl Session {
                 self.contents_pending = false;
                 self.announce_contents();
                 self.recount();
+                if !self.laying_out {
+                    self.emit_chrome();
+                }
             }
             Reply::TextMap { generation, map } if generation >= self.opened => {
                 self.annotations.offsets = map.annotations.clone();
                 let available_before = self.hide_notes_available();
+                let stable_before = self.stable_pages();
                 self.text = Some(map);
+                self.latch_stable_screen();
+                let numbering_changed = self.stable_pages() != stable_before;
                 self.recount_from(available_before);
+                if numbering_changed {
+                    self.announce_numbering();
+                }
             }
             Reply::Page(page) if page.generation == current => {
                 if !self.page_current(&page) {

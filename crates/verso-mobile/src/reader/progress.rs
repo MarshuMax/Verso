@@ -55,22 +55,27 @@ impl Session {
         let (parent, has_children, _) = contents::tree(&self.toc);
         let listed: HashSet<(&str, usize)> =
             self.hidden_sections.iter().map(|s| (s.position.as_str(), s.level)).collect();
-        let entries = self
-            .toc
-            .iter()
-            .enumerate()
-            .map(|(i, entry)| ContentsEntry {
-                title: entry.title.clone(),
-                level: entry.level as u32,
-                page: entry.page as u32,
-                position: entry.position.0.clone(),
-                parent: parent[i].map(|p| p as u32),
-                has_children: has_children[i],
-                label: self.hidden.point_label(entry.page),
-                left_out: !self.fixed && listed.contains(&(entry.position.0.as_str(), entry.level)),
-                counted: !matches!(self.hidden.page_number(entry.page), PageNumber::Hidden { .. }),
-            })
-            .collect();
+        let entries = {
+            let numbering = self.page_numbering();
+            let text = self.text.as_deref();
+            self.toc
+                .iter()
+                .enumerate()
+                .map(|(i, entry)| ContentsEntry {
+                    title: entry.title.clone(),
+                    level: entry.level as u32,
+                    page: entry.page as u32,
+                    position: entry.position.0.clone(),
+                    parent: parent[i].map(|p| p as u32),
+                    has_children: has_children[i],
+                    label: numbering
+                        .point_label(entry.page, text.and_then(|t| t.starts.get(&entry.position.0).copied()))
+                        .unwrap_or_default(),
+                    left_out: !self.fixed && listed.contains(&(entry.position.0.as_str(), entry.level)),
+                    counted: !matches!(self.hidden.page_number(entry.page), PageNumber::Hidden { .. }),
+                })
+                .collect()
+        };
         let contents = ReaderContents {
             generation: self.cache.generation,
             pending: self.contents_pending,
@@ -117,10 +122,13 @@ impl Session {
         }
         if changed {
             if let Some(page) = self.cache.get(self.target.0, self.target.1) {
-                let page = self.describe(&page);
-                self.events.push(ReaderEvent::Page { page });
+                let described = self.describe(&page);
+                self.events.push(ReaderEvent::Page { page: described });
+                self.emit_chrome_for(&page);
             }
             self.prefetch_settled();
+        } else if main_changed {
+            self.emit_chrome();
         }
     }
 
@@ -198,10 +206,13 @@ impl Session {
         self.announce_contents();
         if hidden_changed {
             if let Some(page) = self.cache.get(self.target.0, self.target.1) {
-                let page = self.describe(&page);
-                self.events.push(ReaderEvent::Page { page });
+                let described = self.describe(&page);
+                self.events.push(ReaderEvent::Page { page: described });
+                self.emit_chrome_for(&page);
             }
             self.prefetch_settled();
+        } else if main_before != self.hidden.main_total(self.pages) {
+            self.emit_chrome();
         }
     }
 }

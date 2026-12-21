@@ -10,7 +10,9 @@ import app.versoreader.shared.core.CollectionPreviews
 import app.versoreader.shared.core.EnglishLanguagePlatform
 import app.versoreader.shared.core.FOLLOW_PHONE
 import app.versoreader.shared.core.LanguagePlatform
+import app.versoreader.shared.core.PageNumberSource
 import app.versoreader.shared.core.PhoneSettings
+import app.versoreader.shared.core.ProgressScope
 import app.versoreader.shared.core.Rotation
 import app.versoreader.shared.core.TapZone
 import app.versoreader.shared.core.Theme
@@ -113,6 +115,18 @@ class SettingsViewModel(
     fun openReading(fixed: Boolean = false) =
         show(SettingsPage.Reading, SettingsOrigin(fromReader = true, fixedPage = fixed))
 
+    /** Opens Page layout directly (holding a footer field), marking [markRowId] when given. */
+    fun openPageLayout(markRowId: String? = null, fixed: Boolean = false) {
+        stack.clear()
+        stack += SettingsPage.PageLayout
+        origin = SettingsOrigin(fromReader = true, fixedPage = fixed)
+        val mark = markRowId?.takeIf { it.isNotBlank() }?.let {
+            markCounter += 1
+            SettingsMark(SettingsPage.PageLayout, 1, it, markCounter)
+        }
+        publish(SettingsPage.PageLayout, query = "", focusToken = 0L, mark = mark)
+    }
+
     /** Opens the typeface page directly, used by the reader's quick sheet. */
     fun openTypeface(fixed: Boolean = false) =
         show(SettingsPage.Typeface, SettingsOrigin(fromReader = true, fixedPage = fixed))
@@ -210,6 +224,18 @@ class SettingsViewModel(
 
     fun setMargins(mm: Int) = edit { it.withMargins(mm) }
 
+    fun setMarginPreset(preset: MarginPreset) = edit { it.withMarginPreset(preset) }
+
+    fun setHeaderField(field: ReaderBarField) = edit { it.withHeaderField(field) }
+
+    fun setFooterField(left: Boolean, field: ReaderBarField) = edit { it.withFooterField(left, field) }
+
+    fun setProgressStyle(style: ProgressBarStyle) = edit { it.withProgressStyle(style) }
+
+    fun setProgressScope(scope: ProgressScope) = edit { it.withProgressScope(scope) }
+
+    fun setPageNumbers(source: PageNumberSource) = edit { it.withPageNumbers(source) }
+
     fun setTapZones(zone: TapZone) = edit { it.withTapZones(zone) }
 
     fun setBookmarkCorner(enabled: Boolean) = edit { it.withBookmarkCorner(enabled) }
@@ -232,6 +258,19 @@ class SettingsViewModel(
             SettingIds.CollectionPreviews -> collectionPreviewsFromSettingValue(value)?.let(::setCollectionPreviews)
             SettingIds.TapZones -> tapZoneFromSettingValue(value)?.let(::setTapZones)
             SettingIds.Rotation -> rotationFromSettingValue(value)?.let(::setRotation)
+            SettingIds.LayoutHeader -> readerBarFieldFromSettingValue(value)?.let(::setHeaderField)
+            SettingIds.LayoutFooterLeft -> readerBarFieldFromSettingValue(value)?.let { setFooterField(true, it) }
+            SettingIds.LayoutFooterRight -> readerBarFieldFromSettingValue(value)?.let { setFooterField(false, it) }
+            SettingIds.ProgressBar -> progressBarStyleFromSettingValue(value)?.let(::setProgressStyle)
+            SettingIds.ProgressScope -> when (value) {
+                "chapter" -> setProgressScope(ProgressScope.Chapter)
+                "book" -> setProgressScope(ProgressScope.Book)
+            }
+            SettingIds.PageNumbers -> when (value) {
+                "book" -> setPageNumbers(PageNumberSource.Book)
+                "screen" -> setPageNumbers(PageNumberSource.Screen)
+            }
+            SettingIds.Margins -> marginPresetFromSettingValue(value)?.let(::setMarginPreset)
         }
     }
 

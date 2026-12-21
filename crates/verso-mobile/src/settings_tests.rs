@@ -2,7 +2,10 @@ use std::sync::Arc;
 
 use verso_core::paths::CorePaths;
 
-use crate::settings::{AppearanceMode, AppearancePalette, CollectionPreviews, Rotation, SavedSettings, TapZone, Theme};
+use crate::settings::{
+    AppearanceMode, AppearancePalette, CollectionPreviews, PageNumberSource, ProgressScope, Rotation, SavedSettings,
+    TapZone, Theme,
+};
 
 fn phone_test_paths(root: &std::path::Path) -> Arc<CorePaths> {
     let config = crate::app::AppConfig {
@@ -441,4 +444,119 @@ fn progress_settings_default_off_and_round_trip() {
     assert_eq!(raw["hide_notes"], true);
     assert_eq!(raw["skip_hidden"], true);
     assert_eq!(SavedSettings::load(paths).get(), updated);
+}
+
+#[test]
+fn fresh_phone_settings_use_the_page_layout_defaults_and_keep_kindle_defaults() {
+    let dir = tempfile::tempdir().unwrap();
+    let paths = phone_test_paths(dir.path());
+    let fresh = SavedSettings::load(paths).get();
+    let layout = &fresh.page_layout;
+    use verso_core::page_layout::{BarItem as CoreBarItem, Margins, ProgressLine};
+    assert!(!layout.top.on, "fresh phones hide the running title");
+    assert_eq!(layout.top.slots, [None, None, None]);
+    assert!(layout.bottom.on);
+    assert_eq!(layout.bottom.slots, [Some(CoreBarItem::ChapterTitle), None, Some(CoreBarItem::TimeLeftChapter)]);
+    assert_eq!(layout.progress, ProgressLine::Bottom);
+    assert!(!layout.chapter_marks, "the line is a thin whole-book bar");
+    assert!(!layout.two_pages);
+    assert_eq!(layout.margins, Margins { sides: 7, top: 7, bottom: 7 });
+    assert_eq!(fresh.progress_scope, ProgressScope::Book);
+    assert_eq!(fresh.page_numbers, PageNumberSource::Screen);
+    assert_eq!(fresh.page_chars, 1800);
+    let raw = serde_json::to_value(&fresh).unwrap();
+    assert_eq!(raw["page_chars"], 1800);
+
+    // Kindle defaults and hot paths stay where they were.
+    let kindle = verso_core::page_layout::PageLayout::default();
+    assert!(!kindle.top.on);
+    assert_eq!(
+        kindle.top.slots,
+        [Some(verso_core::page_layout::BarItem::BookTitle), None, Some(verso_core::page_layout::BarItem::Clock24)]
+    );
+    assert_eq!(
+        kindle.bottom.slots,
+        [
+            Some(verso_core::page_layout::BarItem::ChapterTitle),
+            Some(verso_core::page_layout::BarItem::PageTotal),
+            Some(verso_core::page_layout::BarItem::Percent),
+        ]
+    );
+    assert!(kindle.chapter_marks);
+    assert_eq!(kindle.margins, verso_core::page_layout::Margins::default());
+}
+
+#[test]
+fn old_phone_settings_keep_their_layout_and_new_fields_get_defaults() {
+    let dir = tempfile::tempdir().unwrap();
+    let paths = phone_test_paths(dir.path());
+    std::fs::create_dir_all(&paths.data).unwrap();
+    let path = paths.data.join("settings.json");
+    // An existing phone file: old page layout (core defaults) without the new fields.
+    std::fs::write(
+        &path,
+        r#"{
+            "page_layout": {
+                "top": {"on": true, "slots": ["book_title", null, null]},
+                "bottom": {"on": true, "slots": ["chapter_title", "page_total", "percent"]},
+                "progress": "bottom",
+                "chapter_marks": true,
+                "margins": {"sides": 4, "top": 3, "bottom": 2}
+            },
+            "theme": "sepia"
+        }"#,
+    )
+    .unwrap();
+    let loaded = SavedSettings::load(paths.clone()).get();
+    assert_eq!(loaded.theme, Theme::Sepia);
+    // Nothing is migrated or rewritten on load.
+    use verso_core::page_layout::{BarItem as CoreBarItem, Margins};
+    assert!(loaded.page_layout.top.on);
+    assert_eq!(loaded.page_layout.top.slots[0], Some(CoreBarItem::BookTitle));
+    assert_eq!(loaded.page_layout.margins, Margins { sides: 4, top: 3, bottom: 2 });
+    assert!(loaded.page_layout.chapter_marks);
+    // New phone-only fields default.
+    assert_eq!(loaded.progress_scope, ProgressScope::Book);
+    assert_eq!(loaded.page_numbers, PageNumberSource::Screen);
+    let raw: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    assert!(raw.get("progress_scope").is_none(), "loading does not rewrite the file");
+    assert!(raw.get("page_numbers").is_none());
+
+    // They save and round-trip under snake_case names, and invalid values
+    // reset only that field.
+    let saved = SavedSettings::load(paths.clone());
+    saved
+        .update(|file| {
+            file.progress_scope = ProgressScope::Chapter;
+            file.page_numbers = PageNumberSource::Book;
+            file.page_chars = 2400;
+        })
+        .unwrap();
+    let raw: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    assert_eq!(raw["progress_scope"], "chapter");
+    assert_eq!(raw["page_numbers"], "book");
+    assert_eq!(raw["page_chars"], 2400);
+    let reloaded = SavedSettings::load(paths.clone()).get();
+    assert_eq!(reloaded.progress_scope, ProgressScope::Chapter);
+    assert_eq!(reloaded.page_numbers, PageNumberSource::Book);
+    assert_eq!(
+        reloaded.page_layout.top.slots[0],
+        Some(verso_core::page_layout::BarItem::BookTitle),
+        "stored layout stays"
+    );
+
+    std::fs::write(
+        &path,
+        r#"{"progress_scope":"chapter","page_numbers":"future","page_chars":10,"theme":"sepia","future_key":9}"#,
+    )
+    .unwrap();
+    let saved = SavedSettings::load(paths.clone());
+    let partial = saved.get();
+    assert_eq!(partial.progress_scope, ProgressScope::Chapter);
+    assert_eq!(partial.page_numbers, PageNumberSource::Screen, "invalid page_numbers resets to default");
+    assert_eq!(partial.theme, Theme::Sepia, "valid fields survive");
+    assert_eq!(partial.extra.get("future_key"), Some(&serde_json::json!(9)));
+    saved.update(|file| file.page_chars = 100).unwrap();
+    let raw: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    assert_eq!(raw["page_chars"], 500, "page_chars clamps to its range");
 }

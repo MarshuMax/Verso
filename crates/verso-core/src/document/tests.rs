@@ -142,6 +142,14 @@ fn page_map_formats_single_spanning_continuing_roman_and_missing_labels() {
     assert!(PageMap::default().is_empty());
 
     // Unified label helpers: Screen mode, empty-map fallback, Book point/position forms.
+    assert_eq!(map.screen_page_for_number(0), None);
+    assert_eq!(map.screen_page_for_number(1), Some(4));
+    assert_eq!(map.screen_page_for_number(13), Some(7));
+    assert_eq!(map.screen_page_for_number(340), Some(20));
+    assert_eq!(map.screen_page_for_number(341), Some(20), "past the last marker stays at its page");
+    assert_eq!(alpha_end.screen_page_for_number(1), Some(0));
+    assert_eq!(alpha_end.screen_page_for_number(9), Some(5));
+    assert_eq!(PageMap::default().screen_page_for_number(1), None);
     assert_eq!(map.point_label(PageNumbers::Screen, 0).as_deref(), Some("1"));
     assert_eq!(map.position_label(PageNumbers::Screen, 7, 25).as_deref(), Some("8 / 25"));
     assert_eq!(map.position_label(PageNumbers::Screen, 0, 0), None);

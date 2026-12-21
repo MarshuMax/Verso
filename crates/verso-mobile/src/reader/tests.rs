@@ -80,6 +80,32 @@ impl Shelf {
             LibraryEvent::Snapshot { snapshot } => snapshot.books.len() == count && !snapshot.partial,
             _ => false,
         });
+        // Reader session tests keep a fixed classic layout so fixture
+        // pagination and labels don't move with phone defaults.
+        let mut settings = app.settings().unwrap();
+        settings.page_layout = crate::settings::PageLayoutSettings {
+            top: crate::settings::BarSettings {
+                on: false,
+                left: Some(crate::settings::BarItem::BookTitle),
+                center: None,
+                right: Some(crate::settings::BarItem::Clock24h),
+            },
+            bottom: crate::settings::BarSettings {
+                on: true,
+                left: Some(crate::settings::BarItem::ChapterTitle),
+                center: Some(crate::settings::BarItem::PageTotal),
+                right: Some(crate::settings::BarItem::Percent),
+            },
+            progress: crate::settings::ProgressLineMode::Bottom,
+            chapter_marks: true,
+            two_pages: false,
+            margins_sides: 3,
+            margins_top: 2,
+            margins_bottom: 2,
+        };
+        settings.progress_scope = crate::settings::ProgressScope::Book;
+        settings.page_numbers = crate::settings::PageNumberSource::Screen;
+        app.update_settings(settings).unwrap();
         Self { app, dir, engine }
     }
 

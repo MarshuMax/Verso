@@ -441,6 +441,8 @@ impl ReaderSession {
             hidden_sections: Vec::new(),
             sections_pruned: false,
             hidden: Default::default(),
+            stable_screen: None,
+            numbering_pending: false,
             language,
             cache: PageCache::with_max_bytes(0),
             revisions: Default::default(),

@@ -134,7 +134,7 @@ impl BarData<'_> {
     pub fn text(&self, item: BarItem) -> Option<ItemText> {
         if self.pages_stale {
             match item {
-                BarItem::PageTotal | BarItem::PagesLeft | BarItem::PageInChapter => return None,
+                BarItem::Page | BarItem::PageTotal | BarItem::PagesLeft | BarItem::PageInChapter => return None,
                 BarItem::BookPage if !matches!(self.generated(), GeneratedPages::Generated(_)) => return None,
                 BarItem::ChapterPagesLeft => return Some(self.chapter().0),
                 _ => {}
@@ -162,6 +162,10 @@ impl BarData<'_> {
                 PageNumber::Hidden { index, run } => ItemText::short(format!("[{index} / {run}]")),
             },
             BarItem::Percent => ItemText::short(format!("{}%", self.percent())),
+            BarItem::Page => match self.hidden().page_number(self.page) {
+                PageNumber::Main(n) => ItemText::short(n.to_string()),
+                PageNumber::Hidden { index, .. } => ItemText::short(format!("[{index}]")),
+            },
             BarItem::PageTotal => ItemText::short(self.hidden().label(self.page, self.pages)),
             BarItem::BookPage => match self.page_map.filter(|m| !m.is_empty()) {
                 Some(map) => ItemText::short(map.format_bar(self.page)?),

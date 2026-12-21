@@ -75,7 +75,6 @@ class SettingsSearchTest {
             "settings-direction-right-to-left" to "Right to left",
             "settings-direction-note" to "Changes page turns and progress in this book only.",
             "settings-reading-text-value" to "{ \$font } · { \$size }",
-            "settings-reading-layout-value" to "Side margins · { \$mm } mm",
             "settings-section-page" to "Page",
             "settings-section-letters" to "Letters",
             "settings-section-lines" to "Lines",
@@ -115,6 +114,47 @@ class SettingsSearchTest {
             "settings-words-typeface" to "font, typeface, serif, sans, letters",
             "settings-words-line-spacing" to "leading, line height, spacing, lines",
             "settings-words-margins" to "sides, borders, width, edges, margins",
+            "settings-layout-field-nothing" to "Nothing",
+            "settings-layout-field-title" to "Title",
+            "settings-layout-field-author" to "Author",
+            "settings-layout-field-chapter" to "Chapter",
+            "settings-layout-field-page" to "Page",
+            "settings-layout-field-page-total" to "Page and total",
+            "settings-layout-field-pages-left" to "Pages left in chapter",
+            "settings-layout-field-chapter-time" to "Chapter time",
+            "settings-layout-field-book-time" to "Book time",
+            "settings-layout-field-percentage" to "Percentage",
+            "settings-layout-field-clock" to "Clock",
+            "settings-layout-field-battery" to "Battery",
+            "settings-section-header-footer" to "Header and footer",
+            "settings-section-progress" to "Progress",
+            "settings-section-pages" to "Pages",
+            "settings-layout-header" to "Header",
+            "settings-layout-footer-left" to "Footer left",
+            "settings-layout-footer-right" to "Footer right",
+            "settings-layout-fields-note" to "While reading, tap a footer item to change it. Hold it to open this page.",
+            "settings-layout-progress-bar" to "Progress bar",
+            "settings-layout-progress-off" to "Off",
+            "settings-layout-progress-continuous" to "Continuous",
+            "settings-layout-progress-chapters" to "Chapters",
+            "settings-layout-progress-scope" to "Show progress in",
+            "settings-layout-scope-book" to "Book",
+            "settings-layout-scope-chapter" to "Chapter",
+            "settings-layout-marks-note" to "Chapter marks appear on the whole book bar.",
+            "settings-layout-page-numbers" to "Page numbers",
+            "settings-layout-page-numbers-screen" to "Screen pages",
+            "settings-layout-page-numbers-book" to "Book pages",
+            "settings-layout-page-numbers-note" to "Book pages are the publisher’s numbers when a book has them.",
+            "settings-layout-margin-narrow" to "Narrow",
+            "settings-layout-margin-medium" to "Medium",
+            "settings-layout-margin-wide" to "Wide",
+            "settings-layout-no-footer" to "No footer items",
+            "settings-words-layout-header" to "header, top, running title, title",
+            "settings-words-layout-footer-left" to "footer, bottom, left, chapter, clock, battery, page, time left, percentage",
+            "settings-words-layout-footer-right" to "footer, bottom, right, chapter, clock, battery, page, time left, percentage",
+            "settings-words-layout-progress-bar" to "progress bar, line, chapter marks",
+            "settings-words-layout-progress-scope" to "progress bar, whole book, chapter",
+            "settings-words-layout-page-numbers" to "page numbers, publisher, generated, screen pages, book pages",
             "settings-switch-on" to "On",
             "settings-switch-off" to "Off",
             "settings-appearance" to "Appearance",
@@ -233,7 +273,10 @@ class SettingsSearchTest {
         assertEquals(
             listOf(
                 "reading|", "text|", "text|text-size", "text|paper", "text|paper-dark", "typeface|",
-                "text|line-spacing", "layout|", "layout|margins",
+                "text|line-spacing", "layout|",
+                "layout|field-header", "layout|field-left", "layout|field-right",
+                "layout|progress-bar", "layout|progress-scope", "layout|page-numbers",
+                "layout|margins",
                 "turns|", "turns|tap-zones", "turns|bookmark-corner", "turns|volume-buttons", "turns|page-animation",
                 "screen|", "screen|keep-screen-on", "screen|rotation",
                 "appearance|", "language|", "language|app-language", "appearance|theme", "appearance|mode",
@@ -261,7 +304,13 @@ class SettingsSearchTest {
         assertEquals("Dark", paperDark.value)
         assertEquals("Literata · 10", entries.first { it.key == "text|" }.value)
         assertEquals("Reading · Literata · 10", entries.first { it.key == "text|" }.subtitle)
-        assertEquals("3 mm", entries.first { it.key == "layout|margins" }.value)
+        assertEquals("Medium", entries.first { it.key == "layout|margins" }.value)
+        assertEquals("Nothing", entries.first { it.key == "layout|field-header" }.value)
+        assertEquals("Chapter", entries.first { it.key == "layout|field-left" }.value)
+        assertEquals("Chapter time", entries.first { it.key == "layout|field-right" }.value)
+        assertEquals("Continuous", entries.first { it.key == "layout|progress-bar" }.value)
+        assertEquals("Book", entries.first { it.key == "layout|progress-scope" }.value)
+        assertEquals("Screen pages", entries.first { it.key == "layout|page-numbers" }.value)
         assertEquals(SettingsTarget.Dictionaries, entries.first { it.key == "dictionaries|" }.target)
         assertEquals(SettingIcon.BookOpen, entries.first { it.key == "text|text-size" }.icon)
         assertEquals(SettingIcon.BookA, entries.first { it.key == "dictionaries|" }.icon)

@@ -29,6 +29,9 @@
 mod annotations;
 #[cfg(test)]
 mod annotations_tests;
+mod chrome;
+#[cfg(test)]
+mod chrome_tests;
 #[cfg(test)]
 mod extras_tests;
 mod history;
@@ -82,9 +85,10 @@ pub(crate) use open::{BookThread, OpenBook};
 use open::{Job, Note};
 pub use types::{
     AnnotationItem, AnnotationKind, AnnotationsSnapshot, BookmarkToggle, ContentsEntry, ExclusionChange,
-    HighlightColor, HighlightStyle, PagePixels, ReaderContents, ReaderEvent, ReaderFailure, ReaderFootnote,
-    ReaderImage, ReaderJump, ReaderLayout, ReaderPage, ReaderScreen, ReaderSelection, ReaderTap, ReadingDirection,
-    ReturnHistory, SearchHitMark, SearchMatch, SearchSnapshot, SelectionHandle, SelectionHandleGeometry, SelectionRect,
+    HighlightColor, HighlightStyle, PagePixels, ReaderChrome, ReaderContents, ReaderEvent, ReaderFailure,
+    ReaderFootnote, ReaderImage, ReaderJump, ReaderLayout, ReaderPage, ReaderScreen, ReaderSelection, ReaderTap,
+    ReadingDirection, ReturnHistory, SearchHitMark, SearchMatch, SearchSnapshot, SelectionHandle,
+    SelectionHandleGeometry, SelectionRect,
 };
 
 /// An open book. Dropping it without `close_book` still saves, but waits for it.
@@ -171,6 +175,10 @@ struct Session {
     hidden_sections: Vec<HiddenSection>,
     sections_pruned: bool,
     hidden: Hidden,
+    /// Latched picture-book decision for generated pages: true means screen pages.
+    stable_screen: Option<bool>,
+    /// Numbering or labels changed while a layout was under way; announce after its page.
+    numbering_pending: bool,
     language: BookLanguage,
 
     cache: PageCache,
@@ -287,6 +295,13 @@ impl ReaderSession {
     /// history. False while there is none.
     pub fn go_to_page(&self, page: u32) -> Result<bool, MobileError> {
         self.with("ReaderSession::go_to_page", |s| s.seek(|s| s.go_to(page as usize, 0, false)))
+    }
+
+    /// Jumps to `page` (1-based) in the phone's selected page numbering
+    /// (screen pages, publisher pages or stable generated pages), as a manual
+    /// seek. False when it is outside the numbering or the layout isn't ready.
+    pub fn go_to_numbered_page(&self, page: u32) -> Result<bool, MobileError> {
+        self.with("ReaderSession::go_to_numbered_page", |s| s.seek(|s| s.go_to_numbered_page(page)))
     }
 
     /// Jumps to a share of the book, in basis points (`0..=10_000`) of its

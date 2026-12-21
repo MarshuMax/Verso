@@ -81,6 +81,9 @@ pub enum BarItem {
     PageInChapter,
     TimeLeftChapter,
     Percent,
+    /// The current page's number alone (the phone's Page item). Not in
+    /// `ALL`: the Kindle's slot picker keeps its own list.
+    Page,
     PageTotal,
     BookPage,
     TimeLeftBook,

@@ -41,6 +41,9 @@ interface ReaderSession {
 
     fun goToPage(page: Int)
 
+    /** Jumps to [page] (1-based) in the selected page numbering (screen or book pages). */
+    fun goToNumberedPage(page: Int)
+
     /** Jumps to a share of the book, in basis points (0..10000). */
     fun goToProgress(progress: Int)
 
@@ -191,6 +194,39 @@ data class ReaderLayout(
     /** The colours pages are drawn in, as 0xAARRGGBB. */
     val textColor: Long,
     val backgroundColor: Long,
+    /** Pages that count toward progress in this layout. */
+    val mainPages: Int = pages,
+    /** Total pages in the selected page numbering (screen or book pages). */
+    val numberedPages: Int = pages,
+)
+
+/** Values for the phone's reading furniture: header, footer, progress and time left. */
+data class ReaderChrome(
+    val generation: Long,
+    val title: String,
+    val authors: String,
+    val chapter: String,
+    /** Current raw screen page (0-based) and the layout's page count. */
+    val page: Int,
+    val pages: Int,
+    /** The current page's number in the active numbering, and page and total. */
+    val pageLabel: String,
+    val pageTotalLabel: String,
+    /** Place in the current chapter and its main page count. */
+    val chapterPage: Int,
+    val chapterPages: Int,
+    /** Pages left in the chapter and book after this page. */
+    val pagesLeftChapter: Int,
+    val pagesLeftBook: Int,
+    /** Minutes left in the chapter and book. */
+    val chapterMinutes: Int,
+    val bookMinutes: Int,
+    val percent: Int,
+    /** Progress fractions in basis points. */
+    val bookProgress: Int,
+    val chapterProgress: Int,
+    /** Chapter starts along the book in basis points. */
+    val ticks: List<Int>,
 )
 
 data class ContentsEntry(
@@ -198,6 +234,11 @@ data class ContentsEntry(
     val level: Int,
     val page: Int,
     val position: String,
+    val parent: Int? = null,
+    val hasChildren: Boolean = false,
+    val label: String = (page + 1).toString(),
+    val leftOut: Boolean = false,
+    val counted: Boolean = true,
 )
 
 data class ReaderContents(
@@ -205,6 +246,9 @@ data class ReaderContents(
     /** A huge book's contents are still being worked out and follow. */
     val pending: Boolean,
     val entries: List<ContentsEntry>,
+    val mainPages: Int = 0,
+    val hideNotes: Boolean = false,
+    val hideNotesAvailable: Boolean = false,
 )
 
 /** A drawn page, without its pixels. */
@@ -220,6 +264,10 @@ data class ReaderPage(
     val progress: Int,
     /** The percentage to show. */
     val percent: Int,
+    /** The page number shown: `"12 / 340"`, or `"[1 / 5]"` on an excluded page; blank while generated pages wait. */
+    val label: String = "",
+    /** True when this page is left out of progress. */
+    val excluded: Boolean = false,
 )
 
 /** A page's opaque RGBA pixels, without row padding. */
@@ -305,6 +353,10 @@ data class SearchMatch(
     val after: String,
     val startPosition: String,
     val endPosition: String,
+    /** The page number shown in results. */
+    val label: String = (page + 1).toString(),
+    /** True when the hit's page is left out of progress. */
+    val excluded: Boolean = false,
 )
 
 /** A search's state after the latest batch (or when it started or was cleared). */
@@ -399,6 +451,9 @@ enum class ReaderFailure {
 }
 
 sealed interface ReaderEvent {
+    /** The current page's reading furniture values changed. */
+    data class Chrome(val chrome: ReaderChrome) : ReaderEvent
+
     /** A page beside the shown one is drawn. */
     data class NeighbourReady(val page: ReaderPage) : ReaderEvent
 

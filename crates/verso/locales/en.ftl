@@ -247,6 +247,7 @@ bar-item-pages-left = Pages left in chapter
 bar-item-page-in-chapter = Page in chapter
 bar-item-time-left-chapter = Time left in chapter
 bar-item-percent = Percent
+bar-item-page = Page
 bar-item-page-total = Page / total
 bar-item-book-page = Book page
 bar-item-time-left-book = Time left in book

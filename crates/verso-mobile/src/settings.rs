@@ -12,7 +12,7 @@ use verso_core::config::{CoreConfig, SharedConfig};
 use verso_core::document::typography::Typography;
 use verso_core::library::format::TextFiles;
 use verso_core::lock::MutexExt;
-use verso_core::page_layout::{Bar, BarItem as CoreBarItem, PageLayout, ProgressLine};
+use verso_core::page_layout::{Bar, BarItem as CoreBarItem, Margins, PageLayout, ProgressLine};
 use verso_core::paths::CorePaths;
 use verso_core::stats::goal::GoalKind;
 use verso_core::store::{atomic, read_to_edit};
@@ -211,6 +211,33 @@ impl From<ProgressLine> for ProgressLineMode {
     }
 }
 
+/// Whether the phone's progress line fills with the whole book or the current chapter.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]
+#[serde(rename_all = "snake_case")]
+pub enum ProgressScope {
+    #[default]
+    Book,
+    Chapter,
+}
+
+/// What page numbers the phone shows outside its bars (Contents, Go-to, search).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]
+#[serde(rename_all = "snake_case")]
+pub enum PageNumberSource {
+    #[default]
+    Screen,
+    Book,
+}
+
+impl From<PageNumberSource> for verso_core::page_layout::PageNumbers {
+    fn from(value: PageNumberSource) -> Self {
+        match value {
+            PageNumberSource::Screen => Self::Screen,
+            PageNumberSource::Book => Self::Book,
+        }
+    }
+}
+
 /// What one of a bar's three slots can show.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
 pub enum BarItem {
@@ -222,6 +249,8 @@ pub enum BarItem {
     PageInChapter,
     TimeLeftChapter,
     Percent,
+    /// The current page's number alone.
+    Page,
     PageTotal,
     BookPage,
     TimeLeftBook,
@@ -241,6 +270,7 @@ impl From<BarItem> for CoreBarItem {
             BarItem::PageInChapter => Self::PageInChapter,
             BarItem::TimeLeftChapter => Self::TimeLeftChapter,
             BarItem::Percent => Self::Percent,
+            BarItem::Page => Self::Page,
             BarItem::PageTotal => Self::PageTotal,
             BarItem::BookPage => Self::BookPage,
             BarItem::TimeLeftBook => Self::TimeLeftBook,
@@ -262,6 +292,7 @@ impl From<CoreBarItem> for BarItem {
             CoreBarItem::PageInChapter => Self::PageInChapter,
             CoreBarItem::TimeLeftChapter => Self::TimeLeftChapter,
             CoreBarItem::Percent => Self::Percent,
+            CoreBarItem::Page => Self::Page,
             CoreBarItem::PageTotal => Self::PageTotal,
             CoreBarItem::BookPage => Self::BookPage,
             CoreBarItem::TimeLeftBook => Self::TimeLeftBook,
@@ -348,6 +379,10 @@ pub struct PhoneSettings {
     pub hide_notes: bool,
     /// Page turns jump over sections left out of progress.
     pub skip_hidden: bool,
+    /// Whether the phone progress line fills with the whole book or the chapter.
+    pub progress_scope: ProgressScope,
+    /// Screen pages or publisher/generated book pages on the phone.
+    pub page_numbers: PageNumberSource,
 }
 
 /// The file's shape: core settings plus phone-only fields. Unknown top-level
@@ -375,6 +410,10 @@ pub(crate) struct SettingsFile {
     pub volume_buttons: bool,
     pub hide_notes: bool,
     pub skip_hidden: bool,
+    pub progress_scope: ProgressScope,
+    pub page_numbers: PageNumberSource,
+    /// Characters per generated book page; the Kindle's default.
+    pub page_chars: u32,
     pub progress_sync: SyncConfig,
     /// What the daily reading goal counts, with the Kindle's key names; the
     /// other kind's value is kept. Read and written by `Stats`.
@@ -391,7 +430,7 @@ impl Default for SettingsFile {
     fn default() -> Self {
         Self {
             typography: Typography { font: DEFAULT_BOOK_FONT.into(), ..Typography::default() },
-            page_layout: PageLayout::default(),
+            page_layout: phone_page_layout(),
             tap_zones: TapZone::default(),
             theme: Theme::Light,
             theme_dark: Theme::Dark,
@@ -410,12 +449,29 @@ impl Default for SettingsFile {
             volume_buttons: false,
             hide_notes: false,
             skip_hidden: false,
+            progress_scope: ProgressScope::Book,
+            page_numbers: PageNumberSource::Screen,
+            page_chars: DEFAULT_PAGE_CHARS,
             progress_sync: SyncConfig::default(),
             daily_goal_kind: GoalKind::default(),
             daily_reading_goal_mins: 0,
             daily_reading_goal_pages: 0,
             extra: Map::new(),
         }
+    }
+}
+
+/// Fresh phone page layout: no running title, Chapter and Chapter time in the
+/// footer, a thin whole-book line, and Medium margins on every side.
+fn phone_page_layout() -> PageLayout {
+    PageLayout {
+        top: Bar { on: false, slots: [None, None, None] },
+        bottom: Bar { on: true, slots: [Some(CoreBarItem::ChapterTitle), None, Some(CoreBarItem::TimeLeftChapter)] },
+        progress: ProgressLine::Bottom,
+        chapter_marks: false,
+        two_pages: false,
+        margins: Margins { sides: 7, top: 7, bottom: 7 },
+        standalone_line: true,
     }
 }
 
@@ -435,6 +491,7 @@ impl SettingsFile {
         };
         self.daily_reading_goal_mins = self.daily_reading_goal_mins.min(crate::stats::MAX_GOAL_MINS);
         self.daily_reading_goal_pages = self.daily_reading_goal_pages.min(crate::stats::MAX_GOAL_PAGES);
+        self.page_chars = self.page_chars.clamp(MIN_PAGE_CHARS, MAX_PAGE_CHARS);
         self
     }
 }
@@ -493,6 +550,8 @@ impl From<&SettingsFile> for PhoneSettings {
             volume_buttons: settings.volume_buttons,
             hide_notes: settings.hide_notes,
             skip_hidden: settings.skip_hidden,
+            progress_scope: settings.progress_scope,
+            page_numbers: settings.page_numbers,
         }
     }
 }
@@ -547,10 +606,16 @@ impl SettingsFile {
         self.volume_buttons = settings.volume_buttons;
         self.hide_notes = settings.hide_notes;
         self.skip_hidden = settings.skip_hidden;
+        self.progress_scope = settings.progress_scope;
+        self.page_numbers = settings.page_numbers;
     }
 }
 
-const KNOWN_KEYS: [&str; 24] = [
+const DEFAULT_PAGE_CHARS: u32 = 1_800;
+const MIN_PAGE_CHARS: u32 = 500;
+const MAX_PAGE_CHARS: u32 = 5_000;
+
+const KNOWN_KEYS: [&str; 27] = [
     "typography",
     "page_layout",
     "tap_zones",
@@ -571,6 +636,9 @@ const KNOWN_KEYS: [&str; 24] = [
     "volume_buttons",
     "hide_notes",
     "skip_hidden",
+    "progress_scope",
+    "page_numbers",
+    "page_chars",
     "progress_sync",
     "daily_goal_kind",
     "daily_reading_goal_mins",
@@ -643,6 +711,11 @@ pub(crate) fn read_settings(path: &std::path::Path) -> anyhow::Result<SettingsFi
                     }
                     "hide_notes" => serde_json::from_value(value.clone()).map(|v| settings.hide_notes = v).is_ok(),
                     "skip_hidden" => serde_json::from_value(value.clone()).map(|v| settings.skip_hidden = v).is_ok(),
+                    "progress_scope" => {
+                        serde_json::from_value(value.clone()).map(|v| settings.progress_scope = v).is_ok()
+                    }
+                    "page_numbers" => serde_json::from_value(value.clone()).map(|v| settings.page_numbers = v).is_ok(),
+                    "page_chars" => serde_json::from_value(value.clone()).map(|v| settings.page_chars = v).is_ok(),
                     "daily_goal_kind" => {
                         serde_json::from_value(value.clone()).map(|v| settings.daily_goal_kind = v).is_ok()
                     }
