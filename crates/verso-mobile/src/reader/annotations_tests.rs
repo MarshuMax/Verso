@@ -493,3 +493,75 @@ fn highlight_paints_visibly_on_dark_and_black_themes() {
     session.close_book().unwrap();
     assert!(closed(&session).contains(&ReaderEvent::Closed { saved: true }));
 }
+
+#[test]
+fn notes_edits_go_through_the_open_reader_and_are_saved_by_notes_once_it_closes() {
+    use crate::notes::{NotesEditFailure, NotesEvent, NotesQuery, NotesScope, NotesShow, NotesSort};
+    let shelf = Shelf::new(&["reader.epub"]);
+    let book_id = shelf.id("reader.epub");
+    let session = shelf.open("reader.epub");
+    let (_layout, page0) = laid_out(&session);
+    assert!(present(&session, &page0));
+    wait_annotations_ready(&session);
+    let (start, end, quotation) = opening_range(&session, page0.page);
+    let style = (HighlightStyle::Highlight, HighlightColor::Yellow);
+    let id = session.add_highlight(start, end, quotation, page0.page, style.0, style.1, None).unwrap().unwrap();
+    wait(&session, |event| matches!(event, ReaderEvent::AnnotationsSaved));
+
+    let notes = shelf.app.notes().unwrap();
+    let answer = |request: u64| {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            let found = notes.drain().unwrap().into_iter().find(|event| match event {
+                NotesEvent::Entries { request_id, .. }
+                | NotesEvent::Edited { request_id, .. }
+                | NotesEvent::EditFailed { request_id, .. } => *request_id == request,
+                _ => false,
+            });
+            if let Some(event) = found {
+                return event;
+            }
+            assert!(Instant::now() < deadline, "timed out waiting for Notes");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
+    let scope = NotesScope::LibraryBook { id: book_id.clone() };
+    let query =
+        NotesQuery { scope, show: NotesShow::All, color: None, text: String::new(), sort: NotesSort::BookOrder };
+    let NotesEvent::Entries { entries, .. } = answer(notes.entries(query, 10).unwrap()) else { panic!("no list") };
+    let book = entries.book.expect("the scoped book");
+    assert_eq!((book.book_id.as_deref(), entries.total), (Some(book_id.as_str()), 1));
+
+    // Open: the reader makes the edit and saves it, as its own.
+    let NotesEvent::Edited { replacement: Some(noted), .. } =
+        answer(notes.set_note(book.key.clone(), id.clone(), Some("from Notes".into())).unwrap())
+    else {
+        panic!("not edited")
+    };
+    let snapshot = session.annotations().unwrap();
+    assert_eq!(
+        (snapshot.items[0].id.as_str(), snapshot.items[0].note.as_deref()),
+        (noted.as_str(), Some("from Notes"))
+    );
+    wait(&session, |event| matches!(event, ReaderEvent::AnnotationsSaved));
+    let NotesEvent::EditFailed { failure, .. } = answer(notes.remove(book.key.clone(), id.clone()).unwrap()) else {
+        panic!("removed a replaced entry")
+    };
+    assert_eq!(failure, NotesEditFailure::Missing);
+
+    // Closed: Notes saves it, once the reader's last save let go of the book.
+    session.close_book().unwrap();
+    assert!(closed(&session).contains(&ReaderEvent::Closed { saved: true }));
+    let removed = loop {
+        match answer(notes.remove(book.key.clone(), noted.clone()).unwrap()) {
+            NotesEvent::EditFailed { failure: NotesEditFailure::Busy, .. } => {
+                std::thread::sleep(Duration::from_millis(10))
+            }
+            event => break event,
+        }
+    };
+    assert!(matches!(removed, NotesEvent::Edited { replacement: None, .. }), "{removed:?}");
+    let saved = Collection::load(&shelf.app.store, &book.key).unwrap();
+    assert!(saved.records.is_empty());
+    assert_eq!(saved.manifest.book.map(|b| b.title), Some(book.title));
+}

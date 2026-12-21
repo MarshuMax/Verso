@@ -8,12 +8,18 @@
 //! style or colour writes a new record and swaps the manifest (`State`).
 //! `Mark` is the style and colour pair that `Settings::highlight` remembers
 //! for the next Highlight.
+//!
+//! A manifest also keeps the book's name as of its last commit
+//! (`Manifest::book`), so lists across books (`notes`) still name a book
+//! deleted from the library. Who may commit a book is `owners`'s rule.
 pub mod export;
 pub mod import;
 pub mod lua;
 pub mod mark;
 #[cfg(test)]
 mod model_tests;
+pub mod notes;
+pub mod owners;
 pub mod worker;
 use crate::annotations::mark::{Color, Style};
 use crate::{
@@ -80,6 +86,22 @@ pub struct Manifest {
     pub version: u32,
     pub records: Vec<String>,
     pub sources: BTreeSet<String>,
+    /// The book's name when the manifest was last committed; None in
+    /// manifests written before it was kept. Older builds ignore it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub book: Option<Attribution>,
+}
+/// How a book is named where its library entry may be gone.
+#[derive(Clone, Default, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Attribution {
+    pub title: String,
+    #[serde(default)]
+    pub authors: String,
+}
+impl Attribution {
+    pub fn of(book: &crate::library::Book) -> Self {
+        Self { title: book.title(), authors: book.metadata.authors.clone() }
+    }
 }
 #[derive(Clone, Default)]
 pub struct Collection {
@@ -145,6 +167,15 @@ pub fn clean_note(text: &str) -> Option<String> {
     let text = text.trim();
     (!text.is_empty()).then(|| text.to_owned())
 }
+/// A note as an editor saves it: `clean_note`, cut to `NOTE_LIMIT` characters.
+pub fn capped_note(text: &str) -> Option<String> {
+    let mut note = clean_note(text)?;
+    if let Some((end, _)) = note.char_indices().nth(NOTE_LIMIT) {
+        note.truncate(end);
+        note = note.trim_end().to_owned();
+    }
+    (!note.is_empty()).then_some(note)
+}
 impl Annotation {
     /// A bulk-imported page bookmark, holding only KOReader's position: the
     /// next resolution reads its opening words there, and removes it when
@@ -188,10 +219,10 @@ impl Annotation {
     }
 }
 
-fn valid_id(id: &str) -> bool {
+pub(crate) fn valid_id(id: &str) -> bool {
     !id.is_empty() && id.len() <= 128 && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
 }
-fn manifest_path(store: &Store, book: &str) -> Result<PathBuf> {
+pub(crate) fn manifest_path(store: &Store, book: &str) -> Result<PathBuf> {
     ensure!(valid_id(book), "invalid annotation book identity");
     Ok(store.annotation_dir().join(format!("book-{book}.json")))
 }
@@ -359,6 +390,7 @@ impl Collection {
             return Err(err);
         }
         atomic(&manifest, &self.manifest)?;
+        store.annotation_owners().saved();
         let written = to_write.into_iter().map(|(name, bytes)| (name.trim_end_matches(".json").to_owned(), bytes));
         Ok(on_disk.into_iter().chain(written).collect())
     }
@@ -641,7 +673,7 @@ mod tests {
         let old = br#"{"version":1,"id":"first","book":"book","fingerprint":"content","range":{"start":"a","end":"b"},"quotation":"a quote","created":"2026-11-15","chapter":"Chapter","note":"note","provenance":{"source":"sample","entry":"first"}}"#;
         std::fs::create_dir_all(store.annotation_dir())?;
         std::fs::write(store.annotation_dir().join("first.json"), old)?;
-        let manifest = Manifest { version: 1, records: vec!["first".into()], sources: BTreeSet::new() };
+        let manifest = Manifest { version: 1, records: vec!["first".into()], ..Default::default() };
         atomic(&store.annotation_dir().join("book-book.json"), &manifest)?;
         let mut c = Collection::load(&store, "book")?;
         assert_eq!(c.records[0].kind, Kind::Highlight);

@@ -1,0 +1,124 @@
+//! The Notes object: pages of a list while saves land, stale replies and
+//! a deleted book's entries.
+
+use std::time::{Duration, Instant};
+
+use verso_core::annotations::{Annotation, Attribution, Collection};
+
+use super::*;
+use crate::library::LibraryEvent;
+use crate::library::tests::{TestWaker, test_app, wait_event};
+
+fn record(id: &str, created: &str) -> Annotation {
+    serde_json::from_value(serde_json::json!({
+        "version": 1, "id": id, "book": "gone", "fingerprint": "",
+        "range": {"start": format!("/body/p[{id}]"), "end": "/body/p[999]"},
+        "quotation": format!("quote {id}"), "created": created, "chapter": "", "note": null, "provenance": null
+    }))
+    .unwrap()
+}
+
+fn wait(notes: &Notes, mut found: impl FnMut(&NotesEvent) -> bool) -> Vec<NotesEvent> {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut all = Vec::new();
+    loop {
+        all.extend(notes.drain().unwrap());
+        if all.iter().any(&mut found) {
+            return all;
+        }
+        assert!(Instant::now() < deadline, "timed out waiting for a Notes event; got {all:?}");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+fn entries_of(events: &[NotesEvent], request: u64) -> NotesEntries {
+    events
+        .iter()
+        .find_map(|e| match e {
+            NotesEvent::Entries { request_id, entries } if *request_id == request => Some(entries.clone()),
+            _ => None,
+        })
+        .expect("the request's entries")
+}
+
+/// An app whose library has loaded (empty), and Notes.
+fn notes_app() -> (tempfile::TempDir, Arc<crate::App>, Arc<Notes>) {
+    let (dir, app) = test_app(TestWaker::new());
+    wait_event(&app.library().unwrap(), |event| matches!(event, LibraryEvent::Snapshot { .. }));
+    let notes = app.notes().unwrap();
+    (dir, app, notes)
+}
+
+/// A deleted book's entries: its manifest kept its name.
+fn commit_gone(app: &crate::App, records: impl IntoIterator<Item = Annotation>) {
+    let mut c = Collection::load(&app.store, "gone").unwrap();
+    for r in records {
+        c.add(r);
+    }
+    c.manifest.book = Some(Attribution { title: "Dune".into(), authors: "Frank Herbert".into() });
+    c.commit(&app.store, "gone").unwrap();
+}
+
+fn all(sort: NotesSort) -> NotesQuery {
+    NotesQuery { scope: NotesScope::All, show: NotesShow::All, color: None, text: String::new(), sort }
+}
+
+#[test]
+fn a_list_pages_as_it_was_made_while_saves_land_and_keeps_a_deleted_books_name() {
+    let (_dir, app, notes) = notes_app();
+    commit_gone(
+        &app,
+        (0..150).map(|i| record(&format!("{i:03}"), &format!("2026-11-01 10:{:02}:{:02}", i / 60, i % 60))),
+    );
+
+    let request = notes.entries(all(NotesSort::Oldest), 1000).unwrap();
+    let first = entries_of(&wait(&notes, |_| true), request);
+    assert_eq!((first.total, first.entries.len(), first.outdated), (150, MAX_PAGE as usize, false));
+    let book = &first.entries[0].book;
+    assert_eq!((book.title.as_str(), book.book_id.as_deref(), book.key.as_str()), ("Dune", None, "gone"));
+
+    // The reader saves while the list is paged: the next page carries on
+    // where the first ended and says the list is outdated.
+    commit_gone(&app, [record("new", "2026-11-01 09:00:00")]);
+    let request = notes.entries_page(first.list, first.entries.len() as u32, MAX_PAGE).unwrap();
+    let rest = entries_of(&wait(&notes, |_| true), request);
+    assert_eq!((rest.offset, rest.entries.len(), rest.outdated), (100, 50, true));
+    let ids: Vec<_> = first.entries.iter().chain(&rest.entries).map(|e| e.id.clone()).collect();
+    assert_eq!(ids, (0..150).map(|i| format!("{i:03}")).collect::<Vec<_>>());
+
+    let request = notes.entries(all(NotesSort::Oldest), 1).unwrap();
+    let again = entries_of(&wait(&notes, |_| true), request);
+    assert_eq!((again.total, again.entries[0].id.as_str(), again.outdated), (151, "new", false));
+
+    let request = notes.books(String::new(), NotesBookSort::Recent, 10).unwrap();
+    let events = wait(&notes, |e| matches!(e, NotesEvent::Books { request_id, .. } if *request_id == request));
+    let Some(NotesEvent::Books { books, .. }) = events.last() else { panic!("{events:?}") };
+    assert_eq!(books.lines.len(), 1);
+    assert_eq!(books.lines[0].counts, NotesCounts { highlights: 151, bookmarks: 0, notes: 0 });
+    assert_eq!(books.lines[0].latest, "2026-11-01 10:02");
+}
+
+#[test]
+fn replaced_queries_and_pages_of_replaced_lists_never_arrive() {
+    let (_dir, app, notes) = notes_app();
+    commit_gone(&app, (0..3).map(|i| record(&i.to_string(), "2026-11-01")));
+    let older = notes.entries(all(NotesSort::Newest), 1).unwrap();
+    let newer = notes.entries(all(NotesSort::Oldest), 1).unwrap();
+    let events = wait(&notes, |e| matches!(e, NotesEvent::Entries { request_id, .. } if *request_id == newer));
+    let made = entries_of(&events, newer);
+    assert!(!events.iter().any(|e| matches!(e, NotesEvent::Entries { request_id, .. } if *request_id == older)));
+
+    let request = notes.entries(all(NotesSort::Newest), 1).unwrap();
+    let events = wait(&notes, |e| matches!(e, NotesEvent::Entries { request_id, .. } if *request_id == request));
+    let current = entries_of(&events, request);
+    let stale = notes.entries_page(made.list, 1, 1).unwrap();
+    let fresh = notes.entries_page(current.list, 1, 1).unwrap();
+    let events = wait(&notes, |e| matches!(e, NotesEvent::Entries { request_id, .. } if *request_id == fresh));
+    assert!(!events.iter().any(|e| matches!(e, NotesEvent::Entries { request_id, .. } if *request_id == stale)));
+
+    // A dead thread closes the object; the app opens another.
+    notes.kill_for_test();
+    wait(&notes, |e| *e == NotesEvent::WorkerGone);
+    assert!(matches!(notes.entries(all(NotesSort::Newest), 1), Err(MobileError::Closed)));
+    assert!(!Arc::ptr_eq(&app.notes().unwrap(), &notes));
+}

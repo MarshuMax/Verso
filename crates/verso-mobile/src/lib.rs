@@ -14,6 +14,7 @@ mod import;
 mod jobs;
 mod library;
 mod logging;
+mod notes;
 mod reader;
 mod settings;
 #[cfg(test)]
@@ -37,6 +38,10 @@ pub use library::{
     CollectionChange, CollectionError, CollectionSummary, HomeBook, HomeSnapshot, Library, LibraryBrowse, LibraryEvent,
     LibraryGroup, LibraryGroupCover, LibraryGroupSort, LibraryListing, LibraryQuery, LibraryQuerySource,
     LibrarySnapshot, LibrarySort, LibraryStatus, LinkedBookCheck,
+};
+pub use notes::{
+    NoteEntry, Notes, NotesBook, NotesBookLine, NotesBookSort, NotesBooks, NotesCounts, NotesEditFailure, NotesEntries,
+    NotesEvent, NotesQuery, NotesScope, NotesShow, NotesSkipped, NotesSort,
 };
 pub use reader::{
     AnnotationItem, AnnotationKind, AnnotationsSnapshot, BookmarkToggle, ContentsEntry, ExclusionChange, FixedViewport,

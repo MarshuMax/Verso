@@ -1,0 +1,689 @@
+//! Highlights, bookmarks and notes across books, for lists of them (the
+//! phone's Notes: every entry, the books with entries, one book's entries).
+//! Reads only what manifests committed; edits go through `edit`, which
+//! keeps to `owners`'s rule.
+//!
+//! - **Committed only.** A book's entries are the records its manifest
+//!   names. Record files are immutable, so each is read once and kept by id.
+//! - **Deleted books.** Every manifest is listed, whether or not its book is
+//!   still in the library. A book is named by the library, else by the name
+//!   its manifest kept (`Manifest::book`), else by its reading statistics
+//!   (`stats/books.json`), else not at all.
+//! - **Damage.** An unreadable manifest leaves out its book and an
+//!   unreadable or inconsistent record its entry; both are counted
+//!   (`Skipped`), and nothing is repaired.
+//! - **Bounds.** At most `MAX_BOOKS` manifests and `MAX_ENTRIES` entries
+//!   are read (`limited` says when more exist), and larger files than
+//!   `MAX_MANIFEST_BYTES` and `MAX_RECORD_BYTES` are skipped as damaged.
+//! - **Freshness.** `refresh` reads manifests again only after a commit
+//!   (`Owners::saves`), so searching and sorting filter what is loaded.
+//!   The lists it returns hold their entries, so a later refresh doesn't
+//!   change a list being paged through.
+use super::mark::{Color, Style};
+use super::{Annotation, Attribution, Kind, Manifest, capped_note, valid_id};
+use crate::library::{Book, search::fold};
+use crate::store::Store;
+use anyhow::{Result, ensure};
+use std::cmp::Ordering;
+use std::collections::HashMap;
+use std::io::Read;
+use std::path::Path;
+use std::sync::Arc;
+
+pub const MAX_BOOKS: usize = 5_000;
+pub const MAX_ENTRIES: usize = 50_000;
+pub const MAX_MANIFEST_BYTES: u64 = 4 << 20;
+pub const MAX_RECORD_BYTES: u64 = 1 << 20;
+
+/// A book with entries: `key` is its annotation identity (the manifest's).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NoteBook {
+    pub key: String,
+    /// The library entry with this identity; None once deleted.
+    pub library_id: Option<String>,
+    /// Whether that entry's file is there to open.
+    pub available: bool,
+    /// Empty when nothing names it.
+    pub title: String,
+    pub authors: String,
+    folded_title: String,
+    folded: String,
+}
+
+/// One record as listed, with what searching and sorting compare.
+#[derive(Debug)]
+pub struct Entry {
+    pub record: Annotation,
+    /// Quotation, note and chapter, folded for search.
+    folded: String,
+    /// The creation time in local time, which sorts as text.
+    created: String,
+}
+impl Entry {
+    fn of(record: Annotation) -> Self {
+        let folded =
+            fold(&format!("{}\n{}\n{}", record.quotation, record.note.as_deref().unwrap_or(""), record.chapter));
+        let created = super::created_local(&record.created);
+        Self { record, folded, created }
+    }
+    fn has_note(&self) -> bool {
+        self.record.note.as_deref().is_some_and(|n| !n.trim().is_empty())
+    }
+}
+
+/// An entry in a list: its book, and its place in the book's saved order.
+#[derive(Clone, Debug)]
+pub struct Item {
+    pub book: Arc<NoteBook>,
+    pub entry: Arc<Entry>,
+    pub saved: usize,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Skipped {
+    pub books: usize,
+    pub records: usize,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Counts {
+    pub highlights: usize,
+    pub bookmarks: usize,
+    /// Highlights and bookmarks with a note.
+    pub notes: usize,
+}
+impl Counts {
+    fn add(&mut self, entry: &Entry) {
+        match entry.record.kind {
+            Kind::Highlight => self.highlights += 1,
+            Kind::Bookmark => self.bookmarks += 1,
+        }
+        self.notes += usize::from(entry.has_note());
+    }
+    pub fn entries(&self) -> usize {
+        self.highlights + self.bookmarks
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Show {
+    #[default]
+    All,
+    /// Entries with a note.
+    Notes,
+    Highlights,
+    Bookmarks,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Sort {
+    #[default]
+    Newest,
+    Oldest,
+    /// By book title, then reading order.
+    Book,
+    /// Reading order: where in the book, then saved order.
+    Reading,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum BookSort {
+    /// The newest entry first.
+    #[default]
+    Recent,
+    /// The most entries first.
+    Entries,
+    Title,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Query {
+    /// One book's entries (its key), or every book's.
+    pub book: Option<String>,
+    pub show: Show,
+    /// Highlights of one colour; bookmarks have none.
+    pub color: Option<Color>,
+    /// Words in the quotation, note, chapter, title or authors.
+    pub text: String,
+    pub sort: Sort,
+}
+
+/// A query's entries, sorted, and the counts of the scope and text before
+/// `show` and `color` narrow it.
+#[derive(Clone, Debug, Default)]
+pub struct Found {
+    pub items: Vec<Item>,
+    pub counts: Counts,
+}
+
+#[derive(Clone, Debug)]
+pub struct BookLine {
+    pub book: Arc<NoteBook>,
+    pub counts: Counts,
+    /// The newest entry's local creation time.
+    pub latest: String,
+}
+
+/// One manifest as read.
+struct Loaded {
+    key: String,
+    /// The name the manifest or the statistics kept.
+    kept: Option<Attribution>,
+    records: Vec<Arc<Entry>>,
+}
+
+#[derive(Default)]
+pub struct Notes {
+    loaded: Vec<Loaded>,
+    books: Vec<Arc<NoteBook>>,
+    /// Records by id: their files never change.
+    cache: HashMap<String, Arc<Entry>>,
+    pub skipped: Skipped,
+    /// More manifests or entries exist than were read.
+    pub limited: bool,
+    /// `Owners::saves` when the manifests were last read.
+    saves: Option<u64>,
+}
+
+/// The file's bytes, or None when it is larger than `cap`.
+fn read_capped(path: &Path, cap: u64) -> std::io::Result<Option<Vec<u8>>> {
+    let file = std::fs::File::open(path)?;
+    if file.metadata()?.len() > cap {
+        return Ok(None);
+    }
+    let mut bytes = Vec::new();
+    file.take(cap + 1).read_to_end(&mut bytes)?;
+    Ok((bytes.len() as u64 <= cap).then_some(bytes))
+}
+
+fn read_manifest(store: &Store, key: &str) -> Option<Manifest> {
+    let path = super::manifest_path(store, key).ok()?;
+    let bytes = read_capped(&path, MAX_MANIFEST_BYTES).ok()??;
+    let manifest: Manifest = serde_json::from_slice(&bytes).ok()?;
+    (manifest.version == 1).then_some(manifest)
+}
+
+fn read_record(dir: &Path, key: &str, id: &str) -> Option<Annotation> {
+    if !valid_id(id) {
+        return None;
+    }
+    let bytes = read_capped(&dir.join(format!("{id}.json")), MAX_RECORD_BYTES).ok()??;
+    let record: Annotation = serde_json::from_slice(&bytes).ok()?;
+    (record.version == 1 && record.id == id && record.book == key).then_some(record)
+}
+
+/// Compares two saved positions as text, with runs of digits as numbers,
+/// which follows the book for its paths (`/body/DocFragment[12]/…/text().4`)
+/// and page positions.
+pub fn reading_order(a: &str, b: &str) -> Ordering {
+    let (mut a, mut b) = (a.as_bytes(), b.as_bytes());
+    loop {
+        match (a.first(), b.first()) {
+            (None, None) => return Ordering::Equal,
+            (None, Some(_)) => return Ordering::Less,
+            (Some(_), None) => return Ordering::Greater,
+            (Some(x), Some(y)) if x.is_ascii_digit() && y.is_ascii_digit() => {
+                let digits = |s: &[u8]| s.iter().take_while(|c| c.is_ascii_digit()).count();
+                let (n, m) = (digits(a), digits(b));
+                let trim = |s: &[u8]| -> usize { s.iter().take_while(|&&c| c == b'0').count() };
+                let (x, y) = (&a[trim(&a[..n]).min(n)..n], &b[trim(&b[..m]).min(m)..m]);
+                let order = x.len().cmp(&y.len()).then_with(|| x.cmp(y));
+                if order != Ordering::Equal {
+                    return order;
+                }
+                a = &a[n..];
+                b = &b[m..];
+            }
+            (Some(x), Some(y)) => {
+                if x != y {
+                    return x.cmp(y);
+                }
+                a = &a[1..];
+                b = &b[1..];
+            }
+        }
+    }
+}
+
+impl Notes {
+    /// Reads the manifests again if anything was committed since the last
+    /// read, and names each book from `library` (or what was kept). Cheap
+    /// when nothing was committed.
+    pub fn refresh(&mut self, store: &Store, library: &[Book]) {
+        // Read before the files: a commit while they are read shows next time.
+        let saves = store.annotation_owners().saves();
+        if self.saves != Some(saves) {
+            self.read(store);
+            self.saves = Some(saves);
+        }
+        self.name(library);
+    }
+
+    /// Whether a commit happened since the manifests were read.
+    pub fn outdated(&self, store: &Store) -> bool {
+        self.saves != Some(store.annotation_owners().saves())
+    }
+
+    fn read(&mut self, store: &Store) {
+        let mut keys: Vec<String> = super::manifest_ids(store).unwrap_or_default().into_iter().collect();
+        keys.sort();
+        self.limited = keys.len() > MAX_BOOKS;
+        keys.truncate(MAX_BOOKS);
+        let dir = store.annotation_dir();
+        let mut skipped = Skipped::default();
+        let mut cache = HashMap::new();
+        let mut loaded = Vec::with_capacity(keys.len());
+        let mut entries = 0;
+        let mut stats: Option<crate::stats::store::Books> = None;
+        for key in keys {
+            let Some(manifest) = read_manifest(store, &key) else {
+                skipped.books += 1;
+                continue;
+            };
+            let mut records = Vec::with_capacity(manifest.records.len().min(MAX_ENTRIES - entries));
+            for id in &manifest.records {
+                if entries == MAX_ENTRIES {
+                    self.limited = true;
+                    break;
+                }
+                let entry = match self.cache.get(id).filter(|e| e.record.book == key) {
+                    Some(entry) => Some(entry.clone()),
+                    None => read_record(&dir, &key, id).map(|r| Arc::new(Entry::of(r))),
+                };
+                match entry {
+                    Some(entry) => {
+                        cache.insert(id.clone(), entry.clone());
+                        records.push(entry);
+                        entries += 1;
+                    }
+                    None => skipped.records += 1,
+                }
+            }
+            let kept = manifest.book.filter(|a| !a.title.trim().is_empty()).or_else(|| {
+                let books = stats.get_or_insert_with(|| crate::stats::store::read_books(&store.root()));
+                let named = books.books.get(&key)?;
+                (!named.title.trim().is_empty())
+                    .then(|| Attribution { title: named.title.clone(), authors: named.authors.clone() })
+            });
+            loaded.push(Loaded { key, kept, records });
+        }
+        self.cache = cache;
+        self.loaded = loaded;
+        self.skipped = skipped;
+    }
+
+    fn name(&mut self, library: &[Book]) {
+        let mut by_key: HashMap<&str, &Book> = HashMap::new();
+        for book in library {
+            let key = if book.annotation_id.is_empty() { &book.id } else { &book.annotation_id };
+            let slot = by_key.entry(key.as_str()).or_insert(book);
+            if book.available && !slot.available {
+                *slot = book;
+            }
+        }
+        self.books = self
+            .loaded
+            .iter()
+            .map(|l| {
+                let found = by_key.get(l.key.as_str());
+                let (title, authors) = match (found, &l.kept) {
+                    (Some(book), _) => (book.title(), book.metadata.authors.clone()),
+                    (None, Some(kept)) => (kept.title.clone(), kept.authors.clone()),
+                    (None, None) => Default::default(),
+                };
+                Arc::new(NoteBook {
+                    key: l.key.clone(),
+                    library_id: found.map(|b| b.id.clone()),
+                    available: found.is_some_and(|b| b.available),
+                    folded_title: fold(&title),
+                    folded: fold(&format!("{title}\n{authors}")),
+                    title,
+                    authors,
+                })
+            })
+            .collect();
+    }
+
+    pub fn book(&self, key: &str) -> Option<&Arc<NoteBook>> {
+        self.books.iter().find(|b| b.key == key)
+    }
+
+    /// The key of the library book `id` has entries under, if any.
+    pub fn key_of(&self, id: &str) -> Option<&str> {
+        self.books.iter().find(|b| b.library_id.as_deref() == Some(id)).map(|b| b.key.as_str())
+    }
+
+    /// Each book's entries matching `text` (all when empty), with its book.
+    fn matching<'a>(&'a self, book: Option<&'a str>, text: &'a str) -> impl Iterator<Item = Item> + 'a {
+        let words: Vec<String> = fold(text).split_whitespace().map(str::to_owned).collect();
+        self.loaded.iter().zip(&self.books).filter(move |(l, _)| book.is_none_or(|k| k == l.key)).flat_map(
+            move |(l, b)| {
+                let words = words.clone();
+                l.records.iter().enumerate().filter_map(move |(saved, entry)| {
+                    let found =
+                        words.iter().all(|w| entry.folded.contains(w.as_str()) || b.folded.contains(w.as_str()));
+                    found.then(|| Item { book: b.clone(), entry: entry.clone(), saved })
+                })
+            },
+        )
+    }
+
+    /// The entries `query` asks for, sorted.
+    pub fn find(&self, query: &Query) -> Found {
+        let mut counts = Counts::default();
+        let color = query.color.filter(|_| query.show != Show::Bookmarks);
+        let mut items: Vec<Item> = self
+            .matching(query.book.as_deref(), &query.text)
+            .inspect(|item| counts.add(&item.entry))
+            .filter(|item| {
+                let e = &item.entry;
+                let kind = e.record.kind;
+                let shown = match query.show {
+                    Show::All => true,
+                    Show::Notes => e.has_note(),
+                    Show::Highlights => kind == Kind::Highlight,
+                    Show::Bookmarks => kind == Kind::Bookmark,
+                };
+                shown && color.is_none_or(|c| kind == Kind::Highlight && e.record.color == c)
+            })
+            .collect();
+        let reading = |a: &Item, b: &Item| {
+            reading_order(&a.entry.record.range.start.0, &b.entry.record.range.start.0).then(a.saved.cmp(&b.saved))
+        };
+        let by_book = |a: &Item, b: &Item| {
+            let title = |i: &Item| (i.book.folded_title.is_empty(), i.book.folded_title.clone());
+            title(a).cmp(&title(b)).then_with(|| a.book.key.cmp(&b.book.key))
+        };
+        items.sort_by(|a, b| match query.sort {
+            Sort::Newest => {
+                b.entry.created.cmp(&a.entry.created).then_with(|| by_book(a, b)).then_with(|| reading(a, b))
+            }
+            Sort::Oldest => {
+                a.entry.created.cmp(&b.entry.created).then_with(|| by_book(a, b)).then_with(|| reading(a, b))
+            }
+            Sort::Book | Sort::Reading => by_book(a, b).then_with(|| reading(a, b)),
+        });
+        Found { items, counts }
+    }
+
+    /// The books with entries matching `text`, with their counts.
+    pub fn books(&self, text: &str, sort: BookSort) -> Vec<BookLine> {
+        let mut lines: Vec<BookLine> = Vec::new();
+        for item in self.matching(None, text) {
+            if lines.last().is_none_or(|l| l.book.key != item.book.key) {
+                lines.push(BookLine { book: item.book.clone(), counts: Counts::default(), latest: String::new() });
+            }
+            let line = lines.last_mut().expect("pushed above");
+            line.counts.add(&item.entry);
+            if item.entry.created > line.latest {
+                line.latest.clone_from(&item.entry.created);
+            }
+        }
+        let title = |l: &BookLine| (l.book.folded_title.is_empty(), l.book.folded_title.clone(), l.book.key.clone());
+        lines.sort_by(|a, b| match sort {
+            BookSort::Recent => b.latest.cmp(&a.latest).then_with(|| title(a).cmp(&title(b))),
+            BookSort::Entries => b.counts.entries().cmp(&a.counts.entries()).then_with(|| title(a).cmp(&title(b))),
+            BookSort::Title => title(a).cmp(&title(b)),
+        });
+        lines
+    }
+}
+
+/// A change to one saved entry from outside the reader.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Edit {
+    /// None or blank removes the note.
+    Note(Option<String>),
+    /// Highlights only.
+    Style(Style, Color),
+    Remove,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Edited {
+    /// Committed: the replacement record's id, None for a removal.
+    Saved(Option<String>),
+    /// Nothing to change.
+    Unchanged,
+    /// No such entry in the committed manifest (or a bookmark's style).
+    Missing,
+    /// A reader holds the book: send the edit to it.
+    Held,
+}
+
+/// Applies `edit` to record `id` of book `key` and commits it, unless a
+/// reader holds the book. `name` names the book in the manifest when it is
+/// still in the library; otherwise the kept name stays.
+pub fn edit(store: &Store, key: &str, id: &str, edit: &Edit, name: Option<Attribution>) -> Result<Edited> {
+    let owners = store.annotation_owners().clone();
+    let result = owners.edit(key, || -> Result<Edited> {
+        let mut c = super::Collection::load(store, key)?;
+        let Some(index) = c.records.iter().position(|a| a.id == id) else { return Ok(Edited::Missing) };
+        let record = &c.records[index];
+        let next = match edit {
+            Edit::Remove => None,
+            Edit::Note(note) => {
+                let note = note.as_deref().and_then(capped_note);
+                if note == record.note {
+                    return Ok(Edited::Unchanged);
+                }
+                Some(record.with_note(note))
+            }
+            Edit::Style(style, color) => {
+                if record.kind != Kind::Highlight {
+                    return Ok(Edited::Missing);
+                }
+                if (record.style, record.color) == (*style, *color) {
+                    return Ok(Edited::Unchanged);
+                }
+                Some(record.with_style(*style, *color))
+            }
+        };
+        let replacement = next.as_ref().map(|n| n.id.clone());
+        match next {
+            Some(next) => ensure!(c.replace(id, next), "the entry went"),
+            None => c.remove(id),
+        }
+        if let Some(name) = name {
+            c.manifest.book = Some(name);
+        }
+        c.commit(store, key)?;
+        Ok(Edited::Saved(replacement))
+    });
+    result.unwrap_or(Ok(Edited::Held))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::annotations::{Collection, tests::record};
+    use crate::document::Position;
+
+    fn entry(book: &str, id: &str, start: &str, created: &str) -> Annotation {
+        let mut a = record(id);
+        a.book = book.into();
+        a.range.start = Position(start.into());
+        a.created = created.into();
+        a.note = None;
+        a
+    }
+
+    fn commit(store: &Store, key: &str, name: Option<&str>, records: Vec<Annotation>) {
+        let mut c = Collection::load(store, key).unwrap();
+        for r in records {
+            c.add(r);
+        }
+        c.manifest.book = name.map(|t| Attribution { title: t.into(), authors: "Someone".into() });
+        c.commit(store, key).unwrap();
+    }
+
+    fn in_library(id: &str, key: &str, title: &str) -> Book {
+        let mut book = crate::library::selection_tests::book(0);
+        (book.id, book.annotation_id, book.metadata.title) = (id.into(), key.into(), title.into());
+        book
+    }
+
+    fn quotes(found: &[Item]) -> Vec<&str> {
+        found.iter().map(|i| i.entry.record.id.as_str()).collect()
+    }
+
+    #[test]
+    fn lists_committed_entries_of_every_book_skipping_damage_and_naming_deleted_books() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let store = Store::at(dir.path().to_path_buf());
+        commit(&store, "a", Some("Dune"), vec![entry("a", "a1", "/p[1]", "x"), entry("a", "a2", "/p[2]", "x")]);
+        let b = ["b1", "b2", "b3", "b4", "b5"].map(|id| entry("b", id, "/p", "x"));
+        commit(&store, "b", None, b.to_vec());
+        commit(&store, "d", None, vec![entry("d", "d1", "/p", "x")]);
+        let records = store.annotation_dir();
+        std::fs::remove_file(records.join("b2.json"))?;
+        std::fs::write(records.join("b3.json"), b"{broken")?;
+        std::fs::write(records.join("b4.json"), serde_json::to_vec(&entry("other", "b4", "/p", "x"))?)?;
+        let mut long = entry("b", "b5", "/p", "x");
+        long.quotation = "x".repeat(MAX_RECORD_BYTES as usize);
+        std::fs::write(records.join("b5.json"), serde_json::to_vec(&long)?)?;
+        // Written but never committed: not an entry.
+        std::fs::write(records.join("orphan.json"), serde_json::to_vec(&entry("a", "orphan", "/p", "x"))?)?;
+        std::fs::write(records.join("book-c.json"), b"{not a manifest")?;
+        // A book only its reading statistics still name.
+        let mut stats = crate::stats::store::Books::default();
+        stats.books.insert("d".into(), crate::stats::store::BookRecord { title: "Emma".into(), ..Default::default() });
+        std::fs::create_dir_all(crate::stats::store::dir(&store.root()))?;
+        crate::store::atomic(&crate::stats::store::dir(&store.root()).join("books.json"), &stats)?;
+
+        let mut notes = Notes::default();
+        notes.refresh(&store, &[in_library("lib-b", "b", "Persuasion")]);
+        assert_eq!(notes.skipped, Skipped { books: 1, records: 4 });
+        let found = notes.find(&Query { sort: Sort::Book, ..Default::default() });
+        assert_eq!(quotes(&found.items), ["a1", "a2", "d1", "b1"]);
+        let named = |key: &str| {
+            let b = notes.book(key).unwrap();
+            (b.title.as_str(), b.library_id.as_deref(), b.available)
+        };
+        assert_eq!(named("a"), ("Dune", None, false), "deleted: the name its manifest kept");
+        assert_eq!(named("b"), ("Persuasion", Some("lib-b"), true), "the library's name first");
+        assert_eq!(named("d"), ("Emma", None, false), "else the statistics'");
+        assert_eq!(notes.key_of("lib-b"), Some("b"));
+        Ok(())
+    }
+
+    #[test]
+    fn queries_filter_by_scope_kind_colour_and_words_and_sort_entries_and_books() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let store = Store::at(dir.path().to_path_buf());
+        let mut noted = entry("a", "a-noted", "/body/p[10]/text().2", "2026-11-15 10:00:00 UTC");
+        noted.note = Some("Café talk".into());
+        let mut blue = entry("a", "a-blue", "/body/p[9]/text().30", "2026-11-17 10:00:00 UTC");
+        blue.color = Color::Blue;
+        let mut mark = entry("a", "a-mark", "/body/p[2]", "2026-11-16 10:00:00 UTC");
+        mark.kind = Kind::Bookmark;
+        commit(&store, "a", Some("Zola"), vec![noted, blue, mark]);
+        let mut older = entry("b", "b-old", "/body/p[1]", "2026-11-01");
+        older.chapter = "Preface".into();
+        commit(&store, "b", Some("Austen"), vec![older, entry("b", "b-new", "/body/p[3]", "2026-11-20 08:00:00")]);
+        let mut notes = Notes::default();
+        notes.refresh(&store, &[]);
+
+        let find = |query: Query| quotes(&notes.find(&query).items).join(" ");
+        let sorted = |sort| find(Query { sort, ..Default::default() });
+        assert_eq!(sorted(Sort::Newest), "b-new a-blue a-mark a-noted b-old");
+        assert_eq!(sorted(Sort::Oldest), "b-old a-noted a-mark a-blue b-new");
+        assert_eq!(sorted(Sort::Book), "b-old b-new a-mark a-blue a-noted", "titles, then where in the book");
+        let scoped = |show, color| {
+            find(Query { book: Some("a".into()), show, color, sort: Sort::Reading, ..Default::default() })
+        };
+        assert_eq!(scoped(Show::All, None), "a-mark a-blue a-noted");
+        assert_eq!(scoped(Show::Notes, None), "a-noted");
+        assert_eq!(scoped(Show::Highlights, None), "a-blue a-noted");
+        assert_eq!(scoped(Show::Bookmarks, Some(Color::Blue)), "a-mark", "bookmarks have no colour to filter");
+        assert_eq!(scoped(Show::All, Some(Color::Blue)), "a-blue");
+        let words = |text: &str| find(Query { text: text.into(), ..Default::default() });
+        assert_eq!(words("cafe"), "a-noted", "folded like library search");
+        assert_eq!(words("preface"), "b-old");
+        assert_eq!(words("AUSTEN someone"), "b-new b-old", "every word, in the entry or its book");
+        let found = notes.find(&Query { book: Some("a".into()), show: Show::Notes, ..Default::default() });
+        assert_eq!(found.counts, Counts { highlights: 2, bookmarks: 1, notes: 1 }, "counted before narrowing");
+
+        let books = |text: &str, sort| {
+            notes.books(text, sort).iter().map(|l| format!("{}{}", l.book.key, l.counts.entries())).collect::<Vec<_>>()
+        };
+        assert_eq!(books("", BookSort::Recent), ["b2", "a3"]);
+        assert_eq!(books("", BookSort::Entries), ["a3", "b2"]);
+        assert_eq!(books("", BookSort::Title), ["b2", "a3"]);
+        assert_eq!(books("talk", BookSort::Title), ["a1"]);
+        Ok(())
+    }
+
+    #[test]
+    fn reading_order_compares_numbers_by_value() {
+        assert_eq!(reading_order("/p[9]/text().30", "/p[10]/text().2"), Ordering::Less);
+        assert_eq!(reading_order("/p[2]/text().07", "/p[2]/text().7"), Ordering::Equal);
+        assert_eq!(reading_order("page-3", "page-12"), Ordering::Less);
+        assert_eq!(reading_order("/p[2]", "/p[2]/text().0"), Ordering::Less);
+    }
+
+    #[test]
+    fn a_list_stays_as_found_while_commits_wait_for_the_next_refresh() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let store = Store::at(dir.path().to_path_buf());
+        commit(&store, "a", None, vec![entry("a", "one", "/p[1]", "1"), entry("a", "two", "/p[2]", "2")]);
+        let mut notes = Notes::default();
+        notes.refresh(&store, &[]);
+        let query = Query { sort: Sort::Reading, ..Default::default() };
+        let listed = notes.find(&query).items;
+        assert!(!notes.outdated(&store));
+
+        let mut c = Collection::load(&store, "a")?;
+        c.remove("one");
+        c.add(entry("a", "zero", "/p[0]", "3"));
+        c.commit(&store, "a")?;
+        assert!(notes.outdated(&store));
+        assert_eq!(quotes(&listed), ["one", "two"], "the list being paged keeps its entries");
+        assert_eq!(quotes(&notes.find(&query).items), ["one", "two"], "searching doesn't read the files");
+        notes.refresh(&store, &[]);
+        assert_eq!(quotes(&notes.find(&query).items), ["zero", "two"]);
+        Ok(())
+    }
+
+    #[test]
+    fn edits_wait_while_a_reader_holds_the_book_and_name_it() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let store = Store::at(dir.path().to_path_buf());
+        let mut mark = entry("book", "mark", "/p", "x");
+        mark.kind = Kind::Bookmark;
+        commit(&store, "book", Some("Old name"), vec![entry("book", "quote", "/p", "x"), mark]);
+        let name = || Some(Attribution { title: "New name".into(), authors: String::new() });
+        let note = Edit::Note(Some("  thoughts ".into()));
+
+        let hold = store.annotation_owners().hold("book");
+        assert_eq!(edit(&store, "book", "quote", &note, name())?, Edited::Held);
+        drop(hold);
+        let Edited::Saved(Some(id)) = edit(&store, "book", "quote", &note, None)? else { panic!("not saved") };
+        let c = Collection::load(&store, "book")?;
+        assert_eq!((c.records[0].id.as_str(), c.records[0].note.as_deref()), (id.as_str(), Some("thoughts")));
+        assert_eq!(c.manifest.book.as_ref().map(|b| b.title.as_str()), Some("Old name"), "the kept name stays");
+        assert_eq!(edit(&store, "book", &id, &note, None)?, Edited::Unchanged);
+        assert_eq!(edit(&store, "book", "quote", &note, None)?, Edited::Missing, "replaced since");
+        assert_eq!(edit(&store, "book", "mark", &Edit::Style(Style::Underline, Color::Blue), None)?, Edited::Missing);
+        assert_eq!(edit(&store, "book", "mark", &Edit::Remove, name())?, Edited::Saved(None));
+        let c = Collection::load(&store, "book")?;
+        assert_eq!((c.records.len(), c.manifest.book.unwrap().title.as_str()), (1, "New name"));
+
+        // A reader's annotations worker holds its book while it runs, and
+        // names the book in each commit.
+        let mut book = in_library("1", "book", "Reader's name");
+        book.path = dir.path().join("book.epub");
+        std::fs::write(&book.path, b"book bytes")?;
+        let worker = super::super::worker::Worker::new(store.clone(), book, crate::device::Waker::new(|| {}), None);
+        worker.flush()?;
+        assert_eq!(edit(&store, "book", &id, &Edit::Remove, None)?, Edited::Held);
+        let mut c = Collection::load(&store, "book")?;
+        c.add(entry("book", "added", "/p", "x"));
+        worker.send(super::super::worker::Command::Save(c));
+        drop(worker);
+        let c = Collection::load(&store, "book")?;
+        assert_eq!(c.manifest.book.unwrap().title, "Reader's name");
+        assert_eq!(edit(&store, "book", &id, &Edit::Remove, None)?, Edited::Saved(None));
+        Ok(())
+    }
+}

@@ -44,6 +44,12 @@ pub(crate) enum Lane {
     /// A folder query for the file manager's destination chooser.
     FilesQuery,
     Details,
+    /// Notes: a query for entries, and the pages of its list after the first.
+    NotesEntries,
+    NotesEntriesPage,
+    /// Notes: a query for the books with entries, and its later pages.
+    NotesBooks,
+    NotesBooksPage,
     Test,
 }
 
@@ -84,6 +90,12 @@ impl<E> Bridge<E> {
         state.current.insert(lane, generation);
         state.pending.retain(|pending| pending.lane != Some(lane));
         generation
+    }
+
+    /// The generation of `lane`'s latest request, for a reply that must not
+    /// supersede it (a further page of the same list).
+    pub(crate) fn generation(&self, lane: Lane) -> Option<u64> {
+        self.state.lock_unpoisoned().current.get(&lane).copied()
     }
 
     /// Posts a reply for a request on `lane`. Stale generations are dropped;

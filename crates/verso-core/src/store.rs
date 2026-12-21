@@ -367,6 +367,9 @@ pub struct Store {
     /// (developer mode): Verso still holds the old values and would save
     /// over the edits, so they wait for Restart to apply.
     live_data_edited: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    /// Who may write each book's annotations, and how many manifests were
+    /// committed (`annotations::owners`).
+    annotation_owners: std::sync::Arc<crate::annotations::owners::Owners>,
     /// Display color mode for cover cache keys, thumbnails and sleep covers.
     color: crate::gfx::ColorMode,
 }
@@ -416,6 +419,7 @@ impl Store {
             removed_books: Default::default(),
             bulk_saves: Default::default(),
             live_data_edited: Default::default(),
+            annotation_owners: Default::default(),
             color: crate::gfx::ColorMode::Gray8,
         }
     }
@@ -946,6 +950,9 @@ impl Store {
     /// A high-resolution cover for Home's Continue reading slot at `width × height`.
     pub fn hero_cover_path(&self, key: &str, width: u32, height: u32) -> PathBuf {
         self.hero_cover_dir().join(format!("{key}-{width}x{height}.png"))
+    }
+    pub fn annotation_owners(&self) -> &std::sync::Arc<crate::annotations::owners::Owners> {
+        &self.annotation_owners
     }
     pub fn annotation_dir(&self) -> PathBuf {
         self.paths.data.join("annotations")

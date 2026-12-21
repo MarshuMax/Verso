@@ -284,7 +284,7 @@ support are checked once per run).
   stats/books.json, stats/summary.json  Finished-book names/dates (kept after deletion); derived today/week time, so Home never parses a year
                                (stats files newer than the build are ignored and never rewritten)
   covers/<k2>/<key>[-s|-WxH].png, home-covers/  Cover thumbnails sharded by the key's first 2 hex digits (FAT32 limit; sizes in covers/sizes.json); the Continue cover, at most two sizes
-  annotations/book-<id>.json, annotations/<rec-id>.json  Atomic per-book manifest (v1, record ids + import tombstones) and immutable highlight/bookmark records (never edited in place); exports/ holds exported Markdown highlights
+  annotations/book-<id>.json, annotations/<rec-id>.json  Atomic per-book manifest (v1, record ids + import tombstones + the book's name, kept after deletion) and immutable highlight/bookmark records (never edited in place); exports/ holds exported Markdown highlights
   dictionaries/                Native StarDict folders
   hunspell/                    User-installed Hunspell .aff/.dic pairs
   dictionary-cache/, dictionaries.json  Rebuildable StarDict search indexes; sets, ordering, enabled/disabled flags
@@ -458,7 +458,10 @@ and Verso exits with `EXIT_RESTART` (87) for the launcher to relaunch cleanly.
   existing record file in place. A commit re-serializes every loaded record and
   compares it with its file byte for byte, so a new record field must be left
   out at its default (like `kind`, `style`, `color`), and a build that
-  doesn't know a field can't save in a book whose records carry it.
+  doesn't know a field can't save in a book whose records carry it. A
+  reader's `verso-annotations` holds its book (`annotations::owners`) and is
+  its only writer; other edits (phone Notes) run inside `Owners::edit`, which
+  refuses a held book, or go to the open reader.
 - **Launcher owns Kindle UI processes:** Rust never signals `awesome`,
   `JunoStatusBarDriver`, `pillow` or `volumd` directly, and Amazon's UI stays
   paused through sleep: Verso always draws its own sleep screen.

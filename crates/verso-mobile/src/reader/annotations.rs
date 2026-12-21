@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 
 use verso_core::annotations::mark::Mark;
-use verso_core::annotations::{Kind, NOTE_LIMIT, created_local};
+use verso_core::annotations::{Kind, created_local};
 use verso_core::document::thread::{Command, OpeningRequest, Page, Reply};
 use verso_core::document::{Opening, Position, Selection, TextRange};
 use verso_core::reader::annotations::{Notice, Toggle};
@@ -12,10 +12,10 @@ use verso_core::reader::chapter_title;
 use verso_core::sync::service::Job as SyncJob;
 
 use super::types::{AnnotationItem, AnnotationsSnapshot, BookmarkToggle, HighlightColor, HighlightStyle, ReaderEvent};
-use super::{Phase, Session};
+use super::{Phase, ReaderSession, Session};
 
 /// Local wall-clock time to the minute; the core's Markdown export keeps seconds.
-pub(super) fn created_minute(created: &str) -> String {
+pub(crate) fn created_minute(created: &str) -> String {
     let local = created_local(created);
     let bytes = local.as_bytes();
     let shaped = local.is_ascii()
@@ -29,12 +29,7 @@ pub(super) fn created_minute(created: &str) -> String {
 }
 
 fn clean_note(text: Option<&str>) -> Option<String> {
-    let mut note = verso_core::annotations::clean_note(text?)?;
-    if let Some((byte_idx, _)) = note.char_indices().nth(NOTE_LIMIT) {
-        note.truncate(byte_idx);
-        note = note.trim_end().to_owned();
-    }
-    (!note.is_empty()).then_some(note)
+    verso_core::annotations::capped_note(text?)
 }
 
 /// A saved highlight whose range is being adjusted: the record's id, the
@@ -43,6 +38,41 @@ pub(super) struct Adjusting {
     pub(super) id: String,
     pub(super) page: usize,
     pub(super) seeded: bool,
+}
+
+impl ReaderSession {
+    /// Applies an edit from Notes when this session has book `key` open:
+    /// the reader is then the book's one writer. None when it hasn't, so the
+    /// edit can be made elsewhere. Otherwise the replacement id (the old one
+    /// when nothing changed, None for a removal) or why it wasn't made.
+    pub(crate) fn notes_edit(
+        &self,
+        key: &str,
+        id: &str,
+        edit: &verso_core::annotations::notes::Edit,
+    ) -> Option<Result<Option<String>, crate::notes::NotesEditFailure>> {
+        use crate::notes::NotesEditFailure;
+        use verso_core::annotations::notes::Edit;
+        self.with("ReaderSession::notes_edit", |s| {
+            if s.phase == Phase::Ended || s.book.annotation_id != key {
+                return None;
+            }
+            if s.phase != Phase::Open || !s.annotations.can_save() {
+                return Some(Err(NotesEditFailure::Busy));
+            }
+            if s.annotations.adjust_index(id).is_none() {
+                return Some(Err(NotesEditFailure::Missing));
+            }
+            let saved = match edit {
+                Edit::Note(note) => s.set_annotation_note(id, note.clone()).map(Some),
+                Edit::Style(style, color) => s.set_highlight_style(id, (*style).into(), (*color).into()).map(Some),
+                Edit::Remove => s.delete_annotation(id).then_some(None),
+            };
+            Some(saved.ok_or(NotesEditFailure::Missing))
+        })
+        .ok()
+        .flatten()
+    }
 }
 
 impl Session {

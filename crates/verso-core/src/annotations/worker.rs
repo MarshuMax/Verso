@@ -1,5 +1,7 @@
 //! Ordered I/O service. Failed snapshots remain pending until retry/flush;
-//! success is reported only after the durable manifest commit.
+//! success is reported only after the durable manifest commit. The thread
+//! holds its book (`owners::Hold`) from before the load until it ends, and
+//! each commit keeps the book's name in the manifest.
 use super::import::Preview;
 use super::*;
 use crate::device::Waker;
@@ -93,6 +95,8 @@ impl Worker {
                     let _ = results.send(r);
                     waker.wake();
                 };
+                // Before the load: an edit from elsewhere finishes first.
+                let _hold = store.annotation_owners().hold(&b.annotation_id);
                 if let Some(check) = check {
                     let started = std::time::Instant::now();
                     let result = koreader::check(&check.path, &check.state, &|| stopping.load(Ordering::Relaxed))
@@ -142,7 +146,8 @@ impl Worker {
                 let mut pending: Option<Collection> = None;
                 for command in commands {
                     match command {
-                        Command::Save(c) => {
+                        Command::Save(mut c) => {
+                            c.manifest.book = Some(Attribution::of(&b));
                             pending = Some(c);
                             let result = commit(pending.as_ref().unwrap()).map_err(|e| format!("{e:#}"));
                             if result.is_ok() {

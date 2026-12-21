@@ -21,6 +21,7 @@ use crate::dictionary::{Dictionary, DictionarySlot};
 use crate::error::MobileError;
 use crate::fonts::BookFont;
 use crate::library::Library;
+use crate::notes::{Notes, OpenReader};
 use crate::reader::{BookThread, OpenBook, ReaderScreen, ReaderSession};
 use crate::settings::{PhoneSettings, ReadingReset, SavedSettings, settings_error};
 use crate::source::{BookSource, Links};
@@ -185,6 +186,9 @@ pub struct App {
     library: Mutex<Option<Arc<Library>>>,
     dictionary: DictionarySlot,
     stats: Mutex<Option<Arc<Stats>>>,
+    notes: Mutex<Option<Arc<Notes>>>,
+    /// The reader session last opened, for Notes' edits to its book.
+    reader: OpenReader,
     /// The book thread, started with the first book and kept: crengine is
     /// one per process.
     pub(crate) book_thread: Mutex<Option<Arc<BookThread>>>,
@@ -324,6 +328,21 @@ impl App {
         })
     }
 
+    /// The Notes object for this app: one per `App`, created lazily (with
+    /// the library) and reopened only after a panic closed it.
+    pub fn notes(&self) -> Result<Arc<Notes>, MobileError> {
+        let library = self.library()?;
+        self.guarded("App::notes", || {
+            let mut slot = self.notes.lock_unpoisoned();
+            if let Some(notes) = slot.as_ref().filter(|notes| !notes.is_closed()) {
+                return Ok(notes.clone());
+            }
+            let notes = Notes::open(self.store.clone(), library, self.reader.clone(), self.waker.clone())?;
+            *slot = Some(notes.clone());
+            Ok(notes)
+        })
+    }
+
     /// Opens a library book for reading; its pages follow as the session's
     /// events. One book is open at a time (`ReaderOpen`): its place and
     /// highlights have one writer each, and the engine holds one book.
@@ -342,7 +361,7 @@ impl App {
             let book = book.ok_or(MobileError::UnknownBook { id: book_id })?;
             let hold = OpenBook::take(&self.open_book, library, &book.id)?;
             let thread = self.book_thread(screen);
-            ReaderSession::open(
+            let session = ReaderSession::open(
                 self.store.clone(),
                 self.settings.clone(),
                 thread,
@@ -352,7 +371,9 @@ impl App {
                 app_dark,
                 self.waker.clone(),
                 self.dictionary.clone(),
-            )
+            )?;
+            *self.reader.lock_unpoisoned() = Arc::downgrade(&session);
+            Ok(session)
         })
     }
 }
@@ -377,6 +398,8 @@ impl App {
             library: Mutex::new(None),
             dictionary: Arc::new(Mutex::new(None)),
             stats: Mutex::new(None),
+            notes: Mutex::new(None),
+            reader: Arc::default(),
             book_thread: Mutex::new(None),
             open_book: Arc::default(),
             closed: AtomicBool::new(false),

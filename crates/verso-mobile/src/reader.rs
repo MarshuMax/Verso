@@ -90,6 +90,7 @@ use crate::dictionary::DictionarySlot;
 use crate::error::MobileError;
 use crate::jobs::JobWorker;
 use crate::settings::{SavedSettings, TypographySettings};
+pub(crate) use annotations::created_minute;
 use layout::TextSettings;
 pub(crate) use open::{BookThread, OpenBook};
 use open::{Job, Note};
