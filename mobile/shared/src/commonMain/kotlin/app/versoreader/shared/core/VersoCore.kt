@@ -331,6 +331,15 @@ interface VersoCore {
     /** Saves the daily goal (the core caps it) and returns it as saved; null when saving failed. */
     suspend fun setStatsGoal(goal: StatsGoal): StatsGoal?
 
+    /** The saved DeepL key's plan; null until the saved secrets were read. */
+    val deepLKey: StateFlow<SavedDeepLKey?>
+
+    /** Checks a typed DeepL key and saves it in place of the old one. */
+    suspend fun setDeepLKey(key: String): DeepLKeyResult
+
+    /** Removes the saved DeepL key; false when that failed and the key stays. */
+    suspend fun removeDeepLKey(): Boolean
+
     /** The one open reader session; null until a book opens and once it ended. */
     val reader: StateFlow<ReaderSession?>
 

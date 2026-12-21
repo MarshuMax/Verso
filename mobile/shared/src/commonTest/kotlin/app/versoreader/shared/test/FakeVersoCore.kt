@@ -9,7 +9,10 @@ import app.versoreader.shared.core.BookAction
 import app.versoreader.shared.core.BookDetails
 import app.versoreader.shared.core.BookFont
 import app.versoreader.shared.core.BookItem
+import app.versoreader.shared.core.DeepLKeyResult
+import app.versoreader.shared.core.DeepLTier
 import app.versoreader.shared.core.DictionaryManageError
+import app.versoreader.shared.core.SavedDeepLKey
 import app.versoreader.shared.core.PacksSnapshot
 import app.versoreader.shared.core.StatsBookFilter
 import app.versoreader.shared.core.StatsEvent
@@ -629,6 +632,25 @@ class FakeVersoCore : VersoCore {
     override suspend fun setStatsGoal(goal: StatsGoal): StatsGoal {
         savedGoals += goal
         return goal
+    }
+
+    override val deepLKey = MutableStateFlow<SavedDeepLKey?>(SavedDeepLKey(null))
+
+    /** What [setDeepLKey] and [removeDeepLKey] answer; anything but Saved keeps the old key. */
+    var deepLKeyResult = DeepLKeyResult.Saved
+    val typedDeepLKeys = mutableListOf<String>()
+
+    override suspend fun setDeepLKey(key: String): DeepLKeyResult {
+        typedDeepLKeys += key
+        if (deepLKeyResult == DeepLKeyResult.Saved) {
+            deepLKey.value = SavedDeepLKey(if (key.trim().endsWith(":fx")) DeepLTier.Free else DeepLTier.Pro)
+        }
+        return deepLKeyResult
+    }
+
+    override suspend fun removeDeepLKey(): Boolean {
+        if (deepLKeyResult == DeepLKeyResult.Saved) deepLKey.value = SavedDeepLKey(null)
+        return deepLKeyResult == DeepLKeyResult.Saved
     }
 
     override val notesEvents = MutableSharedFlow<NotesEvent>(extraBufferCapacity = 32)

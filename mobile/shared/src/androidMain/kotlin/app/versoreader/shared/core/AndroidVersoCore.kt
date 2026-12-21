@@ -23,6 +23,10 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.coroutines.resume
 import uniffi.verso_mobile.App
 import uniffi.verso_mobile.AppConfig
+import uniffi.verso_mobile.Credentials as RustCredentials
+import uniffi.verso_mobile.CredentialsEvent as RustCredentialsEvent
+import uniffi.verso_mobile.DeepLKeyException
+import uniffi.verso_mobile.DeepLTier as RustDeepLTier
 import uniffi.verso_mobile.AppearanceMode as RustAppearanceMode
 import uniffi.verso_mobile.AppearancePalette as RustAppearancePalette
 import uniffi.verso_mobile.BarItem as RustBarItem
@@ -168,6 +172,9 @@ class AndroidVersoCore(
     engineMarker: String,
     private val network: AndroidNetworkMonitor? = null,
     private val bookSource: AndroidBookSource? = null,
+    /** Android's `noBackupFilesDir`; by default the folder of that name beside [filesDir]. */
+    private val secretsDir: String = File(filesDir).resolveSibling("no_backup").path,
+    private val secretCipher: KeystoreCipher = KeystoreCipher(),
 ) : VersoCore {
     private val snapshot = MutableStateFlow<LibrarySnapshot?>(null)
     private val status = MutableStateFlow<LibraryStatus?>(null)
@@ -195,6 +202,10 @@ class AndroidVersoCore(
     private var stats: RustStats? = null
     private val statsFlow = MutableSharedFlow<StatsEvent>(extraBufferCapacity = 32)
     override val statsEvents: SharedFlow<StatsEvent> = statsFlow.asSharedFlow()
+    private var credentials: RustCredentials? = null
+    private val savedDeepLKey = MutableStateFlow<SavedDeepLKey?>(null)
+    override val deepLKey: StateFlow<SavedDeepLKey?> = savedDeepLKey.asStateFlow()
+    private val pendingDeepLKeys = mutableMapOf<Long, CancellableContinuation<DeepLKeyResult>>()
     private var notes: RustNotes? = null
     private val notesFlow = MutableSharedFlow<NotesEvent>(extraBufferCapacity = 32)
     override val notesEvents: SharedFlow<NotesEvent> = notesFlow.asSharedFlow()
@@ -1150,6 +1161,35 @@ class AndroidVersoCore(
         }
     }
 
+    override suspend fun setDeepLKey(key: String): DeepLKeyResult = changeDeepLKey { it.setDeeplKey(key) }
+
+    override suspend fun removeDeepLKey(): Boolean =
+        changeDeepLKey { it.removeDeeplKey() } == DeepLKeyResult.Saved
+
+    private suspend fun changeDeepLKey(change: (RustCredentials) -> ULong): DeepLKeyResult =
+        suspendCancellableCoroutine { continuation ->
+            val posted = dispatcher.post {
+                if (!continuation.isActive) return@post
+                var refused = DeepLKeyResult.Failed
+                val request = try {
+                    credentialsObject()?.let(change)?.toLong()
+                } catch (e: DeepLKeyException) {
+                    refused = e.toModel()
+                    null
+                } catch (e: Exception) {
+                    VersoLog.e("VersoCore", "changing the DeepL key failed: $e")
+                    null
+                }
+                if (request == null) {
+                    if (continuation.isActive) continuation.resume(refused)
+                } else {
+                    pendingDeepLKeys[request] = continuation
+                    continuation.invokeOnCancellation { dispatcher.post { pendingDeepLKeys.remove(request) } }
+                }
+            }
+            if (!posted && continuation.isActive) continuation.resume(DeepLKeyResult.Failed)
+        }
+
     override suspend fun requestNotesEntries(query: NotesQuery, limit: Int): Long? = onDispatcher {
         try {
             notesObject()?.entries(query.toRust(), limit.coerceIn(1, NOTES_PAGE).toUInt())?.toLong()
@@ -1245,6 +1285,14 @@ class AndroidVersoCore(
         notes?.let { return it }
         val started = app?.notes() ?: return null
         notes = started
+        return started
+    }
+
+    /** The app's saved secrets, opened with the app and again after its thread died; only on the dispatcher. */
+    private fun credentialsObject(): RustCredentials? {
+        credentials?.let { return it }
+        val started = app?.openCredentials(secretsDir, secretCipher) ?: return null
+        credentials = started
         return started
     }
 
@@ -1400,6 +1448,7 @@ class AndroidVersoCore(
                 if (it.isActive) it.resume(collectionUnavailable("the library is closed"))
             }
             pendingCollectionsHolding.clear()
+            failDeepLKeys()
             linkReplies.failAll()
             try {
                 // Saves the open book, if any.
@@ -1412,6 +1461,7 @@ class AndroidVersoCore(
                 dictionary?.close()
                 stats?.close()
                 notes?.close()
+                credentials?.close()
                 app?.close()
                 rustStrings?.close()
                 retiredStrings.forEach { it.close() }
@@ -1419,6 +1469,7 @@ class AndroidVersoCore(
                 dictionary = null
                 stats = null
                 notes = null
+                credentials = null
                 app = null
                 rustStrings = null
                 currentLanguageCode = null
@@ -1452,6 +1503,11 @@ class AndroidVersoCore(
             val app = App(AppConfig(filesDir = filesDir, cacheDir = cacheDir), waker)
             this.app = app
             app.setBookSource(bookSource)
+            try {
+                credentialsObject()
+            } catch (e: MobileException) {
+                VersoLog.e("VersoCore", "open_credentials failed: $e")
+            }
             val strings = app.strings()
             rustStrings?.close()
             rustStrings = strings
@@ -1490,6 +1546,10 @@ class AndroidVersoCore(
         } catch (_: Exception) {
         }
         try {
+            credentials?.close()
+        } catch (_: Exception) {
+        }
+        try {
             app?.close()
         } catch (_: Exception) {
         }
@@ -1501,6 +1561,7 @@ class AndroidVersoCore(
         dictionary = null
         stats = null
         notes = null
+        credentials = null
         app = null
         rustStrings = null
         currentLanguageCode = null
@@ -1558,6 +1619,11 @@ class AndroidVersoCore(
         } catch (t: Throwable) {
             VersoLog.e("VersoCore", "notes drain failed: $t")
         }
+        try {
+            drainCredentials()
+        } catch (t: Throwable) {
+            VersoLog.e("VersoCore", "credentials drain failed: $t")
+        }
     }
 
     private fun drainFonts() {
@@ -1595,6 +1661,36 @@ class AndroidVersoCore(
                 VersoLog.w("VersoCore", "stats result dropped: a collector is behind")
             }
         }
+    }
+
+    private fun drainCredentials() {
+        val credentials = credentials ?: return
+        for (event in credentials.drain()) {
+            when (event) {
+                is RustCredentialsEvent.Loaded -> savedDeepLKey.value = SavedDeepLKey(event.deepl?.toModel())
+                is RustCredentialsEvent.DeepL -> {
+                    savedDeepLKey.value = SavedDeepLKey(event.deepl?.toModel())
+                    pendingDeepLKeys.remove(event.requestId.toLong())?.let {
+                        if (it.isActive) it.resume(if (event.saved) DeepLKeyResult.Saved else DeepLKeyResult.Failed)
+                    }
+                }
+                RustCredentialsEvent.WorkerGone -> {
+                    // The next change asks the app for a fresh object.
+                    this.credentials = null
+                    try {
+                        credentials.close()
+                    } catch (_: Exception) {
+                    }
+                    if (savedDeepLKey.value == null) savedDeepLKey.value = SavedDeepLKey(null)
+                    failDeepLKeys()
+                }
+            }
+        }
+    }
+
+    private fun failDeepLKeys() {
+        pendingDeepLKeys.values.forEach { if (it.isActive) it.resume(DeepLKeyResult.Failed) }
+        pendingDeepLKeys.clear()
     }
 
     private fun drainNotes() {
@@ -2088,6 +2184,18 @@ private fun RustDictionaryManageError.toModel(): DictionaryManageError = when (t
     is RustDictionaryManageError.UnknownDictionary, is RustDictionaryManageError.UnknownSet ->
         DictionaryManageError.UnknownDictionary
     else -> DictionaryManageError.SaveFailed
+}
+
+private fun RustDeepLTier.toModel() = when (this) {
+    RustDeepLTier.FREE -> DeepLTier.Free
+    RustDeepLTier.PRO -> DeepLTier.Pro
+}
+
+private fun DeepLKeyException.toModel() = when (this) {
+    is DeepLKeyException.Empty -> DeepLKeyResult.Empty
+    is DeepLKeyException.TooLong -> DeepLKeyResult.TooLong
+    is DeepLKeyException.Invalid -> DeepLKeyResult.Invalid
+    is DeepLKeyException.Unavailable -> DeepLKeyResult.Failed
 }
 
 private fun StatsSpan.toRust() = when (this) {

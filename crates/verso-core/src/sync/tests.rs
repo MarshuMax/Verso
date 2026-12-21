@@ -621,6 +621,17 @@ fn config_reads_field_by_field() -> anyhow::Result<()> {
     Ok(())
 }
 
+#[test]
+fn debug_output_hides_the_keys() {
+    let config = Config {
+        key: "secret-kosync".into(),
+        readest: ReadestLogin { username: "me".into(), key: "secret-readest".into(), key_id: "secret-id".into() },
+        ..Config::default()
+    };
+    let text = format!("{config:?} {:?}", config.login());
+    assert!(text.contains("hidden") && !text.contains("secret"), "{text}");
+}
+
 /// The log's login label tells logins apart without naming the address or
 /// username, and reads the same address typed differently as one.
 #[test]

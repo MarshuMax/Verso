@@ -40,10 +40,10 @@ internal object DebugHarness {
         val state = readState(debugRoot(context))
         val scenario = state.scenario?.let(::parseScenario)
         if (scenario == null) {
-            return StorageDirs(context.filesDir, context.cacheDir, isolated = false)
+            return StorageDirs(context.filesDir, context.cacheDir, context.noBackupFilesDir, isolated = false)
         }
         val dir = scenarioDir(debugRoot(context), scenario.canonicalName)
-        return StorageDirs(File(dir, "files"), File(dir, "cache"), isolated = true)
+        return StorageDirs(File(dir, "files"), File(dir, "cache"), File(dir, "no_backup"), isolated = true)
     }
 
     fun displayOverrides(context: Context): DisplayOverrides {

@@ -1,9 +1,15 @@
 //! Phone settings: `<data>/settings.json` holds the core's typography and
 //! page-layout types plus phone-only fields (theme, tap behaviour, language,
-//! progress sync login). Unknown top-level keys are kept when the file is
-//! rewritten. Every load and save pushes the core's [`CoreConfig`].
+//! progress sync's server and options). Unknown top-level keys are kept when
+//! the file is rewritten. Every load and save pushes the core's
+//! [`CoreConfig`].
+//!
+//! The file is backed up, so secrets aren't kept in it: sync's logins and the
+//! DeepL key are in [`crate::credentials`], and [`SavedSettings::set_logins`]
+//! joins the logins to what the core reads. A file from before that may still
+//! hold some until the store has them ([`SavedSettings::forget_secrets`]).
 
-use std::sync::atomic::AtomicU64;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use serde::{Deserialize, Serialize};
@@ -13,12 +19,14 @@ use verso_core::config::{CoreConfig, SharedConfig};
 use verso_core::document::typography::{Steps, Typography};
 use verso_core::library::format::TextFiles;
 use verso_core::lock::MutexExt;
+use verso_core::online::translate::parse_deepl_key;
 use verso_core::page_layout::{Bar, BarItem as CoreBarItem, Margins, PageLayout, ProgressLine};
 use verso_core::paths::CorePaths;
 use verso_core::stats::goal::GoalKind;
 use verso_core::store::{atomic, read_to_edit};
-use verso_core::sync::config::{Config as SyncConfig, ReadestLogin};
+use verso_core::sync::config::Config as SyncConfig;
 
+use crate::credentials::{Secrets, SyncLogins};
 use crate::error::MobileError;
 
 /// The style and colour a new highlight saves with: the reader's highlight
@@ -964,6 +972,9 @@ pub(crate) struct SettingsFile {
     pub extra: Map<String, Value>,
 }
 
+/// The Kindle's name for its DeepL key; the phone never had a field for it.
+const DEEPL_KEY: &str = "deepl_api_key";
+
 pub(crate) const DEFAULT_BOOK_FONT: &str = "Lora";
 
 impl Default for SettingsFile {
@@ -1021,6 +1032,22 @@ fn phone_page_layout() -> PageLayout {
 }
 
 impl SettingsFile {
+    /// Moves every secret out of the settings, with the usernames that belong
+    /// to them.
+    fn take_secrets(&mut self) -> Secrets {
+        let deepl_key = self.extra.remove(DEEPL_KEY);
+        let deepl_key = deepl_key.as_ref().and_then(Value::as_str);
+        let sync = &mut self.progress_sync;
+        Secrets {
+            deepl_key: deepl_key.and_then(|key| parse_deepl_key(key).ok().flatten()),
+            sync: SyncLogins {
+                username: std::mem::take(&mut sync.username),
+                key: std::mem::take(&mut sync.key),
+                readest: std::mem::take(&mut sync.readest),
+            },
+        }
+    }
+
     /// The reading theme for the app's current light or dark (including black) mode.
     pub(crate) fn reading_theme(&self, app_dark: bool) -> Theme {
         if app_dark { self.theme_dark } else { self.theme }
@@ -1279,6 +1306,11 @@ pub(crate) struct SavedSettings {
     saves: AtomicU64,
     /// Counts reading-settings resets, so an older Undo record does nothing.
     resets: AtomicU64,
+    /// Progress sync's logins, from the credential store. Taken inside
+    /// `cache`.
+    logins: Mutex<SyncLogins>,
+    /// The credential store has every secret, so no save writes one.
+    secrets_moved: AtomicBool,
 }
 
 impl SavedSettings {
@@ -1292,12 +1324,37 @@ impl SavedSettings {
             }
         };
         Self {
-            config: SharedConfig::new(core_config(&paths, &settings)),
+            config: SharedConfig::new(core_config(&paths, &settings, &SyncLogins::default())),
             paths,
             cache: Mutex::new(cached),
             write: Mutex::new(()),
             saves: AtomicU64::new(0),
             resets: AtomicU64::new(0),
+            logins: Mutex::default(),
+            secrets_moved: AtomicBool::new(false),
+        }
+    }
+
+    /// Progress sync's logins as the credential store has them now.
+    pub(crate) fn set_logins(&self, logins: SyncLogins) {
+        let cache = self.cache.lock_unpoisoned();
+        *self.logins.lock_unpoisoned() = logins;
+        if let Some(settings) = cache.as_ref() {
+            self.push_config(settings);
+        }
+    }
+
+    /// The secrets an older version left in the settings file.
+    pub(crate) fn old_secrets(&self) -> anyhow::Result<Secrets> {
+        Ok(self.to_edit()?.take_secrets())
+    }
+
+    /// The credential store has the secrets durably: removes them from the
+    /// settings file, now or, when that fails, with the next save.
+    pub(crate) fn forget_secrets(&self) {
+        self.secrets_moved.store(true, Ordering::SeqCst);
+        if let Err(e) = self.update_if(|file| !file.take_secrets().is_empty()) {
+            log::error!("removing old logins from the phone settings: {e:#}");
         }
     }
 
@@ -1329,8 +1386,12 @@ impl SavedSettings {
     }
 
     fn cache_settings(&self, cache: &mut Option<SettingsFile>, settings: SettingsFile) {
-        self.config.set(core_config(&self.paths, &settings));
+        self.push_config(&settings);
         *cache = Some(settings);
+    }
+
+    fn push_config(&self, settings: &SettingsFile) {
+        self.config.set(core_config(&self.paths, settings, &self.logins.lock_unpoisoned()));
     }
 
     pub(crate) fn update(&self, edit: impl FnOnce(&mut SettingsFile)) -> anyhow::Result<(u64, u64)> {
@@ -1357,8 +1418,7 @@ impl SavedSettings {
         let mut reset = None;
         self.update(|file| {
             let before = ReadingSettings::of(file);
-            reset =
-                Some(ReadingReset { id: self.resets.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1, before });
+            reset = Some(ReadingReset { id: self.resets.fetch_add(1, Ordering::SeqCst) + 1, before });
             apply_reading_defaults(file);
         })?;
         Ok(reset.expect("the reset edit ran"))
@@ -1368,38 +1428,29 @@ impl SavedSettings {
     /// value nothing has changed since. False when a newer reset has taken
     /// its place or nothing was left to restore.
     pub(crate) fn undo_reading(&self, reset: &ReadingReset) -> anyhow::Result<bool> {
-        self.update_if(|file| {
-            self.resets.load(std::sync::atomic::Ordering::SeqCst) == reset.id && reset.before.restore(file)
-        })
+        self.update_if(|file| self.resets.load(Ordering::SeqCst) == reset.id && reset.before.restore(file))
     }
 
     fn write_locked(&self, settings: SettingsFile) -> anyhow::Result<(u64, u64)> {
-        let settings = settings.normalize();
+        let mut settings = settings.normalize();
+        if self.secrets_moved.load(Ordering::SeqCst) {
+            settings.take_secrets();
+        }
         atomic(&self.paths.data.join("settings.json"), &settings)?;
         self.cache_settings(&mut self.cache.lock_unpoisoned(), settings);
-        let before = self.saves.fetch_add(1, std::sync::atomic::Ordering::Release);
+        let before = self.saves.fetch_add(1, Ordering::Release);
         Ok((before, before + 1))
     }
 
     pub(crate) fn saves(&self) -> u64 {
-        self.saves.load(std::sync::atomic::Ordering::Acquire)
-    }
-
-    /// Saves Readest's login with the phone settings, for progress sync's
-    /// thread. False when it couldn't be saved.
-    pub(crate) fn save_readest_login(&self, login: ReadestLogin) -> bool {
-        match self.update(|settings| settings.progress_sync.readest = login) {
-            Ok(_) => true,
-            Err(e) => {
-                log::error!("saving the Readest login: {e:#}");
-                false
-            }
-        }
+        self.saves.load(Ordering::Acquire)
     }
 }
 
-/// What the core reads of phone settings.
-pub(crate) fn core_config(paths: &CorePaths, settings: &SettingsFile) -> CoreConfig {
+/// What the core reads of phone settings. Sync's logins come only from the
+/// credential store, never from the settings file.
+fn core_config(paths: &CorePaths, settings: &SettingsFile, logins: &SyncLogins) -> CoreConfig {
+    let SyncLogins { username, key, readest } = logins.clone();
     CoreConfig {
         library_folders: paths.library_folders.clone(),
         // The phone imports books explicitly; every imported text file should
@@ -1407,7 +1458,7 @@ pub(crate) fn core_config(paths: &CorePaths, settings: &SettingsFile) -> CoreCon
         text_files: TextFiles { show: true, min_kb: 0 },
         stretch_covers: false,
         catalog_folder: None,
-        progress_sync: settings.progress_sync.clone(),
+        progress_sync: SyncConfig { username, key, readest, ..settings.progress_sync.clone() },
         online: Default::default(),
     }
 }

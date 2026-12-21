@@ -131,6 +131,7 @@ class VersoApplication : Application() {
             engineMarker = engineMarker(),
             network = AndroidNetworkMonitor(this),
             bookSource = AndroidBookSource(contentResolver),
+            secretsDir = desired.secretsDir.absolutePath,
         )
         androidCore = opened
         activeStorage = desired

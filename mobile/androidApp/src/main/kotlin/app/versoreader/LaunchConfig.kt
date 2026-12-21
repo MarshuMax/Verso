@@ -6,6 +6,8 @@ import java.io.File
 internal data class StorageDirs(
     val filesDir: File,
     val cacheDir: File,
+    /** Never backed up: `noBackupFilesDir`, or a scenario's own folder. */
+    val secretsDir: File,
     val isolated: Boolean,
 )
 

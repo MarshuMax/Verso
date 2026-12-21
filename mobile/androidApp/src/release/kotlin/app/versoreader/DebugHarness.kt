@@ -11,7 +11,7 @@ internal object DebugHarness {
     const val isScenarioControlAvailable: Boolean = false
 
     fun resolveStorage(context: Context): StorageDirs =
-        StorageDirs(context.filesDir, context.cacheDir, isolated = false)
+        StorageDirs(context.filesDir, context.cacheDir, context.noBackupFilesDir, isolated = false)
 
     fun displayOverrides(context: Context): DisplayOverrides = DisplayOverrides()
 

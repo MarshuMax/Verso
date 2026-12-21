@@ -2,6 +2,7 @@
 //! when. Each app saves it in its settings (the Kindle as `progress_sync`), so
 //! the serialized names and defaults stay as they are.
 use serde::{Deserialize, Serialize};
+use std::fmt;
 use std::path::Path;
 
 /// CrossPoint Sync's hosted server, kosync at its root.
@@ -141,7 +142,7 @@ pub const READEST_FALLBACK_USERNAME: &str = "Readest";
 /// The Readest account and session key: `settings.json`
 /// `progress_sync.readest`. The key is stored only as its MD5; the key id is
 /// what sign-out removes.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ReadestLogin {
     /// The account label from the token reply: control characters stripped,
     /// at most 256 bytes, [`READEST_FALLBACK_USERNAME`] when empty.
@@ -152,10 +153,30 @@ pub struct ReadestLogin {
     pub key_id: String,
 }
 
+/// Stands in for a secret in `Debug` output, which ends up in logs and test
+/// failures: only whether one is set.
+struct Hidden<'a>(&'a str);
+
+impl fmt::Debug for Hidden<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(if self.0.is_empty() { "none" } else { "hidden" })
+    }
+}
+
+impl fmt::Debug for ReadestLogin {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ReadestLogin")
+            .field("username", &self.username)
+            .field("key", &Hidden(&self.key))
+            .field("key_id", &Hidden(&self.key_id))
+            .finish()
+    }
+}
+
 /// `settings.json` `progress_sync`. Passwords are never stored: kosync
 /// takes their MD5 as the key, and so does Readest. Problem reports redact the
 /// address, usernames, keys and Readest's key id (`report.sh`).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, PartialEq, Eq, Serialize)]
 pub struct Config {
     pub on: bool,
     /// Kept while sync is Off, for turning it On again.
@@ -179,6 +200,27 @@ pub struct Config {
     pub send_highlights: SendHighlights,
     /// Readest's separate login, used only while the preset is Readest.
     pub readest: ReadestLogin,
+}
+impl fmt::Debug for Config {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Config")
+            .field("on", &self.on)
+            .field("check", &self.check)
+            .field("send", &self.send)
+            .field("check_on_open", &self.check_on_open)
+            .field("check_on_wake", &self.check_on_wake)
+            .field("send_every", &self.send_every)
+            .field("wifi", &self.wifi)
+            .field("preset", &self.preset)
+            .field("address", &self.address)
+            .field("username", &self.username)
+            .field("key", &Hidden(&self.key))
+            .field("matching", &self.matching)
+            .field("send_details", &self.send_details)
+            .field("send_highlights", &self.send_highlights)
+            .field("readest", &self.readest)
+            .finish()
+    }
 }
 impl Default for Config {
     fn default() -> Self {
@@ -288,13 +330,24 @@ impl Config {
 /// the last result and the remembered refusals belong to. Changing a
 /// direction or an option keeps them; changing the naming points every
 /// book at another server record, so it doesn't.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Login {
     pub preset: Preset,
     pub address: String,
     pub username: String,
     pub key: String,
     pub matching: Matching,
+}
+impl fmt::Debug for Login {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Login")
+            .field("preset", &self.preset)
+            .field("address", &self.address)
+            .field("username", &self.username)
+            .field("key", &Hidden(&self.key))
+            .field("matching", &self.matching)
+            .finish()
+    }
 }
 impl Login {
     /// A hash of the login, for `sync-state.json`, which keeps no address,

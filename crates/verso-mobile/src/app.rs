@@ -4,7 +4,7 @@
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use verso_core::device::KeepAwake;
 use verso_core::download::SPACE_MARGIN;
@@ -17,6 +17,7 @@ use verso_core::store::Store;
 use verso_core::sync::config::ReadestLogin;
 
 use crate::bridge::{self, Waker};
+use crate::credentials::{Credentials, SecretCipher, SecretStore};
 use crate::dictionary::{Dictionary, DictionarySlot};
 use crate::error::MobileError;
 use crate::fonts::BookFont;
@@ -152,6 +153,7 @@ fn sync_storage(dir: &Path) -> io::Result<()> {
 struct AppHost {
     network: Arc<PhoneNetwork>,
     settings: Arc<SavedSettings>,
+    secrets: Arc<OnceLock<Arc<SecretStore>>>,
 }
 
 impl Host for AppHost {
@@ -164,8 +166,8 @@ impl Host for AppHost {
     }
 
     fn login_saver(&self) -> Box<dyn Fn(ReadestLogin) -> bool + Send> {
-        let settings = self.settings.clone();
-        Box::new(move |login| settings.save_readest_login(login))
+        let secrets = self.secrets.clone();
+        Box::new(move |login| secrets.get().is_some_and(|secrets| secrets.save_readest_login(login)))
     }
 
     fn refresh_config(&self) {
@@ -182,6 +184,8 @@ pub struct App {
     network: Arc<PhoneNetwork>,
     links: Arc<Links>,
     settings: Arc<SavedSettings>,
+    /// Set by `open_credentials`; shared with progress sync's login saver.
+    secrets: Arc<OnceLock<Arc<SecretStore>>>,
     pub(crate) waker: Arc<dyn Waker>,
     library: Mutex<Option<Arc<Library>>>,
     dictionary: DictionarySlot,
@@ -210,7 +214,7 @@ impl App {
     }
 
     /// Changes the settings the bridge exposes, keeping unknown keys and
-    /// progress sync's login, and returns the normalized result.
+    /// progress sync's options, and returns the normalized result.
     pub fn update_settings(&self, settings: PhoneSettings) -> Result<PhoneSettings, MobileError> {
         self.guarded("App::update_settings", || {
             self.settings.update(|file| file.apply(&settings)).map_err(settings_error)?;
@@ -272,6 +276,26 @@ impl App {
     pub fn set_book_source(&self, source: Option<Arc<dyn BookSource>>) -> Result<(), MobileError> {
         self.guarded("App::set_book_source", || {
             self.links.install(source).map_err(|e| MobileError::Io { message: e.to_string() })
+        })
+    }
+
+    /// The saved secrets, kept in `dir` (Android's `noBackupFilesDir`) and
+    /// sealed by `cipher`. Call it once after opening the app, and again only
+    /// after `WorkerGone`, which keeps the first `dir` and `cipher`. Until
+    /// the secrets have loaded, sync and DeepL read as signed out.
+    pub fn open_credentials(
+        &self,
+        dir: String,
+        cipher: Arc<dyn SecretCipher>,
+    ) -> Result<Arc<Credentials>, MobileError> {
+        self.guarded("App::open_credentials", || {
+            if dir.trim().is_empty() {
+                return Err(MobileError::InvalidInput { message: "the secrets folder is required".into() });
+            }
+            let store = self
+                .secrets
+                .get_or_init(|| Arc::new(SecretStore::new(PathBuf::from(dir), cipher, self.settings.clone())));
+            Credentials::open(store.clone(), self.waker.clone())
         })
     }
 
@@ -385,7 +409,8 @@ impl App {
         crate::logging::init(&paths.data);
         let settings = Arc::new(SavedSettings::load(paths.clone()));
         let network = Arc::new(PhoneNetwork::new());
-        let host = Arc::new(AppHost { network: network.clone(), settings: settings.clone() });
+        let secrets = Arc::new(OnceLock::new());
+        let host = Arc::new(AppHost { network: network.clone(), settings: settings.clone(), secrets: secrets.clone() });
         let store =
             Store::new(paths.clone(), settings.config(), Some(host)).with_color(verso_core::gfx::ColorMode::Color32);
         Ok(Arc::new(Self {
@@ -394,6 +419,7 @@ impl App {
             paths,
             network,
             settings,
+            secrets,
             waker,
             library: Mutex::new(None),
             dictionary: Arc::new(Mutex::new(None)),
