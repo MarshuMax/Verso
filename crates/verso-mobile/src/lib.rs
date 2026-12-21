@@ -41,7 +41,7 @@ pub use library::{
 };
 pub use notes::{
     NoteEntry, Notes, NotesBook, NotesBookLine, NotesBookSort, NotesBooks, NotesCounts, NotesEditFailure, NotesEntries,
-    NotesEvent, NotesQuery, NotesScope, NotesShow, NotesSkipped, NotesSort,
+    NotesEvent, NotesExport, NotesExportFormat, NotesQuery, NotesScope, NotesShow, NotesSkipped, NotesSort,
 };
 pub use reader::{
     AnnotationItem, AnnotationKind, AnnotationsSnapshot, BookmarkToggle, ContentsEntry, ExclusionChange, FixedViewport,

@@ -13,14 +13,20 @@ import app.versoreader.shared.core.NotesBookSort
 import app.versoreader.shared.core.NotesBooks
 import app.versoreader.shared.core.NotesCounts
 import app.versoreader.shared.core.NotesEntries
+import app.versoreader.shared.core.FileSaver
 import app.versoreader.shared.core.NotesEditFailure
 import app.versoreader.shared.core.NotesEvent
+import app.versoreader.shared.core.NotesExport
+import app.versoreader.shared.core.NotesExportFormat
 import app.versoreader.shared.core.NotesQuery
 import app.versoreader.shared.core.NotesScope
 import app.versoreader.shared.core.NotesShow
 import app.versoreader.shared.core.NotesSkipped
 import app.versoreader.shared.core.NotesSort
+import app.versoreader.shared.core.SaveResult
+import app.versoreader.shared.core.Sharing
 import app.versoreader.shared.core.VersoCore
+import app.versoreader.shared.i18n.isolateBidi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
@@ -86,6 +92,17 @@ data class ScopedNotes(
     val onTop: Boolean = true,
 )
 
+/** The export preview: the query it was opened for, its format and the reply. */
+data class NotesExportState(
+    val open: Boolean = false,
+    /** The filters the export was opened with; fixed while the sheet is up. */
+    val query: NotesQuery? = null,
+    val format: NotesExportFormat = NotesExportFormat.Markdown,
+    val export: NotesExport = NotesExport(),
+    val loading: Boolean = false,
+    val failed: Boolean = false,
+)
+
 /** What the Notes tab and the scoped book view show. */
 data class NotesUiState(
     val tab: NotesTab = NotesTab.All,
@@ -98,6 +115,8 @@ data class NotesUiState(
     val entries: NotesEntriesState = NotesEntriesState(),
     val books: NotesBooksState = NotesBooksState(),
     val scoped: ScopedNotes? = null,
+    /** The export preview, when its sheet is up. */
+    val export: NotesExportState = NotesExportState(),
     /** Cover keys by library id, from the latest library snapshot. */
     val covers: Map<String, String?> = emptyMap(),
     /** A short message to show once; the app's notice host takes it. */
@@ -162,7 +181,11 @@ private sealed interface NotesEdit {
  * their filters, sorts and paging. Replies are matched to the one request in
  * flight; an older reply is dropped, as is a superseded one.
  */
-class NotesViewModel(private val core: VersoCore) : ViewModel() {
+class NotesViewModel(
+    private val core: VersoCore,
+    private val sharing: Sharing,
+    private val fileSaver: FileSaver,
+) : ViewModel() {
     private val _state = MutableStateFlow(NotesUiState())
     val state: StateFlow<NotesUiState> = _state.asStateFlow()
 
@@ -186,6 +209,10 @@ class NotesViewModel(private val core: VersoCore) : ViewModel() {
     private var labelsBookId: String? = null
     private var labelsByPosition: Map<String, String> = emptyMap()
     private var labelsToken = 0L
+
+    /** The export request the preview waits for, and the newest id accepted. */
+    private var exportRequest = 0L
+    private var lastExportAccepted = 0L
 
     private var nextNotice = 0L
 
@@ -416,6 +443,133 @@ class NotesViewModel(private val core: VersoCore) : ViewModel() {
 
     private fun showNotice(notice: NotesNotice) {
         _state.update { it.copy(notice = notice) }
+    }
+
+    /** The export preview opened from the shown list (the All tab or a scoped book). */
+    fun openExport() {
+        val query = exportQuery() ?: return
+        // A reply can arrive before its request's id is noted here; dropping
+        // the old id lets `onExported`'s fallback accept this request's.
+        exportRequest = 0
+        _state.update { it.copy(export = NotesExportState(open = true, query = query, loading = true)) }
+        requestExport(query, NotesExportFormat.Markdown)
+    }
+
+    /** The export preview's format was switched; the same filters are reformatted. */
+    fun setExportFormat(format: NotesExportFormat) {
+        val export = _state.value.export
+        if (!export.open || export.format == format) return
+        exportRequest = 0
+        _state.update { it.copy(export = it.export.copy(format = format, loading = true, failed = false)) }
+        export.query?.let { requestExport(it, format) }
+    }
+
+    /** The export preview was closed. */
+    fun closeExport() {
+        exportRequest = 0
+        _state.update { it.copy(export = NotesExportState()) }
+    }
+
+    /** Copies the export text to the clipboard; the preview closes as the reader's copy does. */
+    fun exportCopy() {
+        val text = _state.value.export.export.text
+        if (text.isEmpty()) return
+        sharing.copyText(text)
+        closeExport()
+        showNotice("reader-selection-copied")
+    }
+
+    /** Shares the export text through the platform's share sheet; the preview closes as it opens. */
+    fun exportShare() {
+        val text = _state.value.export.export.text
+        if (text.isEmpty()) return
+        sharing.shareText(text)
+        closeExport()
+    }
+
+    /** Saves the export through the platform's document picker; the sheet closes as it opens. */
+    fun exportSave() {
+        val export = _state.value.export
+        if (export.export.text.isEmpty()) return
+        closeExport()
+        viewModelScope.launch {
+            val result = try {
+                fileSaver.saveText(export.export.fileName, exportMimeType(export.format), export.export.text)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                SaveResult.Failed
+            }
+            when (result) {
+                SaveResult.Saved ->
+                    showNotice("notes-export-saved", mapOf("file" to isolateBidi(export.export.fileName)))
+                SaveResult.Cancelled -> Unit
+                SaveResult.Failed -> showNotice("notes-export-failed")
+            }
+        }
+    }
+
+    /** The filters the shown list has, for an export; null when there is no list to export. */
+    private fun exportQuery(): NotesQuery? {
+        val state = _state.value
+        val scoped = state.scoped
+        return when {
+            scoped != null -> NotesQuery(
+                scope = scoped.scope,
+                show = scoped.show,
+                color = scoped.color,
+                text = scoped.query,
+                sort = scoped.sort,
+            )
+            state.tab == NotesTab.All -> NotesQuery(
+                scope = NotesScope.All,
+                show = state.show,
+                color = state.color,
+                text = state.query,
+                sort = state.sort,
+            )
+            else -> null
+        }
+    }
+
+    private fun requestExport(query: NotesQuery, format: NotesExportFormat) {
+        viewModelScope.launch {
+            val id = try {
+                core.requestNotesExport(query, format)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                null
+            }
+            if (id == null) {
+                failExport()
+            } else {
+                exportRequest = id
+            }
+        }
+    }
+
+    /** The export reply arrived: show it when it is the one the preview waits for. */
+    private fun onExported(event: NotesEvent.Exported) {
+        // A reply can arrive before its request's id is noted here; ids only
+        // grow, so anything newer than the last accepted one is this request's.
+        val fresh = if (exportRequest != 0L) event.requestId == exportRequest else event.requestId > lastExportAccepted
+        if (!fresh) return
+        exportRequest = event.requestId
+        lastExportAccepted = maxOf(lastExportAccepted, event.requestId)
+        _state.update { state ->
+            if (!state.export.open) {
+                state
+            } else {
+                state.copy(export = state.export.copy(export = event.export, loading = false, failed = false))
+            }
+        }
+    }
+
+    private fun failExport() {
+        _state.update { state ->
+            if (!state.export.open) state else state.copy(export = state.export.copy(loading = false, failed = true))
+        }
     }
 
     /** Fetches the footer's page labels for the shown entries of the reader's book. */
@@ -655,6 +809,7 @@ class NotesViewModel(private val core: VersoCore) : ViewModel() {
             }
             is NotesEvent.Edited -> onEdited(event)
             is NotesEvent.EditFailed -> onEditFailed(event)
+            is NotesEvent.Exported -> onExported(event)
             NotesEvent.WorkerGone -> onWorkerGone()
         }
     }
@@ -694,6 +849,7 @@ class NotesViewModel(private val core: VersoCore) : ViewModel() {
         queue.clear()
         pendingEdits.clear()
         job?.let { fail(it.view) }
+        failExport()
     }
 
     private fun setLoading(view: NotesView, loading: Boolean) {
@@ -840,4 +996,10 @@ class NotesViewModel(private val core: VersoCore) : ViewModel() {
             failed = false,
         )
     }
+}
+
+/** The MIME type the document picker offers for an export. */
+private fun exportMimeType(format: NotesExportFormat): String = when (format) {
+    NotesExportFormat.Markdown -> "text/markdown"
+    NotesExportFormat.Text -> "text/plain"
 }

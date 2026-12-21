@@ -3,7 +3,7 @@
 
 use std::time::{Duration, Instant};
 
-use verso_core::annotations::{Annotation, Attribution, Collection};
+use verso_core::annotations::{Annotation, Attribution, Collection, Kind};
 
 use super::*;
 use crate::library::LibraryEvent;
@@ -152,4 +152,65 @@ fn replaced_queries_and_pages_of_replaced_lists_never_arrive() {
     wait(&notes, |e| *e == NotesEvent::WorkerGone);
     assert!(matches!(notes.entries(all(NotesSort::Newest), 1), Err(MobileError::Closed)));
     assert!(!Arc::ptr_eq(&app.notes().unwrap(), &notes));
+}
+
+fn export_of(events: &[NotesEvent], request: u64) -> NotesExport {
+    events
+        .iter()
+        .find_map(|e| match e {
+            NotesEvent::Exported { request_id, export } if *request_id == request => Some(export.clone()),
+            _ => None,
+        })
+        .expect("the request's export")
+}
+
+#[test]
+fn an_export_walks_the_query_bounded_and_replaced_exports_never_arrive() {
+    let (_dir, app, notes) = notes_app();
+    let mut quote = record("q1", "2026-11-01 10:00:00");
+    quote.quotation = "Первая строка".into();
+    quote.chapter = "Глава 1".into();
+    let mut mark = record("b1", "2026-11-02 10:00:00");
+    mark.kind = Kind::Bookmark;
+    mark.quotation = "page words".into();
+    mark.chapter = "Глава 1".into();
+    commit_gone(&app, [quote, mark]);
+
+    // The scoped export: only this book, chapters together, the file named
+    // after it, in the format asked for.
+    let scoped = NotesQuery {
+        scope: NotesScope::Book { key: "gone".into() },
+        show: NotesShow::All,
+        color: None,
+        text: String::new(),
+        sort: NotesSort::Newest,
+    };
+    let request = notes.export(scoped.clone(), NotesExportFormat::Markdown).unwrap();
+    let export = export_of(
+        &wait(&notes, |e| matches!(e, NotesEvent::Exported { request_id, .. } if *request_id == request)),
+        request,
+    );
+    assert_eq!(export.file_name, "Dune.md");
+    assert_eq!((export.total, export.included, export.truncated), (2, 2, false));
+    assert!(export.text.starts_with("# Dune\n\n"), "{}", export.text);
+    assert!(export.text.contains("## Глава 1\n"), "{}", export.text);
+    assert!(export.text.contains("**Bookmark** — \"page words…\""), "{}", export.text);
+
+    // A filtered export, and the plain text format, change what it holds.
+    let only_marks = NotesQuery { show: NotesShow::Bookmarks, ..scoped.clone() };
+    let request = notes.export(only_marks, NotesExportFormat::Text).unwrap();
+    let export = export_of(
+        &wait(&notes, |e| matches!(e, NotesEvent::Exported { request_id, .. } if *request_id == request)),
+        request,
+    );
+    assert_eq!(export.file_name, "Dune.txt");
+    assert_eq!((export.total, export.included), (1, 1));
+    assert_eq!(export.text, "Dune · Глава 1\nBookmark — \"page words\"");
+
+    // A newer export replaces the older one and its reply.
+    let first = notes.export(scoped.clone(), NotesExportFormat::Markdown).unwrap();
+    let second = notes.export(scoped, NotesExportFormat::Text).unwrap();
+    let events = wait(&notes, |e| matches!(e, NotesEvent::Exported { request_id, .. } if *request_id == second));
+    assert!(events.iter().any(|e| matches!(e, NotesEvent::Exported { request_id, .. } if *request_id == second)));
+    assert!(!events.iter().any(|e| matches!(e, NotesEvent::Exported { request_id, .. } if *request_id == first)));
 }

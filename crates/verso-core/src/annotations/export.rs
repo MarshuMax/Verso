@@ -90,9 +90,10 @@ pub fn markdown(export: &Export, exported: &str) -> String {
     out
 }
 
-/// A stable, FAT-safe file name: the title plus the full book identity, so the
-/// same book overwrites its previous export and two same-titled books don't.
-pub fn file_name(title: &str, book: &str) -> String {
+/// The part of a file name a title may fill: one line, control characters and
+/// the reserved characters replaced with `_`, trimmed, at most 80 characters
+/// and never empty. Shared by the Kindle export's name and the Notes one.
+pub fn safe_title(title: &str) -> String {
     let mut name: String =
         one_line(title).chars().map(|c| if c.is_control() || r#"\/:*?"<>|"#.contains(c) { '_' } else { c }).collect();
     name = name.trim_matches(|c: char| c == '.' || c.is_whitespace()).to_owned();
@@ -100,6 +101,16 @@ pub fn file_name(title: &str, book: &str) -> String {
         name.truncate(i);
         name = name.trim_end().to_owned();
     }
+    if name.is_empty() {
+        name = "Untitled".into();
+    }
+    name
+}
+
+/// A stable, FAT-safe file name: the title plus the full book identity, so the
+/// same book overwrites its previous export and two same-titled books don't.
+pub fn file_name(title: &str, book: &str) -> String {
+    let mut name = safe_title(title);
     // Duplicate copies share the first 16 hex digits; their path-derived
     // disambiguator follows a dash. Keep it and any annotation-id suffix.
     let id: String = book.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-').collect();
@@ -124,10 +135,10 @@ pub fn write(store: &Store, book: &str, export: &Export) -> Result<PathBuf> {
     Ok(path)
 }
 
-fn one_line(text: &str) -> String {
+pub(super) fn one_line(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
-fn count(n: usize, one: &str, many: &str) -> String {
+pub(super) fn count(n: usize, one: &str, many: &str) -> String {
     format!("{n} {}", if n == 1 { one } else { many })
 }
 

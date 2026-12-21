@@ -236,6 +236,13 @@ interface VersoCore {
     /** Starts loading books [offset]… of list [list]. */
     suspend fun requestNotesBooksPage(list: Long, offset: Int, limit: Int = NOTES_PAGE): Long?
 
+    /**
+     * Starts formatting the entries [query] asks for as an export; the reply arrives as
+     * [NotesEvent.Exported]. Null when Notes isn't available. A newer export replaces the older
+     * one and its reply.
+     */
+    suspend fun requestNotesExport(query: NotesQuery, format: NotesExportFormat): Long?
+
     /** Replaces entry [id]'s note in book [key] (null or blank removes it); null when unavailable. */
     suspend fun setNoteNote(key: String, id: String, note: String?): Long?
 

@@ -50,6 +50,8 @@ pub(crate) enum Lane {
     /// Notes: a query for the books with entries, and its later pages.
     NotesBooks,
     NotesBooksPage,
+    /// Notes: an export of one query's entries.
+    NotesExport,
     Test,
 }
 

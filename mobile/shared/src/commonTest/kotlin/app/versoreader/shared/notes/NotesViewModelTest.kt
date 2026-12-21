@@ -14,10 +14,15 @@ import app.versoreader.shared.core.NotesCounts
 import app.versoreader.shared.core.NotesEntries
 import app.versoreader.shared.core.NotesEditFailure
 import app.versoreader.shared.core.NotesEvent
+import app.versoreader.shared.core.NotesExport
+import app.versoreader.shared.core.NotesExportFormat
 import app.versoreader.shared.core.NotesScope
 import app.versoreader.shared.core.NotesShow
 import app.versoreader.shared.core.NotesSort
+import app.versoreader.shared.core.SaveResult
+import app.versoreader.shared.test.FakeFileSaver
 import app.versoreader.shared.test.FakeReaderSession
+import app.versoreader.shared.test.FakeSharing
 import app.versoreader.shared.test.FakeVersoCore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -32,7 +37,9 @@ import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class NotesViewModelTest {
@@ -88,10 +95,15 @@ class NotesViewModelTest {
         latest = "2026-12-01 10:00",
     )
 
+    private val sharing = FakeSharing()
+    private val fileSaver = FakeFileSaver()
+
+    private fun viewModel(core: FakeVersoCore) = NotesViewModel(core, sharing, fileSaver)
+
     @Test
     fun staleRepliesAreDroppedWhileTheNewestQueryRuns() = runTest(dispatcher) {
         val core = FakeVersoCore()
-        val viewModel = NotesViewModel(core)
+        val viewModel = viewModel(core)
         viewModel.onShown()
         advanceUntilIdle()
         assertEquals(1, core.notesEntriesRequests.size)
@@ -120,7 +132,7 @@ class NotesViewModelTest {
     @Test
     fun aChangedFilterCoalescesBehindTheReplyAndOnlyTheNewestListShows() = runTest(dispatcher) {
         val core = FakeVersoCore()
-        val viewModel = NotesViewModel(core)
+        val viewModel = viewModel(core)
         viewModel.onShown()
         advanceUntilIdle()
         core.notesEvents.emit(NotesEvent.Entries(1, entries(list = 1, total = 2, items = listOf(entry("one"), entry("two")))))
@@ -153,7 +165,7 @@ class NotesViewModelTest {
     @Test
     fun scrollingToTheEndAsksForTheNextPageOfTheSameList() = runTest(dispatcher) {
         val core = FakeVersoCore()
-        val viewModel = NotesViewModel(core)
+        val viewModel = viewModel(core)
         viewModel.onShown()
         advanceUntilIdle()
         core.notesEvents.emit(NotesEvent.Entries(1, entries(list = 5, total = 3, items = listOf(entry("a"), entry("b")))))
@@ -174,7 +186,7 @@ class NotesViewModelTest {
     @Test
     fun theAllListsFiltersSortsAndScrollReturnAfterAScopedVisit() = runTest(dispatcher) {
         val core = FakeVersoCore()
-        val viewModel = NotesViewModel(core)
+        val viewModel = viewModel(core)
         viewModel.onShown()
         advanceUntilIdle()
         core.notesEvents.emit(NotesEvent.Entries(1, entries(list = 1, total = 2, items = listOf(entry("one"), entry("two")))))
@@ -223,7 +235,7 @@ class NotesViewModelTest {
     @Test
     fun aSaveAfterTheListMakesTheNextShowAskAgain() = runTest(dispatcher) {
         val core = FakeVersoCore()
-        val viewModel = NotesViewModel(core)
+        val viewModel = viewModel(core)
         core.noteSavesCount = 4
         viewModel.onShown()
         advanceUntilIdle()
@@ -246,7 +258,7 @@ class NotesViewModelTest {
     @Test
     fun theBooksTabAsksWithItsSortAndKeepsItsLines() = runTest(dispatcher) {
         val core = FakeVersoCore()
-        val viewModel = NotesViewModel(core)
+        val viewModel = viewModel(core)
         viewModel.setTab(NotesTab.Books)
         viewModel.onShown()
         advanceUntilIdle()
@@ -276,7 +288,7 @@ class NotesViewModelTest {
     @Test
     fun aJumpKeepsTheScopedViewAndItsFiltersForWhenTheReaderComesBack() = runTest(dispatcher) {
         val core = FakeVersoCore()
-        val viewModel = NotesViewModel(core)
+        val viewModel = viewModel(core)
         viewModel.openScoped(NotesScope.LibraryBook("w1"))
         advanceUntilIdle()
         core.notesEvents.emit(
@@ -326,7 +338,7 @@ class NotesViewModelTest {
     @Test
     fun anEditIsAppliedToTheShownListAndABusyAnswerIsShownWithoutRetrying() = runTest(dispatcher) {
         val core = FakeVersoCore()
-        val viewModel = NotesViewModel(core)
+        val viewModel = viewModel(core)
         viewModel.onShown()
         advanceUntilIdle()
         core.notesEvents.emit(NotesEvent.Entries(1, entries(list = 1, total = 1, items = listOf(entry("one")))))
@@ -362,7 +374,7 @@ class NotesViewModelTest {
         val core = FakeVersoCore()
         val session = FakeReaderSession(bookId = "w1")
         core.reader.value = session
-        val viewModel = NotesViewModel(core)
+        val viewModel = viewModel(core)
         viewModel.openScoped(NotesScope.LibraryBook("w1"))
         advanceUntilIdle()
         val bookmark = entry("bm").copy(kind = AnnotationKind.Bookmark)
@@ -411,7 +423,7 @@ class NotesViewModelTest {
     @Test
     fun aRemovedEntryLeavesNoGapToPageFor() = runTest(dispatcher) {
         val core = FakeVersoCore()
-        val viewModel = NotesViewModel(core)
+        val viewModel = viewModel(core)
         viewModel.onShown()
         advanceUntilIdle()
         core.notesEvents.emit(
@@ -439,7 +451,7 @@ class NotesViewModelTest {
         val session = FakeReaderSession(bookId = "w1")
         session.pageLabelsByPosition = mapOf("/p[1]" to "12")
         core.reader.value = session
-        val viewModel = NotesViewModel(core)
+        val viewModel = viewModel(core)
         viewModel.onShown()
         advanceUntilIdle()
         val dune = NotesBook(key = "dune", bookId = "d2", available = true, title = "Dune", authors = "Frank Herbert")
@@ -462,6 +474,167 @@ class NotesViewModelTest {
         core.reader.value = null
         advanceUntilIdle()
         assertNull(viewModel.state.value.entries.entries[0].pageLabel)
+        viewModel.viewModelScope.cancel()
+    }
+
+    private fun exported(
+        fileName: String,
+        text: String,
+        total: Int = 2,
+        included: Int = 2,
+        truncated: Boolean = false,
+    ) = NotesExport(fileName = fileName, text = text, total = total, included = included, truncated = truncated)
+
+    @Test
+    fun theExportPreviewUsesTheShownFiltersAndAFormatSwitchRebuildsIt() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val viewModel = viewModel(core)
+        viewModel.onShown()
+        advanceUntilIdle()
+        core.notesEvents.emit(NotesEvent.Entries(1, entries(list = 1, total = 2, items = listOf(entry("one"), entry("two")))))
+        advanceUntilIdle()
+        viewModel.setShow(NotesShow.Bookmarks)
+        advanceUntilIdle()
+        core.notesEvents.emit(NotesEvent.Entries(2, entries(list = 2, total = 1, items = listOf(entry("mark")))))
+        advanceUntilIdle()
+
+        viewModel.openExport()
+        advanceUntilIdle()
+        val (query, format) = core.notesExportRequests.last()
+        assertEquals(NotesScope.All, query.scope)
+        assertEquals(NotesShow.Bookmarks, query.show)
+        assertEquals(NotesExportFormat.Markdown, format)
+        assertTrue(viewModel.state.value.export.open)
+
+        core.notesEvents.emit(NotesEvent.Exported(3, exported("Verso Notes.md", "# Verso Notes\n")))
+        advanceUntilIdle()
+        assertEquals("# Verso Notes\n", viewModel.state.value.export.export.text)
+        assertEquals("Verso Notes.md", viewModel.state.value.export.export.fileName)
+
+        viewModel.setExportFormat(NotesExportFormat.Text)
+        advanceUntilIdle()
+        assertEquals(NotesExportFormat.Text, core.notesExportRequests.last().second)
+        core.notesEvents.emit(NotesEvent.Exported(4, exported("Verso Notes.txt", "Dune · Chapter\nquote")))
+        advanceUntilIdle()
+        assertEquals("Dune · Chapter\nquote", viewModel.state.value.export.export.text)
+        assertEquals(NotesExportFormat.Text, viewModel.state.value.export.format)
+
+        // Closing drops it; a late reply doesn't bring it back.
+        viewModel.closeExport()
+        core.notesEvents.emit(NotesEvent.Exported(5, exported("late.md", "late")))
+        advanceUntilIdle()
+        assertFalse(viewModel.state.value.export.open)
+        assertEquals("", viewModel.state.value.export.export.text)
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun anExportReplyLandingBeforeItsIdIsNotedStillShows() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val viewModel = viewModel(core)
+        viewModel.onShown()
+        advanceUntilIdle()
+        core.notesEvents.emit(NotesEvent.Entries(1, entries(list = 1, total = 1, items = listOf(entry("one")))))
+        advanceUntilIdle()
+
+        viewModel.openExport()
+        // The bridge can drain the reply before the request's id comes back.
+        core.notesEvents.emit(NotesEvent.Exported(2, exported("Verso Notes.md", "# Verso Notes")))
+        advanceUntilIdle()
+        assertEquals("# Verso Notes", viewModel.state.value.export.export.text)
+        assertEquals(1, core.notesExportRequests.size)
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun aFailedExportBuildShowsInThePreview() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        core.notesExportFails = true
+        val viewModel = viewModel(core)
+        viewModel.openExport()
+        advanceUntilIdle()
+        assertTrue(viewModel.state.value.export.open)
+        assertTrue(viewModel.state.value.export.failed)
+        assertFalse(viewModel.state.value.export.loading)
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun saveShareAndCopyUseTheExportAndReportItsOutcome() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val viewModel = viewModel(core)
+        // Let the event collector subscribe before the first reply.
+        advanceUntilIdle()
+        suspend fun openAndReply(id: Long) {
+            viewModel.openExport()
+            core.notesEvents.emit(NotesEvent.Exported(id, exported("Война и мир.md", "# Война и мир")))
+        }
+
+        openAndReply(1)
+        advanceUntilIdle()
+        viewModel.exportCopy()
+        assertEquals(listOf("# Война и мир"), sharing.copied)
+        assertEquals("reader-selection-copied", viewModel.state.value.notice?.messageId)
+        assertFalse(viewModel.state.value.export.open, "the preview closes on copy")
+        viewModel.noticeShown(viewModel.state.value.notice!!.id)
+
+        openAndReply(2)
+        advanceUntilIdle()
+        viewModel.exportShare()
+        assertEquals(listOf("# Война и мир"), sharing.shared)
+        assertFalse(viewModel.state.value.export.open, "the preview closes on share")
+
+        openAndReply(3)
+        advanceUntilIdle()
+        viewModel.exportSave()
+        advanceUntilIdle()
+        assertEquals(Triple("Война и мир.md", "text/markdown", "# Война и мир"), fileSaver.saved.single())
+        assertFalse(viewModel.state.value.export.open, "the sheet closes as the picker opens")
+        val saved = viewModel.state.value.notice
+        assertEquals("notes-export-saved", saved?.messageId)
+        assertEquals(mapOf("file" to "\u2068Война и мир.md\u2069"), saved?.args)
+        viewModel.noticeShown(saved!!.id)
+
+        // A cancelled picker says nothing.
+        fileSaver.result = SaveResult.Cancelled
+        openAndReply(4)
+        advanceUntilIdle()
+        viewModel.exportSave()
+        advanceUntilIdle()
+        assertNull(viewModel.state.value.notice)
+
+        // A failed write is reported.
+        fileSaver.result = SaveResult.Failed
+        openAndReply(5)
+        advanceUntilIdle()
+        viewModel.exportSave()
+        advanceUntilIdle()
+        assertEquals("notes-export-failed", viewModel.state.value.notice?.messageId)
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun theExportFollowsTheScopedViewAndIsNotOfferedFromBooks() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val viewModel = viewModel(core)
+        viewModel.setTab(NotesTab.Books)
+        viewModel.openExport()
+        advanceUntilIdle()
+        assertEquals(0, core.notesExportRequests.size, "the Books tab has no list to export")
+
+        viewModel.openScoped(NotesScope.Book("waves"), waves)
+        advanceUntilIdle()
+        viewModel.scopedSetShow(NotesShow.Highlights)
+        advanceUntilIdle()
+        viewModel.scopedSetQuery("sea")
+        advanceUntilIdle()
+        viewModel.openExport()
+        advanceUntilIdle()
+        val (query, _) = core.notesExportRequests.last()
+        assertEquals(NotesScope.Book("waves"), query.scope)
+        assertEquals(NotesShow.Highlights, query.show)
+        assertEquals("sea", query.text)
+        assertEquals(NotesSort.BookOrder, query.sort)
         viewModel.viewModelScope.cancel()
     }
 }

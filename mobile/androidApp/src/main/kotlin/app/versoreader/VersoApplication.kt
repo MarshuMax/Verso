@@ -7,6 +7,7 @@ import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.ProcessLifecycleOwner
 import app.versoreader.shared.core.AndroidBatteryMonitor
 import app.versoreader.shared.core.AndroidBookSource
+import app.versoreader.shared.core.AndroidFileSaver
 import app.versoreader.shared.core.AndroidLanguagePlatform
 import app.versoreader.shared.core.AndroidNetworkMonitor
 import app.versoreader.shared.core.AndroidSharing
@@ -44,6 +45,8 @@ class VersoApplication : Application() {
         private set
     lateinit var sharing: Sharing
         private set
+    lateinit var fileSaver: AndroidFileSaver
+        private set
     lateinit var coverLoader: CoverLoader
         private set
     lateinit var imageLoader: ImageLoader
@@ -72,6 +75,7 @@ class VersoApplication : Application() {
         super.onCreate()
         importer = AndroidImporter(this)
         sharing = AndroidSharing(this)
+        fileSaver = AndroidFileSaver(this)
         battery = AndroidBatteryMonitor(this)
         pageDecoder = AndroidPageDecoder(this)
         linkOpener = AndroidLinkOpener(this)

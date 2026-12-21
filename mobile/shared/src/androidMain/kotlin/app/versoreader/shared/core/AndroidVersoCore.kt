@@ -101,6 +101,8 @@ import uniffi.verso_mobile.NotesCounts as RustNotesCounts
 import uniffi.verso_mobile.NotesEditFailure as RustNotesEditFailure
 import uniffi.verso_mobile.NotesEntries as RustNotesEntries
 import uniffi.verso_mobile.NotesEvent as RustNotesEvent
+import uniffi.verso_mobile.NotesExport as RustNotesExport
+import uniffi.verso_mobile.NotesExportFormat as RustNotesExportFormat
 import uniffi.verso_mobile.NotesQuery as RustNotesQuery
 import uniffi.verso_mobile.NotesScope as RustNotesScope
 import uniffi.verso_mobile.NotesShow as RustNotesShow
@@ -1079,6 +1081,15 @@ class AndroidVersoCore(
         }
     }
 
+    override suspend fun requestNotesExport(query: NotesQuery, format: NotesExportFormat): Long? = onDispatcher {
+        try {
+            notesObject()?.export(query.toRust(), format.toRust())?.toLong()
+        } catch (e: MobileException) {
+            VersoLog.e("VersoCore", "notes export failed: $e")
+            null
+        }
+    }
+
     override suspend fun setNoteNote(key: String, id: String, note: String?): Long? = onDispatcher {
         try {
             notesObject()?.setNote(key, id, note)?.toLong()
@@ -1483,6 +1494,7 @@ class AndroidVersoCore(
             val model = when (event) {
                 is RustNotesEvent.Entries -> NotesEvent.Entries(event.requestId.toLong(), event.entries.toModel())
                 is RustNotesEvent.Books -> NotesEvent.Books(event.requestId.toLong(), event.books.toModel())
+                is RustNotesEvent.Exported -> NotesEvent.Exported(event.requestId.toLong(), event.export.toModel())
                 is RustNotesEvent.Edited ->
                     NotesEvent.Edited(event.requestId.toLong(), event.key, event.id, event.replacement)
                 is RustNotesEvent.EditFailed ->
@@ -1758,6 +1770,19 @@ private fun NotesBookSort.toRust(): RustNotesBookSort = when (this) {
     NotesBookSort.MostEntries -> RustNotesBookSort.MOST_ENTRIES
     NotesBookSort.Title -> RustNotesBookSort.TITLE
 }
+
+private fun NotesExportFormat.toRust(): RustNotesExportFormat = when (this) {
+    NotesExportFormat.Markdown -> RustNotesExportFormat.MARKDOWN
+    NotesExportFormat.Text -> RustNotesExportFormat.TEXT
+}
+
+private fun RustNotesExport.toModel() = NotesExport(
+    fileName = fileName,
+    text = text,
+    total = total.toInt(),
+    included = included.toInt(),
+    truncated = truncated,
+)
 
 private fun RustNotesEditFailure.toModel(): NotesEditFailure = when (this) {
     RustNotesEditFailure.Missing -> NotesEditFailure.Missing

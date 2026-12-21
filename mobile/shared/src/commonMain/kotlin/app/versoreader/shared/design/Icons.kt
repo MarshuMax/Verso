@@ -190,6 +190,12 @@ object VersoIcons {
         "M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z",
         "M14 2v4a2 2 0 0 0 2 2h4",
     )
+    val Upload = outline(
+        "Upload",
+        "M12 3v12",
+        "m17 8-5-5-5 5",
+        "M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4",
+    )
     val Refresh = outline(
         "RefreshCw",
         "M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8",

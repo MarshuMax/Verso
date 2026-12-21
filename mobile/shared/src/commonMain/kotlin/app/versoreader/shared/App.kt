@@ -45,6 +45,7 @@ import app.versoreader.shared.core.BookAction
 import app.versoreader.shared.core.BookItem
 import app.versoreader.shared.core.CollectionPreviews
 import app.versoreader.shared.core.EnglishLanguagePlatform
+import app.versoreader.shared.core.FileSaver
 import app.versoreader.shared.core.LanguagePlatform
 import app.versoreader.shared.core.LibraryBrowse
 import app.versoreader.shared.core.LibraryGroup
@@ -131,6 +132,7 @@ fun App(
     core: VersoCore,
     importer: Importer,
     sharing: Sharing,
+    fileSaver: FileSaver,
     imageLoader: ImageLoader,
     pageDecoder: PageDecoder,
     linkOpener: LinkOpener,
@@ -260,7 +262,7 @@ fun App(
                     )
                     val notesViewModel: NotesViewModel = viewModel(
                         key = "notes:$coreKey",
-                        factory = viewModelFactory { initializer { NotesViewModel(core) } },
+                        factory = viewModelFactory { initializer { NotesViewModel(core, sharing, fileSaver) } },
                     )
                     val homeState by homeViewModel.state.collectAsState()
                     val statsState by statsViewModel.state.collectAsState()
@@ -609,6 +611,12 @@ fun App(
                             onShown = notesViewModel::onShown,
                             onScopedShown = notesViewModel::onScopedShown,
                             onBrowseLibrary = { selectTab(Tab.Library) },
+                            onExport = notesViewModel::openExport,
+                            onExportFormat = notesViewModel::setExportFormat,
+                            onExportClose = notesViewModel::closeExport,
+                            onExportCopy = notesViewModel::exportCopy,
+                            onExportShare = notesViewModel::exportShare,
+                            onExportSave = notesViewModel::exportSave,
                         )
                     }
                     var linkFailed by remember { mutableStateOf(false) }
@@ -705,6 +713,7 @@ fun App(
                                         if (scoped != null) {
                                             ScopedNotesScreen(
                                                 scoped = scoped,
+                                                export = notesState.export,
                                                 imageLoader = imageLoader,
                                                 actions = notesActions,
                                                 savedPosition = notesViewModel::savedPosition,

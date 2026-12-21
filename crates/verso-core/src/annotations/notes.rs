@@ -136,6 +136,34 @@ pub enum BookSort {
     Title,
 }
 
+/// How an export writes a query's entries.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ExportFormat {
+    Markdown,
+    Text,
+}
+
+/// An export of one query's entries: the text to show, copy, save or share,
+/// and the file name to suggest for it.
+#[derive(Clone, Debug)]
+pub struct Export {
+    /// The file name to suggest, without a directory.
+    pub file_name: String,
+    /// The formatted entries, whole ones within [`MAX_EXPORT_BYTES`]; the
+    /// header adds a few more bytes.
+    pub text: String,
+    /// The entries the query found.
+    pub total: usize,
+    /// The entries `text` holds; fewer than `total` when the cap cut it short.
+    pub included: usize,
+    pub truncated: bool,
+}
+
+/// The most an export's entries may take, in bytes. Whole entries only, so
+/// the text stays valid; the first entry is kept even when it alone exceeds
+/// this, and the header is built to fit beside them.
+pub const MAX_EXPORT_BYTES: usize = 256 << 10;
+
 #[derive(Clone, Debug, Default)]
 pub struct Query {
     /// One book's entries (its key), or every book's.
@@ -427,6 +455,207 @@ impl Notes {
         });
         lines
     }
+
+    /// Formats the entries `query` asks for as an export, filtered like a
+    /// list. A one-book export reads in reading order and a cross-book one by
+    /// book title, so each book's chapters stay together, whatever the list's
+    /// sort. `MAX_EXPORT_BYTES` bounds the entries; `truncated` says the text
+    /// left some out.
+    pub fn export(&self, query: &Query, format: ExportFormat) -> Export {
+        let scoped = query.book.as_deref().and_then(|key| self.book(key)).map(|b| b.as_ref());
+        let sort = if query.book.is_some() { Sort::Reading } else { Sort::Book };
+        let found = self.find(&Query { sort, ..query.clone() });
+        let file_name = export_file_name(scoped.map(|b| b.title.as_str()), format);
+        let exported = super::exported_now();
+        // The header is part of the budget: its length is known before the
+        // entries are, and when the cap cuts the list short it is rebuilt
+        // from what stayed in (always shorter, so the text still fits).
+        let mut header = match format {
+            ExportFormat::Markdown => markdown_header(scoped, &counts_of(&found.items), &exported),
+            ExportFormat::Text => String::new(),
+        };
+        let budget = MAX_EXPORT_BYTES.saturating_sub(header.len());
+        // Plain text joins entries with a blank line; Markdown entries carry
+        // their own spacing.
+        let separator = usize::from(format == ExportFormat::Text) * 2;
+        let mut chunks: Vec<String> = Vec::new();
+        let mut counts = Counts::default();
+        let mut len = 0;
+        let mut last_book: Option<String> = None;
+        let mut last_chapter: Option<String> = None;
+        for item in &found.items {
+            let chunk = match format {
+                ExportFormat::Markdown => markdown_entry(item, scoped.is_some(), &mut last_book, &mut last_chapter),
+                ExportFormat::Text => text_entry(item),
+            };
+            let joined = if chunks.is_empty() { 0 } else { separator };
+            if !chunks.is_empty() && len + joined + chunk.len() > budget {
+                break;
+            }
+            len += joined + chunk.len();
+            counts.add(&item.entry);
+            chunks.push(chunk);
+        }
+        let total = found.items.len();
+        let included = chunks.len();
+        let truncated = included < total;
+        if truncated && format == ExportFormat::Markdown {
+            header = markdown_header(scoped, &counts, &exported);
+        }
+        let text = match format {
+            ExportFormat::Markdown => format!("{header}{}", chunks.concat()),
+            ExportFormat::Text => chunks.join("\n\n"),
+        };
+        Export { file_name, text, total, included, truncated }
+    }
+}
+
+/// The counts of the entries an export holds.
+fn counts_of(items: &[Item]) -> Counts {
+    let mut counts = Counts::default();
+    for item in items {
+        counts.add(&item.entry);
+    }
+    counts
+}
+
+/// An export's Markdown header: the book (or "Verso Notes"), its author, and
+/// the counts of what the text holds.
+fn markdown_header(scoped: Option<&NoteBook>, counts: &Counts, exported: &str) -> String {
+    let mut out = String::new();
+    match scoped {
+        Some(book) => {
+            out.push_str(&format!("# {}\n\n", book_name(book)));
+            let author = super::export::one_line(&book.authors);
+            if !author.is_empty() {
+                out.push_str(&format!("{author}\n\n"));
+            }
+        }
+        None => out.push_str("# Verso Notes\n\n"),
+    }
+    let mut parts: Vec<String> = Vec::new();
+    if counts.highlights > 0 {
+        parts.push(super::export::count(counts.highlights, "highlight", "highlights"));
+    }
+    if counts.bookmarks > 0 {
+        parts.push(super::export::count(counts.bookmarks, "bookmark", "bookmarks"));
+    }
+    if counts.notes > 0 {
+        parts.push(super::export::count(counts.notes, "note", "notes"));
+    }
+    if parts.is_empty() {
+        parts.push(super::export::count(0, "highlight", "highlights"));
+    }
+    out.push_str(&format!("*{} · exported from Verso on {exported}*\n", parts.join(" · ")));
+    out
+}
+
+/// One entry's Markdown, with the book and chapter headings that start it.
+/// `last_book` and `last_chapter` carry the previous entry's so consecutive
+/// ones share a heading; a one-book export has no book heading.
+fn markdown_entry(
+    item: &Item,
+    scoped: bool,
+    last_book: &mut Option<String>,
+    last_chapter: &mut Option<String>,
+) -> String {
+    let record = &item.entry.record;
+    let mut out = String::new();
+    if !scoped && last_book.as_deref() != Some(item.book.key.as_str()) {
+        out.push_str(&format!("\n## {}\n", book_name(&item.book)));
+        *last_book = Some(item.book.key.clone());
+        *last_chapter = None;
+    }
+    let chapter = super::export::one_line(&record.chapter);
+    if last_chapter.as_deref() != Some(chapter.as_str()) {
+        out.push_str(&format!("\n{} {}\n", if scoped { "##" } else { "###" }, chapter_name(&chapter)));
+        *last_chapter = Some(chapter);
+    }
+    out.push('\n');
+    if record.kind == Kind::Bookmark {
+        out.push_str("**Bookmark**");
+        let words = super::export::one_line(&record.quotation);
+        if !words.is_empty() {
+            out.push_str(&format!(" — \"{words}…\""));
+        }
+        out.push('\n');
+    }
+    for line in record.quotation.trim().lines().filter(|_| record.kind == Kind::Highlight) {
+        let line = line.trim_end();
+        out.push_str(if line.is_empty() { ">\n" } else { "> " });
+        if !line.is_empty() {
+            out.push_str(line);
+            out.push('\n');
+        }
+    }
+    if let Some(note) = record.note.as_deref().map(str::trim).filter(|n| !n.is_empty()) {
+        out.push_str(&format!("\n**Note:** {note}\n"));
+    }
+    let created = Some(super::created_local(&record.created)).filter(|c| !c.is_empty());
+    // A yellow fill, the default, goes unnamed.
+    let styled = (record.kind == Kind::Highlight && (record.style, record.color) != Default::default())
+        .then(|| format!("{} · {}", record.style.name(), record.color.name()));
+    let footer: Vec<String> = [styled, created].into_iter().flatten().collect();
+    if !footer.is_empty() {
+        out.push_str(&format!("\n*{}*\n", footer.join(" · ")));
+    }
+    out
+}
+
+/// One entry's plain text: the book and chapter, the words or bookmark, and
+/// the note, with a blank line between entries.
+fn text_entry(item: &Item) -> String {
+    let record = &item.entry.record;
+    let mut out = book_name(&item.book);
+    let chapter = super::export::one_line(&record.chapter);
+    if !chapter.is_empty() {
+        out.push_str(&format!(" · {chapter}"));
+    }
+    out.push('\n');
+    if record.kind == Kind::Bookmark {
+        out.push_str("Bookmark");
+        let words = super::export::one_line(&record.quotation);
+        if !words.is_empty() {
+            out.push_str(&format!(" — \"{words}\""));
+        }
+        out.push('\n');
+    } else {
+        for line in record.quotation.trim().lines() {
+            out.push_str(line.trim_end());
+            out.push('\n');
+        }
+    }
+    if let Some(note) = record.note.as_deref().map(str::trim).filter(|n| !n.is_empty()) {
+        out.push_str(&format!("Note: {note}\n"));
+    }
+    out.trim_end().to_owned()
+}
+
+/// A book's name as an export heading: one line, never empty.
+fn book_name(book: &NoteBook) -> String {
+    let title = super::export::one_line(&book.title);
+    if title.is_empty() { "Untitled".into() } else { title }
+}
+
+/// A chapter as a heading: one line, never empty.
+fn chapter_name(chapter: &str) -> &str {
+    if chapter.is_empty() { "Untitled chapter" } else { chapter }
+}
+
+/// The file name to suggest for an export: the book's title (or "Verso
+/// Notes"), made safe, with the format's extension.
+fn export_file_name(title: Option<&str>, format: ExportFormat) -> String {
+    let suffix = match format {
+        ExportFormat::Markdown => ".md",
+        ExportFormat::Text => ".txt",
+    };
+    let mut name = super::export::safe_title(title.unwrap_or("Verso Notes"));
+    // FAT filenames are limited to 255 bytes, including the extension.
+    while name.len() > 255usize.saturating_sub(suffix.len()) {
+        name.pop();
+    }
+    name = name.trim_end().to_owned();
+    format!("{name}{suffix}")
 }
 
 /// A change to one saved entry from outside the reader.
@@ -684,6 +913,131 @@ mod tests {
         let c = Collection::load(&store, "book")?;
         assert_eq!(c.manifest.book.unwrap().title, "Reader's name");
         assert_eq!(edit(&store, "book", &id, &Edit::Remove, None)?, Edited::Saved(None));
+        Ok(())
+    }
+
+    /// Two named books with a highlight, a bookmark and notes, in Unicode.
+    fn export_fixture(store: &Store) {
+        let mut quote = entry("war", "w1", "/body/p[5]/text()[1].0", "2026-11-14 23:08:00 UTC");
+        quote.quotation = "Первая строка\n\nsecond paragraph".into();
+        quote.chapter = "Глава 1".into();
+        quote.note = Some("  My *note*  ".into());
+        let mut second = entry("war", "w2", "/body/p[9]/text()[1].0", "2026-11-16 10:00:00 UTC");
+        second.chapter = "Глава 1".into();
+        second.quotation = "a quote".into();
+        second.note = None;
+        let mut mark = entry("war", "w3", "/body/p[20]", "2026-11-17 10:00:00 UTC");
+        mark.kind = Kind::Bookmark;
+        mark.chapter = "Глава 2".into();
+        mark.quotation = "bookmarked words".into();
+        commit(store, "war", Some("Война и мир"), vec![quote, second, mark]);
+        let mut dune = entry("dune", "d1", "/body/p[2]/text()[1].0", "2026-11-01 08:00:00");
+        dune.chapter = "Arrakis".into();
+        dune.quotation = "A beginning is a very delicate time".into();
+        dune.color = Color::Blue;
+        dune.note = Some("Remember this.".into());
+        commit(store, "dune", Some("Dune"), vec![dune]);
+    }
+
+    #[test]
+    fn a_scoped_export_holds_only_its_book_in_chapters_with_unicode_names() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let store = Store::at(dir.path().to_path_buf());
+        export_fixture(&store);
+        let mut notes = Notes::default();
+        notes.refresh(&store, &[]);
+        let query = Query { book: Some("war".into()), sort: Sort::Newest, ..Default::default() };
+
+        let md = notes.export(&query, ExportFormat::Markdown);
+        assert_eq!(md.file_name, "Война и мир.md");
+        assert_eq!((md.total, md.included, md.truncated), (3, 3, false));
+        assert!(md.text.starts_with("# Война и мир\n\nSomeone\n\n"), "{}", md.text);
+        assert!(md.text.contains("*2 highlights · 1 bookmark · 1 note · exported from Verso on "), "{}", md.text);
+        assert_eq!(md.text.matches("## Глава 1").count(), 1, "consecutive entries share a chapter heading");
+        assert!(md.text.contains("> Первая строка\n>\n> second paragraph\n"), "{}", md.text);
+        assert!(md.text.contains("**Note:** My *note*\n"), "{}", md.text);
+        assert!(md.text.contains("**Bookmark** — \"bookmarked words…\"\n"), "{}", md.text);
+        assert!(!md.text.contains("delicate"), "another book's entry stays out");
+        assert!(!md.text.contains("Arrakis"), "another book's chapter stays out");
+        // The list's sort is not the export's: reading order, whatever was asked.
+        let first = md.text.find("Первая строка").unwrap();
+        let bookmark = md.text.find("**Bookmark**").unwrap();
+        assert!(first < bookmark);
+
+        // A filtered export asks for one kind, and another book's isn't in it.
+        let only_marks = notes.export(
+            &Query { book: Some("war".into()), show: Show::Bookmarks, ..Default::default() },
+            ExportFormat::Markdown,
+        );
+        assert_eq!(only_marks.included, 1);
+        assert!(only_marks.text.contains("**Bookmark**"));
+        assert!(!only_marks.text.contains("> Первая строка"));
+        let words = notes.export(&Query { text: "delicate".into(), ..Default::default() }, ExportFormat::Markdown);
+        assert_eq!((words.total, words.file_name.as_str()), (1, "Verso Notes.md"));
+        assert!(words.text.starts_with("# Verso Notes\n\n"));
+        assert!(words.text.contains("## Dune\n\n### Arrakis\n"), "{}", words.text);
+        assert!(!words.text.contains("Первая строка"));
+        let txt = notes.export(&query, ExportFormat::Text);
+        assert_eq!(txt.file_name, "Война и мир.txt");
+        assert!(
+            txt.text.starts_with("Война и мир · Глава 1\nПервая строка\n\nsecond paragraph\nNote: My *note*"),
+            "{}",
+            txt.text
+        );
+        assert!(txt.text.contains("\n\nВойна и мир · Глава 2\nBookmark — \"bookmarked words\""), "{}", txt.text);
+        Ok(())
+    }
+
+    #[test]
+    fn export_file_names_are_safe_and_bounded_for_any_title() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let store = Store::at(dir.path().to_path_buf());
+        let mut nasty = entry("nasty", "n1", "/p", "x");
+        nasty.chapter = String::new();
+        commit(&store, "nasty", Some("A: B/C? ..  "), vec![nasty]);
+        let mut long = entry("long", "l1", "/p", "x");
+        long.quotation = "quote".into();
+        commit(&store, "long", Some(&"Ж".repeat(200)), vec![long]);
+        let mut notes = Notes::default();
+        notes.refresh(&store, &[]);
+
+        let name =
+            |key: &str, format| notes.export(&Query { book: Some(key.into()), ..Default::default() }, format).file_name;
+        assert_eq!(name("nasty", ExportFormat::Markdown), "A_ B_C_.md");
+        assert_eq!(name("nasty", ExportFormat::Text), "A_ B_C_.txt");
+        let long = name("long", ExportFormat::Markdown);
+        assert!(long.len() <= 255, "{long}");
+        assert!(long.ends_with(".md"));
+        assert_eq!(long.chars().count(), 80 + ".md".len(), "bounded like the Kindle export");
+        Ok(())
+    }
+
+    #[test]
+    fn a_large_export_stops_at_the_cap_whole_entries_only() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let store = Store::at(dir.path().to_path_buf());
+        let mut records = Vec::new();
+        for i in 0..4_000 {
+            let mut a = entry("big", &format!("{i:04}"), &format!("/body/p[{i}]"), "2026-11-01");
+            a.chapter = format!("Chapter {}", i / 100 + 1);
+            a.quotation = format!("quote {i} {}", "x".repeat(180));
+            a.note = None;
+            records.push(a);
+        }
+        commit(&store, "big", Some("Big Book"), records);
+        let mut notes = Notes::default();
+        notes.refresh(&store, &[]);
+        let export = notes.export(&Query { book: Some("big".into()), ..Default::default() }, ExportFormat::Markdown);
+        assert_eq!(export.total, 4_000);
+        assert!(export.truncated);
+        assert!(export.included > 0 && export.included < export.total, "{}", export.included);
+        assert!(export.text.len() <= MAX_EXPORT_BYTES, "{}", export.text.len());
+        assert!(export.text.contains("quote 0 "));
+        assert!(export.text.contains(&format!("*{} highlights", export.included)), "the header counts what stayed");
+        assert!(!export.text.contains("quote 3999 "));
+        // Plain text is bounded the same way.
+        let txt = notes.export(&Query { book: Some("big".into()), ..Default::default() }, ExportFormat::Text);
+        assert!(txt.truncated && txt.included > 0 && txt.text.len() <= MAX_EXPORT_BYTES);
         Ok(())
     }
 }

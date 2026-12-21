@@ -43,6 +43,7 @@ import app.versoreader.shared.core.LanguageResolution
 import app.versoreader.shared.core.LookupResult
 import app.versoreader.shared.core.NotesBookSort
 import app.versoreader.shared.core.NotesEvent
+import app.versoreader.shared.core.NotesExportFormat
 import app.versoreader.shared.core.NotesQuery
 import app.versoreader.shared.core.OpenReaderResult
 import app.versoreader.shared.core.PageLayoutSettings
@@ -576,6 +577,7 @@ class FakeVersoCore : VersoCore {
     val notesEntriesPageRequests = mutableListOf<Triple<Long, Int, Int>>()
     val notesBooksRequests = mutableListOf<Pair<String, NotesBookSort>>()
     val notesBooksPageRequests = mutableListOf<Triple<Long, Int, Int>>()
+    val notesExportRequests = mutableListOf<Pair<NotesQuery, NotesExportFormat>>()
     val noteNoteChanges = mutableListOf<Triple<String, String, String?>>()
     val noteStyleChanges = mutableListOf<Pair<Pair<String, String>, Pair<HighlightStyle, HighlightColor>>>()
     val noteRemovals = mutableListOf<Pair<String, String>>()
@@ -599,6 +601,15 @@ class FakeVersoCore : VersoCore {
 
     override suspend fun requestNotesBooksPage(list: Long, offset: Int, limit: Int): Long {
         notesBooksPageRequests += Triple(list, offset, limit)
+        return ++nextNotesRequest
+    }
+
+    /** When true, [requestNotesExport] answers null like an unavailable Notes object. */
+    var notesExportFails = false
+
+    override suspend fun requestNotesExport(query: NotesQuery, format: NotesExportFormat): Long? {
+        if (notesExportFails) return null
+        notesExportRequests += query to format
         return ++nextNotesRequest
     }
 

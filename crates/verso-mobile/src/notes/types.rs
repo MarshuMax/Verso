@@ -1,6 +1,6 @@
 //! What crosses the bridge for Notes: queries, lists and edits.
 
-use verso_core::annotations::notes::{self, BookSort, Counts, NoteBook, Show, Skipped, Sort};
+use verso_core::annotations::notes::{self, BookSort, Counts, Export, ExportFormat, NoteBook, Show, Skipped, Sort};
 
 use crate::reader::{AnnotationKind, HighlightColor, HighlightStyle};
 
@@ -41,6 +41,30 @@ pub enum NotesBookSort {
     /// The most highlights and bookmarks first.
     MostEntries,
     Title,
+}
+
+/// How a Notes export writes its entries.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum NotesExportFormat {
+    /// Chapter-grouped Markdown, like the reader's annotations export.
+    Markdown,
+    /// The same entries as plain text.
+    Text,
+}
+
+/// One export of a Notes query: the text to show, copy, save or share, and
+/// the file name to suggest for it.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct NotesExport {
+    /// The file name to suggest, without a directory.
+    pub file_name: String,
+    /// The formatted entries, whole ones within the core's cap.
+    pub text: String,
+    /// The entries the query found.
+    pub total: u32,
+    /// The entries `text` holds; fewer than `total` when the cap cut it short.
+    pub included: u32,
+    pub truncated: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
@@ -161,6 +185,11 @@ pub enum NotesEvent {
         request_id: u64,
         books: NotesBooks,
     },
+    /// An export of a query's entries, ready to show.
+    Exported {
+        request_id: u64,
+        export: NotesExport,
+    },
     /// An edit was saved: `replacement` is the entry's new id (its old one
     /// when nothing changed), None when it was removed. Lists made before
     /// are outdated.
@@ -208,6 +237,27 @@ impl From<NotesBookSort> for BookSort {
             NotesBookSort::Recent => Self::Recent,
             NotesBookSort::MostEntries => Self::Entries,
             NotesBookSort::Title => Self::Title,
+        }
+    }
+}
+
+impl From<NotesExportFormat> for ExportFormat {
+    fn from(format: NotesExportFormat) -> Self {
+        match format {
+            NotesExportFormat::Markdown => Self::Markdown,
+            NotesExportFormat::Text => Self::Text,
+        }
+    }
+}
+
+impl From<Export> for NotesExport {
+    fn from(e: Export) -> Self {
+        Self {
+            file_name: e.file_name,
+            text: e.text,
+            total: count(e.total),
+            included: count(e.included),
+            truncated: e.truncated,
         }
     }
 }

@@ -68,6 +68,21 @@ notes-edit-missing = This passage changed since the list was made.
 notes-edit-failed = The change couldn't be saved.
 notes-book-removed = This book was removed from your library.
 notes-book-unavailable = This book's file isn't available.
+notes-export = Export notes
+notes-export-markdown = Markdown (.md)
+notes-export-text = Plain text
+notes-export-entries =
+    { $count ->
+        [one] 1 entry
+       *[other] { $count } entries
+    }
+notes-export-save = Save file
+notes-export-share = Share file
+notes-export-copy = Copy all
+notes-export-saved = Saved { $file }
+notes-export-failed = Couldn't save the file. Try again.
+notes-export-error = The export couldn't be built. Try again.
+notes-export-limited = Too many entries to export at once. The file holds the first { $included } of { $total }.
 home-menu = More options
 home-menu-stats = Stats
 continue-reading = Continue reading

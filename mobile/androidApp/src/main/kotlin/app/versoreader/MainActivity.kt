@@ -19,6 +19,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import app.versoreader.shared.App
+import app.versoreader.shared.core.CreateDocument
 import app.versoreader.shared.design.InterfaceMode
 import app.versoreader.shared.imports.AndroidImporter
 import app.versoreader.shared.reader.AndroidReaderDisplay
@@ -30,6 +31,9 @@ class MainActivity : ComponentActivity() {
     }
     private val openFolder = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         (application as VersoApplication).importer.onFolderResult(uri)
+    }
+    private val createDocument = registerForActivityResult(CreateDocument()) { uri ->
+        (application as VersoApplication).fileSaver.onResult(uri)
     }
     private var systemReducedMotion by mutableStateOf(false)
     private val readerDisplay by lazy { AndroidReaderDisplay(this) }
@@ -52,6 +56,7 @@ class MainActivity : ComponentActivity() {
             launch = { openDocuments.launch(AndroidImporter.MIME_TYPES) },
             launchFolder = { openFolder.launch(null) },
         )
+        app.fileSaver.attach(this) { request -> createDocument.launch(request) }
         if (savedInstanceState == null && !launch.handled) {
             app.importer.onIntent(intent)
         }
@@ -71,6 +76,7 @@ class MainActivity : ComponentActivity() {
                     core = app.core,
                     importer = app.importer,
                     sharing = app.sharing,
+                    fileSaver = app.fileSaver,
                     imageLoader = app.imageLoader,
                     pageDecoder = app.pageDecoder,
                     linkOpener = app.linkOpener,
@@ -131,6 +137,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onDestroy() {
         (application as VersoApplication).importer.detachPicker(this)
+        (application as VersoApplication).fileSaver.detach(this)
         super.onDestroy()
     }
 

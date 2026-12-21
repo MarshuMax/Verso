@@ -40,6 +40,28 @@ enum class NotesBookSort {
     Title,
 }
 
+/** How a Notes export writes its entries. */
+enum class NotesExportFormat {
+    /** Chapter-grouped Markdown, like the reader's annotations export. */
+    Markdown,
+
+    /** The same entries as plain text. */
+    Text,
+}
+
+/** One export of a Notes query: the text to show, copy, save or share, and the file name to suggest. */
+data class NotesExport(
+    /** The file name to suggest, without a directory. */
+    val fileName: String = "",
+    /** The formatted entries, whole ones within the core's cap. */
+    val text: String = "",
+    /** The entries the query found. */
+    val total: Int = 0,
+    /** The entries [text] holds; fewer than [total] when the cap cut it short. */
+    val included: Int = 0,
+    val truncated: Boolean = false,
+)
+
 /** A Notes query: scope, filter, words and sort. */
 data class NotesQuery(
     val scope: NotesScope,
@@ -172,6 +194,9 @@ sealed interface NotesEvent {
 
     /** The list of books, or a further page of it. */
     data class Books(val requestId: Long, val books: NotesBooks) : NotesEvent
+
+    /** An export of a query's entries, ready to show. */
+    data class Exported(val requestId: Long, val export: NotesExport) : NotesEvent
 
     /** An edit was saved; lists made before are outdated. */
     data class Edited(val requestId: Long, val key: String, val id: String, val replacement: String?) : NotesEvent

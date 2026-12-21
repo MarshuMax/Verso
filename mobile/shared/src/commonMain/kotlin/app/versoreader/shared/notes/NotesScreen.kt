@@ -1,6 +1,7 @@
 package app.versoreader.shared.notes
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -31,6 +32,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Button
@@ -80,20 +82,24 @@ import app.versoreader.shared.core.NotesBook
 import app.versoreader.shared.core.NotesBookLine
 import app.versoreader.shared.core.NotesBookSort
 import app.versoreader.shared.core.NotesCounts
+import app.versoreader.shared.core.NotesExportFormat
 import app.versoreader.shared.core.NotesShow
 import app.versoreader.shared.core.NotesSort
 import app.versoreader.shared.covers.BookCover
 import app.versoreader.shared.design.HighlightColorDots
 import app.versoreader.shared.design.Layout
+import app.versoreader.shared.design.VersoButton
 import app.versoreader.shared.design.VersoConfirmation
 import app.versoreader.shared.design.VersoFilterChip
 import app.versoreader.shared.design.VersoRow
+import app.versoreader.shared.design.VersoSheet
 import app.versoreader.shared.design.VersoIcons as DesignIcons
 import app.versoreader.shared.design.VersoScreenHeader
 import app.versoreader.shared.design.highlightLine
 import app.versoreader.shared.design.highlightSwatch
 import app.versoreader.shared.design.readingFont
 import app.versoreader.shared.design.shortDate
+import app.versoreader.shared.i18n.isolateBidi
 import app.versoreader.shared.i18n.tr
 import app.versoreader.shared.reader.colorLabel
 import app.versoreader.shared.reader.styleLabel
@@ -132,6 +138,13 @@ class NotesActions(
     val onShown: () -> Unit,
     val onScopedShown: () -> Unit,
     val onBrowseLibrary: () -> Unit,
+    /** Opens the export preview for the shown list (the All tab or a scoped book). */
+    val onExport: () -> Unit,
+    val onExportFormat: (NotesExportFormat) -> Unit,
+    val onExportClose: () -> Unit,
+    val onExportCopy: () -> Unit,
+    val onExportShare: () -> Unit,
+    val onExportSave: () -> Unit,
 )
 
 /** The Notes tab: every saved passage, or the books that have them. */
@@ -148,7 +161,7 @@ fun NotesScreen(
         BoxWithConstraints(modifier = Modifier.fillMaxSize().padding(padding).statusBarsPadding()) {
             val gutter = Layout.gutter(maxWidth)
             Column(modifier = Modifier.fillMaxSize()) {
-                NotesHeader(state.searchOpen, actions)
+                NotesHeader(state.searchOpen, actions, canExport = state.entries.entries.isNotEmpty())
                 if (state.searchOpen) {
                     NotesSearchField(
                         query = state.query,
@@ -200,6 +213,7 @@ fun NotesScreen(
                 }
             }
         }
+        if (state.export.open) NotesExportSheet(state.export, actions)
     }
 }
 
@@ -207,6 +221,7 @@ fun NotesScreen(
 @Composable
 fun ScopedNotesScreen(
     scoped: ScopedNotes,
+    export: NotesExportState,
     imageLoader: ImageLoader,
     actions: NotesActions,
     savedPosition: (String) -> NotesPosition = { NotesPosition() },
@@ -217,7 +232,7 @@ fun ScopedNotesScreen(
         BoxWithConstraints(modifier = Modifier.fillMaxSize().padding(padding).statusBarsPadding()) {
             val gutter = Layout.gutter(maxWidth)
             Column(modifier = Modifier.fillMaxSize()) {
-                ScopedHeader(scoped, actions)
+                ScopedHeader(scoped, actions, canExport = scoped.entries.entries.isNotEmpty())
                 ScopedStateLine(scoped.book, gutter)
                 if (scoped.searchOpen) {
                     NotesSearchField(
@@ -254,17 +269,23 @@ fun ScopedNotesScreen(
                 )
             }
         }
+        if (export.open) NotesExportSheet(export, actions)
     }
 }
 
 @Composable
-private fun NotesHeader(searchOpen: Boolean, actions: NotesActions) {
+private fun NotesHeader(searchOpen: Boolean, actions: NotesActions, canExport: Boolean) {
     VersoScreenHeader(title = tr("nav-notes")) {
         IconButton(onClick = actions.onToggleSearch) {
             Icon(
                 imageVector = if (searchOpen) DesignIcons.Close else DesignIcons.Search,
                 contentDescription = tr(if (searchOpen) "notes-search-close" else "notes-search"),
             )
+        }
+        if (canExport) {
+            IconButton(onClick = actions.onExport) {
+                Icon(DesignIcons.Upload, contentDescription = tr("notes-export"))
+            }
         }
     }
 }
@@ -288,7 +309,7 @@ private fun ScopedStateLine(book: NotesBook?, gutter: Dp) {
 }
 
 @Composable
-private fun ScopedHeader(scoped: ScopedNotes, actions: NotesActions) {
+private fun ScopedHeader(scoped: ScopedNotes, actions: NotesActions, canExport: Boolean) {
     VersoScreenHeader(
         title = scoped.book?.title?.takeIf { it.isNotBlank() } ?: tr("nav-notes"),
         backLabel = tr("library-back"),
@@ -301,6 +322,144 @@ private fun ScopedHeader(scoped: ScopedNotes, actions: NotesActions) {
                 contentDescription = tr(if (scoped.searchOpen) "notes-search-close" else "notes-search"),
             )
         }
+        if (canExport) {
+            IconButton(onClick = actions.onExport) {
+                Icon(DesignIcons.Upload, contentDescription = tr("notes-export"))
+            }
+        }
+    }
+}
+
+/**
+ * The export preview, as the prototype's sheet has it: the format, the file it makes and how
+ * many entries it holds, the text itself, and Save, Share and Copy all.
+ */
+@Composable
+private fun NotesExportSheet(export: NotesExportState, actions: NotesActions) {
+    val ready = !export.loading && !export.failed && export.export.text.isNotEmpty()
+    VersoSheet(
+        title = tr("notes-export"),
+        closeLabel = tr("common-close"),
+        onDismiss = actions.onExportClose,
+        footer = {
+            VersoButton(label = tr("notes-export-save"), enabled = ready, onClick = actions.onExportSave)
+            VersoButton(
+                label = tr("notes-export-share"),
+                secondary = true,
+                enabled = ready,
+                onClick = actions.onExportShare,
+            )
+            VersoButton(
+                label = tr("notes-export-copy"),
+                secondary = true,
+                enabled = ready,
+                onClick = actions.onExportCopy,
+            )
+        },
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min).selectableGroup(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            ExportFormatButton(
+                label = tr("notes-export-markdown"),
+                selected = export.format == NotesExportFormat.Markdown,
+                modifier = Modifier.weight(1f),
+            ) {
+                actions.onExportFormat(NotesExportFormat.Markdown)
+            }
+            ExportFormatButton(
+                label = tr("notes-export-text"),
+                selected = export.format == NotesExportFormat.Text,
+                modifier = Modifier.weight(1f),
+            ) {
+                actions.onExportFormat(NotesExportFormat.Text)
+            }
+        }
+        if (export.export.total > 0) {
+            val parts = listOfNotNull(
+                export.export.fileName.takeIf { it.isNotBlank() }?.let(::isolateBidi),
+                tr("notes-export-entries", export.export.included.toLong()),
+            )
+            Text(
+                text = parts.joinToString(" · "),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        if (export.failed) {
+            Text(
+                text = tr("notes-export-error"),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
+            )
+        } else if (export.export.truncated) {
+            Text(
+                text = tr(
+                    "notes-export-limited",
+                    mapOf(
+                        "included" to export.export.included.toString(),
+                        "total" to export.export.total.toString(),
+                    ),
+                ),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Box(
+            modifier = Modifier.fillMaxWidth().heightIn(min = 132.dp, max = 260.dp)
+                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, MaterialTheme.shapes.medium)
+                .padding(12.dp),
+        ) {
+            if (export.loading) {
+                CircularProgressIndicator(
+                    modifier = Modifier.align(Alignment.Center).size(22.dp),
+                    strokeWidth = 2.dp,
+                )
+            } else {
+                // The preview shows the start only: laying out a whole 256 KiB
+                // export in one Text would hold the frame. Save, Share and Copy
+                // all take the full text.
+                val text = export.export.text
+                Text(
+                    text = if (text.length > EXPORT_PREVIEW_CHARS) text.take(EXPORT_PREVIEW_CHARS) + "\n…" else text,
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+        }
+    }
+}
+
+/** One of the export's formats: a wide pill, outlined and accent-tinted when chosen. */
+@Composable
+private fun ExportFormatButton(
+    label: String,
+    selected: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    Box(
+        modifier = modifier.heightIn(min = Layout.touchTarget).clip(Layout.pill)
+            .background(if (selected) colors.primaryContainer else Color.Transparent)
+            .then(
+                if (selected) {
+                    Modifier
+                } else {
+                    Modifier.border(1.dp, colors.outlineVariant, Layout.pill)
+                },
+            )
+            .selectable(selected = selected, role = Role.RadioButton, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = label,
+            color = if (selected) colors.primary else colors.onSurface,
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+        )
     }
 }
 
@@ -1182,3 +1341,5 @@ private fun scopedSortLabelId(sort: NotesSort): String = when (sort) {
     NotesSort.Oldest -> "notes-sort-oldest-first"
     NotesSort.ByBook -> "notes-sort-by-book"
 }
+/** How much of an export the preview lays out. */
+private const val EXPORT_PREVIEW_CHARS = 12_000

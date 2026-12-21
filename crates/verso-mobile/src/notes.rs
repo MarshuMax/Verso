@@ -40,7 +40,7 @@ use crate::reader::{HighlightColor, HighlightStyle, ReaderSession};
 
 pub use types::{
     NoteEntry, NotesBook, NotesBookLine, NotesBookSort, NotesBooks, NotesCounts, NotesEditFailure, NotesEntries,
-    NotesEvent, NotesQuery, NotesScope, NotesShow, NotesSkipped, NotesSort,
+    NotesEvent, NotesExport, NotesExportFormat, NotesQuery, NotesScope, NotesShow, NotesSkipped, NotesSort,
 };
 
 /// The most entries or books one reply holds.
@@ -82,6 +82,13 @@ enum Job {
         list: u64,
         offset: u32,
         limit: u32,
+    },
+    Export {
+        request_id: u64,
+        generation: u64,
+        query: NotesQuery,
+        format: NotesExportFormat,
+        library: Arc<LibraryIndex>,
     },
     Edit {
         request_id: u64,
@@ -151,31 +158,31 @@ fn named(library: &LibraryIndex, key: &str) -> Option<Attribution> {
     Some(Attribution::of(book))
 }
 
+/// `query` as the core asks it: its scope as a book key, its words bounded,
+/// and the rest as they are.
+fn core_query(loaded: &Loaded, query: NotesQuery) -> core::Query {
+    let book = match &query.scope {
+        NotesScope::All => None,
+        NotesScope::Book { key } => Some(key.clone()),
+        // A library book without entries has none to list.
+        NotesScope::LibraryBook { id } => Some(loaded.key_of(id).unwrap_or_default().to_owned()),
+    };
+    let mut text = query.text;
+    if let Some((end, _)) = text.char_indices().nth(MAX_TEXT) {
+        text.truncate(end);
+    }
+    core::Query { book, show: query.show.into(), color: query.color.map(Color::from), text, sort: query.sort.into() }
+}
+
 impl Lists {
     fn entries(&mut self, query: NotesQuery, library: &LibraryIndex) {
         self.loaded.refresh(&self.store, &library.books);
-        let book = match &query.scope {
-            NotesScope::All => None,
-            NotesScope::Book { key } => Some(key.clone()),
-            // A library book without entries has none to list.
-            NotesScope::LibraryBook { id } => Some(self.loaded.key_of(id).unwrap_or_default().to_owned()),
-        };
-        let mut text = query.text;
-        if let Some((end, _)) = text.char_indices().nth(MAX_TEXT) {
-            text.truncate(end);
-        }
-        let core_query = core::Query {
-            book: book.clone(),
-            show: query.show.into(),
-            color: query.color.map(Color::from),
-            text,
-            sort: query.sort.into(),
-        };
+        let core_query = core_query(&self.loaded, query);
         let found = self.loaded.find(&core_query);
         self.next_list += 1;
         self.entries = Some(EntriesList {
             id: self.next_list,
-            book: book.and_then(|key| self.loaded.book(&key)).map(|b| b.as_ref().into()),
+            book: core_query.book.and_then(|key| self.loaded.book(&key)).map(|b| b.as_ref().into()),
             found,
             skipped: self.loaded.skipped.into(),
             limited: self.loaded.limited,
@@ -272,6 +279,12 @@ impl Notes {
                         let books = lists.books_page(made, offset, limit);
                         bridge.post(Lane::NotesBooksPage, generation, NotesEvent::Books { request_id, books });
                     }
+                }
+                Job::Export { request_id, generation, query, format, library } => {
+                    lists.loaded.refresh(&lists.store, &library.books);
+                    let export =
+                        NotesExport::from(lists.loaded.export(&core_query(&lists.loaded, query), format.into()));
+                    bridge.post(Lane::NotesExport, generation, NotesEvent::Exported { request_id, export });
                 }
                 Job::Edit { request_id, key, id, edit, library } => {
                     let name = named(&library, &key);
@@ -414,6 +427,20 @@ impl Notes {
             let request_id = self.request_id();
             let generation = self.bridge.generation(Lane::NotesBooksPage).unwrap_or_default();
             self.jobs.send(Job::BooksPage { request_id, generation, list, offset, limit })?;
+            Ok(request_id)
+        })
+    }
+
+    /// Starts formatting the entries `query` asks for as an export: the same
+    /// filters a list applies, built on this thread. The reply arrives as
+    /// `Exported` with the text and the file name to suggest; a newer export
+    /// replaces the older one and its reply.
+    pub fn export(&self, query: NotesQuery, format: NotesExportFormat) -> Result<u64, MobileError> {
+        self.guarded("Notes::export", || {
+            let library = self.library_index()?;
+            let request_id = self.request_id();
+            let generation = self.bridge.issue(Lane::NotesExport);
+            self.jobs.send(Job::Export { request_id, generation, query, format, library })?;
             Ok(request_id)
         })
     }
