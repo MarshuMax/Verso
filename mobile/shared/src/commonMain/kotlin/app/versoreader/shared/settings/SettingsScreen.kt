@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -488,54 +489,64 @@ private fun ChoiceRow(row: SettingChoice, strings: Strings, actions: SettingsAct
         row.look == ChoiceLook.ThemeCards -> {
             if (!row.bare) VersoSection(row.name.resolve(strings))
             BoxWithConstraints(Modifier.fillMaxWidth()) {
-                val sceneHeight = (maxWidth * 0.31f).coerceIn(90.dp, 156.dp)
-                Row(
+                val columns = if (maxWidth > 560.dp) 3 else 2
+                val cellWidth = (maxWidth - 12.dp * (columns - 1)) / columns.toFloat()
+                val sceneHeight = (cellWidth * 0.31f).coerceIn(90.dp, 156.dp)
+                Column(
                     modifier = Modifier.fillMaxWidth().padding(top = 4.dp).selectableGroup(),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    row.options.forEach { option ->
-                        val selected = option.value == row.selected
-                        val palette = option.themeSample ?: AppearancePalette.Modern
-                        val shape = RoundedCornerShape(18.dp)
-                        Column(
-                            modifier = Modifier.weight(1f).clip(shape)
-                                .background(
-                                    if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
-                                    shape,
-                                )
-                                .border(
-                                    if (selected) 2.dp else 1.dp,
-                                    if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
-                                    shape,
-                                )
-                                .selectable(selected, role = Role.RadioButton, onClick = { select(option) })
-                                .padding(start = 6.dp, end = 6.dp, top = 6.dp, bottom = 12.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
+                    row.options.chunked(columns).forEach { rowOptions ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
-                            Box(
-                                modifier = Modifier.fillMaxWidth().heightIn(min = sceneHeight, max = sceneHeight)
-                                    .clip(RoundedCornerShape(12.dp)),
-                            ) {
-                                VersoScene(palette, Modifier.fillMaxSize())
-                                Text(
-                                    text = "Verso",
-                                    color = Color.White,
-                                    style = MaterialTheme.typography.headlineSmall.copy(
-                                        fontSize = 23.sp,
-                                        lineHeight = 26.sp,
-                                        letterSpacing = (-0.05).em,
-                                        fontWeight = FontWeight.ExtraBold,
-                                    ),
-                                    modifier = Modifier.align(Alignment.BottomStart).padding(start = 12.dp, bottom = 10.dp),
-                                )
+                            rowOptions.forEach { option ->
+                                val selected = option.value == row.selected
+                                val palette = option.themeSample ?: AppearancePalette.Modern
+                                val shape = RoundedCornerShape(18.dp)
+                                Column(
+                                    modifier = Modifier.weight(1f).clip(shape)
+                                        .background(
+                                            if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
+                                            shape,
+                                        )
+                                        .border(
+                                            if (selected) 2.dp else 1.dp,
+                                            if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
+                                            shape,
+                                        )
+                                        .selectable(selected, role = Role.RadioButton, onClick = { select(option) })
+                                        .padding(start = 6.dp, end = 6.dp, top = 6.dp, bottom = 12.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                ) {
+                                    Box(
+                                        modifier = Modifier.fillMaxWidth().heightIn(min = sceneHeight, max = sceneHeight)
+                                            .clip(RoundedCornerShape(12.dp)),
+                                    ) {
+                                        VersoScene(palette, Modifier.fillMaxSize())
+                                        Text(
+                                            text = "Verso",
+                                            color = Color.White,
+                                            style = MaterialTheme.typography.headlineSmall.copy(
+                                                fontSize = 23.sp,
+                                                lineHeight = 26.sp,
+                                                letterSpacing = (-0.05).em,
+                                                fontWeight = FontWeight.ExtraBold,
+                                            ),
+                                            modifier = Modifier.align(Alignment.BottomStart).padding(start = 12.dp, bottom = 10.dp),
+                                        )
+                                    }
+                                    Text(
+                                        labels.getValue(option),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                        textAlign = TextAlign.Center,
+                                        modifier = Modifier.fillMaxWidth().padding(top = 10.dp, start = 2.dp, end = 2.dp),
+                                    )
+                                }
                             }
-                            Text(
-                                labels.getValue(option),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                                textAlign = TextAlign.Center,
-                                modifier = Modifier.fillMaxWidth().padding(top = 10.dp, start = 2.dp, end = 2.dp),
-                            )
+                            repeat(columns - rowOptions.size) { Spacer(Modifier.weight(1f)) }
                         }
                     }
                 }

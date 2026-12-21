@@ -73,6 +73,7 @@ import app.versoreader.shared.core.StatsHome
 import app.versoreader.shared.covers.BookCover
 import app.versoreader.shared.design.Layout
 import app.versoreader.shared.design.Palette
+import app.versoreader.shared.design.toAppearancePalette
 import app.versoreader.shared.design.VersoButton
 import app.versoreader.shared.design.VersoIcons as DesignIcons
 import app.versoreader.shared.design.VersoNoticeHost
@@ -113,7 +114,7 @@ fun HomeScreen(
     onChooseFolder: () -> Unit,
     onOpenDiscovery: () -> Unit = {},
 ) {
-    val appearance = if (palette == Palette.Warm) AppearancePalette.Warm else AppearancePalette.Modern
+    val appearance = palette.toAppearancePalette()
     val strings = LocalStrings.current
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()

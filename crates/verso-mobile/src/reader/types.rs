@@ -611,10 +611,19 @@ pub struct ReturnHistory {
 }
 
 /// The colours a theme draws books in; `None` is the engine's black on white.
-/// Dark and Black override the book's own CSS text and link colours so dark
-/// text or navy links stay readable; Light and Sepia leave book CSS alone.
+/// Themes other than Light and Sepia override the book's own CSS text and link
+/// colours so their own text and link colours stay readable; Light and Sepia
+/// leave book CSS alone.
 pub(super) fn theme_colors(theme: Theme) -> Option<ThemeColors> {
     let color = |[r, g, b]: [u8; 3]| Color { r, g, b };
+    let colour = |text: [u8; 3], background: [u8; 3], link: [u8; 3]| {
+        Some(ThemeColors {
+            text: color(text),
+            background: color(background),
+            link: Some(color(link)),
+            override_book: true,
+        })
+    };
     match theme {
         Theme::Light => None,
         Theme::Sepia => Some(ThemeColors {
@@ -635,6 +644,16 @@ pub(super) fn theme_colors(theme: Theme) -> Option<ThemeColors> {
             link: Some(color([0x7C, 0xA6, 0xE8])),
             override_book: true,
         }),
+        Theme::SolarizedLight => colour([0x07, 0x36, 0x42], [0xFD, 0xF6, 0xE3], [0x1A, 0x69, 0x98]),
+        Theme::SolarizedDark => colour([0xEE, 0xE8, 0xD5], [0x00, 0x2B, 0x36], [0x2A, 0xA1, 0x98]),
+        Theme::GruvboxLight => colour([0x3C, 0x38, 0x36], [0xFB, 0xF1, 0xC7], [0x07, 0x66, 0x78]),
+        Theme::GruvboxDark => colour([0xEB, 0xDB, 0xB2], [0x28, 0x28, 0x28], [0x83, 0xA5, 0x98]),
+        Theme::NordLight => colour([0x2E, 0x34, 0x40], [0xEC, 0xEF, 0xF4], [0x4D, 0x66, 0x86]),
+        Theme::Nord => colour([0xD8, 0xDE, 0xE9], [0x2E, 0x34, 0x40], [0x88, 0xC0, 0xD0]),
+        Theme::DraculaAlucard => colour([0x1F, 0x1F, 0x1F], [0xFF, 0xFB, 0xEB], [0x64, 0x4A, 0xC9]),
+        Theme::Dracula => colour([0xF8, 0xF8, 0xF2], [0x28, 0x2A, 0x36], [0xBD, 0x93, 0xF9]),
+        Theme::CatppuccinLatte => colour([0x4C, 0x4F, 0x69], [0xEF, 0xF1, 0xF5], [0x2C, 0x5F, 0xCB]),
+        Theme::CatppuccinMocha => colour([0xCD, 0xD6, 0xF4], [0x1E, 0x1E, 0x2E], [0x89, 0xB4, 0xFA]),
     }
 }
 

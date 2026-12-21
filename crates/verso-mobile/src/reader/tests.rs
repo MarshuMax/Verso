@@ -626,17 +626,75 @@ fn a_book_that_does_not_open_says_why_and_lets_go() {
 }
 
 #[test]
-fn dark_and_black_themes_override_book_colors_only() {
+fn themes_colour_the_page_and_override_book_colours_only_when_set() {
     use super::types::theme_colors;
 
     assert!(theme_colors(Theme::Light).is_none());
     let sepia = theme_colors(Theme::Sepia).expect("Sepia has theme colours");
     assert!(!sepia.override_book);
     assert!(sepia.link.is_none());
-    for theme in [Theme::Dark, Theme::Black] {
-        let colors = theme_colors(theme).expect("dark theme has theme colours");
+    for theme in [
+        Theme::Dark,
+        Theme::Black,
+        Theme::SolarizedLight,
+        Theme::SolarizedDark,
+        Theme::GruvboxLight,
+        Theme::GruvboxDark,
+        Theme::NordLight,
+        Theme::Nord,
+        Theme::DraculaAlucard,
+        Theme::Dracula,
+        Theme::CatppuccinLatte,
+        Theme::CatppuccinMocha,
+    ] {
+        let colors = theme_colors(theme).expect("theme has theme colours");
         assert!(colors.override_book, "{theme:?} overrides book colours");
         assert!(colors.link.is_some(), "{theme:?} sets a readable link colour");
+    }
+}
+
+#[test]
+fn every_reading_theme_keeps_readable_contrast_and_polarity() {
+    use super::types::theme_colors;
+    use verso_core::document::ThemeColors;
+    use verso_core::gfx::Color;
+
+    let luminance = |c: Color| {
+        let channel = |v: u8| {
+            let c = f64::from(v) / 255.0;
+            if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
+        };
+        0.2126 * channel(c.r) + 0.7152 * channel(c.g) + 0.0722 * channel(c.b)
+    };
+    let contrast = |a: Color, b: Color| {
+        let (la, lb) = (luminance(a), luminance(b));
+        (la.max(lb) + 0.05) / (la.min(lb) + 0.05)
+    };
+    let plain = ThemeColors { text: Color::gray(0), background: Color::gray(255), link: None, override_book: false };
+    for (theme, dark) in [
+        (Theme::Light, false),
+        (Theme::Sepia, false),
+        (Theme::Dark, true),
+        (Theme::Black, true),
+        (Theme::SolarizedLight, false),
+        (Theme::SolarizedDark, true),
+        (Theme::GruvboxLight, false),
+        (Theme::GruvboxDark, true),
+        (Theme::NordLight, false),
+        (Theme::Nord, true),
+        (Theme::DraculaAlucard, false),
+        (Theme::Dracula, true),
+        (Theme::CatppuccinLatte, false),
+        (Theme::CatppuccinMocha, true),
+    ] {
+        assert_eq!(theme.is_dark(), dark, "{theme:?} dark page");
+        let colors = theme_colors(theme).unwrap_or(plain);
+        let text = contrast(colors.text, colors.background);
+        assert!(text >= 7.0, "{theme:?} text contrast is {text:.2}");
+        if let Some(link) = colors.link {
+            let ratio = contrast(link, colors.background);
+            assert!(ratio >= 4.5, "{theme:?} link contrast is {ratio:.2}");
+        }
     }
 }
 

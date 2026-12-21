@@ -1,5 +1,6 @@
 package app.versoreader.shared.settings
 
+import app.versoreader.shared.core.AppearancePalette
 import app.versoreader.shared.core.ImportError
 import app.versoreader.shared.core.LinkedFailure
 import app.versoreader.shared.core.LinkedFolder
@@ -10,12 +11,36 @@ import app.versoreader.shared.core.LinkedStep
 import app.versoreader.shared.core.ReadingDirection
 import app.versoreader.shared.core.Rotation
 import app.versoreader.shared.core.TapZone
+import app.versoreader.shared.core.Theme
 import app.versoreader.shared.test.FakeVersoCore
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 class SettingsPagesTest {
+    @Test
+    fun themeAndPaletteChoicesListEveryVariantAndIgnoreUnknownValues() {
+        val settings = FakeVersoCore().phoneSettings
+        val text = settingsPage(SettingsPage.Text, settings)
+        val paper = text.rows.filterIsInstance<SettingChoice>().first { it.id == SettingIds.Paper }
+        assertEquals(Theme.entries.map { it.settingValue() }, paper.options.map { it.value })
+        assertEquals(Theme.entries.map { it.nameKey() }, paper.options.map { (it.name as SettingText.Key).id })
+        val paperDark = text.rows.filterIsInstance<SettingChoice>().first { it.id == SettingIds.PaperDark }
+        assertEquals(Theme.entries.map { it.settingValue() }, paperDark.options.map { it.value })
+
+        val appearance = settingsPage(SettingsPage.Appearance, settings)
+        val palette = appearance.rows.filterIsInstance<SettingChoice>().first { it.id == SettingIds.AppTheme }
+        assertEquals(AppearancePalette.entries.map { it.settingValue() }, palette.options.map { it.value })
+        assertEquals(AppearancePalette.entries, palette.options.map { it.themeSample })
+
+        for (theme in Theme.entries) assertEquals(theme, themeFromSettingValue(theme.settingValue()))
+        for (palette in AppearancePalette.entries) {
+            assertEquals(palette, appPaletteFromSettingValue(palette.settingValue()))
+        }
+        assertEquals(null, themeFromSettingValue("future_theme"))
+        assertEquals(null, appPaletteFromSettingValue("future_palette"))
+    }
+
     @Test
     fun helpPagesCarryTheRealVersionAndSourceLink() {
         val about = settingsPage(SettingsPage.HelpAndAbout, settings = null, version = "1.2.3")

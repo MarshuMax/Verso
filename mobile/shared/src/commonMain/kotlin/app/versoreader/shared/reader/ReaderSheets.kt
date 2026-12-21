@@ -617,6 +617,16 @@ private fun SettingsControls(
         Theme.Sepia to tr("reader-theme-sepia"),
         Theme.Dark to tr("reader-theme-dark"),
         Theme.Black to tr("reader-theme-black"),
+        Theme.SolarizedLight to tr("reader-theme-solarized-light"),
+        Theme.SolarizedDark to tr("reader-theme-solarized-dark"),
+        Theme.GruvboxLight to tr("reader-theme-gruvbox-light"),
+        Theme.GruvboxDark to tr("reader-theme-gruvbox-dark"),
+        Theme.NordLight to tr("reader-theme-nord-light"),
+        Theme.Nord to tr("reader-theme-nord"),
+        Theme.DraculaAlucard to tr("reader-theme-dracula-alucard"),
+        Theme.Dracula to tr("reader-theme-dracula"),
+        Theme.CatppuccinLatte to tr("reader-theme-catppuccin-latte"),
+        Theme.CatppuccinMocha to tr("reader-theme-catppuccin-mocha"),
     )
     VersoControlLabel(tr(if (appDark) "settings-paper-dark" else "settings-paper-light"))
     PaperPreviewChoices(

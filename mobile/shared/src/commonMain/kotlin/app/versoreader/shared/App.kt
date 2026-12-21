@@ -51,6 +51,7 @@ import app.versoreader.shared.core.Sharing
 import app.versoreader.shared.core.VersoCore
 import app.versoreader.shared.design.InterfaceMode
 import app.versoreader.shared.design.Palette
+import app.versoreader.shared.design.toPalette
 import app.versoreader.shared.design.VersoNoticeHost
 import app.versoreader.shared.design.VersoTheme
 import app.versoreader.shared.design.showUndo
@@ -147,10 +148,7 @@ fun App(
     // Settings that can't be read still leave a usable app with the default look.
     if (currentStrings == null || (openError == null && !language.ready)) return
     SideEffect(onReady)
-    val palette = when (phoneSettings?.appPalette ?: AppearancePalette.Modern) {
-        AppearancePalette.Modern -> Palette.Modern
-        AppearancePalette.Warm -> Palette.Warm
-    }
+    val palette = (phoneSettings?.appPalette ?: AppearancePalette.Modern).toPalette()
     val resolvedMode = mode ?: when (phoneSettings?.appMode ?: AppearanceMode.System) {
         AppearanceMode.System -> InterfaceMode.System
         AppearanceMode.Light -> InterfaceMode.Light

@@ -29,6 +29,37 @@ pub enum Theme {
     Sepia,
     Dark,
     Black,
+    SolarizedLight,
+    SolarizedDark,
+    GruvboxLight,
+    GruvboxDark,
+    NordLight,
+    Nord,
+    DraculaAlucard,
+    Dracula,
+    CatppuccinLatte,
+    CatppuccinMocha,
+}
+
+impl Theme {
+    pub(crate) fn is_dark(self) -> bool {
+        match self {
+            Self::Light
+            | Self::Sepia
+            | Self::SolarizedLight
+            | Self::GruvboxLight
+            | Self::NordLight
+            | Self::DraculaAlucard
+            | Self::CatppuccinLatte => false,
+            Self::Dark
+            | Self::Black
+            | Self::SolarizedDark
+            | Self::GruvboxDark
+            | Self::Nord
+            | Self::Dracula
+            | Self::CatppuccinMocha => true,
+        }
+    }
 }
 
 /// The app interface's colour palette.
@@ -38,6 +69,11 @@ pub enum AppearancePalette {
     #[default]
     Modern,
     Warm,
+    Solarized,
+    Gruvbox,
+    Nord,
+    Dracula,
+    Catppuccin,
 }
 
 /// How group previews draw their sample covers.

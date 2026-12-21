@@ -44,7 +44,18 @@ class InterfaceThemeTest {
     }
 
     @Test
-    fun everyModernToneUsesItsPaletteFamilyAndWarmKeepsOneScene() {
+    fun everyPaletteMapsToItsAppearancePaletteInBothDirections() {
+        assertEquals(Palette.entries.size, AppearancePalette.entries.size)
+        for (palette in Palette.entries) {
+            assertEquals(palette, palette.toAppearancePalette().toPalette())
+        }
+        for (palette in AppearancePalette.entries) {
+            assertEquals(palette, palette.toPalette().toAppearancePalette())
+        }
+    }
+
+    @Test
+    fun everyModernToneUsesItsPaletteFamilyAndOtherPalettesKeepOneScene() {
         val sea = sceneColors(AppearancePalette.Modern, HomeTone.Sea)
         assertEquals(Color(0xFF9CE4DE), sea.sky)
         assertEquals(Color(0xFF152D67), sea.deep)
@@ -58,8 +69,13 @@ class InterfaceThemeTest {
 
         val warm = sceneColors(AppearancePalette.Warm, HomeTone.Sea)
         assertEquals(Color(0xFF6F3226), warm.deep)
-        for (tone in HomeTone.entries) {
-            assertEquals(warm, sceneColors(AppearancePalette.Warm, tone), "Warm keeps one scene for every tone")
+        val single = AppearancePalette.entries.filter { it != AppearancePalette.Modern }
+        for (palette in single) {
+            val scene = sceneColors(palette, HomeTone.Sea)
+            for (tone in HomeTone.entries) {
+                assertEquals(scene, sceneColors(palette, tone), "$palette keeps one scene for every tone")
+            }
         }
+        assertEquals(single.size, single.map { sceneColors(it, HomeTone.Sea) }.toSet().size)
     }
 }

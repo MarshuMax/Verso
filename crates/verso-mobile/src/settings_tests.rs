@@ -98,9 +98,75 @@ fn invalid_settings_field_only_resets_that_field_and_keeps_unknown_keys() {
     assert_eq!(loaded.theme_dark, Theme::Dark, "unknown theme_dark resets to its default");
 
     std::fs::write(&path, r#"{"theme":"purple","language":"en"}"#).unwrap();
-    let loaded = SavedSettings::load(paths).get();
+    let loaded = SavedSettings::load(paths.clone()).get();
     assert_eq!(loaded.theme, Theme::Light, "unknown theme resets to default");
     assert_eq!(loaded.theme_dark, Theme::Dark, "missing theme_dark keeps its default when theme was invalid");
+
+    std::fs::write(
+        &path,
+        r#"{"theme":"solarized_light","theme_dark":"future_dark","app_palette":"future_palette","language":"en","future_key":11}"#,
+    )
+    .unwrap();
+    let saved = SavedSettings::load(paths.clone());
+    let loaded = saved.get();
+    assert_eq!(loaded.theme, Theme::SolarizedLight, "a valid new theme survives unknown values");
+    assert_eq!(loaded.theme_dark, Theme::Dark, "unknown theme_dark resets to its default");
+    assert_eq!(loaded.app_palette, AppearancePalette::Modern, "unknown app palette resets to its default");
+    assert_eq!(loaded.language, "en", "other fields stay");
+    assert_eq!(loaded.extra.get("future_key"), Some(&serde_json::json!(11)), "unknown keys stay");
+    saved.update(|file| file.theme_dark = Theme::CatppuccinMocha).unwrap();
+    let raw: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    assert_eq!(raw["theme"], "solarized_light");
+    assert_eq!(raw["theme_dark"], "catppuccin_mocha");
+    assert_eq!(raw["app_palette"], "modern", "the reset field is saved as its default");
+    assert_eq!(raw["future_key"], 11);
+}
+
+#[test]
+fn new_theme_and_palette_variants_round_trip_with_snake_case_names() {
+    let dir = tempfile::tempdir().unwrap();
+    let paths = phone_test_paths(dir.path());
+    std::fs::create_dir_all(&paths.data).unwrap();
+    let saved = SavedSettings::load(paths.clone());
+    for (theme, name) in [
+        (Theme::SolarizedLight, "solarized_light"),
+        (Theme::SolarizedDark, "solarized_dark"),
+        (Theme::GruvboxLight, "gruvbox_light"),
+        (Theme::GruvboxDark, "gruvbox_dark"),
+        (Theme::NordLight, "nord_light"),
+        (Theme::Nord, "nord"),
+        (Theme::DraculaAlucard, "dracula_alucard"),
+        (Theme::Dracula, "dracula"),
+        (Theme::CatppuccinLatte, "catppuccin_latte"),
+        (Theme::CatppuccinMocha, "catppuccin_mocha"),
+    ] {
+        saved
+            .update(|file| {
+                file.theme = theme;
+                file.theme_dark = theme;
+            })
+            .unwrap();
+        let raw: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(paths.data.join("settings.json")).unwrap()).unwrap();
+        assert_eq!(raw["theme"], name);
+        assert_eq!(raw["theme_dark"], name);
+        let reloaded = SavedSettings::load(paths.clone()).get();
+        assert_eq!(reloaded.theme, theme);
+        assert_eq!(reloaded.theme_dark, theme);
+    }
+    for (palette, name) in [
+        (AppearancePalette::Solarized, "solarized"),
+        (AppearancePalette::Gruvbox, "gruvbox"),
+        (AppearancePalette::Nord, "nord"),
+        (AppearancePalette::Dracula, "dracula"),
+        (AppearancePalette::Catppuccin, "catppuccin"),
+    ] {
+        saved.update(|file| file.app_palette = palette).unwrap();
+        let raw: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(paths.data.join("settings.json")).unwrap()).unwrap();
+        assert_eq!(raw["app_palette"], name);
+        assert_eq!(SavedSettings::load(paths.clone()).get().app_palette, palette);
+    }
 }
 
 #[test]

@@ -322,6 +322,16 @@ internal fun Theme.settingValue(): String = when (this) {
     Theme.Sepia -> "sepia"
     Theme.Dark -> "dark"
     Theme.Black -> "black"
+    Theme.SolarizedLight -> "solarized_light"
+    Theme.SolarizedDark -> "solarized_dark"
+    Theme.GruvboxLight -> "gruvbox_light"
+    Theme.GruvboxDark -> "gruvbox_dark"
+    Theme.NordLight -> "nord_light"
+    Theme.Nord -> "nord"
+    Theme.DraculaAlucard -> "dracula_alucard"
+    Theme.Dracula -> "dracula"
+    Theme.CatppuccinLatte -> "catppuccin_latte"
+    Theme.CatppuccinMocha -> "catppuccin_mocha"
 }
 
 internal fun themeFromSettingValue(value: String): Theme? = when (value) {
@@ -329,17 +339,37 @@ internal fun themeFromSettingValue(value: String): Theme? = when (value) {
     "sepia" -> Theme.Sepia
     "dark" -> Theme.Dark
     "black" -> Theme.Black
+    "solarized_light" -> Theme.SolarizedLight
+    "solarized_dark" -> Theme.SolarizedDark
+    "gruvbox_light" -> Theme.GruvboxLight
+    "gruvbox_dark" -> Theme.GruvboxDark
+    "nord_light" -> Theme.NordLight
+    "nord" -> Theme.Nord
+    "dracula_alucard" -> Theme.DraculaAlucard
+    "dracula" -> Theme.Dracula
+    "catppuccin_latte" -> Theme.CatppuccinLatte
+    "catppuccin_mocha" -> Theme.CatppuccinMocha
     else -> null
 }
 
 internal fun AppearancePalette.settingValue(): String = when (this) {
     AppearancePalette.Modern -> "modern"
     AppearancePalette.Warm -> "warm"
+    AppearancePalette.Solarized -> "solarized"
+    AppearancePalette.Gruvbox -> "gruvbox"
+    AppearancePalette.Nord -> "nord"
+    AppearancePalette.Dracula -> "dracula"
+    AppearancePalette.Catppuccin -> "catppuccin"
 }
 
 internal fun appPaletteFromSettingValue(value: String): AppearancePalette? = when (value) {
     "modern" -> AppearancePalette.Modern
     "warm" -> AppearancePalette.Warm
+    "solarized" -> AppearancePalette.Solarized
+    "gruvbox" -> AppearancePalette.Gruvbox
+    "nord" -> AppearancePalette.Nord
+    "dracula" -> AppearancePalette.Dracula
+    "catppuccin" -> AppearancePalette.Catppuccin
     else -> null
 }
 
@@ -372,6 +402,28 @@ internal fun collectionPreviewsFromSettingValue(value: String): CollectionPrevie
 private fun AppearancePalette.nameKey(): String = when (this) {
     AppearancePalette.Modern -> "settings-theme-modern"
     AppearancePalette.Warm -> "settings-theme-warm"
+    AppearancePalette.Solarized -> "settings-theme-solarized"
+    AppearancePalette.Gruvbox -> "settings-theme-gruvbox"
+    AppearancePalette.Nord -> "settings-theme-nord"
+    AppearancePalette.Dracula -> "settings-theme-dracula"
+    AppearancePalette.Catppuccin -> "settings-theme-catppuccin"
+}
+
+internal fun Theme.nameKey(): String = when (this) {
+    Theme.Light -> "reader-theme-light"
+    Theme.Sepia -> "reader-theme-sepia"
+    Theme.Dark -> "reader-theme-dark"
+    Theme.Black -> "reader-theme-black"
+    Theme.SolarizedLight -> "reader-theme-solarized-light"
+    Theme.SolarizedDark -> "reader-theme-solarized-dark"
+    Theme.GruvboxLight -> "reader-theme-gruvbox-light"
+    Theme.GruvboxDark -> "reader-theme-gruvbox-dark"
+    Theme.NordLight -> "reader-theme-nord-light"
+    Theme.Nord -> "reader-theme-nord"
+    Theme.DraculaAlucard -> "reader-theme-dracula-alucard"
+    Theme.Dracula -> "reader-theme-dracula"
+    Theme.CatppuccinLatte -> "reader-theme-catppuccin-latte"
+    Theme.CatppuccinMocha -> "reader-theme-catppuccin-mocha"
 }
 
 private fun AppearanceMode.nameKey(): String = when (this) {
@@ -890,12 +942,8 @@ private fun readingDirectionRows(origin: SettingsOrigin): List<SettingRow> = lis
     SettingNote(SettingIds.ReadingDirectionNote, key("settings-direction-note")),
 )
 
-private fun themeOptions(): List<SettingChoiceOption> = listOf(
-    SettingChoiceOption(Theme.Light.settingValue(), key("reader-theme-light")),
-    SettingChoiceOption(Theme.Sepia.settingValue(), key("reader-theme-sepia")),
-    SettingChoiceOption(Theme.Dark.settingValue(), key("reader-theme-dark")),
-    SettingChoiceOption(Theme.Black.settingValue(), key("reader-theme-black")),
-)
+private fun themeOptions(): List<SettingChoiceOption> =
+    Theme.entries.map { SettingChoiceOption(it.settingValue(), key(it.nameKey())) }
 
 private fun appearanceRows(settings: PhoneSettings, language: AppLanguageState): List<SettingRow> {
     val languageName = language.supported.firstOrNull { it.code == language.choice }?.name ?: language.resolvedName
@@ -917,18 +965,9 @@ private fun appearanceRows(settings: PhoneSettings, language: AppLanguageState):
             id = SettingIds.AppTheme,
             name = key("settings-theme"),
             look = ChoiceLook.ThemeCards,
-            options = listOf(
-                SettingChoiceOption(
-                    AppearancePalette.Modern.settingValue(),
-                    key("settings-theme-modern"),
-                    themeSample = AppearancePalette.Modern,
-                ),
-                SettingChoiceOption(
-                    AppearancePalette.Warm.settingValue(),
-                    key("settings-theme-warm"),
-                    themeSample = AppearancePalette.Warm,
-                ),
-            ),
+            options = AppearancePalette.entries.map {
+                SettingChoiceOption(it.settingValue(), key(it.nameKey()), themeSample = it)
+            },
             selected = settings.appPalette.settingValue(),
             words = "settings-words-theme",
         ),
@@ -1034,6 +1073,7 @@ private fun licenseRows(): List<SettingRow> = listOf(
     sourceLink(),
     SettingParagraph("license-fonts", key("settings-license-fonts")),
     SettingParagraph("license-icons", key("settings-license-icons")),
+    SettingParagraph("license-themes", key("settings-license-themes")),
     SettingParagraph("license-engines", key("settings-license-engines")),
     SettingParagraph("license-libraries", key("settings-license-libraries")),
     SettingParagraph("license-data", key("settings-license-data")),

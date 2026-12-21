@@ -198,7 +198,13 @@ internal val ReaderUiState.paper: Theme
         settings?.readingTheme(appDark) ?: if (appDark) Theme.Dark else Theme.Light
     }
 
-internal val Theme.isLight: Boolean get() = this == Theme.Light || this == Theme.Sepia
+internal val Theme.isLight: Boolean
+    get() = when (this) {
+        Theme.Light, Theme.Sepia, Theme.SolarizedLight, Theme.GruvboxLight, Theme.NordLight,
+        Theme.DraculaAlucard, Theme.CatppuccinLatte -> true
+        Theme.Dark, Theme.Black, Theme.SolarizedDark, Theme.GruvboxDark, Theme.Nord, Theme.Dracula,
+        Theme.CatppuccinMocha -> false
+    }
 
 /** The reading screen: the current page, tap zones, swipes, selection and the bars. */
 @Composable

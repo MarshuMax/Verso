@@ -344,13 +344,23 @@ fun VersoField(
 }
 
 /** The real page background and text colors matching `crates/verso-mobile/src/reader/types.rs`. */
-data class PaperPreviewColors(val background: Color, val text: Color)
+data class PaperPreviewColors(val background: Color, val text: Color, val link: Color? = null)
 
 fun paperPreviewColors(theme: Theme): PaperPreviewColors = when (theme) {
     Theme.Light -> PaperPreviewColors(background = Color(0xFFFFFFFF), text = Color(0xFF000000))
     Theme.Sepia -> PaperPreviewColors(background = Color(0xFFF6ECD9), text = Color(0xFF4A3828))
-    Theme.Dark -> PaperPreviewColors(background = Color(0xFF1C1B1A), text = Color(0xFFD6D3CE))
-    Theme.Black -> PaperPreviewColors(background = Color(0xFF000000), text = Color(0xFFC4C4C4))
+    Theme.Dark -> PaperPreviewColors(background = Color(0xFF1C1B1A), text = Color(0xFFD6D3CE), link = Color(0xFF8AB4F8))
+    Theme.Black -> PaperPreviewColors(background = Color(0xFF000000), text = Color(0xFFC4C4C4), link = Color(0xFF7CA6E8))
+    Theme.SolarizedLight -> PaperPreviewColors(background = Color(0xFFFDF6E3), text = Color(0xFF073642), link = Color(0xFF1A6998))
+    Theme.SolarizedDark -> PaperPreviewColors(background = Color(0xFF002B36), text = Color(0xFFEEE8D5), link = Color(0xFF2AA198))
+    Theme.GruvboxLight -> PaperPreviewColors(background = Color(0xFFFBF1C7), text = Color(0xFF3C3836), link = Color(0xFF076678))
+    Theme.GruvboxDark -> PaperPreviewColors(background = Color(0xFF282828), text = Color(0xFFEBDBB2), link = Color(0xFF83A598))
+    Theme.NordLight -> PaperPreviewColors(background = Color(0xFFECEFF4), text = Color(0xFF2E3440), link = Color(0xFF4D6686))
+    Theme.Nord -> PaperPreviewColors(background = Color(0xFF2E3440), text = Color(0xFFD8DEE9), link = Color(0xFF88C0D0))
+    Theme.DraculaAlucard -> PaperPreviewColors(background = Color(0xFFFFFBEB), text = Color(0xFF1F1F1F), link = Color(0xFF644AC9))
+    Theme.Dracula -> PaperPreviewColors(background = Color(0xFF282A36), text = Color(0xFFF8F8F2), link = Color(0xFFBD93F9))
+    Theme.CatppuccinLatte -> PaperPreviewColors(background = Color(0xFFEFF1F5), text = Color(0xFF4C4F69), link = Color(0xFF2C5FCB))
+    Theme.CatppuccinMocha -> PaperPreviewColors(background = Color(0xFF1E1E2E), text = Color(0xFFCDD6F4), link = Color(0xFF89B4FA))
 }
 
 /** The four tap-zone layouts drawn as small pages, with the back zone shaded. */
@@ -486,7 +496,7 @@ private fun DrawScope.drawTapZone(zone: TapZone, base: Color, ink: Color, accent
     drawRoundRect(ink.copy(alpha = 0.28f), page.topLeft, page.size, corner, style = Stroke(width = 1.5f * sx))
 }
 
-/** Four small page previews drawn in each reading theme's real paper and text colors. */
+/** Each reading theme's small page preview drawn in its real paper and text colors. */
 @Composable
 fun PaperPreviewChoices(
     selected: Theme,
@@ -494,79 +504,89 @@ fun PaperPreviewChoices(
     onSelect: (Theme) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val themes = listOf(Theme.Light, Theme.Sepia, Theme.Dark, Theme.Black)
-    Row(
-        modifier = modifier.fillMaxWidth().selectableGroup(),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        themes.forEach { theme ->
-            val isSelected = theme == selected
-            val colors = paperPreviewColors(theme)
-            val cardShape = RoundedCornerShape(14.dp)
-            Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .sizeIn(minHeight = Layout.touchTarget)
-                    .clip(cardShape)
-                    .background(
-                        if (isSelected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
-                        else Color.Transparent,
-                        cardShape,
-                    )
-                    .border(
-                        width = if (isSelected) 2.dp else 1.dp,
-                        color = if (isSelected) MaterialTheme.colorScheme.primary
-                        else MaterialTheme.colorScheme.outlineVariant,
-                        shape = cardShape,
-                    )
-                    .selectable(
-                        selected = isSelected,
-                        role = Role.RadioButton,
-                        onClick = { onSelect(theme) },
-                    )
-                    .padding(horizontal = 6.dp, vertical = 8.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(50.dp)
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(colors.background)
-                        .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f), RoundedCornerShape(8.dp))
-                        .padding(horizontal = 7.dp, vertical = 6.dp),
-                    verticalArrangement = Arrangement.SpaceBetween,
+    BoxWithConstraints(modifier.fillMaxWidth()) {
+        val columns = if (maxWidth > 560.dp) 4 else 3
+        Column(
+            modifier = Modifier.fillMaxWidth().selectableGroup(),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Theme.entries.chunked(columns).forEach { rowThemes ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Text(
-                        text = "Aa",
-                        modifier = Modifier.clearAndSetSemantics {},
-                        color = colors.text,
-                        fontSize = 14.sp,
-                        lineHeight = 16.sp,
-                        fontWeight = FontWeight.Medium,
-                    )
-                    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                        Box(
-                            Modifier.fillMaxWidth().height(2.dp)
-                                .clip(RoundedCornerShape(1.dp))
-                                .background(colors.text.copy(alpha = 0.45f)),
-                        )
-                        Box(
-                            Modifier.fillMaxWidth(0.72f).height(2.dp)
-                                .clip(RoundedCornerShape(1.dp))
-                                .background(colors.text.copy(alpha = 0.35f)),
-                        )
+                    rowThemes.forEach { theme ->
+                        val isSelected = theme == selected
+                        val colors = paperPreviewColors(theme)
+                        val cardShape = RoundedCornerShape(14.dp)
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .sizeIn(minHeight = Layout.touchTarget)
+                                .clip(cardShape)
+                                .background(
+                                    if (isSelected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+                                    else Color.Transparent,
+                                    cardShape,
+                                )
+                                .border(
+                                    width = if (isSelected) 2.dp else 1.dp,
+                                    color = if (isSelected) MaterialTheme.colorScheme.primary
+                                    else MaterialTheme.colorScheme.outlineVariant,
+                                    shape = cardShape,
+                                )
+                                .selectable(
+                                    selected = isSelected,
+                                    role = Role.RadioButton,
+                                    onClick = { onSelect(theme) },
+                                )
+                                .padding(horizontal = 6.dp, vertical = 8.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(50.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(colors.background)
+                                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f), RoundedCornerShape(8.dp))
+                                    .padding(horizontal = 7.dp, vertical = 6.dp),
+                                verticalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Text(
+                                    text = "Aa",
+                                    modifier = Modifier.clearAndSetSemantics {},
+                                    color = colors.text,
+                                    fontSize = 14.sp,
+                                    lineHeight = 16.sp,
+                                    fontWeight = FontWeight.Medium,
+                                )
+                                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                    Box(
+                                        Modifier.fillMaxWidth().height(2.dp)
+                                            .clip(RoundedCornerShape(1.dp))
+                                            .background(colors.text.copy(alpha = 0.45f)),
+                                    )
+                                    Box(
+                                        Modifier.fillMaxWidth(0.72f).height(2.dp)
+                                            .clip(RoundedCornerShape(1.dp))
+                                            .background(colors.text.copy(alpha = 0.35f)),
+                                    )
+                                }
+                            }
+                            Text(
+                                text = label(theme),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                textAlign = TextAlign.Center,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                     }
+                    repeat(columns - rowThemes.size) { Spacer(Modifier.weight(1f)) }
                 }
-                Text(
-                    text = label(theme),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                    textAlign = TextAlign.Center,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
             }
         }
     }

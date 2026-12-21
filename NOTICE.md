@@ -67,6 +67,19 @@ time (see `crates/crengine-sys/build.rs` and `crates/mupdf-sys/build.rs`).
 The icons in `assets/icons/` come from [Lucide](https://lucide.dev), lightly
 adapted, under the ISC License. See `assets/icons/LICENSE.txt`.
 
+## Color palettes
+
+The Android app uses the color palettes below, under the MIT License. License
+texts are in `mobile/androidApp/src/main/assets/licenses/`.
+
+| Palette | Source | License |
+| --- | --- | --- |
+| Solarized | https://github.com/altercation/solarized | MIT |
+| Gruvbox | https://github.com/morhetz/gruvbox | MIT |
+| Nord | https://github.com/nordtheme/nord | MIT |
+| Dracula | https://github.com/dracula/dracula-theme | MIT |
+| Catppuccin | https://github.com/catppuccin/catppuccin | MIT |
+
 ## Data
 
 | Data | Where | License |

@@ -53,6 +53,7 @@ import app.versoreader.shared.design.VersoButton
 import app.versoreader.shared.design.VersoIcons
 import app.versoreader.shared.design.VersoScene
 import app.versoreader.shared.design.sceneColors
+import app.versoreader.shared.design.toAppearancePalette
 import app.versoreader.shared.i18n.isolateBidi
 import app.versoreader.shared.i18n.safeDisplayName
 import app.versoreader.shared.i18n.tr
@@ -67,7 +68,7 @@ fun FirstLaunchScreen(
     onSkip: () -> Unit,
     onDismissTemporary: () -> Unit,
 ) {
-    val appearance = if (palette == Palette.Warm) AppearancePalette.Warm else AppearancePalette.Modern
+    val appearance = palette.toAppearancePalette()
     val artworkInk = sceneColors(appearance).deep
     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         BoxWithConstraints(Modifier.fillMaxSize()) {

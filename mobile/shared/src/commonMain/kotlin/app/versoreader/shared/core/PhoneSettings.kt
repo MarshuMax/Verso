@@ -1,10 +1,25 @@
 package app.versoreader.shared.core
 
 /** A phone reader's colour theme. */
-enum class Theme { Light, Sepia, Dark, Black }
+enum class Theme {
+    Light,
+    Sepia,
+    Dark,
+    Black,
+    SolarizedLight,
+    SolarizedDark,
+    GruvboxLight,
+    GruvboxDark,
+    NordLight,
+    Nord,
+    DraculaAlucard,
+    Dracula,
+    CatppuccinLatte,
+    CatppuccinMocha,
+}
 
 /** The app interface's colour palette. */
-enum class AppearancePalette { Modern, Warm }
+enum class AppearancePalette { Modern, Warm, Solarized, Gruvbox, Nord, Dracula, Catppuccin }
 
 /** How group previews draw their sample covers. */
 enum class CollectionPreviews { Mosaics, Stacks }
