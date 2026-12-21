@@ -11,12 +11,16 @@ import app.versoreader.shared.core.LinkedFolderScan
 import app.versoreader.shared.core.LinkedProblem
 import app.versoreader.shared.core.LinkedScan
 import app.versoreader.shared.core.LinkedStep
+import app.versoreader.shared.core.ParagraphsMode
 import app.versoreader.shared.core.PhoneSettings
 import app.versoreader.shared.core.ReadingDirection
 import app.versoreader.shared.core.Rotation
 import app.versoreader.shared.core.Strings
 import app.versoreader.shared.core.TapZone
+import app.versoreader.shared.core.TextAlignment
+import app.versoreader.shared.core.TextSettingsLimits
 import app.versoreader.shared.core.Theme
+import app.versoreader.shared.core.TypographySettings
 import app.versoreader.shared.i18n.isolateBidi
 import app.versoreader.shared.i18n.safeDisplayName
 import app.versoreader.shared.imports.importErrorSpec
@@ -73,13 +77,15 @@ internal fun SettingText.resolve(strings: Strings): String = when (this) {
 
 /**
  * Where Settings was opened from. Rows for an open book appear when it came
- * from the reader; [readingDirection] and [automaticRtl] describe that book.
+ * from the reader; [readingDirection] and [automaticRtl] describe that book,
+ * and [publisherFonts] says whether it carries fonts of its own.
  */
 data class SettingsOrigin(
     val fromReader: Boolean = false,
     val fixedPage: Boolean = false,
     val readingDirection: ReadingDirection = ReadingDirection.Automatic,
     val automaticRtl: Boolean = false,
+    val publisherFonts: Boolean = false,
 )
 
 sealed interface SettingsTarget {
@@ -115,6 +121,8 @@ data class SettingSwitch(
     override val hint: SettingText? = null,
     override val words: String? = null,
     val icon: SettingIcon? = null,
+    /** False when the setting does nothing now: the row is dimmed and can't be toggled. */
+    val enabled: Boolean = true,
 ) : SettingRow {
     override val kind: SettingKind = SettingKind.Switch
 }
@@ -174,6 +182,8 @@ data class SettingRange(
     val valueArg: String,
     override val hint: SettingText? = null,
     override val words: String? = null,
+    /** False when the setting does nothing now: the row is dimmed and can't be dragged. */
+    val enabled: Boolean = true,
 ) : SettingRow {
     override val kind: SettingKind = SettingKind.Range
 
@@ -297,7 +307,17 @@ internal object SettingIds {
     const val TextSize = "text-size"
     const val Paper = "paper"
     const val PaperDark = "paper-dark"
+    const val Brightness = "brightness"
     const val Typeface = "typeface"
+    const val Weight = "weight"
+    const val Alignment = "alignment"
+    const val WordSpacing = "word-spacing"
+    const val Hyphenation = "hyphenation"
+    const val ParagraphStyle = "paragraph-style"
+    const val ParagraphSpacing = "paragraph-spacing"
+    const val BookStyles = "book-styles"
+    const val BookMargins = "book-margins"
+    const val ResetReading = "reset-reading"
     const val TapZones = "tap-zones"
     const val TurnsNote = "turns-note"
     const val BookmarkCorner = "bookmark-corner"
@@ -314,9 +334,12 @@ internal object SettingIds {
     const val AppLanguage = "app-language"
     const val Version = "version"
     const val Source = "source"
+    const val TextPreview = "text-preview"
     const val TextSectionPage = "text-section-page"
     const val TextSectionLetters = "text-section-letters"
     const val TextSectionLines = "text-section-lines"
+    const val TextSectionParagraphs = "text-section-paragraphs"
+    const val TextSectionBookFormatting = "text-section-book-formatting"
     const val LayoutPreview = "layout-preview"
     const val LayoutSectionHeaderFooter = "layout-section-header-footer"
     const val LayoutHeader = "field-header"
@@ -511,6 +534,51 @@ private fun Rotation.nameKey(): String = when (this) {
     Rotation.Landscape -> "settings-rotation-landscape"
 }
 
+internal fun TextAlignment.settingValue(): String = when (this) {
+    TextAlignment.Book -> "book"
+    TextAlignment.Left -> "left"
+    TextAlignment.Justify -> "justify"
+}
+
+internal fun textAlignmentFromSettingValue(value: String): TextAlignment? = when (value) {
+    "book" -> TextAlignment.Book
+    "left" -> TextAlignment.Left
+    "justify" -> TextAlignment.Justify
+    else -> null
+}
+
+private fun TextAlignment.nameKey(): String = when (this) {
+    TextAlignment.Book -> "settings-alignment-book"
+    TextAlignment.Left -> "settings-alignment-left"
+    TextAlignment.Justify -> "settings-alignment-both-margins"
+}
+
+/**
+ * The four paragraph choices, from the bridge's [ParagraphsMode] plus
+ * [TypographySettings.spacedIndent], which separates Space between from Both.
+ */
+internal fun paragraphStyleValue(paragraphs: ParagraphsMode, spacedIndent: Boolean): String = when {
+    paragraphs == ParagraphsMode.Book -> "book"
+    paragraphs == ParagraphsMode.Indented -> "indent"
+    paragraphs == ParagraphsMode.Spaced && spacedIndent -> "both"
+    else -> "spaced"
+}
+
+internal fun paragraphsFromSettingValue(value: String): Pair<ParagraphsMode, Boolean>? = when (value) {
+    "book" -> ParagraphsMode.Book to false
+    "indent" -> ParagraphsMode.Indented to false
+    "spaced" -> ParagraphsMode.Spaced to false
+    "both" -> ParagraphsMode.Spaced to true
+    else -> null
+}
+
+private fun paragraphStyleNameKey(value: String): String = when (value) {
+    "indent" -> "settings-paragraphs-indent"
+    "spaced" -> "settings-paragraphs-space-between"
+    "both" -> "settings-paragraphs-both"
+    else -> "settings-paragraphs-book"
+}
+
 private fun TapZone.noteKey(): String = when (this) {
     TapZone.Standard -> "settings-tap-zones-edges-note"
     TapZone.Mirrored -> "settings-tap-zones-left-handed-note"
@@ -552,7 +620,11 @@ private fun readingDirectionValue(direction: ReadingDirection, automaticRtl: Boo
 internal fun key(id: String, vararg args: Pair<String, String>): SettingText.Key =
     SettingText.Key(id, if (args.isEmpty()) emptyMap() else mapOf(*args))
 
-/** Builds a page's rows from the current settings; null settings leaves data pages empty. */
+/**
+ * Builds a page's rows from the current settings; null settings leaves data
+ * pages empty. The Text page's rows need [limits], the engine's ranges,
+ * steps and defaults; without them it stays empty until they are read.
+ */
 fun settingsPage(
     page: SettingsPage,
     settings: PhoneSettings?,
@@ -561,6 +633,7 @@ fun settingsPage(
     language: AppLanguageState = AppLanguageState(),
     version: String = "",
     discovery: DiscoverySettings = DiscoverySettings(),
+    limits: TextSettingsLimits? = null,
 ): SettingsPageData =
     when (page) {
         SettingsPage.Root -> SettingsPageData(page, key("settings-title"), rootRows(settings, language, discovery))
@@ -572,7 +645,7 @@ fun settingsPage(
         )
         SettingsPage.SkippedFiles -> SettingsPageData(page, key("discovery-skipped-title"), emptyList())
         SettingsPage.Reading -> SettingsPageData(
-            page, key("settings-reading"), settings?.let { readingRows(it, origin) }.orEmpty(),
+            page, key("settings-reading"), settings?.let { readingRows(it, origin, limits) }.orEmpty(),
         )
         SettingsPage.Turns -> SettingsPageData(
             page, key("settings-page-turns"), settings?.let(::turnsRows).orEmpty(),
@@ -584,7 +657,9 @@ fun settingsPage(
             page, key("settings-reading-direction"), readingDirectionRows(origin),
         )
         SettingsPage.Text -> SettingsPageData(
-            page, key("settings-text"), settings?.let(::textRows).orEmpty(),
+            page,
+            key("settings-text"),
+            if (settings != null && limits != null) textRows(settings, limits, origin) else emptyList(),
         )
         SettingsPage.Typeface -> SettingsPageData(page, key("reader-settings-font"), emptyList())
         SettingsPage.PageLayout -> SettingsPageData(
@@ -827,8 +902,12 @@ private fun filesAndDiscoveryRows(discovery: DiscoverySettings): List<SettingRow
     )
 }
 
-private fun readingRows(settings: PhoneSettings, origin: SettingsOrigin): List<SettingRow> {
-    val font = settings.typography.font.ifBlank { "Lora" }
+private fun readingRows(
+    settings: PhoneSettings,
+    origin: SettingsOrigin,
+    limits: TextSettingsLimits?,
+): List<SettingRow> {
+    val font = effectiveTypeface(settings.typography.font, origin.publisherFonts, limits?.defaultFont)
     val size = settings.typography.sizePt.roundToInt()
     return buildList {
         add(
@@ -886,6 +965,15 @@ private fun readingRows(settings: PhoneSettings, origin: SettingsOrigin): List<S
                 ),
             )
         }
+        add(
+            SettingAction(
+                id = SettingIds.ResetReading,
+                name = key("settings-reset-reading"),
+                hint = key("settings-reset-reading-hint"),
+                icon = SettingIcon.Refresh,
+                words = "settings-words-reset-reading",
+            ),
+        )
     }
 }
 
@@ -1127,59 +1215,191 @@ private fun creditsRows(): List<SettingRow> = listOf(
     sourceLink(),
 )
 
-private fun textRows(settings: PhoneSettings): List<SettingRow> {
-    val currentFont = settings.typography.font.ifBlank { "Lora" }
-    return listOf(
-        SettingHeading(SettingIds.TextSectionPage, key("settings-section-page")),
-        SettingStepper(
-            id = SettingIds.TextSize,
-            name = key("reader-settings-size"),
-            value = settings.typography.sizePt.roundToInt(),
-            min = FONT_SIZE_MIN,
-            max = FONT_SIZE_MAX,
-            step = 1,
-            valueKey = "reader-settings-size-value",
-            valueArg = "size",
-            words = "settings-words-size",
-        ),
-        SettingChoice(
-            id = SettingIds.Paper,
-            name = key("settings-paper-light"),
-            options = themeOptions(),
-            selected = settings.theme.settingValue(),
-            look = ChoiceLook.PaperPreviews,
-            words = "settings-words-paper",
-        ),
-        SettingChoice(
-            id = SettingIds.PaperDark,
-            name = key("settings-paper-dark"),
-            options = themeOptions(),
-            selected = settings.themeDark.settingValue(),
-            look = ChoiceLook.PaperPreviews,
-            words = "settings-words-paper",
-        ),
-        SettingHeading(SettingIds.TextSectionLetters, key("settings-section-letters")),
-        SettingPageRow(
-            id = SettingIds.Typeface,
-            name = key("reader-settings-font"),
-            value = SettingText.Raw(currentFont),
-            target = SettingsTarget.Page(SettingsPage.Typeface),
-            words = "settings-words-typeface",
-        ),
-        SettingHeading(SettingIds.TextSectionLines, key("settings-section-lines")),
-        SettingRange(
-            id = SettingIds.LineSpacing,
-            name = key("reader-settings-line-spacing"),
-            value = settings.typography.lineSpacing,
-            min = LINE_SPACING_MIN,
-            max = LINE_SPACING_MAX,
-            step = 5,
-            valueKey = "reader-settings-line-spacing-value",
-            valueArg = "percent",
-            words = "settings-words-line-spacing",
-        ),
-        SettingNote(SettingIds.TextNote, key("settings-text-note")),
+/**
+ * The Text page, in the prototype's order: the pinned preview first, then
+ * Page, Letters, Lines, Paragraphs and the book's own formatting. Every
+ * range, step and default comes from [limits].
+ */
+private fun textRows(
+    settings: PhoneSettings,
+    limits: TextSettingsLimits,
+    origin: SettingsOrigin,
+): List<SettingRow> {
+    val t = settings.typography
+    val currentFont = effectiveTypeface(t.font, origin.publisherFonts, limits.defaultFont)
+    val spaced = t.paragraphs == ParagraphsMode.Spaced
+    val brightness = SettingRange(
+        id = SettingIds.Brightness,
+        name = key("settings-brightness"),
+        value = settings.brightness,
+        min = limits.brightness.min,
+        max = limits.brightness.max,
+        step = limits.brightness.step,
+        valueKey = "settings-brightness-value",
+        valueArg = "percent",
+        words = "settings-words-brightness",
     )
+    // PDFs and comics keep their own look: of these settings only brightness reaches them.
+    if (origin.fixedPage) return listOf(brightness, SettingNote(SettingIds.TextNote, key("reader-settings-fixed")))
+    return buildList {
+        add(SettingPreview(SettingIds.TextPreview))
+        add(SettingHeading(SettingIds.TextSectionPage, key("settings-section-page")))
+        add(
+            SettingStepper(
+                id = SettingIds.TextSize,
+                name = key("reader-settings-size"),
+                value = t.sizePt.roundToInt(),
+                min = limits.size.min,
+                max = limits.size.max,
+                step = limits.size.step,
+                valueKey = "reader-settings-size-value",
+                valueArg = "size",
+                words = "settings-words-size",
+            ),
+        )
+        add(
+            SettingChoice(
+                id = SettingIds.Paper,
+                name = key("settings-paper-light"),
+                options = themeOptions(),
+                selected = settings.theme.settingValue(),
+                look = ChoiceLook.PaperPreviews,
+                words = "settings-words-paper",
+            ),
+        )
+        add(
+            SettingChoice(
+                id = SettingIds.PaperDark,
+                name = key("settings-paper-dark"),
+                options = themeOptions(),
+                selected = settings.themeDark.settingValue(),
+                look = ChoiceLook.PaperPreviews,
+                words = "settings-words-paper",
+            ),
+        )
+        add(brightness)
+        add(SettingHeading(SettingIds.TextSectionLetters, key("settings-section-letters")))
+        add(
+            SettingPageRow(
+                id = SettingIds.Typeface,
+                name = key("reader-settings-font"),
+                value = if (currentFont == PUBLISHER_FONT) {
+                    key("reader-settings-publisher-font")
+                } else {
+                    SettingText.Raw(currentFont)
+                },
+                target = SettingsTarget.Page(SettingsPage.Typeface),
+                words = "settings-words-typeface",
+            ),
+        )
+        add(
+            SettingRange(
+                id = SettingIds.Weight,
+                name = key("settings-weight"),
+                value = t.weight,
+                min = limits.weight.min,
+                max = limits.weight.max,
+                step = limits.weight.step,
+                valueKey = "settings-weight-value",
+                valueArg = "weight",
+                words = "settings-words-weight",
+            ),
+        )
+        add(SettingHeading(SettingIds.TextSectionLines, key("settings-section-lines")))
+        add(
+            SettingChoice(
+                id = SettingIds.Alignment,
+                name = key("settings-alignment"),
+                options = TextAlignment.entries.map { alignment ->
+                    SettingChoiceOption(alignment.settingValue(), key(alignment.nameKey()))
+                },
+                selected = t.alignment.settingValue(),
+                words = "settings-words-alignment",
+            ),
+        )
+        add(
+            SettingRange(
+                id = SettingIds.LineSpacing,
+                name = key("reader-settings-line-spacing"),
+                value = t.lineSpacing,
+                min = limits.lineSpacing.min,
+                max = limits.lineSpacing.max,
+                step = limits.lineSpacing.step,
+                valueKey = "reader-settings-line-spacing-value",
+                valueArg = "percent",
+                words = "settings-words-line-spacing",
+            ),
+        )
+        add(
+            SettingRange(
+                id = SettingIds.WordSpacing,
+                name = key("settings-word-spacing"),
+                value = t.wordSpacing,
+                min = limits.wordSpacing.min,
+                max = limits.wordSpacing.max,
+                step = limits.wordSpacing.step,
+                valueKey = "settings-word-spacing-value",
+                valueArg = "percent",
+                words = "settings-words-word-spacing",
+            ),
+        )
+        add(
+            SettingSwitch(
+                id = SettingIds.Hyphenation,
+                name = key("settings-hyphenation"),
+                hint = key("settings-hyphenation-hint"),
+                checked = t.hyphenate,
+                words = "settings-words-hyphenation",
+            ),
+        )
+        add(SettingHeading(SettingIds.TextSectionParagraphs, key("settings-section-paragraphs")))
+        add(
+            SettingChoice(
+                id = SettingIds.ParagraphStyle,
+                name = key("settings-paragraph-style"),
+                options = listOf("book", "indent", "spaced", "both").map { value ->
+                    SettingChoiceOption(value, key(paragraphStyleNameKey(value)))
+                },
+                selected = paragraphStyleValue(t.paragraphs, t.spacedIndent),
+                words = "settings-words-paragraphs",
+            ),
+        )
+        add(
+            SettingRange(
+                id = SettingIds.ParagraphSpacing,
+                name = key("settings-paragraph-spacing"),
+                value = t.paragraphSpacing,
+                min = limits.paragraphSpacing.min,
+                max = limits.paragraphSpacing.max,
+                step = limits.paragraphSpacing.step,
+                valueKey = "settings-paragraph-spacing-value",
+                valueArg = "percent",
+                words = "settings-words-paragraph-spacing",
+                enabled = spaced,
+            ),
+        )
+        add(SettingHeading(SettingIds.TextSectionBookFormatting, key("settings-section-book-formatting")))
+        add(
+            SettingSwitch(
+                id = SettingIds.BookStyles,
+                name = key("settings-book-styles"),
+                hint = key("settings-book-styles-hint"),
+                checked = t.bookStyles,
+                words = "settings-words-book-styles",
+            ),
+        )
+        add(
+            SettingSwitch(
+                id = SettingIds.BookMargins,
+                name = key("settings-book-margins"),
+                hint = key(if (t.bookStyles) "settings-book-margins-hint" else "settings-book-margins-disabled"),
+                checked = t.bookMargins && t.bookStyles,
+                words = "settings-words-book-margins",
+                enabled = t.bookStyles,
+            ),
+        )
+        add(SettingNote(SettingIds.TextNote, key("settings-text-note")))
+    }
 }
 
 private fun barFieldSelect(id: String, nameKey: String, selected: ReaderBarField, words: String) = SettingSelect(

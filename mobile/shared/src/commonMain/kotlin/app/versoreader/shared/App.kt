@@ -33,6 +33,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
@@ -101,6 +103,7 @@ import app.versoreader.shared.settings.SettingsScreen
 import app.versoreader.shared.settings.SettingsSearchScreen
 import app.versoreader.shared.settings.SettingsTarget
 import app.versoreader.shared.settings.SettingsViewModel
+import app.versoreader.shared.settings.TextPreviewData
 import app.versoreader.shared.settings.TypefacePage
 import app.versoreader.shared.settings.readingDirectionFromSettingValue
 import app.versoreader.shared.settings.PageLayoutPreviewData
@@ -224,6 +227,19 @@ fun App(
                             }
                         },
                     )
+                    // The Text page's preview lays the open passage out through the
+                    // live reader session, unsaved; it ends when the page does.
+                    SideEffect {
+                        settingsViewModel.setPreviewHooks(
+                            preview = { typography -> readerViewModel.previewTypography(typography) },
+                            end = readerViewModel::endPreview,
+                        )
+                    }
+                    // An unsaved text preview must not outlive the app being in
+                    // front: the reader would come back still previewing.
+                    LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
+                        settingsViewModel.endTextPreview()
+                    }
                     val dictionariesViewModel: DictionariesViewModel = viewModel(
                         key = "dictionaries:$coreKey",
                         factory = viewModelFactory { initializer { DictionariesViewModel(core, battery) } },
@@ -272,8 +288,26 @@ fun App(
                     val readerState by readerViewModel.state.collectAsState()
                     val annotationState by readerViewModel.annotations.collectAsState()
                     val settingsState by settingsViewModel.state.collectAsState()
+                    val settingsNotice by settingsViewModel.notice.collectAsState()
                     val phoneSettings by settingsViewModel.settings.collectAsState()
                     val availableFonts by settingsViewModel.fonts.collectAsState()
+                    val textLimits by settingsViewModel.limits.collectAsState()
+                    val textDraft by settingsViewModel.textDraft.collectAsState()
+                    val readerLimits by readerViewModel.limits.collectAsState()
+                    LaunchedEffect(settingsNotice?.id) {
+                        val notice = settingsNotice ?: return@LaunchedEffect
+                        val message = currentStrings.t(notice.messageId)
+                        val undo = notice.undo
+                        if (undo != null) {
+                            if (actionSnackbar.showUndo(message, currentStrings.t("common-undo"))) {
+                                settingsViewModel.undoReadingReset(undo)
+                            }
+                        } else {
+                            actionSnackbar.currentSnackbarData?.dismiss()
+                            actionSnackbar.showSnackbar(message, duration = SnackbarDuration.Short)
+                        }
+                        settingsViewModel.noticeShown(notice.id)
+                    }
                     LaunchedEffect(importer) {
                         importer.lateFolders.collect { pick ->
                             when (pick) {
@@ -350,15 +384,8 @@ fun App(
                             onFooterHold = openFooterLayout,
                             onShowControls = readerViewModel::showControls,
                             onThemeChange = readerViewModel::setTheme,
-                            onTypeface = {
-                                readerViewModel.dismissSheet()
-                                settingsViewModel.openTypeface(
-                                    fixed = readerViewModel.state.value.layout?.fixed == true,
-                                )
-                            },
                             onFontSizeStep = readerViewModel::stepFontSize,
-                            onMarginsChange = readerViewModel::setMargins,
-                            onLineSpacingChange = readerViewModel::setLineSpacing,
+                            onBrightnessChange = readerViewModel::setBrightness,
                             onSelectionStart = { x, y ->
                                 when (readerViewModel.footerHoldTarget(x, y)) {
                                     FooterTarget.Left -> openFooterLayout(true)
@@ -598,6 +625,7 @@ fun App(
                                             viewport = viewport,
                                             actions = readerActions,
                                             display = readerDisplay,
+                                            limits = readerLimits,
                                         )
                                     }
                                     Destination.Dictionaries -> {
@@ -624,6 +652,7 @@ fun App(
                                                 ?: settingsState.origin.readingDirection,
                                             automaticRtl = readerState.layout?.autoRtl
                                                 ?: settingsState.origin.automaticRtl,
+                                            publisherFonts = readerState.layout?.publisherFonts == true,
                                         )
                                         val settingsActions = remember(
                                             settingsViewModel, dictionariesViewModel, discoveryViewModel,
@@ -642,6 +671,7 @@ fun App(
                                                     }
                                                 },
                                                 onRange = settingsViewModel::onRange,
+                                                onRangePreview = settingsViewModel::previewTextRange,
                                                 onStep = settingsViewModel::onStep,
                                                 onOpenSearch = { settingsViewModel.openSearch() },
                                                 onSearchChange = settingsViewModel::setSearchQuery,
@@ -661,6 +691,7 @@ fun App(
                                                         SettingIds.DiscoveryAddFolder -> discoveryViewModel.addFolder()
                                                         SettingIds.DiscoveryRescan -> discoveryViewModel.rescan()
                                                         SettingIds.DiscoveryStop -> discoveryViewModel.stop()
+                                                        SettingIds.ResetReading -> settingsViewModel.resetReading()
                                                     }
                                                 },
                                                 onReconnectFolder = discoveryViewModel::reconnectFolder,
@@ -679,12 +710,14 @@ fun App(
                                                     language = language,
                                                     version = appVersion,
                                                     discovery = discoveryState.settings,
+                                                    limits = textLimits,
                                                 )
                                                 SettingsPage.Typeface -> TypefacePage(
                                                     fonts = availableFonts,
                                                     selected = phoneSettings?.typography?.font.orEmpty(),
                                                     onSelect = settingsViewModel::setFont,
                                                     onBack = settingsViewModel::back,
+                                                    publisherFonts = settingsOrigin.publisherFonts,
                                                 )
                                                 else -> SettingsScreen(
                                                     page = page,
@@ -719,6 +752,24 @@ fun App(
                                                     },
                                                     display = readerDisplay,
                                                     appDark = dark,
+                                                    limits = textLimits,
+                                                    textDraft = textDraft,
+                                                    textPreview = readerState.layout?.let { layout ->
+                                                        if (
+                                                            settingsOrigin.fromReader &&
+                                                            readerState.visible &&
+                                                            !layout.fixed
+                                                        ) {
+                                                            TextPreviewData(
+                                                                bitmap = readerState.textPreview?.bitmap
+                                                                    ?: readerState.page
+                                                                        ?.takeIf { it.page.generation == layout.generation }
+                                                                        ?.bitmap,
+                                                            )
+                                                        } else {
+                                                            null
+                                                        }
+                                                    },
                                                 )
                                             }
                                         }

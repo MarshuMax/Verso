@@ -20,6 +20,7 @@ import app.versoreader.shared.core.ReadingDirection
 import app.versoreader.shared.core.SelectionHandle
 import app.versoreader.shared.core.SelectionHandleGeometry
 import app.versoreader.shared.core.SelectionRect
+import app.versoreader.shared.core.TypographySettings
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.receiveAsFlow
@@ -484,6 +485,25 @@ class FakeReaderSession(
 
     override fun settingsChanged() {
         settingsChanges += 1
+    }
+
+    /** Text settings previewed with [previewTypography], newest last; their ids count 1, 2, … */
+    val previewCalls = mutableListOf<TypographySettings>()
+
+    /** True when previews are unavailable, as on a fixed page or a book that can't lay out in part. */
+    var previewUnavailable = false
+    var endPreviewCalls = 0
+    private var previewSequence = 0L
+
+    override suspend fun previewTypography(typography: TypographySettings): Long? {
+        previewCalls += typography
+        if (previewUnavailable) return null
+        previewSequence += 1
+        return previewSequence
+    }
+
+    override fun endPreview() {
+        endPreviewCalls += 1
     }
 
     override fun setAppDark(dark: Boolean) {

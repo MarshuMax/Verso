@@ -167,6 +167,20 @@ interface VersoCore {
     /** Saves phone settings and returns the normalized result; null when it failed. */
     suspend fun updateSettings(settings: PhoneSettings): PhoneSettings?
 
+    /** The engine's ranges, steps and fresh-install defaults for the phone's text settings. */
+    suspend fun textSettingsLimits(): TextSettingsLimits?
+
+    /**
+     * Resets the reading settings to the fresh-install defaults in one save:
+     * Text, both reading papers, brightness, Page layout and the reader's turn
+     * and screen choices. App appearance, language, library, sync and goal
+     * settings stay, and so do a book's own choices. Null when it failed.
+     */
+    suspend fun resetReadingSettings(): ReadingReset?
+
+    /** Undoes a reset: true when anything was restored. */
+    suspend fun undoReadingReset(reset: ReadingReset): Boolean
+
     /** Every interface language compiled into the app, English first. */
     suspend fun interfaceLocales(): List<LocaleInfo>
 

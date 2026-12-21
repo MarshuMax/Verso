@@ -5,7 +5,12 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -304,6 +309,8 @@ fun VersoRange(
     onChange: (Float) -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
+    /** Called on every drag step, before the finger lifts; [onChange] saves on release. */
+    onDragging: (Float) -> Unit = {},
 ) {
     fun snap(raw: Float): Float {
         val clamped = raw.coerceIn(valueRange.start, valueRange.endInclusive)
@@ -313,7 +320,7 @@ fun VersoRange(
     }
     var current by remember(value) { mutableFloatStateOf(snap(value)) }
     val currentText = valueText(current)
-    Column(modifier) {
+    Column(modifier.alpha(if (enabled) 1f else .5f)) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -328,12 +335,16 @@ fun VersoRange(
         }
         Slider(
             value = current,
-            onValueChange = { current = snap(it) },
+            onValueChange = {
+                current = snap(it)
+                onDragging(current)
+            },
             onValueChangeFinished = { onChange(current) },
             valueRange = valueRange,
             steps = 0,
             enabled = enabled,
-            modifier = Modifier.fillMaxWidth().height(Layout.touchTarget).semantics {
+            // At either end the handle sits in the edge-swipe area.
+            modifier = Modifier.fillMaxWidth().height(Layout.touchTarget).excludeSystemGestures().semantics {
                 contentDescription = label
                 stateDescription = currentText
             },
@@ -513,7 +524,89 @@ private fun DrawScope.drawTapZone(zone: TapZone, base: Color, ink: Color, accent
     drawRoundRect(ink.copy(alpha = 0.28f), page.topLeft, page.size, corner, style = Stroke(width = 1.5f * sx))
 }
 
-/** Each reading theme's small page preview drawn in its real paper and text colors. */
+/** One paper in [PaperPreviewChoices]. */
+@Composable
+private fun PaperPreviewCard(
+    theme: Theme,
+    selected: Theme,
+    label: (Theme) -> String,
+    onSelect: (Theme) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val isSelected = theme == selected
+    val colors = paperPreviewColors(theme)
+    val cardShape = RoundedCornerShape(14.dp)
+    Column(
+        modifier = modifier
+            .sizeIn(minHeight = Layout.touchTarget)
+            .clip(cardShape)
+            .background(
+                if (isSelected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+                else Color.Transparent,
+                cardShape,
+            )
+            .border(
+                width = if (isSelected) 2.dp else 1.dp,
+                color = if (isSelected) MaterialTheme.colorScheme.primary
+                else MaterialTheme.colorScheme.outlineVariant,
+                shape = cardShape,
+            )
+            .selectable(
+                selected = isSelected,
+                role = Role.RadioButton,
+                onClick = { onSelect(theme) },
+            )
+            .padding(horizontal = 6.dp, vertical = 8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(50.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .background(colors.background)
+                .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f), RoundedCornerShape(8.dp))
+                .padding(horizontal = 7.dp, vertical = 6.dp),
+            verticalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(
+                text = "Aa",
+                modifier = Modifier.clearAndSetSemantics {},
+                color = colors.text,
+                fontSize = 14.sp,
+                lineHeight = 16.sp,
+                fontWeight = FontWeight.Medium,
+            )
+            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Box(
+                    Modifier.fillMaxWidth().height(2.dp)
+                        .clip(RoundedCornerShape(1.dp))
+                        .background(colors.text.copy(alpha = 0.45f)),
+                )
+                Box(
+                    Modifier.fillMaxWidth(0.72f).height(2.dp)
+                        .clip(RoundedCornerShape(1.dp))
+                        .background(colors.text.copy(alpha = 0.35f)),
+                )
+            }
+        }
+        Text(
+            text = label(theme),
+            style = MaterialTheme.typography.labelMedium,
+            color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+            textAlign = TextAlign.Center,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+/**
+ * Each reading theme's small page preview drawn in its real paper and text
+ * colors, in a row that scrolls sideways: there are too many for a grid to
+ * leave the page or the other settings in view.
+ */
 @Composable
 fun PaperPreviewChoices(
     selected: Theme,
@@ -521,90 +614,21 @@ fun PaperPreviewChoices(
     onSelect: (Theme) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    BoxWithConstraints(modifier.fillMaxWidth()) {
-        val columns = if (maxWidth > 560.dp) 4 else 3
-        Column(
-            modifier = Modifier.fillMaxWidth().selectableGroup(),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Theme.entries.chunked(columns).forEach { rowThemes ->
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    rowThemes.forEach { theme ->
-                        val isSelected = theme == selected
-                        val colors = paperPreviewColors(theme)
-                        val cardShape = RoundedCornerShape(14.dp)
-                        Column(
-                            modifier = Modifier
-                                .weight(1f)
-                                .sizeIn(minHeight = Layout.touchTarget)
-                                .clip(cardShape)
-                                .background(
-                                    if (isSelected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
-                                    else Color.Transparent,
-                                    cardShape,
-                                )
-                                .border(
-                                    width = if (isSelected) 2.dp else 1.dp,
-                                    color = if (isSelected) MaterialTheme.colorScheme.primary
-                                    else MaterialTheme.colorScheme.outlineVariant,
-                                    shape = cardShape,
-                                )
-                                .selectable(
-                                    selected = isSelected,
-                                    role = Role.RadioButton,
-                                    onClick = { onSelect(theme) },
-                                )
-                                .padding(horizontal = 6.dp, vertical = 8.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(50.dp)
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(colors.background)
-                                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f), RoundedCornerShape(8.dp))
-                                    .padding(horizontal = 7.dp, vertical = 6.dp),
-                                verticalArrangement = Arrangement.SpaceBetween,
-                            ) {
-                                Text(
-                                    text = "Aa",
-                                    modifier = Modifier.clearAndSetSemantics {},
-                                    color = colors.text,
-                                    fontSize = 14.sp,
-                                    lineHeight = 16.sp,
-                                    fontWeight = FontWeight.Medium,
-                                )
-                                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                                    Box(
-                                        Modifier.fillMaxWidth().height(2.dp)
-                                            .clip(RoundedCornerShape(1.dp))
-                                            .background(colors.text.copy(alpha = 0.45f)),
-                                    )
-                                    Box(
-                                        Modifier.fillMaxWidth(0.72f).height(2.dp)
-                                            .clip(RoundedCornerShape(1.dp))
-                                            .background(colors.text.copy(alpha = 0.35f)),
-                                    )
-                                }
-                            }
-                            Text(
-                                text = label(theme),
-                                style = MaterialTheme.typography.labelMedium,
-                                color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                                textAlign = TextAlign.Center,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                    }
-                    repeat(columns - rowThemes.size) { Spacer(Modifier.weight(1f)) }
-                }
-            }
+    // Wider with large type, so a paper's name isn't cut inside a word.
+    val width = 104.dp * LocalDensity.current.fontScale.coerceIn(1f, 2f)
+    val gap = 8.dp
+    val before = with(LocalDensity.current) { ((width + gap) * Theme.entries.indexOf(selected)).roundToPx() }
+    // Opens with the chosen paper in view; a later choice leaves the row where it is.
+    val scroll = rememberScrollState(initial = before)
+    Row(
+        modifier = modifier.fillMaxWidth().horizontalScroll(scroll).height(IntrinsicSize.Max).selectableGroup(),
+        horizontalArrangement = Arrangement.spacedBy(gap),
+    ) {
+        Theme.entries.forEach { theme ->
+            PaperPreviewCard(theme, selected, label, onSelect, Modifier.width(width).fillMaxHeight())
         }
     }
 }
+
+/** How dark the layer over the page is at a reading brightness, in percent. */
+fun dimAlpha(brightness: Int): Float = (100 - brightness).coerceIn(0, 75) / 120f

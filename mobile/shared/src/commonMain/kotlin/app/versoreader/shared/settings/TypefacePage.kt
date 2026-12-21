@@ -49,6 +49,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
@@ -64,7 +65,30 @@ import app.versoreader.shared.i18n.tr
 
 internal const val DEFAULT_TYPEFACE = "Lora"
 
+/** The saved font that makes the reader use the book's own fonts; matches the engine's constant. */
+internal const val PUBLISHER_FONT = "Publisher font"
+
+/**
+ * The face the engine lays out with when the saved font is Publisher font and
+ * the book has none of its own: the core sends this face with the publisher
+ * flag, and it is the bundled default. The saved setting stays Publisher font.
+ */
+internal const val PUBLISHER_FALLBACK_TYPEFACE = "Literata"
+
 internal fun typefaceName(name: String): String = name.ifBlank { DEFAULT_TYPEFACE }
+
+/**
+ * The font the reader really uses for [font] on a book that has its own fonts
+ * or doesn't: a saved Publisher font falls back to the engine's face.
+ */
+internal fun effectiveTypeface(
+    font: String,
+    publisherFonts: Boolean,
+    defaultFont: String? = null,
+): String {
+    val saved = font.ifBlank { defaultFont ?: DEFAULT_TYPEFACE }
+    return if (saved == PUBLISHER_FONT && !publisherFonts) PUBLISHER_FALLBACK_TYPEFACE else saved
+}
 
 /** Registered fonts plus the font in use, sorted by name; the current font always stays listed. */
 internal fun typefaceChoices(fonts: List<BookFont>, current: String): List<BookFont> {
@@ -77,6 +101,13 @@ internal fun typefaceChoices(fonts: List<BookFont>, current: String): List<BookF
     return byName.values.sortedBy { it.name }
 }
 
+/**
+ * Whether the page offers Publisher font: only while the open book carries
+ * fonts of its own, and only while it matches the search.
+ */
+internal fun publisherTypefaceOffered(publisherFonts: Boolean, query: String, label: String): Boolean =
+    publisherFonts && filterTypefaces(listOf(BookFont(label)), query).isNotEmpty()
+
 /** Fonts whose words start every search token; blank queries show every font. */
 internal fun filterTypefaces(choices: List<BookFont>, query: String): List<BookFont> {
     val tokens = searchTokens(query)
@@ -87,18 +118,29 @@ internal fun filterTypefaces(choices: List<BookFont>, query: String): List<BookF
     }
 }
 
-/** The shared typeface chooser: search over fonts, each name drawn in its own face where possible. */
+/**
+ * The shared typeface chooser: search over fonts, each name drawn in its own
+ * face where possible. Publisher font is offered only while the open book
+ * carries fonts of its own; a saved Publisher font on a book without them
+ * keeps the setting and shows the face the reader really uses.
+ */
 @Composable
 fun TypefacePage(
     fonts: List<BookFont>,
     selected: String,
     onSelect: (String) -> Unit,
     onBack: () -> Unit,
+    publisherFonts: Boolean = false,
 ) {
-    val active = typefaceName(selected)
+    val saved = typefaceName(selected)
+    val active = effectiveTypeface(selected, publisherFonts)
     var query by rememberSaveable { mutableStateOf("") }
-    val choices = remember(fonts, active) { typefaceChoices(fonts, active) }
+    val choices = remember(fonts, saved, active) {
+        typefaceChoices(fonts, if (saved == PUBLISHER_FONT) PUBLISHER_FALLBACK_TYPEFACE else active)
+    }
     val shown = remember(choices, query) { filterTypefaces(choices, query) }
+    val publisherLabel = tr("reader-settings-publisher-font")
+    val showPublisher = publisherTypefaceOffered(publisherFonts, query, publisherLabel)
     val listState = rememberLazyListState()
     val keyboard = LocalSoftwareKeyboardController.current
     LaunchedEffect(query) { listState.scrollToItem(0) }
@@ -122,7 +164,7 @@ fun TypefacePage(
                 modifier = Modifier.fillMaxWidth().weight(1f).selectableGroup(),
                 contentPadding = PaddingValues(start = gutter, end = gutter, bottom = 24.dp),
             ) {
-                if (shown.isEmpty()) {
+                if (shown.isEmpty() && !showPublisher) {
                     item(key = "empty") {
                         Column(
                             modifier = Modifier.fillMaxWidth().padding(vertical = 26.dp),
@@ -146,9 +188,23 @@ fun TypefacePage(
                         }
                     }
                 } else {
+                    if (showPublisher) {
+                        item(key = "publisher") {
+                            TypefaceRow(
+                                name = publisherLabel,
+                                family = null,
+                                selected = saved == PUBLISHER_FONT,
+                                onSelect = { onSelect(PUBLISHER_FONT) },
+                            )
+                            if (shown.isNotEmpty()) {
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                            }
+                        }
+                    }
                     itemsIndexed(shown, key = { _, font -> font.name }) { index, font ->
                         TypefaceRow(
-                            font = font,
+                            name = font.name,
+                            family = rememberBookFontFamily(font),
                             selected = font.name == active,
                             onSelect = { onSelect(font.name) },
                         )
@@ -163,8 +219,12 @@ fun TypefacePage(
 }
 
 @Composable
-private fun TypefaceRow(font: BookFont, selected: Boolean, onSelect: () -> Unit) {
-    val family = rememberBookFontFamily(font)
+private fun TypefaceRow(
+    name: String,
+    family: FontFamily?,
+    selected: Boolean,
+    onSelect: () -> Unit,
+) {
     Row(
         modifier = Modifier.fillMaxWidth().heightIn(min = 62.dp)
             .selectable(selected, role = Role.RadioButton, onClick = onSelect)
@@ -173,7 +233,7 @@ private fun TypefaceRow(font: BookFont, selected: Boolean, onSelect: () -> Unit)
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
-            text = font.name,
+            text = name,
             style = MaterialTheme.typography.bodyLarge,
             fontFamily = family,
             modifier = Modifier.weight(1f),

@@ -104,6 +104,69 @@ data class PageLayoutSettings(
     val marginsBottom: Int,
 )
 
+/** One setting's range, step and fresh-install default, from the engine. */
+data class SettingLimits(
+    val min: Int,
+    val max: Int,
+    val step: Int,
+    /** From [coarseFrom] up, steps of [coarseStep] instead. */
+    val coarseFrom: Int,
+    val coarseStep: Int,
+    val default: Int,
+)
+
+/** One step from [value], the coarse one once the value is high (the engine's rule). */
+internal fun SettingLimits.next(value: Int, more: Boolean): Int {
+    val coarse = if (more) value >= coarseFrom else value > coarseFrom
+    val amount = if (coarse) coarseStep else step
+    return (value + if (more) amount else -amount).coerceIn(min, max)
+}
+
+/**
+ * The engine's ranges, steps and fresh-install defaults for the phone's text
+ * settings: the typography the reader uses, plus the phone's own brightness.
+ */
+data class TextSettingsLimits(
+    val size: SettingLimits,
+    val weight: SettingLimits,
+    val lineSpacing: SettingLimits,
+    val wordSpacing: SettingLimits,
+    val paragraphSpacing: SettingLimits,
+    val brightness: SettingLimits,
+    /** The fresh install's typeface. */
+    val defaultFont: String,
+)
+
+/**
+ * The reading settings a Reset covers, as they were before it: the Text
+ * settings, the reading paper for both the app's light and dark modes,
+ * brightness, Page layout and the reader's turn and screen choices.
+ */
+data class ReadingSettings(
+    val typography: TypographySettings,
+    val pageLayout: PageLayoutSettings,
+    val theme: Theme,
+    val themeDark: Theme,
+    val brightness: Int,
+    val tapZones: TapZone,
+    val bookmarkCorner: Boolean,
+    val pageAnimation: Boolean,
+    val rotation: Rotation,
+    val keepScreenOn: Boolean,
+    val volumeButtons: Boolean,
+    val hideNotes: Boolean,
+    val skipHidden: Boolean,
+    val progressScope: ProgressScope,
+    val pageNumbers: PageNumberSource,
+)
+
+/**
+ * What a reading-settings reset changed, for Undo: hand it back to
+ * [VersoCore.undoReadingReset]. Undo restores only fields the reset changed
+ * whose current value nothing has changed since.
+ */
+data class ReadingReset(val id: Long, val before: ReadingSettings)
+
 /** The phone settings crossing the bridge. */
 data class PhoneSettings(
     val typography: TypographySettings,

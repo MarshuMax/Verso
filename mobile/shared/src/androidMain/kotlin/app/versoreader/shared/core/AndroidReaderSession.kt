@@ -91,6 +91,11 @@ internal class AndroidReaderSession(
 
     override fun settingsChanged() = run("settings_changed") { it.settingsChanged() }
 
+    override suspend fun previewTypography(typography: TypographySettings): Long? =
+        ask("preview_typography", null) { it.previewTypography(typography.toRust())?.toLong() }
+
+    override fun endPreview() = run("end_preview") { it.endPreview() }
+
     override fun setAppDark(dark: Boolean) = run("set_app_dark") { it.setAppDark(dark) }
 
     override fun resize(screen: ReaderScreen) = run("resize") { it.resize(screen.toRust()) }
@@ -187,9 +192,8 @@ internal class AndroidReaderSession(
                 is RustReaderEvent.Layout -> layoutFlow.value = event.layout.toModel()
                 is RustReaderEvent.Contents -> contentsFlow.value = event.contents.toModel()
                 is RustReaderEvent.Page -> pageFlow.value = event.page.toModel()
-                // Text-settings previews: the UI's Preview event arrives in
-                // the next part; the session method is already there.
-                is RustReaderEvent.Preview -> Unit
+                is RustReaderEvent.Preview ->
+                    emit(ReaderEvent.Preview(event.requestId.toLong(), event.pixels.toModel()))
                 is RustReaderEvent.Chrome -> emit(ReaderEvent.Chrome(event.chrome.toModel()))
                 is RustReaderEvent.Flushed -> pendingFlushes.remove(event.requestId)?.complete(event.saved)
                 is RustReaderEvent.NeighbourReady -> emit(ReaderEvent.NeighbourReady(event.page.toModel()))

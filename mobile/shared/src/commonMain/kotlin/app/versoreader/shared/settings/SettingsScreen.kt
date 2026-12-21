@@ -73,6 +73,7 @@ import app.versoreader.shared.core.LinkedFolder
 import app.versoreader.shared.core.PhoneSettings
 import app.versoreader.shared.core.Strings
 import app.versoreader.shared.core.TapZone
+import app.versoreader.shared.core.TextSettingsLimits
 import app.versoreader.shared.design.AccessibilityAnnouncement
 import app.versoreader.shared.design.Layout
 import app.versoreader.shared.core.Theme
@@ -107,6 +108,8 @@ class SettingsActions(
     val onOpenDictionaries: () -> Unit,
     val onChoice: (String, String) -> Unit,
     val onRange: (String, Int) -> Unit,
+    /** A range being dragged: show it in the Text page's preview without saving. */
+    val onRangePreview: (String, Int) -> Unit = { _, _ -> },
     val onStep: (String, Int) -> Unit,
     val onOpenSearch: () -> Unit,
     val onSearchChange: (String) -> Unit,
@@ -136,10 +139,13 @@ fun SettingsScreen(
     preview: PageLayoutPreviewData? = null,
     display: ReaderDisplay? = null,
     appDark: Boolean = false,
+    limits: TextSettingsLimits? = null,
+    textDraft: TextDraft? = null,
+    textPreview: TextPreviewData? = null,
 ) {
     val strings = LocalStrings.current
-    val data = remember(page, settings, fonts, origin, language, version, strings, discovery) {
-        settingsPage(page, settings, fonts, origin, language, version, discovery)
+    val data = remember(page, settings, fonts, origin, language, version, strings, discovery, limits) {
+        settingsPage(page, settings, fonts, origin, language, version, discovery, limits)
     }
     val listState = rememberLazyListState()
     val reducedMotion = LocalReducedMotion.current
@@ -224,7 +230,7 @@ fun SettingsScreen(
                             SkippedFailureRow(failure)
                         }
                     }
-                } else if (settings == null && data.rows.isEmpty()) {
+                } else if ((settings == null || (page == SettingsPage.Text && limits == null)) && data.rows.isEmpty()) {
                     item(key = "loading") {
                         Column(
                             modifier = Modifier.fillMaxWidth().padding(top = 16.dp),
@@ -257,13 +263,23 @@ fun SettingsScreen(
                                             .fillMaxWidth()
                                             .background(MaterialTheme.colorScheme.background),
                                     ) {
-                                        PageLayoutPreview(
-                                            settings = settings,
-                                            preview = preview,
-                                            appDark = appDark,
-                                            clockText = if (ReaderBarField.Clock in fields) display?.clockText().orEmpty() else "",
-                                            batteryPercent = if (ReaderBarField.Battery in fields) display?.batteryPercent() else null,
-                                        )
+                                        if (row.id == SettingIds.TextPreview) {
+                                            TextPreview(
+                                                settings = settings,
+                                                draft = textDraft,
+                                                preview = textPreview,
+                                                fonts = fonts,
+                                                appDark = appDark,
+                                            )
+                                        } else {
+                                            PageLayoutPreview(
+                                                settings = settings,
+                                                preview = preview,
+                                                appDark = appDark,
+                                                clockText = if (ReaderBarField.Clock in fields) display?.clockText().orEmpty() else "",
+                                                batteryPercent = if (ReaderBarField.Battery in fields) display?.batteryPercent() else null,
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -381,6 +397,7 @@ private fun SettingRowView(
                 checked = row.checked,
                 hint = row.hint?.resolve(strings),
                 icon = row.icon?.vector(),
+                enabled = row.enabled,
                 onChange = { actions.onToggle(row.id, it) },
             )
         }
@@ -397,6 +414,8 @@ private fun SettingRowView(
                     tr(row.valueKey, mapOf(row.valueArg to row.snap(current).toString()))
                 },
                 onChange = { current -> actions.onRange(row.id, row.snap(current)) },
+                onDragging = { current -> actions.onRangePreview(row.id, row.snap(current)) },
+                enabled = row.enabled,
                 modifier = Modifier.padding(top = 12.dp, bottom = 4.dp),
             )
         }

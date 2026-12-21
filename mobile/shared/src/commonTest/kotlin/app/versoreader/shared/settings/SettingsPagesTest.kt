@@ -8,20 +8,28 @@ import app.versoreader.shared.core.LinkedFolderScan
 import app.versoreader.shared.core.LinkedProblem
 import app.versoreader.shared.core.LinkedScan
 import app.versoreader.shared.core.LinkedStep
+import app.versoreader.shared.core.ParagraphsMode
+import app.versoreader.shared.core.PhoneSettings
 import app.versoreader.shared.core.ReadingDirection
 import app.versoreader.shared.core.Rotation
+import app.versoreader.shared.core.SettingLimits
 import app.versoreader.shared.core.TapZone
+import app.versoreader.shared.core.TextSettingsLimits
 import app.versoreader.shared.core.Theme
+import app.versoreader.shared.core.next
 import app.versoreader.shared.test.FakeVersoCore
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class SettingsPagesTest {
     @Test
     fun themeAndPaletteChoicesListEveryVariantAndIgnoreUnknownValues() {
-        val settings = FakeVersoCore().phoneSettings
-        val text = settingsPage(SettingsPage.Text, settings)
+        val core = FakeVersoCore()
+        val settings = core.phoneSettings
+        val text = settingsPage(SettingsPage.Text, settings, limits = core.textLimits)
         val paper = text.rows.filterIsInstance<SettingChoice>().first { it.id == SettingIds.Paper }
         assertEquals(Theme.entries.map { it.settingValue() }, paper.options.map { it.value })
         assertEquals(Theme.entries.map { it.nameKey() }, paper.options.map { (it.name as SettingText.Key).id })
@@ -347,5 +355,122 @@ class SettingsPagesTest {
         val waitingValue = waiting.name as SettingText.Count
         assertEquals("discovery-waiting", waitingValue.id)
         assertEquals(2, waitingValue.count)
+    }
+
+    @Test
+    fun textPageFollowsThePrototypeOrderAndDisablesWhatDoesNothing() {
+        val core = FakeVersoCore()
+        val settings = core.phoneSettings
+        val rows = settingsPage(SettingsPage.Text, settings, limits = core.textLimits).rows
+        // The pinned preview is first, then Page, Letters, Lines, Paragraphs and book formatting.
+        assertEquals(
+            listOf(
+                SettingIds.TextPreview, SettingIds.TextSectionPage, SettingIds.TextSize, SettingIds.Paper,
+                SettingIds.PaperDark, SettingIds.Brightness, SettingIds.TextSectionLetters, SettingIds.Typeface,
+                SettingIds.Weight, SettingIds.TextSectionLines, SettingIds.Alignment, SettingIds.LineSpacing,
+                SettingIds.WordSpacing, SettingIds.Hyphenation, SettingIds.TextSectionParagraphs,
+                SettingIds.ParagraphStyle, SettingIds.ParagraphSpacing, SettingIds.TextSectionBookFormatting,
+                SettingIds.BookStyles, SettingIds.BookMargins, SettingIds.TextNote,
+            ),
+            rows.map { it.id },
+        )
+
+        // The four paragraph choices map to the bridge's mode and spaced indent.
+        val paragraphs = rows.filterIsInstance<SettingChoice>().single { it.id == SettingIds.ParagraphStyle }
+        assertEquals(listOf("book", "indent", "spaced", "both"), paragraphs.options.map { it.value })
+        assertEquals("book", paragraphs.selected)
+        for ((value, expected) in listOf(
+            "book" to (ParagraphsMode.Book to false),
+            "indent" to (ParagraphsMode.Indented to false),
+            "spaced" to (ParagraphsMode.Spaced to false),
+            "both" to (ParagraphsMode.Spaced to true),
+        )) {
+            assertEquals(expected, paragraphsFromSettingValue(value))
+            assertEquals(value, paragraphStyleValue(expected.first, expected.second))
+        }
+        assertNull(paragraphsFromSettingValue("future"))
+
+        // Space between paragraphs does nothing unless paragraphs have space between.
+        fun paragraphSpacingRow(chosen: PhoneSettings): SettingRange = settingsPage(
+            SettingsPage.Text, chosen, limits = core.textLimits,
+        ).rows.filterIsInstance<SettingRange>().single { it.id == SettingIds.ParagraphSpacing }
+        assertFalse(paragraphSpacingRow(settings).enabled, "As in book keeps it disabled")
+        assertFalse(
+            paragraphSpacingRow(settings.copy(typography = settings.typography.copy(paragraphs = ParagraphsMode.Indented))).enabled,
+        )
+        assertTrue(
+            paragraphSpacingRow(settings.copy(typography = settings.typography.copy(paragraphs = ParagraphsMode.Spaced))).enabled,
+        )
+
+        // Use book margins is off and disabled without book styles, with the hint that says why.
+        fun bookMarginsRow(chosen: PhoneSettings): SettingSwitch = settingsPage(
+            SettingsPage.Text, chosen, limits = core.textLimits,
+        ).rows.filterIsInstance<SettingSwitch>().single { it.id == SettingIds.BookMargins }
+        val stylesOff = settings.copy(typography = settings.typography.copy(bookStyles = false))
+        val off = bookMarginsRow(stylesOff)
+        assertFalse(off.enabled)
+        assertFalse(off.checked)
+        assertEquals("settings-book-margins-disabled", (off.hint as SettingText.Key).id)
+        val on = bookMarginsRow(settings)
+        assertTrue(on.enabled)
+        assertTrue(on.checked)
+        assertEquals("settings-book-margins-hint", (on.hint as SettingText.Key).id)
+        assertTrue(rows.filterIsInstance<SettingSwitch>().single { it.id == SettingIds.BookStyles }.checked)
+    }
+
+    @Test
+    fun textPageTakesEveryRangeStepAndDefaultFromTheLimits() {
+        val core = FakeVersoCore()
+        core.textLimits = TextSettingsLimits(
+            size = SettingLimits(8, 40, 2, 24, 4, 12),
+            weight = SettingLimits(100, 500, 50, 500, 50, 300),
+            lineSpacing = SettingLimits(100, 150, 10, 150, 10, 110),
+            wordSpacing = SettingLimits(60, 140, 20, 140, 20, 80),
+            paragraphSpacing = SettingLimits(30, 90, 30, 90, 30, 30),
+            brightness = SettingLimits(30, 90, 5, 90, 5, 55),
+            defaultFont = "Noto Serif",
+        )
+        val settings = core.phoneSettings
+        val rows = settingsPage(SettingsPage.Text, settings, limits = core.textLimits).rows
+        val stepper = rows.filterIsInstance<SettingStepper>().single { it.id == SettingIds.TextSize }
+        assertEquals(8, stepper.min)
+        assertEquals(40, stepper.max)
+        assertEquals(2, stepper.step)
+        fun range(id: String): SettingRange = rows.filterIsInstance<SettingRange>().single { it.id == id }
+        for ((id, expected) in listOf(
+            SettingIds.Brightness to Triple(30, 90, 5),
+            SettingIds.Weight to Triple(100, 500, 50),
+            SettingIds.LineSpacing to Triple(100, 150, 10),
+            SettingIds.WordSpacing to Triple(60, 140, 20),
+            SettingIds.ParagraphSpacing to Triple(30, 90, 30),
+        )) {
+            val row = range(id)
+            assertEquals(expected, Triple(row.min, row.max, row.step), id)
+        }
+
+        // The engine's coarse step takes over from the coarse value up.
+        assertEquals(22, core.textLimits.size.next(20, more = true))
+        assertEquals(28, core.textLimits.size.next(24, more = true))
+        assertEquals(22, core.textLimits.size.next(24, more = false), "down from the coarse value is still one step")
+        assertEquals(40, core.textLimits.size.next(39, more = true), "clamped at the top")
+
+        // The fresh install's typeface comes from the limits too.
+        val blank = settings.copy(typography = settings.typography.copy(font = " "))
+        val typeface = settingsPage(SettingsPage.Text, blank, limits = core.textLimits).rows
+            .filterIsInstance<SettingPageRow>().single { it.id == SettingIds.Typeface }
+        assertEquals("Noto Serif", (typeface.value as SettingText.Raw).value)
+    }
+
+    @Test
+    fun textPageHidesTextOnlyRowsOnFixedPages() {
+        val core = FakeVersoCore()
+        val rows = settingsPage(
+            SettingsPage.Text,
+            core.phoneSettings,
+            origin = SettingsOrigin(fromReader = true, fixedPage = true),
+            limits = core.textLimits,
+        ).rows
+        // Only brightness reaches PDFs and comics; the note says so.
+        assertEquals(listOf(SettingIds.Brightness, SettingIds.TextNote), rows.map { it.id })
     }
 }

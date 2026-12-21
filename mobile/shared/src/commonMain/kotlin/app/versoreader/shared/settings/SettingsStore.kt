@@ -3,9 +3,12 @@ package app.versoreader.shared.settings
 import app.versoreader.shared.core.AppearanceMode
 import app.versoreader.shared.core.AppearancePalette
 import app.versoreader.shared.core.BookFont
+import app.versoreader.shared.core.ParagraphsMode
 import app.versoreader.shared.core.PhoneSettings
+import app.versoreader.shared.core.ReadingReset
 import app.versoreader.shared.core.Rotation
 import app.versoreader.shared.core.TapZone
+import app.versoreader.shared.core.TextAlignment
 import app.versoreader.shared.core.Theme
 import app.versoreader.shared.core.VersoCore
 import kotlin.coroutines.cancellation.CancellationException
@@ -74,14 +77,33 @@ class SettingsStore(private val core: VersoCore) {
         _saves.value += 1
         saved
     }
-}
 
-internal const val FONT_SIZE_MIN = 6
-internal const val FONT_SIZE_MAX = 48
-internal const val LINE_SPACING_MIN = 90
-internal const val LINE_SPACING_MAX = 200
-internal const val MARGINS_MIN = 2
-internal const val MARGINS_MAX = 20
+    /**
+     * Resets the reading settings (Text, both reading papers, brightness, Page
+     * layout and the reader's turn and screen choices) to the fresh install's
+     * in one save; null when it failed.
+     */
+    suspend fun resetReading(): ReadingReset? = lock.withLock {
+        val reset = core.resetReadingSettings() ?: return@withLock null
+        reload()
+        reset
+    }
+
+    /** Undoes [reset]: restores only the fields it changed whose value nothing has changed since. */
+    suspend fun undoReadingReset(reset: ReadingReset): Boolean = lock.withLock {
+        val undone = core.undoReadingReset(reset)
+        if (undone) reload()
+        undone
+    }
+
+    /** Reads the settings Rust wrote and tells the live reader to lay the book out again. */
+    private suspend fun reload() {
+        val loaded = core.settings() ?: return
+        if (_settings.value == loaded) return
+        _settings.value = loaded
+        _saves.value += 1
+    }
+}
 
 internal fun PhoneSettings.readingTheme(appDark: Boolean): Theme = if (appDark) themeDark else theme
 
@@ -112,21 +134,26 @@ internal fun PhoneSettings.withVolumeButtons(enabled: Boolean) = copy(volumeButt
 
 internal fun PhoneSettings.withFont(font: String) = copy(typography = typography.copy(font = font))
 
-internal fun PhoneSettings.withFontSize(sizePt: Float) = copy(
-    typography = typography.copy(sizePt = sizePt.coerceIn(FONT_SIZE_MIN.toFloat(), FONT_SIZE_MAX.toFloat())),
-)
+internal fun PhoneSettings.withFontSize(sizePt: Float) = copy(typography = typography.copy(sizePt = sizePt))
 
-internal fun PhoneSettings.withLineSpacing(lineSpacing: Int) = copy(
-    typography = typography.copy(lineSpacing = lineSpacing.coerceIn(LINE_SPACING_MIN, LINE_SPACING_MAX)),
-)
+internal fun PhoneSettings.withWeight(weight: Int) = copy(typography = typography.copy(weight = weight))
 
-internal fun PhoneSettings.withMargins(mm: Int): PhoneSettings {
-    val clamped = mm.coerceIn(MARGINS_MIN, MARGINS_MAX)
-    return copy(
-        pageLayout = pageLayout.copy(
-            marginsSides = clamped,
-            marginsTop = clamped,
-            marginsBottom = clamped,
-        ),
-    )
-}
+internal fun PhoneSettings.withLineSpacing(lineSpacing: Int) = copy(typography = typography.copy(lineSpacing = lineSpacing))
+
+internal fun PhoneSettings.withWordSpacing(wordSpacing: Int) = copy(typography = typography.copy(wordSpacing = wordSpacing))
+
+internal fun PhoneSettings.withParagraphSpacing(paragraphSpacing: Int) =
+    copy(typography = typography.copy(paragraphSpacing = paragraphSpacing))
+
+internal fun PhoneSettings.withParagraphs(paragraphs: ParagraphsMode, spacedIndent: Boolean) =
+    copy(typography = typography.copy(paragraphs = paragraphs, spacedIndent = spacedIndent))
+
+internal fun PhoneSettings.withAlignment(alignment: TextAlignment) = copy(typography = typography.copy(alignment = alignment))
+
+internal fun PhoneSettings.withHyphenate(enabled: Boolean) = copy(typography = typography.copy(hyphenate = enabled))
+
+internal fun PhoneSettings.withBookStyles(enabled: Boolean) = copy(typography = typography.copy(bookStyles = enabled))
+
+internal fun PhoneSettings.withBookMargins(enabled: Boolean) = copy(typography = typography.copy(bookMargins = enabled))
+
+internal fun PhoneSettings.withBrightness(percent: Int) = copy(brightness = percent)

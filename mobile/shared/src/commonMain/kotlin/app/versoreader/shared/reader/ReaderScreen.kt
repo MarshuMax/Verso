@@ -98,8 +98,10 @@ import app.versoreader.shared.core.ReaderContents
 import app.versoreader.shared.core.ReaderPage
 import app.versoreader.shared.core.ReadingDirection
 import app.versoreader.shared.core.SelectionHandle
+import app.versoreader.shared.core.TextSettingsLimits
 import app.versoreader.shared.core.Theme
 import app.versoreader.shared.design.VersoIcons
+import app.versoreader.shared.design.dimAlpha
 import app.versoreader.shared.i18n.tr
 import app.versoreader.shared.settings.readingTheme
 import kotlin.math.abs
@@ -158,10 +160,8 @@ data class ReaderActions(
     val onFooterHold: (left: Boolean) -> Unit,
     val onShowControls: () -> Unit,
     val onThemeChange: (Theme) -> Unit,
-    val onTypeface: () -> Unit,
     val onFontSizeStep: (Int) -> Unit,
-    val onMarginsChange: (Int) -> Unit,
-    val onLineSpacingChange: (Int) -> Unit,
+    val onBrightnessChange: (Int) -> Unit,
     val onSelectionStart: (Int, Int) -> Unit,
     val onSelectionDrag: (Int, Int) -> Unit,
     val onSelectionEnd: () -> Unit,
@@ -220,6 +220,7 @@ fun ReaderScreen(
     viewport: ReaderViewport,
     actions: ReaderActions,
     display: ReaderDisplay? = null,
+    limits: TextSettingsLimits? = null,
 ) {
     val theme = state.paper
     val density = LocalDensity.current
@@ -231,7 +232,7 @@ fun ReaderScreen(
     }
     display?.excludeSystemGestures(gestureRects)
     ReadingPaper(theme) {
-        ReaderScreenBody(state, annotations, viewport, actions, display)
+        ReaderScreenBody(state, annotations, viewport, actions, display, limits)
     }
 }
 
@@ -242,6 +243,7 @@ private fun ReaderScreenBody(
     viewport: ReaderViewport,
     actions: ReaderActions,
     display: ReaderDisplay?,
+    limits: TextSettingsLimits?,
 ) {
     val onSlideFrame = actions.onSlideFrame
     val onSlideFinished = actions.onSlideFinished
@@ -263,6 +265,12 @@ private fun ReaderScreenBody(
     val reducedMotion = LocalReducedMotion.current
     val animateTurns = !reducedMotion && state.settings?.pageAnimation != false
     val controlsVisible = state.barsVisible && state.sheet == null && state.search == null
+    // The reading brightness, with a drag's value shown before it is saved.
+    var dragBrightness by remember { mutableStateOf<Int?>(null) }
+    val brightness = dragBrightness ?: state.settings?.brightness ?: 100
+    LaunchedEffect(state.sheet) {
+        if (state.sheet != ReaderSheet.Settings) dragBrightness = null
+    }
     val slideProgress = remember { Animatable(1f) }
     var dragOffset by remember { mutableFloatStateOf(0f) }
     var dragAnimation by remember { mutableStateOf<Job?>(null) }
@@ -595,6 +603,13 @@ private fun ReaderScreenBody(
             actions = actions,
             display = display,
         )
+        // Reading brightness: a black layer over the page and its furniture,
+        // never over sheets, menus or the controls. It takes no touches and
+        // has no semantics.
+        val dim = dimAlpha(brightness)
+        if (dim > 0f) {
+            Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = dim)))
+        }
         if (showLoading && state.page == null) {
             CircularProgressIndicator(
                 modifier = Modifier
@@ -659,6 +674,7 @@ private fun ReaderScreenBody(
                 sheet = sheet,
                 state = state,
                 annotations = annotations,
+                limits = limits,
                 onDismiss = actions.onDismissSheet,
                 onGoTo = actions.onGoTo,
                 onContentsEntry = actions.onContentsEntry,
@@ -668,10 +684,9 @@ private fun ReaderScreenBody(
                 onGoToPage = actions.onGoToPage,
                 onGoToPercent = actions.onGoToPercent,
                 onThemeChange = actions.onThemeChange,
-                onTypeface = actions.onTypeface,
                 onFontSizeStep = actions.onFontSizeStep,
-                onMarginsChange = actions.onMarginsChange,
-                onLineSpacingChange = actions.onLineSpacingChange,
+                onBrightnessChange = actions.onBrightnessChange,
+                onBrightnessPreview = { value -> dragBrightness = value },
                 onAllSettings = actions.onAllReadingSettings,
                 onOpenDirection = actions.onDirection,
                 onReadingDirection = actions.onReadingDirection,

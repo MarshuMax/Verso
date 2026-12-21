@@ -11,13 +11,20 @@ import app.versoreader.shared.core.EnglishLanguagePlatform
 import app.versoreader.shared.core.FOLLOW_PHONE
 import app.versoreader.shared.core.LanguagePlatform
 import app.versoreader.shared.core.PageNumberSource
+import app.versoreader.shared.core.ParagraphsMode
 import app.versoreader.shared.core.PhoneSettings
 import app.versoreader.shared.core.ProgressScope
+import app.versoreader.shared.core.ReadingReset
 import app.versoreader.shared.core.Rotation
 import app.versoreader.shared.core.TapZone
+import app.versoreader.shared.core.TextAlignment
+import app.versoreader.shared.core.TextSettingsLimits
 import app.versoreader.shared.core.Theme
+import app.versoreader.shared.core.TypographySettings
 import app.versoreader.shared.core.VersoCore
+import app.versoreader.shared.core.next
 import app.versoreader.shared.core.resolveAppLanguage
+import kotlin.math.roundToInt
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -27,6 +34,12 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
 internal const val SEARCH_QUERY_MAX = 100
+
+/** The unsaved text settings while a Text range is dragged, for the pinned preview. */
+data class TextDraft(val typography: TypographySettings, val brightness: Int)
+
+/** A one-shot message over Settings; [undo] carries a reading reset's Undo token. */
+data class SettingsNotice(val id: Long, val messageId: String, val undo: ReadingReset? = null)
 
 /** A row to scroll to and tint briefly after opening it from search. */
 data class SettingsMark(
@@ -66,6 +79,18 @@ class SettingsViewModel(
     private val _language = MutableStateFlow(AppLanguageState())
     val language: StateFlow<AppLanguageState> = _language.asStateFlow()
 
+    /** The engine's ranges, steps and defaults for the Text page's rows. */
+    private val _limits = MutableStateFlow<TextSettingsLimits?>(null)
+    val limits: StateFlow<TextSettingsLimits?> = _limits.asStateFlow()
+
+    /** The unsaved text settings while a Text range is dragged; null otherwise. */
+    private val _textDraft = MutableStateFlow<TextDraft?>(null)
+    val textDraft: StateFlow<TextDraft?> = _textDraft.asStateFlow()
+
+    /** The last reset, for the Undo notice over Settings; null once it was shown. */
+    private val _notice = MutableStateFlow<SettingsNotice?>(null)
+    val notice: StateFlow<SettingsNotice?> = _notice.asStateFlow()
+
     val settings: StateFlow<PhoneSettings?> get() = store.settings
     val fonts: StateFlow<List<BookFont>> get() = store.fonts
 
@@ -74,12 +99,28 @@ class SettingsViewModel(
     private var origin = SettingsOrigin()
     private var markCounter = 0L
     private var focusCounter = 0L
+    private var noticeCounter = 0L
+    private var lastPage: SettingsPage? = null
+
+    /**
+     * The reader's unsaved-text-settings preview, wired by the app once the
+     * reader exists: [preview] lays the open passage out with unsaved text
+     * settings and [end] puts the reader back without saving.
+     */
+    private var previewTypography: suspend (TypographySettings) -> Unit = {}
+    private var endTypographyPreview: () -> Unit = {}
+
+    fun setPreviewHooks(preview: suspend (TypographySettings) -> Unit, end: () -> Unit) {
+        previewTypography = preview
+        endTypographyPreview = end
+    }
 
     init {
         viewModelScope.launch { refreshLanguage() }
         viewModelScope.launch {
             languagePlatform.changes.drop(1).collect { refreshLanguage() }
         }
+        viewModelScope.launch { _limits.value = core.textSettingsLimits() }
     }
 
     private suspend fun refreshLanguage() {
@@ -201,9 +242,29 @@ class SettingsViewModel(
     }
 
     fun close() {
+        endTextPreview()
         stack.clear()
         origin = SettingsOrigin()
         _state.value = SettingsUiState()
+    }
+
+    /** Resets the reading settings in one save and offers Undo. */
+    fun resetReading() {
+        viewModelScope.launch {
+            val reset = store.resetReading() ?: return@launch
+            noticeCounter += 1
+            _notice.value = SettingsNotice(noticeCounter, "settings-reset-done", undo = reset)
+        }
+    }
+
+    /** The reset's message was shown; don't show it again. */
+    fun noticeShown(id: Long) {
+        if (_notice.value?.id == id) _notice.value = null
+    }
+
+    /** Undoes [reset]: only the fields it changed whose value nothing has changed since. */
+    fun undoReadingReset(reset: ReadingReset) {
+        viewModelScope.launch { store.undoReadingReset(reset) }
     }
 
     fun setTheme(theme: Theme) = edit { it.withTheme(theme) }
@@ -218,11 +279,29 @@ class SettingsViewModel(
 
     fun setFontSize(sizePt: Float) = edit { it.withFontSize(sizePt) }
 
-    fun stepFontSize(delta: Int) = edit { it.withFontSize(it.typography.sizePt + delta) }
+    /** One engine step: the coarse one once the size is high. */
+    fun stepFontSize(delta: Int) {
+        if (delta == 0) return
+        viewModelScope.launch {
+            val current = store.settings.value?.typography?.sizePt?.roundToInt() ?: return@launch
+            val next = _limits.value?.size?.let { it.next(current, delta > 0) } ?: (current + delta)
+            store.edit { it.withFontSize(next.toFloat()) }
+        }
+    }
 
-    fun setLineSpacing(lineSpacing: Int) = edit { it.withLineSpacing(lineSpacing) }
+    fun setAlignment(alignment: TextAlignment) = edit { it.withAlignment(alignment) }
 
-    fun setMargins(mm: Int) = edit { it.withMargins(mm) }
+    fun setHyphenate(enabled: Boolean) = edit { it.withHyphenate(enabled) }
+
+    fun setBookStyles(enabled: Boolean) = edit { it.withBookStyles(enabled) }
+
+    fun setBookMargins(enabled: Boolean) = edit { it.withBookMargins(enabled) }
+
+    fun setBrightness(percent: Int) = edit { it.withBrightness(percent) }
+
+    /** Sets the four-way paragraph choice: the mode plus whether spaced paragraphs keep their indent. */
+    fun setParagraphStyle(mode: ParagraphsMode, spacedIndent: Boolean) =
+        edit { it.withParagraphs(mode, spacedIndent) }
 
     fun setMarginPreset(preset: MarginPreset) = edit { it.withMarginPreset(preset) }
 
@@ -271,14 +350,40 @@ class SettingsViewModel(
                 "screen" -> setPageNumbers(PageNumberSource.Screen)
             }
             SettingIds.Margins -> marginPresetFromSettingValue(value)?.let(::setMarginPreset)
+            SettingIds.Alignment -> textAlignmentFromSettingValue(value)?.let(::setAlignment)
+            SettingIds.ParagraphStyle -> paragraphsFromSettingValue(value)?.let { (mode, indent) ->
+                setParagraphStyle(mode, indent)
+            }
         }
     }
 
+    /**
+     * A range drag on the Text page: the pinned preview shows the passage with
+     * [value] without saving. The value is saved when the drag ends.
+     */
+    fun previewTextRange(rowId: String, value: Int) {
+        val current = store.settings.value ?: return
+        val updated = current.withTextRange(rowId, value) ?: return
+        _textDraft.value = TextDraft(updated.typography, updated.brightness)
+        // Brightness isn't typography: the preview image stays as it is.
+        if (rowId != SettingIds.Brightness) {
+            viewModelScope.launch { previewTypography(updated.typography) }
+        }
+    }
+
+    /** Ends any text preview: the drag was saved, dropped or left behind. */
+    fun endTextPreview() {
+        _textDraft.value = null
+        endTypographyPreview()
+    }
+
     fun onRange(rowId: String, value: Int) {
-        when (rowId) {
-            SettingIds.TextSize -> setFontSize(value.toFloat())
-            SettingIds.LineSpacing -> setLineSpacing(value)
-            SettingIds.Margins -> setMargins(value)
+        val draft = _textDraft.value
+        viewModelScope.launch {
+            store.edit { it.withTextRange(rowId, value) ?: it }
+            // Only now that it is saved, so the book is laid out once, with the
+            // new value. A drag begun meanwhile keeps its own preview.
+            if (draft != null && _textDraft.value === draft) endTextPreview()
         }
     }
 
@@ -300,6 +405,9 @@ class SettingsViewModel(
             SettingIds.KeepScreenOn -> setKeepScreenOn(value)
             SettingIds.NotesProgress -> setHideNotes(value)
             SettingIds.SkipHidden -> setSkipHidden(value)
+            SettingIds.Hyphenation -> setHyphenate(value)
+            SettingIds.BookStyles -> setBookStyles(value)
+            SettingIds.BookMargins -> setBookMargins(value)
         }
     }
 
@@ -332,6 +440,9 @@ class SettingsViewModel(
         focusToken: Long = _state.value.searchFocusToken,
         mark: SettingsMark? = null,
     ) {
+        // Leaving the Text page: the reader must not stay in its preview.
+        if (lastPage == SettingsPage.Text && page != SettingsPage.Text) endTextPreview()
+        lastPage = page
         _state.value = SettingsUiState(
             path = stack.toList(),
             searchQuery = query,
@@ -343,4 +454,15 @@ class SettingsViewModel(
             viewModelScope.launch { store.refreshFonts() }
         }
     }
+}
+
+/** The text setting [rowId] addresses, with [value] set; null for other rows. */
+private fun PhoneSettings.withTextRange(rowId: String, value: Int): PhoneSettings? = when (rowId) {
+    SettingIds.TextSize -> withFontSize(value.toFloat())
+    SettingIds.Weight -> withWeight(value)
+    SettingIds.LineSpacing -> withLineSpacing(value)
+    SettingIds.WordSpacing -> withWordSpacing(value)
+    SettingIds.ParagraphSpacing -> withParagraphSpacing(value)
+    SettingIds.Brightness -> withBrightness(value)
+    else -> null
 }

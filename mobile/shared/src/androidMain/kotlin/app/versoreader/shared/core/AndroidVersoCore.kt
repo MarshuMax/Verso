@@ -113,8 +113,13 @@ import uniffi.verso_mobile.TextAlignment as RustTextAlignment
 import uniffi.verso_mobile.Theme as RustTheme
 import uniffi.verso_mobile.TypographySettings as RustTypographySettings
 import uniffi.verso_mobile.Waker
+import uniffi.verso_mobile.ReadingReset as RustReadingReset
+import uniffi.verso_mobile.ReadingSettings as RustReadingSettings
+import uniffi.verso_mobile.SettingLimits as RustSettingLimits
+import uniffi.verso_mobile.TextSettingsLimits as RustTextSettingsLimits
 import uniffi.verso_mobile.resolveLanguage as rustResolveLanguage
 import uniffi.verso_mobile.supportedLocales as rustSupportedLocales
+import uniffi.verso_mobile.textSettingsLimits as rustTextSettingsLimits
 
 private const val FONTS_WAIT_MS = 10_000L
 
@@ -753,6 +758,33 @@ class AndroidVersoCore(
             null
         }
     }
+
+    override suspend fun textSettingsLimits(): TextSettingsLimits? = onDispatcher {
+        try {
+            rustTextSettingsLimits().toModel()
+        } catch (e: Exception) {
+            VersoLog.e("VersoCore", "text_settings_limits failed: $e")
+            null
+        }
+    }
+
+    override suspend fun resetReadingSettings(): ReadingReset? = onDispatcher {
+        try {
+            app?.resetReadingSettings()?.toModel()
+        } catch (e: MobileException) {
+            VersoLog.e("VersoCore", "reset_reading_settings failed: $e")
+            null
+        }
+    }
+
+    override suspend fun undoReadingReset(reset: ReadingReset): Boolean = onDispatcher {
+        try {
+            app?.undoReadingReset(reset.toRust()) ?: false
+        } catch (e: MobileException) {
+            VersoLog.e("VersoCore", "undo_reading_reset failed: $e")
+            false
+        }
+    } ?: false
 
     override suspend fun interfaceLocales(): List<LocaleInfo> = onDispatcher {
         try {
@@ -2112,7 +2144,7 @@ private fun RustTypographySettings.toModel() = TypographySettings(
     bookMargins = bookMargins,
 )
 
-private fun TypographySettings.toRust() = RustTypographySettings(
+internal fun TypographySettings.toRust() = RustTypographySettings(
     font = font,
     sizePt = sizePt,
     weight = weight,
@@ -2148,6 +2180,71 @@ private fun PageLayoutSettings.toRust() = RustPageLayoutSettings(
     marginsSides = marginsSides.coerceAtLeast(0).toUInt(),
     marginsTop = marginsTop.coerceAtLeast(0).toUInt(),
     marginsBottom = marginsBottom.coerceAtLeast(0).toUInt(),
+)
+
+private fun RustSettingLimits.toModel() = SettingLimits(
+    min = min,
+    max = max,
+    step = step,
+    coarseFrom = coarseFrom,
+    coarseStep = coarseStep,
+    default = default,
+)
+
+private fun RustTextSettingsLimits.toModel() = TextSettingsLimits(
+    size = size.toModel(),
+    weight = weight.toModel(),
+    lineSpacing = lineSpacing.toModel(),
+    wordSpacing = wordSpacing.toModel(),
+    paragraphSpacing = paragraphSpacing.toModel(),
+    brightness = brightness.toModel(),
+    defaultFont = defaultFont,
+)
+
+private fun RustReadingReset.toModel() = ReadingReset(
+    id = id.toLong(),
+    before = before.toModel(),
+)
+
+private fun ReadingReset.toRust() = RustReadingReset(
+    id = id.coerceAtLeast(0L).toULong(),
+    before = before.toRust(),
+)
+
+private fun RustReadingSettings.toModel() = ReadingSettings(
+    typography = typography.toModel(),
+    pageLayout = pageLayout.toModel(),
+    theme = theme.toModel(),
+    themeDark = themeDark.toModel(),
+    brightness = brightness.toInt(),
+    tapZones = tapZones.toModel(),
+    bookmarkCorner = bookmarkCorner,
+    pageAnimation = pageAnimation,
+    rotation = rotation.toModel(),
+    keepScreenOn = keepScreenOn,
+    volumeButtons = volumeButtons,
+    hideNotes = hideNotes,
+    skipHidden = skipHidden,
+    progressScope = progressScope.toModel(),
+    pageNumbers = pageNumbers.toModel(),
+)
+
+private fun ReadingSettings.toRust() = RustReadingSettings(
+    typography = typography.toRust(),
+    pageLayout = pageLayout.toRust(),
+    theme = theme.toRust(),
+    themeDark = themeDark.toRust(),
+    brightness = brightness.coerceAtLeast(0).toUInt(),
+    tapZones = tapZones.toRust(),
+    bookmarkCorner = bookmarkCorner,
+    pageAnimation = pageAnimation,
+    rotation = rotation.toRust(),
+    keepScreenOn = keepScreenOn,
+    volumeButtons = volumeButtons,
+    hideNotes = hideNotes,
+    skipHidden = skipHidden,
+    progressScope = progressScope.toRust(),
+    pageNumbers = pageNumbers.toRust(),
 )
 
 private fun RustBarSettings.toModel() = BarSettings(

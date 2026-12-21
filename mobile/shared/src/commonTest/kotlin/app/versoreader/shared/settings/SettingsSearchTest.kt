@@ -76,8 +76,46 @@ class SettingsSearchTest {
             "settings-direction-note" to "Changes page turns and progress in this book only.",
             "settings-reading-text-value" to "{ \$font } · { \$size }",
             "settings-section-page" to "Page",
+            "settings-brightness" to "Brightness",
+            "settings-brightness-value" to "{ \$percent }%",
             "settings-section-letters" to "Letters",
+            "settings-weight" to "Weight",
+            "settings-weight-value" to "{ \$weight }",
             "settings-section-lines" to "Lines",
+            "settings-alignment" to "Alignment",
+            "settings-alignment-book" to "As in book",
+            "settings-alignment-left" to "Left",
+            "settings-alignment-both-margins" to "Both margins",
+            "settings-word-spacing" to "Word spacing",
+            "settings-word-spacing-value" to "{ \$percent }%",
+            "settings-hyphenation" to "Hyphenation",
+            "settings-hyphenation-hint" to "Splits long words at the end of a line.",
+            "settings-section-paragraphs" to "Paragraphs",
+            "settings-paragraph-style" to "Paragraph style",
+            "settings-paragraphs-book" to "As in book",
+            "settings-paragraphs-indent" to "Indent",
+            "settings-paragraphs-space-between" to "Space between",
+            "settings-paragraphs-both" to "Both",
+            "settings-paragraph-spacing" to "Space between paragraphs",
+            "settings-paragraph-spacing-value" to "{ \$percent }%",
+            "settings-section-book-formatting" to "The book’s own formatting",
+            "settings-book-styles" to "Use book styles",
+            "settings-book-styles-hint" to "Headings, alignment and spacing chosen by the publisher.",
+            "settings-book-margins" to "Use book margins",
+            "settings-book-margins-hint" to "Some books add page margins to yours.",
+            "settings-book-margins-disabled" to "Needs book styles.",
+            "settings-reset-reading" to "Reset reading settings",
+            "settings-reset-reading-hint" to "Choices you made for one book stay.",
+            "settings-words-brightness" to "light, dim, dimmer, screen, night",
+            "settings-words-weight" to "bold, thickness, font weight, light",
+            "settings-words-alignment" to "justify, ragged, align, left, margins",
+            "settings-words-word-spacing" to "gaps, words, spacing, spread",
+            "settings-words-hyphenation" to "hyphens, break words, split, syllables",
+            "settings-words-paragraphs" to "indent, paragraphs, spacing, layout",
+            "settings-words-paragraph-spacing" to "paragraph spacing, gap, distance, space between",
+            "settings-words-book-styles" to "css, publisher, formatting, headings, publisher styles",
+            "settings-words-book-margins" to "css, publisher, borders, margins, page margins",
+            "settings-words-reset-reading" to "defaults, restore, reset, original",
             "settings-section-margins" to "Margins",
             "settings-text-note" to "These settings apply to every book except PDFs and comics.",
             "settings-layout-note" to "PDFs and comics have their own margins.",
@@ -94,8 +132,7 @@ class SettingsSearchTest {
             "reader-settings-font" to "Typeface",
             "reader-settings-line-spacing" to "Line spacing",
             "reader-settings-line-spacing-value" to "{ \$percent }%",
-            "reader-settings-margins" to "Side margins",
-            "reader-settings-margins-value" to "{ \$mm } mm",
+            "reader-settings-publisher-font" to "Publisher font",
             "settings-words-reading" to "book, text, layout, font, paper, spacing, reading, screen, rotation, orientation, volume, buttons, wake, sleep",
             "settings-words-dictionaries" to "lookup, dictionary, dictionaries, definitions, language",
             "settings-words-text" to "font, size, paper, spacing, theme, typography, book styles",
@@ -275,17 +312,21 @@ class SettingsSearchTest {
         val settings = core.phoneSettings
         val entries = settingsSearchEntries(
             TestStrings(), settings, fonts = listOf(BookFont("Literata"), BookFont("Noto Serif")), version = "0.6.2",
+            limits = core.textLimits,
         )
         assertEquals(
             listOf(
-                "reading|", "text|", "text|text-size", "text|paper", "text|paper-dark", "typeface|",
-                "text|line-spacing", "layout|",
+                "reading|", "text|", "text|text-size", "text|paper", "text|paper-dark", "text|brightness",
+                "typeface|", "text|weight", "text|alignment", "text|line-spacing", "text|word-spacing",
+                "text|hyphenation", "text|paragraph-style", "text|paragraph-spacing", "text|book-styles",
+                "text|book-margins", "layout|",
                 "layout|field-header", "layout|field-left", "layout|field-right",
                 "layout|progress-bar", "layout|progress-scope", "layout|notes-progress", "layout|skip-hidden",
                 "layout|page-numbers",
                 "layout|margins",
                 "turns|", "turns|tap-zones", "turns|bookmark-corner", "turns|volume-buttons", "turns|page-animation",
                 "screen|", "screen|keep-screen-on", "screen|rotation",
+                "reading|reset-reading",
                 "appearance|", "language|", "language|app-language", "appearance|theme", "appearance|mode",
                 "home-library|", "home-library|show-reading-stats", "home-library|collection-previews",
                 "home-library|series-badges", "home-library|format-badges", "storage|",
@@ -375,8 +416,9 @@ class SettingsSearchTest {
         val discovery = DiscoverySettings(
             folders = listOf(folder), scan = scan, bookCount = 3, linkedBooks = 2, managedBooks = 1,
         )
+        val core = FakeVersoCore()
         val entries = settingsSearchEntries(
-            TestStrings(), FakeVersoCore().phoneSettings, discovery = discovery,
+            TestStrings(), core.phoneSettings, discovery = discovery, limits = core.textLimits,
         )
         val keys = entries.map { it.key }
         assertTrue("storage|discovery-folder:content://books/tree/a" in keys)
@@ -392,12 +434,16 @@ class SettingsSearchTest {
 
     @Test
     fun readingDirectionRowsAppearOnlyWhenOpenedFromReader() {
-        val settings = FakeVersoCore().phoneSettings
-        val app = settingsSearchEntries(TestStrings(), settings, origin = SettingsOrigin())
+        val core = FakeVersoCore()
+        val settings = core.phoneSettings
+        val app = settingsSearchEntries(
+            TestStrings(), settings, origin = SettingsOrigin(), limits = core.textLimits,
+        )
         val reader = settingsSearchEntries(
             TestStrings(),
             settings,
             origin = SettingsOrigin(fromReader = true, fixedPage = true),
+            limits = core.textLimits,
         )
         assertTrue("turns|" in app.map { it.key }, "Page turns is reachable from the app too")
         assertTrue(app.none { it.key.startsWith("reading-direction|") })
@@ -411,12 +457,14 @@ class SettingsSearchTest {
             TestStrings(),
             settings,
             origin = SettingsOrigin(fromReader = true, automaticRtl = true),
+            limits = core.textLimits,
         )
         assertEquals("Automatic · Right to left", automaticRtl.first { it.key == "reading-direction|" }.value)
         val chosen = settingsSearchEntries(
             TestStrings(),
             settings,
             origin = SettingsOrigin(fromReader = true, readingDirection = ReadingDirection.RightToLeft),
+            limits = core.textLimits,
         )
         assertEquals("Right to left", chosen.first { it.key == "reading-direction|" }.value)
         assertTrue("turns|tap-zones" in searchSettings(reader, "tap zones").map { it.key })
@@ -434,8 +482,14 @@ class SettingsSearchTest {
 
     @Test
     fun matchingRanksNameStartsBeforeKeywordMatchesAndFindsOptions() {
-        val settings = FakeVersoCore().phoneSettings
-        val entries = settingsSearchEntries(TestStrings(), settings, fonts = listOf(BookFont("Literata"), BookFont("Noto Serif")))
+        val core = FakeVersoCore()
+        val settings = core.phoneSettings
+        val entries = settingsSearchEntries(
+            TestStrings(),
+            settings,
+            fonts = listOf(BookFont("Literata"), BookFont("Noto Serif")),
+            limits = core.textLimits,
+        )
 
         val text = searchSettings(entries, "TEXT").map { it.key }
         assertEquals(listOf("text|", "text|text-size"), text.take(2))
@@ -480,7 +534,8 @@ class SettingsSearchTest {
 
     @Test
     fun emptyQueryShowsOnlyExistingPopularChoicesAndUnknownQueriesHaveNoResults() {
-        val entries = settingsSearchEntries(TestStrings(), FakeVersoCore().phoneSettings)
+        val core = FakeVersoCore()
+        val entries = settingsSearchEntries(TestStrings(), core.phoneSettings, limits = core.textLimits)
         assertEquals(
             listOf("text|text-size", "appearance|mode", "turns|tap-zones"),
             popularSettings(entries).map { it.key },
@@ -516,7 +571,12 @@ class SettingsSearchTest {
         viewModel.openRoot()
         advanceUntilIdle()
         fun valueOf(query: String, key: String): String {
-            val entries = settingsSearchEntries(TestStrings(), viewModel.settings.value, viewModel.fonts.value)
+            val entries = settingsSearchEntries(
+                TestStrings(),
+                viewModel.settings.value,
+                viewModel.fonts.value,
+                limits = core.textLimits,
+            )
             return searchSettings(entries, query).first { it.key == key }.value
         }
         assertEquals("10 pt", valueOf("size", "text|text-size"))

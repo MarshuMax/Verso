@@ -4,14 +4,16 @@ import app.versoreader.shared.core.BookFont
 import app.versoreader.shared.test.FakeVersoCore
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 class TypefacePageTest {
     @Test
     fun textPageLinksToTheTypefacePageAndChoicesKeepTheirFace() {
         val core = FakeVersoCore()
         val settings = core.phoneSettings.copy(typography = core.phoneSettings.typography.copy(font = "Literata"))
-        val text = settingsPage(SettingsPage.Text, settings)
+        val text = settingsPage(SettingsPage.Text, settings, limits = core.textLimits)
         val row = text.rows.filterIsInstance<SettingPageRow>().single { it.id == SettingIds.Typeface }
         assertEquals(SettingsPage.Typeface, (row.target as SettingsTarget.Page).page)
         assertEquals("Literata", (row.value as SettingText.Raw).value)
@@ -34,6 +36,38 @@ class TypefacePageTest {
         assertEquals(listOf("Literata", "Noto Serif"), chosen.map { it.name })
         assertEquals("/system/fonts/NotoSerif.ttc", chosen.first { it.name == "Noto Serif" }.file)
         assertEquals("Lora", typefaceChoices(emptyList(), "  ").single().name)
+    }
+
+    @Test
+    fun publisherFontAppearsOnlyForABookWithItsOwnFonts() {
+        assertEquals("Publisher font", PUBLISHER_FONT)
+        assertEquals("Literata", effectiveTypeface(PUBLISHER_FONT, publisherFonts = false))
+        assertEquals(PUBLISHER_FONT, effectiveTypeface(PUBLISHER_FONT, publisherFonts = true))
+        assertEquals("Noto Serif", effectiveTypeface("Noto Serif", publisherFonts = false))
+        assertEquals("Lora", effectiveTypeface("  ", publisherFonts = false))
+        assertEquals("Noto Serif", effectiveTypeface("", publisherFonts = false, defaultFont = "Noto Serif"))
+
+        assertTrue(publisherTypefaceOffered(publisherFonts = true, query = "", label = "Publisher font"))
+        assertTrue(publisherTypefaceOffered(publisherFonts = true, query = "pub", label = "Publisher font"))
+        assertFalse(publisherTypefaceOffered(publisherFonts = true, query = "noto", label = "Publisher font"))
+        assertFalse(publisherTypefaceOffered(publisherFonts = false, query = "", label = "Publisher font"))
+
+        // The Text page's Typeface row shows the face the reader really uses,
+        // while the saved Publisher font stays saved.
+        val core = FakeVersoCore()
+        val saved = core.phoneSettings.copy(typography = core.phoneSettings.typography.copy(font = PUBLISHER_FONT))
+        fun typefaceRow(publisherFonts: Boolean): SettingText? {
+            val row = settingsPage(
+                SettingsPage.Text,
+                saved,
+                origin = SettingsOrigin(fromReader = true, publisherFonts = publisherFonts),
+                limits = core.textLimits,
+            ).rows.filterIsInstance<SettingPageRow>().single { it.id == SettingIds.Typeface }
+            return row.value
+        }
+        assertEquals(SettingText.Key("reader-settings-publisher-font"), typefaceRow(publisherFonts = true))
+        assertEquals(SettingText.Raw(PUBLISHER_FALLBACK_TYPEFACE), typefaceRow(publisherFonts = false))
+        assertEquals(PUBLISHER_FONT, saved.typography.font, "the saved setting stays")
     }
 
     @Test

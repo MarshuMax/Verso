@@ -46,9 +46,13 @@ import app.versoreader.shared.core.ProgressLineMode
 import app.versoreader.shared.core.ProgressScope
 import app.versoreader.shared.core.ReaderScreen
 import app.versoreader.shared.core.ReaderSession
+import app.versoreader.shared.core.ReadingReset
+import app.versoreader.shared.core.ReadingSettings
+import app.versoreader.shared.core.SettingLimits
 import app.versoreader.shared.core.Strings
 import app.versoreader.shared.core.TapZone
 import app.versoreader.shared.core.TextAlignment
+import app.versoreader.shared.core.TextSettingsLimits
 import app.versoreader.shared.core.Theme
 import app.versoreader.shared.core.TypographySettings
 import app.versoreader.shared.core.VersoCore
@@ -71,6 +75,8 @@ class FakeVersoCore : VersoCore {
     /** The current settings returned by [settings] and replaced by [updateSettings]. */
     var phoneSettings: PhoneSettings = defaultPhoneSettings()
     val settingsUpdates = mutableListOf<PhoneSettings>()
+    /** Counts resets, so an older Undo does nothing (as in Rust). */
+    private var resetSequence = 0L
     /** Holds settings saves open until completed, for in-flight edit tests. */
     var settingsUpdateGate: CompletableDeferred<Unit>? = null
     var fonts: List<BookFont> = listOf(BookFont("Literata"), BookFont("Noto Serif"))
@@ -269,6 +275,75 @@ class FakeVersoCore : VersoCore {
         phoneSettings = settings
         settingsUpdateGate?.await()
         return settings
+    }
+
+    /** The engine's ranges, steps and defaults; tests can replace them. */
+    var textLimits: TextSettingsLimits = TextSettingsLimits(
+        size = SettingLimits(min = 6, max = 48, step = 1, coarseFrom = 24, coarseStep = 2, default = 10),
+        weight = SettingLimits(min = 300, max = 700, step = 25, coarseFrom = 700, coarseStep = 25, default = 400),
+        lineSpacing = SettingLimits(min = 90, max = 200, step = 5, coarseFrom = 200, coarseStep = 5, default = 120),
+        wordSpacing = SettingLimits(min = 50, max = 200, step = 10, coarseFrom = 200, coarseStep = 10, default = 100),
+        paragraphSpacing = SettingLimits(min = 20, max = 200, step = 10, coarseFrom = 200, coarseStep = 10, default = 60),
+        brightness = SettingLimits(min = 25, max = 100, step = 1, coarseFrom = 100, coarseStep = 1, default = 100),
+        defaultFont = "Literata",
+    )
+
+    override suspend fun textSettingsLimits(): TextSettingsLimits? = textLimits
+
+    /** Resets like Rust: everything the reset covers goes back to the fresh install's. */
+    override suspend fun resetReadingSettings(): ReadingReset? {
+        val before = phoneSettings
+        val defaults = defaultPhoneSettings()
+        resetSequence += 1
+        val reset = ReadingReset(id = resetSequence, before = before.readingSettings())
+        phoneSettings = before.copy(
+            typography = defaults.typography,
+            pageLayout = defaults.pageLayout,
+            theme = defaults.theme,
+            themeDark = defaults.themeDark,
+            brightness = defaults.brightness,
+            tapZones = defaults.tapZones,
+            bookmarkCorner = defaults.bookmarkCorner,
+            pageAnimation = defaults.pageAnimation,
+            rotation = defaults.rotation,
+            keepScreenOn = defaults.keepScreenOn,
+            volumeButtons = defaults.volumeButtons,
+            hideNotes = defaults.hideNotes,
+            skipHidden = defaults.skipHidden,
+            progressScope = defaults.progressScope,
+            pageNumbers = defaults.pageNumbers,
+        )
+        return reset
+    }
+
+    /** Undoes like Rust: only fields the reset changed that nothing has changed since. */
+    override suspend fun undoReadingReset(reset: ReadingReset): Boolean {
+        if (reset.id != resetSequence) return false
+        val current = phoneSettings
+        val defaults = defaultPhoneSettings()
+        var undone = false
+        fun <T> restore(current: T, before: T, after: T, apply: (T) -> Unit) {
+            if (before != after && current == after) {
+                apply(before)
+                undone = true
+            }
+        }
+        restore(current.typography, reset.before.typography, defaults.typography) { phoneSettings = phoneSettings.copy(typography = it) }
+        restore(current.pageLayout, reset.before.pageLayout, defaults.pageLayout) { phoneSettings = phoneSettings.copy(pageLayout = it) }
+        restore(current.theme, reset.before.theme, defaults.theme) { phoneSettings = phoneSettings.copy(theme = it) }
+        restore(current.themeDark, reset.before.themeDark, defaults.themeDark) { phoneSettings = phoneSettings.copy(themeDark = it) }
+        restore(current.brightness, reset.before.brightness, defaults.brightness) { phoneSettings = phoneSettings.copy(brightness = it) }
+        restore(current.tapZones, reset.before.tapZones, defaults.tapZones) { phoneSettings = phoneSettings.copy(tapZones = it) }
+        restore(current.bookmarkCorner, reset.before.bookmarkCorner, defaults.bookmarkCorner) { phoneSettings = phoneSettings.copy(bookmarkCorner = it) }
+        restore(current.pageAnimation, reset.before.pageAnimation, defaults.pageAnimation) { phoneSettings = phoneSettings.copy(pageAnimation = it) }
+        restore(current.rotation, reset.before.rotation, defaults.rotation) { phoneSettings = phoneSettings.copy(rotation = it) }
+        restore(current.keepScreenOn, reset.before.keepScreenOn, defaults.keepScreenOn) { phoneSettings = phoneSettings.copy(keepScreenOn = it) }
+        restore(current.volumeButtons, reset.before.volumeButtons, defaults.volumeButtons) { phoneSettings = phoneSettings.copy(volumeButtons = it) }
+        restore(current.hideNotes, reset.before.hideNotes, defaults.hideNotes) { phoneSettings = phoneSettings.copy(hideNotes = it) }
+        restore(current.skipHidden, reset.before.skipHidden, defaults.skipHidden) { phoneSettings = phoneSettings.copy(skipHidden = it) }
+        restore(current.progressScope, reset.before.progressScope, defaults.progressScope) { phoneSettings = phoneSettings.copy(progressScope = it) }
+        restore(current.pageNumbers, reset.before.pageNumbers, defaults.pageNumbers) { phoneSettings = phoneSettings.copy(pageNumbers = it) }
+        return undone
     }
 
     override suspend fun availableFonts(language: String?): List<BookFont> = fonts
@@ -511,6 +586,24 @@ data class ImportCall(
     val displayName: String,
     val mimeType: String?,
     val requestId: Long,
+)
+
+private fun PhoneSettings.readingSettings() = ReadingSettings(
+    typography = typography,
+    pageLayout = pageLayout,
+    theme = theme,
+    themeDark = themeDark,
+    brightness = brightness,
+    tapZones = tapZones,
+    bookmarkCorner = bookmarkCorner,
+    pageAnimation = pageAnimation,
+    rotation = rotation,
+    keepScreenOn = keepScreenOn,
+    volumeButtons = volumeButtons,
+    hideNotes = hideNotes,
+    skipHidden = skipHidden,
+    progressScope = progressScope,
+    pageNumbers = pageNumbers,
 )
 
 private fun defaultPhoneSettings() = PhoneSettings(

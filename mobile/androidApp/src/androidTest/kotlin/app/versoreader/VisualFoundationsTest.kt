@@ -50,7 +50,11 @@ class VisualFoundationsTest {
             }
             val light = Color(0xFFF7F9FF)
             val sepia = Color(0xFFF6ECD9)
-            assertEquals(listOf(light, sepia, light, Color.Black, sepia, Color.Black), result.get(10, TimeUnit.SECONDS))
+            val expected = Palette.entries.flatMap {
+                val surface = if (it == Palette.Modern) light else Color.Black
+                listOf(surface, sepia, surface)
+            }
+            assertEquals(expected, result.get(10, TimeUnit.SECONDS))
         }
     }
 

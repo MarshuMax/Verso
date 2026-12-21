@@ -78,7 +78,7 @@ class SettingsViewModelTest {
         advanceUntilIdle()
         assertEquals(Theme.Dark, settings.settings.value?.theme)
         assertEquals(Theme.Dark, reader.state.value.settings?.theme)
-        val text = settingsPage(SettingsPage.Text, settings.settings.value, settings.fonts.value)
+        val text = settingsPage(SettingsPage.Text, settings.settings.value, settings.fonts.value, limits = core.textLimits)
         val paper = text.rows.filterIsInstance<SettingChoice>().first { it.id == SettingIds.Paper }
         assertEquals("dark", paper.selected)
         val size = text.rows.filterIsInstance<SettingStepper>().first { it.id == SettingIds.TextSize }
@@ -105,13 +105,13 @@ class SettingsViewModelTest {
         val changesBefore = session.settingsChanges
         reader.setFontSize(16f)
         settings.setTheme(Theme.Sepia)
-        reader.setLineSpacing(150)
-        settings.onRange(SettingIds.Margins, 8)
+        reader.setBrightness(70)
+        settings.onRange(SettingIds.LineSpacing, 150)
         advanceUntilIdle()
         assertEquals(16f, core.phoneSettings.typography.sizePt)
         assertEquals(Theme.Sepia, core.phoneSettings.theme)
+        assertEquals(70, core.phoneSettings.brightness)
         assertEquals(150, core.phoneSettings.typography.lineSpacing)
-        assertEquals(8, core.phoneSettings.pageLayout.marginsSides)
         assertEquals("Noto Serif", core.phoneSettings.typography.font)
         assertEquals("phone", core.phoneSettings.language)
         assertEquals(before + 4, core.settingsUpdates.size)
@@ -797,6 +797,153 @@ class SettingsViewModelTest {
         assertNull(settings.state.value.mark)
         settings.back()
         assertNull(settings.state.value.page, "Back returns from the directly opened page to the reader")
+
+        reader.viewModelScope.cancel()
+        settings.viewModelScope.cancel()
+    }
+
+    @Test
+    fun textRangeDragsPreviewThenSaveAndThePageLeavingEndThePreview() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val settings = SettingsViewModel(core)
+        val reader = ReaderViewModel(core, FakePageDecoder(), FakeSharing(), settingsStore = settings.store)
+        settings.setPreviewHooks(preview = { reader.previewTypography(it) }, end = reader::endPreview)
+        reader.open("book", screen)
+        advanceUntilIdle()
+        val session = core.reader.value as FakeReaderSession
+
+        // A drag previews the unsaved value; nothing is saved and the sample follows it.
+        settings.previewTextRange(SettingIds.Weight, 600)
+        advanceUntilIdle()
+        assertEquals(400, core.phoneSettings.typography.weight, "a drag saves nothing")
+        assertEquals(listOf(600), session.previewCalls.map { it.weight })
+        assertEquals(600, settings.textDraft.value?.typography?.weight)
+
+        // Releasing saves it and ends the preview after the save.
+        settings.onRange(SettingIds.Weight, 600)
+        advanceUntilIdle()
+        assertEquals(600, core.phoneSettings.typography.weight)
+        assertNull(settings.textDraft.value)
+        assertEquals(1, session.endPreviewCalls)
+
+        // A drag back to the saved value saves nothing but still ends the preview.
+        settings.previewTextRange(SettingIds.Weight, 600)
+        advanceUntilIdle()
+        val updates = core.settingsUpdates.size
+        settings.onRange(SettingIds.Weight, 600)
+        advanceUntilIdle()
+        assertEquals(updates, core.settingsUpdates.size, "the unchanged value is not saved again")
+        assertEquals(2, session.endPreviewCalls)
+
+        // Brightness drags dim the preview without laying the passage out again.
+        settings.previewTextRange(SettingIds.Brightness, 60)
+        advanceUntilIdle()
+        assertEquals(60, settings.textDraft.value?.brightness)
+        assertEquals(2, session.previewCalls.size, "brightness is not typography")
+        settings.onRange(SettingIds.Brightness, 60)
+        advanceUntilIdle()
+        assertEquals(60, core.phoneSettings.brightness)
+        assertEquals(3, session.endPreviewCalls)
+
+        // Leaving the Text page and closing Settings end a preview too.
+        settings.openPage(SettingsPage.Text)
+        settings.previewTextRange(SettingIds.LineSpacing, 150)
+        advanceUntilIdle()
+        settings.openPage(SettingsPage.Typeface)
+        advanceUntilIdle()
+        assertNull(settings.textDraft.value)
+        assertEquals(4, session.endPreviewCalls)
+        settings.previewTextRange(SettingIds.LineSpacing, 150)
+        advanceUntilIdle()
+        settings.close()
+        advanceUntilIdle()
+        assertEquals(5, session.endPreviewCalls)
+
+        // Without a preview image (a fixed page or a book that can't lay out in
+        // part) the drag still saves on release.
+        session.previewUnavailable = true
+        settings.openPage(SettingsPage.Text)
+        settings.previewTextRange(SettingIds.LineSpacing, 150)
+        advanceUntilIdle()
+        assertEquals(150, settings.textDraft.value?.typography?.lineSpacing)
+        settings.onRange(SettingIds.LineSpacing, 150)
+        advanceUntilIdle()
+        assertEquals(150, core.phoneSettings.typography.lineSpacing)
+
+        // A cancelled drag, and the app going to the background, end the
+        // preview without saving the value it showed.
+        settings.previewTextRange(SettingIds.LineSpacing, 160)
+        advanceUntilIdle()
+        assertEquals(160, settings.textDraft.value?.typography?.lineSpacing)
+        settings.endTextPreview()
+        advanceUntilIdle()
+        assertNull(settings.textDraft.value)
+        assertEquals(7, session.endPreviewCalls)
+        assertEquals(150, core.phoneSettings.typography.lineSpacing, "the cancelled value is not saved")
+
+        // The preview ends only once the new value is saved, so the book is laid out once.
+        val savedAtEnd = mutableListOf<Int>()
+        settings.setPreviewHooks(preview = {}, end = { savedAtEnd += core.phoneSettings.typography.weight })
+        settings.previewTextRange(SettingIds.Weight, 700)
+        settings.onRange(SettingIds.Weight, 700)
+        advanceUntilIdle()
+        assertEquals(listOf(700), savedAtEnd)
+
+        reader.viewModelScope.cancel()
+        settings.viewModelScope.cancel()
+    }
+
+    @Test
+    fun resetReadingSettingsOffersUndoAndTheLiveReaderFollows() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val settings = SettingsViewModel(core)
+        val reader = ReaderViewModel(core, FakePageDecoder(), FakeSharing(), settingsStore = settings.store)
+        reader.open("book", screen)
+        advanceUntilIdle()
+        val session = core.reader.value as FakeReaderSession
+        settings.setFont("Noto Serif")
+        settings.setBrightness(60)
+        settings.setTheme(Theme.Sepia)
+        settings.setBookmarkCorner(false)
+        settings.setBookStyles(false)
+        advanceUntilIdle()
+        val changesBefore = session.settingsChanges
+
+        settings.resetReading()
+        advanceUntilIdle()
+        assertEquals("Literata", core.phoneSettings.typography.font)
+        assertEquals(100, core.phoneSettings.brightness)
+        assertEquals(Theme.Light, core.phoneSettings.theme)
+        assertTrue(core.phoneSettings.bookmarkCorner)
+        assertTrue(core.phoneSettings.typography.bookStyles)
+        assertEquals(settings.settings.value, reader.state.value.settings)
+        assertTrue(session.settingsChanges > changesBefore, "the open book follows the reset")
+        val notice = assertNotNull(settings.notice.value)
+        assertEquals("settings-reset-done", notice.messageId)
+        val undo = assertNotNull(notice.undo)
+        settings.noticeShown(notice.id)
+        assertNull(settings.notice.value)
+
+        // Undo restores what the reset changed, in one save.
+        settings.undoReadingReset(undo)
+        advanceUntilIdle()
+        assertEquals("Noto Serif", core.phoneSettings.typography.font)
+        assertEquals(60, core.phoneSettings.brightness)
+        assertEquals(Theme.Sepia, core.phoneSettings.theme)
+        assertFalse(core.phoneSettings.bookmarkCorner)
+        assertFalse(core.phoneSettings.typography.bookStyles)
+        assertEquals(settings.settings.value, reader.state.value.settings)
+
+        // A field changed after the reset keeps its new value when Undo runs.
+        settings.resetReading()
+        advanceUntilIdle()
+        val second = assertNotNull(settings.notice.value)
+        val secondUndo = assertNotNull(second.undo)
+        settings.setBrightness(70)
+        advanceUntilIdle()
+        settings.undoReadingReset(secondUndo)
+        advanceUntilIdle()
+        assertEquals(70, core.phoneSettings.brightness, "a value changed since the reset stays")
 
         reader.viewModelScope.cancel()
         settings.viewModelScope.cancel()

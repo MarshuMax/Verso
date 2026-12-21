@@ -4,6 +4,8 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -22,20 +24,35 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextIndent
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
+import app.versoreader.shared.core.BookFont
+import app.versoreader.shared.core.ParagraphsMode
 import app.versoreader.shared.core.PhoneSettings
 import app.versoreader.shared.core.ProgressScope
 import app.versoreader.shared.core.ReaderChrome
+import app.versoreader.shared.core.TextAlignment
 import app.versoreader.shared.core.Theme
+import app.versoreader.shared.core.TypographySettings
+import app.versoreader.shared.design.dimAlpha
 import app.versoreader.shared.design.paperPreviewColors
+import app.versoreader.shared.design.rememberBookFontFamily
 import app.versoreader.shared.i18n.LocalStrings
 
 /** The open book's page and furniture for the Page layout preview, when opened from the reader. */
@@ -47,6 +64,42 @@ data class PageLayoutPreviewData(
     val authors: String,
     val rtl: Boolean = false,
 )
+
+/**
+ * The open book's page for the Text page's pinned preview; null when no book
+ * with real text is open, and the preview then draws the sample text instead.
+ */
+data class TextPreviewData(val bitmap: ImageBitmap?)
+
+/**
+ * The paper card both pinned previews share: rounded corners, the paper's
+ * colour and a hairline border.
+ */
+@Composable
+private fun PreviewCard(
+    background: Color,
+    border: Color,
+    minHeight: androidx.compose.ui.unit.Dp,
+    /** The reading brightness's black layer over the card. */
+    dim: Float = 0f,
+    content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = minHeight)
+            .clip(RoundedCornerShape(18.dp))
+            .drawWithContent {
+                drawContent()
+                if (dim > 0f) drawRect(Color.Black.copy(alpha = dim))
+            }
+            .background(background)
+            .border(1.dp, border, RoundedCornerShape(18.dp))
+            .padding(vertical = 6.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+        content = content,
+    )
+}
 
 /**
  * The single live Page layout preview. It shows the open book's current page
@@ -87,16 +140,7 @@ internal fun PageLayoutPreview(
     BoxWithConstraints(modifier.fillMaxWidth().padding(top = 4.dp, bottom = 4.dp)) {
         val marginPad = maxWidth * marginShare
         val headerPad = maxWidth * 0.06f
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = 136.dp)
-                .clip(RoundedCornerShape(18.dp))
-                .background(background)
-                .border(1.dp, ink.copy(alpha = 0.16f), RoundedCornerShape(18.dp))
-                .padding(vertical = 6.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
+        PreviewCard(background, ink.copy(alpha = 0.16f), 136.dp) {
             val header = settings.headerField
             val headerText = fieldText(header)
             if (headerText.isNotEmpty()) {
@@ -193,6 +237,124 @@ internal fun PageLayoutPreview(
                 }
             }
         }
+    }
+}
+
+/**
+ * The Text page's pinned preview. With a real book open it shows that book's
+ * page (or, while a control is dragged, the passage laid out with the unsaved
+ * settings). Without one, it draws the sample text with the chosen settings.
+ * The preview is dimmed by the reading brightness, as the reader page is.
+ */
+@Composable
+internal fun TextPreview(
+    settings: PhoneSettings,
+    draft: TextDraft?,
+    preview: TextPreviewData?,
+    fonts: List<BookFont>,
+    appDark: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val typography = draft?.typography ?: settings.typography
+    val brightness = draft?.brightness ?: settings.brightness
+    val colors = paperPreviewColors(settings.readingTheme(appDark))
+    val height = (LocalWindowInfo.current.containerDpSize.height * 0.28f).coerceIn(110.dp, 240.dp)
+    Box(modifier.fillMaxWidth().padding(top = 4.dp, bottom = 4.dp)) {
+        PreviewCard(colors.background, colors.text.copy(alpha = 0.16f), 0.dp, dimAlpha(brightness)) {
+            Box(Modifier.fillMaxWidth().height(height).clipToBounds()) {
+                if (preview != null) {
+                    if (preview.bitmap != null) {
+                        Image(
+                            bitmap = preview.bitmap,
+                            contentDescription = null,
+                            // The top of the page at nearly its real size: a
+                            // whole page would be too small to judge.
+                            contentScale = ContentScale.FillWidth,
+                            alignment = Alignment.TopCenter,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    } else {
+                        PlaceholderLines(colors.text.copy(alpha = 0.16f))
+                    }
+                } else {
+                    TextSample(
+                        typography = typography,
+                        ink = colors.text,
+                        fonts = fonts,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * The sample the Text page shows with no book, or with a PDF or comic: a
+ * heading, a paragraph and a quotation drawn with the chosen settings. It
+ * needn't match the engine exactly; word spacing and hyphenation have no
+ * Compose equivalent and stay out.
+ */
+@Composable
+private fun TextSample(
+    typography: TypographySettings,
+    ink: Color,
+    fonts: List<BookFont>,
+    modifier: Modifier = Modifier,
+) {
+    val strings = LocalStrings.current
+    val family = rememberBookFontFamily(fonts.firstOrNull { it.name == effectiveTypeface(typography.font, false) })
+    // The engine's points are physical: 72 to an inch of 160 dp, whatever the system's font size.
+    val sizeDp = (typography.sizePt * 160f / 72f).dp
+    val size = with(LocalDensity.current) { sizeDp.toSp() }
+    val lineHeight = size * (typography.lineSpacing / 100f)
+    val weight = FontWeight(typography.weight.coerceIn(1, 1000))
+    val align = when (typography.alignment) {
+        TextAlignment.Book, TextAlignment.Justify -> TextAlign.Justify
+        TextAlignment.Left -> TextAlign.Start
+    }
+    val spaced = typography.paragraphs == ParagraphsMode.Spaced
+    val indent = when {
+        typography.paragraphs == ParagraphsMode.Indented -> 1.2f
+        spaced && typography.spacedIndent -> 1.2f
+        else -> 0f
+    }
+    val gap = if (spaced) sizeDp * (typography.paragraphSpacing / 100f) else 0.dp
+    Column(
+        modifier = modifier
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(gap),
+    ) {
+        Text(
+            text = strings.t("settings-preview-heading"),
+            color = ink,
+            fontFamily = family,
+            fontSize = size * 1.2f,
+            lineHeight = lineHeight * 1.2f,
+            fontWeight = FontWeight.Bold,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Text(
+            text = strings.t("settings-preview-paragraph"),
+            color = ink,
+            fontFamily = family,
+            fontSize = size,
+            lineHeight = lineHeight,
+            fontWeight = weight,
+            textAlign = align,
+            style = TextStyle(textIndent = TextIndent(firstLine = indent.em)),
+        )
+        Text(
+            text = strings.t("settings-preview-quote"),
+            color = ink,
+            fontFamily = family,
+            fontSize = size,
+            lineHeight = lineHeight,
+            fontWeight = weight,
+            modifier = Modifier.padding(start = 16.dp, end = 16.dp),
+        )
     }
 }
 

@@ -12,6 +12,7 @@ import app.versoreader.shared.core.LookupEntry
 import app.versoreader.shared.core.LookupMatch
 import app.versoreader.shared.core.LookupResult
 import app.versoreader.shared.core.LookupState
+import app.versoreader.shared.core.PagePixels
 import app.versoreader.shared.core.ReaderChrome
 import app.versoreader.shared.core.ReaderContents
 import app.versoreader.shared.core.ReaderEvent
@@ -590,16 +591,25 @@ class ReaderViewModelTest {
         assertEquals(14f, core.phoneSettings.typography.sizePt)
         assertEquals(expected, session.settingsChanges)
 
-        viewModel.setMargins(6)
+        viewModel.setBrightness(60)
         advanceUntilIdle()
         expected += 1
-        assertEquals(6, core.phoneSettings.pageLayout.marginsSides)
+        assertEquals(60, core.phoneSettings.brightness)
         assertEquals(expected, session.settingsChanges)
 
-        viewModel.setLineSpacing(140)
+        viewModel.stepFontSize(1)
         advanceUntilIdle()
         expected += 1
-        assertEquals(140, core.phoneSettings.typography.lineSpacing)
+        assertEquals(15f, core.phoneSettings.typography.sizePt, "below the coarse step the engine steps by 1")
+        assertEquals(expected, session.settingsChanges)
+
+        viewModel.setFontSize(24f)
+        advanceUntilIdle()
+        expected += 1
+        viewModel.stepFontSize(1)
+        advanceUntilIdle()
+        expected += 1
+        assertEquals(26f, core.phoneSettings.typography.sizePt, "from 24 up the engine steps by 2")
         assertEquals(expected, session.settingsChanges)
         assertEquals(expected, core.settingsUpdates.size)
         assertEquals("phone", core.phoneSettings.language, "other settings stay as they were")
@@ -609,6 +619,53 @@ class ReaderViewModelTest {
         advanceUntilIdle()
         assertEquals(expected, session.settingsChanges)
         assertEquals(expected, core.settingsUpdates.size)
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun textPreviewsShowOnlyTheNewestRequestAndDropWithTheLayout() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val viewModel = ReaderViewModel(core, FakePageDecoder(), FakeSharing())
+        val session = open(core, viewModel)
+        advanceUntilIdle()
+        fun pixels() = PagePixels(1, 1, byteArrayOf(0, 0, 0, -1))
+
+        val first = assertNotNull(viewModel.previewTypography(core.phoneSettings.typography))
+        session.emit(ReaderEvent.Preview(first, pixels()))
+        advanceUntilIdle()
+        assertEquals(first, viewModel.state.value.textPreview?.requestId)
+
+        // The newest request wins; an older image arriving late is ignored.
+        val second = assertNotNull(viewModel.previewTypography(core.phoneSettings.typography.copy(weight = 600)))
+        session.emit(ReaderEvent.Preview(first, pixels()))
+        advanceUntilIdle()
+        assertEquals(first, viewModel.state.value.textPreview?.requestId, "an older image is ignored")
+        session.emit(ReaderEvent.Preview(second, pixels()))
+        advanceUntilIdle()
+        assertEquals(second, viewModel.state.value.textPreview?.requestId)
+
+        // Ending a preview drops the image and ignores anything still in flight.
+        viewModel.endPreview()
+        advanceUntilIdle()
+        assertEquals(1, session.endPreviewCalls)
+        assertNull(viewModel.state.value.textPreview)
+        session.emit(ReaderEvent.Preview(second, pixels()))
+        advanceUntilIdle()
+        assertNull(viewModel.state.value.textPreview, "an image after the end is ignored")
+
+        // A real layout (a save, a cancel, or Rust ending it on leave) drops it.
+        val third = assertNotNull(viewModel.previewTypography(core.phoneSettings.typography))
+        session.emit(ReaderEvent.Preview(third, pixels()))
+        advanceUntilIdle()
+        assertNotNull(viewModel.state.value.textPreview)
+        session.layout.value = session.layout.value?.copy(generation = 2)
+        advanceUntilIdle()
+        assertNull(viewModel.state.value.textPreview)
+
+        // A fixed book has no text preview; the caller then saves without one.
+        session.layout.value = session.layout.value?.copy(fixed = true)
+        advanceUntilIdle()
+        assertNull(viewModel.previewTypography(core.phoneSettings.typography))
         viewModel.viewModelScope.cancel()
     }
 

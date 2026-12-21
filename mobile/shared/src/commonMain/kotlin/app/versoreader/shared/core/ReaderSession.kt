@@ -83,6 +83,21 @@ interface ReaderSession {
     /** The saved settings changed: a new [layout] follows when they touch the page. */
     fun settingsChanged()
 
+    /**
+     * Lays the current passage out with unsaved text settings and returns the
+     * request id the [ReaderEvent.Preview] carrying its pixels will have; the
+     * newest request wins. Null on fixed pages, before the first page, or when
+     * the book can't lay out in part: the caller then saves without a preview.
+     * Nothing of a preview is presented, cached or saved.
+     */
+    suspend fun previewTypography(typography: TypographySettings): Long?
+
+    /**
+     * Ends a preview without saving, leaving the reader on the page and layout
+     * it had. Saving the settings instead relayouts at the same anchor.
+     */
+    fun endPreview()
+
     /** The app switched between light and dark (including black) mode without saving settings. */
     fun setAppDark(dark: Boolean)
 
@@ -485,6 +500,13 @@ enum class ReaderFailure {
 sealed interface ReaderEvent {
     /** The current page's reading furniture values changed. */
     data class Chrome(val chrome: ReaderChrome) : ReaderEvent
+
+    /**
+     * The current passage laid out with unsaved text settings, in answer to
+     * [ReaderSession.previewTypography] and carrying its [requestId]. A preview
+     * is never presented, cached or saved: it changes nothing of the reader.
+     */
+    data class Preview(val requestId: Long, val pixels: PagePixels) : ReaderEvent
 
     /** A page beside the shown one is drawn. */
     data class NeighbourReady(val page: ReaderPage) : ReaderEvent

@@ -67,6 +67,7 @@ import app.versoreader.shared.core.ReaderContents
 import app.versoreader.shared.core.ReaderLayout
 import app.versoreader.shared.core.ReaderPage
 import app.versoreader.shared.core.ReadingDirection
+import app.versoreader.shared.core.TextSettingsLimits
 import app.versoreader.shared.core.Theme
 import app.versoreader.shared.design.VersoIcons as DesignIcons
 import app.versoreader.shared.design.PaperPreviewChoices
@@ -86,6 +87,8 @@ internal fun ReaderSheetsHost(
     sheet: ReaderSheet,
     state: ReaderUiState,
     annotations: ReaderAnnotationUi,
+    /** The engine's ranges, steps and defaults for the quick sheet's size stepper. */
+    limits: TextSettingsLimits?,
     onDismiss: () -> Unit,
     onGoTo: () -> Unit,
     onContentsEntry: (ContentsEntry) -> Unit,
@@ -95,10 +98,10 @@ internal fun ReaderSheetsHost(
     onGoToPage: (String) -> Boolean,
     onGoToPercent: (String) -> Boolean,
     onThemeChange: (Theme) -> Unit,
-    onTypeface: () -> Unit,
     onFontSizeStep: (Int) -> Unit,
-    onMarginsChange: (Int) -> Unit,
-    onLineSpacingChange: (Int) -> Unit,
+    onBrightnessChange: (Int) -> Unit,
+    /** A brightness drag step, shown live before the value is saved on release. */
+    onBrightnessPreview: (Int) -> Unit,
     onAllSettings: () -> Unit,
     onOpenDirection: () -> Unit,
     onReadingDirection: (ReadingDirection) -> Unit,
@@ -164,11 +167,11 @@ internal fun ReaderSheetsHost(
                 settings = state.settings,
                 appDark = state.appDark,
                 fixed = state.layout?.fixed == true,
+                limits = limits,
                 onThemeChange = onThemeChange,
-                onTypeface = onTypeface,
                 onFontSizeStep = onFontSizeStep,
-                onMarginsChange = onMarginsChange,
-                onLineSpacingChange = onLineSpacingChange,
+                onBrightnessChange = onBrightnessChange,
+                onBrightnessPreview = onBrightnessPreview,
                 onAllSettings = onAllSettings,
                 onDismiss = onDismiss,
             )
@@ -787,11 +790,11 @@ private fun SettingsSheet(
     settings: PhoneSettings?,
     appDark: Boolean,
     fixed: Boolean,
+    limits: TextSettingsLimits?,
     onThemeChange: (Theme) -> Unit,
-    onTypeface: () -> Unit,
     onFontSizeStep: (Int) -> Unit,
-    onMarginsChange: (Int) -> Unit,
-    onLineSpacingChange: (Int) -> Unit,
+    onBrightnessChange: (Int) -> Unit,
+    onBrightnessPreview: (Int) -> Unit,
     onAllSettings: () -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -803,15 +806,9 @@ private fun SettingsSheet(
             .padding(bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        SheetHeader(tr("reader-settings"), onDismiss)
+        SheetHeader(tr("settings-text"), onDismiss)
         when {
-            fixed -> Text(
-                text = tr("reader-settings-fixed"),
-                style = MaterialTheme.typography.bodyLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(vertical = 8.dp),
-            )
-            settings == null -> {
+            settings == null || limits == null -> {
                 Text(
                     text = tr("reader-settings-loading"),
                     style = MaterialTheme.typography.bodyMedium,
@@ -819,14 +816,23 @@ private fun SettingsSheet(
                 )
                 LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
             }
+            fixed -> {
+                Text(
+                    text = tr("reader-settings-fixed"),
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(vertical = 8.dp),
+                )
+                BrightnessControl(settings, limits, onBrightnessChange, onBrightnessPreview)
+            }
             else -> SettingsControls(
                 settings = settings,
                 appDark = appDark,
+                limits = limits,
                 onThemeChange = onThemeChange,
-                onTypeface = onTypeface,
                 onFontSizeStep = onFontSizeStep,
-                onMarginsChange = onMarginsChange,
-                onLineSpacingChange = onLineSpacingChange,
+                onBrightnessChange = onBrightnessChange,
+                onBrightnessPreview = onBrightnessPreview,
             )
         }
         VersoRow(
@@ -837,46 +843,25 @@ private fun SettingsSheet(
     }
 }
 
+/** The quick sheet's controls, as the prototype has them: size, paper and brightness. */
 @Composable
 private fun SettingsControls(
     settings: PhoneSettings,
     appDark: Boolean,
+    limits: TextSettingsLimits,
     onThemeChange: (Theme) -> Unit,
-    onTypeface: () -> Unit,
     onFontSizeStep: (Int) -> Unit,
-    onMarginsChange: (Int) -> Unit,
-    onLineSpacingChange: (Int) -> Unit,
+    onBrightnessChange: (Int) -> Unit,
+    onBrightnessPreview: (Int) -> Unit,
 ) {
-    VersoRow(
-        title = tr("reader-settings-font"),
-        hint = settings.typography.font.ifBlank { "Lora" },
-        icon = app.versoreader.shared.design.VersoIcons.Typeface,
-        onClick = onTypeface,
-    )
     VersoStepper(
         label = tr("reader-settings-size"),
         value = settings.typography.sizePt.roundToInt(),
-        range = 6..48,
+        range = limits.size.min..limits.size.max,
         valueText = { tr("reader-settings-size-value", mapOf("size" to it.toString())) },
         decreaseLabel = tr("reader-settings-smaller"),
         increaseLabel = tr("reader-settings-larger"),
         onStep = onFontSizeStep,
-    )
-    VersoRange(
-        label = tr("reader-settings-margins"),
-        value = settings.pageLayout.marginsSides.toFloat(),
-        valueRange = 2f..20f,
-        step = 1,
-        valueText = { tr("reader-settings-margins-value", mapOf("mm" to it.roundToInt().toString())) },
-        onChange = { onMarginsChange(it.roundToInt()) },
-    )
-    VersoRange(
-        label = tr("reader-settings-line-spacing"),
-        value = settings.typography.lineSpacing.toFloat(),
-        valueRange = 90f..200f,
-        step = 5,
-        valueText = { tr("reader-settings-line-spacing-value", mapOf("percent" to it.roundToInt().toString())) },
-        onChange = { onLineSpacingChange(it.roundToInt()) },
     )
     val activeTheme = settings.readingTheme(appDark)
     val themeLabels = mapOf(
@@ -900,5 +885,24 @@ private fun SettingsControls(
         selected = activeTheme,
         label = { themeLabels.getValue(it) },
         onSelect = { theme -> if (activeTheme != theme) onThemeChange(theme) },
+    )
+    BrightnessControl(settings, limits, onBrightnessChange, onBrightnessPreview)
+}
+
+@Composable
+private fun BrightnessControl(
+    settings: PhoneSettings,
+    limits: TextSettingsLimits,
+    onBrightnessChange: (Int) -> Unit,
+    onBrightnessPreview: (Int) -> Unit,
+) {
+    VersoRange(
+        label = tr("settings-brightness"),
+        value = settings.brightness.toFloat(),
+        valueRange = limits.brightness.min.toFloat()..limits.brightness.max.toFloat(),
+        step = limits.brightness.step,
+        valueText = { tr("settings-brightness-value", mapOf("percent" to it.roundToInt().toString())) },
+        onChange = { onBrightnessChange(it.roundToInt()) },
+        onDragging = { onBrightnessPreview(it.roundToInt()) },
     )
 }

@@ -32,17 +32,20 @@ import app.versoreader.shared.core.SearchSnapshot
 import app.versoreader.shared.core.SelectionHandle
 import app.versoreader.shared.core.Sharing
 import app.versoreader.shared.core.TapZone
+import app.versoreader.shared.core.TextSettingsLimits
 import app.versoreader.shared.core.Theme
+import app.versoreader.shared.core.TypographySettings
 import app.versoreader.shared.core.VersoCore
+import app.versoreader.shared.core.next
 import app.versoreader.shared.settings.SettingsStore
+import app.versoreader.shared.settings.withBrightness
 import app.versoreader.shared.settings.withCycledFooter
 import app.versoreader.shared.settings.withFont
 import app.versoreader.shared.settings.withFontSize
-import app.versoreader.shared.settings.withLineSpacing
-import app.versoreader.shared.settings.withMargins
 import app.versoreader.shared.settings.withReadingTheme
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.coroutines.coroutineContext
+import kotlin.math.roundToInt
 import kotlin.time.TimeSource
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
@@ -60,6 +63,13 @@ import kotlinx.coroutines.launch
 
 /** A page with its decoded bitmap. */
 data class ReaderPageImage(val page: ReaderPage, val bitmap: ImageBitmap?)
+
+/**
+ * The Text page's unsaved-settings image while a control is dragged, laid out
+ * by the book thread. [requestId] matches it to the newest request: an older
+ * image never replaces a newer one.
+ */
+data class ReaderTextPreview(val requestId: Long, val bitmap: ImageBitmap?)
 
 /** A turn in progress: [from] and [to] slide across the page area. */
 data class ReaderSlide(
@@ -136,6 +146,8 @@ data class ReaderUiState(
     val settings: PhoneSettings? = null,
     /** Whether the open reader is using dark mode's saved reading paper (dark or black). */
     val appDark: Boolean = false,
+    /** The Text page's unsaved-settings image while a control is dragged; null otherwise. */
+    val textPreview: ReaderTextPreview? = null,
     val failure: ReaderFailure? = null,
     val notice: ReaderNotice? = null,
 )
@@ -156,6 +168,10 @@ class ReaderViewModel(
 ) : ViewModel() {
     private val _state = MutableStateFlow(ReaderUiState())
     val state: StateFlow<ReaderUiState> = _state.asStateFlow()
+
+    /** The engine's ranges, steps and defaults, for the quick sheet's size stepper. */
+    private val _limits = MutableStateFlow<TextSettingsLimits?>(null)
+    val limits: StateFlow<TextSettingsLimits?> = _limits.asStateFlow()
 
     private val annotationController = ReaderAnnotationsController(
         sharing = sharing,
@@ -224,6 +240,9 @@ class ReaderViewModel(
     private var noticeSequence = 0L
     /** Highest search snapshot id seen; older snapshots never come back. */
     private var highestSearchId = 0L
+    /** The newest text-settings preview asked for; older images are ignored. */
+    private var previewRequestId: Long? = null
+    private var previewCalls = 0L
     /** The search id currently shown in [ReaderUiState.search], or null while awaiting a new one. */
     private var activeSearchId: Long? = null
 
@@ -317,6 +336,7 @@ class ReaderViewModel(
                 }
         }
         viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) { settingsStore.load() }
+        viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) { _limits.value = core.textSettingsLimits() }
         viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
             core.lookupResults.collect(::onLookupResult)
         }
@@ -1295,11 +1315,52 @@ class ReaderViewModel(
 
     fun setFontSize(sizePt: Float) = editSettings { it.withFontSize(sizePt) }
 
-    fun stepFontSize(delta: Int) = editSettings { it.withFontSize(it.typography.sizePt + delta) }
+    /** One engine step: the coarse one once the size is high. */
+    fun stepFontSize(delta: Int) {
+        if (delta == 0) return
+        val limits = _limits.value
+        editSettings { settings ->
+            val current = settings.typography.sizePt.roundToInt()
+            settings.withFontSize((limits?.size?.next(current, delta > 0) ?: (current + delta)).toFloat())
+        }
+    }
 
-    fun setLineSpacing(lineSpacing: Int) = editSettings { it.withLineSpacing(lineSpacing) }
+    /** Dims PDFs and comics too, unlike the text settings. */
+    fun setBrightness(percent: Int) {
+        viewModelScope.launch { settingsStore.edit { it.withBrightness(percent) } }
+    }
 
-    fun setMargins(mm: Int) = editSettings { it.withMargins(mm) }
+    /**
+     * Lays the open passage out with unsaved [typography] for the Text page's
+     * preview and returns its request id; the newest request wins. Null when
+     * no book is open, it is fixed, or it can't lay out in part: the caller
+     * then saves without a preview.
+     */
+    suspend fun previewTypography(typography: TypographySettings): Long? {
+        val session = bound ?: return null
+        if (_state.value.layout?.fixed == true) return null
+        val call = ++previewCalls
+        val id = session.previewTypography(typography) ?: return null
+        // Ended, or asked again, while Rust answered.
+        if (call == previewCalls && bound === session) previewRequestId = id
+        return id
+    }
+
+    /**
+     * Ends a text-settings preview without saving, putting the reader back on
+     * the page and layout it had. Called after saving (the save's relayout
+     * drops the preview), when the saved value turned out unchanged, and when
+     * the Text page closes, so the reader is never left in a preview.
+     */
+    fun endPreview() {
+        previewCalls++
+        previewRequestId = null
+        _state.update { if (it.textPreview == null) it else it.copy(textPreview = null) }
+        val session = bound ?: return
+        // Saved settings first: their layout ends the preview by itself.
+        session.settingsChanged()
+        session.endPreview()
+    }
 
     private fun editSettings(transform: (PhoneSettings) -> PhoneSettings) {
         if (_state.value.layout?.fixed == true) return
@@ -1619,6 +1680,7 @@ class ReaderViewModel(
         bound = null
         activeSearchId = null
         highestSearchId = 0
+        previewRequestId = null
         pendingLongPress = null
         pendingLinkTap = null
         covered = false
@@ -1670,6 +1732,7 @@ class ReaderViewModel(
                 viewer = null,
                 contents = null,
                 notice = null,
+                textPreview = null,
             )
         }
     }
@@ -1687,6 +1750,7 @@ class ReaderViewModel(
                 val target = slide?.to?.page ?: current?.page ?: return
                 if (event.page.generation == target.generation) requestNeighbours(session, target)
             }
+            is ReaderEvent.Preview -> onTextPreview(session, event)
             is ReaderEvent.OpenFailed -> {
                 platform.logDebug("Reader", "open failed: ${event.reason} (${event.detail})")
                 activeSearchId = null
@@ -1800,6 +1864,28 @@ class ReaderViewModel(
         }
     }
 
+    /**
+     * A preview image from the book thread. Only the newest request's image is
+     * shown: an older one arriving after a save, a cancel or a newer request
+     * must never replace it.
+     */
+    private fun onTextPreview(session: ReaderSession, event: ReaderEvent.Preview) {
+        if (event.requestId != previewRequestId) return
+        val id = event.requestId
+        viewModelScope.launch {
+            val decoded = try {
+                platform.decodePage(event.pixels)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                platform.logDebug("Reader", "decoding a text preview failed: $e")
+                null
+            }
+            if (bound !== session || previewRequestId != id) return@launch
+            _state.update { it.copy(textPreview = ReaderTextPreview(id, decoded?.bitmap)) }
+        }
+    }
+
     private fun onImage(session: ReaderSession, image: ReaderImage) {
         if (_state.value.viewer == null) return
         val token = viewerToken
@@ -1868,6 +1954,9 @@ class ReaderViewModel(
             neighbourPrev = null
             neighbourNext = null
             presented = null
+            // A preview belongs to the layout it was asked for; a real layout
+            // (a save, a cancel or Rust ending it on leave) drops it.
+            previewRequestId = null
             publishNeighbours()
             _state.update {
                 it.copy(
@@ -1877,6 +1966,7 @@ class ReaderViewModel(
                     next = null,
                     footnote = null,
                     viewer = null,
+                    textPreview = null,
                 )
             }
             releaseViewer(oldViewer)

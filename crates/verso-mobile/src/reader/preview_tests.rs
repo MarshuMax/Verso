@@ -172,3 +172,34 @@ fn a_fixed_book_has_no_text_preview() {
     session.end_preview().unwrap();
     assert!(session.pixels(page.generation, page.page, page.part).unwrap().is_some(), "the page is untouched");
 }
+
+/// Saving after a preview lands on the page holding the passage, as a jump to
+/// it would, whether or not the preview was ended first.
+#[test]
+fn saving_after_a_preview_keeps_the_passage_on_the_page() {
+    let shelf = Shelf::new(&["dictionary-words.epub"]);
+    let session = shelf.open("dictionary-words.epub");
+    laid_out(&session);
+    for (step, spacing) in [165, 120, 150, 100].into_iter().enumerate() {
+        assert!(session.turn(true).unwrap());
+        wait(&session, |event| matches!(event, ReaderEvent::Page { .. }));
+        let anchor = session.state.lock_unpoisoned().anchor.clone();
+
+        let mut settings = shelf.app.settings().unwrap();
+        settings.typography.line_spacing = spacing;
+        let id = session.preview_typography(settings.typography.clone()).unwrap().expect("the book lays out in part");
+        wait(&session, |event| matches!(event, ReaderEvent::Preview { request_id, .. } if *request_id == id));
+        if step % 2 == 0 {
+            session.end_preview().unwrap();
+        }
+        shelf.app.update_settings(settings).unwrap();
+        assert!(session.settings_changed().unwrap());
+        let generation = session.state.lock_unpoisoned().cache.generation;
+        wait(&session, |event| matches!(event, ReaderEvent::Page { page } if page.generation == generation));
+        let landed = session.state.lock_unpoisoned().target;
+
+        session.go_to_position(anchor.0.clone()).unwrap();
+        wait(&session, |event| matches!(event, ReaderEvent::Page { .. }));
+        assert_eq!(landed, session.state.lock_unpoisoned().target, "at {spacing}%");
+    }
+}
