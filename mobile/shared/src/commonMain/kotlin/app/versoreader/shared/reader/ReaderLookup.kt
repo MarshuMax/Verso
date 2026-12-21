@@ -181,8 +181,12 @@ private fun LazyListScope.lookupItems(
         LookupState.NotFound -> item {
             LookupMessage(tr("lookup-not-found", mapOf("query" to isolateBidi(result.query))))
         }
-        LookupState.NoDictionaries -> item { LookupMessageWithDictionaries(tr("lookup-missing"), onOpenDictionaries) }
-        LookupState.Disabled -> item { LookupMessageWithDictionaries(tr("lookup-disabled"), onOpenDictionaries) }
+        LookupState.NoDictionaries -> item {
+            LookupMessageWithDictionaries(tr("lookup-missing"), tr("lookup-download-dictionary"), onOpenDictionaries)
+        }
+        LookupState.Disabled -> item {
+            LookupMessageWithDictionaries(tr("lookup-disabled"), tr("lookup-manage-dictionaries"), onOpenDictionaries)
+        }
         LookupState.Error -> item {
             LookupMessage(
                 when (result.error) {
@@ -208,10 +212,10 @@ private fun LookupProgress(text: String) {
 
 /** A message that points at the Dictionaries screen, with a button that opens it. */
 @Composable
-private fun LookupMessageWithDictionaries(text: String, onOpenDictionaries: () -> Unit) {
+private fun LookupMessageWithDictionaries(text: String, buttonLabel: String, onOpenDictionaries: () -> Unit) {
     Column {
         LookupMessage(text)
-        TextButton(onClick = onOpenDictionaries) { Text(tr("dictionaries-title")) }
+        TextButton(onClick = onOpenDictionaries) { Text(buttonLabel) }
     }
 }
 

@@ -264,6 +264,21 @@ object VersoIcons {
         "M3 16v3a2 2 0 0 0 2 2h3",
         "M16 21h3a2 2 0 0 0 2-2v-3",
     )
+    val Download = outline(
+        "Download",
+        "M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4",
+        "m7 10 5 5 5-5",
+        "M12 15V3",
+    )
+    val Grip = outline(
+        "GripVertical",
+        "M9 5h.01",
+        "M9 12h.01",
+        "M9 19h.01",
+        "M15 5h.01",
+        "M15 12h.01",
+        "M15 19h.01",
+    )
 
     private fun outline(name: String, vararg paths: String): ImageVector = icon(name, paths.toList())
 

@@ -1,49 +1,74 @@
 package app.versoreader.shared.dictionaries
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import app.versoreader.shared.core.PackCategory
 import app.versoreader.shared.core.PackError
 import app.versoreader.shared.core.PackInfo
 import app.versoreader.shared.core.PackKind
 import app.versoreader.shared.core.PackStep
+import app.versoreader.shared.design.Layout
+import app.versoreader.shared.design.VersoButton
+import app.versoreader.shared.design.VersoConfirmation
+import app.versoreader.shared.design.VersoIcons
+import app.versoreader.shared.design.VersoRow
+import app.versoreader.shared.design.VersoScreenHeader
+import app.versoreader.shared.design.VersoSection
+import app.versoreader.shared.design.VersoSheet
+import app.versoreader.shared.design.showUndo
 import app.versoreader.shared.i18n.LocalStrings
 import app.versoreader.shared.i18n.isolateBidi
 import app.versoreader.shared.i18n.tr
 import app.versoreader.shared.imports.MessageSpec
-import app.versoreader.shared.ui.VersoIcons
 
-/** What the Dictionaries screen asks of its view model. */
+/** What the Dictionaries screens ask of their view model. */
 class DictionariesActions(
     val onBack: () -> Unit,
     val onRefresh: () -> Unit,
@@ -52,144 +77,209 @@ class DictionariesActions(
     val onAskRemove: (String) -> Unit,
     val onConfirmRemove: () -> Unit,
     val onDismissRemove: () -> Unit,
+    val onUndoRemove: () -> Unit,
+    val onUndoDismissed: () -> Unit,
     val onSetEnabled: (String, Boolean) -> Unit,
+    val onMove: (String, Int) -> Unit,
+    val onSearchDownloads: (String) -> Unit,
     val onNoticeShown: () -> Unit,
+    /** The group the open book should look up in. */
+    val onChooseBookSet: (String) -> Unit,
+    val onOpenGroup: (String) -> Unit,
+    val onCloseGroup: () -> Unit,
+    val onCreateGroup: (String) -> Unit,
+    val onRenameGroup: (String, String) -> Unit,
+    val onDeleteGroup: (String) -> Unit,
+    val onSetGroupEnabled: (String, String, Boolean) -> Unit,
+    val onMoveGroup: (String, String, Int) -> Unit,
+    val onResetGroupOrder: (String) -> Unit,
 )
 
-/** Installed dictionaries (switch on or off, remove) and the catalog's packs to download. */
-@OptIn(ExperimentalMaterial3Api::class)
+/** The dictionary id of the core's main list, which is not a group to edit. */
+internal const val MAIN_DICTIONARY_SET = "default"
+
+/**
+ * The management page: the book's group when opened from the reader, the
+ * installed dictionaries in their one order, the groups, and the catalog's
+ * downloads, searchable and grouped by what they explain.
+ */
 @Composable
 fun DictionariesScreen(state: DictionariesUiState, actions: DictionariesActions) {
-    val snackbar = remember { SnackbarHostState() }
     val strings = LocalStrings.current
-    LaunchedEffect(state.notice) {
-        val notice = state.notice ?: return@LaunchedEffect
-        val spec = manageErrorSpec(notice)
-        snackbar.showSnackbar(strings.fmt(spec.id, spec.args))
-        actions.onNoticeShown()
+    val snackbar = rememberDictionariesSnackbar(state, actions)
+    LaunchedEffect(state.removed?.id) {
+        val removed = state.removed ?: return@LaunchedEffect
+        val message = strings.fmt("dictionaries-removed", mapOf("name" to isolateBidi(removed.name)))
+        if (snackbar.showUndo(message, strings.t("common-undo"))) {
+            actions.onUndoRemove()
+        } else {
+            actions.onUndoDismissed()
+        }
     }
+    var creatingGroup by rememberSaveable { mutableStateOf(false) }
+    var choosingBookGroup by rememberSaveable { mutableStateOf(false) }
     Scaffold(
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         snackbarHost = { SnackbarHost(snackbar) },
-        topBar = {
-            TopAppBar(
-                title = { Text(tr("dictionaries-title")) },
-                navigationIcon = {
-                    IconButton(onClick = actions.onBack) {
-                        Icon(VersoIcons.ArrowBack, contentDescription = tr("library-back"))
-                    }
-                },
-            )
-        },
     ) { padding ->
-        LazyColumn(
-            modifier = Modifier.fillMaxSize().padding(padding),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-            item(key = "installed-header") { SectionHeader(tr("dictionaries-installed")) }
-            if (state.installed.isEmpty()) {
-                item(key = "installed-empty") { Note(tr("dictionaries-none-installed")) }
-            }
-            items(state.installed, key = { it.key }) { entry ->
-                InstalledRow(entry, actions)
-                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
-            }
-            item(key = "available-header") { SectionHeader(tr("dictionaries-available")) }
-            catalogStatus(state, actions)
-            items(state.available, key = { "pack:" + it.pack.id }) { offered ->
-                AvailableRow(offered.pack, offered.job, actions)
-                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+        BoxWithConstraints(Modifier.fillMaxSize().padding(padding).statusBarsPadding()) {
+            val gutter = Layout.gutter(maxWidth)
+            Column(Modifier.fillMaxSize()) {
+                VersoScreenHeader(
+                    title = tr("dictionaries-title"),
+                    backLabel = tr("library-back"),
+                    onBack = actions.onBack,
+                )
+                LazyColumn(
+                    modifier = Modifier.fillMaxWidth().weight(1f),
+                    contentPadding = PaddingValues(start = gutter, end = gutter, bottom = 24.dp),
+                ) {
+                    val book = state.bookId
+                    if (book != null) {
+                        item(key = "book-group") {
+                            val current = state.groups.firstOrNull { it.id == state.bookSetId }?.name
+                                ?: tr("dictionaries-book-group-auto")
+                            VersoRow(
+                                title = tr("dictionaries-book-group"),
+                                hint = current,
+                                showArrow = true,
+                            ) { choosingBookGroup = true }
+                        }
+                    }
+                    item(key = "installed-header") { VersoSection(tr("dictionaries-installed")) }
+                    if (state.installed.isEmpty()) {
+                        item(key = "installed-empty") { Note(tr("dictionaries-none-installed")) }
+                    } else {
+                        item(key = "installed") { InstalledList(state.installed, actions) }
+                        item(key = "installed-note") { Note(tr("dictionaries-order-note")) }
+                    }
+                    item(key = "groups-header") { VersoSection(tr("dictionaries-groups")) }
+                    val groups = state.groups.filter { it.id != MAIN_DICTIONARY_SET }
+                    items(groups, key = { "group:" + it.id }) { group ->
+                        VersoRow(
+                            title = group.name,
+                            hint = groupSummary(group).ifEmpty { tr("dictionaries-group-empty") },
+                            icon = VersoIcons.BookA,
+                        ) { actions.onOpenGroup(group.id) }
+                    }
+                    item(key = "group-new") {
+                        VersoRow(
+                            title = tr("dictionaries-group-new"),
+                            icon = VersoIcons.Plus,
+                            showArrow = true,
+                        ) { creatingGroup = true }
+                    }
+                    item(key = "downloads-header") { VersoSection(tr("dictionaries-available")) }
+                    item(key = "downloads-search") {
+                        DownloadSearchField(state.downloadQuery, actions.onSearchDownloads)
+                    }
+                    catalogStatus(state, actions)
+                    state.downloads.forEach { group ->
+                        item(key = "category:" + group.category.name) { CategoryHeading(group.category) }
+                        items(group.packs, key = { "pack:" + it.pack.id }) { offered ->
+                            AvailableRow(offered.pack, offered.job, actions)
+                        }
+                    }
+                }
             }
         }
     }
-    val removing = state.confirmRemove
-    if (removing != null) {
-        AlertDialog(
-            onDismissRequest = actions.onDismissRemove,
-            title = { Text(tr("dictionaries-remove-title")) },
-            text = { Text(tr("dictionaries-remove-body", mapOf("name" to isolateBidi(removing.name)))) },
-            confirmButton = { TextButton(onClick = actions.onConfirmRemove) { Text(tr("dictionaries-remove")) } },
-            dismissButton = { TextButton(onClick = actions.onDismissRemove) { Text(tr("common-cancel")) } },
+    state.confirmRemove?.let { pack ->
+        VersoConfirmation(
+            title = tr("dictionaries-remove-title"),
+            message = tr("dictionaries-remove-body", mapOf("name" to isolateBidi(pack.name))),
+            confirmLabel = tr("dictionaries-remove"),
+            cancelLabel = tr("common-cancel"),
+            onDismiss = actions.onDismissRemove,
+            onConfirm = actions.onConfirmRemove,
+        )
+    }
+    if (choosingBookGroup) {
+        BookGroupDialog(
+            groups = state.groups,
+            chosen = state.bookSetId,
+            onChoose = {
+                choosingBookGroup = false
+                actions.onChooseBookSet(it)
+            },
+            onDismiss = { choosingBookGroup = false },
+        )
+    }
+    if (creatingGroup) {
+        GroupNameSheet(
+            title = tr("dictionaries-group-new"),
+            placeholder = tr("dictionaries-group-name"),
+            confirmLabel = tr("dictionaries-group-create"),
+            taken = { name -> state.groups.any { it.name.equals(name, ignoreCase = true) } },
+            onConfirm = {
+                creatingGroup = false
+                actions.onCreateGroup(it)
+            },
+            onDismiss = { creatingGroup = false },
         )
     }
 }
 
-private fun androidx.compose.foundation.lazy.LazyListScope.catalogStatus(
-    state: DictionariesUiState,
+/** The one ordered list: enabled dictionaries first, each movable while it answers. */
+@Composable
+private fun InstalledList(entries: List<InstalledEntry>, actions: DictionariesActions) {
+    val drag = remember { DragReorder() }
+    // Only enabled, readable dictionaries can move; the core keeps them first.
+    val movable = entries.takeWhile { it.enabled && it.dictionaryId != null }.size
+    val bounds = 0 until movable
+    Column(Modifier.fillMaxWidth()) {
+        entries.forEachIndexed { index, entry ->
+            InstalledRow(
+                entry = entry,
+                drag = drag,
+                index = index,
+                bounds = bounds,
+                onMove = { from, to -> actions.onMove(requireNotNull(entries[from].dictionaryId), to) },
+                actions = actions,
+            )
+        }
+    }
+}
+
+@Composable
+private fun InstalledRow(
+    entry: InstalledEntry,
+    drag: DragReorder,
+    index: Int,
+    bounds: IntRange,
+    onMove: (Int, Int) -> Unit,
     actions: DictionariesActions,
 ) {
-    if (!state.catalogLoaded && state.fetching) {
-        item(key = "catalog-loading") {
-            Row(
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-                Text(tr("dictionaries-loading"), color = MaterialTheme.colorScheme.onSurfaceVariant)
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .reorderRow(drag, index)
+            .padding(vertical = 4.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            if (index in bounds) {
+                ReorderHandle(
+                    drag = drag,
+                    index = index,
+                    bounds = bounds,
+                    label = tr("dictionaries-reorder", mapOf("name" to isolateBidi(entry.name))),
+                    moveUpLabel = tr("dictionaries-move-up"),
+                    moveDownLabel = tr("dictionaries-move-down"),
+                    onMove = onMove,
+                    modifier = Modifier.size(Layout.touchTarget),
+                )
+            } else {
+                Spacer(Modifier.size(Layout.touchTarget))
             }
-        }
-    }
-    val error = state.catalogError
-    if (error != null && !state.fetching) {
-        item(key = "catalog-error") {
-            Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
-                ErrorText(packErrorSpec(error))
-                TextButton(onClick = actions.onRefresh) { Text(tr("dictionaries-retry")) }
-            }
-        }
-    } else if (state.catalogLoaded && state.available.isEmpty()) {
-        item(key = "available-empty") { Note(tr("dictionaries-none-available")) }
-    }
-}
-
-@Composable
-private fun SectionHeader(text: String) {
-    Text(
-        text = text,
-        style = MaterialTheme.typography.titleSmall,
-        color = MaterialTheme.colorScheme.primary,
-        modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 4.dp),
-    )
-}
-
-@Composable
-private fun Note(text: String) {
-    Text(
-        text = text,
-        style = MaterialTheme.typography.bodyMedium,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-    )
-}
-
-@Composable
-private fun ErrorText(spec: MessageSpec?) {
-    if (spec == null) return
-    Text(
-        text = if (spec.args.isEmpty()) tr(spec.id) else tr(spec.id, spec.args),
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.error,
-    )
-}
-
-@Composable
-private fun InstalledRow(entry: InstalledEntry, actions: DictionariesActions) {
-    Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(entry.name, style = MaterialTheme.typography.bodyLarge)
+            Column(Modifier.weight(1f).padding(end = 8.dp)) {
+                Text(entry.name, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 val detail = when {
                     entry.unreadable -> tr("dictionaries-unreadable")
                     entry.wordCount != null -> tr("dictionaries-words", entry.wordCount.toLong())
                     else -> null
                 }
                 if (detail != null) {
-                    Text(
-                        detail,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                    Text(detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
             val dictionaryId = entry.dictionaryId
@@ -199,51 +289,124 @@ private fun InstalledRow(entry: InstalledEntry, actions: DictionariesActions) {
             val packId = entry.packId
             if (packId != null && entry.job == null) {
                 IconButton(onClick = { actions.onAskRemove(packId) }) {
-                    Icon(VersoIcons.Delete, contentDescription = tr("dictionaries-remove"))
+                    Icon(VersoIcons.Trash, contentDescription = tr("dictionaries-remove"))
                 }
             }
         }
         val packId = entry.packId
         if (packId != null) {
             if (entry.updateAvailable && entry.job == null) {
-                OutlinedButton(onClick = { actions.onInstall(packId) }) { Text(tr("dictionaries-update")) }
+                OutlinedButton(
+                    onClick = { actions.onInstall(packId) },
+                    modifier = Modifier.padding(start = Layout.touchTarget),
+                ) { Text(tr("dictionaries-update")) }
             }
             JobStatus(packId, entry.job, actions)
         }
     }
 }
 
+/** One offered pack: its download action at the start, like the prototype, and its state beside it. */
 @Composable
 private fun AvailableRow(pack: PackInfo, job: PackJob?, actions: DictionariesActions) {
-    Column(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
+    val working = job is PackJob.Working || job == PackJob.Queued
+    Row(
+        modifier = Modifier.fillMaxWidth().heightIn(min = 72.dp).padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(pack.name, style = MaterialTheme.typography.bodyLarge)
-        if (pack.description.isNotBlank()) {
-            Text(
-                pack.description,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-        val languages = tr(
-            "dictionaries-languages",
-            mapOf("from" to pack.languageFrom, "to" to pack.languageTo),
-        )
-        val kind = if (pack.kind == PackKind.Thesaurus) tr("dictionaries-thesaurus") + " · " else ""
-        Text(
-            text = kind + languages + " · " + formatSize(pack.downloadBytes),
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        if (job == null || job is PackJob.Failed) {
-            Button(onClick = { actions.onInstall(pack.id) }) {
-                Text(tr(if (job is PackJob.Failed) "dictionaries-retry" else "dictionaries-download"))
+        Box(Modifier.size(Layout.touchTarget), contentAlignment = Alignment.Center) {
+            if (working) {
+                CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
+            } else {
+                IconButton(onClick = { actions.onInstall(pack.id) }) {
+                    Icon(
+                        VersoIcons.Download,
+                        contentDescription = tr(
+                            if (job is PackJob.Failed) "dictionaries-retry" else "dictionaries-download",
+                        ),
+                    )
+                }
             }
         }
-        JobStatus(pack.id, job, actions)
+        Column(
+            modifier = Modifier.weight(1f).padding(start = 4.dp, end = 4.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Text(pack.name, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            if (pack.description.isNotBlank()) {
+                Text(
+                    pack.description,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            when {
+                job is PackJob.Failed -> {
+                    ErrorText(packErrorSpec(job.error))
+                    if (job.error !is PackError.Cancelled) {
+                        Text(
+                            tr("dictionaries-failed-note"),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                job is PackJob.Working -> {
+                    Text(
+                        jobLabel(job.step),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    val step = job.step
+                    if (step is PackStep.Downloading && step.total > 0) {
+                        LinearProgressIndicator(
+                            progress = { (step.done.toFloat() / step.total).coerceIn(0f, 1f) },
+                            modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
+                        )
+                    }
+                }
+                job == PackJob.Queued -> Text(
+                    tr("dictionaries-queued"),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                else -> Text(
+                    text = packFacts(pack),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        if (working) {
+            TextButton(onClick = { actions.onCancel(pack.id) }) { Text(tr("common-cancel")) }
+        }
     }
+}
+
+/** What a pack holds: its kind, languages and download size. */
+@Composable
+private fun packFacts(pack: PackInfo): String {
+    val languages = tr(
+        "dictionaries-languages",
+        mapOf("from" to pack.languageFrom, "to" to pack.languageTo),
+    )
+    val kind = if (pack.kind == PackKind.Thesaurus) tr("dictionaries-thesaurus") + " · " else ""
+    return kind + languages + " · " + formatSize(pack.downloadBytes)
+}
+
+/** What a running job is doing, in one line. */
+@Composable
+private fun jobLabel(step: PackStep): String = when (step) {
+    PackStep.Preparing -> tr("dictionaries-preparing")
+    is PackStep.Downloading -> tr(
+        "dictionaries-downloading",
+        mapOf("done" to formatSize(step.done), "total" to formatSize(step.total)),
+    )
+    PackStep.Unpacking -> tr("dictionaries-unpacking")
+    PackStep.Installing -> tr("dictionaries-installing")
+    PackStep.Removing -> tr("dictionaries-removing")
 }
 
 /** Progress with a Cancel button for a queued or running job, or why the last one failed. */
@@ -251,7 +414,16 @@ private fun AvailableRow(pack: PackInfo, job: PackJob?, actions: DictionariesAct
 private fun JobStatus(packId: String, job: PackJob?, actions: DictionariesActions) {
     when (job) {
         null -> {}
-        is PackJob.Failed -> ErrorText(packErrorSpec(job.error))
+        is PackJob.Failed -> Column {
+            ErrorText(packErrorSpec(job.error))
+            if (job.error !is PackError.Cancelled) {
+                Text(
+                    tr("dictionaries-failed-note"),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
         PackJob.Queued -> ProgressRow(tr("dictionaries-queued"), null, packId, actions)
         is PackJob.Working -> when (val step = job.step) {
             PackStep.Preparing -> ProgressRow(tr("dictionaries-preparing"), null, packId, actions)
@@ -291,4 +463,184 @@ private fun ProgressRow(label: String, fraction: Float?, packId: String, actions
             }
         }
     }
+}
+
+private fun androidx.compose.foundation.lazy.LazyListScope.catalogStatus(
+    state: DictionariesUiState,
+    actions: DictionariesActions,
+) {
+    if (!state.catalogLoaded && state.fetching) {
+        item(key = "catalog-loading") {
+            Row(
+                modifier = Modifier.padding(vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                Text(tr("dictionaries-loading"), color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+    }
+    val error = state.catalogError
+    if (error != null && !state.fetching) {
+        item(key = "catalog-error") {
+            Column(modifier = Modifier.padding(vertical = 8.dp)) {
+                ErrorText(packErrorSpec(error))
+                TextButton(onClick = actions.onRefresh) { Text(tr("dictionaries-retry")) }
+            }
+        }
+    } else if (state.catalogLoaded && state.downloads.isEmpty()) {
+        item(key = "downloads-empty") {
+            val query = state.downloadQuery.trim()
+            Note(
+                if (query.isEmpty()) tr("dictionaries-none-available")
+                else tr("dictionaries-none-match", mapOf("query" to isolateBidi(query))),
+            )
+        }
+    }
+}
+
+@Composable
+private fun DownloadSearchField(query: String, onQuery: (String) -> Unit) {
+    OutlinedTextField(
+        value = query,
+        onValueChange = onQuery,
+        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+        singleLine = true,
+        placeholder = { Text(tr("dictionaries-search-placeholder")) },
+        leadingIcon = { Icon(VersoIcons.Search, contentDescription = null) },
+        trailingIcon = {
+            if (query.isNotEmpty()) {
+                IconButton(onClick = { onQuery("") }) {
+                    Icon(VersoIcons.Close, contentDescription = tr("library-search-clear"))
+                }
+            }
+        },
+    )
+}
+
+@Composable
+private fun CategoryHeading(category: PackCategory) {
+    Text(
+        text = tr(
+            when (category) {
+                PackCategory.EnglishExplanations -> "dictionaries-category-english"
+                PackCategory.ToEnglish -> "dictionaries-category-to-english"
+                PackCategory.Thesaurus -> "dictionaries-category-thesaurus"
+                PackCategory.Monolingual -> "dictionaries-category-monolingual"
+            },
+        ),
+        style = MaterialTheme.typography.titleSmall,
+        color = MaterialTheme.colorScheme.primary,
+        modifier = Modifier.padding(top = 16.dp, bottom = 4.dp),
+    )
+}
+
+@Composable
+private fun BookGroupDialog(
+    groups: List<GroupEntry>,
+    chosen: String?,
+    onChoose: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(tr("dictionaries-book-group")) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                groups.forEach { group ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = Layout.touchTarget)
+                            .selectable(
+                                selected = group.id == chosen,
+                                onClick = { onChoose(group.id) },
+                            ),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        RadioButton(selected = group.id == chosen, onClick = { onChoose(group.id) })
+                        Column(Modifier.padding(start = 8.dp, top = 10.dp, bottom = 10.dp)) {
+                            Text(group.name, style = MaterialTheme.typography.titleMedium)
+                            val hint = groupSummary(group)
+                            if (hint.isNotEmpty()) {
+                                Text(
+                                    hint,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text(tr("common-done")) } },
+    )
+}
+
+/** The name sheet shared by New group and Rename group, with its own checks. */
+@Composable
+internal fun GroupNameSheet(
+    title: String,
+    placeholder: String,
+    confirmLabel: String,
+    initial: String = "",
+    taken: (String) -> Boolean,
+    onConfirm: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var name by rememberSaveable(title) { mutableStateOf(initial) }
+    var attempted by rememberSaveable(title) { mutableStateOf(false) }
+    val trimmed = name.trim()
+    val error = when {
+        trimmed.isEmpty() -> "dictionaries-group-error-empty"
+        taken(trimmed) -> "dictionaries-group-name-taken"
+        else -> null
+    }
+    // An empty name only complains once the user has tried to make one.
+    val shown = error?.takeIf { attempted || trimmed.isNotEmpty() }
+    val submit = {
+        if (error == null) onConfirm(trimmed) else attempted = true
+    }
+    VersoSheet(title = title, closeLabel = tr("common-close"), onDismiss = onDismiss) {
+        OutlinedTextField(
+            value = name,
+            onValueChange = { name = it },
+            modifier = Modifier.fillMaxWidth(),
+            singleLine = true,
+            placeholder = { Text(placeholder) },
+            isError = shown != null,
+            supportingText = shown?.let { id -> { Text(tr(id)) } },
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+            keyboardActions = KeyboardActions(onDone = { submit() }),
+        )
+        VersoButton(label = confirmLabel, onClick = { submit() })
+    }
+}
+
+/** The names of the dictionaries a group includes, or that it is empty. */
+internal fun groupSummary(group: GroupEntry): String {
+    val names = group.dictionaries.filter { it.enabled }.map { it.name }
+    return if (names.isEmpty()) "" else names.joinToString(", ")
+}
+
+@Composable
+internal fun Note(text: String) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(vertical = 8.dp),
+    )
+}
+
+@Composable
+private fun ErrorText(spec: MessageSpec?) {
+    if (spec == null) return
+    Text(
+        text = if (spec.args.isEmpty()) tr(spec.id) else tr(spec.id, spec.args),
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.error,
+    )
 }

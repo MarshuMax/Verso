@@ -588,6 +588,12 @@ class FakeVersoCore : VersoCore {
         enabledChanges += dictionaryId to enabled
     }
 
+    val dictionaryMoves = mutableListOf<Pair<String, Int>>()
+
+    override suspend fun moveDictionary(dictionaryId: String, position: Int) {
+        dictionaryMoves += dictionaryId to position
+    }
+
     override val statsEvents = MutableSharedFlow<StatsEvent>(extraBufferCapacity = 16)
     val overviewRequests = mutableListOf<Pair<StatsSpan, Int>>()
     val bookRequests = mutableListOf<StatsBookFilter>()

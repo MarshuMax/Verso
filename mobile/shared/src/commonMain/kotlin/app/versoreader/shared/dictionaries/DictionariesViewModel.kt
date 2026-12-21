@@ -89,6 +89,8 @@ data class DictionariesUiState(
     val bookId: String? = null,
     /** The open book's group; null while its language decides. */
     val bookSetId: String? = null,
+    /** The group whose editor is open; null while the management list shows. */
+    val editingGroupId: String? = null,
     /** The installed pack waiting for the user to confirm its removal. */
     val confirmRemove: PackInfo? = null,
     /** The pack just removed, while Undo is offered. */
@@ -117,7 +119,15 @@ class DictionariesViewModel(
 
     /** Shows the screen and loads the catalog, the installed dictionaries and the book's choice. */
     fun open() {
-        _state.update { it.copy(visible = true) }
+        // A fresh view starts unfiltered, like the prototype's page.
+        _state.update {
+            it.copy(
+                visible = true,
+                editingGroupId = null,
+                downloadQuery = "",
+                downloads = downloadsFor(it.available, ""),
+            )
+        }
         viewModelScope.launch {
             val session = core.reader.value
             _state.update { it.copy(bookId = session?.bookId, bookSetId = session?.dictionarySet()) }
@@ -126,7 +136,26 @@ class DictionariesViewModel(
     }
 
     fun close() {
-        _state.update { it.copy(visible = false, confirmRemove = null, removed = null, notice = null) }
+        _state.update {
+            it.copy(
+                visible = false,
+                editingGroupId = null,
+                confirmRemove = null,
+                removed = null,
+                notice = null,
+            )
+        }
+    }
+
+    /** Opens the editor for group [id], pushed over the management list. */
+    fun openGroupEditor(id: String) {
+        if (_state.value.groups.none { it.id == id }) return
+        _state.update { it.copy(editingGroupId = id) }
+    }
+
+    /** Back to the management list from a group editor. */
+    fun closeGroupEditor() {
+        _state.update { it.copy(editingGroupId = null) }
     }
 
     fun refresh() {
@@ -173,6 +202,11 @@ class DictionariesViewModel(
 
     fun setEnabled(dictionaryId: String, enabled: Boolean) {
         viewModelScope.launch { core.setDictionaryEnabled(dictionaryId, enabled) }
+    }
+
+    /** Moves one dictionary to [position] in the main list. */
+    fun moveDictionary(dictionaryId: String, position: Int) {
+        viewModelScope.launch { core.moveDictionary(dictionaryId, position) }
     }
 
     /** What the download search looks for; an empty query shows everything offered. */
@@ -273,6 +307,9 @@ class DictionariesViewModel(
         val byId = dictionaries.associateBy { it.id }
         val groups = sets.map { set -> set.toGroup(byId) }
         val offered = catalog.orEmpty().filter { it.installedVersion == null }.map { AvailablePack(it, jobOf(it.id)) }
+        // A deleted group takes the book's choice and an open editor with it; the
+        // sets are only known once they have loaded (before that, keep the choice).
+        val known = previous.groups.isNotEmpty()
         return previous.copy(
             catalogLoaded = catalog != null,
             fetching = fetching,
@@ -281,6 +318,10 @@ class DictionariesViewModel(
             available = offered,
             groups = groups,
             downloads = downloadsFor(offered, previous.downloadQuery),
+            bookSetId = if (known) previous.bookSetId?.takeIf { id -> sets.any { it.id == id } } else previous.bookSetId,
+            editingGroupId =
+                if (known) previous.editingGroupId?.takeIf { id -> sets.any { it.id == id } }
+                else previous.editingGroupId,
         )
     }
 

@@ -55,7 +55,7 @@ internal enum class Tab(val label: String) {
 // into one destination so covered screens can't keep focus or intercept Back.
 internal enum class Destination(val depth: Int) {
     Home(0), Library(0), Notes(0), NotesBook(1), Group(1), Search(2), HomeSearch(2),
-    Stats(3), Details(3), Reader(4), Dictionaries(6), Settings(5);
+    Stats(3), Details(3), Reader(4), Dictionaries(6), DictionaryGroup(7), Settings(5);
 
     val tab: Tab? get() = when (this) {
         Home, HomeSearch -> Tab.Home
@@ -76,6 +76,8 @@ internal data class NavTarget(
     val settings: SettingsLocation? = null,
     /** Steps down the current Library tab's path; each level slides like a pushed page. */
     val libraryDepth: Int = 0,
+    /** The dictionary group whose editor is pushed over the Dictionaries screen. */
+    val dictionariesGroup: String? = null,
 ) {
     val tab: Tab? get() = destination.tab
     val page: SettingsPage? get() = settings?.page
@@ -84,6 +86,8 @@ internal data class NavTarget(
         reduced || this == next -> Motion.None
         destination == Destination.Settings && next.destination == Destination.Settings ->
             if (requireNotNull(settings).depth > requireNotNull(next.settings).depth) Motion.Pop else Motion.Push
+        destination == Destination.DictionaryGroup || next.destination == Destination.DictionaryGroup ->
+            if (next.destination == Destination.DictionaryGroup) Motion.Push else Motion.Pop
         destination == Destination.Dictionaries || next.destination == Destination.Dictionaries ->
             if (next.destination == Destination.Dictionaries) Motion.Push else Motion.Pop
         next.destination == Destination.Settings -> Motion.Push
@@ -103,10 +107,12 @@ internal fun navTarget(
     page: SettingsPage? = null,
     depth: Int = 0,
     libraryDepth: Int = 0,
+    dictionariesGroup: String? = null,
 ): NavTarget = NavTarget(
     destination,
     if (destination == Destination.Settings && page != null) SettingsLocation(page, depth) else null,
     libraryDepth,
+    dictionariesGroup,
 )
 
 internal fun settingsScrollKey(page: SettingsPage, depth: Int): String = "settings:${page.id}:$depth"
@@ -119,7 +125,10 @@ internal fun destination(
     notesBook: Boolean = false,
     /** The scoped Notes view is the surface shown, over the reader when one is live. */
     notesBookOnTop: Boolean = false,
+    /** The dictionary group whose editor is pushed over the Dictionaries screen. */
+    dictionariesGroup: String? = null,
 ): Destination = when {
+    dictionariesGroup != null -> Destination.DictionaryGroup
     dictionaries -> Destination.Dictionaries
     settings != null -> Destination.Settings
     notesBook && notesBookOnTop -> Destination.NotesBook

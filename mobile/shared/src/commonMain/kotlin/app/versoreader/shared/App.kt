@@ -66,6 +66,7 @@ import app.versoreader.shared.design.showUndo
 import app.versoreader.shared.dictionaries.DictionariesActions
 import app.versoreader.shared.dictionaries.DictionariesScreen
 import app.versoreader.shared.dictionaries.DictionariesViewModel
+import app.versoreader.shared.dictionaries.DictionaryGroupScreen
 import app.versoreader.shared.discovery.DiscoveryNotice
 import app.versoreader.shared.discovery.DiscoveryViewModel
 import app.versoreader.shared.design.VersoConfirmation
@@ -530,16 +531,19 @@ fun App(
                             homeSearch = tab == Tab.Home && homeState.search.active,
                             notesBook = notesState.scoped != null,
                             notesBookOnTop = notesState.scoped?.onTop == true,
+                            dictionariesGroup = dictionariesState.editingGroupId,
                         ),
                         settingsState.page,
                         settingsState.depth,
                         libraryState.path.size,
+                        dictionariesState.editingGroupId,
                     )
                     val importing = importState.progress != null || importState.summary != null ||
                         importState.notice != null || importState.reconnect != null
                     val modal = importing || readerState.failure != null || bookActionsState.sheet != null
                     val firstLaunchShow = firstLaunchState.show
                     val covered = modal || firstLaunchShow != false || target.destination == Destination.Dictionaries ||
+                        target.destination == Destination.DictionaryGroup ||
                         target.destination.isSettings ||
                         (target.destination == Destination.NotesBook && readerState.visible)
                     SideEffect { readerViewModel.setAppScreenCovered(covered) }
@@ -684,6 +688,7 @@ fun App(
                             NavigationSurface(target, modal, onBack = {
                                 when (target.destination) {
                                     Destination.Dictionaries -> dictionariesViewModel.close()
+                                    Destination.DictionaryGroup -> dictionariesViewModel.closeGroupEditor()
                                     Destination.Settings -> settingsViewModel.back()
                                     Destination.Reader -> readerViewModel.onSystemBack()
                                     Destination.Details -> {
@@ -707,6 +712,32 @@ fun App(
                                     else -> selectTab(Tab.Home)
                                 }
                             }) { pageMotion ->
+                                val dictionariesActions = remember(dictionariesViewModel) {
+                                    DictionariesActions(
+                                        onBack = dictionariesViewModel::close,
+                                        onRefresh = dictionariesViewModel::refresh,
+                                        onInstall = dictionariesViewModel::install,
+                                        onCancel = dictionariesViewModel::cancel,
+                                        onAskRemove = dictionariesViewModel::askRemove,
+                                        onConfirmRemove = dictionariesViewModel::confirmRemove,
+                                        onDismissRemove = dictionariesViewModel::dismissRemove,
+                                        onUndoRemove = dictionariesViewModel::undoRemove,
+                                        onUndoDismissed = dictionariesViewModel::undoDismissed,
+                                        onSetEnabled = dictionariesViewModel::setEnabled,
+                                        onMove = dictionariesViewModel::moveDictionary,
+                                        onSearchDownloads = dictionariesViewModel::searchDownloads,
+                                        onNoticeShown = dictionariesViewModel::noticeShown,
+                                        onChooseBookSet = dictionariesViewModel::chooseBookSet,
+                                        onOpenGroup = dictionariesViewModel::openGroupEditor,
+                                        onCloseGroup = dictionariesViewModel::closeGroupEditor,
+                                        onCreateGroup = dictionariesViewModel::createGroup,
+                                        onRenameGroup = dictionariesViewModel::renameGroup,
+                                        onDeleteGroup = dictionariesViewModel::deleteGroup,
+                                        onSetGroupEnabled = dictionariesViewModel::setGroupEnabled,
+                                        onMoveGroup = dictionariesViewModel::moveGroupDictionary,
+                                        onResetGroupOrder = dictionariesViewModel::resetGroupOrder,
+                                    )
+                                }
                                 when (target.destination) {
                                     Destination.NotesBook -> {
                                         val scoped = notesState.scoped
@@ -796,22 +827,10 @@ fun App(
                                             limits = readerLimits,
                                         )
                                     }
-                                    Destination.Dictionaries -> {
-                                        val dictionariesActions = remember(dictionariesViewModel) {
-                                            DictionariesActions(
-                                                onBack = dictionariesViewModel::close,
-                                                onRefresh = dictionariesViewModel::refresh,
-                                                onInstall = dictionariesViewModel::install,
-                                                onCancel = dictionariesViewModel::cancel,
-                                                onAskRemove = dictionariesViewModel::askRemove,
-                                                onConfirmRemove = dictionariesViewModel::confirmRemove,
-                                                onDismissRemove = dictionariesViewModel::dismissRemove,
-                                                onSetEnabled = dictionariesViewModel::setEnabled,
-                                                onNoticeShown = dictionariesViewModel::noticeShown,
-                                            )
-                                        }
+                                    Destination.Dictionaries ->
                                         DictionariesScreen(state = dictionariesState, actions = dictionariesActions)
-                                    }
+                                    Destination.DictionaryGroup ->
+                                        DictionaryGroupScreen(state = dictionariesState, actions = dictionariesActions)
                                     Destination.Settings -> {
                                         val page = requireNotNull(target.page)
                                         val depth = requireNotNull(target.settings).depth

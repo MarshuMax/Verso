@@ -458,8 +458,10 @@ lookup-parts-of = Parts of “{ $query }”
 lookup-entry-no-text = This entry has no supported text definition.
 lookup-entries-omitted = [Further entries omitted]
 lookup-not-found = No definition found for “{ $query }”.
-lookup-missing = No dictionaries yet. Download one from Dictionaries.
-lookup-disabled = All dictionaries are turned off. Turn one on in Dictionaries.
+lookup-missing = No dictionaries yet. Download one to look up words offline.
+lookup-disabled = All dictionaries are turned off. Turn one on to look up words offline.
+lookup-download-dictionary = Download a dictionary
+lookup-manage-dictionaries = Manage dictionaries
 lookup-error-read = Couldn't read this entry. Try another dictionary.
 lookup-error-too-long = That text is too long to look up. Select fewer words.
 reader-highlight-style-highlight = Highlight
@@ -793,10 +795,47 @@ reader-image-loading = Loading picture
 
 dictionaries-title = Dictionaries
 dictionaries-installed = Installed
-dictionaries-available = Get more
+dictionaries-available = Available to download
 dictionaries-none-installed = No dictionaries yet. Download one below.
 dictionaries-none-available = There are no more dictionaries to download.
 dictionaries-loading = Loading the list of dictionaries…
+dictionaries-order-note = Verso shows the definition from the first dictionary that has the word.
+dictionaries-removed = { $name } removed
+dictionaries-search-placeholder = Search dictionaries
+dictionaries-none-match = No dictionaries match “{ $query }”.
+dictionaries-category-english = English explanations
+dictionaries-category-to-english = Other languages to English
+dictionaries-category-thesaurus = Thesauruses
+dictionaries-category-monolingual = Single-language dictionaries
+dictionaries-failed-note = Nothing was installed.
+dictionaries-book-group = Group for this book
+dictionaries-book-group-auto = The book’s language decides
+dictionaries-groups = Dictionary groups
+dictionaries-group-new = New group
+dictionaries-group-name = Group name
+dictionaries-group-create = Create group
+dictionaries-group-error-empty = Enter a group name.
+dictionaries-group-name-taken = Choose another name.
+dictionaries-group-rename = Rename group
+dictionaries-group-rename-save = Rename
+dictionaries-group-summary =
+    { $count ->
+        [one] { $count } dictionary
+       *[other] { $count } dictionaries
+    }
+dictionaries-group-empty = No dictionaries in it yet
+dictionaries-group-note = Use a group to look up words in some of your dictionaries. Choose it in a word’s details.
+dictionaries-group-own-order = This group has its own order.
+dictionaries-group-main-order = This group follows the order under Dictionaries until you move one here.
+dictionaries-group-reset = Use the main order
+dictionaries-group-delete = Delete group
+dictionaries-group-delete-title = Delete this group?
+dictionaries-group-delete-body = “{ $name }” will be deleted. Your dictionaries and their order stay.
+dictionaries-group-not-downloaded = Not downloaded
+dictionaries-group-turned-off = Turned off
+dictionaries-reorder = Reorder { $name }
+dictionaries-move-up = Move up
+dictionaries-move-down = Move down
 dictionaries-words =
     { $count ->
         [one] { $count } word

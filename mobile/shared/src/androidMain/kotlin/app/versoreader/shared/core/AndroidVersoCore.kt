@@ -1018,6 +1018,16 @@ class AndroidVersoCore(
         }
     }
 
+    override suspend fun moveDictionary(dictionaryId: String, position: Int) {
+        onDispatcher {
+            try {
+                dictionaryObject()?.moveDictionary(dictionaryId, position.coerceAtLeast(0).toUInt())
+            } catch (e: MobileException) {
+                VersoLog.e("VersoCore", "move_dictionary failed: $e")
+            }
+        }
+    }
+
     override suspend fun createDictionarySet(name: String): String? = onDispatcher {
         try {
             dictionaryObject()?.createDictionarySet(name)

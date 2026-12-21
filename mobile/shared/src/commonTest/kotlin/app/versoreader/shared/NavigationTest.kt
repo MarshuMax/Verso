@@ -153,6 +153,35 @@ class NavigationTest {
     }
 
     @Test
+    fun dictionariesReturnToWhereTheyWereOpenedAndTheirGroupEditorPopsBack() {
+        fun top(reader: Boolean = false, dictionaries: Boolean = false, group: String? = null, settings: SettingsPage? = null) =
+            destination(Tab.Home, false, false, false, false, reader, dictionaries, settings, dictionariesGroup = group)
+
+        // Opened from the reader: Back shows the reader again.
+        assertEquals(Destination.Dictionaries, top(reader = true, dictionaries = true))
+        assertEquals(Destination.Reader, top(reader = true, dictionaries = false))
+        // Opened from Settings: Back returns to the same page.
+        assertEquals(Destination.Dictionaries, top(dictionaries = true, settings = SettingsPage.Root))
+        assertEquals(Destination.Settings, top(dictionaries = false, settings = SettingsPage.Root))
+        // Opened from Home: Back returns Home.
+        assertEquals(Destination.Home, top(dictionaries = false))
+        // A group's editor sits over the Dictionaries screen.
+        assertEquals(Destination.DictionaryGroup, top(dictionaries = true, group = "at-sea"))
+
+        val list = navTarget(Destination.Dictionaries)
+        val editor = navTarget(Destination.DictionaryGroup, dictionariesGroup = "at-sea")
+        val settings = navTarget(Destination.Settings, SettingsPage.Root, depth = 1)
+        val reader = navTarget(Destination.Reader)
+        assertEquals(Motion.Push, list.motionTo(editor, reduced = false))
+        assertEquals(Motion.Pop, editor.motionTo(list, reduced = false))
+        assertEquals(Motion.Pop, editor.motionTo(settings, reduced = false))
+        assertEquals(Motion.Pop, editor.motionTo(reader, reduced = false))
+        assertEquals(Motion.Push, reader.motionTo(list, reduced = false))
+        assertEquals(Motion.Push, settings.motionTo(list, reduced = false))
+        assertEquals(Motion.Pop, list.motionTo(settings, reduced = false))
+    }
+
+    @Test
     fun eachLibraryPathLevelSlidesDirectionally() {
         val root = navTarget(Destination.Library)
         val one = navTarget(Destination.Group, libraryDepth = 1)

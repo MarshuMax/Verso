@@ -3,7 +3,7 @@
 
 use verso_core::device::Battery;
 use verso_core::dictionary::downloads::{InstallError, Installed, NetworkError, Status, Step};
-use verso_core::dictionary::sets::EditError;
+use verso_core::dictionary::sets::{DEFAULT, EditError};
 use verso_core::dictionary::worker::{ChangeError, DeleteError, PrefsError, Reply};
 use verso_core::download::MIN_BATTERY;
 use verso_core::net::FetchError;
@@ -35,7 +35,7 @@ pub(super) fn installed_signature(installed: &Installed) -> Vec<(String, String)
 pub(super) fn manage_reply_parts(
     reply: &Reply,
 ) -> (Vec<InstalledDictionary>, Vec<DictionarySet>, Vec<DictionaryWarning>) {
-    let dictionaries = reply
+    let mut dictionaries: Vec<InstalledDictionary> = reply
         .dictionaries
         .iter()
         .take(MAX_DICTIONARIES)
@@ -57,6 +57,21 @@ pub(super) fn manage_reply_parts(
             }
         })
         .collect();
+    // The manage worker applies the set that was edited to the catalog; the
+    // phone's main list is Default, so apply it again here, or editing a group
+    // would show that group's flags and order as the main list's.
+    if let Some(default) = reply.sets.iter().find(|set| set.id == DEFAULT) {
+        dictionaries.sort_by_key(|dictionary| {
+            default.dictionaries.iter().position(|preference| preference.id == dictionary.id).unwrap_or(usize::MAX)
+        });
+        for dictionary in &mut dictionaries {
+            dictionary.enabled = default
+                .dictionaries
+                .iter()
+                .find(|preference| preference.id == dictionary.id)
+                .is_some_and(|preference| !preference.disabled);
+        }
+    }
     let sets = reply
         .sets
         .iter()

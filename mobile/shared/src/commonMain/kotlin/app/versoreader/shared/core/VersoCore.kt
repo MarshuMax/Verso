@@ -285,6 +285,9 @@ interface VersoCore {
     /** Turns one installed dictionary on or off. */
     suspend fun setDictionaryEnabled(dictionaryId: String, enabled: Boolean)
 
+    /** Moves one installed dictionary to [position] in the main list. */
+    suspend fun moveDictionary(dictionaryId: String, position: Int)
+
     /** Creates a group named [name]; it follows the main list until customized. Returns its id. */
     suspend fun createDictionarySet(name: String): String?
 

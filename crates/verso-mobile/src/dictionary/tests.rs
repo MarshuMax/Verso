@@ -715,3 +715,62 @@ fn groups_are_created_inheriting_and_moving_one_customizes_it() {
     });
     assert_eq!(enabled(&last_packs(&events)), [alpha, beta]);
 }
+
+#[test]
+fn group_edits_leave_the_main_list_on_defaults_flags_and_order() {
+    let root = tempfile::tempdir().unwrap();
+    let store = Store::at(root.path().to_path_buf());
+    write_stardict(&root.path().join("dictionaries/a.ifo"), "Alpha", &[("a", "first")]);
+    write_stardict(&root.path().join("dictionaries/b.ifo"), "Beta", &[("b", "second")]);
+    let server = Server::start(vec![("/dictionary-catalog.json", Serve::Status(404))]);
+    let source = Source { url: server.url("/dictionary-catalog.json"), keys: Vec::new() };
+    let dictionary = Dictionary::open(store, crate::app::app_version().unwrap(), source, TestWaker::new()).unwrap();
+    dictionary.refresh().unwrap();
+    let events = wait_dictionary(&dictionary, |event| match event {
+        DictionaryEvent::Packs { packs } => packs.dictionaries.len() == 2,
+        _ => false,
+    });
+    let packs = last_packs(&events);
+    let alpha = packs.dictionaries.iter().find(|d| d.name == "Alpha").unwrap().id.clone();
+    let beta = packs.dictionaries.iter().find(|d| d.name == "Beta").unwrap().id.clone();
+    let names = |packs: &PacksSnapshot| packs.dictionaries.iter().map(|d| d.name.clone()).collect::<Vec<_>>();
+    let enabled = |packs: &PacksSnapshot| packs.dictionaries.iter().map(|d| d.enabled).collect::<Vec<_>>();
+
+    // A new group holds every dictionary turned off; the main list is untouched.
+    let set = dictionary.create_dictionary_set("At sea".into()).unwrap();
+    let events = wait_dictionary(&dictionary, |event| match event {
+        DictionaryEvent::Packs { packs } => packs.sets.iter().any(|s| s.id == set && s.dictionaries.len() == 2),
+        _ => false,
+    });
+    let packs = last_packs(&events);
+    assert_eq!(names(&packs), ["Alpha", "Beta"], "the main list keeps its order");
+    assert_eq!(enabled(&packs), [true, true], "the main list keeps its flags");
+
+    // Moving a dictionary inside the group changes only the group's order.
+    dictionary.set_group_dictionary_enabled(set.clone(), alpha.clone(), true).unwrap();
+    dictionary.set_group_dictionary_enabled(set.clone(), beta.clone(), true).unwrap();
+    dictionary.move_group_dictionary(set.clone(), beta.clone(), 0).unwrap();
+    let events = wait_dictionary(&dictionary, |event| match event {
+        DictionaryEvent::Packs { packs } => packs
+            .sets
+            .iter()
+            .any(|s| s.id == set && s.custom_order && s.dictionaries.first().is_some_and(|d| d.id == beta)),
+        _ => false,
+    });
+    let packs = last_packs(&events);
+    let group_ids = |packs: &PacksSnapshot| {
+        packs
+            .sets
+            .iter()
+            .find(|s| s.id == set)
+            .unwrap()
+            .dictionaries
+            .iter()
+            .filter(|d| d.enabled)
+            .map(|d| d.id.clone())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(group_ids(&packs), [beta.clone(), alpha.clone()], "the group moved");
+    assert_eq!(names(&packs), ["Alpha", "Beta"], "the group's move stays in the group");
+    assert_eq!(enabled(&packs), [true, true]);
+}

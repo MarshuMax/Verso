@@ -78,19 +78,28 @@ class DictionariesViewModelTest {
     }
 
     @Test
-    fun installPassesTheBatteryAndARefusalStaysOnThePack() = runTest(dispatcher) {
+    fun aFailedDownloadIsShownAndCanBeRetried() = runTest(dispatcher) {
         val core = FakeVersoCore()
         val viewModel = DictionariesViewModel(core) { battery }
         core.packs.value = snapshot(catalog = listOf(pack("en-de")))
+        viewModel.open()
         advanceUntilIdle()
         viewModel.install("en-de")
         advanceUntilIdle()
-        assertEquals(listOf("en-de" to BatteryReading(80, false)), core.installs)
 
-        val refusal = PackError.LowBattery(percent = 9, minimum = 15)
+        val refusal = PackError.NoNetwork
         core.packs.value = snapshot(catalog = listOf(pack("en-de")), failed = listOf(PackFailure("en-de", refusal)))
         advanceUntilIdle()
         assertEquals(PackJob.Failed(refusal), viewModel.state.value.available.single().job)
+
+        // The Retry button installs again, with a fresh battery reading.
+        battery = BatteryReading(percent = 60, charging = true)
+        viewModel.install("en-de")
+        advanceUntilIdle()
+        assertEquals(
+            listOf("en-de" to BatteryReading(80, false), "en-de" to BatteryReading(60, true)),
+            core.installs,
+        )
         viewModel.viewModelScope.cancel()
     }
 
@@ -119,49 +128,8 @@ class DictionariesViewModelTest {
         viewModel.viewModelScope.cancel()
     }
 
-    private fun snapshot(
-        catalog: List<PackInfo>? = emptyList(),
-        installed: List<PackInfo> = emptyList(),
-        dictionaries: List<InstalledDictionary> = emptyList(),
-        sets: List<DictionarySet> = emptyList(),
-        working: PackWorking? = null,
-        failed: List<PackFailure> = emptyList(),
-    ) = PacksSnapshot(
-        revision = 1,
-        catalog = catalog,
-        fetching = false,
-        catalogError = null,
-        installed = installed,
-        dictionaries = dictionaries,
-        sets = sets,
-        working = working,
-        queued = emptyList(),
-        failed = failed,
-    )
-
-    private fun pack(
-        id: String,
-        installedVersion: String? = null,
-        category: PackCategory = PackCategory.ToEnglish,
-        name: String = "Pack $id",
-    ) = PackInfo(
-        id = id,
-        version = "1",
-        name = name,
-        description = "",
-        kind = PackKind.Dictionary,
-        category = category,
-        languageFrom = "en",
-        languageTo = "de",
-        variant = PackVariant.Full,
-        downloadBytes = 20_000_000,
-        unpackedBytes = 60_000_000,
-        licence = "CC BY-SA",
-        installedVersion = installedVersion,
-        updateAvailable = false,
-    )
     @Test
-    fun theInstalledListKeepsTheCoreOrder() = runTest(dispatcher) {
+    fun theInstalledListKeepsTheCoreOrderAndMovesReachTheCore() = runTest(dispatcher) {
         val core = FakeVersoCore()
         val viewModel = DictionariesViewModel(core) { battery }
         val first = pack("en-first", installedVersion = "1", name = "First")
@@ -179,6 +147,10 @@ class DictionariesViewModelTest {
         advanceUntilIdle()
         assertEquals(listOf("Second", "First"), viewModel.state.value.installed.map { it.name })
         assertEquals(listOf(true, false), viewModel.state.value.installed.map { it.enabled })
+
+        viewModel.moveDictionary("b.ifo", 1)
+        advanceUntilIdle()
+        assertEquals(listOf("b.ifo" to 1), core.dictionaryMoves)
         viewModel.viewModelScope.cancel()
     }
 
@@ -241,6 +213,14 @@ class DictionariesViewModelTest {
         advanceUntilIdle()
         assertEquals(listOf("en-de"), core.undonePacks)
         assertNull(viewModel.state.value.removed)
+
+        // The Undo offer going away untouched leaves the pack removed.
+        viewModel.askRemove("en-de")
+        viewModel.confirmRemove()
+        advanceUntilIdle()
+        viewModel.undoDismissed()
+        assertNull(viewModel.state.value.removed)
+        assertTrue(core.undonePacks.size == 1)
         viewModel.viewModelScope.cancel()
     }
 
@@ -290,6 +270,86 @@ class DictionariesViewModelTest {
     }
 
     @Test
+    fun movingInOneGroupLeavesTheOthersAndTheMainListAlone() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val viewModel = DictionariesViewModel(core) { battery }
+        core.packs.value = snapshot(
+            dictionaries = listOf(
+                InstalledDictionary("a.ifo", "Alpha", null, null, enabled = true, unreadable = false),
+                InstalledDictionary("b.ifo", "Beta", null, null, enabled = true, unreadable = false),
+            ),
+            sets = listOf(
+                DictionarySet(
+                    id = "default",
+                    name = "Default",
+                    languages = emptyList(),
+                    customOrder = true,
+                    dictionaries = listOf(SetDictionary("a.ifo", true), SetDictionary("b.ifo", true)),
+                ),
+                DictionarySet(
+                    id = "at-sea",
+                    name = "At sea",
+                    languages = emptyList(),
+                    customOrder = true,
+                    dictionaries = listOf(SetDictionary("b.ifo", true), SetDictionary("a.ifo", true)),
+                ),
+                DictionarySet(
+                    id = "ashore",
+                    name = "Ashore",
+                    languages = emptyList(),
+                    customOrder = true,
+                    dictionaries = listOf(SetDictionary("a.ifo", true), SetDictionary("b.ifo", true)),
+                ),
+            ),
+        )
+        viewModel.open()
+        advanceUntilIdle()
+        viewModel.moveGroupDictionary("at-sea", "a.ifo", 0)
+        advanceUntilIdle()
+
+        // The move is the one action the core gets, addressed to that group.
+        assertEquals(listOf(Triple("at-sea", "a.ifo", 0)), core.groupMoves)
+        assertTrue(core.dictionaryMoves.isEmpty())
+
+        // The reply: only the moved group's order changes.
+        core.packs.value = snapshot(
+            dictionaries = listOf(
+                InstalledDictionary("a.ifo", "Alpha", null, null, enabled = true, unreadable = false),
+                InstalledDictionary("b.ifo", "Beta", null, null, enabled = true, unreadable = false),
+            ),
+            sets = listOf(
+                DictionarySet(
+                    id = "default",
+                    name = "Default",
+                    languages = emptyList(),
+                    customOrder = true,
+                    dictionaries = listOf(SetDictionary("a.ifo", true), SetDictionary("b.ifo", true)),
+                ),
+                DictionarySet(
+                    id = "at-sea",
+                    name = "At sea",
+                    languages = emptyList(),
+                    customOrder = true,
+                    dictionaries = listOf(SetDictionary("a.ifo", true), SetDictionary("b.ifo", true)),
+                ),
+                DictionarySet(
+                    id = "ashore",
+                    name = "Ashore",
+                    languages = emptyList(),
+                    customOrder = true,
+                    dictionaries = listOf(SetDictionary("a.ifo", true), SetDictionary("b.ifo", true)),
+                ),
+            ),
+        )
+        advanceUntilIdle()
+        val groups = viewModel.state.value.groups.associateBy { it.id }
+        assertEquals(listOf("Alpha", "Beta"), groups.getValue("at-sea").dictionaries.map { it.name })
+        assertEquals(listOf("Alpha", "Beta"), groups.getValue("ashore").dictionaries.map { it.name })
+        assertEquals(listOf("Alpha", "Beta"), viewModel.state.value.installed.map { it.name })
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
     fun choosingAGroupForTheBookReachesTheOpenSession() = runTest(dispatcher) {
         val core = FakeVersoCore()
         val session = FakeReaderSession(bookId = "book")
@@ -308,4 +368,73 @@ class DictionariesViewModelTest {
         assertEquals("at-sea", viewModel.state.value.bookSetId)
         viewModel.viewModelScope.cancel()
     }
+
+    @Test
+    fun aDeletedGroupClosesItsEditorAndClearsTheBooksChoice() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val session = FakeReaderSession(bookId = "book")
+        session.dictionarySetId = "at-sea"
+        core.reader.value = session
+        val viewModel = DictionariesViewModel(core) { battery }
+        core.packs.value = snapshot(
+            sets = listOf(
+                DictionarySet("at-sea", "At sea", emptyList(), customOrder = false, dictionaries = emptyList()),
+            ),
+        )
+        viewModel.open()
+        advanceUntilIdle()
+        viewModel.openGroupEditor("at-sea")
+        assertEquals("at-sea", viewModel.state.value.editingGroupId)
+
+        core.packs.value = snapshot(sets = emptyList())
+        advanceUntilIdle()
+        assertNull(viewModel.state.value.editingGroupId)
+        assertNull(viewModel.state.value.bookSetId)
+
+        viewModel.openGroupEditor("at-sea")
+        assertNull(viewModel.state.value.editingGroupId)
+        viewModel.viewModelScope.cancel()
+    }
+
+    private fun snapshot(
+        catalog: List<PackInfo>? = emptyList(),
+        installed: List<PackInfo> = emptyList(),
+        dictionaries: List<InstalledDictionary> = emptyList(),
+        sets: List<DictionarySet> = emptyList(),
+        working: PackWorking? = null,
+        failed: List<PackFailure> = emptyList(),
+    ) = PacksSnapshot(
+        revision = 1,
+        catalog = catalog,
+        fetching = false,
+        catalogError = null,
+        installed = installed,
+        dictionaries = dictionaries,
+        sets = sets,
+        working = working,
+        queued = emptyList(),
+        failed = failed,
+    )
+
+    private fun pack(
+        id: String,
+        installedVersion: String? = null,
+        category: PackCategory = PackCategory.ToEnglish,
+        name: String = "Pack $id",
+    ) = PackInfo(
+        id = id,
+        version = "1",
+        name = name,
+        description = "",
+        kind = PackKind.Dictionary,
+        category = category,
+        languageFrom = "en",
+        languageTo = "de",
+        variant = PackVariant.Full,
+        downloadBytes = 20_000_000,
+        unpackedBytes = 60_000_000,
+        licence = "CC BY-SA",
+        installedVersion = installedVersion,
+        updateAvailable = false,
+    )
 }
