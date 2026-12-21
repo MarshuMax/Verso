@@ -70,6 +70,7 @@ pub use paint::{
 };
 use placement::{Painted, resolve_pdf, restyle, same_checks};
 pub(in crate::document) use placement::{holds, place};
+pub use pool::PixelBuf;
 use pool::{PixelPool, pixel_bytes};
 pub(in crate::document) use render::image_reply;
 use render::{Book, render};
@@ -212,6 +213,19 @@ pub enum Command {
         /// commands `schedule` lets go first (a `Position` drops it).
         prefetch: bool,
     },
+    /// Renders one viewport-sized region of a fixed-page book at `view`,
+    /// `zoom_percent` and fractional pan `(0..=1, 0..=1)` without changing
+    /// layout generation or mutating the page cache.
+    FixedRegion {
+        generation: u64,
+        request_id: u64,
+        page: usize,
+        view: pdf::View,
+        zoom_percent: u16,
+        pan_x: f32,
+        pan_y: f32,
+        dark: bool,
+    },
     /// Draws the following pages at this `Typography::contrast`, in the
     /// same layout and generation.
     Contrast(i32),
@@ -339,6 +353,14 @@ pub enum Reply {
         map: Arc<crate::reader::TextMap>,
     },
     Page(Arc<Page>),
+    /// One viewport-sized region drawn in answer to `Command::FixedRegion`.
+    FixedRegion {
+        generation: u64,
+        request_id: u64,
+        page: usize,
+        frame: pdf::FixedFrame,
+        pixels: pool::PixelBuf,
+    },
     /// The page at the anchor in a partial layout (`Command::Layout` with
     /// `preview`): its number, position and progress belong to no full
     /// layout, so it doesn't move the reader.
@@ -1052,6 +1074,52 @@ impl EngineLoop {
                     }
                 }
             }
+            Command::FixedRegion {
+                generation: g,
+                request_id,
+                page,
+                view,
+                zoom_percent,
+                pan_x,
+                pan_y,
+                dark: req_dark,
+            } => {
+                let dark = self.dark.load(Ordering::Acquire);
+                if g == self.generation
+                    && req_dark == dark
+                    && let (Some(Book::Pdf(d)), Some(p)) = (&mut self.doc, &self.pool)
+                {
+                    let n = match self.color {
+                        ColorMode::Gray8 => 1,
+                        ColorMode::Color32 => 4,
+                    };
+                    let stride = self.dimensions.0 as usize * n;
+                    let mut pixels = p.take();
+                    match d.draw_fixed_region(
+                        page,
+                        view,
+                        zoom_percent,
+                        (pan_x, pan_y),
+                        pixels.as_mut_slice(),
+                        stride,
+                        n,
+                        dark,
+                    ) {
+                        Ok(frame) => {
+                            self.out.send(Reply::FixedRegion { generation: g, request_id, page, frame, pixels })
+                        }
+                        Err(e) => {
+                            log::warn!("fixed region page {}: {e:#}", page + 1);
+                            self.out.send(Reply::PageFailed {
+                                generation: g,
+                                number: page,
+                                part: 0,
+                                message: format!("{e:#}"),
+                            });
+                        }
+                    }
+                }
+            }
             Command::Position { generation: g, position, jump } => {
                 if g == self.generation
                     && let (Some(d), Some(p)) = (&mut self.doc, &self.pool)
@@ -1504,6 +1572,7 @@ fn schedule(
                     | Command::Hide { .. }
                     | Command::Position { .. }
                     | Command::Offset { .. }
+                    | Command::FixedRegion { .. }
                     | Command::Panel(_)
                     // Answers about the shown page: they don't move the
                     // reader, so the prefetches they overtake stay useful.
@@ -1583,6 +1652,23 @@ fn coalesce(
             Err(_) => break,
         }
     }
+    while matches!(c, Command::FixedRegion { .. }) {
+        if matches!(pending.front(), Some(Command::FixedRegion { .. })) {
+            c = pending.pop_front().unwrap();
+            continue;
+        }
+        if !pending.is_empty() {
+            break;
+        }
+        match rx.try_recv() {
+            Ok(next @ Command::FixedRegion { .. }) => c = next,
+            Ok(next) => {
+                pending.push_back(next);
+                break;
+            }
+            Err(_) => break,
+        }
+    }
     Some(c)
 }
 /// Whether the command reads or moves through the current layout (`generation`),
@@ -1591,6 +1677,7 @@ fn needs_full_layout(c: &Command, generation: u64) -> bool {
     let g = match c {
         Command::Resolve { generation, .. }
         | Command::Page { generation, .. }
+        | Command::FixedRegion { generation, .. }
         | Command::Position { generation, .. }
         | Command::Offset { generation, .. } => *generation,
         Command::Opening(r) => r.generation,

@@ -394,6 +394,7 @@ class SettingsViewModel(
 
     fun onRange(rowId: String, value: Int) {
         when (rowId) {
+            SettingIds.FixedZoom -> return setFixedView { it.copy(zoom = value.coerceIn(100, 500)) }.let {}
             SettingIds.FixedTrimLeft -> return setFixedView { it.copy(cropLeft = value.coerceIn(0, 24)) }.let {}
             SettingIds.FixedTrimRight -> return setFixedView { it.copy(cropRight = value.coerceIn(0, 24)) }.let {}
             SettingIds.FixedTrimTop -> return setFixedView { it.copy(cropTop = value.coerceIn(0, 24)) }.let {}

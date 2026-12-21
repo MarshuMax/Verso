@@ -330,6 +330,7 @@ internal object SettingIds {
     const val KeepScreenOn = "keep-screen-on"
     const val Rotation = "rotation"
     const val FixedFit = "fixed-fit"
+    const val FixedZoom = "fixed-zoom"
     const val FixedTrim = "fixed-trim"
     const val FixedTrimLeft = "fixed-left"
     const val FixedTrimRight = "fixed-right"
@@ -552,17 +553,20 @@ private fun Rotation.nameKey(): String = when (this) {
 internal fun FixedFit.settingValue(): String = when (this) {
     FixedFit.Page -> "page"
     FixedFit.Width -> "width"
+    FixedFit.Zoom -> "zoom"
 }
 
 internal fun fixedFitFromSettingValue(value: String): FixedFit? = when (value) {
     "page" -> FixedFit.Page
     "width" -> FixedFit.Width
+    "zoom" -> FixedFit.Zoom
     else -> null
 }
 
 internal fun FixedFit.nameKey(): String = when (this) {
     FixedFit.Page -> "settings-fixed-fit-page"
     FixedFit.Width -> "settings-fixed-fit-width"
+    FixedFit.Zoom -> "settings-fixed-fit-zoom"
 }
 
 internal fun FixedCrop.settingValue(): String = when (this) {
@@ -599,6 +603,22 @@ fun fixedViewRows(
             words = "settings-words-fixed-fit",
         ),
     )
+    if (view.fit == FixedFit.Zoom) {
+        add(
+            SettingRange(
+                id = SettingIds.FixedZoom,
+                name = key("settings-fixed-zoom"),
+                value = view.zoom,
+                min = 100,
+                max = 500,
+                step = 1,
+                valueKey = "settings-fixed-zoom-value",
+                valueArg = "percent",
+                words = "settings-words-fixed-zoom",
+            ),
+        )
+        add(SettingNote(id = "fixed-zoom-note", name = key("settings-fixed-zoom-note")))
+    }
     add(
         SettingChoice(
             id = SettingIds.FixedTrim,

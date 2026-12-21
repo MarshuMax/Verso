@@ -46,7 +46,7 @@ enum class ProgressLineMode { Off, Top, Bottom }
 enum class ProgressScope { Book, Chapter }
 
 /** How a fixed-page book (PDF or comic) fits the screen. */
-enum class FixedFit { Page, Width }
+enum class FixedFit { Page, Width, Zoom }
 
 /** How a fixed-page book trims its margins. */
 enum class FixedCrop { Off, Auto, Manual }
@@ -62,12 +62,15 @@ data class FixedPageView(
     /** Contrast percentage (60..180, 100 = unchanged). */
     val contrast: Int = 100,
     val invert: Boolean = false,
+    /** Zoom percentage relative to Page fit (100..500, default 180). */
+    val zoom: Int = 180,
 )
 
 /** Ranges, steps and defaults for fixed-page controls. */
 data class FixedPageLimits(
     val trim: SettingLimits,
     val contrast: SettingLimits,
+    val zoom: SettingLimits,
 )
 
 /** What page numbers the phone shows outside its bars. */

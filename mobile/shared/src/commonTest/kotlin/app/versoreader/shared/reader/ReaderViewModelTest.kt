@@ -2536,4 +2536,61 @@ class ReaderViewModelTest {
         assertEquals(false, viewModel.state.value.layout?.fixedCustomized)
         viewModel.viewModelScope.cancel()
     }
+
+    @Test
+    fun fixedZoomEventsAndGesturesDelegateAndRejectStaleGeneration() = runTest {
+        val core = FakeVersoCore()
+        val viewModel = ReaderViewModel(core, FakePageDecoder(), FakeSharing())
+        viewModel.open("pdf-book", ReaderScreen(400, 800, 160))
+        advanceUntilIdle()
+        val session = assertNotNull(core.reader.value as? FakeReaderSession)
+        val layout = assertNotNull(session.layout.value)
+        session.layout.value = layout.copy(fixed = true, fixedView = FixedPageView(fit = FixedFit.Zoom, zoom = 220))
+        advanceUntilIdle()
+
+        val stale = app.versoreader.shared.core.FixedViewport(
+            generation = layout.generation - 1,
+            page = 0,
+            baseScale = 1f,
+            scale = 2.2f,
+            pageWidth = 880f,
+            pageHeight = 1760f,
+            travelX = 480f,
+            travelY = 960f,
+            panX = 0f,
+            panY = 0f,
+            cols = 2,
+            rows = 3,
+            viewIndex = 0,
+            viewCount = 6,
+            zoom = 220,
+            canFitWidth = false,
+            drawX = 0,
+            drawY = 0,
+            drawWidth = 400,
+            drawHeight = 800,
+        )
+        session.emit(ReaderEvent.FixedViewport(stale))
+        advanceUntilIdle()
+        assertEquals(null, viewModel.state.value.fixedViewport)
+
+        val current = stale.copy(generation = layout.generation, panX = 1f, viewIndex = 1)
+        session.emit(ReaderEvent.FixedViewport(current))
+        session.emit(ReaderEvent.FixedViewStep(page = 1, view = 2, views = 6))
+        advanceUntilIdle()
+        assertEquals(current, viewModel.state.value.fixedViewport)
+        assertEquals(ReaderMessage.FixedViewStep, viewModel.state.value.notice?.message)
+        assertEquals(
+            mapOf("page" to "1", "view" to "2", "views" to "6"),
+            viewModel.state.value.notice?.args,
+        )
+
+        viewModel.setFixedPan(0.5f, 0.25f)
+        viewModel.doubleTapFixed(120f, 300f)
+        viewModel.commitFixedPinch(100f, 200f, 110f, 210f, 1.5f)
+        assertEquals(listOf(0.5f to 0.25f), session.fixedPanCalls)
+        assertEquals(listOf(120f to 300f), session.fixedDoubleTapCalls)
+        assertEquals(listOf(listOf(100f, 200f, 110f, 210f, 1.5f)), session.fixedPinchCalls)
+        viewModel.viewModelScope.cancel()
+    }
 }

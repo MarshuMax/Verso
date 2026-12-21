@@ -508,8 +508,33 @@ pub struct ReaderImage {
     pub rgba: Vec<u8>,
 }
 
+/// Current viewport geometry and fractional pan for a fixed-page book.
+#[derive(Clone, Copy, Debug, PartialEq, uniffi::Record)]
+pub struct FixedViewport {
+    pub generation: u64,
+    pub page: u32,
+    pub base_scale: f32,
+    pub scale: f32,
+    pub page_width: f32,
+    pub page_height: f32,
+    pub travel_x: f32,
+    pub travel_y: f32,
+    pub pan_x: f32,
+    pub pan_y: f32,
+    pub cols: u32,
+    pub rows: u32,
+    pub view_index: u32,
+    pub view_count: u32,
+    pub zoom: u32,
+    pub can_fit_width: bool,
+    pub draw_x: i32,
+    pub draw_y: i32,
+    pub draw_width: i32,
+    pub draw_height: i32,
+}
+
 /// Events returned by `ReaderSession::drain`.
-#[derive(Clone, Debug, PartialEq, Eq, uniffi::Enum)]
+#[derive(Clone, Debug, PartialEq, uniffi::Enum)]
 pub enum ReaderEvent {
     /// A layout is ready; its first page follows.
     Layout {
@@ -522,6 +547,16 @@ pub enum ReaderEvent {
     /// its pixels were drawn again under a higher `revision`.
     Page {
         page: ReaderPage,
+    },
+    /// Updated zoom/pan/stop geometry for the displayed fixed page.
+    FixedViewport {
+        viewport: FixedViewport,
+    },
+    /// Feedback after stepping between overlapping views within one fixed page.
+    FixedViewStep {
+        page: u32,
+        view: u32,
+        views: u32,
     },
     /// The current passage laid out with unsaved text settings, in answer to
     /// `preview_typography` and carrying its `request_id`. A preview is never

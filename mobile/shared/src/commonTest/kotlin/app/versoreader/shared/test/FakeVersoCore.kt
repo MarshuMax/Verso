@@ -295,6 +295,7 @@ class FakeVersoCore : VersoCore {
     override suspend fun fixedPageLimits(): FixedPageLimits = FixedPageLimits(
         trim = SettingLimits(min = 0, max = 24, step = 1, coarseFrom = 0, coarseStep = 1, default = 4),
         contrast = SettingLimits(min = 60, max = 180, step = 1, coarseFrom = 0, coarseStep = 1, default = 100),
+        zoom = SettingLimits(min = 100, max = 500, step = 1, coarseFrom = 100, coarseStep = 1, default = 180),
     )
 
     /** Resets like Rust: everything the reset covers goes back to the fresh install's. */

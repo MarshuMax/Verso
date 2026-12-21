@@ -65,7 +65,7 @@ impl Session {
 
     /// Whether pages turn right to left now: the book's Reading direction
     /// override, else its own direction.
-    fn turns_rtl(&self) -> bool {
+    pub(super) fn turns_rtl(&self) -> bool {
         match self.reading_direction {
             Some(PageProgression::Ltr) => false,
             Some(PageProgression::Rtl) => true,
@@ -93,6 +93,9 @@ impl Session {
             self.relayout();
         } else {
             self.announce_layout();
+            if self.fixed {
+                self.announce_fixed_viewport();
+            }
         }
         true
     }
@@ -148,6 +151,9 @@ impl Session {
         let fit_changed = self.pdf.as_ref().is_some_and(|old| old.view != next.view);
         if fit_changed {
             self.anchor = verso_core::document::pdf::position(self.target.0, 0);
+            self.fixed_state.clear_for_page(false);
+        } else {
+            self.fixed_state.clear_for_layout(true);
         }
         self.pdf_customized = true;
         self.pdf = Some(next.clone());
@@ -175,6 +181,9 @@ impl Session {
         let fit_changed = self.pdf.as_ref().is_some_and(|old| old.view != next.view);
         if fit_changed {
             self.anchor = verso_core::document::pdf::position(self.target.0, 0);
+            self.fixed_state.clear_for_page(false);
+        } else {
+            self.fixed_state.clear_for_layout(true);
         }
         self.pdf_customized = false;
         self.pdf = Some(next);
@@ -252,6 +261,7 @@ impl Session {
         }
         self.stepping = false;
         self.laying_out = true;
+        self.fixed_state.clear_for_layout(true);
         // A real layout drops previews: their replies belong to the old one.
         self.preview.clear();
         self.cache = PageCache::with_max_bytes(CACHED_PAGES * self.screen.page_bytes());
@@ -311,6 +321,7 @@ impl Session {
                 let next = now.fixed_view.to_pdf_view(self.pdf.as_ref(), false);
                 if self.pdf.as_ref().is_some_and(|old| old.view != next.view) {
                     self.anchor = verso_core::document::pdf::position(self.target.0, 0);
+                    self.fixed_state.clear_for_page(false);
                 }
                 self.pdf = Some(next);
             }

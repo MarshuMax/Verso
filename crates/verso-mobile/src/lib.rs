@@ -39,7 +39,7 @@ pub use library::{
     LibrarySnapshot, LibrarySort, LibraryStatus, LinkedBookCheck,
 };
 pub use reader::{
-    AnnotationItem, AnnotationKind, AnnotationsSnapshot, BookmarkToggle, ContentsEntry, ExclusionChange,
+    AnnotationItem, AnnotationKind, AnnotationsSnapshot, BookmarkToggle, ContentsEntry, ExclusionChange, FixedViewport,
     HighlightColor, HighlightStyle, PagePixels, ReaderChrome, ReaderContents, ReaderEvent, ReaderFailure,
     ReaderFootnote, ReaderImage, ReaderJump, ReaderLayout, ReaderPage, ReaderScreen, ReaderSelection, ReaderSession,
     ReaderTap, ReadingDirection, ReturnHistory, SearchHitMark, SearchMatch, SearchSnapshot, SelectionHandle,

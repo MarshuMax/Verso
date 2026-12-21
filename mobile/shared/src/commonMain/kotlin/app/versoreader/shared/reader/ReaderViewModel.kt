@@ -7,6 +7,7 @@ import app.versoreader.shared.core.AnnotationItem
 import app.versoreader.shared.core.ContentsEntry
 import app.versoreader.shared.core.ExclusionChange
 import app.versoreader.shared.core.FixedPageView
+import app.versoreader.shared.core.FixedViewport
 import app.versoreader.shared.core.HighlightColor
 import app.versoreader.shared.core.HighlightStyle
 import app.versoreader.shared.core.LookupError
@@ -96,10 +97,14 @@ internal const val RETURN_ON_PAGE_TURNS = 5
 enum class ReaderMessage {
     PageFailed, Failed, SaveFailed, AnnotationsLoadFailed, AnnotationsSaveFailed,
     BookmarkFailed, HighlightNotSaved, NoteNotSaved, StyleNotSaved, ExportFailed,
-    ImageFailed, ExternalLinkFailed, ReturnClosed,
+    ImageFailed, ExternalLinkFailed, ReturnClosed, FixedViewStep,
 }
 
-data class ReaderNotice(val id: Long, val message: ReaderMessage)
+data class ReaderNotice(
+    val id: Long,
+    val message: ReaderMessage,
+    val args: Map<String, String> = emptyMap(),
+)
 
 /** Why a change to what counts toward progress didn't take, shown in the Contents sheet. */
 enum class ReaderExclusionError { RefusedLast, Unavailable }
@@ -123,7 +128,10 @@ sealed interface ReaderImageViewer {
 data class ReaderUiState(
     /** The reader screen should cover the library. */
     val visible: Boolean = false,
+    /** The latest layout; null until the book is laid out. */
     val layout: ReaderLayout? = null,
+    /** Zoom/pan/stop geometry for the displayed fixed page. */
+    val fixedViewport: FixedViewport? = null,
     /** Values for the phone's persistent header, footer and progress bar. */
     val chrome: ReaderChrome? = null,
     /** The page at rest; during a slide stays on the outgoing page until the slide finishes. */
@@ -1217,6 +1225,24 @@ class ReaderViewModel(
         session.resetFixedView()
     }
 
+    fun setFixedPan(panX: Float, panY: Float) {
+        val session = bound ?: return
+        if (leaving || _state.value.layout?.fixed != true) return
+        session.setFixedPan(panX, panY)
+    }
+
+    fun doubleTapFixed(pageX: Float, pageY: Float) {
+        val session = bound ?: return
+        if (leaving || _state.value.layout?.fixed != true) return
+        session.doubleTapFixed(pageX, pageY)
+    }
+
+    fun commitFixedPinch(fromX: Float, fromY: Float, toX: Float, toY: Float, factor: Float) {
+        val session = bound ?: return
+        if (leaving || _state.value.layout?.fixed != true) return
+        session.commitFixedPinch(fromX, fromY, toX, toY, factor)
+    }
+
     fun openMore() = openSheet(ReaderSheet.More)
 
     fun openDirection() = openSheet(ReaderSheet.Direction)
@@ -2018,6 +2044,21 @@ class ReaderViewModel(
                 releaseViewer(oldViewer)
                 session.requestClose()
             }
+            is ReaderEvent.FixedViewport -> {
+                if (event.viewport.generation == _state.value.layout?.generation) {
+                    _state.update { it.copy(fixedViewport = event.viewport) }
+                }
+            }
+            is ReaderEvent.FixedViewStep -> {
+                showNotice(
+                    ReaderMessage.FixedViewStep,
+                    mapOf(
+                        "page" to event.page.toString(),
+                        "view" to event.view.toString(),
+                        "views" to event.views.toString(),
+                    ),
+                )
+            }
             is ReaderEvent.Failed -> {
                 platform.logDebug("Reader", "reader failed: ${event.detail}")
                 chapterStep = null
@@ -2178,8 +2219,8 @@ class ReaderViewModel(
         waiter.complete(Unit)
     }
 
-    private fun showNotice(message: ReaderMessage) {
-        _state.update { it.copy(notice = ReaderNotice(++noticeSequence, message)) }
+    private fun showNotice(message: ReaderMessage, args: Map<String, String> = emptyMap()) {
+        _state.update { it.copy(notice = ReaderNotice(++noticeSequence, message, args)) }
     }
 
     fun noticeShown(id: Long) {
@@ -2225,6 +2266,7 @@ class ReaderViewModel(
             _state.update {
                 it.copy(
                     layout = layout,
+                    fixedViewport = if (layout.fixed) it.fixedViewport?.takeIf { v -> v.generation == layout.generation } else null,
                     slide = null,
                     previous = null,
                     next = null,
@@ -2288,6 +2330,7 @@ class ReaderViewModel(
             publishState()
             publishNeighbours()
             presentIfSettled()
+            if (turnWaiterBefore == key) releaseTurnWaiter()
             return
         }
         val loaded = loadPageImage(session, page)

@@ -2269,6 +2269,7 @@ internal fun RustFixedPageView.toModel() = FixedPageView(
     fit = when (fit) {
         RustFixedFit.PAGE -> FixedFit.Page
         RustFixedFit.WIDTH -> FixedFit.Width
+        RustFixedFit.ZOOM -> FixedFit.Zoom
     },
     crop = when (crop) {
         RustFixedCrop.OFF -> FixedCrop.Off
@@ -2281,12 +2282,14 @@ internal fun RustFixedPageView.toModel() = FixedPageView(
     cropBottom = cropBottom.toInt(),
     contrast = contrast.toInt(),
     invert = invert,
+    zoom = zoom.toInt(),
 )
 
 internal fun FixedPageView.toRust() = RustFixedPageView(
     fit = when (fit) {
         FixedFit.Page -> RustFixedFit.PAGE
         FixedFit.Width -> RustFixedFit.WIDTH
+        FixedFit.Zoom -> RustFixedFit.ZOOM
     },
     crop = when (crop) {
         FixedCrop.Off -> RustFixedCrop.OFF
@@ -2299,11 +2302,13 @@ internal fun FixedPageView.toRust() = RustFixedPageView(
     cropBottom = cropBottom.coerceAtLeast(0).toUInt(),
     contrast = contrast.coerceAtLeast(0).toUInt(),
     invert = invert,
+    zoom = zoom.coerceAtLeast(0).toUInt(),
 )
 
 private fun RustFixedPageLimits.toModel() = FixedPageLimits(
     trim = trim.toModel(),
     contrast = contrast.toModel(),
+    zoom = zoom.toModel(),
 )
 
 private fun RustBarSettings.toModel() = BarSettings(

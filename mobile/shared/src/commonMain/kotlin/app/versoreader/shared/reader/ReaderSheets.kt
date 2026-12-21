@@ -86,6 +86,7 @@ import app.versoreader.shared.i18n.tr
 import app.versoreader.shared.settings.SettingAction
 import app.versoreader.shared.settings.SettingChoice
 import app.versoreader.shared.settings.SettingIds
+import app.versoreader.shared.settings.SettingNote
 import app.versoreader.shared.settings.SettingRange
 import app.versoreader.shared.settings.SettingSwitch
 import app.versoreader.shared.settings.fixedCropFromSettingValue
@@ -764,6 +765,7 @@ private fun ViewSheet(
                         onChange = { current ->
                             val snapped = row.snap(current)
                             when (row.id) {
+                                SettingIds.FixedZoom -> onChange(view.copy(zoom = snapped))
                                 SettingIds.FixedTrimLeft -> onChange(view.copy(cropLeft = snapped))
                                 SettingIds.FixedTrimRight -> onChange(view.copy(cropRight = snapped))
                                 SettingIds.FixedTrimTop -> onChange(view.copy(cropTop = snapped))
@@ -791,6 +793,13 @@ private fun ViewSheet(
                         enabled = row.enabled,
                         showArrow = false,
                         onClick = onReset,
+                    )
+                }
+                is SettingNote -> {
+                    Text(
+                        text = row.name.resolve(strings),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
                 else -> Unit

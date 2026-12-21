@@ -433,6 +433,7 @@ pub enum FixedFit {
     #[default]
     Page,
     Width,
+    Zoom,
 }
 
 /// How a fixed-page book trims its margins on the phone.
@@ -458,6 +459,8 @@ pub struct FixedPageView {
     /// Contrast percentage (`60..=180`, 100 = unchanged).
     pub contrast: u32,
     pub invert: bool,
+    /// Zoom percentage relative to Page fit (`100..=500`, default 180).
+    pub zoom: u32,
 }
 
 impl Default for FixedPageView {
@@ -471,6 +474,7 @@ impl Default for FixedPageView {
             crop_bottom: 4,
             contrast: 100,
             invert: false,
+            zoom: u32::from(verso_core::document::pdf::PdfView::DEFAULT_ZOOM_PERCENT),
         }
     }
 }
@@ -487,6 +491,7 @@ impl FixedPageView {
             crop_bottom: self.crop_bottom.min(max_trim),
             contrast: verso_core::document::pdf::PdfView::CONTRAST_PERCENT.clamp(self.contrast as i32) as u32,
             invert: self.invert,
+            zoom: verso_core::document::pdf::PdfView::ZOOM_PERCENT.clamp(self.zoom as i32) as u32,
         }
     }
 
@@ -500,6 +505,7 @@ impl FixedPageView {
         let view = match v.fit {
             FixedFit::Page => View::Page,
             FixedFit::Width => View::Width,
+            FixedFit::Zoom => View::Zoom,
         };
         let crop_mode = match v.crop {
             FixedCrop::Off => CropMode::Off,
@@ -520,6 +526,7 @@ impl FixedPageView {
                 bottom: v.crop_bottom as u8,
             }),
             contrast_percent: Some(v.contrast as u16),
+            zoom_percent: Some(v.zoom as u16),
             invert: v.invert,
             customized,
             boxes: existing.and_then(|e| e.boxes),
@@ -530,6 +537,7 @@ impl FixedPageView {
         use verso_core::document::pdf::{CropMode, View};
         let fit = match pdf.view {
             View::Width => FixedFit::Width,
+            View::Zoom => FixedFit::Zoom,
             _ => FixedFit::Page,
         };
         let crop = match pdf.effective_crop_mode() {
@@ -547,6 +555,7 @@ impl FixedPageView {
             crop_bottom: u32::from(manual.bottom),
             contrast: u32::from(pdf.effective_contrast_percent()),
             invert: pdf.invert,
+            zoom: u32::from(pdf.effective_zoom_percent()),
         }
         .normalize()
     }
@@ -557,12 +566,14 @@ impl FixedPageView {
 pub struct FixedPageLimits {
     pub trim: SettingLimits,
     pub contrast: SettingLimits,
+    pub zoom: SettingLimits,
 }
 
 #[uniffi::export]
 pub fn fixed_page_limits() -> FixedPageLimits {
     let d = FixedPageView::default();
     let c = verso_core::document::pdf::PdfView::CONTRAST_PERCENT;
+    let z = verso_core::document::pdf::PdfView::ZOOM_PERCENT;
     FixedPageLimits {
         trim: SettingLimits {
             min: 0,
@@ -579,6 +590,14 @@ pub fn fixed_page_limits() -> FixedPageLimits {
             coarse_from: c.coarse_from,
             coarse_step: c.coarse_step,
             default: d.contrast as i32,
+        },
+        zoom: SettingLimits {
+            min: z.min,
+            max: z.max,
+            step: z.step,
+            coarse_from: z.coarse_from,
+            coarse_step: z.coarse_step,
+            default: d.zoom as i32,
         },
     }
 }

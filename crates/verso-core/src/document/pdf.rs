@@ -113,6 +113,11 @@ const METADATA_BYTES: usize = 1024;
 /// (verse-level Bibles reach about 31,000).
 const OUTLINE_ENTRIES: usize = 50_000;
 
+/// Minimum overlap between consecutive fixed-page viewport stops (step ≤ 85% of screen).
+pub const FIXED_OVERLAP: f32 = 0.15;
+/// Upper bound on fixed-page stops per axis, matching [`MAX_SLICES`].
+const MAX_FIXED_STOPS: usize = 256;
+
 /// How a page is fit to the screen.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -127,6 +132,9 @@ pub enum View {
     /// The page in quarters that overlap by [`GRID_OVERLAP`], each fit
     /// inside the viewport, read row by row (comics only in the sheet).
     Grid,
+    /// Scaled relative to Page fit by `PdfView::zoom_percent` (`100..=500`),
+    /// panned by fractions of available travel or stepped with ≥15% overlap.
+    Zoom,
     /// A value written by a newer build: reads as [`View::Page`], so an old
     /// build keeps the book's place instead of moving its file aside.
     #[serde(other)]
@@ -280,6 +288,10 @@ pub struct PdfView {
     /// the step-based `contrast` gamma.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub contrast_percent: Option<u16>,
+    /// Percentage zoom relative to Page fit (`100..=500`, default 180) when
+    /// `view` is [`View::Zoom`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub zoom_percent: Option<u16>,
     /// Invert rendered page colors and margins (white on black).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub invert: bool,
@@ -302,6 +314,7 @@ impl Default for PdfView {
             crop_mode: None,
             manual_crop: None,
             contrast_percent: None,
+            zoom_percent: None,
             invert: false,
             customized: false,
             boxes: None,
@@ -314,6 +327,10 @@ impl PdfView {
     pub const CONTRAST: Steps = Steps::new(-3, 5, 1);
     /// Percentage gamma contrast range (0.60 to 1.80; 100 = unchanged).
     pub const CONTRAST_PERCENT: Steps = Steps::new(60, 180, 1);
+    /// Percentage zoom range relative to Page fit (`100..=500`).
+    pub const ZOOM_PERCENT: Steps = Steps::new(100, 500, 1);
+    /// Default zoom percentage when entering Zoom mode from settings.
+    pub const DEFAULT_ZOOM_PERCENT: u16 = 180;
 
     pub fn effective_crop_mode(&self) -> CropMode {
         match self.crop_mode {
@@ -339,6 +356,11 @@ impl PdfView {
             .contrast_percent
             .unwrap_or_else(|| (1.25f32.powi(Self::CONTRAST.clamp(self.contrast)) * 100.0).round() as u16);
         Self::CONTRAST_PERCENT.clamp(i32::from(raw)) as u16
+    }
+
+    pub fn effective_zoom_percent(&self) -> u16 {
+        let raw = self.zoom_percent.unwrap_or(Self::DEFAULT_ZOOM_PERCENT);
+        Self::ZOOM_PERCENT.clamp(i32::from(raw)) as u16
     }
 }
 
@@ -454,6 +476,7 @@ pub fn page_parts(
             let src = Rect::new(round(x0 * scale), round(y0 * scale), w, h);
             vec![Part { scale, src, at: Point::new((vw - w) / 2, (vh - h) / 2) }]
         }
+        View::Zoom => zoom_parts(size, crop, PdfView::DEFAULT_ZOOM_PERCENT, rtl, (vw, vh)),
         View::Width => slices(x0, y0, bw, bh, (vw, vh)),
         View::Grid => grid_cells(b, rtl)
             .iter()
@@ -479,6 +502,220 @@ pub fn page_parts(
             parts
         }
     }
+}
+
+/// Geometry for rendering one viewport-sized region of a fixed-page book at
+/// fractional pan coordinates `(0..=1, 0..=1)`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FixedFrame {
+    pub base: f32,
+    pub scale: f32,
+    pub wide: f32,
+    pub tall: f32,
+    pub dx: f32,
+    pub dy: f32,
+    pub cols: usize,
+    pub rows: usize,
+    pub src: Rect,
+    pub at: Point,
+}
+
+impl FixedFrame {
+    pub fn part(self) -> Part {
+        Part { scale: self.scale, src: self.src, at: self.at }
+    }
+
+    /// True when fitting to the viewport width makes the page larger than Page fit.
+    pub fn can_fit_width(self, vw: i32) -> bool {
+        let page_fit_w = if self.scale > 0.0 { self.wide * (self.base / self.scale) } else { 0.0 };
+        vw as f32 > page_fit_w + 1.0
+    }
+}
+
+/// Number of evenly spaced stops across `travel` pixels in a `screen`-pixel
+/// viewport so consecutive stops overlap by at least [`FIXED_OVERLAP`] (15%).
+/// Less than 1 pixel of travel is 1 stop.
+pub fn fixed_stops(travel: f32, screen: f32) -> usize {
+    if !travel.is_finite() || !screen.is_finite() || travel < 1.0 || screen <= 0.0 {
+        1
+    } else {
+        let step_max = f64::from(screen) * 0.85;
+        let extra = (f64::from(travel) / step_max).ceil().clamp(1.0, (MAX_FIXED_STOPS - 1) as f64);
+        (1 + extra as usize).min(MAX_FIXED_STOPS)
+    }
+}
+
+/// Entry pan fraction when arriving on a page while stepping `forward`.
+/// Forward enters at top-left (LTR) or top-right (RTL); backward enters at
+/// bottom-right (LTR) or bottom-left (RTL).
+pub fn fixed_entry_pan(forward: bool, rtl: bool) -> (f32, f32) {
+    let x = if forward == rtl { 1.0 } else { 0.0 };
+    let y = if forward { 0.0 } else { 1.0 };
+    (x, y)
+}
+
+/// Computes the bounded viewport region and stop grid for a fixed-page book.
+pub fn fixed_frame(
+    size: (f32, f32),
+    crop: Option<CropBox>,
+    view: View,
+    zoom_percent: u16,
+    pan: (f32, f32),
+    (vw, vh): (i32, i32),
+) -> FixedFrame {
+    let (pw, ph) = size;
+    let b = crop.filter(|b| b.valid()).unwrap_or(CropBox { left: 0.0, top: 0.0, right: 1.0, bottom: 1.0 });
+    let (x0, y0, bw, bh) = (b.left * pw, b.top * ph, (b.right - b.left) * pw, (b.bottom - b.top) * ph);
+    if !pw.is_finite()
+        || !ph.is_finite()
+        || !bw.is_finite()
+        || !bh.is_finite()
+        || !(bw > 0.0 && bh > 0.0)
+        || vw <= 0
+        || vh <= 0
+    {
+        return FixedFrame {
+            base: 1.0,
+            scale: 1.0,
+            wide: 1.0,
+            tall: 1.0,
+            dx: 0.0,
+            dy: 0.0,
+            cols: 1,
+            rows: 1,
+            src: Rect::new(0, 0, 1, 1),
+            at: Point::default(),
+        };
+    }
+    let vw64 = vw as f64;
+    let vh64 = vh as f64;
+    let bw64 = f64::from(bw);
+    let bh64 = f64::from(bh);
+    let base64 = (vw64 / bw64).min(vh64 / bh64);
+    let base = if base64.is_finite() && base64 > 0.0 { base64 } else { 1.0 };
+    let scale64 = match view {
+        View::Width => vw64 / bw64,
+        View::Zoom => base * (PdfView::ZOOM_PERCENT.clamp(i32::from(zoom_percent)) as f64 / 100.0),
+        _ => base,
+    };
+    let scale = if scale64.is_finite() && scale64 > 0.0 { scale64 } else { base };
+    let wide = bw64 * scale;
+    let tall = bh64 * scale;
+    let dx = (wide - vw64).max(0.0);
+    let dy = (tall - vh64).max(0.0);
+    let cols = fixed_stops(dx as f32, vw as f32);
+    let rows = fixed_stops(dy as f32, vh as f32);
+    let px = if pan.0.is_finite() { f64::from(pan.0.clamp(0.0, 1.0)) } else { 0.0 };
+    let py = if pan.1.is_finite() { f64::from(pan.1.clamp(0.0, 1.0)) } else { 0.0 };
+    let clamp_i32 = |v: f64| v.round().clamp((i32::MIN / 2) as f64, (i32::MAX / 2) as f64) as i32;
+    let w = wide.round().clamp(1.0, vw64) as i32;
+    let h = tall.round().clamp(1.0, vh64) as i32;
+    let src_x = clamp_i32(f64::from(x0) * scale + px * dx);
+    let src_y = clamp_i32(f64::from(y0) * scale + py * dy);
+    let at_x = ((vw64 - wide) / 2.0).max(0.0).round().clamp(0.0, (vw - w) as f64) as i32;
+    let at_y = ((vh64 - tall) / 2.0).max(0.0).round().clamp(0.0, (vh - h) as f64) as i32;
+    FixedFrame {
+        base: base as f32,
+        scale: scale as f32,
+        wide: wide as f32,
+        tall: tall as f32,
+        dx: dx as f32,
+        dy: dy as f32,
+        cols,
+        rows,
+        src: Rect::new(src_x, src_y, w, h),
+        at: Point::new(at_x, at_y),
+    }
+}
+
+/// The current 0-based reading-order stop index `(index, total)` for `pan`.
+pub fn fixed_stop_index(cols: usize, rows: usize, pan: (f32, f32), rtl: bool) -> (usize, usize) {
+    let cols = cols.max(1);
+    let rows = rows.max(1);
+    let x = if pan.0.is_finite() { pan.0.clamp(0.0, 1.0) } else { 0.0 };
+    let y = if pan.1.is_finite() { pan.1.clamp(0.0, 1.0) } else { 0.0 };
+    let logical_x = if rtl { 1.0 - x } else { x };
+    let col = ((logical_x * cols.saturating_sub(1) as f32).round() as usize).min(cols - 1);
+    let row = ((y * rows.saturating_sub(1) as f32).round() as usize).min(rows - 1);
+    (row * cols + col, cols.saturating_mul(rows))
+}
+
+/// Steps through the stop grid in reading order (`dir = +1` or `-1`).
+/// Returns `Ok((pan_x, pan_y, next_index, total))` when staying on the page,
+/// or `Err((enter_x, enter_y))` when crossing onto the adjacent page.
+pub fn fixed_step(
+    cols: usize,
+    rows: usize,
+    pan: (f32, f32),
+    dir: i32,
+    rtl: bool,
+) -> std::result::Result<(f32, f32, usize, usize), (f32, f32)> {
+    let cols = cols.max(1);
+    let rows = rows.max(1);
+    let (current, total) = fixed_stop_index(cols, rows, pan, rtl);
+    let next = current as i64 + i64::from(dir);
+    if next < 0 || next >= total as i64 {
+        return Err(fixed_entry_pan(dir > 0, rtl));
+    }
+    let next = next as usize;
+    let next_col = next % cols;
+    let next_row = next / cols;
+    let raw_x = (next_col as f32) / (cols.saturating_sub(1).max(1) as f32);
+    let next_x = if rtl { 1.0 - raw_x } else { raw_x };
+    let next_y = (next_row as f32) / (rows.saturating_sub(1).max(1) as f32);
+    Ok((next_x, next_y, next, total))
+}
+
+/// Computes `(zoom_percent, pan_x, pan_y)` when scaling from `before` by
+/// `factor` around viewport point `from` and placing that content point at `to`.
+pub fn fixed_zoom_around(
+    before: FixedFrame,
+    pan: (f32, f32),
+    viewport: (i32, i32),
+    from: (f32, f32),
+    to: (f32, f32),
+    factor: f32,
+) -> (u16, f32, f32) {
+    let (vw, vh) = (viewport.0.max(1) as f32, viewport.1.max(1) as f32);
+    let old_scale = before.scale.max(f32::EPSILON);
+    let base = before.base.max(f32::EPSILON);
+    let factor = if factor.is_finite() && factor > 0.0 { factor } else { 1.0 };
+    let ratio = (old_scale / base) * factor * 100.0;
+    let next_zoom = PdfView::ZOOM_PERCENT.clamp(ratio.round() as i32) as u16;
+    let new_scale = base * (f32::from(next_zoom) / 100.0);
+    let scale_ratio = new_scale / old_scale;
+    let new_wide = before.wide * scale_ratio;
+    let new_tall = before.tall * scale_ratio;
+    let new_dx = (new_wide - vw).max(0.0);
+    let new_dy = (new_tall - vh).max(0.0);
+    let content_x = pan.0.clamp(0.0, 1.0) * before.dx + from.0 - ((vw - before.wide) / 2.0).max(0.0);
+    let content_y = pan.1.clamp(0.0, 1.0) * before.dy + from.1 - ((vh - before.tall) / 2.0).max(0.0);
+    let next_x = if new_dx > 0.0 { ((content_x * scale_ratio - to.0) / new_dx).clamp(0.0, 1.0) } else { 0.0 };
+    let next_y = if new_dy > 0.0 { ((content_y * scale_ratio - to.1) / new_dy).clamp(0.0, 1.0) } else { 0.0 };
+    (next_zoom, next_x, next_y)
+}
+
+/// The parts of a page in [`View::Zoom`], in reading order, with at least
+/// 15% overlap between consecutive stops.
+fn zoom_parts(
+    size: (f32, f32),
+    crop: Option<CropBox>,
+    zoom_percent: u16,
+    rtl: bool,
+    viewport: (i32, i32),
+) -> Vec<Part> {
+    let first = fixed_frame(size, crop, View::Zoom, zoom_percent, (0.0, 0.0), viewport);
+    let total = first.cols.saturating_mul(first.rows).max(1);
+    let mut parts = Vec::with_capacity(total);
+    for row in 0..first.rows {
+        let py = if first.rows <= 1 { 0.0 } else { row as f32 / (first.rows - 1) as f32 };
+        for c in 0..first.cols {
+            let raw_x = if first.cols <= 1 { 0.0 } else { c as f32 / (first.cols - 1) as f32 };
+            let px = if rtl { 1.0 - raw_x } else { raw_x };
+            parts.push(fixed_frame(size, crop, View::Zoom, zoom_percent, (px, py), viewport).part());
+        }
+    }
+    parts
 }
 
 /// The Grid quarters of the cropped page `b`, in reading order: the top
@@ -1248,6 +1485,7 @@ impl PdfDocument {
         let mut view = view.unwrap_or_default();
         view.contrast = PdfView::CONTRAST.clamp(view.contrast);
         view.contrast_percent = view.contrast_percent.map(|p| PdfView::CONTRAST_PERCENT.clamp(i32::from(p)) as u16);
+        view.zoom_percent = view.zoom_percent.map(|z| PdfView::ZOOM_PERCENT.clamp(i32::from(z)) as u16);
         view.manual_crop = view.manual_crop.map(ManualCrop::clamped);
         let mut d = Self {
             pdf,
@@ -1311,6 +1549,7 @@ impl PdfDocument {
         }
         view.contrast = PdfView::CONTRAST.clamp(view.contrast);
         view.contrast_percent = view.contrast_percent.map(|p| PdfView::CONTRAST_PERCENT.clamp(i32::from(p)) as u16);
+        view.zoom_percent = view.zoom_percent.map(|z| PdfView::ZOOM_PERCENT.clamp(i32::from(z)) as u16);
         view.manual_crop = view.manual_crop.map(ManualCrop::clamped);
         self.view = view;
         self.rebuild_gamma();
@@ -1434,16 +1673,24 @@ impl PdfDocument {
         let crop = self.crop(page);
         let rtl = self.rtl();
         let detect = self.view.panels && self.comic;
+        let zoom = (self.view.view == View::Zoom).then(|| self.view.effective_zoom_percent());
         let key = (page, crop, self.view.view, detect, rtl, (self.viewport.w, self.viewport.h));
-        if let Some((k, parts)) = &self.parts_memo
+        if zoom.is_none()
+            && let Some((k, parts)) = &self.parts_memo
             && *k == key
         {
             return Ok(parts.clone());
         }
         let size = self.size(page)?;
-        let panels = if detect { self.panels(page, rtl) } else { Vec::new() };
-        let parts: Arc<[Part]> = page_parts(size, crop, self.view.view, &panels, rtl, key.5).into();
-        self.parts_memo = Some((key, parts.clone()));
+        let parts: Arc<[Part]> = if let Some(z) = zoom {
+            zoom_parts(size, crop, z, rtl, key.5).into()
+        } else {
+            let panels = if detect { self.panels(page, rtl) } else { Vec::new() };
+            page_parts(size, crop, self.view.view, &panels, rtl, key.5).into()
+        };
+        if zoom.is_none() {
+            self.parts_memo = Some((key, parts.clone()));
+        }
         Ok(parts)
     }
 
@@ -1550,10 +1797,57 @@ impl PdfDocument {
     /// `dark`: a comic's part is drawn pre-flipped, so the screen shows it
     /// as it is; a PDF's is flipped with the rest of the screen.
     fn draw_part(&mut self, out: &mut [u8], stride: usize, n: usize, dark: bool) -> Result<()> {
-        let (screen_w, screen_h) = (self.screen.0 as usize, self.screen.1 as usize);
-        ensure!(stride >= screen_w * n && out.len() >= stride * screen_h, "page buffer too small");
         let (index, _) = self.part();
         let part = self.parts(self.page)?[index];
+        self.draw_frame(self.page, part, out, stride, n, dark)
+    }
+
+    /// Computes the viewport region geometry for `page` at `view`,
+    /// `zoom_percent` and fractional `pan` (`0..=1`).
+    pub fn fixed_geometry(
+        &mut self,
+        page: usize,
+        view: View,
+        zoom_percent: u16,
+        pan: (f32, f32),
+    ) -> Result<FixedFrame> {
+        ensure!(page < self.pages, "The page is no longer in the book.");
+        let size = self.size(page)?;
+        let crop = self.crop(page);
+        Ok(fixed_frame(size, crop, view, zoom_percent, pan, (self.viewport.w, self.viewport.h)))
+    }
+
+    /// Renders a viewport-sized region of `page` at `view`, `zoom_percent` and
+    /// fractional `pan` (`0..=1`), reusing crop, contrast gamma, inversion and
+    /// dithering without mutating `self.page` or `self.part`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw_fixed_region(
+        &mut self,
+        page: usize,
+        view: View,
+        zoom_percent: u16,
+        pan: (f32, f32),
+        out: &mut [u8],
+        stride: usize,
+        n: usize,
+        dark: bool,
+    ) -> Result<FixedFrame> {
+        let frame = self.fixed_geometry(page, view, zoom_percent, pan)?;
+        self.draw_frame(page, frame.part(), out, stride, n, dark)?;
+        Ok(frame)
+    }
+
+    fn draw_frame(
+        &mut self,
+        page: usize,
+        part: Part,
+        out: &mut [u8],
+        stride: usize,
+        n: usize,
+        dark: bool,
+    ) -> Result<()> {
+        let (screen_w, screen_h) = (self.screen.0 as usize, self.screen.1 as usize);
+        ensure!(stride >= screen_w * n && out.len() >= stride * screen_h, "page buffer too small");
         ensure!(
             part.scale.is_finite()
                 && part.scale > 0.0
@@ -1583,8 +1877,8 @@ impl PdfDocument {
             (part.src.w as usize * n, part.src.h as usize),
             margin,
         );
-        let images = self.pdf.render(self.page, part.scale, part.src, n, out, offset, stride)?;
-        self.images.insert(self.page, images);
+        let images = self.pdf.render(page, part.scale, part.src, n, out, offset, stride)?;
+        self.images.insert(page, images);
         // Pictures on a gray screen are dithered to the panel's grays (the
         // whole part: MuPDF only says whether the page drew any).
         let dither = images && n == 1;
@@ -2670,6 +2964,105 @@ mod tests {
         }
         // Top-left margin pixel is opaque black when inverted.
         assert_eq!(&inverted[0..4], &[0, 0, 0, 255]);
+    }
+
+    #[test]
+    fn fixed_stops_overlap_and_edges() {
+        assert_eq!(fixed_stops(0.0, 400.0), 1);
+        assert_eq!(fixed_stops(0.99, 400.0), 1);
+        assert_eq!(fixed_stops(f32::NAN, 400.0), 1);
+        // Exact 0.85 * screen travel gives 2 stops with exactly 15% overlap.
+        assert_eq!(fixed_stops(340.0, 400.0), 2);
+        // Just over 0.85 * screen requires 3 stops so overlap stays >= 15%.
+        assert_eq!(fixed_stops(341.0, 400.0), 3);
+
+        for (travel, screen) in [(100.0, 400.0), (500.0, 400.0), (1600.0, 400.0), (1234.5, 390.0)] {
+            let stops = fixed_stops(travel, screen);
+            assert!(stops >= 2);
+            let step = travel / (stops - 1) as f32;
+            let overlap = screen - step;
+            assert!(
+                overlap + 1e-3 >= screen * FIXED_OVERLAP,
+                "travel={travel} screen={screen} stops={stops} overlap={overlap}"
+            );
+        }
+        assert!(fixed_stops(1_000_000.0, 100.0) <= MAX_FIXED_STOPS);
+    }
+
+    #[test]
+    fn fixed_step_ltr_rtl_reverse_and_every_edge() {
+        let trace = |start: (f32, f32), dir: i32, rtl: bool| {
+            let mut cur = start;
+            let mut visited = vec![cur];
+            loop {
+                match fixed_step(3, 2, cur, dir, rtl) {
+                    Ok((x, y, _, total)) => {
+                        assert_eq!(total, 6);
+                        cur = (x, y);
+                        visited.push(cur);
+                    }
+                    Err(enter) => return (visited, enter),
+                }
+            }
+        };
+        let ltr_expected = vec![(0.0, 0.0), (0.5, 0.0), (1.0, 0.0), (0.0, 1.0), (0.5, 1.0), (1.0, 1.0)];
+        let (fwd, enter_fwd) = trace((0.0, 0.0), 1, false);
+        assert_eq!(fwd, ltr_expected);
+        assert_eq!(enter_fwd, (0.0, 0.0));
+
+        let (rev, enter_rev) = trace((1.0, 1.0), -1, false);
+        let mut ltr_rev = ltr_expected.clone();
+        ltr_rev.reverse();
+        assert_eq!(rev, ltr_rev);
+        assert_eq!(enter_rev, (1.0, 1.0));
+
+        let rtl_expected = vec![(1.0, 0.0), (0.5, 0.0), (0.0, 0.0), (1.0, 1.0), (0.5, 1.0), (0.0, 1.0)];
+        let (rtl_fwd, enter_rtl_fwd) = trace((1.0, 0.0), 1, true);
+        assert_eq!(rtl_fwd, rtl_expected);
+        assert_eq!(enter_rtl_fwd, (1.0, 0.0));
+
+        let (rtl_rev, enter_rtl_rev) = trace((0.0, 1.0), -1, true);
+        let mut rtl_rev_expected = rtl_expected.clone();
+        rtl_rev_expected.reverse();
+        assert_eq!(rtl_rev, rtl_rev_expected);
+        assert_eq!(enter_rtl_rev, (0.0, 1.0));
+    }
+
+    #[test]
+    fn fixed_zoom_around_rotation_and_serde() {
+        let size = (600.0, 800.0);
+        let portrait = (400, 800);
+        let landscape = (800, 400);
+        // Fractional edge (1.0, 1.0) maps to the exact bottom-right corner after rotation.
+        for vp in [portrait, landscape] {
+            let f = fixed_frame(size, None, View::Zoom, 250, (1.0, 1.0), vp);
+            assert!(f.src.w <= vp.0 && f.src.h <= vp.1);
+            assert!(f.at.x + f.src.w <= vp.0 && f.at.y + f.src.h <= vp.1);
+            assert!((f.src.x + f.src.w - (size.0 * f.scale).round() as i32).abs() <= 1);
+            assert!((f.src.y + f.src.h - (size.1 * f.scale).round() as i32).abs() <= 1);
+        }
+
+        // Pinching ×2 at the bottom-right clamps zoom <= 500 and keeps focal point inside bounds.
+        let base_frame = fixed_frame(size, None, View::Page, 100, (0.0, 0.0), portrait);
+        let (zoom, px, py) = fixed_zoom_around(base_frame, (0.0, 0.0), portrait, (300.0, 500.0), (300.0, 500.0), 2.0);
+        assert_eq!(zoom, 200);
+        assert!((0.0..=1.0).contains(&px) && (0.0..=1.0).contains(&py));
+        let zoom_400 = fixed_frame(size, None, View::Zoom, 400, (0.5, 0.5), portrait);
+        let (clamped_hi, _, _) = fixed_zoom_around(zoom_400, (0.5, 0.5), portrait, (200.0, 400.0), (200.0, 400.0), 3.0);
+        assert_eq!(clamped_hi, 500);
+        let zoom_120 = fixed_frame(size, None, View::Zoom, 120, (0.5, 0.5), portrait);
+        let (clamped_lo, _, _) = fixed_zoom_around(zoom_120, (0.5, 0.5), portrait, (200.0, 400.0), (200.0, 400.0), 0.2);
+        assert_eq!(clamped_lo, 100);
+
+        // View::Zoom round-trips as "zoom" and old JSON without zoom_percent defaults to 180.
+        let old: PdfView = serde_json::from_str(r#"{"view":"page","crop":true,"contrast":0,"boxes":null}"#).unwrap();
+        assert_eq!(old.zoom_percent, None);
+        assert_eq!(old.effective_zoom_percent(), PdfView::DEFAULT_ZOOM_PERCENT);
+        let encoded =
+            serde_json::to_string(&PdfView { view: View::Zoom, zoom_percent: Some(220), ..PdfView::default() })
+                .unwrap();
+        assert!(encoded.contains(r#""view":"zoom""#));
+        assert!(encoded.contains(r#""zoom_percent":220"#));
     }
 
     #[test]

@@ -36,6 +36,7 @@ mod chrome_tests;
 mod extras_tests;
 #[cfg(test)]
 mod facing_tests;
+mod fixed;
 #[cfg(test)]
 mod fixed_tests;
 mod history;
@@ -91,7 +92,7 @@ use layout::TextSettings;
 pub(crate) use open::{BookThread, OpenBook};
 use open::{Job, Note};
 pub use types::{
-    AnnotationItem, AnnotationKind, AnnotationsSnapshot, BookmarkToggle, ContentsEntry, ExclusionChange,
+    AnnotationItem, AnnotationKind, AnnotationsSnapshot, BookmarkToggle, ContentsEntry, ExclusionChange, FixedViewport,
     HighlightColor, HighlightStyle, PagePixels, ReaderChrome, ReaderContents, ReaderEvent, ReaderFailure,
     ReaderFootnote, ReaderImage, ReaderJump, ReaderLayout, ReaderPage, ReaderScreen, ReaderSelection, ReaderTap,
     ReadingDirection, ReturnHistory, SearchHitMark, SearchMatch, SearchSnapshot, SelectionHandle,
@@ -176,6 +177,8 @@ struct Session {
     /// Whether this fixed-page book uses its own saved view override instead
     /// of the phone's shared PDF and comic defaults.
     pdf_customized: bool,
+    /// Ephemeral zoom, pan and viewport-region state for fixed-page books.
+    fixed_state: fixed::FixedState,
     /// This book's reading direction override in `books/<id>.json`; None is Automatic.
     reading_direction: Option<PageProgression>,
     /// The book's own leave-notes-out-of-progress switch; `None` follows the phone default.
@@ -441,6 +444,48 @@ impl ReaderSession {
     /// shared PDF and comic defaults again (keeping cached auto-crop boxes).
     pub fn reset_fixed_view(&self) -> Result<bool, MobileError> {
         self.with("ReaderSession::reset_fixed_view", |s| s.reset_fixed_view())
+    }
+
+    /// Current viewport geometry and fractional pan for the open fixed-page
+    /// book, or `None` for reflowable books or before the first geometry reply.
+    pub fn fixed_viewport(&self) -> Result<Option<FixedViewport>, MobileError> {
+        self.with("ReaderSession::fixed_viewport", |s| s.fixed_viewport())
+    }
+
+    /// Updates fractional pan (`0..=1`) on the open fixed-page book without
+    /// changing fit/zoom or triggering a full relayout.
+    pub fn set_fixed_pan(&self, pan_x: f32, pan_y: f32) -> Result<bool, MobileError> {
+        self.with("ReaderSession::set_fixed_pan", |s| s.set_fixed_pan(pan_x, pan_y))
+    }
+
+    /// Changes fit/zoom and fractional pan together without tearing down the
+    /// layout generation.
+    pub fn set_fixed_zoom_pan(
+        &self,
+        fit: crate::settings::FixedFit,
+        zoom: u32,
+        pan_x: f32,
+        pan_y: f32,
+    ) -> Result<bool, MobileError> {
+        self.with("ReaderSession::set_fixed_zoom_pan", |s| s.set_fixed_zoom_pan(fit, zoom, pan_x, pan_y))
+    }
+
+    /// Applies the double-tap zoom/fit toggle at viewport point `(tap_x, tap_y)`.
+    pub fn double_tap_fixed(&self, tap_x: f32, tap_y: f32) -> Result<bool, MobileError> {
+        self.with("ReaderSession::double_tap_fixed", |s| s.double_tap_fixed(tap_x, tap_y))
+    }
+
+    /// Commits a pinch gesture keeping `(from_x, from_y)` anchored at
+    /// `(to_x, to_y)` while scaling by `factor`, entering `Zoom` fit.
+    pub fn commit_fixed_pinch(
+        &self,
+        from_x: f32,
+        from_y: f32,
+        to_x: f32,
+        to_y: f32,
+        factor: f32,
+    ) -> Result<bool, MobileError> {
+        self.with("ReaderSession::commit_fixed_pinch", |s| s.commit_fixed_pinch(from_x, from_y, to_x, to_y, factor))
     }
 
     /// Sets this book's leave-notes-out-of-progress switch, saving it with the

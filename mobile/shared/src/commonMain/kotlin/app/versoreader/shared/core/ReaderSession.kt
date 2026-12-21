@@ -39,6 +39,21 @@ interface ReaderSession {
     /** Removes this PDF or comic's per-book override so it follows the shared defaults again. */
     fun resetFixedView() {}
 
+    /** Current viewport geometry and fractional pan for the open fixed-page book. */
+    suspend fun fixedViewport(): FixedViewport? = null
+
+    /** Updates fractional pan (0..1) on the current fixed page without a relayout. */
+    fun setFixedPan(panX: Float, panY: Float) {}
+
+    /** Updates fit, zoom (100..500) and fractional pan (0..1) without a relayout. */
+    fun setFixedZoomPan(fit: FixedFit, zoom: Int, panX: Float, panY: Float) {}
+
+    /** Applies the double-tap zoom/fit toggle at viewport pixels ([tapX], [tapY]). */
+    fun doubleTapFixed(tapX: Float, tapY: Float) {}
+
+    /** Commits a pinch gesture keeping ([fromX], [fromY]) anchored at ([toX], [toY]) while scaling by [factor]. */
+    fun commitFixedPinch(fromX: Float, fromY: Float, toX: Float, toY: Float, factor: Float) {}
+
     /**
      * Sets this book's leave-notes-out-of-progress switch, saving it with the
      * book. Refused when it would leave no page counting toward progress; fixed
@@ -530,9 +545,39 @@ enum class ReaderFailure {
     LinkedMissing, LinkedAccess, LinkedChanged, LinkedUnavailable, LinkedNoSpace,
 }
 
+/** Current viewport geometry and fractional pan for a fixed-page book. */
+data class FixedViewport(
+    val generation: Long,
+    val page: Int,
+    val baseScale: Float,
+    val scale: Float,
+    val pageWidth: Float,
+    val pageHeight: Float,
+    val travelX: Float,
+    val travelY: Float,
+    val panX: Float,
+    val panY: Float,
+    val cols: Int,
+    val rows: Int,
+    val viewIndex: Int,
+    val viewCount: Int,
+    val zoom: Int,
+    val canFitWidth: Boolean,
+    val drawX: Int,
+    val drawY: Int,
+    val drawWidth: Int,
+    val drawHeight: Int,
+)
+
 sealed interface ReaderEvent {
     /** The current page's reading furniture values changed. */
     data class Chrome(val chrome: ReaderChrome) : ReaderEvent
+
+    /** Updated zoom/pan/stop geometry for the displayed fixed page. */
+    data class FixedViewport(val viewport: app.versoreader.shared.core.FixedViewport) : ReaderEvent
+
+    /** Feedback after stepping between overlapping views within one fixed page. */
+    data class FixedViewStep(val page: Int, val view: Int, val views: Int) : ReaderEvent
 
     /**
      * The current passage laid out with unsaved text settings, in answer to

@@ -20,6 +20,8 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateCentroid
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -70,6 +72,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEvent
 import androidx.compose.ui.input.pointer.pointerInput
@@ -143,6 +146,9 @@ data class ReaderActions(
     val onView: () -> Unit = {},
     val onFixedViewChange: (FixedPageView) -> Unit = {},
     val onFixedViewReset: () -> Unit = {},
+    val onFixedPan: (Float, Float) -> Unit = { _, _ -> },
+    val onFixedDoubleTap: (Float, Float) -> Unit = { _, _ -> },
+    val onFixedPinchCommit: (Float, Float, Float, Float, Float) -> Unit = { _, _, _, _, _ -> },
     val onMore: () -> Unit,
     val onDirection: () -> Unit,
     val onSavedPassages: () -> Unit,
@@ -292,7 +298,32 @@ private fun ReaderScreenBody(
     val slideProgress = remember { Animatable(1f) }
     var dragOffset by remember { mutableFloatStateOf(0f) }
     var dragAnimation by remember { mutableStateOf<Job?>(null) }
+    var fixedPreviewScale by remember { mutableFloatStateOf(1f) }
+    var fixedPreviewOffset by remember { mutableStateOf(Offset.Zero) }
+    var fixedPreviewPivot by remember { mutableStateOf(Offset.Zero) }
+    var fixedPreviewRevision by remember { mutableStateOf<Long?>(null) }
+    var lastFixedTapTime by remember { mutableStateOf(0L) }
+    var lastFixedTapPos by remember { mutableStateOf(Offset.Zero) }
+    var pendingFixedTapJob by remember { mutableStateOf<Job?>(null) }
     val scope = rememberCoroutineScope()
+    val shownRevision = state.page?.page?.revision
+    LaunchedEffect(state.layout?.generation, state.page?.page?.page, shownRevision) {
+        if (fixedPreviewRevision != null && shownRevision != fixedPreviewRevision) {
+            fixedPreviewScale = 1f
+            fixedPreviewOffset = Offset.Zero
+            fixedPreviewPivot = Offset.Zero
+            fixedPreviewRevision = null
+        }
+    }
+    LaunchedEffect(fixedPreviewRevision) {
+        if (fixedPreviewRevision != null) {
+            delay(1500)
+            fixedPreviewScale = 1f
+            fixedPreviewOffset = Offset.Zero
+            fixedPreviewPivot = Offset.Zero
+            fixedPreviewRevision = null
+        }
+    }
     val pageWidth = viewport.screen.width.toFloat().coerceAtLeast(1f)
     val pageHeight = viewport.screen.height.toFloat().coerceAtLeast(1f)
     val latestState = rememberUpdatedState(state)
@@ -334,7 +365,8 @@ private fun ReaderScreenBody(
     val notice = state.notice
     val noticeText = notice?.let { active ->
         val spec = readerMessageSpec(active.message)
-        if (spec.args.isEmpty()) tr(spec.id) else tr(spec.id, spec.args)
+        val mergedArgs = if (active.args.isEmpty()) spec.args else spec.args + active.args
+        if (mergedArgs.isEmpty()) tr(spec.id) else tr(spec.id, mergedArgs)
     }
     val undoLabel = tr("common-undo")
     val snackbarHostState = remember { SnackbarHostState() }
@@ -455,18 +487,27 @@ private fun ReaderScreenBody(
                             }
                             return@awaitEachGesture
                         }
+                        val isFixed = latestState.value.layout?.fixed == true
+                        val fixedSwipeThresholdPx = with(density) { 52.dp.toPx() }
+                        val doubleTapRadiusPx = with(density) { 48.dp.toPx() }
                         var totalDx = 0f
                         var totalDy = 0f
                         var dragging = false
+                        var panningFixed = false
+                        var pinched = false
+                        var pinchStartCentroid = Offset.Zero
+                        var pinchLastCentroid = Offset.Zero
+                        var pinchFactor = 1f
                         var longPressed = false
                         var movedTooFar = false
                         var ended = false
                         val slop = viewConfiguration.touchSlop
                         val longPressTimeout = viewConfiguration.longPressTimeoutMillis
+                        val doubleTapTimeout = viewConfiguration.doubleTapTimeoutMillis
                         var lastUptime = down.uptimeMillis
                         try {
                             while (true) {
-                                val event: PointerEvent? = if (!dragging && !longPressed && !movedTooFar) {
+                                val event: PointerEvent? = if (!isFixed && !dragging && !longPressed && !movedTooFar) {
                                     val remaining = longPressTimeout - (lastUptime - down.uptimeMillis)
                                     if (remaining <= 0L) {
                                         null
@@ -484,23 +525,129 @@ private fun ReaderScreenBody(
                                     )
                                     continue
                                 }
+                                if (isFixed && event.changes.count { it.pressed } >= 2) {
+                                    pendingFixedTapJob?.cancel()
+                                    pendingFixedTapJob = null
+                                    val zoom = event.calculateZoom()
+                                    val centroid = event.calculateCentroid(useCurrent = true)
+                                    if (!pinched) {
+                                        pinched = true
+                                        pinchStartCentroid = centroid
+                                        pinchLastCentroid = centroid
+                                        pinchFactor = 1f
+                                        dragging = false
+                                        panningFixed = false
+                                        dragOffset = 0f
+                                    }
+                                    if (zoom.isFinite() && zoom > 0f) {
+                                        val vp = latestState.value.fixedViewport
+                                        val baseRatio = if (vp != null && vp.baseScale > 0f) {
+                                            vp.scale / vp.baseScale
+                                        } else {
+                                            1f
+                                        }
+                                        val minFactor = (1f / baseRatio).coerceAtMost(1f)
+                                        val maxFactor = (5f / baseRatio).coerceAtLeast(1f)
+                                        pinchFactor = (pinchFactor * zoom).coerceIn(minFactor, maxFactor)
+                                    }
+                                    pinchLastCentroid = centroid
+                                    fixedPreviewPivot = pinchStartCentroid
+                                    fixedPreviewScale = pinchFactor
+                                    fixedPreviewOffset = pinchLastCentroid - pinchStartCentroid
+                                    event.changes.forEach { it.consume() }
+                                    continue
+                                }
+                                if (pinched) {
+                                    event.changes.forEach { it.consume() }
+                                    if (event.changes.none { it.pressed }) {
+                                        val from = pagePoint(pinchStartCentroid, viewport)
+                                        val to = pagePoint(pinchLastCentroid, viewport)
+                                        fixedPreviewRevision = latestState.value.page?.page?.revision ?: -1L
+                                        latestActions.value.onFixedPinchCommit(
+                                            from.first,
+                                            from.second,
+                                            to.first,
+                                            to.second,
+                                            pinchFactor,
+                                        )
+                                        ended = true
+                                        break
+                                    }
+                                    continue
+                                }
                                 val change = event.changes.firstOrNull { it.id == down.id } ?: break
                                 lastUptime = change.uptimeMillis
                                 if (!change.pressed) {
                                     if (longPressed) {
                                         change.consume()
                                         latestActions.value.onSelectionEnd()
+                                    } else if (panningFixed) {
+                                        val vp = latestState.value.fixedViewport
+                                        if (vp != null) {
+                                            val nextX = if (vp.travelX > 0.5f) {
+                                                (vp.panX - totalDx / vp.travelX).coerceIn(0f, 1f)
+                                            } else {
+                                                vp.panX
+                                            }
+                                            val nextY = if (vp.travelY > 0.5f) {
+                                                (vp.panY - totalDy / vp.travelY).coerceIn(0f, 1f)
+                                            } else {
+                                                vp.panY
+                                            }
+                                            fixedPreviewRevision = latestState.value.page?.page?.revision ?: -1L
+                                            latestActions.value.onFixedPan(nextX, nextY)
+                                        } else {
+                                            fixedPreviewOffset = Offset.Zero
+                                        }
                                     } else if (!dragging) {
                                         if (abs(totalDx) < slop && abs(totalDy) < slop) {
                                             val fractionX = (downPage.first / pageWidth).coerceIn(0f, 1f)
                                             val fractionY = (downPage.second / pageHeight).coerceIn(0f, 1f)
                                             val p = pagePoint(change.position, viewport)
-                                            latestOnTap.value(
-                                                fractionX,
-                                                fractionY,
-                                                p.first.roundToInt(),
-                                                p.second.roundToInt(),
-                                            )
+                                            val st = latestState.value
+                                            val bareFixed = isFixed &&
+                                                !st.barsVisible &&
+                                                st.sheet == null &&
+                                                st.search == null &&
+                                                !coversPage(st, latestAnnotations.value)
+                                            val inCorner = st.settings?.bookmarkCorner != false &&
+                                                (1f - fractionX) * pageWidth <= with(density) { 48.dp.toPx() } &&
+                                                fractionY * pageHeight <= with(density) { 48.dp.toPx() }
+                                            if (bareFixed && !inCorner) {
+                                                val now = change.uptimeMillis
+                                                val delta = change.position - lastFixedTapPos
+                                                if (pendingFixedTapJob?.isActive == true &&
+                                                    now - lastFixedTapTime <= doubleTapTimeout &&
+                                                    delta.getDistance() <= doubleTapRadiusPx
+                                                ) {
+                                                    pendingFixedTapJob?.cancel()
+                                                    pendingFixedTapJob = null
+                                                    lastFixedTapTime = 0L
+                                                    fixedPreviewRevision = st.page?.page?.revision ?: -1L
+                                                    latestActions.value.onFixedDoubleTap(p.first, p.second)
+                                                } else {
+                                                    lastFixedTapTime = now
+                                                    lastFixedTapPos = change.position
+                                                    pendingFixedTapJob?.cancel()
+                                                    val fx = fractionX
+                                                    val fy = fractionY
+                                                    val px = p.first.roundToInt()
+                                                    val py = p.second.roundToInt()
+                                                    pendingFixedTapJob = scope.launch {
+                                                        delay(doubleTapTimeout)
+                                                        latestOnTap.value(fx, fy, px, py)
+                                                    }
+                                                }
+                                            } else {
+                                                pendingFixedTapJob?.cancel()
+                                                pendingFixedTapJob = null
+                                                latestOnTap.value(
+                                                    fractionX,
+                                                    fractionY,
+                                                    p.first.roundToInt(),
+                                                    p.second.roundToInt(),
+                                                )
+                                            }
                                         }
                                     } else {
                                         val elapsed = (change.uptimeMillis - down.uptimeMillis).coerceAtLeast(1)
@@ -512,8 +659,17 @@ private fun ReaderScreenBody(
                                             latestState.value.previous
                                         }
                                         val fraction = (abs(totalDx) / pageWidth).coerceIn(0f, 1f)
-                                        val commit = neighbour != null &&
-                                            (fraction > 0.25f || abs(velocity) > pageWidth * 0.8f)
+                                        val vp = latestState.value.fixedViewport
+                                        val fixedWideSwipe = isFixed &&
+                                            (vp?.travelX ?: 0f) <= 0.5f &&
+                                            abs(totalDx) > fixedSwipeThresholdPx &&
+                                            abs(totalDx) > abs(totalDy)
+                                        val commit = if (isFixed) {
+                                            fixedWideSwipe
+                                        } else {
+                                            neighbour != null &&
+                                                (fraction > 0.25f || abs(velocity) > pageWidth * 0.8f)
+                                        }
                                         if (commit) {
                                             latestOnTurn.value(forward, fraction.coerceAtLeast(0.01f))
                                             dragAnimation = scope.launch {
@@ -551,15 +707,44 @@ private fun ReaderScreenBody(
                                 val dy = change.position.y - change.previousPosition.y
                                 totalDx += dx
                                 totalDy += dy
-                                if (!longPressed && !dragging &&
+                                if (!longPressed && !dragging && !panningFixed &&
                                     totalDx * totalDx + totalDy * totalDy > slop * slop
                                 ) {
                                     movedTooFar = true
                                 }
-                                if (!dragging && abs(totalDx) > slop && abs(totalDx) > abs(totalDy)) {
+                                val vp = latestState.value.fixedViewport
+                                val canPanX = isFixed && (vp?.travelX ?: 0f) > 0.5f
+                                val canPanY = isFixed && (vp?.travelY ?: 0f) > 0.5f
+                                if (!panningFixed && !dragging && (canPanX || canPanY) &&
+                                    ((canPanX && abs(totalDx) > slop) || (canPanY && abs(totalDy) > slop))
+                                ) {
+                                    // If only vertical pan is available and gesture is clearly horizontal, swipe steps instead.
+                                    if (!canPanX && abs(totalDx) > abs(totalDy)) {
+                                        dragging = true
+                                    } else {
+                                        panningFixed = true
+                                    }
+                                } else if (!dragging && !panningFixed && abs(totalDx) > slop && abs(totalDx) > abs(totalDy)) {
                                     dragging = true
                                 }
-                                if (dragging) {
+                                if (panningFixed && vp != null) {
+                                    change.consume()
+                                    val shiftX = if (canPanX) {
+                                        val clamped = (vp.panX - totalDx / vp.travelX).coerceIn(0f, 1f)
+                                        -(clamped - vp.panX) * vp.travelX
+                                    } else {
+                                        0f
+                                    }
+                                    val shiftY = if (canPanY) {
+                                        val clamped = (vp.panY - totalDy / vp.travelY).coerceIn(0f, 1f)
+                                        -(clamped - vp.panY) * vp.travelY
+                                    } else {
+                                        0f
+                                    }
+                                    fixedPreviewScale = 1f
+                                    fixedPreviewPivot = Offset.Zero
+                                    fixedPreviewOffset = Offset(shiftX, shiftY)
+                                } else if (dragging) {
                                     change.consume()
                                     val forward = swipeTurnsForward(totalDx, rtl)
                                     val neighbour = if (forward) {
@@ -597,6 +782,13 @@ private fun ReaderScreenBody(
                     drawPageFrame(neighbour.bitmap, viewport, (1f - fraction) * pageWidth * enterSign, twoPagesShown, spreadRule, spreadTopInsetPx, spreadBottomInsetPx)
                 } else {
                     drawPageFrame(state.page?.bitmap, viewport, drag, twoPagesShown, spreadRule, spreadTopInsetPx, spreadBottomInsetPx)
+                }
+            } else if (state.layout?.fixed == true && (fixedPreviewScale != 1f || fixedPreviewOffset != Offset.Zero)) {
+                withTransform({
+                    translate(fixedPreviewOffset.x, fixedPreviewOffset.y)
+                    scale(fixedPreviewScale, fixedPreviewScale, pivot = fixedPreviewPivot)
+                }) {
+                    drawPageFrame(state.page?.bitmap, viewport, 0f, twoPagesShown, spreadRule, spreadTopInsetPx, spreadBottomInsetPx)
                 }
             } else {
                 drawPageFrame(state.page?.bitmap, viewport, 0f, twoPagesShown, spreadRule, spreadTopInsetPx, spreadBottomInsetPx)

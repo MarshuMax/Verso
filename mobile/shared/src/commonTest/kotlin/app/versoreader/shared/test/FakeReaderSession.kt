@@ -5,7 +5,9 @@ import app.versoreader.shared.core.AnnotationKind
 import app.versoreader.shared.core.AnnotationsSnapshot
 import app.versoreader.shared.core.BookmarkToggle
 import app.versoreader.shared.core.ExclusionChange
+import app.versoreader.shared.core.FixedFit
 import app.versoreader.shared.core.FixedPageView
+import app.versoreader.shared.core.FixedViewport
 import app.versoreader.shared.core.HighlightColor
 import app.versoreader.shared.core.HighlightStyle
 import app.versoreader.shared.core.PagePixels
@@ -69,6 +71,10 @@ class FakeReaderSession(
     val directionCalls = mutableListOf<ReadingDirection>()
     val fixedViewCalls = mutableListOf<FixedPageView>()
     var resetFixedCalls = 0
+    val fixedPanCalls = mutableListOf<Pair<Float, Float>>()
+    val fixedDoubleTapCalls = mutableListOf<Pair<Float, Float>>()
+    val fixedPinchCalls = mutableListOf<List<Float>>()
+    var currentFixedViewport: FixedViewport? = null
     val hideNotesCalls = mutableListOf<Boolean>()
     val sectionLeftOutCalls = mutableListOf<Triple<String, Int, Boolean>>()
     /** What [setHideNotes] and [setSectionLeftOut] answer. */
@@ -458,6 +464,25 @@ class FakeReaderSession(
             backgroundColor = 0xFFFFFFFF,
             textColor = 0xFF000000,
         )
+    }
+
+    override suspend fun fixedViewport(): FixedViewport? = currentFixedViewport
+
+    override fun setFixedPan(panX: Float, panY: Float) {
+        fixedPanCalls += panX to panY
+    }
+
+    override fun setFixedZoomPan(fit: FixedFit, zoom: Int, panX: Float, panY: Float) {
+        fixedViewCalls += FixedPageView(fit = fit, zoom = zoom)
+        fixedPanCalls += panX to panY
+    }
+
+    override fun doubleTapFixed(tapX: Float, tapY: Float) {
+        fixedDoubleTapCalls += tapX to tapY
+    }
+
+    override fun commitFixedPinch(fromX: Float, fromY: Float, toX: Float, toY: Float, factor: Float) {
+        fixedPinchCalls += listOf(fromX, fromY, toX, toY, factor)
     }
 
     override suspend fun setHideNotes(on: Boolean): ExclusionChange {

@@ -11,6 +11,8 @@ import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.suspendCancellableCoroutine
 import uniffi.verso_mobile.BookmarkToggle as RustBookmarkToggle
 import uniffi.verso_mobile.ExclusionChange as RustExclusionChange
+import uniffi.verso_mobile.FixedFit as RustFixedFit
+import uniffi.verso_mobile.FixedViewport as RustFixedViewport
 import uniffi.verso_mobile.HighlightColor as RustHighlightColor
 import uniffi.verso_mobile.HighlightStyle as RustHighlightStyle
 import uniffi.verso_mobile.PagePixels as RustPagePixels
@@ -64,6 +66,28 @@ internal class AndroidReaderSession(
 
     override fun resetFixedView() =
         run("reset_fixed_view") { it.resetFixedView() }
+
+    override suspend fun fixedViewport(): FixedViewport? =
+        ask("fixed_viewport", null) { it.fixedViewport()?.toModel() }
+
+    override fun setFixedPan(panX: Float, panY: Float) =
+        run("set_fixed_pan") { it.setFixedPan(panX, panY) }
+
+    override fun setFixedZoomPan(fit: FixedFit, zoom: Int, panX: Float, panY: Float) =
+        run("set_fixed_zoom_pan") {
+            val rustFit = when (fit) {
+                FixedFit.Page -> RustFixedFit.PAGE
+                FixedFit.Width -> RustFixedFit.WIDTH
+                FixedFit.Zoom -> RustFixedFit.ZOOM
+            }
+            it.setFixedZoomPan(rustFit, zoom.coerceAtLeast(0).toUInt(), panX, panY)
+        }
+
+    override fun doubleTapFixed(tapX: Float, tapY: Float) =
+        run("double_tap_fixed") { it.doubleTapFixed(tapX, tapY) }
+
+    override fun commitFixedPinch(fromX: Float, fromY: Float, toX: Float, toY: Float, factor: Float) =
+        run("commit_fixed_pinch") { it.commitFixedPinch(fromX, fromY, toX, toY, factor) }
 
     override suspend fun setHideNotes(on: Boolean): ExclusionChange =
         ask("set_hide_notes", ExclusionChange.Unavailable) { it.setHideNotes(on).toModel() }
@@ -212,6 +236,9 @@ internal class AndroidReaderSession(
                 is RustReaderEvent.Layout -> layoutFlow.value = event.layout.toModel()
                 is RustReaderEvent.Contents -> contentsFlow.value = event.contents.toModel()
                 is RustReaderEvent.Page -> pageFlow.value = event.page.toModel()
+                is RustReaderEvent.FixedViewport -> emit(ReaderEvent.FixedViewport(event.viewport.toModel()))
+                is RustReaderEvent.FixedViewStep ->
+                    emit(ReaderEvent.FixedViewStep(event.page.toInt(), event.view.toInt(), event.views.toInt()))
                 is RustReaderEvent.Preview ->
                     emit(ReaderEvent.Preview(event.requestId.toLong(), event.pixels.toModel()))
                 is RustReaderEvent.Chrome -> emit(ReaderEvent.Chrome(event.chrome.toModel()))
@@ -315,6 +342,29 @@ private fun RustReturnHistory.toModel() = ReturnHistory(
     page = page?.toInt(),
     label = label,
     turns = turns.toInt(),
+)
+
+private fun RustFixedViewport.toModel() = FixedViewport(
+    generation = generation.toLong(),
+    page = page.toInt(),
+    baseScale = baseScale,
+    scale = scale,
+    pageWidth = pageWidth,
+    pageHeight = pageHeight,
+    travelX = travelX,
+    travelY = travelY,
+    panX = panX,
+    panY = panY,
+    cols = cols.toInt(),
+    rows = rows.toInt(),
+    viewIndex = viewIndex.toInt(),
+    viewCount = viewCount.toInt(),
+    zoom = zoom.toInt(),
+    canFitWidth = canFitWidth,
+    drawX = drawX,
+    drawY = drawY,
+    drawWidth = drawWidth,
+    drawHeight = drawHeight,
 )
 
 private fun RustReaderLayout.toModel() = ReaderLayout(

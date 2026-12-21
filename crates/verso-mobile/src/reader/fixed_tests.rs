@@ -64,6 +64,7 @@ fn shared_defaults_per_book_override_and_reset() {
         crop_bottom: 6,
         contrast: 120,
         invert: false,
+        ..FixedPageView::default()
     };
     assert!(session.set_fixed_view(custom).unwrap());
     let (custom_layout, custom_page) = laid_out(&session);
@@ -175,4 +176,195 @@ fn contrast_change_bumps_generation_and_clamps_bounds() {
     assert_ne!(normal_px.rgba, high_px.rgba);
     session.close_book().unwrap();
     closed(&session);
+}
+
+fn wait_viewport(session: &super::ReaderSession) -> super::FixedViewport {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    let mut last = None;
+    while std::time::Instant::now() < deadline {
+        for event in session.drain().unwrap() {
+            if let super::ReaderEvent::FixedViewport { viewport } = event {
+                last = Some(viewport);
+            }
+        }
+        if let Some(vp) = last {
+            return vp;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    panic!("timed out waiting for FixedViewport");
+}
+
+#[derive(Default)]
+struct StepUpdate {
+    step: Option<(u32, u32, u32)>,
+    vp: Option<super::FixedViewport>,
+    page: Option<super::ReaderPage>,
+}
+
+fn wait_step_and_viewport(session: &super::ReaderSession) -> StepUpdate {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    let mut out = StepUpdate::default();
+    while std::time::Instant::now() < deadline {
+        for event in session.drain().unwrap() {
+            match event {
+                super::ReaderEvent::FixedViewStep { page: p, view, views } => out.step = Some((p, view, views)),
+                super::ReaderEvent::FixedViewport { viewport } => out.vp = Some(viewport),
+                super::ReaderEvent::Page { page: p } => out.page = Some(p),
+                _ => {}
+            }
+        }
+        if out.vp.is_some() && (out.page.is_some() || out.step.is_some()) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    out
+}
+
+#[test]
+fn zoom_steps_reverse_rtl_rotation_and_double_tap() {
+    let shelf = Shelf::new(&["text.pdf", "comic.cbz"]);
+    let session = shelf.open("text.pdf");
+    let (layout, first) = laid_out(&session);
+    assert_eq!(layout.fixed_view.unwrap().zoom, 180);
+    let initial_vp = wait_viewport(&session);
+    assert_eq!(initial_vp.cols * initial_vp.rows, 1);
+
+    // Double-tap on Page fit switches to Width (when wider slack exists) or Zoom ×2.
+    assert!(session.double_tap_fixed(150.0, 200.0).unwrap());
+    let after_dt = wait_step_and_viewport(&session).vp.unwrap();
+    assert!(after_dt.scale > initial_vp.base_scale * 1.01);
+
+    // Zoom to 220% without tearing down the layout generation.
+    let gen_before = layout.generation;
+    assert!(session.set_fixed_zoom_pan(FixedFit::Zoom, 220, 0.0, 0.0).unwrap());
+    let zoomed = wait_step_and_viewport(&session);
+    let zoomed_vp = zoomed.vp.unwrap();
+    assert_eq!(zoomed_vp.generation, gen_before, "zoom keeps the same generation");
+    assert_eq!(zoomed_vp.zoom, 220);
+    let total = (zoomed_vp.cols * zoomed_vp.rows) as usize;
+    assert!(total > 1, "220% zoom creates multiple overlapping stops");
+    assert!(zoomed.page.unwrap().revision > first.revision);
+
+    // Step forward through every stop on page 0 until turning to page 1.
+    let mut visited = vec![(zoomed_vp.pan_x, zoomed_vp.pan_y)];
+    for expected_idx in 1..total {
+        assert!(session.turn(true).unwrap());
+        let update = wait_step_and_viewport(&session);
+        let vp = update.vp.unwrap();
+        assert_eq!(update.step, Some((1, expected_idx as u32 + 1, total as u32)));
+        visited.push((vp.pan_x, vp.pan_y));
+    }
+    assert_eq!(*visited.last().unwrap(), (1.0, 1.0), "last stop reaches bottom-right edge");
+
+    // One more forward turn enters page 1 at top-left (0, 0).
+    assert!(session.turn(true).unwrap());
+    let (_, p1_vp) = {
+        let (_, p1_page) = {
+            let mut got = None;
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+            while std::time::Instant::now() < deadline {
+                for ev in session.drain().unwrap() {
+                    if let super::ReaderEvent::Page { page } = ev
+                        && page.page == 1
+                    {
+                        got = Some(page);
+                    }
+                }
+                if got.is_some() {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            ((), got.expect("turned to page 1"))
+        };
+        let vp = wait_viewport(&session);
+        (p1_page, vp)
+    };
+    assert_eq!(p1_vp.page, 1);
+    assert_eq!((p1_vp.pan_x, p1_vp.pan_y), (0.0, 0.0));
+
+    // Stepping backward from page 1 enters page 0 at its far bottom-right edge (1, 1).
+    assert!(session.turn(false).unwrap());
+    let back_vp = {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let mut got = None;
+        while std::time::Instant::now() < deadline {
+            for ev in session.drain().unwrap() {
+                if let super::ReaderEvent::FixedViewport { viewport } = ev
+                    && viewport.page == 0
+                {
+                    got = Some(viewport);
+                }
+            }
+            if got.is_some() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        got.expect("returned to page 0")
+    };
+    assert_eq!((back_vp.pan_x, back_vp.pan_y), (1.0, 1.0));
+
+    // Rotating the screen keeps the exact fractional edge (1.0, 1.0) in view.
+    session.resize(super::ReaderScreen { width: 800, height: 480, dpi: 160 }).unwrap();
+    let (_, _) = laid_out(&session);
+    let rotated_vp = wait_viewport(&session);
+    assert_eq!((rotated_vp.pan_x, rotated_vp.pan_y), (1.0, 1.0));
+
+    // Reverse traversal reaches back to (0, 0) without skipping the first/last step.
+    let rev_total = (rotated_vp.cols * rotated_vp.rows) as usize;
+    let mut rev_last = (rotated_vp.pan_x, rotated_vp.pan_y);
+    for _ in 1..rev_total {
+        assert!(session.turn(false).unwrap());
+        let vp = wait_step_and_viewport(&session).vp.unwrap();
+        rev_last = (vp.pan_x, vp.pan_y);
+    }
+    assert_eq!(rev_last, (0.0, 0.0));
+
+    // Pinch clamps zoom to 100..=500 and never enables panel detection.
+    assert!(session.commit_fixed_pinch(200.0, 200.0, 200.0, 200.0, 10.0).unwrap());
+    let pinched_vp = wait_step_and_viewport(&session).vp.unwrap();
+    assert_eq!(pinched_vp.zoom, 500);
+    assert!(flushed(&session));
+    let saved_pdf = shelf.saved(&session).and_then(|s| s.pdf).expect("saved pdf view");
+    assert!(!saved_pdf.panels, "mobile never enables panel detection");
+
+    // Double-tap while zoomed returns to Page fit.
+    assert!(session.double_tap_fixed(200.0, 200.0).unwrap());
+    let reset_vp = wait_step_and_viewport(&session).vp.unwrap();
+    assert_eq!(reset_vp.cols * reset_vp.rows, 1);
+    session.close_book().unwrap();
+    closed(&session);
+
+    // RTL comic starts at top-right (1.0, 0.0) and steps right-to-left then down.
+    let comic = shelf.open("comic.cbz");
+    let (_, _) = laid_out(&comic);
+    assert!(comic.set_reading_direction(super::ReadingDirection::RightToLeft).unwrap());
+    let (_, _) = {
+        let mut got = None;
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while std::time::Instant::now() < deadline {
+            for ev in comic.drain().unwrap() {
+                if let super::ReaderEvent::FixedViewport { viewport } = ev {
+                    got = Some(viewport);
+                }
+            }
+            if got.is_some() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        ((), got.expect("comic viewport"))
+    };
+    assert!(comic.set_fixed_zoom_pan(FixedFit::Zoom, 240, 1.0, 0.0).unwrap());
+    let rtl_start = wait_step_and_viewport(&comic).vp.unwrap();
+    assert_eq!((rtl_start.pan_x, rtl_start.pan_y), (1.0, 0.0));
+    assert!(rtl_start.cols > 1);
+    assert!(comic.turn(true).unwrap());
+    let rtl_next = wait_step_and_viewport(&comic).vp.unwrap();
+    assert!(rtl_next.pan_x < rtl_start.pan_x, "RTL steps left first");
+    comic.close_book().unwrap();
+    closed(&comic);
 }

@@ -158,6 +158,9 @@ impl Session {
                     self.events.push(ReaderEvent::NeighbourReady { page });
                 }
             }
+            Reply::FixedRegion { generation, request_id, page, frame, pixels } => {
+                self.receive_fixed_region(generation, request_id, page, frame, pixels);
+            }
             Reply::Jumped { jump, page } if page.generation == current => {
                 // Presented already, so only this reaches its places.
                 let stayed = jump == self.jump

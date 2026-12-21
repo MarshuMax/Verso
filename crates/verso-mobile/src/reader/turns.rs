@@ -32,6 +32,9 @@ impl Session {
         if !self.laid_out() {
             return false;
         }
+        if self.fixed {
+            return self.step_fixed(forward);
+        }
         match self.cache.neighbour(self.target, forward, &self.turning()) {
             Some((page, part)) => self.go_to(page, part, true),
             None => false,
@@ -86,6 +89,9 @@ impl Session {
         self.pending_page = None;
         let clamped = page.min(self.pages - 1);
         let share = share.min(10_000);
+        if self.fixed && clamped != self.target.0 && !self.fixed_state.keep_pan_on_announce {
+            self.fixed_state.clear_for_page(false);
+        }
         if self.two_pages() != self.layout_two_pages {
             if let Some(cached) = self.cache.get(clamped, part) {
                 self.anchor = cached.position.clone();
@@ -169,6 +175,7 @@ impl Session {
         }
         let described = self.describe(page);
         self.events.push(ReaderEvent::Page { page: described });
+        self.fixed_page_announced();
         let numbering_pending = std::mem::take(&mut self.numbering_pending);
         if numbering_pending {
             self.announce_layout();
@@ -268,6 +275,12 @@ impl Session {
     pub(super) fn pixels(&self, generation: u64, number: usize, part: usize) -> Option<PagePixels> {
         if generation != self.cache.generation {
             return None;
+        }
+        if self.fixed
+            && part == 0
+            && let Some(rgba) = self.fixed_state.region_pixels(generation, number)
+        {
+            return Some(PagePixels { width: self.screen.width, height: self.screen.height, rgba: rgba.to_vec() });
         }
         let page = self.cache.get(number, part)?;
         let rgba = if page.painted.is_empty() {

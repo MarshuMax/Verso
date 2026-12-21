@@ -517,6 +517,21 @@ class SettingsPagesTest {
         val reset = manualRows.filterIsInstance<SettingAction>().single { it.id == SettingIds.FixedReset }
         assertEquals("settings-fixed-reset-book", (reset.name as SettingText.Key).id)
         assertEquals(false, reset.enabled)
+
+        // Zoom fit adds the Zoom slider and gesture note right below Fit.
+        val zoomRows = fixedViewRows(FixedPageView(fit = FixedFit.Zoom, zoom = 220), defaults = false)
+        assertEquals(
+            listOf(
+                SettingIds.FixedFit,
+                SettingIds.FixedZoom,
+                "fixed-zoom-note",
+                SettingIds.FixedTrim,
+                SettingIds.FixedContrast,
+                SettingIds.FixedInvert,
+                SettingIds.FixedReset,
+            ),
+            zoomRows.map { it.id },
+        )
         // None of the text-only controls appear on the fixed view sheet or defaults page.
         val forbidden = setOf(
             SettingIds.TextSize,
