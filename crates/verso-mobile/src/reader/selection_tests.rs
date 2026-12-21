@@ -328,3 +328,212 @@ fn fixed_layout_books_refuse_selection_gracefully() {
     session.close_book().unwrap();
     assert!(closed(&session).contains(&ReaderEvent::Closed { saved: true }));
 }
+
+#[test]
+fn adjust_extend_shorten_sentence_and_select_page_word() {
+    let shelf = Shelf::new(&["selection.epub"]);
+    let session = shelf.open("selection.epub");
+    let (_layout, page0) = laid_out(&session);
+    assert!(present(&session, &page0));
+    wait_annotations_ready(&session);
+
+    // Real page words come from the engine and map 1-to-1 to select_page_word indices.
+    assert!(session.request_page_words().unwrap());
+    let events = wait(&session, |e| matches!(e, ReaderEvent::PageWordsReady { .. }));
+    let words = events
+        .into_iter()
+        .find_map(|e| match e {
+            ReaderEvent::PageWordsReady { words } => Some(words),
+            _ => None,
+        })
+        .expect("page words ready");
+    assert_eq!(words.generation, page0.generation);
+    assert_eq!(words.page, page0.page);
+    assert!(words.words.len() >= 2, "expected multiple words on page 0: {:?}", words.words);
+
+    assert!(session.select_page_word(0).unwrap());
+    let events = wait(&session, |e| matches!(e, ReaderEvent::Selection { selection: Some(_) }));
+    let single = events
+        .into_iter()
+        .rev()
+        .find_map(|e| match e {
+            ReaderEvent::Selection { selection: Some(s) } => Some(s),
+            _ => None,
+        })
+        .expect("first word selected");
+    assert_eq!(single.text, words.words[0]);
+    assert!(single.can_save);
+    assert!(!single.can_shorten);
+    assert_eq!(single.start_page, single.end_page);
+
+    // Extend one word forward.
+    assert!(session.adjust_selection(SelectionAdjust::ExtendWord).unwrap());
+    let events = wait(
+        &session,
+        |e| matches!(e, ReaderEvent::Selection { selection: Some(s) } if s.text.len() > single.text.len()),
+    );
+    let extended = events
+        .into_iter()
+        .rev()
+        .find_map(|e| match e {
+            ReaderEvent::Selection { selection: Some(s) } => Some(s),
+            _ => None,
+        })
+        .expect("extended selection");
+    assert!(extended.can_shorten);
+    assert!(extended.text.contains(&words.words[0]));
+    assert!(extended.text.contains(&words.words[1]));
+
+    // Shorten one word back to the single word.
+    assert!(session.adjust_selection(SelectionAdjust::ShortenWord).unwrap());
+    let events =
+        wait(&session, |e| matches!(e, ReaderEvent::Selection { selection: Some(s) } if s.text == single.text));
+    let shortened = events
+        .into_iter()
+        .rev()
+        .find_map(|e| match e {
+            ReaderEvent::Selection { selection: Some(s) } => Some(s),
+            _ => None,
+        })
+        .expect("shortened selection");
+    assert_eq!(shortened.text, single.text);
+    assert!(!shortened.can_shorten);
+
+    // Select sentence expands outward to include surrounding sentence text.
+    assert!(session.adjust_selection(SelectionAdjust::SelectSentence).unwrap());
+    let events = wait(
+        &session,
+        |e| matches!(e, ReaderEvent::Selection { selection: Some(s) } if s.text.len() >= single.text.len() && s.text != single.text),
+    );
+    let sentence = events
+        .into_iter()
+        .rev()
+        .find_map(|e| match e {
+            ReaderEvent::Selection { selection: Some(s) } => Some(s),
+            _ => None,
+        })
+        .expect("sentence selection");
+    assert!(sentence.text.contains(&single.text));
+    assert!(sentence.can_save);
+
+    session.close_book().unwrap();
+    assert!(closed(&session).contains(&ReaderEvent::Closed { saved: true }));
+}
+
+#[test]
+fn multipage_edge_continuation_show_start_end_and_cancel_restore() {
+    let shelf = Shelf::new(&["selection.epub"]);
+    let session = shelf.open("selection.epub");
+    let (layout, page0) = laid_out(&session);
+    assert!(layout.pages > 1);
+    assert!(present(&session, &page0));
+    wait_annotations_ready(&session);
+
+    let (x, y, first) = find_word(&session);
+    assert_eq!(first.start_page, page0.page);
+
+    // Continue on next page turns to page 1 while keeping the anchor and extending across pages.
+    assert!(session.continue_selection_page(true).unwrap());
+    let page_events = wait(&session, |e| matches!(e, ReaderEvent::Page { page } if page.page == page0.page + 1));
+    let page1 = page_events
+        .into_iter()
+        .rev()
+        .find_map(|e| match e {
+            ReaderEvent::Page { page } if page.page == page0.page + 1 => Some(page),
+            _ => None,
+        })
+        .expect("page 1 arrived");
+    assert!(present(&session, &page1));
+    let sel_events = wait(
+        &session,
+        |e| matches!(e, ReaderEvent::Selection { selection: Some(s) } if s.end_page >= page1.page && s.can_save),
+    );
+    let multi = sel_events
+        .into_iter()
+        .rev()
+        .find_map(|e| match e {
+            ReaderEvent::Selection { selection: Some(s) } if s.end_page >= page1.page && s.can_save => Some(s),
+            _ => None,
+        })
+        .expect("multi-page selection");
+    assert_eq!(multi.start_page, page0.page);
+    assert!(multi.end_page >= page1.page);
+    assert!(multi.text.len() > first.text.len(), "expected multi-page text to extend beyond first word");
+    assert!(multi.end_visible);
+    assert!(!multi.start_visible);
+
+    // Show start jumps back to page 0 while keeping the multi-page selection active.
+    assert!(session.adjust_selection(SelectionAdjust::ShowStart).unwrap());
+    let back_events = wait(&session, |e| matches!(e, ReaderEvent::Page { page } if page.page == page0.page));
+    let shown0 = back_events
+        .into_iter()
+        .rev()
+        .find_map(|e| match e {
+            ReaderEvent::Page { page } if page.page == page0.page => Some(page),
+            _ => None,
+        })
+        .expect("back on page 0");
+    assert!(present(&session, &shown0));
+    let start_sel = wait(
+        &session,
+        |e| matches!(e, ReaderEvent::Selection { selection: Some(s) } if s.page == page0.page && s.start_visible),
+    )
+    .into_iter()
+    .rev()
+    .find_map(|e| match e {
+        ReaderEvent::Selection { selection: Some(s) } if s.page == page0.page && s.start_visible => Some(s),
+        _ => None,
+    })
+    .expect("start visible on page 0");
+    assert!(start_sel.start_visible);
+    assert!(!start_sel.end_visible);
+    assert!(start_sel.end_page >= page1.page);
+
+    // Show end jumps back to end_page while keeping selection active.
+    let target_end = start_sel.end_page;
+    assert!(session.adjust_selection(SelectionAdjust::ShowEnd).unwrap());
+    let end_page_events = wait(&session, |e| matches!(e, ReaderEvent::Page { page } if page.page == target_end));
+    let shown_end = end_page_events
+        .into_iter()
+        .rev()
+        .find_map(|e| match e {
+            ReaderEvent::Page { page } if page.page == target_end => Some(page),
+            _ => None,
+        })
+        .expect("back on end page");
+    assert!(present(&session, &shown_end));
+    let end_sel = wait(
+        &session,
+        |e| matches!(e, ReaderEvent::Selection { selection: Some(s) } if s.page == target_end && s.end_visible),
+    )
+    .into_iter()
+    .rev()
+    .find_map(|e| match e {
+        ReaderEvent::Selection { selection: Some(s) } if s.page == target_end && s.end_visible => Some(s),
+        _ => None,
+    })
+    .expect("end visible on end page");
+    assert!(end_sel.end_visible);
+
+    // Cancelling a handle drag restores the pre-drag selection cleanly.
+    assert!(session.begin_handle_drag(SelectionHandle::End).unwrap());
+    assert!(session.drag_selection(50, 50).unwrap());
+    assert!(session.cancel_selection_drag().unwrap());
+    let restored = wait(
+        &session,
+        |e| matches!(e, ReaderEvent::Selection { selection: Some(s) } if s.text == end_sel.text && s.can_save),
+    );
+    assert!(restored.iter().any(|e| matches!(e, ReaderEvent::Selection { selection: Some(_) })));
+
+    // Clear, then start a new long-press drag and cancel it: selection drops cleanly.
+    assert!(session.clear_selection().unwrap());
+    let _ = session.drain().unwrap();
+    assert!(session.start_selection(x, y).unwrap());
+    assert!(session.cancel_selection_drag().unwrap());
+    let cleared = wait(&session, |e| matches!(e, ReaderEvent::Selection { selection: None }));
+    assert!(cleared.iter().any(|e| matches!(e, ReaderEvent::Selection { selection: None })));
+    assert_eq!(session.selection().unwrap(), None);
+
+    session.close_book().unwrap();
+    assert!(closed(&session).contains(&ReaderEvent::Closed { saved: true }));
+}

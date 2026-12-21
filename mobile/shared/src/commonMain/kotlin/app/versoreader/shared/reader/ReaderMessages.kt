@@ -40,4 +40,5 @@ internal fun readerMessageSpec(message: ReaderMessage): MessageSpec = when (mess
     ReaderMessage.ExternalLinkFailed -> MessageSpec("reader-error-external-link-failed")
     ReaderMessage.ReturnClosed -> MessageSpec("reader-return-closed")
     ReaderMessage.FixedViewStep -> MessageSpec("reader-fixed-view-step")
+    ReaderMessage.Copied -> MessageSpec("reader-selection-copied")
 }

@@ -107,6 +107,7 @@ fn search_hits_highlight_navigate_and_return_to_where_search_began() {
     let rects = vec![Rect::new(10, 780, 50, 15)];
     let found = Selection {
         start_page: 0,
+        end_page: 0,
         start_visible: true,
         end_visible: true,
         start_rtl: false,
@@ -327,6 +328,7 @@ fn a_pdf_hit_opens_the_part_holding_it_and_is_marked_there_only() {
         text: String::new(),
         rects: rects.clone(),
         start_page: 2,
+        end_page: 2,
         start_visible: true,
         end_visible: true,
         start_rtl: false,
@@ -351,6 +353,7 @@ fn a_pdf_hit_opens_the_part_holding_it_and_is_marked_there_only() {
         text: String::new(),
         rects: rects.clone(),
         start_page: 2,
+        end_page: 2,
         start_visible: true,
         end_visible: true,
         start_rtl: false,

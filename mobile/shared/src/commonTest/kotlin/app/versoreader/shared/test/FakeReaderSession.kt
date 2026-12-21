@@ -16,12 +16,14 @@ import app.versoreader.shared.core.ReaderEvent
 import app.versoreader.shared.core.ReaderJump
 import app.versoreader.shared.core.ReaderLayout
 import app.versoreader.shared.core.ReaderPage
+import app.versoreader.shared.core.ReaderPageWords
 import app.versoreader.shared.core.ReaderScreen
 import app.versoreader.shared.core.ReaderSelection
 import app.versoreader.shared.core.ReaderSession
 import app.versoreader.shared.core.ReaderTap
 import app.versoreader.shared.core.ReadingDirection
 import app.versoreader.shared.core.ReturnHistory
+import app.versoreader.shared.core.SelectionAdjust
 import app.versoreader.shared.core.SelectionHandle
 import app.versoreader.shared.core.SelectionHandleGeometry
 import app.versoreader.shared.core.SelectionRect
@@ -160,6 +162,53 @@ class FakeReaderSession(
     override fun endHandleDrag() {
         endHandleDrags += 1
         selection?.let { emit(ReaderEvent.Selection(it)) }
+    }
+
+    override fun cancelSelectionDrag() {
+        clearSelection()
+    }
+
+    override fun continueSelectionPage(forward: Boolean) {
+        val current = selection ?: return
+        val nextPage = if (forward) current.endPage + 1 else (current.startPage - 1).coerceAtLeast(0)
+        val updated = current.copy(
+            page = nextPage,
+            endPage = maxOf(current.endPage, nextPage),
+            startVisible = nextPage == current.startPage,
+            endVisible = true,
+            canShorten = true,
+            text = "${current.text} continued",
+        )
+        selection = updated
+        emit(ReaderEvent.Selection(updated))
+    }
+
+    override fun adjustSelection(action: SelectionAdjust) {
+        val current = selection ?: return
+        val updated = when (action) {
+            SelectionAdjust.ExtendWord -> current.copy(text = "${current.text} next", canShorten = true)
+            SelectionAdjust.ShortenWord -> current.copy(text = current.text.substringBeforeLast(' '), canShorten = false)
+            SelectionAdjust.SelectSentence -> current.copy(text = "A complete sentence.", canShorten = true)
+            SelectionAdjust.ShowStart -> current.copy(page = current.startPage, startVisible = true, endVisible = current.startPage == current.endPage)
+            SelectionAdjust.ShowEnd -> current.copy(page = current.endPage, startVisible = current.startPage == current.endPage, endVisible = true)
+            SelectionAdjust.ContinueNextPage -> {
+                continueSelectionPage(true)
+                return
+            }
+        }
+        selection = updated
+        emit(ReaderEvent.Selection(updated))
+    }
+
+    override fun requestPageWords() {
+        val shown = page.value ?: return
+        emit(ReaderEvent.PageWordsReady(ReaderPageWords(shown.generation, shown.page, listOf("Alpha", "Beta", "Gamma"))))
+    }
+
+    override fun selectPageWord(index: Int) {
+        val next = defaultSelection(40 + index * 20, 60).copy(text = "Word$index")
+        selection = next
+        emit(ReaderEvent.Selection(next))
     }
 
     override fun clearSelection() {

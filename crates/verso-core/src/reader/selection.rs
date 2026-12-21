@@ -140,6 +140,7 @@ impl Selecting {
             text,
             rects: vec![],
             start_page,
+            end_page: start_page,
             start_visible: false,
             end_visible: false,
             start_rtl: false,
@@ -196,6 +197,49 @@ impl Selecting {
         self.clear();
         self.anchor = Some(range.clone());
         self.request(context, SelectionQuery::Range(range), worker);
+    }
+
+    /// Selects the `index`-th word on the displayed page (for Select text sheets).
+    /// Unlike `word`, no touch holds the selection.
+    pub fn page_word(&mut self, index: usize, context: SelectionRequest, worker: &Worker) {
+        self.clear();
+        self.request(context, SelectionQuery::PageWord { index }, worker);
+    }
+
+    /// Runs a range adjustment query (`ExtendWord`, `ShortenWord`, `Sentence`)
+    /// keeping `extending` active.
+    pub fn adjust(&mut self, query: SelectionQuery, context: SelectionRequest, worker: &Worker) {
+        self.edited = true;
+        self.needs_quote = false;
+        self.queued = None;
+        self.released = false;
+        self.request(context, query, worker);
+    }
+
+    /// Extends the active selection across a page turn toward `focus` on the
+    /// new page while preserving `anchor`. When `quote_after` is true, asks
+    /// for the full multi-page text as soon as the extend reply lands.
+    pub fn continue_edge(&mut self, focus: Point, quote_after: bool, context: SelectionRequest, worker: &Worker) {
+        self.extending = true;
+        self.edited = true;
+        self.needs_quote = true;
+        self.released = quote_after || self.dragging;
+        self.pending = None;
+        self.queued = None;
+        if let Some(anchor) = self.anchor.clone().or_else(|| self.selected.as_ref().map(|s| s.range.clone())) {
+            self.anchor = Some(anchor.clone());
+            self.request(context, SelectionQuery::Extend { anchor, focus }, worker);
+        }
+    }
+
+    /// The current fixed anchor range, if any.
+    pub fn anchor(&self) -> Option<&TextRange> {
+        self.anchor.as_ref()
+    }
+
+    /// Sets the anchor range (used when restoring a selection after cancelling a drag).
+    pub fn set_anchor(&mut self, anchor: TextRange) {
+        self.anchor = Some(anchor);
     }
 
     /// The touch took handle `index` (0 the start, 1 the end): the other
@@ -283,7 +327,9 @@ impl Selecting {
                     selection.text = self.selected.as_ref().map(|s| s.text.clone()).unwrap_or_default();
                 }
                 // The initial word remains fixed while extending in either direction.
-                if self.anchor.is_none() {
+                if self.anchor.is_none()
+                    || (self.edited && !self.dragging && self.queued.is_none() && !self.needs_quote)
+                {
                     self.anchor = Some(selection.range.clone());
                 }
                 self.selected = Some(selection);
@@ -319,6 +365,7 @@ mod tests {
             text: text.into(),
             rects: vec![Rect::new(100, 100, 200, 30)],
             start_page: 0,
+            end_page: 0,
             start_visible: true,
             end_visible: true,
             start_rtl: false,

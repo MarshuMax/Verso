@@ -8,6 +8,8 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -70,7 +72,10 @@ import app.versoreader.shared.core.PhoneSettings
 import app.versoreader.shared.core.ReaderContents
 import app.versoreader.shared.core.ReaderLayout
 import app.versoreader.shared.core.ReaderPage
+import app.versoreader.shared.core.ReaderPageWords
+import app.versoreader.shared.core.ReaderSelection
 import app.versoreader.shared.core.ReadingDirection
+import app.versoreader.shared.core.SelectionAdjust
 import app.versoreader.shared.core.TextSettingsLimits
 import app.versoreader.shared.core.Theme
 import app.versoreader.shared.design.VersoIcons as DesignIcons
@@ -128,6 +133,9 @@ internal fun ReaderSheetsHost(
     onOpenPageText: () -> Unit = {},
     onCopyPageText: () -> Unit = {},
     onSharePageText: () -> Unit = {},
+    onOpenSelectText: () -> Unit = {},
+    onSelectPageWord: (Int) -> Unit = {},
+    onAdjustSelection: (SelectionAdjust) -> Unit = {},
     onAnnotationsExport: () -> Unit,
     onAnnotationSelect: (AnnotationItem) -> Unit,
     onAnnotationEditNote: (AnnotationItem) -> Unit,
@@ -212,6 +220,7 @@ internal fun ReaderSheetsHost(
                     pageText = state.pageText,
                     fallbackRtl = state.layout?.rtl == true,
                 ).status,
+                onSelectText = onOpenSelectText,
                 onDirection = onOpenDirection,
                 onPageText = onOpenPageText,
                 onReadingSettings = onAllSettings,
@@ -231,6 +240,19 @@ internal fun ReaderSheetsHost(
                 pageLabel = state.page?.page?.label.orEmpty(),
                 onCopy = onCopyPageText,
                 onShare = onSharePageText,
+                onDismiss = onDismiss,
+            )
+            ReaderSheet.AdjustSelection -> AdjustSelectionSheet(
+                selection = annotations.selection,
+                pages = state.layout?.pages ?: 0,
+                onAdjust = onAdjustSelection,
+                onDismiss = onDismiss,
+            )
+            ReaderSheet.SelectText -> SelectTextSheet(
+                page = state.page?.page,
+                pageWords = state.pageWords,
+                rtl = state.layout?.rtl == true,
+                onSelectWord = onSelectPageWord,
                 onDismiss = onDismiss,
             )
         }
@@ -836,6 +858,7 @@ private fun ViewSheet(
 private fun MoreSheet(
     layout: ReaderLayout?,
     pageTextStatus: PageTextStatus,
+    onSelectText: () -> Unit,
     onDirection: () -> Unit,
     onPageText: () -> Unit,
     onReadingSettings: () -> Unit,
@@ -855,6 +878,14 @@ private fun MoreSheet(
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         SheetHeader(tr("reader-more"), onDismiss)
+        if (layout?.fixed != true) {
+            VersoRow(
+                title = tr("reader-selection-select-text"),
+                hint = tr("reader-selection-select-text-hint"),
+                icon = DesignIcons.Pencil,
+                onClick = onSelectText,
+            )
+        }
         VersoRow(
             title = tr("reader-page-text"),
             hint = pageTextHint,
@@ -872,6 +903,133 @@ private fun MoreSheet(
             icon = DesignIcons.Settings,
             onClick = onReadingSettings,
         )
+    }
+}
+
+@Composable
+private fun AdjustSelectionSheet(
+    selection: ReaderSelection?,
+    pages: Int,
+    onAdjust: (SelectionAdjust) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 24.dp)
+            .padding(bottom = 24.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        SheetHeader(tr("reader-selection-adjust-title"), onDismiss)
+        if (selection == null) return@Column
+        if (selection.startPage == selection.endPage) {
+            VersoRow(
+                title = tr("reader-selection-select-sentence"),
+                showArrow = false,
+                onClick = { onAdjust(SelectionAdjust.SelectSentence) },
+            )
+        } else {
+            VersoRow(
+                title = tr("reader-selection-show-start"),
+                showArrow = false,
+                onClick = { onAdjust(SelectionAdjust.ShowStart) },
+            )
+            VersoRow(
+                title = tr("reader-selection-show-end"),
+                showArrow = false,
+                onClick = { onAdjust(SelectionAdjust.ShowEnd) },
+            )
+        }
+        VersoRow(
+            title = tr("reader-selection-extend-word"),
+            showArrow = false,
+            onClick = { onAdjust(SelectionAdjust.ExtendWord) },
+        )
+        if (selection.canShorten) {
+            VersoRow(
+                title = tr("reader-selection-shorten-word"),
+                showArrow = false,
+                onClick = { onAdjust(SelectionAdjust.ShortenWord) },
+            )
+        }
+        if (selection.endPage + 1 < pages) {
+            VersoRow(
+                title = tr("reader-selection-continue-next"),
+                showArrow = false,
+                onClick = { onAdjust(SelectionAdjust.ContinueNextPage) },
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SelectTextSheet(
+    page: ReaderPage?,
+    pageWords: ReaderPageWords?,
+    rtl: Boolean,
+    onSelectWord: (Int) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val fresh = pageWords?.takeIf { page != null && it.generation == page.generation && it.page == page.page }
+    val direction = if (rtl) {
+        androidx.compose.ui.unit.LayoutDirection.Rtl
+    } else {
+        androidx.compose.ui.unit.LayoutDirection.Ltr
+    }
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 24.dp)
+            .padding(bottom = 24.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        SheetHeader(tr("reader-selection-select-text"), onDismiss)
+        Text(
+            text = tr("reader-selection-select-text-hint"),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        when {
+            fresh == null -> {
+                Text(
+                    text = tr("reader-selection-select-text-loading"),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+            }
+            fresh.words.isEmpty() -> {
+                Text(
+                    text = tr("reader-selection-select-text-empty"),
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            else -> {
+                androidx.compose.runtime.CompositionLocalProvider(
+                    androidx.compose.ui.platform.LocalLayoutDirection provides direction,
+                ) {
+                    FlowRow(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 360.dp)
+                            .verticalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        fresh.words.forEachIndexed { index, word ->
+                            FilterChip(
+                                selected = false,
+                                onClick = { onSelectWord(index) },
+                                label = { Text(word, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                            )
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 

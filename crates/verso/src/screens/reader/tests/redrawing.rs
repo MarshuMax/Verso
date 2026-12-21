@@ -666,6 +666,7 @@ fn dark_mode_switch_renders_paper_on_timeout_keeps_position_and_handles_stale_re
         range: verso_core::document::TextRange { start: Position("s".into()), end: Position("e".into()) },
         rects: vec![Rect::new(30, 80, 50, 20)],
         start_page: 3,
+        end_page: 3,
         start_visible: true,
         end_visible: true,
         start_rtl: false,

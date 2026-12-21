@@ -9,6 +9,7 @@ import app.versoreader.shared.core.HighlightStyle
 import app.versoreader.shared.core.ReaderEvent
 import app.versoreader.shared.core.ReaderSelection
 import app.versoreader.shared.core.ReaderSession
+import app.versoreader.shared.core.SelectionAdjust
 import app.versoreader.shared.core.SelectionHandle
 import app.versoreader.shared.core.Sharing
 import kotlinx.coroutines.CoroutineScope
@@ -85,6 +86,8 @@ internal class ReaderAnnotationsController(
     private val onNotice: (ReaderMessage) -> Unit,
     /** A long press lifted without a drag selected one word: the lookup card opens instead of the menu. */
     private val onWordSelected: (ReaderSelection) -> Unit,
+    /** The selection moved, adjusted, continued, started or cancelled: drop any stale lookup card. */
+    private val onSelectionMoved: () -> Unit = {},
     /** How far in page pixels a long press may move and still count as a single word. */
     private val dragSlop: () -> Int,
 ) {
@@ -206,6 +209,7 @@ internal class ReaderAnnotationsController(
         lookupOnRelease = false
         touchStart = x to y
         dragged = false
+        onSelectionMoved()
         _ui.update { it.copy(selectionMenu = false, highlightMenu = null) }
         active.startSelection(x, y)
     }
@@ -218,6 +222,7 @@ internal class ReaderAnnotationsController(
         lookupOnRelease = false
         touchStart = null
         dragged = true
+        onSelectionMoved()
         _ui.update { it.copy(selectionMenu = false, highlightMenu = null) }
         active.beginHandleDrag(handle)
     }
@@ -225,11 +230,70 @@ internal class ReaderAnnotationsController(
     /** Moves the dragged end while a selection touch is active. */
     fun dragSelection(x: Int, y: Int) {
         if (!touchActive) return
-        touchStart?.let { (startX, startY) ->
+        val start = touchStart
+        if (start != null && !dragged) {
             val slop = dragSlop()
-            if (abs(x - startX) > slop || abs(y - startY) > slop) dragged = true
+            if (abs(x - start.first) <= slop && abs(y - start.second) <= slop) return
+            dragged = true
+            onSelectionMoved()
         }
         session?.dragSelection(x, y)
+    }
+
+    /** Cancels an active selection touch (pointercancel), restoring or clearing cleanly. */
+    fun cancelSelectionTouch() {
+        val wasActive = touchActive
+        touchActive = false
+        showMenuOnRelease = false
+        lookupOnRelease = false
+        touchStart = null
+        dragged = false
+        onSelectionMoved()
+        if (wasActive) session?.cancelSelectionDrag()
+    }
+
+    /** Turns one page forward or backward while keeping the selection anchor. */
+    fun continueSelectionPage(forward: Boolean) {
+        val active = session ?: return
+        onSelectionMoved()
+        if (!touchActive) {
+            showMenuOnRelease = true
+            lookupOnRelease = false
+            _ui.update { it.copy(selectionMenu = false) }
+        }
+        active.continueSelectionPage(forward)
+    }
+
+    /** Applies a precise adjustment action on the active selection. */
+    fun adjustSelection(action: SelectionAdjust) {
+        val active = session ?: return
+        onSelectionMoved()
+        when (action) {
+            SelectionAdjust.ShowStart, SelectionAdjust.ShowEnd, SelectionAdjust.ContinueNextPage -> {
+                showMenuOnRelease = true
+                lookupOnRelease = false
+                _ui.update { it.copy(selectionMenu = false) }
+            }
+            SelectionAdjust.ExtendWord, SelectionAdjust.ShortenWord, SelectionAdjust.SelectSentence -> {
+                showMenuOnRelease = false
+                lookupOnRelease = false
+                _ui.update { it.copy(selectionMenu = true) }
+            }
+        }
+        active.adjustSelection(action)
+    }
+
+    /** Selects the [index]-th word on the page (More → Select text), opening lookup just like hold-and-lift. */
+    fun selectPageWord(index: Int) {
+        val active = session ?: return
+        touchActive = false
+        dragged = false
+        touchStart = null
+        showMenuOnRelease = true
+        lookupOnRelease = true
+        onSelectionMoved()
+        _ui.update { it.copy(selectionMenu = false, highlightMenu = null) }
+        active.selectPageWord(index)
     }
 
     /** Ends the touch holding the selection and shows its menu once released. */
@@ -259,6 +323,7 @@ internal class ReaderAnnotationsController(
     fun dismissSelection() {
         val current = _ui.value
         val hadSelection = current.selection != null || current.selectionMenu
+        onSelectionMoved()
         _ui.value = current.copy(selection = null, selectionMenu = false, highlightMenu = null)
         if (hadSelection) session?.clearSelection()
     }
@@ -277,6 +342,7 @@ internal class ReaderAnnotationsController(
     fun copySelection() {
         val selection = _ui.value.selection ?: return
         sharing.copyText(selection.text)
+        onNotice(ReaderMessage.Copied)
         dismissSelection()
     }
 

@@ -217,6 +217,9 @@ pub struct Selection {
     /// Screen coordinates on the explicitly requested page.
     pub rects: Vec<crate::geom::Rect>,
     pub start_page: usize,
+    /// The inclusive page holding the selection's last character (equal to
+    /// `start_page` for single-page selections).
+    pub end_page: usize,
     pub start_visible: bool,
     pub end_visible: bool,
     /// Whether the character at the start, and the last one before the end,
@@ -269,6 +272,16 @@ pub enum SelectionQuery {
     Boxes {
         at: Position,
         boxes: Vec<[f32; 4]>,
+    },
+    /// Extend `range` forward by one word/cluster.
+    ExtendWord(TextRange),
+    /// Shorten `range` from the end by one word/cluster (None when single word).
+    ShortenWord(TextRange),
+    /// Expand `range` outward to sentence boundaries in its paragraph(s).
+    Sentence(TextRange),
+    /// Select the `index`-th selectable word on `page` (matching `page_words`).
+    PageWord {
+        index: usize,
     },
 }
 

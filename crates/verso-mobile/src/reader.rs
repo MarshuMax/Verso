@@ -96,9 +96,9 @@ use open::{Job, Note};
 pub use types::{
     AnnotationItem, AnnotationKind, AnnotationsSnapshot, BookmarkToggle, ContentsEntry, ExclusionChange, FixedViewport,
     HighlightColor, HighlightStyle, PagePixels, ReaderChrome, ReaderContents, ReaderEvent, ReaderFailure,
-    ReaderFootnote, ReaderImage, ReaderJump, ReaderLayout, ReaderPage, ReaderPageText, ReaderScreen, ReaderSelection,
-    ReaderTap, ReadingDirection, ReturnHistory, SearchHitMark, SearchMatch, SearchSnapshot, SelectionHandle,
-    SelectionHandleGeometry, SelectionRect,
+    ReaderFootnote, ReaderImage, ReaderJump, ReaderLayout, ReaderPage, ReaderPageText, ReaderPageWords, ReaderScreen,
+    ReaderSelection, ReaderTap, ReadingDirection, ReturnHistory, SearchHitMark, SearchMatch, SearchSnapshot,
+    SelectionAdjust, SelectionHandle, SelectionHandleGeometry, SelectionRect,
 };
 
 /// An open book. Dropping it without `close_book` still saves, but waits for it.
@@ -632,6 +632,33 @@ impl ReaderSession {
     /// Ends the handle drag and lets the final quotation arrive.
     pub fn end_handle_drag(&self) -> Result<bool, MobileError> {
         self.with("ReaderSession::end_handle_drag", |s| s.end_handle_drag())
+    }
+
+    /// Cancels an active selection drag (e.g. `pointercancel`), restoring the
+    /// pre-drag page and selection or clearing cleanly without stuck fallback.
+    pub fn cancel_selection_drag(&self) -> Result<bool, MobileError> {
+        self.with("ReaderSession::cancel_selection_drag", Session::cancel_selection_drag)
+    }
+
+    /// Turns one page forward or backward while keeping the selection anchor.
+    pub fn continue_selection_page(&self, forward: bool) -> Result<bool, MobileError> {
+        self.with("ReaderSession::continue_selection_page", |s| s.continue_selection_page(forward))
+    }
+
+    /// Applies a precise adjustment (`ExtendWord`, `ShortenWord`, `SelectSentence`,
+    /// `ShowStart`, `ShowEnd`, `ContinueNextPage`) to the active selection.
+    pub fn adjust_selection(&self, action: SelectionAdjust) -> Result<bool, MobileError> {
+        self.with("ReaderSession::adjust_selection", |s| s.adjust_selection(action))
+    }
+
+    /// Requests selectable words on the displayed page (for More → Select text).
+    pub fn request_page_words(&self) -> Result<bool, MobileError> {
+        self.with("ReaderSession::request_page_words", Session::request_page_words)
+    }
+
+    /// Selects the `index`-th word on the displayed page (matching `PageWordsReady`).
+    pub fn select_page_word(&self, index: u32) -> Result<bool, MobileError> {
+        self.with("ReaderSession::select_page_word", |s| s.select_page_word(index))
     }
 
     /// Clears the active selection; `Selection { selection: None }` follows

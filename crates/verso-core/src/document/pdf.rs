@@ -2388,6 +2388,7 @@ impl Document for PdfDocument {
             text: String::new(),
             rects: self.hit_rects(at, boxes)?,
             start_page: page,
+            end_page: page,
             start_visible: true,
             end_visible: true,
             start_rtl: false,

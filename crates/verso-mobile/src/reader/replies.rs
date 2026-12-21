@@ -114,6 +114,9 @@ impl Session {
             Reply::PageText { request, result } => {
                 self.receive_page_text(request, result);
             }
+            Reply::PageWords { request, result } => {
+                self.receive_page_words(request, result);
+            }
             Reply::Link { request, result } => self.receive_link(request, result),
             Reply::Image { request, result } => self.receive_image(request, result),
             Reply::Search { request, result } => self.receive_search(request, result),

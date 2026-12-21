@@ -206,6 +206,13 @@ pub struct PageTextRequest {
     pub part: usize,
     pub id: u64,
 }
+/// A page's selectable words for More -> Select text; IDs are never reused.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PageWordsRequest {
+    pub generation: u64,
+    pub page: usize,
+    pub id: u64,
+}
 /// Where a position falls in a book layout, asked without moving the
 /// reader (the KOReader check on open); IDs are never reused.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

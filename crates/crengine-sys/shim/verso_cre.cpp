@@ -58,7 +58,7 @@ struct VersoCreDoc {
     std::vector<lvRect> selection_segments;
     std::vector<VersoCreLine> selection_lines;
     bool selection_lines_ready = false;
-    int selection_visible = 0, selection_page = 0;
+    int selection_visible = 0, selection_page = 0, selection_end_page = 0;
     long long selection_offset = -1;
     // A word select's lookup context (see verso_cre_selection_context).
     struct ContextUnit { lString32 text, start, end; };
@@ -1451,6 +1451,168 @@ static bool laid_out_rtl(const ldomXPointer &p) {
     int flags = RECT_CTX_NONE;
     return p.getRect(rect, false, false, &flags) && (flags & RECT_CTX_IS_RTL);
 }
+static bool sentence_end_char(lChar32 c) {
+    return c == '.' || c == '!' || c == '?' || c == 0x061F /* Arabic ? */
+        || c == 0x3002 /* CJK . */ || c == 0xFF01 /* fullwidth ! */ || c == 0xFF1F /* fullwidth ? */
+        || c == 0x0964 /* Devanagari danda */;
+}
+
+static bool closing_quote_char(lChar32 c) {
+    return c == '"' || c == '\'' || c == 0x201D || c == 0x2019 || c == 0x00BB
+        || c == 0x300D || c == 0x300F || c == ')' || c == ']';
+}
+
+// Moves `p` to the last visible character strictly before `p`, if any.
+static bool step_before_exclusive(const ldomXPointerEx &end, ldomXPointerEx &out) {
+    out = end;
+    if (out.getOffset() > 0) {
+        out.setOffset(out.getOffset() - 1);
+        return out.isText();
+    }
+    while (out.prevVisibleText(false)) {
+        int len = out.getNode()->getText().length();
+        if (len > 0) {
+            out.setOffset(len - 1);
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool extend_word_forward(ldomXRange anchor, ldomXRange &out) {
+    ldomXPointerEx scan = anchor.getEnd();
+    if (!scan.isText() || scan.getOffset() >= scan.getNode()->getText().length()) {
+        if (!scan.nextVisibleChar(true)) return false;
+    }
+    while (true) {
+        if (!scan.getChar()) {
+            if (!scan.nextVisibleChar(true)) return false;
+            continue;
+        }
+        ldomXRange word;
+        if (word_char(scan) && unit_at(scan, word) && word.getEnd().compare(anchor.getEnd()) > 0) {
+            out = ldomXRange(anchor.getStart(), word.getEnd());
+            return true;
+        }
+        if (!scan.nextVisibleChar(true)) return false;
+    }
+}
+
+static bool shorten_word_end(ldomXRange anchor, ldomXRange &out) {
+    ldomXPointerEx last;
+    if (!step_before_exclusive(anchor.getEnd(), last)) return false;
+    ldomXPointerEx scan = last;
+    ldomXRange trailing;
+    bool found_trailing = false;
+    while (scan.compare(anchor.getStart()) >= 0) {
+        if (word_char(scan) && unit_at(scan, trailing)) {
+            found_trailing = true;
+            break;
+        }
+        if (!scan.prevVisibleChar(true)) break;
+    }
+    if (!found_trailing) return false;
+    if (!step_before_exclusive(trailing.getStart(), scan)) return false;
+    while (scan.compare(anchor.getStart()) >= 0) {
+        ldomXRange prev_word;
+        if (word_char(scan) && unit_at(scan, prev_word) && prev_word.getEnd().compare(anchor.getStart()) > 0) {
+            out = ldomXRange(anchor.getStart(), prev_word.getEnd());
+            return out.getStart().compare(out.getEnd()) < 0;
+        }
+        if (!scan.prevVisibleChar(true)) break;
+    }
+    return false;
+}
+
+static bool select_sentence(ldomXRange anchor, ldomXRange &out) {
+    ldomNode *start_para = paragraph_of(anchor.getStart().getNode());
+    if (!start_para) return false;
+    ldomXPointerEx start = anchor.getStart();
+    if (start.getOffset() >= start.getNode()->getText().length() && !step_char(start, start_para, true))
+        return false;
+    ldomXPointerEx scan = start;
+    while (step_char(scan, start_para, false)) {
+        lChar32 c = scan.getChar();
+        if (sentence_end_char(c)) {
+            ldomXPointerEx after = scan;
+            while (step_char(after, start_para, true) && after.compare(anchor.getStart()) < 0) {
+                lChar32 ac = after.getChar();
+                if (!space_char(ac) && !closing_quote_char(ac)) break;
+            }
+            start = after;
+            break;
+        }
+        start = scan;
+    }
+    while (start.compare(anchor.getStart()) < 0 && space_char(start.getChar())) {
+        ldomXPointerEx next = start;
+        if (!step_char(next, start_para, true)) break;
+        start = next;
+    }
+
+    ldomXPointerEx end_last;
+    if (!step_before_exclusive(anchor.getEnd(), end_last)) return false;
+    ldomNode *end_para = paragraph_of(end_last.getNode());
+    if (!end_para) return false;
+    ldomXPointerEx final_char = end_last;
+    if (sentence_end_char(end_last.getChar())) {
+        ldomXPointerEx trail = end_last;
+        while (step_char(trail, end_para, true) && closing_quote_char(trail.getChar()))
+            final_char = trail;
+    } else {
+        ldomXPointerEx fwd = end_last;
+        while (step_char(fwd, end_para, true)) {
+            lChar32 c = fwd.getChar();
+            final_char = fwd;
+            if (sentence_end_char(c)) {
+                ldomXPointerEx trail = fwd;
+                while (step_char(trail, end_para, true) && closing_quote_char(trail.getChar()))
+                    final_char = trail;
+                break;
+            }
+        }
+    }
+    while (final_char.compare(end_last) > 0 && space_char(final_char.getChar())) {
+        ldomXPointerEx prev = final_char;
+        if (!step_char(prev, end_para, false)) break;
+        final_char = prev;
+    }
+    ldomXPointerEx end(final_char.getNode(), final_char.getOffset() + 1);
+    if (start.compare(end) >= 0) return false;
+    out = ldomXRange(start, end);
+    return true;
+}
+
+static void collect_page_word_ranges(LVDocView *v, int page, int max_words, std::vector<ldomXRange> &out) {
+    out.clear();
+    if (max_words <= 0) return;
+    LVRef<ldomXRange> visible = screen_range(v, page);
+    if (visible.isNull()) return;
+    ldomXPointerEx scan = visible->getStart();
+    ldomXPointerEx vis_end = visible->getEnd();
+    if (!scan.isText() && !scan.nextVisibleText(false)) return;
+    while (!scan.isNull() && scan.compare(vis_end) < 0 && (int)out.size() < max_words) {
+        if (!scan.isText() || scan.getOffset() >= scan.getNode()->getText().length()) {
+            if (!scan.nextVisibleChar(true)) break;
+            continue;
+        }
+        if (word_char(scan)) {
+            ldomXRange word;
+            if (unit_at(scan, word) && word.getStart().compare(vis_end) < 0) {
+                if (out.empty() || word.getStart().compare(out.back().getEnd()) >= 0) {
+                    out.push_back(word);
+                }
+                scan = word.getEnd();
+                if (!scan.isText() || scan.getOffset() >= scan.getNode()->getText().length()) {
+                    if (!scan.nextVisibleChar(true)) break;
+                }
+                continue;
+            }
+        }
+        if (!scan.nextVisibleChar(true)) break;
+    }
+}
+
 int verso_cre_select(VersoCreDoc *doc, int page, int mode, int x, int y,
                      const char *start, const char *end) {
     GUARD(-1, {
@@ -1458,7 +1620,7 @@ int verso_cre_select(VersoCreDoc *doc, int page, int mode, int x, int y,
         doc->selection_start.clear(); doc->selection_end.clear(); doc->selection_text.clear();
         doc->context_units.clear();
         LVDocView *v = doc->view;
-        if (page < 0 || page >= v->getPageCount() || mode < 0 || mode > 3) return -1;
+        if (page < 0 || page >= v->getPageCount() || mode < 0 || mode > 7) return -1;
         if (v->getCurPage() != page)
             v->goToPage(page, false, true, false);
         // 'page' is a screen; the visible range spans both its pages, so a
@@ -1468,34 +1630,60 @@ int verso_cre_select(VersoCreDoc *doc, int page, int mode, int x, int y,
         ldomXRange range;
         if (mode == 0 && !word_at(doc, lvPoint(x, y), range)) return 0;
         if (mode == 1 && !extend_at(v, lvPoint(x, y), range)) return 0;
-        if (mode != 0) {
+        if (mode == 7) {
+            if (x < 0) return 0;
+            std::vector<ldomXRange> words;
+            collect_page_word_ranges(v, page, x + 1, words);
+            if (x >= (int)words.size()) return 0;
+            range = words[x];
+            ldomXPointerEx last;
+            if (step_before_exclusive(range.getEnd(), last)) {
+                ldomNode *para = paragraph_of(range.getStart().getNode());
+                if (para) {
+                    TapUnit anchor;
+                    anchor.first = range.getStart();
+                    anchor.last = last;
+                    bool spaced = !no_space_letter(anchor.first.getChar());
+                    collect_context(doc, anchor, para, spaced);
+                }
+            }
+        }
+        if (mode >= 1 && mode <= 6) {
             if (!start || !end) return -1;
             ldomXPointerEx a = v->getDocument()->createXPointer(Utf8ToUnicode(start));
             ldomXPointerEx b = v->getDocument()->createXPointer(Utf8ToUnicode(end));
             if (a.isNull() || b.isNull() || !a.isText() || !b.isText()) return -1;
             if (a.getOffset() < 0 || b.getOffset() < 0 || a.getOffset() > a.getNode()->getText().length() || b.getOffset() > b.getNode()->getText().length()) return -1;
             ldomXRange anchor(a, b); anchor.sort();
-            if (mode >= 2) range = anchor;
-            else {
+            if (mode == 2 || mode == 3) {
+                range = anchor;
+            } else if (mode == 1) {
                 if (anchor.getStart().compare(range.getStart()) < 0) range.setStart(anchor.getStart());
                 if (anchor.getEnd().compare(range.getEnd()) > 0) range.setEnd(anchor.getEnd());
+            } else if (mode == 4) {
+                if (!extend_word_forward(anchor, range)) return 0;
+            } else if (mode == 5) {
+                if (!shorten_word_end(anchor, range)) return 0;
+            } else if (mode == 6) {
+                if (!select_sentence(anchor, range)) return 0;
             }
         }
         if (range.isNull() || range.getStart().compare(range.getEnd()) >= 0) return 0;
         doc->selection_page = v->getBookmarkPage(range.getStart());
+        ldomXPointerEx last;
+        if (!step_before_exclusive(range.getEnd(), last)) last = range.getStart();
+        doc->selection_end_page = v->getBookmarkPage(last);
+        if (doc->selection_end_page < doc->selection_page) doc->selection_end_page = doc->selection_page;
         doc->selection_offset = offset_at(doc, range.getStart());
         doc->selection_start = range.getStart().toString();
         doc->selection_end = range.getEnd().toString();
-        if (mode == 0 || mode == 2) doc->selection_text = removeSoftHyphens(range.getRangeText());
+        if (mode == 0 || mode == 2 || mode >= 4) doc->selection_text = removeSoftHyphens(range.getRangeText());
         doc->selection_visible = 0;
         if (range.getStart().compare(visible->getStart()) >= 0 && range.getStart().compare(visible->getEnd()) < 0) doc->selection_visible |= 1;
         if (range.getEnd().compare(visible->getStart()) > 0 && range.getEnd().compare(visible->getEnd()) <= 0) doc->selection_visible |= 2;
         // Each handle sits on its endpoint's logical edge, which depends on the
         // direction its character was laid out in, not on the selection's text.
         if (laid_out_rtl(range.getStart())) doc->selection_visible |= 4;
-        ldomXPointerEx last(range.getEnd());
-        if (last.getOffset() > 0) last.setOffset(last.getOffset() - 1);
-        else if (last.prevVisibleText()) last.setOffset(std::max(0, last.getNode()->getText().length() - 1));
         if (laid_out_rtl(last)) doc->selection_visible |= 8;
         // Only paint geometry is clipped. Full endpoints/text always survive.
         page_geometry(doc, range, *visible, mode == 3);
@@ -1512,7 +1700,24 @@ int verso_cre_selection_text(VersoCreDoc *doc, int field, char *buf, int len) {
         if (field == VERSO_CRE_SELECTION_TEXT) return copy_utf8(doc->selection_text, buf, len);
         if (field == VERSO_CRE_SELECTION_ENDPOINTS) return doc->selection_visible;
         if (field == VERSO_CRE_SELECTION_PAGE) return doc->selection_page;
+        if (field == VERSO_CRE_SELECTION_END_PAGE) return doc->selection_end_page;
         return -1;
+    })
+}
+int verso_cre_page_words(VersoCreDoc *doc, int page, int max_words, char *buf, int len) {
+    GUARD(-1, {
+        LVDocView *v = doc->view;
+        if (page < 0 || page >= v->getPageCount() || max_words <= 0) return -1;
+        if (v->getCurPage() != page)
+            v->goToPage(page, false, true, false);
+        std::vector<ldomXRange> words;
+        collect_page_word_ranges(v, page, std::min(max_words, 512), words);
+        lString32 out;
+        for (size_t i = 0; i < words.size(); ++i) {
+            if (i > 0) out.append(U"\n");
+            out.append(removeSoftHyphens(words[i].getRangeText()));
+        }
+        return copy_utf8(out, buf, len);
     })
 }
 int verso_cre_selection_context(VersoCreDoc *doc, int *anchor, int *spaced) {

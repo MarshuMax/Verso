@@ -80,7 +80,9 @@ impl Session {
         if !self.laid_out() {
             return false;
         }
-        self.clear_selection_state();
+        if !self.selection.take_keep_on_turn() {
+            self.clear_selection_state();
+        }
         self.cancel_pending_link();
         self.cancel_pending_image();
         self.cancel_search_hit();

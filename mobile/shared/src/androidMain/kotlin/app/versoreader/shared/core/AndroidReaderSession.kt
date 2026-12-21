@@ -24,10 +24,12 @@ import uniffi.verso_mobile.ReaderJump as RustReaderJump
 import uniffi.verso_mobile.ReaderLayout as RustReaderLayout
 import uniffi.verso_mobile.ReaderPage as RustReaderPage
 import uniffi.verso_mobile.ReaderPageText as RustReaderPageText
+import uniffi.verso_mobile.ReaderPageWords as RustReaderPageWords
 import uniffi.verso_mobile.ReaderScreen as RustReaderScreen
 import uniffi.verso_mobile.ReaderSession as RustReaderSession
 import uniffi.verso_mobile.ReadingDirection as RustReadingDirection
 import uniffi.verso_mobile.ReturnHistory as RustReturnHistory
+import uniffi.verso_mobile.SelectionAdjust as RustSelectionAdjust
 import uniffi.verso_mobile.SelectionHandle as RustSelectionHandle
 
 /**
@@ -177,6 +179,19 @@ internal class AndroidReaderSession(
 
     override fun endHandleDrag() = run("end_handle_drag") { it.endHandleDrag() }
 
+    override fun cancelSelectionDrag() = run("cancel_selection_drag") { it.cancelSelectionDrag() }
+
+    override fun continueSelectionPage(forward: Boolean) =
+        run("continue_selection_page") { it.continueSelectionPage(forward) }
+
+    override fun adjustSelection(action: SelectionAdjust) =
+        run("adjust_selection") { it.adjustSelection(action.toRust()) }
+
+    override fun requestPageWords() = run("request_page_words") { it.requestPageWords() }
+
+    override fun selectPageWord(index: Int) =
+        run("select_page_word") { it.selectPageWord(index.coerceAtLeast(0).toUInt()) }
+
     override fun clearSelection() = run("clear_selection") { it.clearSelection() }
 
     override suspend fun highlightSelection(style: HighlightStyle, color: HighlightColor, note: String?): String? =
@@ -265,6 +280,7 @@ internal class AndroidReaderSession(
                 is RustReaderEvent.Closed -> end(event.saved)
                 is RustReaderEvent.Annotations -> emit(ReaderEvent.Annotations(event.annotations.toModel()))
                 is RustReaderEvent.Selection -> emit(ReaderEvent.Selection(event.selection?.toModel()))
+                is RustReaderEvent.PageWordsReady -> emit(ReaderEvent.PageWordsReady(event.words.toModel()))
                 is RustReaderEvent.Search -> emit(ReaderEvent.Search(event.search.toModel()))
                 is RustReaderEvent.SearchHit -> emit(ReaderEvent.SearchHit(event.hit.toModel()))
                 is RustReaderEvent.Footnote -> emit(ReaderEvent.Footnote(event.footnote.toModel()))
@@ -532,6 +548,15 @@ private fun SelectionHandle.toRust() = when (this) {
     SelectionHandle.End -> RustSelectionHandle.END
 }
 
+private fun SelectionAdjust.toRust() = when (this) {
+    SelectionAdjust.ExtendWord -> RustSelectionAdjust.EXTEND_WORD
+    SelectionAdjust.ShortenWord -> RustSelectionAdjust.SHORTEN_WORD
+    SelectionAdjust.SelectSentence -> RustSelectionAdjust.SELECT_SENTENCE
+    SelectionAdjust.ShowStart -> RustSelectionAdjust.SHOW_START
+    SelectionAdjust.ShowEnd -> RustSelectionAdjust.SHOW_END
+    SelectionAdjust.ContinueNextPage -> RustSelectionAdjust.CONTINUE_NEXT_PAGE
+}
+
 private fun RustSelectionHandle.toModel() = when (this) {
     RustSelectionHandle.START -> SelectionHandle.Start
     RustSelectionHandle.END -> SelectionHandle.End
@@ -614,9 +639,17 @@ private fun uniffi.verso_mobile.ReaderSelection.toModel() = ReaderSelection(
     startPosition = startPosition,
     endPosition = endPosition,
     startPage = startPage.toInt(),
+    endPage = endPage.toInt(),
+    canShorten = canShorten,
     startHandle = startHandle.toModel(),
     endHandle = endHandle.toModel(),
     canSave = canSave,
+)
+
+private fun RustReaderPageWords.toModel() = ReaderPageWords(
+    generation = generation.toLong(),
+    page = page.toInt(),
+    words = words,
 )
 
 private fun RustReaderPageText.toModel() = ReaderPageText(

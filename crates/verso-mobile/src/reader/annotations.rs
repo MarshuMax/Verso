@@ -228,6 +228,7 @@ impl Session {
             text: quotation,
             rects: Vec::new(),
             start_page: start_page as usize,
+            end_page: start_page as usize,
             start_visible: true,
             end_visible: true,
             start_rtl: false,

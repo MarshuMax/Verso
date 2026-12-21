@@ -65,8 +65,8 @@ use crate::lock::MutexExt;
 use crate::page_layout::PageLayout;
 use anyhow::Result;
 pub use paint::{
-    ImageRequest, LinkRequest, LocateRequest, OpeningRequest, Page, PageTextRequest, Paint, PanelRequest, Resolved,
-    SearchRequest, SelectionRequest, SharedFonts,
+    ImageRequest, LinkRequest, LocateRequest, OpeningRequest, Page, PageTextRequest, PageWordsRequest, Paint,
+    PanelRequest, Resolved, SearchRequest, SelectionRequest, SharedFonts,
 };
 use placement::{Painted, resolve_pdf, restyle, same_checks};
 pub(in crate::document) use placement::{holds, place};
@@ -143,6 +143,8 @@ pub enum Command {
     Opening(OpeningRequest),
     /// A page's extractable text for screen readers; replies with `Reply::PageText`.
     PageText(PageTextRequest),
+    /// A page's selectable words matching `SelectionQuery::PageWord` indices.
+    PageWords(PageWordsRequest),
     Select {
         request: SelectionRequest,
         query: SelectionQuery,
@@ -328,6 +330,10 @@ pub enum Reply {
     PageText {
         request: PageTextRequest,
         result: Result<PageText, String>,
+    },
+    PageWords {
+        request: PageWordsRequest,
+        result: Result<Vec<String>, String>,
     },
     /// The page holding the position and the progress at its top
     /// (0–10000), or None when the position isn't in the book.
@@ -1067,6 +1073,17 @@ impl EngineLoop {
                     self.out.send(Reply::PageText { request, result });
                 }
             }
+            Command::PageWords(request) => {
+                if request.generation == self.generation
+                    && let Some(d) = &mut self.doc
+                {
+                    let result = match d {
+                        Book::Cre(d) => d.page_words(request.page, 256).map_err(|e| format!("{e:#}")),
+                        Book::Pdf(_) => Ok(Vec::new()),
+                    };
+                    self.out.send(Reply::PageWords { request, result });
+                }
+            }
             Command::Select { request, query } => {
                 if request.generation == self.generation
                     && let Some(d) = &mut self.doc
@@ -1681,6 +1698,7 @@ fn schedule(
                     | Command::Image(_)
                     | Command::Opening(_)
                     | Command::PageText(_)
+                    | Command::PageWords(_)
                     | Command::Search { .. }
             )
         });
@@ -1834,6 +1852,7 @@ fn needs_full_layout(c: &Command, generation: u64) -> bool {
         | Command::Offset { generation, .. } => *generation,
         Command::Opening(r) => r.generation,
         Command::PageText(r) => r.generation,
+        Command::PageWords(r) => r.generation,
         Command::Select { request, .. } => request.generation,
         Command::Link(r) => r.generation,
         Command::Image(r) => r.generation,

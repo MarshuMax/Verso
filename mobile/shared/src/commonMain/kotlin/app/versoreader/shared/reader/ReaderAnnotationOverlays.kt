@@ -64,6 +64,44 @@ internal fun selectionHandleCenter(geometry: SelectionHandleGeometry, viewport: 
     return Offset(x, y)
 }
 
+/** How long a dragged selection/handle holds in an edge zone before turning the page. */
+internal const val EDGE_TURN_HOLD_MS = 580L
+
+/**
+ * Returns `-1` (turn backward), `+1` (turn forward), or `0` (stay) when a
+ * dragged selection or handle sits near the top/bottom or leading/trailing
+ * edge of [viewport]. Follows [rtl] for horizontal edges and clamps by
+ * [activeHandle] so a Start handle won't push forward and an End handle won't
+ * pull backward.
+ */
+internal fun edgeContinuationDirection(
+    position: Offset,
+    viewport: ReaderViewport,
+    rtl: Boolean,
+    edgePx: Float,
+    activeHandle: SelectionHandle?,
+    canTurnBackward: Boolean,
+    canTurnForward: Boolean,
+): Int {
+    val left = viewport.left.toFloat()
+    val top = viewport.top.toFloat()
+    val right = left + viewport.screen.width.toFloat()
+    val bottom = top + viewport.screen.height.toFloat()
+    val raw = when {
+        position.y < top + edgePx -> -1
+        position.y > bottom - edgePx -> 1
+        position.x < left + edgePx -> if (rtl) 1 else -1
+        position.x > right - edgePx -> if (rtl) -1 else 1
+        else -> 0
+    }
+    if (raw == 0) return 0
+    if (activeHandle == SelectionHandle.Start && raw > 0) return 0
+    if (activeHandle == SelectionHandle.End && raw < 0) return 0
+    if (raw > 0 && !canTurnForward) return 0
+    if (raw < 0 && !canTurnBackward) return 0
+    return raw
+}
+
 /** The visible handle touch targets to keep out of the system's edge back gesture. */
 internal fun selectionGestureExclusions(
     selection: ReaderSelection?,
@@ -302,6 +340,10 @@ private fun SelectionMenuContent(selection: ReaderSelection, actions: ReaderActi
                 label = tr("reader-selection-note"),
                 enabled = selection.canSave,
                 onClick = actions.onSelectionNote,
+            )
+            MenuTextButton(
+                label = tr("reader-selection-adjust"),
+                onClick = actions.onSelectionAdjustMenu,
             )
             MenuTextButton(label = tr("reader-action-copy"), onClick = actions.onSelectionCopy)
             MenuTextButton(label = tr("reader-selection-search"), onClick = actions.onSelectionSearch)

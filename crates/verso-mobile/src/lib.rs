@@ -41,9 +41,9 @@ pub use library::{
 pub use reader::{
     AnnotationItem, AnnotationKind, AnnotationsSnapshot, BookmarkToggle, ContentsEntry, ExclusionChange, FixedViewport,
     HighlightColor, HighlightStyle, PagePixels, ReaderChrome, ReaderContents, ReaderEvent, ReaderFailure,
-    ReaderFootnote, ReaderImage, ReaderJump, ReaderLayout, ReaderPage, ReaderPageText, ReaderScreen, ReaderSelection,
-    ReaderSession, ReaderTap, ReadingDirection, ReturnHistory, SearchHitMark, SearchMatch, SearchSnapshot,
-    SelectionHandle, SelectionHandleGeometry, SelectionRect, note_limit,
+    ReaderFootnote, ReaderImage, ReaderJump, ReaderLayout, ReaderPage, ReaderPageText, ReaderPageWords, ReaderScreen,
+    ReaderSelection, ReaderSession, ReaderTap, ReadingDirection, ReturnHistory, SearchHitMark, SearchMatch,
+    SearchSnapshot, SelectionAdjust, SelectionHandle, SelectionHandleGeometry, SelectionRect, note_limit,
 };
 pub use settings::{
     AppearanceMode, AppearancePalette, BarItem, BarSettings, CollectionPreviews, FixedCrop, FixedFit, FixedLayout,

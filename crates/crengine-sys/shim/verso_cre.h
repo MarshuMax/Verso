@@ -55,7 +55,9 @@ typedef struct VersoCrePageInfo {
 
 /* Resolve a word (0; a grapheme cluster in scripts written without spaces),
  * extend geometry (1; to the word or cluster at the point), extract a full
- * range and clipped geometry (2), or geometry only (3).
+ * range and clipped geometry (2), geometry only (3), extend one word forward
+ * (4), shorten one word from the end (5), expand to sentence boundaries (6),
+ * or select the x-th word on the page (7).
  * Explicitly visits page, even after speculative rendering. Stores a snapshot
  * until the next call. Returns 1 for a selection, 0 for no text, -1 on error. */
 int verso_cre_select(VersoCreDoc *doc, int page, int mode, int x, int y,
@@ -66,11 +68,17 @@ enum {
     VERSO_CRE_SELECTION_TEXT = 2,
     VERSO_CRE_SELECTION_ENDPOINTS = 3,
     VERSO_CRE_SELECTION_PAGE = 4,
+    VERSO_CRE_SELECTION_END_PAGE = 5,
 };
 /* Snapshot fields: 0=start, 1=exclusive end, 2=plain text,
  * 3=endpoint bits (start visible=1, end visible=2, start character laid out
- * right to left=4, end's last character right to left=8), 4=start page. */
+ * right to left=4, end's last character right to left=8), 4=start page,
+ * 5=inclusive end page. */
 int verso_cre_selection_text(VersoCreDoc *doc, int field, char *buf, int len);
+/* Copies up to max_words selectable words on page as newline-separated UTF-8,
+ * matching verso_cre_select mode 7 indices. Returns needed byte count (without
+ * NUL), or -1 on error. */
+int verso_cre_page_words(VersoCreDoc *doc, int page, int max_words, char *buf, int len);
 /* The last selection's start text offset, or -1 until the text offsets are
  * collected (a select never collects them itself). */
 long long verso_cre_selection_offset(VersoCreDoc *doc);

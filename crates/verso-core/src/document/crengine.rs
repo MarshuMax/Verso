@@ -786,6 +786,10 @@ impl Document for CreDocument {
             SelectionQuery::Extend { anchor, focus } => (1, *focus, Some(anchor)),
             SelectionQuery::Range(range) => (2, Point::default(), Some(range)),
             SelectionQuery::Geometry(range) => (3, Point::default(), Some(range)),
+            SelectionQuery::ExtendWord(range) => (4, Point::default(), Some(range)),
+            SelectionQuery::ShortenWord(range) => (5, Point::default(), Some(range)),
+            SelectionQuery::Sentence(range) => (6, Point::default(), Some(range)),
+            SelectionQuery::PageWord { index } => (7, Point::new(i32::try_from(*index).unwrap_or(-1), 0), None),
             SelectionQuery::Boxes { .. } => return Ok(None),
         };
         let start = range.map(|r| CString::new(r.start.0.as_str())).transpose()?;
@@ -812,22 +816,27 @@ impl Document for CreDocument {
             sys::verso_cre_selection_text(self.raw, sys::VERSO_CRE_SELECTION_ENDPOINTS, std::ptr::null_mut(), 0)
         }
         .max(0);
+        let start_page =
+            unsafe { sys::verso_cre_selection_text(self.raw, sys::VERSO_CRE_SELECTION_PAGE, std::ptr::null_mut(), 0) }
+                .max(0) as usize;
+        let end_page = unsafe {
+            sys::verso_cre_selection_text(self.raw, sys::VERSO_CRE_SELECTION_END_PAGE, std::ptr::null_mut(), 0)
+        }
+        .max(0) as usize;
         Ok(Some(Selection {
             range: TextRange {
                 start: Position(string(sys::VERSO_CRE_SELECTION_START)?),
                 end: Position(string(sys::VERSO_CRE_SELECTION_END)?),
             },
             text: string(sys::VERSO_CRE_SELECTION_TEXT)?,
-            start_page: unsafe {
-                sys::verso_cre_selection_text(self.raw, sys::VERSO_CRE_SELECTION_PAGE, std::ptr::null_mut(), 0)
-            }
-            .max(0) as usize,
+            start_page,
+            end_page: end_page.max(start_page),
             start_visible: endpoints & 1 != 0,
             end_visible: endpoints & 2 != 0,
             start_rtl: endpoints & 4 != 0,
             end_rtl: endpoints & 8 != 0,
             rects,
-            context: if mode == 0 { self.selection_context()? } else { None },
+            context: if mode == 0 || mode == 7 { self.selection_context()? } else { None },
             offset: u64::try_from(unsafe { sys::verso_cre_selection_offset(self.raw) }).ok(),
         }))
     }
@@ -1309,6 +1318,20 @@ impl CreDocument {
     }
     /// The current screen's extractable text in logical reading order, bounded
     /// at `max_chars`. Empty text on blank or image-only pages.
+    /// Extractable words on `page` matching `SelectionQuery::PageWord` indices.
+    pub fn page_words(&mut self, page: usize, max_words: usize) -> Result<Vec<String>> {
+        let joined = read_string(|buf, len| unsafe {
+            sys::verso_cre_page_words(
+                self.raw,
+                c_int::try_from(page).unwrap_or(-1),
+                c_int::try_from(max_words).unwrap_or(0),
+                buf,
+                len,
+            )
+        })?;
+        Ok(if joined.is_empty() { Vec::new() } else { joined.split('\n').map(str::to_owned).collect() })
+    }
+
     pub fn page_text(&mut self, max_chars: usize) -> Result<super::PageText> {
         let page = self.current_page();
         // Read slightly past `max_chars` so word-boundary backing up doesn't

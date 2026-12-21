@@ -164,6 +164,21 @@ interface ReaderSession {
     /** Ends the touch holding the selection (a handle drag or the long-press extension). */
     fun endHandleDrag()
 
+    /** Cancels an active selection drag (e.g. pointercancel), restoring or clearing cleanly. */
+    fun cancelSelectionDrag()
+
+    /** Turns one page forward or backward while keeping the selection anchor. */
+    fun continueSelectionPage(forward: Boolean)
+
+    /** Applies a precise adjustment to the active selection. */
+    fun adjustSelection(action: SelectionAdjust)
+
+    /** Requests selectable words on the displayed page (for More → Select text). */
+    fun requestPageWords()
+
+    /** Selects the [index]-th word on the displayed page (matching [ReaderEvent.PageWordsReady]). */
+    fun selectPageWord(index: Int)
+
     /** Clears the active selection; [ReaderEvent.Selection] follows when one was active. */
     fun clearSelection()
 
@@ -422,6 +437,23 @@ data class SelectionRect(val x: Int, val y: Int, val width: Int, val height: Int
 /** Which end of a selection a handle drag moves. */
 enum class SelectionHandle { Start, End }
 
+/** A precise adjustment action on the active selection. */
+enum class SelectionAdjust {
+    ExtendWord,
+    ShortenWord,
+    SelectSentence,
+    ShowStart,
+    ShowEnd,
+    ContinueNextPage,
+}
+
+/** Selectable words on the displayed page for More → Select text. */
+data class ReaderPageWords(
+    val generation: Long,
+    val page: Int,
+    val words: List<String>,
+)
+
 /** Where a selection handle attaches to its line, in page pixels. */
 data class SelectionHandleGeometry(
     /** The point on the line a drag adjusts. */
@@ -454,6 +486,10 @@ data class ReaderSelection(
     val endPosition: String,
     /** Where the selection starts, which may be an earlier page. */
     val startPage: Int,
+    /** Where the selection ends (inclusive), which may be a later page. */
+    val endPage: Int = startPage,
+    /** Whether [SelectionAdjust.ShortenWord] can shorten the selection. */
+    val canShorten: Boolean = false,
     val startHandle: SelectionHandleGeometry,
     val endHandle: SelectionHandleGeometry,
     /** Whether [ReaderSession.highlightSelection] can save it as a highlight now. */
@@ -641,6 +677,9 @@ sealed interface ReaderEvent {
 
     /** The temporary selection was made, changed, or cleared. */
     data class Selection(val selection: ReaderSelection?) : ReaderEvent
+
+    /** Selectable words for the displayed page (for More → Select text). */
+    data class PageWordsReady(val words: ReaderPageWords) : ReaderEvent
 
     /** Search state changed: started, a batch arrived, finished or was cleared. */
     data class Search(val search: SearchSnapshot) : ReaderEvent

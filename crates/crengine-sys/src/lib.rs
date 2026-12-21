@@ -10,6 +10,7 @@ pub const VERSO_CRE_SELECTION_END: c_int = 1;
 pub const VERSO_CRE_SELECTION_TEXT: c_int = 2;
 pub const VERSO_CRE_SELECTION_ENDPOINTS: c_int = 3;
 pub const VERSO_CRE_SELECTION_PAGE: c_int = 4;
+pub const VERSO_CRE_SELECTION_END_PAGE: c_int = 5;
 
 // `verso_cre_link_text` fields.
 pub const VERSO_CRE_LINK_TARGET: c_int = 0;
@@ -116,6 +117,13 @@ unsafe extern "C" {
         y: c_int,
         start: *const c_char,
         end: *const c_char,
+    ) -> c_int;
+    pub fn verso_cre_page_words(
+        doc: *mut VersoCreDoc,
+        page: c_int,
+        max_words: c_int,
+        buf: *mut c_char,
+        len: c_int,
     ) -> c_int;
     pub fn verso_cre_annotation_clear(doc: *mut VersoCreDoc) -> c_int;
     pub fn verso_cre_annotation_check(doc: *mut VersoCreDoc, start: *const c_char, end: *const c_char) -> c_int;

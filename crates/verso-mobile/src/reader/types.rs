@@ -400,6 +400,25 @@ pub enum SelectionHandle {
     End,
 }
 
+/// A precise adjustment action on the active selection.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum SelectionAdjust {
+    ExtendWord,
+    ShortenWord,
+    SelectSentence,
+    ShowStart,
+    ShowEnd,
+    ContinueNextPage,
+}
+
+/// Selectable words on the displayed page for More → Select text.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct ReaderPageWords {
+    pub generation: u64,
+    pub page: u32,
+    pub words: Vec<String>,
+}
+
 /// Where a selection handle attaches to its line, derived in Rust so the UI
 /// doesn't duplicate the edge and RTL rules.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Record)]
@@ -436,6 +455,10 @@ pub struct ReaderSelection {
     pub end_position: String,
     /// Where the selection starts, which may be an earlier page.
     pub start_page: u32,
+    /// Where the selection ends (inclusive), which may be a later page.
+    pub end_page: u32,
+    /// Whether `ShortenWord` can shorten the selection (more than one word).
+    pub can_shorten: bool,
     pub start_handle: SelectionHandleGeometry,
     pub end_handle: SelectionHandleGeometry,
     /// Whether `highlight_selection` can save it as a highlight now.
@@ -623,6 +646,10 @@ pub enum ReaderEvent {
     /// The temporary selection was made, changed, or cleared.
     Selection {
         selection: Option<ReaderSelection>,
+    },
+    /// Selectable words for the displayed page (for More → Select text).
+    PageWordsReady {
+        words: ReaderPageWords,
     },
     /// Search state changed: started, a batch of matches arrived, finished or
     /// was cleared. Snapshots are cumulative and carry the search `id`.

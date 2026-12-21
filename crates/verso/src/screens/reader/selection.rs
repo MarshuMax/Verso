@@ -233,6 +233,7 @@ mod tests {
             text: text.into(),
             rects: vec![Rect::new(100, 100, 200, 30)],
             start_page: 0,
+            end_page: 0,
             start_visible: true,
             end_visible: true,
             start_rtl: false,

@@ -26,6 +26,7 @@ import app.versoreader.shared.core.ReaderJump
 import app.versoreader.shared.core.ReaderLayout
 import app.versoreader.shared.core.ReaderPage
 import app.versoreader.shared.core.ReaderPageText
+import app.versoreader.shared.core.ReaderPageWords
 import app.versoreader.shared.core.ReaderScreen
 import app.versoreader.shared.core.ReaderSelection
 import app.versoreader.shared.core.ReaderSession
@@ -34,6 +35,7 @@ import app.versoreader.shared.core.ReadingDirection
 import app.versoreader.shared.core.ReturnHistory
 import app.versoreader.shared.core.SearchHitMark
 import app.versoreader.shared.core.SearchSnapshot
+import app.versoreader.shared.core.SelectionAdjust
 import app.versoreader.shared.core.SelectionHandle
 import app.versoreader.shared.core.Sharing
 import app.versoreader.shared.core.TapZone
@@ -98,7 +100,7 @@ internal const val RETURN_ON_PAGE_TURNS = 5
 enum class ReaderMessage {
     PageFailed, Failed, SaveFailed, AnnotationsLoadFailed, AnnotationsSaveFailed,
     BookmarkFailed, HighlightNotSaved, NoteNotSaved, StyleNotSaved, ExportFailed,
-    ImageFailed, ExternalLinkFailed, ReturnClosed, FixedViewStep,
+    ImageFailed, ExternalLinkFailed, ReturnClosed, FixedViewStep, Copied,
 }
 
 data class ReaderNotice(
@@ -111,7 +113,10 @@ data class ReaderNotice(
 enum class ReaderExclusionError { RefusedLast, Unavailable }
 
 /** A bottom sheet over the reader page. Annotations opens Contents on its highlights tab. */
-enum class ReaderSheet { Contents, Annotations, GoTo, Settings, View, More, Direction, PageText }
+enum class ReaderSheet {
+    Contents, Annotations, GoTo, Settings, View, More, Direction, PageText,
+    AdjustSelection, SelectText,
+}
 
 /** A book footnote over its page, with the tapped marker point in page pixels. */
 data class ReaderFootnoteUi(
@@ -139,6 +144,8 @@ data class ReaderUiState(
     val page: ReaderPageImage? = null,
     /** Extractable text for the displayed page, fresh for `(generation, page, part)`. */
     val pageText: ReaderPageText? = null,
+    /** Selectable words for the displayed page (for More → Select text). */
+    val pageWords: ReaderPageWords? = null,
     val slide: ReaderSlide? = null,
     /** Drawn neighbours for swiping and next-turn prefetch. */
     val previous: ReaderPageImage? = null,
@@ -204,6 +211,7 @@ class ReaderViewModel(
         onNoteEditorCovered = ::onNoteEditorCovered,
         onNotice = ::showNotice,
         onWordSelected = { selection -> lookupSelected(selection) },
+        onSelectionMoved = ::closeLookupCard,
         dragSlop = { (latestScreen?.dpi ?: 160) * 12 / 160 },
     )
 
@@ -241,6 +249,7 @@ class ReaderViewModel(
     private class PendingLongPress {
         var drag: Pair<Int, Int>? = null
         var ended = false
+        var cancelled = false
     }
 
     private var bound: ReaderSession? = null
@@ -696,7 +705,10 @@ class ReaderViewModel(
                 dismissLookup()
                 annotationController.startSelectionTouch(x, y)
                 pending.drag?.let { annotationController.dragSelection(it.first, it.second) }
-                if (pending.ended) annotationController.endSelectionTouch()
+                when {
+                    pending.cancelled -> annotationController.cancelSelectionTouch()
+                    pending.ended -> annotationController.endSelectionTouch()
+                }
             }
         }
     }
@@ -719,6 +731,45 @@ class ReaderViewModel(
             return
         }
         annotationController.endSelectionTouch()
+    }
+
+    /** Cancels an active selection touch (e.g. pointercancel), restoring or clearing cleanly. */
+    fun cancelSelectionTouch() {
+        val pending = pendingLongPress
+        if (pending != null) {
+            pending.cancelled = true
+            pendingLongPress = null
+            return
+        }
+        annotationController.cancelSelectionTouch()
+    }
+
+    /** Turns one page forward or backward while keeping the selection anchor. */
+    fun continueSelectionPage(forward: Boolean) = annotationController.continueSelectionPage(forward)
+
+    /** Opens the Adjust selection sheet for the active selection. */
+    fun openAdjustSelection() {
+        if (annotationController.ui.value.selection == null) return
+        openSheet(ReaderSheet.AdjustSelection)
+    }
+
+    /** Applies a precise adjustment action and closes the adjust sheet. */
+    fun adjustSelection(action: SelectionAdjust) {
+        if (_state.value.sheet == ReaderSheet.AdjustSelection) dismissSheet()
+        annotationController.adjustSelection(action)
+    }
+
+    /** Opens More → Select text and requests real selectable words for the current page. */
+    fun openSelectText() {
+        if (_state.value.layout?.fixed == true) return
+        openSheet(ReaderSheet.SelectText)
+        bound?.requestPageWords()
+    }
+
+    /** Selects the [index]-th word from the Select text sheet using the engine. */
+    fun selectPageWord(index: Int) {
+        if (_state.value.sheet == ReaderSheet.SelectText) dismissSheet()
+        annotationController.selectPageWord(index)
     }
 
     /** Starts dragging [handle] of the active selection. */
@@ -1108,9 +1159,9 @@ class ReaderViewModel(
             annotations.noteEditor != null -> annotationController.cancelNote()
             annotations.bookmarkConfirm -> annotationController.dismissBookmarkConfirm()
             current.search != null -> closeSearch()
+            current.sheet != null -> dismissSheet()
             annotations.highlightMenu != null -> annotationController.closeHighlightMenu()
             annotations.selection != null || annotations.selectionMenu -> annotationController.dismissSelection()
-            current.sheet != null -> dismissSheet()
             inReturnWindow -> goBack()
             else -> leave()
         }
@@ -2050,6 +2101,14 @@ class ReaderViewModel(
             is ReaderEvent.PageTextReady -> _state.update {
                 if (event.text.matches(it.page?.page)) {
                     it.copy(pageText = event.text)
+                } else {
+                    it
+                }
+            }
+            is ReaderEvent.PageWordsReady -> _state.update {
+                val shown = it.page?.page
+                if (shown != null && event.words.generation == shown.generation && event.words.page == shown.page) {
+                    it.copy(pageWords = event.words)
                 } else {
                     it
                 }

@@ -106,6 +106,7 @@ import app.versoreader.shared.core.ReaderLayout
 import app.versoreader.shared.core.ReaderPage
 import app.versoreader.shared.core.ReadingDirection
 import app.versoreader.shared.core.ReturnHistory
+import app.versoreader.shared.core.SelectionAdjust
 import app.versoreader.shared.core.SelectionHandle
 import app.versoreader.shared.core.TextSettingsLimits
 import app.versoreader.shared.core.Theme
@@ -192,6 +193,12 @@ data class ReaderActions(
     val onSelectionStart: (Int, Int) -> Unit,
     val onSelectionDrag: (Int, Int) -> Unit,
     val onSelectionEnd: () -> Unit,
+    val onSelectionCancel: () -> Unit = {},
+    val onSelectionContinuePage: (forward: Boolean) -> Unit = {},
+    val onSelectionAdjustMenu: () -> Unit = {},
+    val onSelectionAdjust: (SelectionAdjust) -> Unit = {},
+    val onSelectText: () -> Unit = {},
+    val onSelectPageWord: (Int) -> Unit = {},
     val onHandleDragStart: (SelectionHandle) -> Unit,
     val onSelectionDismiss: () -> Unit,
     val onSelectionHighlight: () -> Unit,
@@ -473,13 +480,23 @@ private fun ReaderScreenBody(
                                 val offsetX = geometry.anchorX - downPage.first
                                 val offsetY = geometry.anchorY - downPage.second
                                 latestActions.value.onHandleDragStart(handle)
-                                // Every exit (lift, a lost pointer, cancellation) ends the drag once.
+                                val edgeZonePx = with(density) { 32.dp.toPx() }
+                                var edgeTurnJob: Job? = null
+                                var edgeTurnDir = 0
+                                var handleEnded = false
+                                var handleCancelled = false
+                                // Every exit (lift, lost pointer, cancellation) finishes cleanly once.
                                 try {
                                     while (true) {
                                         val event = awaitPointerEvent()
-                                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                        val change = event.changes.firstOrNull { it.id == down.id }
+                                        if (change == null) {
+                                            handleCancelled = true
+                                            break
+                                        }
                                         if (!change.pressed) {
                                             change.consume()
+                                            handleEnded = true
                                             break
                                         }
                                         if (change.position != change.previousPosition) {
@@ -489,10 +506,42 @@ private fun ReaderScreenBody(
                                                 (p.first + offsetX).roundToInt(),
                                                 (p.second + offsetY).roundToInt(),
                                             )
+                                            val st = latestState.value
+                                            val pg = st.page?.page?.page ?: 0
+                                            val pages = st.layout?.pages ?: 0
+                                            val dir = edgeContinuationDirection(
+                                                position = change.position,
+                                                viewport = viewport,
+                                                rtl = rtl,
+                                                edgePx = edgeZonePx,
+                                                activeHandle = handle,
+                                                canTurnBackward = pg > 0,
+                                                canTurnForward = pg + 1 < pages,
+                                            )
+                                            if (dir != edgeTurnDir) {
+                                                edgeTurnJob?.cancel()
+                                                edgeTurnJob = null
+                                                edgeTurnDir = dir
+                                                if (dir != 0) {
+                                                    edgeTurnJob = scope.launch {
+                                                        delay(EDGE_TURN_HOLD_MS)
+                                                        latestActions.value.onSelectionContinuePage(dir > 0)
+                                                        edgeTurnDir = 0
+                                                    }
+                                                }
+                                            }
                                         }
                                     }
+                                } catch (e: kotlinx.coroutines.CancellationException) {
+                                    handleCancelled = true
+                                    throw e
                                 } finally {
-                                    latestActions.value.onSelectionEnd()
+                                    edgeTurnJob?.cancel()
+                                    if (handleCancelled || !handleEnded) {
+                                        latestActions.value.onSelectionCancel()
+                                    } else {
+                                        latestActions.value.onSelectionEnd()
+                                    }
                                 }
                             } else {
                                 down.consume()
@@ -523,6 +572,10 @@ private fun ReaderScreenBody(
                         var longPressed = false
                         var movedTooFar = false
                         var ended = false
+                        var cancelled = false
+                        var dragEdgeTurnJob: Job? = null
+                        var dragEdgeTurnDir = 0
+                        val dragEdgeZonePx = with(density) { 32.dp.toPx() }
                         val slop = viewConfiguration.touchSlop
                         val longPressTimeout = viewConfiguration.longPressTimeoutMillis
                         val doubleTapTimeout = viewConfiguration.doubleTapTimeoutMillis
@@ -598,10 +651,16 @@ private fun ReaderScreenBody(
                                     }
                                     continue
                                 }
-                                val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                val change = event.changes.firstOrNull { it.id == down.id }
+                                if (change == null) {
+                                    if (longPressed) cancelled = true
+                                    break
+                                }
                                 lastUptime = change.uptimeMillis
                                 if (!change.pressed) {
                                     if (longPressed) {
+                                        dragEdgeTurnJob?.cancel()
+                                        dragEdgeTurnJob = null
                                         change.consume()
                                         latestActions.value.onSelectionEnd()
                                     } else if (scrollingContinuous) {
@@ -727,6 +786,30 @@ private fun ReaderScreenBody(
                                     change.consume()
                                     val p = pagePoint(change.position, viewport)
                                     latestActions.value.onSelectionDrag(p.first.roundToInt(), p.second.roundToInt())
+                                    val st = latestState.value
+                                    val pg = st.page?.page?.page ?: 0
+                                    val pages = st.layout?.pages ?: 0
+                                    val dir = edgeContinuationDirection(
+                                        position = change.position,
+                                        viewport = viewport,
+                                        rtl = rtl,
+                                        edgePx = dragEdgeZonePx,
+                                        activeHandle = null,
+                                        canTurnBackward = pg > 0,
+                                        canTurnForward = pg + 1 < pages,
+                                    )
+                                    if (dir != dragEdgeTurnDir) {
+                                        dragEdgeTurnJob?.cancel()
+                                        dragEdgeTurnJob = null
+                                        dragEdgeTurnDir = dir
+                                        if (dir != 0) {
+                                            dragEdgeTurnJob = scope.launch {
+                                                delay(EDGE_TURN_HOLD_MS)
+                                                latestActions.value.onSelectionContinuePage(dir > 0)
+                                                dragEdgeTurnDir = 0
+                                            }
+                                        }
+                                    }
                                     continue
                                 }
                                 val dx = change.position.x - change.previousPosition.x
@@ -800,8 +883,15 @@ private fun ReaderScreenBody(
                                     }
                                 }
                             }
+                        } catch (e: kotlinx.coroutines.CancellationException) {
+                            if (longPressed) cancelled = true
+                            throw e
                         } finally {
-                            if (longPressed && !ended) latestActions.value.onSelectionEnd()
+                            dragEdgeTurnJob?.cancel()
+                            if (longPressed && !ended) {
+                                if (cancelled) latestActions.value.onSelectionCancel()
+                                else latestActions.value.onSelectionEnd()
+                            }
                             if (scrollingContinuous && !ended) latestActions.value.onFixedScrollSettle()
                         }
                     }
@@ -989,6 +1079,9 @@ private fun ReaderScreenBody(
                 onOpenPageText = actions.onPageText,
                 onCopyPageText = actions.onCopyPageText,
                 onSharePageText = actions.onSharePageText,
+                onOpenSelectText = actions.onSelectText,
+                onSelectPageWord = actions.onSelectPageWord,
+                onAdjustSelection = actions.onSelectionAdjust,
                 onAnnotationsExport = actions.onAnnotationsExport,
                 onAnnotationSelect = actions.onAnnotationSelect,
                 onAnnotationEditNote = actions.onAnnotationEditNote,

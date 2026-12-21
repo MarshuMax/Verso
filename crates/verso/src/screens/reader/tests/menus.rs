@@ -698,6 +698,7 @@ fn holding_the_footer_band_opens_the_layout_panel() {
         range: verso_core::document::TextRange { start: Position("s".into()), end: Position("e".into()) },
         rects: vec![Rect::new(30, 80, 50, 20)],
         start_page: 5,
+        end_page: 5,
         start_visible: true,
         end_visible: true,
         start_rtl: false,
