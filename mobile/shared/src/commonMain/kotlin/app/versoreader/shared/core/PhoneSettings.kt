@@ -144,4 +144,6 @@ data class PhoneSettings(
     val progressScope: ProgressScope = ProgressScope.Book,
     /** Screen pages or publisher/generated book pages on the phone. */
     val pageNumbers: PageNumberSource = PageNumberSource.Screen,
+    /** Reading brightness in percent (25–100): the dimmer over the page. */
+    val brightness: Int = 100,
 )

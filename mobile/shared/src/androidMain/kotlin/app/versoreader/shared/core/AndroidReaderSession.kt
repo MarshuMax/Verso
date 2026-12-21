@@ -178,6 +178,9 @@ internal class AndroidReaderSession(
                 is RustReaderEvent.Layout -> layoutFlow.value = event.layout.toModel()
                 is RustReaderEvent.Contents -> contentsFlow.value = event.contents.toModel()
                 is RustReaderEvent.Page -> pageFlow.value = event.page.toModel()
+                // Text-settings previews: the UI's Preview event arrives in
+                // the next part; the session method is already there.
+                is RustReaderEvent.Preview -> Unit
                 is RustReaderEvent.Chrome -> emit(ReaderEvent.Chrome(event.chrome.toModel()))
                 is RustReaderEvent.Flushed -> pendingFlushes.remove(event.requestId)?.complete(event.saved)
                 is RustReaderEvent.NeighbourReady -> emit(ReaderEvent.NeighbourReady(event.page.toModel()))
@@ -277,6 +280,7 @@ private fun RustReaderLayout.toModel() = ReaderLayout(
     direction = direction.toModel(),
     autoRtl = autoRtl,
     language = language,
+    publisherFonts = publisherFonts,
     textColor = textColor.toLong(),
     backgroundColor = backgroundColor.toLong(),
     mainPages = mainPages.toInt(),

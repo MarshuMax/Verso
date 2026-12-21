@@ -2,9 +2,12 @@ use std::sync::Arc;
 
 use verso_core::paths::CorePaths;
 
+use verso_core::document::typography::{Alignment, Paragraphs};
+use verso_core::stats::goal::GoalKind;
+
 use crate::settings::{
     AppearanceMode, AppearancePalette, CollectionPreviews, PageNumberSource, ProgressScope, Rotation, SavedSettings,
-    TapZone, Theme,
+    SettingsFile, TapZone, Theme,
 };
 
 fn phone_test_paths(root: &std::path::Path) -> Arc<CorePaths> {
@@ -559,4 +562,174 @@ fn old_phone_settings_keep_their_layout_and_new_fields_get_defaults() {
     saved.update(|file| file.page_chars = 100).unwrap();
     let raw: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
     assert_eq!(raw["page_chars"], 500, "page_chars clamps to its range");
+}
+
+#[test]
+fn brightness_defaults_to_full_and_clamps_on_load_and_save() {
+    let dir = tempfile::tempdir().unwrap();
+    let paths = phone_test_paths(dir.path());
+    std::fs::create_dir_all(&paths.data).unwrap();
+    let path = paths.data.join("settings.json");
+    let saved = SavedSettings::load(paths.clone());
+    assert_eq!(saved.get().brightness, 100, "a fresh install reads at full brightness");
+
+    // Below the range clamps up and above it clamps down, on load.
+    std::fs::write(&path, r#"{"brightness":5}"#).unwrap();
+    assert_eq!(SavedSettings::load(paths.clone()).get().brightness, 25);
+    std::fs::write(&path, r#"{"brightness":500}"#).unwrap();
+    assert_eq!(SavedSettings::load(paths.clone()).get().brightness, 100);
+
+    // And on save.
+    let saved = SavedSettings::load(paths.clone());
+    saved.update(|file| file.brightness = 10).unwrap();
+    let raw: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    assert_eq!(raw["brightness"], 25);
+    saved.update(|file| file.brightness = 80).unwrap();
+    assert_eq!(SavedSettings::load(paths).get().brightness, 80);
+}
+
+#[test]
+fn an_invalid_brightness_resets_only_that_field() {
+    let dir = tempfile::tempdir().unwrap();
+    let paths = phone_test_paths(dir.path());
+    std::fs::create_dir_all(&paths.data).unwrap();
+    std::fs::write(paths.data.join("settings.json"), r#"{"brightness":"bright","theme":"sepia","future_key":4}"#)
+        .unwrap();
+    let loaded = SavedSettings::load(paths).get();
+    assert_eq!(loaded.brightness, 100, "an invalid brightness resets to its default");
+    assert_eq!(loaded.theme, Theme::Sepia, "valid fields survive");
+    assert_eq!(loaded.extra.get("future_key"), Some(&serde_json::json!(4)));
+    assert!(!loaded.extra.contains_key("brightness"), "a known field never lands in extra");
+}
+
+#[test]
+fn text_settings_limits_match_the_engine_and_the_fresh_defaults() {
+    let limits = crate::settings::text_settings_limits();
+    let range = |l: &crate::settings::SettingLimits| (l.min, l.max, l.step, l.default);
+    assert_eq!(range(&limits.size), (6, 48, 1, 10));
+    assert_eq!((limits.size.coarse_from, limits.size.coarse_step), (24, 2));
+    assert_eq!(range(&limits.weight), (300, 700, 25, 400));
+    assert_eq!(range(&limits.line_spacing), (90, 200, 5, 120));
+    assert_eq!(range(&limits.word_spacing), (50, 200, 10, 100));
+    assert_eq!(range(&limits.paragraph_spacing), (20, 200, 10, 60));
+    assert_eq!(range(&limits.brightness), (25, 100, 1, 100));
+    assert_eq!(limits.default_font, "Lora");
+}
+
+#[test]
+fn a_reading_reset_restores_the_fresh_defaults_and_undo_keeps_later_changes() {
+    let dir = tempfile::tempdir().unwrap();
+    let paths = phone_test_paths(dir.path());
+    std::fs::create_dir_all(&paths.data).unwrap();
+    let saved = SavedSettings::load(paths.clone());
+    saved
+        .update(|file| {
+            file.typography.font = "Literata".into();
+            file.typography.size_pt = 17.0;
+            file.typography.weight = 550;
+            file.typography.contrast = 9;
+            file.typography.line_spacing = 160;
+            file.typography.word_spacing = 120;
+            file.typography.paragraphs = Paragraphs::Spaced;
+            file.typography.spaced_indent = true;
+            file.typography.paragraph_spacing = 90;
+            file.typography.alignment = Alignment::Left;
+            file.typography.hyphenate = false;
+            file.typography.book_styles = false;
+            file.typography.book_margins = false;
+            file.page_layout.margins.sides = 12;
+            file.page_layout.chapter_marks = true;
+            file.theme = Theme::Sepia;
+            file.theme_dark = Theme::Black;
+            file.brightness = 40;
+            file.tap_zones = TapZone::Halves;
+            file.bookmark_corner = false;
+            file.page_animation = false;
+            file.rotation = Rotation::Landscape;
+            file.keep_screen_on = false;
+            file.volume_buttons = true;
+            file.hide_notes = true;
+            file.skip_hidden = true;
+            file.progress_scope = ProgressScope::Chapter;
+            file.page_numbers = PageNumberSource::Book;
+            // Not covered by a reading reset.
+            file.app_palette = AppearancePalette::Warm;
+            file.app_mode = AppearanceMode::Dark;
+            file.language = "en".into();
+            file.show_reading_stats = false;
+            file.collection_previews = CollectionPreviews::Stacks;
+            file.series_badges = false;
+            file.format_badges = false;
+            file.page_chars = 2_400;
+            file.first_launch_done = true;
+            file.daily_goal_kind = GoalKind::Time;
+            file.daily_reading_goal_mins = 30;
+        })
+        .unwrap();
+    let before = saved.get();
+    // A book's own choices live in books/<id>.json and stay untouched.
+    let book_dir = paths.data.join("books");
+    std::fs::create_dir_all(&book_dir).unwrap();
+    let state = book_dir.join("book-1.json");
+    let bytes = br#"{"position":"/p42","reading_direction":"rtl","hidden_sections":[]}"#;
+    std::fs::write(&state, bytes).unwrap();
+
+    let saves = saved.saves();
+    let reset = saved.reset_reading().unwrap();
+    assert_eq!(saved.saves(), saves + 1, "the reset is one atomic save");
+    let after = saved.get();
+    let fresh = SettingsFile::default();
+    let mut expected = fresh.typography.clone();
+    expected.contrast = before.typography.contrast;
+    assert_eq!(after.typography, expected, "text settings are the fresh install's, contrast kept");
+    assert_eq!(after.page_layout, fresh.page_layout, "page layout too");
+    assert_eq!((after.theme, after.theme_dark), (fresh.theme, fresh.theme_dark), "both reading papers");
+    assert_eq!(after.brightness, fresh.brightness);
+    assert_eq!(after.tap_zones, fresh.tap_zones);
+    assert_eq!(after.bookmark_corner, fresh.bookmark_corner);
+    assert_eq!(after.page_animation, fresh.page_animation);
+    assert_eq!(after.rotation, fresh.rotation);
+    assert_eq!(after.keep_screen_on, fresh.keep_screen_on);
+    assert_eq!(after.volume_buttons, fresh.volume_buttons);
+    assert_eq!(after.hide_notes, fresh.hide_notes);
+    assert_eq!(after.skip_hidden, fresh.skip_hidden);
+    assert_eq!(after.progress_scope, fresh.progress_scope);
+    assert_eq!(after.page_numbers, fresh.page_numbers);
+    // Everything a reset doesn't cover keeps its value.
+    assert_eq!(after.app_palette, AppearancePalette::Warm);
+    assert_eq!(after.app_mode, AppearanceMode::Dark);
+    assert_eq!(after.language, before.language);
+    assert!(!after.show_reading_stats);
+    assert_eq!(after.collection_previews, CollectionPreviews::Stacks);
+    assert!(!after.series_badges && !after.format_badges);
+    assert_eq!(after.page_chars, 2_400);
+    assert!(after.first_launch_done);
+    assert_eq!(after.daily_goal_kind, GoalKind::Time);
+    assert_eq!(after.daily_reading_goal_mins, 30);
+    assert_eq!(std::fs::read(&state).unwrap(), bytes, "the book's own state is untouched");
+
+    // A later change to a covered field stays when Undo runs; the rest goes
+    // back.
+    saved.update(|file| file.typography.weight = 500).unwrap();
+    assert!(saved.undo_reading(&reset).unwrap(), "Undo restores what was left");
+    let undone = saved.get();
+    assert_eq!(undone.typography.weight, 500, "a later change is kept");
+    assert_eq!(undone.typography.size_pt, before.typography.size_pt);
+    assert_eq!(undone.typography.font, before.typography.font);
+    assert_eq!(undone.typography.contrast, before.typography.contrast, "contrast is not covered");
+    assert_eq!(undone.typography.line_spacing, before.typography.line_spacing);
+    assert_eq!(undone.page_layout, before.page_layout);
+    assert_eq!((undone.theme, undone.theme_dark), (before.theme, before.theme_dark));
+    assert_eq!(undone.brightness, before.brightness);
+    assert_eq!(undone.progress_scope, before.progress_scope);
+    assert!(!saved.undo_reading(&reset).unwrap(), "undoing twice does nothing");
+    assert_eq!(std::fs::read(&state).unwrap(), bytes);
+
+    // A newer reset makes an older record do nothing.
+    let first = saved.reset_reading().unwrap();
+    saved.update(|file| file.brightness = 60).unwrap();
+    let second = saved.reset_reading().unwrap();
+    assert!(!saved.undo_reading(&first).unwrap(), "the older reset is stale");
+    assert!(saved.undo_reading(&second).unwrap());
+    assert_eq!(saved.get().brightness, 60);
 }

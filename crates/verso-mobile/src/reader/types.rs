@@ -90,6 +90,9 @@ pub struct ReaderLayout {
     pub auto_rtl: bool,
     /// The book's language tag: metadata or detection, empty when unknown.
     pub language: String,
+    /// The book has embedded fonts of its own: "Publisher font" is offered
+    /// only then. A saved publisher font stays saved without them.
+    pub publisher_fonts: bool,
     /// The colours pages are drawn in, as 0xAARRGGBB.
     pub text_color: u32,
     pub background_color: u32,
@@ -514,6 +517,13 @@ pub enum ReaderEvent {
     /// its pixels were drawn again under a higher `revision`.
     Page {
         page: ReaderPage,
+    },
+    /// The current passage laid out with unsaved text settings, in answer to
+    /// `preview_typography` and carrying its `request_id`. A preview is never
+    /// presented, cached or saved: it changes nothing of the reader.
+    Preview {
+        request_id: u64,
+        pixels: PagePixels,
     },
     /// The current page's reading furniture values changed (page, numbering,
     /// exclusions or phone layout settings).

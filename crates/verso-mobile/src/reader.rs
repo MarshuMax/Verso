@@ -44,6 +44,9 @@ mod linked_tests;
 mod links;
 mod open;
 mod presented;
+mod preview;
+#[cfg(test)]
+mod preview_tests;
 mod progress;
 #[cfg(test)]
 mod progress_tests;
@@ -79,7 +82,7 @@ use crate::bridge::{self, Bridge};
 use crate::dictionary::DictionarySlot;
 use crate::error::MobileError;
 use crate::jobs::JobWorker;
-use crate::settings::SavedSettings;
+use crate::settings::{SavedSettings, TypographySettings};
 use layout::TextSettings;
 pub(crate) use open::{BookThread, OpenBook};
 use open::{Job, Note};
@@ -187,6 +190,10 @@ struct Session {
     next_revision: u64,
     /// The page and part wanted on screen.
     target: (usize, usize),
+    /// The unsaved-text-settings preview, if one was asked for.
+    preview: preview::Preview,
+    /// Counts preview requests, so their events carry the caller's id.
+    next_preview: u64,
     /// Where `target` is in the book (basis points of its main pages), so a
     /// page jump whose page isn't drawn yet survives a layout.
     target_share: u32,
@@ -376,6 +383,20 @@ impl ReaderSession {
     /// it. True when they do either.
     pub fn settings_changed(&self) -> Result<bool, MobileError> {
         self.with("ReaderSession::settings_changed", Session::settings_changed)
+    }
+
+    /// Lays the current passage out with unsaved text settings, for the Text
+    /// page's preview: `Preview` with the pixels and the returned request id
+    /// follows. None on fixed pages, before the first page, or when the book
+    /// can't lay out in part. Nothing of it is presented, cached or saved.
+    pub fn preview_typography(&self, typography: TypographySettings) -> Result<Option<u64>, MobileError> {
+        self.with("ReaderSession::preview_typography", |s| s.preview_typography(typography))
+    }
+
+    /// Ends a preview without saving, leaving the reader on the page and
+    /// layout it had. Saving the settings instead relayouts at the same anchor.
+    pub fn end_preview(&self) -> Result<(), MobileError> {
+        self.with("ReaderSession::end_preview", Session::end_preview)
     }
 
     /// Chooses this book's reading direction (Automatic follows the book) and

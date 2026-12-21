@@ -22,7 +22,7 @@ use crate::error::MobileError;
 use crate::fonts::BookFont;
 use crate::library::Library;
 use crate::reader::{BookThread, OpenBook, ReaderScreen, ReaderSession};
-use crate::settings::{PhoneSettings, SavedSettings, settings_error};
+use crate::settings::{PhoneSettings, ReadingReset, SavedSettings, settings_error};
 use crate::source::{BookSource, Links};
 use crate::stats::Stats;
 use crate::strings::Strings;
@@ -217,6 +217,20 @@ impl App {
     /// Counts settings saves, so Kotlin's UI can notice changes.
     pub fn settings_saves(&self) -> Result<u64, MobileError> {
         self.guarded("App::settings_saves", || Ok(self.settings.saves()))
+    }
+
+    /// Resets the reading settings (Text, paper, brightness, Page layout and
+    /// the reader's turn and screen choices) to the fresh-install defaults in
+    /// one save. Returns what Undo needs; app appearance, language, library,
+    /// sync and goal settings and a book's own choices stay.
+    pub fn reset_reading_settings(&self) -> Result<ReadingReset, MobileError> {
+        self.guarded("App::reset_reading_settings", || self.settings.reset_reading().map_err(settings_error))
+    }
+
+    /// Undoes a reset: restores only the fields it changed whose current value
+    /// nothing has changed since. True when anything was restored.
+    pub fn undo_reading_reset(&self, reset: ReadingReset) -> Result<bool, MobileError> {
+        self.guarded("App::undo_reading_reset", || self.settings.undo_reading(&reset).map_err(settings_error))
     }
 
     /// The registered book fonts the app can list for a book in `language`

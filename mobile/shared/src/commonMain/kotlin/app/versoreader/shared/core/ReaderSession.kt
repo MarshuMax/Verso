@@ -191,6 +191,8 @@ data class ReaderLayout(
     val autoRtl: Boolean = false,
     /** The book's language tag: metadata or detection, empty when unknown. */
     val language: String = "",
+    /** The book carries its own fonts, so Publisher font applies to it. */
+    val publisherFonts: Boolean = false,
     /** The colours pages are drawn in, as 0xAARRGGBB. */
     val textColor: Long,
     val backgroundColor: Long,

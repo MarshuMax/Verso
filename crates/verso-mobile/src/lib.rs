@@ -47,8 +47,8 @@ pub use reader::{
 };
 pub use settings::{
     AppearanceMode, AppearancePalette, BarItem, BarSettings, CollectionPreviews, PageLayoutSettings, PageNumberSource,
-    ParagraphsMode, PhoneSettings, ProgressLineMode, ProgressScope, Rotation, TapZone, TextAlignment, Theme,
-    TypographySettings,
+    ParagraphsMode, PhoneSettings, ProgressLineMode, ProgressScope, ReadingReset, ReadingSettings, Rotation,
+    SettingLimits, TapZone, TextAlignment, TextSettingsLimits, Theme, TypographySettings, text_settings_limits,
 };
 pub use source::{
     BookSource, DocumentCapabilities, LinkFailure, LinkedDeletePreview, LinkedDocument, LinkedFileChange,

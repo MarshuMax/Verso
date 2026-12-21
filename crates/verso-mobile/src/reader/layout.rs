@@ -111,6 +111,7 @@ impl Session {
             direction: ReadingDirection::of(self.reading_direction),
             auto_rtl: self.automatic_rtl(),
             language: self.language.resolve(),
+            publisher_fonts: self.metadata.publisher_fonts,
             text_color: argb(colors.text),
             background_color: argb(colors.background),
         };
@@ -140,12 +141,14 @@ impl Session {
         }
         self.stepping = false;
         self.laying_out = true;
+        // A real layout drops previews: their replies belong to the old one.
+        self.preview.clear();
         self.cache = PageCache::with_max_bytes(CACHED_PAGES * self.screen.page_bytes());
         self.cache.reset(self.thread.next_generation());
         self.revisions.clear();
     }
 
-    fn relayout(&mut self) {
+    pub(super) fn relayout(&mut self) {
         self.language.pending_relayout = false;
         if self.reopening || self.announced.is_none() {
             // The book is still opening: it opens again with these settings

@@ -2067,6 +2067,7 @@ private fun RustPhoneSettings.toModel() = PhoneSettings(
     skipHidden = skipHidden,
     progressScope = progressScope.toModel(),
     pageNumbers = pageNumbers.toModel(),
+    brightness = brightness.toInt(),
 )
 
 private fun PhoneSettings.toRust() = RustPhoneSettings(
@@ -2092,6 +2093,7 @@ private fun PhoneSettings.toRust() = RustPhoneSettings(
     skipHidden = skipHidden,
     progressScope = progressScope.toRust(),
     pageNumbers = pageNumbers.toRust(),
+    brightness = brightness.coerceAtLeast(0).toUInt(),
 )
 
 private fun RustTypographySettings.toModel() = TypographySettings(

@@ -459,3 +459,31 @@ pub(super) fn image_scaling_checks(engine: &CreEngine, layout: &Layout) {
     drop(doc);
     let _ = std::fs::remove_file(&path);
 }
+
+/// The book's own CSS sizes, centers and insets headings, verse and quotes;
+/// turning Use book styles off drops them (epub.css still applies). The
+/// fixture's embedded font also sets the publisher-font flag.
+pub(super) fn book_style_checks(engine: &CreEngine, layout: &Layout) {
+    use crate::geom::Rect;
+    let book = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../verso/tests/fixtures/styled.epub");
+    let base = Typography { size_pt: 12.0, ..Typography::default() };
+    let mut doc = engine.open(&book, layout, Some((&base, &PageLayout::default()))).unwrap();
+    assert!(doc.metadata().publisher_fonts, "the fixture embeds a font");
+    let word_rect = |d: &mut CreDocument, q: &str| -> Rect {
+        let (hits, _) = search_all(d, q, std::time::Duration::from_secs(1));
+        let hit = hits.first().unwrap_or_else(|| panic!("missing {q:?}"));
+        d.select(hit.page, &SelectionQuery::Range(hit.range.clone())).unwrap().unwrap().rects[0]
+    };
+    let heading = word_rect(&mut doc, "Lantern");
+    let verse = word_rect(&mut doc, "leave");
+    let quote = word_rect(&mut doc, "Keep");
+
+    doc.set_typography(&Typography { book_styles: false, ..base.clone() }, 150, &PageLayout::default(), None).unwrap();
+    let plain_heading = word_rect(&mut doc, "Lantern");
+    let plain_verse = word_rect(&mut doc, "leave");
+    let plain_quote = word_rect(&mut doc, "Keep");
+
+    assert!(heading.h * 2 > plain_heading.h * 3, "the book's 3em heading is bigger: {heading:?} vs {plain_heading:?}");
+    assert!(verse.x > plain_verse.x + 30, "the book centers verse: {verse:?} vs {plain_verse:?}");
+    assert!(quote.x > plain_quote.x + 20, "the book insets the quote: {quote:?} vs {plain_quote:?}");
+}

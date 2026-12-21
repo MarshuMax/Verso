@@ -548,4 +548,5 @@ private fun defaultPhoneSettings() = PhoneSettings(
     showReadingStats = true,
     progressScope = ProgressScope.Book,
     pageNumbers = PageNumberSource.Screen,
+    brightness = 100,
 )

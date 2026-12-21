@@ -173,6 +173,11 @@ impl Session {
     }
 
     pub(super) fn request_target(&mut self) {
+        // A page asked for now would end a preview with a full layout; the
+        // layout after the preview asks for it again.
+        if self.previewing() {
+            return;
+        }
         let (number, part) = self.target;
         if self.cache.request(number, part) {
             self.ask(number, part, false);
@@ -180,6 +185,9 @@ impl Session {
     }
 
     fn prefetch(&mut self) {
+        if self.previewing() {
+            return;
+        }
         let turning = Turning {
             hidden: &self.hidden,
             pages: self.pages,
@@ -194,7 +202,11 @@ impl Session {
 
     /// Prefetches again once the target is drawn with nothing under way.
     pub(super) fn prefetch_settled(&mut self) {
-        if self.laid_out() && self.jump == 0 && self.cache.get(self.target.0, self.target.1).is_some() {
+        if !self.previewing()
+            && self.laid_out()
+            && self.jump == 0
+            && self.cache.get(self.target.0, self.target.1).is_some()
+        {
             self.prefetch();
         }
     }

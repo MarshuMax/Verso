@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use verso_core::config::{CoreConfig, SharedConfig};
-use verso_core::document::typography::Typography;
+use verso_core::document::typography::{Steps, Typography};
 use verso_core::library::format::TextFiles;
 use verso_core::lock::MutexExt;
 use verso_core::page_layout::{Bar, BarItem as CoreBarItem, Margins, PageLayout, ProgressLine};
@@ -312,6 +312,30 @@ pub struct BarSettings {
     pub right: Option<BarItem>,
 }
 
+impl From<&Bar> for BarSettings {
+    fn from(bar: &Bar) -> Self {
+        Self {
+            on: bar.on,
+            left: bar.slots[0].map(BarItem::from),
+            center: bar.slots[1].map(BarItem::from),
+            right: bar.slots[2].map(BarItem::from),
+        }
+    }
+}
+
+impl BarSettings {
+    pub(crate) fn to_core(&self) -> Bar {
+        Bar {
+            on: self.on,
+            slots: [
+                self.left.map(CoreBarItem::from),
+                self.center.map(CoreBarItem::from),
+                self.right.map(CoreBarItem::from),
+            ],
+        }
+    }
+}
+
 /// Typography settings as the UI edits them.
 #[derive(Clone, Debug, PartialEq, uniffi::Record)]
 pub struct TypographySettings {
@@ -330,6 +354,50 @@ pub struct TypographySettings {
     pub book_margins: bool,
 }
 
+impl From<&Typography> for TypographySettings {
+    fn from(t: &Typography) -> Self {
+        Self {
+            font: t.font.clone(),
+            size_pt: t.size_pt,
+            weight: t.weight,
+            contrast: t.contrast,
+            line_spacing: t.line_spacing,
+            word_spacing: t.word_spacing,
+            paragraphs: t.paragraphs.into(),
+            spaced_indent: t.spaced_indent,
+            paragraph_spacing: t.paragraph_spacing,
+            alignment: t.alignment.into(),
+            hyphenate: t.hyphenate,
+            book_styles: t.book_styles,
+            book_margins: t.book_margins,
+        }
+    }
+}
+
+impl TypographySettings {
+    /// The core typography these fields set, contrast included. The legacy
+    /// migration fields are left at their defaults: a saved file is
+    /// normalized before this runs.
+    pub(crate) fn to_core(&self) -> Typography {
+        Typography {
+            font: self.font.clone(),
+            size_pt: self.size_pt,
+            weight: self.weight,
+            contrast: self.contrast,
+            line_spacing: self.line_spacing,
+            word_spacing: self.word_spacing,
+            paragraphs: self.paragraphs.into(),
+            spaced_indent: self.spaced_indent,
+            paragraph_spacing: self.paragraph_spacing,
+            alignment: self.alignment.into(),
+            hyphenate: self.hyphenate,
+            book_styles: self.book_styles,
+            book_margins: self.book_margins,
+            ..Typography::default()
+        }
+    }
+}
+
 /// Page layout settings as the UI edits them.
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
 pub struct PageLayoutSettings {
@@ -341,6 +409,21 @@ pub struct PageLayoutSettings {
     pub margins_sides: u32,
     pub margins_top: u32,
     pub margins_bottom: u32,
+}
+
+impl From<&PageLayout> for PageLayoutSettings {
+    fn from(p: &PageLayout) -> Self {
+        Self {
+            top: (&p.top).into(),
+            bottom: (&p.bottom).into(),
+            progress: p.progress.into(),
+            chapter_marks: p.chapter_marks,
+            two_pages: p.two_pages,
+            margins_sides: p.margins.sides,
+            margins_top: p.margins.top,
+            margins_bottom: p.margins.bottom,
+        }
+    }
 }
 
 /// The phone settings crossing the bridge.
@@ -383,6 +466,213 @@ pub struct PhoneSettings {
     pub progress_scope: ProgressScope,
     /// Screen pages or publisher/generated book pages on the phone.
     pub page_numbers: PageNumberSource,
+    /// Reading brightness in percent (25–100): the dimmer over the page.
+    pub brightness: u32,
+}
+
+/// The reading settings a Reset covers: the Text settings, the reading paper
+/// for both the app's light and dark modes, brightness, Page layout and the
+/// reader's turn and screen choices. App appearance, language, library, sync
+/// and goal settings are not part of it, and neither are a book's own choices
+/// (direction, exclusions), which live in `books/<id>.json`.
+#[derive(Clone, Debug, PartialEq, uniffi::Record)]
+pub struct ReadingSettings {
+    pub typography: TypographySettings,
+    pub page_layout: PageLayoutSettings,
+    pub theme: Theme,
+    pub theme_dark: Theme,
+    pub brightness: u32,
+    pub tap_zones: TapZone,
+    pub bookmark_corner: bool,
+    pub page_animation: bool,
+    pub rotation: Rotation,
+    pub keep_screen_on: bool,
+    pub volume_buttons: bool,
+    pub hide_notes: bool,
+    pub skip_hidden: bool,
+    pub progress_scope: ProgressScope,
+    pub page_numbers: PageNumberSource,
+}
+
+/// What a reading-settings reset changed, for Undo: the covered settings as
+/// they were before it. Undo restores only fields the reset changed whose
+/// current value is still the fresh-install default.
+#[derive(Clone, Debug, PartialEq, uniffi::Record)]
+pub struct ReadingReset {
+    /// Names this reset; a newer reset makes an older record do nothing.
+    pub id: u64,
+    pub before: ReadingSettings,
+}
+
+impl ReadingSettings {
+    /// The covered fields of `file`, as they stand.
+    fn of(file: &SettingsFile) -> Self {
+        Self {
+            typography: TypographySettings::from(&file.typography),
+            page_layout: PageLayoutSettings::from(&file.page_layout),
+            theme: file.theme,
+            theme_dark: file.theme_dark,
+            brightness: file.brightness,
+            tap_zones: file.tap_zones,
+            bookmark_corner: file.bookmark_corner,
+            page_animation: file.page_animation,
+            rotation: file.rotation,
+            keep_screen_on: file.keep_screen_on,
+            volume_buttons: file.volume_buttons,
+            hide_notes: file.hide_notes,
+            skip_hidden: file.skip_hidden,
+            progress_scope: file.progress_scope,
+            page_numbers: file.page_numbers,
+        }
+    }
+
+    /// Puts back the fields the reset changed whose current value is still the
+    /// fresh default; true when it changed anything. Contrast is not covered.
+    fn restore(&self, file: &mut SettingsFile) -> bool {
+        let defaults = SettingsFile::default();
+        let mut changed = false;
+        {
+            let t = &mut file.typography;
+            let d = &defaults.typography;
+            let b = &self.typography;
+            restore_field(&mut changed, &mut t.font, &b.font, &d.font);
+            restore_field(&mut changed, &mut t.size_pt, &b.size_pt, &d.size_pt);
+            restore_field(&mut changed, &mut t.weight, &b.weight, &d.weight);
+            restore_field(&mut changed, &mut t.line_spacing, &b.line_spacing, &d.line_spacing);
+            restore_field(&mut changed, &mut t.word_spacing, &b.word_spacing, &d.word_spacing);
+            restore_field(&mut changed, &mut t.paragraphs, &b.paragraphs.into(), &d.paragraphs);
+            restore_field(&mut changed, &mut t.spaced_indent, &b.spaced_indent, &d.spaced_indent);
+            restore_field(&mut changed, &mut t.paragraph_spacing, &b.paragraph_spacing, &d.paragraph_spacing);
+            restore_field(&mut changed, &mut t.alignment, &b.alignment.into(), &d.alignment);
+            restore_field(&mut changed, &mut t.hyphenate, &b.hyphenate, &d.hyphenate);
+            restore_field(&mut changed, &mut t.book_styles, &b.book_styles, &d.book_styles);
+            restore_field(&mut changed, &mut t.book_margins, &b.book_margins, &d.book_margins);
+        }
+        {
+            let p = &mut file.page_layout;
+            let d = &defaults.page_layout;
+            let b = &self.page_layout;
+            restore_field(&mut changed, &mut p.top, &b.top.to_core(), &d.top);
+            restore_field(&mut changed, &mut p.bottom, &b.bottom.to_core(), &d.bottom);
+            restore_field(&mut changed, &mut p.progress, &b.progress.into(), &d.progress);
+            restore_field(&mut changed, &mut p.chapter_marks, &b.chapter_marks, &d.chapter_marks);
+            restore_field(&mut changed, &mut p.two_pages, &b.two_pages, &d.two_pages);
+            restore_field(&mut changed, &mut p.margins.sides, &b.margins_sides, &d.margins.sides);
+            restore_field(&mut changed, &mut p.margins.top, &b.margins_top, &d.margins.top);
+            restore_field(&mut changed, &mut p.margins.bottom, &b.margins_bottom, &d.margins.bottom);
+        }
+        restore_field(&mut changed, &mut file.theme, &self.theme, &defaults.theme);
+        restore_field(&mut changed, &mut file.theme_dark, &self.theme_dark, &defaults.theme_dark);
+        restore_field(&mut changed, &mut file.brightness, &self.brightness, &defaults.brightness);
+        restore_field(&mut changed, &mut file.tap_zones, &self.tap_zones, &defaults.tap_zones);
+        restore_field(&mut changed, &mut file.bookmark_corner, &self.bookmark_corner, &defaults.bookmark_corner);
+        restore_field(&mut changed, &mut file.page_animation, &self.page_animation, &defaults.page_animation);
+        restore_field(&mut changed, &mut file.rotation, &self.rotation, &defaults.rotation);
+        restore_field(&mut changed, &mut file.keep_screen_on, &self.keep_screen_on, &defaults.keep_screen_on);
+        restore_field(&mut changed, &mut file.volume_buttons, &self.volume_buttons, &defaults.volume_buttons);
+        restore_field(&mut changed, &mut file.hide_notes, &self.hide_notes, &defaults.hide_notes);
+        restore_field(&mut changed, &mut file.skip_hidden, &self.skip_hidden, &defaults.skip_hidden);
+        restore_field(&mut changed, &mut file.progress_scope, &self.progress_scope, &defaults.progress_scope);
+        restore_field(&mut changed, &mut file.page_numbers, &self.page_numbers, &defaults.page_numbers);
+        changed
+    }
+}
+
+/// The Phase 14 Undo rule: a field the reset changed goes back only while its
+/// current value is still the one the reset left there.
+fn restore_field<T: PartialEq + Clone>(changed: &mut bool, current: &mut T, before: &T, after: &T) {
+    if before != after && *current == *after {
+        *current = before.clone();
+        *changed = true;
+    }
+}
+
+/// Puts the covered reading settings back to the fresh install's, keeping
+/// contrast (the prototype has no control for it) and everything a reset
+/// doesn't cover.
+fn apply_reading_defaults(file: &mut SettingsFile) {
+    let defaults = SettingsFile::default();
+    {
+        let t = &mut file.typography;
+        let d = &defaults.typography;
+        t.font = d.font.clone();
+        t.size_pt = d.size_pt;
+        t.weight = d.weight;
+        t.line_spacing = d.line_spacing;
+        t.word_spacing = d.word_spacing;
+        t.paragraphs = d.paragraphs;
+        t.spaced_indent = d.spaced_indent;
+        t.paragraph_spacing = d.paragraph_spacing;
+        t.alignment = d.alignment;
+        t.hyphenate = d.hyphenate;
+        t.book_styles = d.book_styles;
+        t.book_margins = d.book_margins;
+    }
+    file.page_layout = defaults.page_layout;
+    file.theme = defaults.theme;
+    file.theme_dark = defaults.theme_dark;
+    file.brightness = defaults.brightness;
+    file.tap_zones = defaults.tap_zones;
+    file.bookmark_corner = defaults.bookmark_corner;
+    file.page_animation = defaults.page_animation;
+    file.rotation = defaults.rotation;
+    file.keep_screen_on = defaults.keep_screen_on;
+    file.volume_buttons = defaults.volume_buttons;
+    file.hide_notes = defaults.hide_notes;
+    file.skip_hidden = defaults.skip_hidden;
+    file.progress_scope = defaults.progress_scope;
+    file.page_numbers = defaults.page_numbers;
+}
+
+/// One setting's range, step and fresh-install default.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct SettingLimits {
+    pub min: i32,
+    pub max: i32,
+    pub step: i32,
+    /// From `coarse_from` up, steps of `coarse_step` instead.
+    pub coarse_from: i32,
+    pub coarse_step: i32,
+    pub default: i32,
+}
+
+/// The engine's ranges, steps and fresh-install defaults for the phone's text
+/// settings, so Kotlin doesn't keep its own bounds.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct TextSettingsLimits {
+    pub size: SettingLimits,
+    pub weight: SettingLimits,
+    pub line_spacing: SettingLimits,
+    pub word_spacing: SettingLimits,
+    pub paragraph_spacing: SettingLimits,
+    pub brightness: SettingLimits,
+    /// The fresh install's typeface.
+    pub default_font: String,
+}
+
+/// The ranges, steps and fresh-install defaults of the phone's text settings:
+/// the engine's for typography, the phone's own for brightness.
+#[uniffi::export]
+pub fn text_settings_limits() -> TextSettingsLimits {
+    let defaults = SettingsFile::default();
+    let t = &defaults.typography;
+    let limits = |steps: Steps, default: i32| SettingLimits {
+        min: steps.min,
+        max: steps.max,
+        step: steps.step,
+        coarse_from: steps.coarse_from,
+        coarse_step: steps.coarse_step,
+        default,
+    };
+    TextSettingsLimits {
+        size: limits(Typography::SIZE, t.size_pt.round() as i32),
+        weight: limits(Typography::WEIGHT, t.weight),
+        line_spacing: limits(Typography::LINE_SPACING, t.line_spacing),
+        word_spacing: limits(Typography::WORD_SPACING, t.word_spacing),
+        paragraph_spacing: limits(Typography::PARAGRAPH_SPACING, t.paragraph_spacing),
+        brightness: limits(BRIGHTNESS, defaults.brightness as i32),
+        default_font: DEFAULT_BOOK_FONT.to_owned(),
+    }
 }
 
 /// The file's shape: core settings plus phone-only fields. Unknown top-level
@@ -392,6 +682,8 @@ pub struct PhoneSettings {
 pub(crate) struct SettingsFile {
     pub typography: Typography,
     pub page_layout: PageLayout,
+    /// Reading brightness in percent (25–100): the dimmer over the page.
+    pub brightness: u32,
     pub tap_zones: TapZone,
     pub theme: Theme,
     pub theme_dark: Theme,
@@ -431,6 +723,7 @@ impl Default for SettingsFile {
         Self {
             typography: Typography { font: DEFAULT_BOOK_FONT.into(), ..Typography::default() },
             page_layout: phone_page_layout(),
+            brightness: MAX_BRIGHTNESS,
             tap_zones: TapZone::default(),
             theme: Theme::Light,
             theme_dark: Theme::Dark,
@@ -492,46 +785,16 @@ impl SettingsFile {
         self.daily_reading_goal_mins = self.daily_reading_goal_mins.min(crate::stats::MAX_GOAL_MINS);
         self.daily_reading_goal_pages = self.daily_reading_goal_pages.min(crate::stats::MAX_GOAL_PAGES);
         self.page_chars = self.page_chars.clamp(MIN_PAGE_CHARS, MAX_PAGE_CHARS);
+        self.brightness = BRIGHTNESS.clamp(self.brightness as i32) as u32;
         self
     }
 }
 
 impl From<&SettingsFile> for PhoneSettings {
     fn from(settings: &SettingsFile) -> Self {
-        let t = &settings.typography;
-        let p = &settings.page_layout;
-        let bar = |bar: &Bar| BarSettings {
-            on: bar.on,
-            left: bar.slots[0].map(BarItem::from),
-            center: bar.slots[1].map(BarItem::from),
-            right: bar.slots[2].map(BarItem::from),
-        };
         Self {
-            typography: TypographySettings {
-                font: t.font.clone(),
-                size_pt: t.size_pt,
-                weight: t.weight,
-                contrast: t.contrast,
-                line_spacing: t.line_spacing,
-                word_spacing: t.word_spacing,
-                paragraphs: t.paragraphs.into(),
-                spaced_indent: t.spaced_indent,
-                paragraph_spacing: t.paragraph_spacing,
-                alignment: t.alignment.into(),
-                hyphenate: t.hyphenate,
-                book_styles: t.book_styles,
-                book_margins: t.book_margins,
-            },
-            page_layout: PageLayoutSettings {
-                top: bar(&p.top),
-                bottom: bar(&p.bottom),
-                progress: p.progress.into(),
-                chapter_marks: p.chapter_marks,
-                two_pages: p.two_pages,
-                margins_sides: p.margins.sides,
-                margins_top: p.margins.top,
-                margins_bottom: p.margins.bottom,
-            },
+            typography: TypographySettings::from(&settings.typography),
+            page_layout: PageLayoutSettings::from(&settings.page_layout),
             tap_zones: settings.tap_zones,
             theme: settings.theme,
             theme_dark: settings.theme_dark,
@@ -552,36 +815,16 @@ impl From<&SettingsFile> for PhoneSettings {
             skip_hidden: settings.skip_hidden,
             progress_scope: settings.progress_scope,
             page_numbers: settings.page_numbers,
+            brightness: settings.brightness,
         }
     }
 }
 
 impl SettingsFile {
     pub(crate) fn apply(&mut self, settings: &PhoneSettings) {
-        let t = &settings.typography;
-        self.typography.font = t.font.clone();
-        self.typography.size_pt = t.size_pt;
-        self.typography.weight = t.weight;
-        self.typography.contrast = t.contrast;
-        self.typography.line_spacing = t.line_spacing;
-        self.typography.word_spacing = t.word_spacing;
-        self.typography.paragraphs = t.paragraphs.into();
-        self.typography.spaced_indent = t.spaced_indent;
-        self.typography.paragraph_spacing = t.paragraph_spacing;
-        self.typography.alignment = t.alignment.into();
-        self.typography.hyphenate = t.hyphenate;
-        self.typography.book_styles = t.book_styles;
-        self.typography.book_margins = t.book_margins;
-        let bar = |bar: &BarSettings| Bar {
-            on: bar.on,
-            slots: [
-                bar.left.map(CoreBarItem::from),
-                bar.center.map(CoreBarItem::from),
-                bar.right.map(CoreBarItem::from),
-            ],
-        };
-        self.page_layout.top = bar(&settings.page_layout.top);
-        self.page_layout.bottom = bar(&settings.page_layout.bottom);
+        self.typography = settings.typography.to_core();
+        self.page_layout.top = settings.page_layout.top.to_core();
+        self.page_layout.bottom = settings.page_layout.bottom.to_core();
         self.page_layout.progress = settings.page_layout.progress.into();
         self.page_layout.chapter_marks = settings.page_layout.chapter_marks;
         self.page_layout.two_pages = settings.page_layout.two_pages;
@@ -608,6 +851,7 @@ impl SettingsFile {
         self.skip_hidden = settings.skip_hidden;
         self.progress_scope = settings.progress_scope;
         self.page_numbers = settings.page_numbers;
+        self.brightness = settings.brightness;
     }
 }
 
@@ -615,9 +859,14 @@ const DEFAULT_PAGE_CHARS: u32 = 1_800;
 const MIN_PAGE_CHARS: u32 = 500;
 const MAX_PAGE_CHARS: u32 = 5_000;
 
-const KNOWN_KEYS: [&str; 27] = [
+/// Reading brightness in percent, 25–100; the fresh install starts at the top.
+const BRIGHTNESS: Steps = Steps::new(25, 100, 1);
+const MAX_BRIGHTNESS: u32 = BRIGHTNESS.max as u32;
+
+const KNOWN_KEYS: [&str; 28] = [
     "typography",
     "page_layout",
+    "brightness",
     "tap_zones",
     "theme",
     "theme_dark",
@@ -671,6 +920,7 @@ pub(crate) fn read_settings(path: &std::path::Path) -> anyhow::Result<SettingsFi
                 let parsed = match key.as_str() {
                     "typography" => serde_json::from_value(value.clone()).map(|v| settings.typography = v).is_ok(),
                     "page_layout" => serde_json::from_value(value.clone()).map(|v| settings.page_layout = v).is_ok(),
+                    "brightness" => serde_json::from_value(value.clone()).map(|v| settings.brightness = v).is_ok(),
                     "tap_zones" => serde_json::from_value(value.clone()).map(|v| settings.tap_zones = v).is_ok(),
                     "theme" => {
                         let ok = serde_json::from_value(value.clone()).map(|v| settings.theme = v).is_ok();
@@ -754,6 +1004,8 @@ pub(crate) struct SavedSettings {
     cache: Mutex<Option<SettingsFile>>,
     write: Mutex<()>,
     saves: AtomicU64,
+    /// Counts reading-settings resets, so an older Undo record does nothing.
+    resets: AtomicU64,
 }
 
 impl SavedSettings {
@@ -772,6 +1024,7 @@ impl SavedSettings {
             cache: Mutex::new(cached),
             write: Mutex::new(()),
             saves: AtomicU64::new(0),
+            resets: AtomicU64::new(0),
         }
     }
 
@@ -812,6 +1065,39 @@ impl SavedSettings {
         let mut settings = self.to_edit()?;
         edit(&mut settings);
         self.write_locked(settings)
+    }
+
+    /// Like [`Self::update`], but writes only when `edit` reports a change.
+    pub(crate) fn update_if(&self, edit: impl FnOnce(&mut SettingsFile) -> bool) -> anyhow::Result<bool> {
+        let _guard = self.write.lock_unpoisoned();
+        let mut settings = self.to_edit()?;
+        if !edit(&mut settings) {
+            return Ok(false);
+        }
+        self.write_locked(settings)?;
+        Ok(true)
+    }
+
+    /// Resets the reading settings to the fresh-install defaults in one save,
+    /// and returns what Undo needs.
+    pub(crate) fn reset_reading(&self) -> anyhow::Result<ReadingReset> {
+        let mut reset = None;
+        self.update(|file| {
+            let before = ReadingSettings::of(file);
+            reset =
+                Some(ReadingReset { id: self.resets.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1, before });
+            apply_reading_defaults(file);
+        })?;
+        Ok(reset.expect("the reset edit ran"))
+    }
+
+    /// Undoes `reset`: restores only the fields it changed whose current
+    /// value nothing has changed since. False when a newer reset has taken
+    /// its place or nothing was left to restore.
+    pub(crate) fn undo_reading(&self, reset: &ReadingReset) -> anyhow::Result<bool> {
+        self.update_if(|file| {
+            self.resets.load(std::sync::atomic::Ordering::SeqCst) == reset.id && reset.before.restore(file)
+        })
     }
 
     fn write_locked(&self, settings: SettingsFile) -> anyhow::Result<(u64, u64)> {

@@ -123,7 +123,7 @@ impl Shelf {
     }
 
     /// Where `books/<id>.json` says the book is.
-    fn saved(&self, session: &ReaderSession) -> Option<verso_core::store::BookState> {
+    pub(super) fn saved(&self, session: &ReaderSession) -> Option<verso_core::store::BookState> {
         self.app.store.book_state_to_edit(&session.book_id()).unwrap()
     }
 }

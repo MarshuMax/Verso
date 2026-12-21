@@ -192,6 +192,9 @@ impl Session {
     }
 
     pub(super) fn leave(&mut self, request_id: u64, at: Moment) {
+        // Tried text settings are laid out in full before the app leaves, as
+        // at sleep on the Kindle: a preview is no place to save from.
+        self.end_preview();
         self.background = true;
         self.settle(at);
         let has_writer = self.writer.is_some();
@@ -265,6 +268,7 @@ impl Session {
             self.send(Command::Close);
         }
         self.phase = Phase::Ended;
+        self.preview.clear();
         self.stop.store(true, Ordering::Relaxed);
         // Close can't wait behind the hash of a large book that isn't in the index.
         self.annotations.stop_loading();
