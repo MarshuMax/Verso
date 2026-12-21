@@ -10,6 +10,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.suspendCancellableCoroutine
 import uniffi.verso_mobile.BookmarkToggle as RustBookmarkToggle
+import uniffi.verso_mobile.ExclusionChange as RustExclusionChange
 import uniffi.verso_mobile.HighlightColor as RustHighlightColor
 import uniffi.verso_mobile.HighlightStyle as RustHighlightStyle
 import uniffi.verso_mobile.PagePixels as RustPagePixels
@@ -55,6 +56,14 @@ internal class AndroidReaderSession(
 
     override fun setReadingDirection(direction: ReadingDirection) =
         run("set_reading_direction") { it.setReadingDirection(direction.toRust()) }
+
+    override suspend fun setHideNotes(on: Boolean): ExclusionChange =
+        ask("set_hide_notes", ExclusionChange.Unavailable) { it.setHideNotes(on).toModel() }
+
+    override suspend fun setSectionLeftOut(position: String, level: Int, leftOut: Boolean): ExclusionChange =
+        ask("set_section_left_out", ExclusionChange.Unavailable) {
+            it.setSectionLeftOut(position, level.coerceAtLeast(0).toUInt(), leftOut).toModel()
+        }
 
     override suspend fun neighbour(forward: Boolean): ReaderPage? =
         ask("neighbour", null) { it.neighbour(forward)?.toModel() }
@@ -395,6 +404,13 @@ private fun RustHighlightColor.toModel() = when (this) {
     RustHighlightColor.BLUE -> HighlightColor.Blue
     RustHighlightColor.PINK -> HighlightColor.Pink
     RustHighlightColor.GREEN -> HighlightColor.Green
+}
+
+private fun RustExclusionChange.toModel(): ExclusionChange = when (this) {
+    RustExclusionChange.CHANGED -> ExclusionChange.Changed
+    RustExclusionChange.UNCHANGED -> ExclusionChange.Unchanged
+    RustExclusionChange.REFUSED_LAST -> ExclusionChange.RefusedLast
+    RustExclusionChange.UNAVAILABLE -> ExclusionChange.Unavailable
 }
 
 private fun RustBookmarkToggle.toModel() = when (this) {

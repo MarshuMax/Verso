@@ -395,6 +395,20 @@ reader-chapter-previous = Previous chapter
 reader-chapter-next = Next chapter
 reader-contents-empty = This book has no contents.
 reader-contents-loading = Loading contents…
+reader-contents-leave-notes-out = Leave notes out of progress
+reader-contents-leave-out = Leave out of progress
+reader-contents-count-in = Count in progress
+reader-contents-reading-here = Reading here
+reader-contents-fold = Fold
+reader-contents-unfold = Unfold
+reader-contents-left-out = Left out of progress
+reader-contents-counted =
+    { $count ->
+        [one] { $count } page counts toward progress. Hold a part or chapter to change what counts.
+       *[other] { $count } pages count toward progress. Hold a part or chapter to change what counts.
+    }
+reader-contents-refused-last = Keep at least one section in progress.
+reader-contents-unavailable = This section can't be left out of progress.
 reader-go-to = Go to
 reader-go-to-page = Page (1–{ $pages })
 reader-go-to-percent = Percent (0–100)
@@ -921,6 +935,10 @@ settings-layout-progress-scope = Show progress in
 settings-layout-scope-book = Book
 settings-layout-scope-chapter = Chapter
 settings-layout-marks-note = Chapter marks appear on the whole book bar.
+settings-layout-notes-progress = Leave notes out of progress
+settings-layout-notes-progress-hint = Used until you choose for a book in its Contents.
+settings-layout-skip-hidden = Skip left-out sections
+settings-layout-skip-hidden-hint = Page turns jump over sections left out of progress.
 settings-layout-page-numbers = Page numbers
 settings-layout-page-numbers-screen = Screen pages
 settings-layout-page-numbers-book = Book pages
@@ -934,4 +952,6 @@ settings-words-layout-footer-left = footer, bottom, left, chapter, clock, batter
 settings-words-layout-footer-right = footer, bottom, right, chapter, clock, battery, page, time left, percentage
 settings-words-layout-progress-bar = progress bar, line, chapter marks
 settings-words-layout-progress-scope = progress bar, whole book, chapter
+settings-words-layout-notes-progress = endnotes, footnotes, percentage
+settings-words-layout-skip-hidden = hidden, notes, endnotes, sections, skip
 settings-words-layout-page-numbers = page numbers, publisher, generated, screen pages, book pages

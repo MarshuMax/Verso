@@ -33,6 +33,21 @@ interface ReaderSession {
     /** Chooses this book's reading direction and saves it; a new layout follows. */
     fun setReadingDirection(direction: ReadingDirection)
 
+    /**
+     * Sets this book's leave-notes-out-of-progress switch, saving it with the
+     * book. Refused when it would leave no page counting toward progress; fixed
+     * pages and books with no marked notes are unavailable.
+     */
+    suspend fun setHideNotes(on: Boolean): ExclusionChange
+
+    /**
+     * Leaves a contents entry out of progress ([leftOut]), or counts it in
+     * again, saving the book's list. Refused when leaving it out would leave
+     * no page counting toward progress; fixed pages and unresolved entries are
+     * unavailable.
+     */
+    suspend fun setSectionLeftOut(position: String, level: Int, leftOut: Boolean): ExclusionChange
+
     /** The page a turn would land on, once it is drawn. */
     suspend fun neighbour(forward: Boolean): ReaderPage?
 
@@ -252,6 +267,21 @@ data class ReaderContents(
     val hideNotes: Boolean = false,
     val hideNotesAvailable: Boolean = false,
 )
+
+/** What changing what counts toward progress did. */
+enum class ExclusionChange {
+    /** The book's state changed; `Contents`, `Layout` and `Page` events follow. */
+    Changed,
+
+    /** It already was that way, or nothing changed. */
+    Unchanged,
+
+    /** The change would leave no page counting toward progress. */
+    RefusedLast,
+
+    /** Fixed pages have no exclusions, the entry doesn't resolve, or the book has no marked notes. */
+    Unavailable,
+}
 
 /** A drawn page, without its pixels. */
 data class ReaderPage(

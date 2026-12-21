@@ -18,6 +18,12 @@ internal fun readerFailureSpec(reason: ReaderFailure): MessageSpec = when (reaso
     ReaderFailure.LinkedNoSpace -> MessageSpec("reader-error-linked-no-space")
 }
 
+/** The message for a change to what counts toward progress that didn't take. */
+internal fun readerExclusionSpec(error: ReaderExclusionError): MessageSpec = when (error) {
+    ReaderExclusionError.RefusedLast -> MessageSpec("reader-contents-refused-last")
+    ReaderExclusionError.Unavailable -> MessageSpec("reader-contents-unavailable")
+}
+
 /** A short reader notice for a failed page or layout, or a failed save. */
 internal fun readerMessageSpec(message: ReaderMessage): MessageSpec = when (message) {
     ReaderMessage.PageFailed -> MessageSpec("reader-error-page-failed")

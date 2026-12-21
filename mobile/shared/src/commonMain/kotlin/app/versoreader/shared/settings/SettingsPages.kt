@@ -327,6 +327,8 @@ internal object SettingIds {
     const val ProgressBar = "progress-bar"
     const val ProgressScope = "progress-scope"
     const val LayoutProgressMarksNote = "layout-progress-marks-note"
+    const val NotesProgress = "notes-progress"
+    const val SkipHidden = "skip-hidden"
     const val LayoutSectionPages = "layout-section-pages"
     const val PageNumbers = "page-numbers"
     const val LayoutPageNumbersNote = "layout-page-numbers-note"
@@ -1224,7 +1226,28 @@ private fun layoutRows(settings: PhoneSettings, origin: SettingsOrigin): List<Se
     if (progressStyle == ProgressBarStyle.Chapters) {
         add(SettingNote(SettingIds.LayoutProgressMarksNote, key("settings-layout-marks-note")))
     }
-    // Phase 29 part 2 adds Leave notes out of progress and Skip left-out sections here.
+    // Leave notes out of progress and Skip left-out sections (Phase 29); fixed
+    // pages have no exclusions, so the rows stay out of their page.
+    if (!origin.fixedPage) {
+        add(
+            SettingSwitch(
+                id = SettingIds.NotesProgress,
+                name = key("settings-layout-notes-progress"),
+                hint = key("settings-layout-notes-progress-hint"),
+                checked = settings.hideNotes,
+                words = "settings-words-layout-notes-progress",
+            ),
+        )
+        add(
+            SettingSwitch(
+                id = SettingIds.SkipHidden,
+                name = key("settings-layout-skip-hidden"),
+                hint = key("settings-layout-skip-hidden-hint"),
+                checked = settings.skipHidden,
+                words = "settings-words-layout-skip-hidden",
+            ),
+        )
+    }
 
     if (!origin.fixedPage) {
         add(SettingHeading(SettingIds.LayoutSectionPages, key("settings-section-pages")))

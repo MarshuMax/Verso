@@ -1,26 +1,35 @@
 package app.versoreader.shared.reader
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -40,8 +49,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
@@ -75,6 +89,9 @@ internal fun ReaderSheetsHost(
     onDismiss: () -> Unit,
     onGoTo: () -> Unit,
     onContentsEntry: (ContentsEntry) -> Unit,
+    onContentsGroup: (Int) -> Unit,
+    onContentsLeftOut: (ContentsEntry, Boolean) -> Unit,
+    onContentsHideNotes: (Boolean) -> Unit,
     onGoToPage: (String) -> Boolean,
     onGoToPercent: (String) -> Boolean,
     onThemeChange: (Theme) -> Unit,
@@ -100,10 +117,16 @@ internal fun ReaderSheetsHost(
             ReaderSheet.Contents -> ContentsSheet(
                 contents = state.contents,
                 page = state.page?.page,
+                expanded = state.contentsExpanded,
+                exclusionError = state.exclusionError,
+                fixed = state.layout?.fixed == true,
                 annotations = annotations,
                 initialTab = ContentsTab.Contents,
                 onGoTo = onGoTo,
                 onEntry = onContentsEntry,
+                onGroup = onContentsGroup,
+                onLeftOut = onContentsLeftOut,
+                onHideNotes = onContentsHideNotes,
                 onAnnotationsExport = onAnnotationsExport,
                 onAnnotationSelect = onAnnotationSelect,
                 onAnnotationEditNote = onAnnotationEditNote,
@@ -114,10 +137,16 @@ internal fun ReaderSheetsHost(
             ReaderSheet.Annotations -> ContentsSheet(
                 contents = state.contents,
                 page = state.page?.page,
+                expanded = state.contentsExpanded,
+                exclusionError = state.exclusionError,
+                fixed = state.layout?.fixed == true,
                 annotations = annotations,
                 initialTab = ContentsTab.Annotations,
                 onGoTo = onGoTo,
                 onEntry = onContentsEntry,
+                onGroup = onContentsGroup,
+                onLeftOut = onContentsLeftOut,
+                onHideNotes = onContentsHideNotes,
                 onAnnotationsExport = onAnnotationsExport,
                 onAnnotationSelect = onAnnotationSelect,
                 onAnnotationEditNote = onAnnotationEditNote,
@@ -182,10 +211,16 @@ private enum class ContentsTab { Contents, Annotations }
 private fun ContentsSheet(
     contents: ReaderContents?,
     page: ReaderPage?,
+    expanded: Set<Int>,
+    exclusionError: ReaderExclusionError?,
+    fixed: Boolean,
     annotations: ReaderAnnotationUi,
     initialTab: ContentsTab,
     onGoTo: () -> Unit,
     onEntry: (ContentsEntry) -> Unit,
+    onGroup: (Int) -> Unit,
+    onLeftOut: (ContentsEntry, Boolean) -> Unit,
+    onHideNotes: (Boolean) -> Unit,
     onAnnotationsExport: () -> Unit,
     onAnnotationSelect: (AnnotationItem) -> Unit,
     onAnnotationEditNote: (AnnotationItem) -> Unit,
@@ -239,7 +274,13 @@ private fun ContentsSheet(
             ContentsTab.Contents -> ContentsTabContent(
                 contents = contents,
                 page = page,
+                expanded = expanded,
+                exclusionError = exclusionError,
+                fixed = fixed,
                 onEntry = onEntry,
+                onGroup = onGroup,
+                onLeftOut = onLeftOut,
+                onHideNotes = onHideNotes,
             )
             ContentsTab.Annotations -> AnnotationsTabContent(
                 ui = annotations,
@@ -256,7 +297,13 @@ private fun ContentsSheet(
 private fun ContentsTabContent(
     contents: ReaderContents?,
     page: ReaderPage?,
+    expanded: Set<Int>,
+    exclusionError: ReaderExclusionError?,
+    fixed: Boolean,
     onEntry: (ContentsEntry) -> Unit,
+    onGroup: (Int) -> Unit,
+    onLeftOut: (ContentsEntry, Boolean) -> Unit,
+    onHideNotes: (Boolean) -> Unit,
 ) {
     val entries = contents?.entries.orEmpty()
     val currentIndex = remember(contents, page) {
@@ -267,6 +314,15 @@ private fun ContentsTabContent(
         }
     }
     val pending = contents == null || contents.pending
+    if (exclusionError != null) {
+        val spec = readerExclusionSpec(exclusionError)
+        Text(
+            text = if (spec.args.isEmpty()) tr(spec.id) else tr(spec.id, spec.args),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.error,
+            modifier = Modifier.padding(bottom = 8.dp),
+        )
+    }
     if (pending) {
         Text(
             text = tr("reader-contents-loading"),
@@ -290,33 +346,41 @@ private fun ContentsTabContent(
             modifier = Modifier.fillMaxWidth().heightIn(max = 480.dp),
             verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
-            itemsIndexed(entries) { index, entry ->
-                val selected = index == currentIndex
-                val indent = (entry.level.coerceAtLeast(1) - 1).coerceAtMost(8) * 16
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(
-                            if (selected) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent,
-                        )
-                        .clickable { onEntry(entry) }
-                        .padding(start = (8 + indent).dp, end = 12.dp, top = 10.dp, bottom = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = entry.title,
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
+            items(visibleContentsRows(entries, expanded), key = { it }) { index ->
+                val entry = entries[index]
+                if (entry.parent == null) {
+                    HorizontalDivider(
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
                     )
-                    Spacer(Modifier.width(12.dp))
+                }
+                ContentsEntryRow(
+                    entry = entry,
+                    depth = contentsDepth(entries, index),
+                    open = index in expanded,
+                    current = index == currentIndex,
+                    currentInside = currentIndex != null && contentsInside(entries, index, currentIndex),
+                    muted = !contentsRowCounted(entries, index),
+                    canExclude = contentsOffersExclusions(contents, fixed),
+                    onEntry = onEntry,
+                    onGroup = { onGroup(index) },
+                    onLeftOut = onLeftOut,
+                )
+            }
+            if (contentsShowsNotesSwitch(contents, fixed)) {
+                item {
+                    ContentsNotesSwitch(
+                        checked = contents?.hideNotes == true,
+                        onCheckedChange = onHideNotes,
+                    )
+                }
+            }
+            if (!fixed) {
+                item {
                     Text(
-                        text = entry.label,
-                        style = MaterialTheme.typography.labelSmall,
+                        text = tr("reader-contents-counted", (contents?.mainPages ?: 0).toLong()),
+                        style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(start = 8.dp, end = 8.dp, top = 10.dp, bottom = 6.dp),
                     )
                 }
             }
@@ -324,6 +388,208 @@ private fun ContentsTabContent(
     }
 }
 
+/** Whether the sheet shows the book's marked-notes switch: the book has marked notes and no fixed pages. */
+internal fun contentsShowsNotesSwitch(contents: ReaderContents?, fixed: Boolean): Boolean =
+    !fixed && contents?.hideNotesAvailable == true
+
+/** Whether the sheet offers Leave out / Count in: fixed pages have no exclusions. */
+internal fun contentsOffersExclusions(contents: ReaderContents?, fixed: Boolean): Boolean =
+    !fixed && !contents?.entries.isNullOrEmpty()
+
+/** The entry indices a contents list shows: each entry whose ancestors are all unfolded. */
+internal fun visibleContentsRows(entries: List<ContentsEntry>, expanded: Set<Int>): List<Int> {
+    val shown = mutableListOf<Int>()
+    for ((index, entry) in entries.withIndex()) {
+        var parent = entry.parent
+        var visible = true
+        while (parent != null) {
+            if (parent !in expanded || parent !in entries.indices) {
+                visible = false
+                break
+            }
+            parent = entries[parent].parent
+        }
+        if (visible) shown += index
+    }
+    return shown
+}
+
+/** How many ancestors [index] has; entries are indented one step per level. */
+internal fun contentsDepth(entries: List<ContentsEntry>, index: Int): Int {
+    var depth = 0
+    var parent = entries.getOrNull(index)?.parent
+    while (parent != null && depth <= entries.size) {
+        depth += 1
+        parent = entries.getOrNull(parent)?.parent
+    }
+    return depth
+}
+
+/** Whether [ancestor] holds [index] or one of its ancestors. */
+internal fun contentsInside(entries: List<ContentsEntry>, ancestor: Int, index: Int): Boolean {
+    var parent: Int? = index
+    var steps = 0
+    while (parent != null && steps <= entries.size) {
+        if (parent == ancestor) return true
+        parent = entries.getOrNull(parent)?.parent
+        steps += 1
+    }
+    return false
+}
+
+/**
+ * Whether a row is muted: a chapter is muted when its page is left out, a
+ * part when none of the entries under it counts (the prototype's rule).
+ */
+internal fun contentsRowCounted(entries: List<ContentsEntry>, index: Int): Boolean {
+    val entry = entries[index]
+    if (!entry.hasChildren) return entry.counted
+    for (i in entries.indices) {
+        if (i != index && contentsInside(entries, index, i) && entries[i].counted) return true
+    }
+    return false
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun ContentsEntryRow(
+    entry: ContentsEntry,
+    depth: Int,
+    open: Boolean,
+    current: Boolean,
+    currentInside: Boolean,
+    muted: Boolean,
+    canExclude: Boolean,
+    onEntry: (ContentsEntry) -> Unit,
+    onGroup: () -> Unit,
+    onLeftOut: (ContentsEntry, Boolean) -> Unit,
+) {
+    var menuOpen by remember { mutableStateOf(false) }
+    val indent = depth.coerceIn(0, 5) * 28
+    val ink = if (muted) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface
+    val actionLabel = tr(if (entry.leftOut) "reader-contents-count-in" else "reader-contents-leave-out")
+    val leftOutLabel = tr("reader-contents-left-out")
+    Box {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .background(
+                    if (current) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent,
+                )
+                .combinedClickable(
+                    onClick = { if (entry.hasChildren) onGroup() else onEntry(entry) },
+                    onClickLabel = if (entry.hasChildren) {
+                        tr(if (open) "reader-contents-fold" else "reader-contents-unfold")
+                    } else {
+                        null
+                    },
+                    onLongClick = if (canExclude) ({ menuOpen = true }) else null,
+                    onLongClickLabel = if (canExclude) actionLabel else null,
+                )
+                .semantics {
+                    if (entry.leftOut) stateDescription = leftOutLabel
+                    if (canExclude) {
+                        customActions = listOf(
+                            CustomAccessibilityAction(actionLabel) {
+                                onLeftOut(entry, !entry.leftOut)
+                                true
+                            },
+                        )
+                    }
+                }
+                .padding(start = (8 + indent).dp, end = 12.dp, top = 10.dp, bottom = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (entry.hasChildren) {
+                Icon(
+                    imageVector = DesignIcons.ChevronRight,
+                    contentDescription = null,
+                    tint = ink,
+                    modifier = Modifier.size(18.dp).rotate(if (open) 90f else 0f),
+                )
+                Spacer(Modifier.width(6.dp))
+            }
+            Text(
+                text = entry.title,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = if (current || entry.hasChildren) FontWeight.SemiBold else FontWeight.Normal,
+                color = ink,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            if (!open && entry.hasChildren && currentInside) {
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = tr("reader-contents-reading-here"),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                )
+            } else if (current) {
+                Spacer(Modifier.width(8.dp))
+                Icon(
+                    imageVector = DesignIcons.Check,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(16.dp),
+                )
+            }
+            // A part or section that folds shows no page number, as in the prototype.
+            if (!entry.hasChildren) {
+                Spacer(Modifier.width(12.dp))
+                Text(
+                    text = entry.label,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                )
+            }
+        }
+        if (menuOpen) {
+            DropdownMenu(expanded = true, onDismissRequest = { menuOpen = false }) {
+                DropdownMenuItem(
+                    text = { Text(actionLabel) },
+                    onClick = {
+                        menuOpen = false
+                        onLeftOut(entry, !entry.leftOut)
+                    },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ContentsNotesSwitch(
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .toggleable(value = checked, role = Role.Switch, onValueChange = onCheckedChange)
+            .padding(start = 8.dp, end = 12.dp, top = 10.dp, bottom = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = tr("reader-contents-leave-notes-out"),
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.weight(1f),
+        )
+        Spacer(Modifier.width(12.dp))
+        Text(
+            text = tr(if (checked) "settings-switch-on" else "settings-switch-off"),
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
 @Composable
 private fun GoToSheet(
     layout: ReaderLayout?,

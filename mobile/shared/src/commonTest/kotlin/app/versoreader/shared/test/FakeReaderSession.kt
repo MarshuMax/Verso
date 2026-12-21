@@ -4,6 +4,7 @@ import app.versoreader.shared.core.AnnotationItem
 import app.versoreader.shared.core.AnnotationKind
 import app.versoreader.shared.core.AnnotationsSnapshot
 import app.versoreader.shared.core.BookmarkToggle
+import app.versoreader.shared.core.ExclusionChange
 import app.versoreader.shared.core.HighlightColor
 import app.versoreader.shared.core.HighlightStyle
 import app.versoreader.shared.core.PagePixels
@@ -61,6 +62,10 @@ class FakeReaderSession(
     val neighbourCalls = mutableListOf<Boolean>()
     val turnCalls = mutableListOf<Boolean>()
     val directionCalls = mutableListOf<ReadingDirection>()
+    val hideNotesCalls = mutableListOf<Boolean>()
+    val sectionLeftOutCalls = mutableListOf<Triple<String, Int, Boolean>>()
+    /** What [setHideNotes] and [setSectionLeftOut] answer. */
+    var exclusionResult: ExclusionChange = ExclusionChange.Changed
     val pixelRequests = mutableListOf<ReaderPage>()
     var settingsChanges = 0
     val appDarkChanges = mutableListOf<Boolean>()
@@ -415,6 +420,16 @@ class FakeReaderSession(
         if (current.direction != direction || current.rtl != rtl) {
             layout.value = current.copy(direction = direction, rtl = rtl)
         }
+    }
+
+    override suspend fun setHideNotes(on: Boolean): ExclusionChange {
+        hideNotesCalls += on
+        return exclusionResult
+    }
+
+    override suspend fun setSectionLeftOut(position: String, level: Int, leftOut: Boolean): ExclusionChange {
+        sectionLeftOutCalls += Triple(position, level, leftOut)
+        return exclusionResult
     }
 
     override suspend fun neighbour(forward: Boolean): ReaderPage? {

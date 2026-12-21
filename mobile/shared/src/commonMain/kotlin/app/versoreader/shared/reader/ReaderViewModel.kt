@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import app.versoreader.shared.core.AnnotationItem
 import app.versoreader.shared.core.ContentsEntry
+import app.versoreader.shared.core.ExclusionChange
 import app.versoreader.shared.core.HighlightColor
 import app.versoreader.shared.core.HighlightStyle
 import app.versoreader.shared.core.LookupError
@@ -80,6 +81,9 @@ enum class ReaderMessage {
 
 data class ReaderNotice(val id: Long, val message: ReaderMessage)
 
+/** Why a change to what counts toward progress didn't take, shown in the Contents sheet. */
+enum class ReaderExclusionError { RefusedLast, Unavailable }
+
 /** A bottom sheet over the reader page. Annotations opens Contents on its highlights tab. */
 enum class ReaderSheet { Contents, Annotations, GoTo, Settings, More, Direction }
 
@@ -124,6 +128,10 @@ data class ReaderUiState(
     val viewer: ReaderImageViewer? = null,
     /** The bound book's latest table of contents. */
     val contents: ReaderContents? = null,
+    /** Contents rows with children the sheet has unfolded; the sheet sets it when it opens. */
+    val contentsExpanded: Set<Int> = emptySet(),
+    /** Why the Contents sheet's last exclusion didn't take; null when it did or wasn't tried. */
+    val exclusionError: ReaderExclusionError? = null,
     /** The saved phone settings; null until read. */
     val settings: PhoneSettings? = null,
     /** Whether the open reader is using dark mode's saved reading paper (dark or black). */
@@ -1213,8 +1221,34 @@ class ReaderViewModel(
         val current = _state.value
         if (current.sheet == sheet) return
         annotationController.closeMenus()
-        _state.update { it.copy(sheet = sheet, barsVisible = true) }
+        _state.update {
+            it.copy(
+                sheet = sheet,
+                barsVisible = true,
+                contentsExpanded = initialContentsExpanded(current.contents, current.page?.page),
+                exclusionError = null,
+            )
+        }
         updateCovered()
+    }
+
+    /**
+     * The rows the Contents sheet unfolds at first: the path down to the page
+     * shown, and the current row itself when it has children, so a page on a
+     * part's or section's own start still opens it (the prototype's rule).
+     */
+    private fun initialContentsExpanded(contents: ReaderContents?, page: ReaderPage?): Set<Int> {
+        if (contents == null || page == null || contents.generation != page.generation) return emptySet()
+        val entries = contents.entries
+        val current = entries.indexOfLast { it.page <= page.page }
+        if (current < 0) return emptySet()
+        val open = mutableSetOf<Int>()
+        if (entries[current].hasChildren) open.add(current)
+        var parent = entries[current].parent
+        while (parent != null && parent in entries.indices && open.add(parent)) {
+            parent = entries[parent].parent
+        }
+        return open
     }
 
     private fun refreshFonts() {
@@ -1353,6 +1387,56 @@ class ReaderViewModel(
             session.goToPage(entry.page.coerceAtLeast(0))
         }
         finishJump()
+    }
+
+    /** Folds a contents row that has children, or unfolds it again. */
+    fun toggleContentsGroup(index: Int) {
+        val contents = _state.value.contents ?: return
+        if (contents.entries.getOrNull(index)?.hasChildren != true) return
+        _state.update {
+            val expanded = it.contentsExpanded
+            it.copy(contentsExpanded = if (index in expanded) expanded - index else expanded + index)
+        }
+    }
+
+    /**
+     * Leaves [entry] out of progress, or counts it in again, saving it with
+     * the book. A refusal or an entry that can't be left out is shown in the
+     * sheet; Rust's events carry the new state when it takes.
+     */
+    fun setContentsLeftOut(entry: ContentsEntry, leftOut: Boolean) {
+        val session = bound ?: return
+        if (leaving) return
+        viewModelScope.launch {
+            val result = session.setSectionLeftOut(entry.position, entry.level, leftOut)
+            if (bound === session) applyExclusionResult(result)
+        }
+    }
+
+    /**
+     * Sets this book's leave-notes-out switch, saving it with the book. A
+     * refusal is shown in the sheet; Rust's events carry the new state when it
+     * takes.
+     */
+    fun setContentsHideNotes(on: Boolean) {
+        val session = bound ?: return
+        if (leaving) return
+        viewModelScope.launch {
+            val result = session.setHideNotes(on)
+            if (bound === session) applyExclusionResult(result)
+        }
+    }
+
+    /** Shows or clears the Contents sheet's exclusion message for a change's result. */
+    private fun applyExclusionResult(result: ExclusionChange) {
+        val error = when (result) {
+            ExclusionChange.Changed, ExclusionChange.Unchanged -> null
+            ExclusionChange.RefusedLast -> ReaderExclusionError.RefusedLast
+            ExclusionChange.Unavailable -> ReaderExclusionError.Unavailable
+        }
+        if (error != null || _state.value.exclusionError != null) {
+            _state.update { it.copy(exclusionError = error) }
+        }
     }
 
     private fun prepareJump(): ReaderSession? {

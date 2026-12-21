@@ -298,6 +298,8 @@ class SettingsViewModel(
             SettingIds.VolumeButtons -> setVolumeButtons(value)
             SettingIds.PageAnimation -> setPageAnimation(value)
             SettingIds.KeepScreenOn -> setKeepScreenOn(value)
+            SettingIds.NotesProgress -> setHideNotes(value)
+            SettingIds.SkipHidden -> setSkipHidden(value)
         }
     }
 
@@ -308,6 +310,10 @@ class SettingsViewModel(
     fun setSeriesBadges(value: Boolean) = edit { it.copy(seriesBadges = value) }
 
     fun setFormatBadges(value: Boolean) = edit { it.copy(formatBadges = value) }
+
+    fun setHideNotes(value: Boolean) = edit { it.copy(hideNotes = value) }
+
+    fun setSkipHidden(value: Boolean) = edit { it.copy(skipHidden = value) }
 
     private fun edit(transform: (PhoneSettings) -> PhoneSettings) {
         viewModelScope.launch { store.edit(transform) }

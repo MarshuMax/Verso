@@ -141,6 +141,12 @@ class SettingsSearchTest {
             "settings-layout-scope-book" to "Book",
             "settings-layout-scope-chapter" to "Chapter",
             "settings-layout-marks-note" to "Chapter marks appear on the whole book bar.",
+            "settings-layout-notes-progress" to "Leave notes out of progress",
+            "settings-layout-notes-progress-hint" to "Used until you choose for a book in its Contents.",
+            "settings-words-layout-notes-progress" to "endnotes, footnotes, percentage",
+            "settings-layout-skip-hidden" to "Skip left-out sections",
+            "settings-layout-skip-hidden-hint" to "Page turns jump over sections left out of progress.",
+            "settings-words-layout-skip-hidden" to "hidden, notes, endnotes, sections, skip",
             "settings-layout-page-numbers" to "Page numbers",
             "settings-layout-page-numbers-screen" to "Screen pages",
             "settings-layout-page-numbers-book" to "Book pages",
@@ -275,7 +281,8 @@ class SettingsSearchTest {
                 "reading|", "text|", "text|text-size", "text|paper", "text|paper-dark", "typeface|",
                 "text|line-spacing", "layout|",
                 "layout|field-header", "layout|field-left", "layout|field-right",
-                "layout|progress-bar", "layout|progress-scope", "layout|page-numbers",
+                "layout|progress-bar", "layout|progress-scope", "layout|notes-progress", "layout|skip-hidden",
+                "layout|page-numbers",
                 "layout|margins",
                 "turns|", "turns|tap-zones", "turns|bookmark-corner", "turns|volume-buttons", "turns|page-animation",
                 "screen|", "screen|keep-screen-on", "screen|rotation",
@@ -311,6 +318,13 @@ class SettingsSearchTest {
         assertEquals("Continuous", entries.first { it.key == "layout|progress-bar" }.value)
         assertEquals("Book", entries.first { it.key == "layout|progress-scope" }.value)
         assertEquals("Screen pages", entries.first { it.key == "layout|page-numbers" }.value)
+        assertEquals("Off", entries.first { it.key == "layout|notes-progress" }.value)
+        assertEquals("Off", entries.first { it.key == "layout|skip-hidden" }.value)
+        assertTrue(
+            "layout|notes-progress" in searchSettings(entries, "endnotes").map { it.key },
+            "the marked-notes switch is searchable by its words",
+        )
+        assertTrue("layout|skip-hidden" in searchSettings(entries, "skip").map { it.key })
         assertEquals(SettingsTarget.Dictionaries, entries.first { it.key == "dictionaries|" }.target)
         assertEquals(SettingIcon.BookOpen, entries.first { it.key == "text|text-size" }.icon)
         assertEquals(SettingIcon.BookA, entries.first { it.key == "dictionaries|" }.icon)

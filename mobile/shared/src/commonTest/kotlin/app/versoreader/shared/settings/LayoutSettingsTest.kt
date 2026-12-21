@@ -33,6 +33,8 @@ class LayoutSettingsTest {
         assertFalse(settings.pageLayout.twoPages)
         assertTrue(settings.pageLayout.bottom.on)
         assertFalse(settings.pageLayout.top.on)
+        assertFalse(settings.hideNotes, "marked notes stay in progress until chosen")
+        assertFalse(settings.skipHidden, "page turns do not skip left-out sections until chosen")
     }
 
     @Test
@@ -187,6 +189,8 @@ class LayoutSettingsTest {
                 SettingIds.LayoutSectionProgress,
                 SettingIds.ProgressBar,
                 SettingIds.ProgressScope,
+                SettingIds.NotesProgress,
+                SettingIds.SkipHidden,
                 SettingIds.LayoutSectionPages,
                 SettingIds.PageNumbers,
                 SettingIds.LayoutPageNumbersNote,
@@ -196,8 +200,21 @@ class LayoutSettingsTest {
             ),
             rows.map { it.id },
         )
-        assertTrue(rows.none { it.id.contains("notes-progress") || it.id.contains("skip-hidden") },
-            "Phase 29 part 2 rows are not added yet")
+        val notesProgress = rows.filterIsInstance<SettingSwitch>().first { it.id == SettingIds.NotesProgress }
+        assertEquals(SettingText.Key("settings-layout-notes-progress"), notesProgress.name)
+        assertEquals(SettingText.Key("settings-layout-notes-progress-hint"), notesProgress.hint)
+        assertEquals("settings-words-layout-notes-progress", notesProgress.words)
+        assertFalse(notesProgress.checked)
+        val skipHidden = rows.filterIsInstance<SettingSwitch>().first { it.id == SettingIds.SkipHidden }
+        assertEquals(SettingText.Key("settings-layout-skip-hidden"), skipHidden.name)
+        assertEquals(SettingText.Key("settings-layout-skip-hidden-hint"), skipHidden.hint)
+        assertEquals("settings-words-layout-skip-hidden", skipHidden.words)
+        assertFalse(skipHidden.checked)
+        assertTrue(
+            rows.indexOfFirst { it.id == SettingIds.NotesProgress } >
+                rows.indexOfFirst { it.id == SettingIds.ProgressScope },
+            "the two switches sit under Progress after the bar rows",
+        )
         val header = rows.filterIsInstance<SettingSelect>().first { it.id == SettingIds.LayoutHeader }
         assertEquals(ReaderBarField.Nothing.settingValue, header.selected)
         assertEquals(ReaderBarField.entries.size, header.options.size)
@@ -224,6 +241,8 @@ class LayoutSettingsTest {
         ).rows
         assertEquals(SettingIds.LayoutPreview, fixedRows.first().id)
         for (hidden in listOf(
+            SettingIds.NotesProgress,
+            SettingIds.SkipHidden,
             SettingIds.LayoutSectionPages,
             SettingIds.PageNumbers,
             SettingIds.LayoutPageNumbersNote,
@@ -319,6 +338,9 @@ class LayoutSettingsTest {
         assertEquals("9:41", text(ReaderBarField.Clock))
         assertEquals("84%", text(ReaderBarField.Battery))
         assertEquals("", text(ReaderBarField.Nothing))
+        val excluded = chrome.copy(pageLabel = "[1]", pageTotalLabel = "[1 / 5]")
+        assertEquals("Page [1]", readerBarText(ReaderBarField.Page, excluded, strings))
+        assertEquals("[1 / 5]", readerBarText(ReaderBarField.PageAndTotal, excluded, strings))
         assertEquals("Chapter time", readerBarText(ReaderBarField.ChapterTime, null, strings, placeholder = true))
         assertEquals("Chapter time", readerBarText(ReaderBarField.ChapterTime, chrome, strings, placeholder = true))
         assertEquals(
