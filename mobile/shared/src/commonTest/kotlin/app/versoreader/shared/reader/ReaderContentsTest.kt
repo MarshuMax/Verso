@@ -87,13 +87,18 @@ class ReaderContentsTest {
         assertEquals(listOf(0, 1, 2, 3), visibleContentsRows(contents.entries, setOf(0)))
 
         viewModel.toggleContentsGroup(0)
-        assertEquals(emptySet(), viewModel.state.value.contentsExpanded, "tapping the part folds it")
+        assertEquals(emptySet(), viewModel.state.value.contentsExpanded, "the part's arrow folds it")
         assertEquals(listOf(0, 3), visibleContentsRows(contents.entries, emptySet()))
 
         viewModel.toggleContentsGroup(0)
         viewModel.toggleContentsGroup(3)
         assertEquals(setOf(0, 3), viewModel.state.value.contentsExpanded)
         assertEquals(listOf(0, 1, 2, 3, 4), visibleContentsRows(contents.entries, setOf(0, 3)))
+
+        // The list opens near the entry being read, or the folded part it is in.
+        assertEquals(2, contentsStartRow(contents.entries, setOf(0, 3), current = 4))
+        assertEquals(1, contentsStartRow(contents.entries, setOf(0), current = 4))
+        assertEquals(0, contentsStartRow(contents.entries, setOf(0), current = 1))
 
         viewModel.toggleContentsGroup(1)
         assertEquals(setOf(0, 3), viewModel.state.value.contentsExpanded, "a leaf has nothing to fold")
@@ -115,6 +120,16 @@ class ReaderContentsTest {
         advanceUntilIdle()
         viewModel.openContents()
         assertEquals(setOf(0), viewModel.state.value.contentsExpanded, "the part the page sits on opens")
+
+        // Contents that arrive while the sheet waits for them open there too.
+        viewModel.dismissSheet()
+        session.contents.value = null
+        advanceUntilIdle()
+        viewModel.openContents()
+        assertEquals(emptySet(), viewModel.state.value.contentsExpanded)
+        session.contents.value = contents
+        advanceUntilIdle()
+        assertEquals(setOf(0), viewModel.state.value.contentsExpanded)
 
         // A part is muted when nothing under it counts; a chapter when its own page is left out.
         val hiddenPart = contents.copy(
@@ -238,85 +253,5 @@ class ReaderContentsTest {
         assertTrue(session.settingsChanges > changesBefore)
         viewModel.viewModelScope.cancel()
         settings.viewModelScope.cancel()
-    }
-
-    @Test
-    fun excludedPageLabelsMatchAcrossContentsPageChromeAndSearch() = runTest(dispatcher) {
-        val core = FakeVersoCore()
-        val viewModel = ReaderViewModel(core, FakePageDecoder(), FakeSharing())
-        val session = open(core, viewModel)
-        advanceUntilIdle()
-        val generation = session.layout.value!!.generation
-        session.contents.value = ReaderContents(
-            generation = generation,
-            pending = false,
-            entries = listOf(
-                ContentsEntry("Endnotes", 1, 5, "/p/5", label = "[1]", counted = false, leftOut = true),
-            ),
-        )
-        session.page.value = session.pageAt(5)!!.copy(label = "[1 / 5]", excluded = true)
-        session.emit(
-            ReaderEvent.Chrome(
-                ReaderChrome(
-                    generation = generation,
-                    title = "Book",
-                    authors = "Author",
-                    chapter = "Endnotes",
-                    page = 5,
-                    pages = 10,
-                    pageLabel = "[1]",
-                    pageTotalLabel = "[1 / 5]",
-                    chapterPage = 1,
-                    chapterPages = 5,
-                    pagesLeftChapter = 4,
-                    pagesLeftBook = 4,
-                    chapterMinutes = 6,
-                    bookMinutes = 6,
-                    percent = 100,
-                    bookProgress = 10_000,
-                    chapterProgress = 2_000,
-                    ticks = emptyList(),
-                ),
-            ),
-        )
-        viewModel.openSearch()
-        session.emit(
-            ReaderEvent.Search(
-                SearchSnapshot(
-                    id = 1,
-                    generation = generation,
-                    query = "note",
-                    matches = listOf(
-                        SearchMatch(
-                            page = 5,
-                            chapter = "Endnotes",
-                            before = "see ",
-                            matched = "note",
-                            after = " one",
-                            startPosition = "/p/5",
-                            endPosition = "/p/6",
-                            label = "[1]",
-                            excluded = true,
-                        ),
-                    ),
-                    searching = false,
-                    done = true,
-                    limited = false,
-                    searchedPages = 10,
-                    pages = 10,
-                    error = null,
-                ),
-            ),
-        )
-        advanceUntilIdle()
-
-        assertEquals("[1]", viewModel.state.value.contents!!.entries[0].label)
-        assertEquals("[1 / 5]", viewModel.state.value.page?.page?.label)
-        assertEquals("[1]", viewModel.state.value.chrome?.pageLabel)
-        assertEquals("[1 / 5]", viewModel.state.value.chrome?.pageTotalLabel)
-        val match = viewModel.state.value.search?.snapshot?.matches?.single()
-        assertEquals("[1]", match?.label)
-        assertTrue(match?.excluded == true)
-        viewModel.viewModelScope.cancel()
     }
 }

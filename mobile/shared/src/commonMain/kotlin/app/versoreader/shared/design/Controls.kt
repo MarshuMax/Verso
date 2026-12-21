@@ -336,8 +336,11 @@ fun VersoRange(
         Slider(
             value = current,
             onValueChange = {
-                current = snap(it)
-                onDragging(current)
+                val snapped = snap(it)
+                if (snapped != current) {
+                    current = snapped
+                    onDragging(snapped)
+                }
             },
             onValueChangeFinished = { onChange(current) },
             valueRange = valueRange,

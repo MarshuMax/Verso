@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
@@ -60,6 +61,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import app.versoreader.shared.design.Layout
 import app.versoreader.shared.core.AnnotationItem
 import app.versoreader.shared.core.ContentsEntry
 import app.versoreader.shared.core.PhoneSettings
@@ -345,7 +347,11 @@ private fun ContentsTabContent(
             )
         }
     } else {
+        val listState = rememberLazyListState(
+            initialFirstVisibleItemIndex = contentsStartRow(entries, expanded, currentIndex),
+        )
         LazyColumn(
+            state = listState,
             modifier = Modifier.fillMaxWidth().heightIn(max = 480.dp),
             verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
@@ -417,6 +423,12 @@ internal fun visibleContentsRows(entries: List<ContentsEntry>, expanded: Set<Int
     return shown
 }
 
+/** The row the list opens at: the entry being read, with two rows above it for context. */
+internal fun contentsStartRow(entries: List<ContentsEntry>, expanded: Set<Int>, current: Int?): Int {
+    if (current == null) return 0
+    return (visibleContentsRows(entries, expanded).indexOfLast { it <= current } - 2).coerceAtLeast(0)
+}
+
 /** How many ancestors [index] has; entries are indented one step per level. */
 internal fun contentsDepth(entries: List<ContentsEntry>, index: Int): Int {
     var depth = 0
@@ -482,17 +494,12 @@ private fun ContentsEntryRow(
                     if (current) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent,
                 )
                 .combinedClickable(
-                    onClick = { if (entry.hasChildren) onGroup() else onEntry(entry) },
-                    onClickLabel = if (entry.hasChildren) {
-                        tr(if (open) "reader-contents-fold" else "reader-contents-unfold")
-                    } else {
-                        null
-                    },
+                    onClick = { onEntry(entry) },
                     onLongClick = if (canExclude) ({ menuOpen = true }) else null,
                     onLongClickLabel = if (canExclude) actionLabel else null,
                 )
                 .semantics {
-                    if (entry.leftOut) stateDescription = leftOutLabel
+                    if (muted) stateDescription = leftOutLabel
                     if (canExclude) {
                         customActions = listOf(
                             CustomAccessibilityAction(actionLabel) {
@@ -502,17 +509,27 @@ private fun ContentsEntryRow(
                         )
                     }
                 }
-                .padding(start = (8 + indent).dp, end = 12.dp, top = 10.dp, bottom = 10.dp),
+                // A chapter's title sits just inside its part's, past the arrow.
+                .padding(
+                    start = when {
+                        entry.hasChildren -> indent
+                        depth == 0 -> 8
+                        else -> 28 + indent
+                    }.dp,
+                    end = 12.dp,
+                ),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            // Only the arrow folds: a part can have pages of its own to go to.
             if (entry.hasChildren) {
-                Icon(
-                    imageVector = DesignIcons.ChevronRight,
-                    contentDescription = null,
-                    tint = ink,
-                    modifier = Modifier.size(18.dp).rotate(if (open) 90f else 0f),
-                )
-                Spacer(Modifier.width(6.dp))
+                IconButton(onClick = onGroup, modifier = Modifier.size(Layout.touchTarget)) {
+                    Icon(
+                        imageVector = DesignIcons.ChevronRight,
+                        contentDescription = tr(if (open) "reader-contents-fold" else "reader-contents-unfold"),
+                        tint = ink,
+                        modifier = Modifier.size(18.dp).rotate(if (open) 90f else 0f),
+                    )
+                }
             }
             Text(
                 text = entry.title,
@@ -521,7 +538,7 @@ private fun ContentsEntryRow(
                 color = ink,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
+                modifier = Modifier.weight(1f).padding(vertical = 10.dp),
             )
             if (!open && entry.hasChildren && currentInside) {
                 Spacer(Modifier.width(8.dp))
@@ -540,16 +557,13 @@ private fun ContentsEntryRow(
                     modifier = Modifier.size(16.dp),
                 )
             }
-            // A part or section that folds shows no page number, as in the prototype.
-            if (!entry.hasChildren) {
-                Spacer(Modifier.width(12.dp))
-                Text(
-                    text = entry.label,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                )
-            }
+            Spacer(Modifier.width(12.dp))
+            Text(
+                text = entry.label,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+            )
         }
         if (menuOpen) {
             DropdownMenu(expanded = true, onDismissRequest = { menuOpen = false }) {

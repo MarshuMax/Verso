@@ -534,15 +534,16 @@ class SettingsViewModelTest {
         // the first tap's result, not an absolute value computed from the old UI state.
         settings.onStep(SettingIds.TextSize, 1)
         reader.stepFontSize(1)
+        settings.onStep(SettingIds.TextSize, 1)
         runCurrent()
         assertEquals(1, core.settingsUpdates.size)
         gate.complete(Unit)
         core.settingsUpdateGate = null
         advanceUntilIdle()
 
-        assertEquals(before + 2f, core.phoneSettings.typography.sizePt)
-        assertEquals(before + 2f, settings.settings.value?.typography?.sizePt)
-        assertEquals(before + 2f, reader.state.value.settings?.typography?.sizePt)
+        assertEquals(before + 3f, core.phoneSettings.typography.sizePt)
+        assertEquals(before + 3f, settings.settings.value?.typography?.sizePt)
+        assertEquals(before + 3f, reader.state.value.settings?.typography?.sizePt)
 
         reader.viewModelScope.cancel()
         settings.viewModelScope.cancel()
@@ -813,6 +814,8 @@ class SettingsViewModelTest {
         val session = core.reader.value as FakeReaderSession
 
         // A drag previews the unsaved value; nothing is saved and the sample follows it.
+        settings.openPage(SettingsPage.Text)
+        advanceUntilIdle()
         settings.previewTextRange(SettingIds.Weight, 600)
         advanceUntilIdle()
         assertEquals(400, core.phoneSettings.typography.weight, "a drag saves nothing")
@@ -858,6 +861,10 @@ class SettingsViewModelTest {
         settings.close()
         advanceUntilIdle()
         assertEquals(5, session.endPreviewCalls)
+        val asked = session.previewCalls.size
+        settings.previewTextRange(SettingIds.LineSpacing, 155)
+        advanceUntilIdle()
+        assertEquals(asked, session.previewCalls.size, "a drag step after the page closed starts nothing")
 
         // Without a preview image (a fixed page or a book that can't lay out in
         // part) the drag still saves on release.

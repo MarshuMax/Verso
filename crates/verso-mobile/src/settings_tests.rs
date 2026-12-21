@@ -3,6 +3,7 @@ use std::sync::Arc;
 use verso_core::paths::CorePaths;
 
 use verso_core::document::typography::{Alignment, Paragraphs};
+use verso_core::page_layout::ProgressLine;
 use verso_core::stats::goal::GoalKind;
 
 use crate::settings::{
@@ -455,7 +456,7 @@ fn fresh_phone_settings_use_the_page_layout_defaults_and_keep_kindle_defaults() 
     let paths = phone_test_paths(dir.path());
     let fresh = SavedSettings::load(paths).get();
     let layout = &fresh.page_layout;
-    use verso_core::page_layout::{BarItem as CoreBarItem, Margins, ProgressLine};
+    use verso_core::page_layout::{BarItem as CoreBarItem, Margins};
     assert!(!layout.top.on, "fresh phones hide the running title");
     assert_eq!(layout.top.slots, [None, None, None]);
     assert!(layout.bottom.on);
@@ -732,4 +733,21 @@ fn a_reading_reset_restores_the_fresh_defaults_and_undo_keeps_later_changes() {
     assert!(!saved.undo_reading(&first).unwrap(), "the older reset is stale");
     assert!(saved.undo_reading(&second).unwrap());
     assert_eq!(saved.get().brightness, 60);
+
+    // Paragraph style and the progress bar are one control over two fields
+    // each: a later choice there isn't mixed with the old one.
+    let layout = |file: &mut SettingsFile, indent, progress, marks| {
+        file.typography.paragraphs = Paragraphs::Spaced;
+        file.typography.spaced_indent = indent;
+        file.page_layout.progress = progress;
+        file.page_layout.chapter_marks = marks;
+    };
+    saved.update(|file| layout(file, !fresh.typography.spaced_indent, ProgressLine::Off, false)).unwrap();
+    let reset = saved.reset_reading().unwrap();
+    saved.update(|file| layout(file, fresh.typography.spaced_indent, fresh.page_layout.progress, true)).unwrap();
+    assert!(saved.undo_reading(&reset).unwrap());
+    let undone = saved.get();
+    let kept = (undone.typography.paragraphs, undone.typography.spaced_indent);
+    assert_eq!(kept, (Paragraphs::Spaced, fresh.typography.spaced_indent));
+    assert_eq!((undone.page_layout.progress, undone.page_layout.chapter_marks), (fresh.page_layout.progress, true));
 }

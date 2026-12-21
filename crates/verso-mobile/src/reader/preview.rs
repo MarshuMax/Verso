@@ -6,10 +6,10 @@
 //! layout, a close or a flush drops older replies.
 //!
 //! A book that can't lay out in part replies with a full layout instead
-//! (one with a single section, no cache file, or a preview that crosses the
-//! two-page decision). That full layout is swallowed and the applied
-//! settings are laid out again: a book that can't lay out in part is then
-//! not previewed again in this session.
+//! (one with a single section or no cache file). That full layout is
+//! swallowed, the applied settings are laid out again and the book is not
+//! previewed again in this session. Settings that would change between one
+//! and two pages also need a full layout, so they are not previewed.
 
 use std::sync::Arc;
 
@@ -32,9 +32,6 @@ pub(super) struct Preview {
     pub(super) active: bool,
     /// The book can't lay out in part: no more previews this session.
     pub(super) unsupported: bool,
-    /// A fallback's full layout is being swallowed until the restore
-    /// layout's `Opened`; its page is dropped too.
-    pub(super) restoring: bool,
 }
 
 impl Preview {
@@ -44,7 +41,6 @@ impl Preview {
         self.sent = None;
         self.waiting = None;
         self.active = false;
-        self.restoring = false;
     }
 }
 
@@ -52,20 +48,23 @@ impl Session {
     /// A preview is laid out, or on its way: page commands must wait, since
     /// the book thread ends a preview with a full layout when one arrives.
     pub(super) fn previewing(&self) -> bool {
-        self.preview.sent.is_some() || self.preview.active || self.preview.restoring
+        self.preview.sent.is_some() || self.preview.active
     }
 
     /// Lays the current passage out with unsaved typography and returns the
     /// request id its `Preview` event carries. None on fixed pages, before
-    /// the first page, or when the book can't lay out in part.
+    /// the first page, or when the settings can't be laid out in part.
     pub(super) fn preview_typography(&mut self, typography: TypographySettings) -> Option<u64> {
         if self.phase != Phase::Open || self.fixed || self.preview.unsupported || !self.laid_out() {
             return None;
         }
+        let typography = typography.to_core();
+        if self.two_pages_with(&typography) != self.two_pages() {
+            return None;
+        }
         self.next_preview += 1;
         let id = self.next_preview;
-        let typography = typography.to_core();
-        if self.preview.sent.is_none() && !self.preview.restoring {
+        if self.preview.sent.is_none() {
             self.preview.sent = Some(id);
             self.send_preview(typography);
         } else {
@@ -84,10 +83,6 @@ impl Session {
         let sent = self.preview.sent.take().is_some();
         self.preview.waiting = None;
         let active = std::mem::take(&mut self.preview.active);
-        if self.preview.restoring {
-            // The fallback's restore layout is already on its way.
-            return;
-        }
         if (sent || active) && self.laid_out() {
             self.relayout();
         }
@@ -110,34 +105,25 @@ impl Session {
         });
     }
 
-    /// The book thread's answer to the sent request: only the newest request
-    /// reaches Kotlin, and nothing of the preview enters the cache or moves
-    /// the target.
+    /// The book thread's answer to the sent request. It is shown even when a
+    /// newer one waits, so a steady drag keeps updating; nothing of it enters
+    /// the cache or moves the target.
     pub(super) fn receive_preview(&mut self, page: &Arc<Page>) {
         let Some(id) = self.preview.sent.take() else { return };
         self.preview.active = true;
-        if let Some((next, typography)) = self.preview.waiting.take() {
-            self.preview.sent = Some(next);
-            self.send_preview(typography);
-            return;
-        }
         self.events.push(ReaderEvent::Preview {
             request_id: id,
             pixels: PagePixels { width: self.screen.width, height: self.screen.height, rgba: page.pixels.to_vec() },
         });
+        if let Some((next, typography)) = self.preview.waiting.take() {
+            self.preview.sent = Some(next);
+            self.send_preview(typography);
+        }
     }
 
-    /// A preview that came back as a full layout. `crossed` says the preview
-    /// crossed the two-page decision, which is not a fact about the book:
-    /// only a book that can't lay out in part stops being previewed.
-    pub(super) fn preview_fell_back(&mut self, crossed: bool) {
-        self.preview.sent = None;
-        self.preview.waiting = None;
-        self.preview.active = false;
-        if !crossed {
-            self.preview.unsupported = true;
-        }
+    /// A preview came back as a full layout: the book can't lay out in part.
+    pub(super) fn preview_fell_back(&mut self) {
+        self.preview.unsupported = true;
         self.relayout();
-        self.preview.restoring = true;
     }
 }

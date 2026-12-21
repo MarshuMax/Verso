@@ -240,9 +240,13 @@ class ReaderViewModel(
     private var noticeSequence = 0L
     /** Highest search snapshot id seen; older snapshots never come back. */
     private var highestSearchId = 0L
-    /** The newest text-settings preview asked for; older images are ignored. */
-    private var previewRequestId: Long? = null
-    private var previewCalls = 0L
+    /** The newest text-settings preview asked for. */
+    private var newestPreview = 0L
+    /** Previews up to this one are over; their images are ignored. */
+    private var endedPreviews = 0L
+    private var previewEnds = 0
+    /** The layout a saved preview was tried on, while its image waits for the new layout's page. */
+    private var heldPreviewGeneration: Long? = null
     /** The search id currently shown in [ReaderUiState.search], or null while awaiting a new one. */
     private var activeSearchId: Long? = null
 
@@ -1339,10 +1343,12 @@ class ReaderViewModel(
     suspend fun previewTypography(typography: TypographySettings): Long? {
         val session = bound ?: return null
         if (_state.value.layout?.fixed == true) return null
-        val call = ++previewCalls
+        val ends = previewEnds
         val id = session.previewTypography(typography) ?: return null
-        // Ended, or asked again, while Rust answered.
-        if (call == previewCalls && bound === session) previewRequestId = id
+        if (bound !== session) return id
+        newestPreview = maxOf(newestPreview, id)
+        // Ended while Rust answered.
+        if (ends != previewEnds) endedPreviews = maxOf(endedPreviews, id)
         return id
     }
 
@@ -1350,16 +1356,27 @@ class ReaderViewModel(
      * Ends a text-settings preview without saving, putting the reader back on
      * the page and layout it had. Called after saving (the save's relayout
      * drops the preview), when the saved value turned out unchanged, and when
-     * the Text page closes, so the reader is never left in a preview.
+     * the Text page closes, so the reader is never left in a preview. After a
+     * save ([saved]) its image stays until the new layout's page is there.
      */
-    fun endPreview() {
-        previewCalls++
-        previewRequestId = null
-        _state.update { if (it.textPreview == null) it else it.copy(textPreview = null) }
+    fun endPreview(saved: Boolean = false) {
+        previewEnds++
+        endedPreviews = newestPreview
+        val state = _state.value
+        if (saved && state.textPreview != null) {
+            heldPreviewGeneration = state.layout?.generation
+        } else {
+            dropTextPreview()
+        }
         val session = bound ?: return
         // Saved settings first: their layout ends the preview by itself.
         session.settingsChanged()
         session.endPreview()
+    }
+
+    private fun dropTextPreview() {
+        heldPreviewGeneration = null
+        _state.update { if (it.textPreview == null) it else it.copy(textPreview = null) }
     }
 
     private fun editSettings(transform: (PhoneSettings) -> PhoneSettings) {
@@ -1649,7 +1666,19 @@ class ReaderViewModel(
         }
         sessionJobs += viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
             session.contents.collect { contents ->
-                if (bound === session) _state.update { it.copy(contents = contents) }
+                if (bound !== session) return@collect
+                _state.update {
+                    // The sheet was opened before a big book's contents were read.
+                    val arrived = it.sheet == ReaderSheet.Contents && it.contents?.entries.isNullOrEmpty()
+                    it.copy(
+                        contents = contents,
+                        contentsExpanded = if (arrived) {
+                            initialContentsExpanded(contents, it.page?.page)
+                        } else {
+                            it.contentsExpanded
+                        },
+                    )
+                }
             }
         }
         sessionJobs += viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
@@ -1680,7 +1709,9 @@ class ReaderViewModel(
         bound = null
         activeSearchId = null
         highestSearchId = 0
-        previewRequestId = null
+        newestPreview = 0L
+        endedPreviews = 0L
+        heldPreviewGeneration = null
         pendingLongPress = null
         pendingLinkTap = null
         covered = false
@@ -1779,11 +1810,15 @@ class ReaderViewModel(
             }
             is ReaderEvent.Failed -> {
                 platform.logDebug("Reader", "reader failed: ${event.detail}")
+                chapterStep = null
+                if (heldPreviewGeneration != null) dropTextPreview()
                 releaseTurnWaiter()
                 showNotice(ReaderMessage.Failed)
             }
             is ReaderEvent.PageFailed -> {
                 platform.logDebug("Reader", "page ${event.page} failed: ${event.detail}")
+                chapterStep = null
+                if (heldPreviewGeneration != null) dropTextPreview()
                 releaseTurnWaiter()
                 showNotice(ReaderMessage.PageFailed)
             }
@@ -1870,8 +1905,8 @@ class ReaderViewModel(
      * must never replace it.
      */
     private fun onTextPreview(session: ReaderSession, event: ReaderEvent.Preview) {
-        if (event.requestId != previewRequestId) return
         val id = event.requestId
+        if (id <= endedPreviews) return
         viewModelScope.launch {
             val decoded = try {
                 platform.decodePage(event.pixels)
@@ -1881,7 +1916,10 @@ class ReaderViewModel(
                 platform.logDebug("Reader", "decoding a text preview failed: $e")
                 null
             }
-            if (bound !== session || previewRequestId != id) return@launch
+            // Ended, or a newer image was decoded first.
+            if (bound !== session || id <= endedPreviews) return@launch
+            if (id <= (_state.value.textPreview?.requestId ?: 0L)) return@launch
+            heldPreviewGeneration = null
             _state.update { it.copy(textPreview = ReaderTextPreview(id, decoded?.bitmap)) }
         }
     }
@@ -1955,8 +1993,9 @@ class ReaderViewModel(
             neighbourNext = null
             presented = null
             // A preview belongs to the layout it was asked for; a real layout
-            // (a save, a cancel or Rust ending it on leave) drops it.
-            previewRequestId = null
+            // (a save, a cancel or Rust ending it on leave) drops it. A saved
+            // one's image stays until this layout's page is there.
+            endedPreviews = newestPreview
             publishNeighbours()
             _state.update {
                 it.copy(
@@ -1966,7 +2005,7 @@ class ReaderViewModel(
                     next = null,
                     footnote = null,
                     viewer = null,
-                    textPreview = null,
+                    textPreview = it.textPreview.takeIf { heldPreviewGeneration != null },
                 )
             }
             releaseViewer(oldViewer)
@@ -2186,6 +2225,8 @@ class ReaderViewModel(
     }
 
     private fun publishState() {
+        val held = heldPreviewGeneration
+        if (held != null && current?.page?.generation?.let { it != held } == true) dropTextPreview()
         _state.update { it.copy(page = current, slide = slide) }
     }
 

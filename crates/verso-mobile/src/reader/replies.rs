@@ -36,11 +36,10 @@ impl Session {
         let current = self.cache.generation;
         match reply {
             // A preview that had to lay out in full: the book can't lay out
-            // in part, or the preview crossed the two-page decision. It must
-            // not move the reader: swallow it (and its page) and lay the
-            // applied settings out again.
-            Reply::Opened { generation, columns, .. } if generation == current && self.preview.sent.is_some() => {
-                self.preview_fell_back(columns != self.columns);
+            // in part. It must not move the reader: swallow it (its page is
+            // stale by then) and lay the applied settings out again.
+            Reply::Opened { generation, .. } if generation == current && self.preview.sent.is_some() => {
+                self.preview_fell_back();
             }
             Reply::Opened {
                 generation,
@@ -58,13 +57,6 @@ impl Session {
                 starts,
                 ..
             } if generation == current => {
-                // A restore after a fallback preview is a real layout, and a
-                // preview asked for while it restored goes out now.
-                self.preview.restoring = false;
-                if let Some((id, typography)) = self.preview.waiting.take() {
-                    self.preview.sent = Some(id);
-                    self.send_preview(typography);
-                }
                 if lost {
                     log::warn!("the saved place isn't in {}: it opens at the start", self.book.id);
                 }
@@ -134,8 +126,6 @@ impl Session {
             Reply::Preview(page) if page.generation == current => {
                 self.receive_preview(&page);
             }
-            // The fallback layout's page: the restore layout draws its own.
-            Reply::Page(page) if self.preview.restoring && page.generation == current => {}
             Reply::Page(page) if page.generation == current => {
                 if !self.page_current(&page) {
                     // Drawn before the latest contrast or annotation paint:
@@ -190,9 +180,6 @@ impl Session {
                     self.prefetch_settled();
                 }
             }
-            // The fallback layout's page failed; the restore layout tries its
-            // own, and this one's failure says nothing about the reader.
-            Reply::PageFailed { generation, .. } if self.preview.restoring && generation == current => {}
             Reply::PageFailed { generation, number, part, message } if generation == current => {
                 self.cache.dropped(number, part);
                 log::error!("page {}: {message}", number + 1);
@@ -212,11 +199,10 @@ impl Session {
                 if generation == current && self.preview.sent.is_some() =>
             {
                 log::error!("text preview: {message}");
-                self.preview_fell_back(false);
+                self.preview_fell_back();
             }
             Reply::Error { generation, message, refused, jump } if generation == 0 || generation == current => {
                 log::error!("{message}");
-                self.preview.restoring = false;
                 if self.announced.is_some() && !self.reopening && generation != 0 {
                     return self.failed(message, jump);
                 }

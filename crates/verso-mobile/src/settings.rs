@@ -540,8 +540,11 @@ impl ReadingSettings {
             restore_field(&mut changed, &mut t.weight, &b.weight, &d.weight);
             restore_field(&mut changed, &mut t.line_spacing, &b.line_spacing, &d.line_spacing);
             restore_field(&mut changed, &mut t.word_spacing, &b.word_spacing, &d.word_spacing);
-            restore_field(&mut changed, &mut t.paragraphs, &b.paragraphs.into(), &d.paragraphs);
-            restore_field(&mut changed, &mut t.spaced_indent, &b.spaced_indent, &d.spaced_indent);
+            // One control sets both, so a later choice there keeps both.
+            let mut style = (t.paragraphs, t.spaced_indent);
+            let before = (b.paragraphs.into(), b.spaced_indent);
+            restore_field(&mut changed, &mut style, &before, &(d.paragraphs, d.spaced_indent));
+            (t.paragraphs, t.spaced_indent) = style;
             restore_field(&mut changed, &mut t.paragraph_spacing, &b.paragraph_spacing, &d.paragraph_spacing);
             restore_field(&mut changed, &mut t.alignment, &b.alignment.into(), &d.alignment);
             restore_field(&mut changed, &mut t.hyphenate, &b.hyphenate, &d.hyphenate);
@@ -554,8 +557,11 @@ impl ReadingSettings {
             let b = &self.page_layout;
             restore_field(&mut changed, &mut p.top, &b.top.to_core(), &d.top);
             restore_field(&mut changed, &mut p.bottom, &b.bottom.to_core(), &d.bottom);
-            restore_field(&mut changed, &mut p.progress, &b.progress.into(), &d.progress);
-            restore_field(&mut changed, &mut p.chapter_marks, &b.chapter_marks, &d.chapter_marks);
+            // The progress bar's style is one control over both.
+            let mut bar = (p.progress, p.chapter_marks);
+            let before = (b.progress.into(), b.chapter_marks);
+            restore_field(&mut changed, &mut bar, &before, &(d.progress, d.chapter_marks));
+            (p.progress, p.chapter_marks) = bar;
             restore_field(&mut changed, &mut p.two_pages, &b.two_pages, &d.two_pages);
             restore_field(&mut changed, &mut p.margins.sides, &b.margins_sides, &d.margins.sides);
             restore_field(&mut changed, &mut p.margins.top, &b.margins_top, &d.margins.top);

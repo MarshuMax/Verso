@@ -67,22 +67,27 @@ fn a_preview_draws_unsaved_typography_and_cancelling_leaves_the_reader_alone() {
 }
 
 #[test]
-fn newer_preview_requests_and_real_layouts_drop_older_replies() {
+fn previews_arrive_in_order_and_a_real_layout_drops_them() {
     let shelf = Shelf::new(&["dictionary-words.epub"]);
     let session = shelf.open("dictionary-words.epub");
     let (layout, first) = laid_out(&session);
     assert!(present(&session, &first));
 
-    // Two requests before the first reply is drained: the newer one wins.
+    // A finished preview is shown though a newer request waits, so a steady
+    // drag keeps updating; the newest comes last.
     let older = session.preview_typography(sized(&shelf, -3.0)).unwrap().expect("the book lays out in part");
     let newer = session.preview_typography(sized(&shelf, 3.0)).unwrap().expect("a newer request");
     assert!(newer > older);
     let events =
         wait(&session, |event| matches!(event, ReaderEvent::Preview { request_id, .. } if *request_id == newer));
-    assert!(
-        !events.iter().any(|event| matches!(event, ReaderEvent::Preview { request_id, .. } if *request_id == older)),
-        "the older reply is dropped"
-    );
+    let shown: Vec<u64> = events
+        .iter()
+        .filter_map(|event| match event {
+            ReaderEvent::Preview { request_id, .. } => Some(*request_id),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(shown, [older, newer]);
 
     // A real layout drops a preview still in flight.
     let stale = session.preview_typography(sized(&shelf, 2.0)).unwrap().expect("a request");
@@ -202,4 +207,21 @@ fn saving_after_a_preview_keeps_the_passage_on_the_page() {
         wait(&session, |event| matches!(event, ReaderEvent::Page { .. }));
         assert_eq!(landed, session.state.lock_unpoisoned().target, "at {spacing}%");
     }
+}
+
+/// Crossing between one and two pages needs a full layout for every step.
+#[test]
+fn settings_that_change_the_page_count_are_not_previewed() {
+    let shelf = Shelf::new(&["dictionary-words.epub"]);
+    let mut settings = shelf.app.settings().unwrap();
+    settings.page_layout.two_pages = true;
+    settings.typography.size_pt = 6.0;
+    shelf.app.update_settings(settings).unwrap();
+    let landscape = ReaderScreen { width: SCREEN.height, height: SCREEN.width, ..SCREEN };
+    let session = shelf.app.open_reader(shelf.id("dictionary-words.epub"), landscape, false).unwrap();
+    let (layout, first) = laid_out(&session);
+    assert_eq!(layout.columns, 2);
+    assert!(present(&session, &first));
+    assert_eq!(session.preview_typography(sized(&shelf, 24.0)).unwrap(), None, "one page at that size");
+    assert!(session.preview_typography(sized(&shelf, 1.0)).unwrap().is_some());
 }

@@ -87,8 +87,13 @@ impl Session {
         true
     }
 
-    fn two_pages(&self) -> bool {
-        let font_px = self.applied.typography.font_px(self.thread.dpi() as f32);
+    pub(super) fn two_pages(&self) -> bool {
+        self.two_pages_with(&self.applied.typography)
+    }
+
+    /// Whether the book would show two pages side by side with `typography`.
+    pub(super) fn two_pages_with(&self, typography: &Typography) -> bool {
+        let font_px = typography.font_px(self.thread.dpi() as f32);
         let (width, height) = (self.screen.width as i32, self.screen.height as i32);
         !self.fixed && self.applied.page_layout.effective_two_pages(width, height, font_px, self.book_rtl())
     }

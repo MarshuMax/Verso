@@ -105,12 +105,12 @@ class SettingsViewModel(
     /**
      * The reader's unsaved-text-settings preview, wired by the app once the
      * reader exists: [preview] lays the open passage out with unsaved text
-     * settings and [end] puts the reader back without saving.
+     * settings and [end] ends that, telling whether the settings were saved.
      */
     private var previewTypography: suspend (TypographySettings) -> Unit = {}
-    private var endTypographyPreview: () -> Unit = {}
+    private var endTypographyPreview: (saved: Boolean) -> Unit = {}
 
-    fun setPreviewHooks(preview: suspend (TypographySettings) -> Unit, end: () -> Unit) {
+    fun setPreviewHooks(preview: suspend (TypographySettings) -> Unit, end: (saved: Boolean) -> Unit) {
         previewTypography = preview
         endTypographyPreview = end
     }
@@ -283,9 +283,12 @@ class SettingsViewModel(
     fun stepFontSize(delta: Int) {
         if (delta == 0) return
         viewModelScope.launch {
-            val current = store.settings.value?.typography?.sizePt?.roundToInt() ?: return@launch
-            val next = _limits.value?.size?.let { it.next(current, delta > 0) } ?: (current + delta)
-            store.edit { it.withFontSize(next.toFloat()) }
+            // Inside the edit, so quick taps each step on from the one before.
+            store.edit {
+                val current = it.typography.sizePt.roundToInt()
+                val next = _limits.value?.size?.next(current, delta > 0) ?: (current + delta)
+                it.withFontSize(next.toFloat())
+            }
         }
     }
 
@@ -362,6 +365,8 @@ class SettingsViewModel(
      * [value] without saving. The value is saved when the drag ends.
      */
     fun previewTextRange(rowId: String, value: Int) {
+        // A drag step can still arrive while the page is closing.
+        if (_state.value.page != SettingsPage.Text) return
         val current = store.settings.value ?: return
         val updated = current.withTextRange(rowId, value) ?: return
         _textDraft.value = TextDraft(updated.typography, updated.brightness)
@@ -372,9 +377,9 @@ class SettingsViewModel(
     }
 
     /** Ends any text preview: the drag was saved, dropped or left behind. */
-    fun endTextPreview() {
+    fun endTextPreview(saved: Boolean = false) {
         _textDraft.value = null
-        endTypographyPreview()
+        endTypographyPreview(saved)
     }
 
     fun onRange(rowId: String, value: Int) {
@@ -382,8 +387,9 @@ class SettingsViewModel(
         viewModelScope.launch {
             store.edit { it.withTextRange(rowId, value) ?: it }
             // Only now that it is saved, so the book is laid out once, with the
-            // new value. A drag begun meanwhile keeps its own preview.
-            if (draft != null && _textDraft.value === draft) endTextPreview()
+            // new value. A drag begun meanwhile keeps its draft; its page
+            // follows with the next step after that layout.
+            if (draft != null && _textDraft.value === draft) endTextPreview(saved = true)
         }
     }
 

@@ -623,7 +623,7 @@ class ReaderViewModelTest {
     }
 
     @Test
-    fun textPreviewsShowOnlyTheNewestRequestAndDropWithTheLayout() = runTest(dispatcher) {
+    fun textPreviewsNeverGoBackToAnOlderImageAndDropWithTheLayout() = runTest(dispatcher) {
         val core = FakeVersoCore()
         val viewModel = ReaderViewModel(core, FakePageDecoder(), FakeSharing())
         val session = open(core, viewModel)
@@ -635,7 +635,7 @@ class ReaderViewModelTest {
         advanceUntilIdle()
         assertEquals(first, viewModel.state.value.textPreview?.requestId)
 
-        // The newest request wins; an older image arriving late is ignored.
+        // An older image arriving late is ignored.
         val second = assertNotNull(viewModel.previewTypography(core.phoneSettings.typography.copy(weight = 600)))
         session.emit(ReaderEvent.Preview(first, pixels()))
         advanceUntilIdle()
@@ -659,6 +659,18 @@ class ReaderViewModelTest {
         advanceUntilIdle()
         assertNotNull(viewModel.state.value.textPreview)
         session.layout.value = session.layout.value?.copy(generation = 2)
+        advanceUntilIdle()
+        assertNull(viewModel.state.value.textPreview)
+
+        // A saved one stays until the new layout's page is there, so the old text doesn't flash.
+        val fourth = assertNotNull(viewModel.previewTypography(core.phoneSettings.typography))
+        session.emit(ReaderEvent.Preview(fourth, pixels()))
+        advanceUntilIdle()
+        viewModel.endPreview(saved = true)
+        session.layout.value = session.layout.value?.copy(generation = 3)
+        advanceUntilIdle()
+        assertEquals(fourth, viewModel.state.value.textPreview?.requestId)
+        session.page.value = session.pageAt(1)!!.copy(generation = 3)
         advanceUntilIdle()
         assertNull(viewModel.state.value.textPreview)
 
