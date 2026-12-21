@@ -1994,6 +1994,16 @@ impl PdfDocument {
         Ok(Opening { range: TextRange { start, end }, text, offset: None })
     }
 
+    /// Page `page`'s extractable text in logical reading order, preserving
+    /// paragraph breaks and bounded at `max_chars`. Empty on image-only pages.
+    pub fn page_text(&mut self, page: usize, max_chars: usize) -> Result<super::PageText> {
+        ensure!(page < self.pages, "The page is no longer in the book.");
+        let raw = self.pdf.page_text(page)?;
+        let (text, truncated) = super::normalize_page_text(&raw, max_chars);
+        let has_images = self.comic || self.images.get(&page).copied().unwrap_or(false);
+        Ok(super::PageText { text, truncated, has_images })
+    }
+
     /// A search hit's rectangles (`boxes`, page points) on screen, over the
     /// part `at` names (its page's first when the part no longer exists),
     /// mapped through the crop, scale and part.

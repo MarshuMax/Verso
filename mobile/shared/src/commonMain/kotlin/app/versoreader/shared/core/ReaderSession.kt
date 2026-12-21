@@ -371,6 +371,23 @@ data class ReaderPage(
     val excluded: Boolean = false,
 )
 
+/** Extractable text of the displayed page in logical reading order, for screen readers. */
+data class ReaderPageText(
+    val generation: Long,
+    val page: Int,
+    val part: Int,
+    /** True when the page's progression is right to left. */
+    val rtl: Boolean,
+    /** Paragraph-separated text in logical reading order; empty when unavailable. */
+    val text: String,
+    /** True when the page holds at least one image (distinguishes image-only pages from blank ones). */
+    val hasImages: Boolean,
+    /** True when this is a fixed-layout page (PDF or comic). */
+    val fixed: Boolean,
+    /** True when the text was cut at the extraction bound. */
+    val truncated: Boolean,
+)
+
 /** A page's opaque RGBA pixels, without row padding. */
 class PagePixels(val width: Int, val height: Int, val rgba: ByteArray)
 
@@ -604,6 +621,9 @@ sealed interface ReaderEvent {
 
     /** A page beside the shown one is drawn. */
     data class NeighbourReady(val page: ReaderPage) : ReaderEvent
+
+    /** Accessible text for the displayed page, fresh for `(generation, page, part)`. */
+    data class PageTextReady(val text: ReaderPageText) : ReaderEvent
 
     /** The book didn't open; [Closed] follows. */
     data class OpenFailed(val reason: ReaderFailure, val detail: String) : ReaderEvent

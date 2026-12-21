@@ -198,6 +198,14 @@ pub struct OpeningRequest {
     pub page: usize,
     pub id: u64,
 }
+/// A page whose extractable text screen readers need; IDs are never reused.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PageTextRequest {
+    pub generation: u64,
+    pub page: usize,
+    pub part: usize,
+    pub id: u64,
+}
 /// Where a position falls in a book layout, asked without moving the
 /// reader (the KOReader check on open); IDs are never reused.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

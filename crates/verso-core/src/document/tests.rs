@@ -744,3 +744,19 @@ fn size_and_contrast_step_coarser_past_their_fine_range() {
         std::iter::successors(Some(34), |&v| Some(c.next(v, false)).filter(|&n| n != v)).take(6).collect();
     assert_eq!(down, [34, 28, 22, 16, 15, 14]);
 }
+
+#[test]
+fn normalize_page_text_preserves_paragraphs_strips_soft_hyphens_and_bounds() {
+    let raw = "  First\u{AD}line  \r\n\r\n  Second line  \nThird line  ";
+    let (text, truncated) = super::normalize_page_text(raw, 100);
+    assert_eq!(text, "Firstline\nSecond line\nThird line");
+    assert!(!truncated);
+
+    let (bounded, truncated) = super::normalize_page_text(raw, 21);
+    assert_eq!(bounded, "Firstline\nSecond line");
+    assert!(truncated);
+
+    let (clipped, truncated) = super::normalize_page_text("abcdefghij", 5);
+    assert_eq!(clipped, "abcde");
+    assert!(truncated);
+}

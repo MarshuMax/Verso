@@ -3,12 +3,13 @@
 
 use std::sync::Arc;
 
+use verso_core::document::PageText;
 use verso_core::document::Refused;
-use verso_core::document::thread::{Page, Reply};
+use verso_core::document::thread::{Page, PageTextRequest, Reply};
 use verso_core::document::typography::Typography;
 use verso_core::reader::shows;
 
-use super::types::{ReaderEvent, ReaderFailure};
+use super::types::{ReaderEvent, ReaderFailure, ReaderPageText};
 use super::{Phase, Session};
 
 impl Session {
@@ -109,6 +110,9 @@ impl Session {
             }
             Reply::Opening { request, result } => {
                 self.receive_opening(request, result);
+            }
+            Reply::PageText { request, result } => {
+                self.receive_page_text(request, result);
             }
             Reply::Link { request, result } => self.receive_link(request, result),
             Reply::Image { request, result } => self.receive_image(request, result),
@@ -282,6 +286,37 @@ impl Session {
         self.events.push(ReaderEvent::Failed { detail });
         if self.cache.get(self.target.0, self.target.1).is_none() {
             self.request_target();
+        }
+    }
+
+    /// Accepts accessible page text only when it matches the latest request,
+    /// active layout generation, and currently shown `(page, part)`.
+    pub(super) fn receive_page_text(&mut self, request: PageTextRequest, result: Result<PageText, String>) {
+        if request.id != self.page_text_request || request.generation != self.cache.generation {
+            return;
+        }
+        let Some(shown) = &self.shown else { return };
+        if (shown.generation, shown.number, shown.part) != (request.generation, request.page, request.part) {
+            return;
+        }
+        match result {
+            Ok(page_text) => {
+                self.events.push(ReaderEvent::PageTextReady {
+                    text: ReaderPageText {
+                        generation: request.generation,
+                        page: request.page as u32,
+                        part: request.part as u32,
+                        rtl: self.turns_rtl(),
+                        text: page_text.text,
+                        has_images: page_text.has_images || shown.images,
+                        fixed: self.fixed,
+                        truncated: page_text.truncated,
+                    },
+                });
+            }
+            Err(detail) => {
+                log::warn!("page text {}: {detail}", request.page + 1);
+            }
         }
     }
 }

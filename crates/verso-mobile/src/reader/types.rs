@@ -202,6 +202,26 @@ pub struct ReaderPage {
     pub excluded: bool,
 }
 
+/// Extractable text of the displayed page in logical reading order, for
+/// TalkBack and accessible text selection.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct ReaderPageText {
+    pub generation: u64,
+    pub page: u32,
+    pub part: u32,
+    /// True when the page's progression is right to left.
+    pub rtl: bool,
+    /// Paragraph-separated text in logical reading order; empty when unavailable.
+    pub text: String,
+    /// True when the page holds at least one image (distinguishes image-only
+    /// pages from blank ones when `text` is empty).
+    pub has_images: bool,
+    /// True when this is a fixed-layout page (PDF or comic).
+    pub fixed: bool,
+    /// True when the text was cut at the extraction bound.
+    pub truncated: bool,
+}
+
 /// A page's opaque RGBA pixels, without row padding.
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
 pub struct PagePixels {
@@ -591,6 +611,10 @@ pub enum ReaderEvent {
     /// A page beside the target is drawn (`neighbour`).
     NeighbourReady {
         page: ReaderPage,
+    },
+    /// Accessible text for the displayed page, fresh for `(generation, page, part)`.
+    PageTextReady {
+        text: ReaderPageText,
     },
     /// The book's highlights and bookmarks loaded, resolved, or changed.
     Annotations {

@@ -23,6 +23,7 @@ import uniffi.verso_mobile.ReaderFailure as RustReaderFailure
 import uniffi.verso_mobile.ReaderJump as RustReaderJump
 import uniffi.verso_mobile.ReaderLayout as RustReaderLayout
 import uniffi.verso_mobile.ReaderPage as RustReaderPage
+import uniffi.verso_mobile.ReaderPageText as RustReaderPageText
 import uniffi.verso_mobile.ReaderScreen as RustReaderScreen
 import uniffi.verso_mobile.ReaderSession as RustReaderSession
 import uniffi.verso_mobile.ReadingDirection as RustReadingDirection
@@ -251,6 +252,7 @@ internal class AndroidReaderSession(
                 is RustReaderEvent.Chrome -> emit(ReaderEvent.Chrome(event.chrome.toModel()))
                 is RustReaderEvent.Flushed -> pendingFlushes.remove(event.requestId)?.complete(event.saved)
                 is RustReaderEvent.NeighbourReady -> emit(ReaderEvent.NeighbourReady(event.page.toModel()))
+                is RustReaderEvent.PageTextReady -> emit(ReaderEvent.PageTextReady(event.text.toModel()))
                 is RustReaderEvent.OpenFailed -> {
                     if (event.reason == RustReaderFailure.LINKED_CHANGED) onChanged()
                     emit(ReaderEvent.OpenFailed(event.reason.toModel(), event.detail))
@@ -615,6 +617,17 @@ private fun uniffi.verso_mobile.ReaderSelection.toModel() = ReaderSelection(
     startHandle = startHandle.toModel(),
     endHandle = endHandle.toModel(),
     canSave = canSave,
+)
+
+private fun RustReaderPageText.toModel() = ReaderPageText(
+    generation = generation.toLong(),
+    page = page.toInt(),
+    part = part.toInt(),
+    rtl = rtl,
+    text = text,
+    hasImages = hasImages,
+    fixed = fixed,
+    truncated = truncated,
 )
 
 private fun uniffi.verso_mobile.AnnotationItem.toModel() = AnnotationItem(

@@ -166,6 +166,50 @@ pub struct Opening {
     pub offset: Option<u64>,
 }
 
+/// A screen page's extractable text in logical reading order, for screen
+/// readers and accessible text selection. Empty on blank or image-only pages.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PageText {
+    /// Paragraph-separated text in logical reading order (empty when none).
+    pub text: String,
+    /// True when the page's text was cut at the extraction bound.
+    pub truncated: bool,
+    /// True when the page holds at least one image (distinguishes image-only
+    /// pages from blank ones when `text` is empty).
+    pub has_images: bool,
+}
+
+/// Normalizes extracted page text while preserving paragraph/line breaks in
+/// logical order, stripping soft hyphens, and bounding at `max_chars`.
+pub(super) fn normalize_page_text(raw: &str, max_chars: usize) -> (String, bool) {
+    let mut out = String::new();
+    let mut truncated = false;
+    let mut count = 0usize;
+    for line in raw.replace("\r\n", "\n").replace('\r', "\n").split('\n') {
+        let cleaned: String = line.chars().filter(|&c| c != '\u{AD}').collect();
+        let trimmed = cleaned.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let line_chars = trimmed.chars().count();
+        let sep = usize::from(!out.is_empty());
+        if count + sep + line_chars > max_chars {
+            if out.is_empty() {
+                out.extend(trimmed.chars().take(max_chars));
+            }
+            truncated = true;
+            break;
+        }
+        if sep > 0 {
+            out.push('\n');
+            count += 1;
+        }
+        out.push_str(trimmed);
+        count += line_chars;
+    }
+    (out, truncated)
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Selection {
     pub range: TextRange,

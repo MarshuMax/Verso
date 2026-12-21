@@ -26,6 +26,8 @@
 //! `search`, `links` (links, footnotes and the way back), `history` (the
 //! return history) and `images`.
 
+#[cfg(test)]
+mod accessibility_tests;
 mod annotations;
 #[cfg(test)]
 mod annotations_tests;
@@ -94,8 +96,8 @@ use open::{Job, Note};
 pub use types::{
     AnnotationItem, AnnotationKind, AnnotationsSnapshot, BookmarkToggle, ContentsEntry, ExclusionChange, FixedViewport,
     HighlightColor, HighlightStyle, PagePixels, ReaderChrome, ReaderContents, ReaderEvent, ReaderFailure,
-    ReaderFootnote, ReaderImage, ReaderJump, ReaderLayout, ReaderPage, ReaderScreen, ReaderSelection, ReaderTap,
-    ReadingDirection, ReturnHistory, SearchHitMark, SearchMatch, SearchSnapshot, SelectionHandle,
+    ReaderFootnote, ReaderImage, ReaderJump, ReaderLayout, ReaderPage, ReaderPageText, ReaderScreen, ReaderSelection,
+    ReaderTap, ReadingDirection, ReturnHistory, SearchHitMark, SearchMatch, SearchSnapshot, SelectionHandle,
     SelectionHandleGeometry, SelectionRect,
 };
 
@@ -234,6 +236,9 @@ struct Session {
 
     /// The page that reached the screen last.
     shown: Option<Arc<Page>>,
+    /// Latest accessible page-text request ID and its `(generation, page, part)`.
+    page_text_request: u64,
+    page_text_sent: Option<(u64, usize, usize)>,
     save_pending: bool,
     status: ReadStatus,
     speed: ReadingSpeed,

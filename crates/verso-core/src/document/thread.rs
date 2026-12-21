@@ -49,8 +49,8 @@ mod render;
 use super::background::{self, BackgroundLayout, Job};
 use super::pdf::{self, PdfDocument, PdfView};
 use super::{
-    CreDocument, CreEngine, Document, FontFace, Layout, Link, Metadata, Opening, PageMap, Paths, Position, Refused,
-    SearchBatch, SearchStatus, Selection, SelectionQuery, ThemeColors, TocEntry, ViewerImage,
+    CreDocument, CreEngine, Document, FontFace, Layout, Link, Metadata, Opening, PageMap, PageText, Paths, Position,
+    Refused, SearchBatch, SearchStatus, Selection, SelectionQuery, ThemeColors, TocEntry, ViewerImage,
 };
 use crate::annotations::mark::{Color as MarkColor, Style};
 use crate::annotations::{Annotation, Kind};
@@ -65,8 +65,8 @@ use crate::lock::MutexExt;
 use crate::page_layout::PageLayout;
 use anyhow::Result;
 pub use paint::{
-    ImageRequest, LinkRequest, LocateRequest, OpeningRequest, Page, Paint, PanelRequest, Resolved, SearchRequest,
-    SelectionRequest, SharedFonts,
+    ImageRequest, LinkRequest, LocateRequest, OpeningRequest, Page, PageTextRequest, Paint, PanelRequest, Resolved,
+    SearchRequest, SelectionRequest, SharedFonts,
 };
 use placement::{Painted, resolve_pdf, restyle, same_checks};
 pub(in crate::document) use placement::{holds, place};
@@ -91,6 +91,8 @@ const CONTENTS_BEFORE_PAGE: Duration = Duration::from_millis(200);
 const CONTENTS_SLICE: Duration = Duration::from_millis(30);
 /// About how many characters of a page's opening words a page bookmark keeps.
 pub const OPENING_CHARS: usize = 80;
+/// Maximum characters extracted per page for screen readers.
+pub const PAGE_TEXT_CHARS: usize = 16_384;
 /// Hitless progress replies are sent at most this often.
 const SEARCH_PROGRESS: Duration = Duration::from_millis(300);
 /// In `Command::Page`, the last part of the page, whatever its part count.
@@ -139,6 +141,8 @@ pub enum Command {
     },
     /// A page's opening words for a new page bookmark; replies with `Reply::Opening`.
     Opening(OpeningRequest),
+    /// A page's extractable text for screen readers; replies with `Reply::PageText`.
+    PageText(PageTextRequest),
     Select {
         request: SelectionRequest,
         query: SelectionQuery,
@@ -320,6 +324,10 @@ pub enum Reply {
     Opening {
         request: OpeningRequest,
         result: Result<Opening, String>,
+    },
+    PageText {
+        request: PageTextRequest,
+        result: Result<PageText, String>,
     },
     /// The page holding the position and the progress at its top
     /// (0–10000), or None when the position isn't in the book.
@@ -1040,6 +1048,25 @@ impl EngineLoop {
                     self.out.send(Reply::Opening { request, result });
                 }
             }
+            Command::PageText(request) => {
+                if request.generation == self.generation
+                    && let Some(d) = &mut self.doc
+                {
+                    let result = match d {
+                        Book::Cre(d) => {
+                            let last = d.page_count().saturating_sub(1);
+                            d.go_to_page(request.page.min(last));
+                            if d.current_page() == request.page {
+                                d.page_text(PAGE_TEXT_CHARS).map_err(|e| format!("{e:#}"))
+                            } else {
+                                Err("The page is no longer in the book.".into())
+                            }
+                        }
+                        Book::Pdf(d) => d.page_text(request.page, PAGE_TEXT_CHARS).map_err(|e| format!("{e:#}")),
+                    };
+                    self.out.send(Reply::PageText { request, result });
+                }
+            }
             Command::Select { request, query } => {
                 if request.generation == self.generation
                     && let Some(d) = &mut self.doc
@@ -1653,6 +1680,7 @@ fn schedule(
                     | Command::Link(_)
                     | Command::Image(_)
                     | Command::Opening(_)
+                    | Command::PageText(_)
                     | Command::Search { .. }
             )
         });
@@ -1725,6 +1753,23 @@ fn coalesce(
             Err(_) => break,
         }
     }
+    while matches!(c, Command::PageText(_)) {
+        if matches!(pending.front(), Some(Command::PageText(_))) {
+            c = pending.pop_front().unwrap();
+            continue;
+        }
+        if !pending.is_empty() {
+            break;
+        }
+        match rx.try_recv() {
+            Ok(next @ Command::PageText(_)) => c = next,
+            Ok(next) => {
+                pending.push_back(next);
+                break;
+            }
+            Err(_) => break,
+        }
+    }
     while matches!(c, Command::FixedRegion { .. }) {
         if matches!(pending.front(), Some(Command::FixedRegion { .. })) {
             c = pending.pop_front().unwrap();
@@ -1788,6 +1833,7 @@ fn needs_full_layout(c: &Command, generation: u64) -> bool {
         | Command::Position { generation, .. }
         | Command::Offset { generation, .. } => *generation,
         Command::Opening(r) => r.generation,
+        Command::PageText(r) => r.generation,
         Command::Select { request, .. } => request.generation,
         Command::Link(r) => r.generation,
         Command::Image(r) => r.generation,

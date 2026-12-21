@@ -465,6 +465,8 @@ impl ReaderSession {
             jump_destination: None,
             pending_jump: None,
             shown: None,
+            page_text_request: 0,
+            page_text_sent: None,
             save_pending: false,
             status: ReadStatus::default(),
             speed: ReadingSpeed::default(),

@@ -1307,6 +1307,18 @@ impl CreDocument {
     pub fn page_opening(&mut self, max_chars: usize) -> Result<Opening> {
         self.opening(None, max_chars)
     }
+    /// The current screen's extractable text in logical reading order, bounded
+    /// at `max_chars`. Empty text on blank or image-only pages.
+    pub fn page_text(&mut self, max_chars: usize) -> Result<super::PageText> {
+        let page = self.current_page();
+        // Read slightly past `max_chars` so word-boundary backing up doesn't
+        // hide truncation from `normalize_page_text`.
+        let opening = self.page_opening(max_chars.saturating_add(256))?;
+        let image_count =
+            unsafe { sys::verso_cre_page_images(self.raw, c_int::try_from(page)?, std::ptr::null_mut(), 0) };
+        let (text, truncated) = super::normalize_page_text(&opening.text, max_chars);
+        Ok(super::PageText { text, truncated, has_images: image_count > 0 })
+    }
     /// The opening words of an imported page bookmark: from `start` (its
     /// first text at or after it) up to about `max_chars` characters, within
     /// the page that holds it. Fails when `start` isn't in this book.

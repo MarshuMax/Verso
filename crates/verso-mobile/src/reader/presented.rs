@@ -18,7 +18,7 @@ use super::open::{Job, Note, bridge_waker};
 use super::types::ReaderEvent;
 use super::{Phase, Session};
 use crate::bridge::{self, Bridge};
-use verso_core::document::thread::Command;
+use verso_core::document::thread::{Command, PageTextRequest};
 use verso_core::lock::MutexExt;
 
 /// Answers a background flush when every pending writer has dropped its handle,
@@ -129,7 +129,30 @@ impl Session {
         }
         self.track(at);
         self.prepare_dictionary();
+        self.request_page_text();
         true
+    }
+
+    /// Asks `verso-book` for the displayed page's extractable text in logical
+    /// reading order whenever `(generation, page, part)` changes.
+    pub(super) fn request_page_text(&mut self) {
+        let Some(shown) = &self.shown else { return };
+        if shown.generation != self.cache.generation {
+            return;
+        }
+        let key = (shown.generation, shown.number, shown.part);
+        if self.page_text_sent == Some(key) {
+            return;
+        }
+        self.page_text_request += 1;
+        self.page_text_sent = Some(key);
+        let request = PageTextRequest {
+            id: self.page_text_request,
+            generation: shown.generation,
+            page: shown.number,
+            part: shown.part,
+        };
+        self.thread.send(Command::PageText(request));
     }
 
     /// Prepares the indexes and word forms for the open book once the app's

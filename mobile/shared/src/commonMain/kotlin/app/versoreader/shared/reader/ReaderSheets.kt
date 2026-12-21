@@ -24,6 +24,7 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
@@ -124,6 +125,9 @@ internal fun ReaderSheetsHost(
     onFixedViewReset: () -> Unit,
     onOpenDirection: () -> Unit,
     onReadingDirection: (ReadingDirection) -> Unit,
+    onOpenPageText: () -> Unit = {},
+    onCopyPageText: () -> Unit = {},
+    onSharePageText: () -> Unit = {},
     onAnnotationsExport: () -> Unit,
     onAnnotationSelect: (AnnotationItem) -> Unit,
     onAnnotationEditNote: (AnnotationItem) -> Unit,
@@ -203,13 +207,30 @@ internal fun ReaderSheetsHost(
             )
             ReaderSheet.More -> MoreSheet(
                 layout = state.layout,
+                pageTextStatus = resolveAccessiblePageContent(
+                    page = state.page?.page,
+                    pageText = state.pageText,
+                    fallbackRtl = state.layout?.rtl == true,
+                ).status,
                 onDirection = onOpenDirection,
+                onPageText = onOpenPageText,
                 onReadingSettings = onAllSettings,
                 onDismiss = onDismiss,
             )
             ReaderSheet.Direction -> DirectionSheet(
                 layout = state.layout,
                 onChoose = onReadingDirection,
+                onDismiss = onDismiss,
+            )
+            ReaderSheet.PageText -> PageTextSheet(
+                content = resolveAccessiblePageContent(
+                    page = state.page?.page,
+                    pageText = state.pageText,
+                    fallbackRtl = state.layout?.rtl == true,
+                ),
+                pageLabel = state.page?.page?.label.orEmpty(),
+                onCopy = onCopyPageText,
+                onShare = onSharePageText,
                 onDismiss = onDismiss,
             )
         }
@@ -814,10 +835,17 @@ private fun ViewSheet(
 @Composable
 private fun MoreSheet(
     layout: ReaderLayout?,
+    pageTextStatus: PageTextStatus,
     onDirection: () -> Unit,
+    onPageText: () -> Unit,
     onReadingSettings: () -> Unit,
     onDismiss: () -> Unit,
 ) {
+    val pageTextHint = when (pageTextStatus) {
+        PageTextStatus.ImageOnly -> tr("reader-page-text-image-only")
+        PageTextStatus.NoText -> tr("reader-page-text-empty")
+        PageTextStatus.Loading, PageTextStatus.Available -> tr("reader-page-text-hint")
+    }
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -827,6 +855,12 @@ private fun MoreSheet(
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         SheetHeader(tr("reader-more"), onDismiss)
+        VersoRow(
+            title = tr("reader-page-text"),
+            hint = pageTextHint,
+            icon = DesignIcons.Notes,
+            onClick = onPageText,
+        )
         VersoRow(
             title = tr("settings-reading-direction"),
             hint = readingDirectionSummary(layout),
@@ -838,6 +872,102 @@ private fun MoreSheet(
             icon = DesignIcons.Settings,
             onClick = onReadingSettings,
         )
+    }
+}
+
+@Composable
+private fun PageTextSheet(
+    content: AccessiblePageContent,
+    pageLabel: String,
+    onCopy: () -> Unit,
+    onShare: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val title = if (pageLabel.isNotBlank()) {
+        "${tr("reader-page-text")} · ${tr("reader-position-page", mapOf("label" to pageLabel))}"
+    } else {
+        tr("reader-page-text")
+    }
+    val textDirection = if (content.rtl) {
+        androidx.compose.ui.unit.LayoutDirection.Rtl
+    } else {
+        androidx.compose.ui.unit.LayoutDirection.Ltr
+    }
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 24.dp)
+            .padding(bottom = 24.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        SheetHeader(title, onDismiss)
+        when (content.status) {
+            PageTextStatus.Loading -> {
+                Text(
+                    text = tr("reader-page-text-loading"),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+            }
+            PageTextStatus.ImageOnly -> {
+                Text(
+                    text = tr("reader-page-text-image-only"),
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            PageTextStatus.NoText -> {
+                Text(
+                    text = tr("reader-page-text-empty"),
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            PageTextStatus.Available -> {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    TextButton(onClick = onCopy) {
+                        Text(tr("reader-page-text-copy"))
+                    }
+                    TextButton(onClick = onShare) {
+                        Text(tr("reader-page-text-share"))
+                    }
+                }
+                androidx.compose.runtime.CompositionLocalProvider(
+                    androidx.compose.ui.platform.LocalLayoutDirection provides textDirection,
+                ) {
+                    SelectionContainer {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 420.dp)
+                                .verticalScroll(rememberScrollState()),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            for (paragraph in content.paragraphs) {
+                                Text(
+                                    text = paragraph,
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            }
+                            if (content.truncated) {
+                                Text(
+                                    text = tr("reader-page-text-truncated"),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 

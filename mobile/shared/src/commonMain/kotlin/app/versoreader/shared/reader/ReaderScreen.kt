@@ -153,6 +153,9 @@ data class ReaderActions(
     val onFixedScrollSettle: () -> Unit = {},
     val onMore: () -> Unit,
     val onDirection: () -> Unit,
+    val onPageText: () -> Unit = {},
+    val onCopyPageText: () -> Unit = {},
+    val onSharePageText: () -> Unit = {},
     val onSavedPassages: () -> Unit,
     val onPreviousChapter: () -> Unit,
     val onNextChapter: () -> Unit,
@@ -409,15 +412,27 @@ private fun ReaderScreenBody(
         onSlideFinished(slide.id)
     }
 
+    val strings = LocalStrings.current
     val nextPageLabel = tr("reader-next-page")
     val previousPageLabel = tr("reader-previous-page")
     val bookmarkLabel = tr(if (bookmarked) "reader-bookmark-remove" else "reader-bookmark-add")
+    val pageTextActionLabel = tr("reader-page-text-action")
     val loadingLabel = tr("reader-loading")
-    val pageActions = remember(nextPageLabel, previousPageLabel, bookmarkLabel) {
+    val accessibleContent = remember(state.page?.page, state.pageText, rtl) {
+        resolveAccessiblePageContent(state.page?.page, state.pageText, rtl)
+    }
+    val contentExcluded = pageContentExcluded(state, annotations)
+    val pageDescription = accessiblePageDescription(
+        pageLabel = state.page?.page?.label.orEmpty(),
+        status = accessibleContent.status,
+        strings = strings,
+    )
+    val pageActions = remember(nextPageLabel, previousPageLabel, bookmarkLabel, pageTextActionLabel) {
         listOf(
             CustomAccessibilityAction(nextPageLabel) { latestOnTurn.value(true, 0f); true },
             CustomAccessibilityAction(previousPageLabel) { latestOnTurn.value(false, 0f); true },
             CustomAccessibilityAction(bookmarkLabel) { latestActions.value.onBookmark(); true },
+            CustomAccessibilityAction(pageTextActionLabel) { latestActions.value.onPageText(); true },
         )
     }
 
@@ -425,10 +440,14 @@ private fun ReaderScreenBody(
         val shownSlide = slide
         val progress = if (animateTurns) slideProgress.value else 1f
         val drag = dragOffset
+        Box(modifier = Modifier.fillMaxSize().readerContentActive(!contentExcluded)) {
         Canvas(
             modifier = Modifier
                 .fillMaxSize()
-                .semantics { customActions = pageActions }
+                .semantics {
+                    contentDescription = pageDescription
+                    customActions = pageActions
+                }
                 .pointerInput(animateTurns, rtl, viewport, handleGapPx, handleTargetPx) {
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false)
@@ -849,13 +868,21 @@ private fun ReaderScreenBody(
                 drawBookmarkMark(viewport, bookmarkColor, bookmarkHalo)
             }
         }
-        ReaderFurnitureOverlay(
-            state = state,
-            annotations = annotations,
+        PageTextSemanticsOverlay(
+            content = accessibleContent,
             viewport = viewport,
-            actions = actions,
-            display = display,
+            strings = strings,
         )
+        }
+        Box(modifier = Modifier.fillMaxSize().readerContentActive(!contentExcluded)) {
+            ReaderFurnitureOverlay(
+                state = state,
+                annotations = annotations,
+                viewport = viewport,
+                actions = actions,
+                display = display,
+            )
+        }
         // Reading brightness: a black layer over the page and its furniture,
         // never over sheets, menus or the controls. It takes no touches and
         // has no semantics.
@@ -886,13 +913,15 @@ private fun ReaderScreenBody(
             currentPage = state.page?.page,
             actions = actions,
         )
-        ReaderBars(
-            visible = controlsVisible,
-            state = state,
-            annotations = annotations,
-            viewport = viewport,
-            actions = actions,
-        )
+        Box(modifier = Modifier.fillMaxSize().readerContentActive(!contentExcluded)) {
+            ReaderBars(
+                visible = controlsVisible,
+                state = state,
+                annotations = annotations,
+                viewport = viewport,
+                actions = actions,
+            )
+        }
         val showReturnOnPage = !controlsVisible &&
             state.returnHistory.places > 0 &&
             state.returnHistory.turns <= RETURN_ON_PAGE_TURNS &&
@@ -957,6 +986,9 @@ private fun ReaderScreenBody(
                 onFixedViewReset = actions.onFixedViewReset,
                 onOpenDirection = actions.onDirection,
                 onReadingDirection = actions.onReadingDirection,
+                onOpenPageText = actions.onPageText,
+                onCopyPageText = actions.onCopyPageText,
+                onSharePageText = actions.onSharePageText,
                 onAnnotationsExport = actions.onAnnotationsExport,
                 onAnnotationSelect = actions.onAnnotationSelect,
                 onAnnotationEditNote = actions.onAnnotationEditNote,

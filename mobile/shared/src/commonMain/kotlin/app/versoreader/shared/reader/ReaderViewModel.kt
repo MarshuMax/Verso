@@ -25,6 +25,7 @@ import app.versoreader.shared.core.ReaderImage
 import app.versoreader.shared.core.ReaderJump
 import app.versoreader.shared.core.ReaderLayout
 import app.versoreader.shared.core.ReaderPage
+import app.versoreader.shared.core.ReaderPageText
 import app.versoreader.shared.core.ReaderScreen
 import app.versoreader.shared.core.ReaderSelection
 import app.versoreader.shared.core.ReaderSession
@@ -110,7 +111,7 @@ data class ReaderNotice(
 enum class ReaderExclusionError { RefusedLast, Unavailable }
 
 /** A bottom sheet over the reader page. Annotations opens Contents on its highlights tab. */
-enum class ReaderSheet { Contents, Annotations, GoTo, Settings, View, More, Direction }
+enum class ReaderSheet { Contents, Annotations, GoTo, Settings, View, More, Direction, PageText }
 
 /** A book footnote over its page, with the tapped marker point in page pixels. */
 data class ReaderFootnoteUi(
@@ -136,6 +137,8 @@ data class ReaderUiState(
     val chrome: ReaderChrome? = null,
     /** The page at rest; during a slide stays on the outgoing page until the slide finishes. */
     val page: ReaderPageImage? = null,
+    /** Extractable text for the displayed page, fresh for `(generation, page, part)`. */
+    val pageText: ReaderPageText? = null,
     val slide: ReaderSlide? = null,
     /** Drawn neighbours for swiping and next-turn prefetch. */
     val previous: ReaderPageImage? = null,
@@ -1259,6 +1262,20 @@ class ReaderViewModel(
 
     fun openDirection() = openSheet(ReaderSheet.Direction)
 
+    fun openPageText() = openSheet(ReaderSheet.PageText)
+
+    fun copyPageText() {
+        val state = _state.value
+        val content = resolveAccessiblePageContent(state.page?.page, state.pageText, state.layout?.rtl == true)
+        if (content.text.isNotBlank()) sharing.copyText(content.text)
+    }
+
+    fun sharePageText() {
+        val state = _state.value
+        val content = resolveAccessiblePageContent(state.page?.page, state.pageText, state.layout?.rtl == true)
+        if (content.text.isNotBlank()) sharing.shareText(content.text)
+    }
+
     /** Jumps to the previous chapter's start, keeping the controls open. */
     fun previousChapter() = stepChapter(forward = false)
 
@@ -1996,6 +2013,7 @@ class ReaderViewModel(
                 layout = null,
                 chrome = null,
                 page = null,
+                pageText = null,
                 slide = null,
                 previous = null,
                 next = null,
@@ -2028,6 +2046,13 @@ class ReaderViewModel(
             is ReaderEvent.NeighbourReady -> {
                 val target = slide?.to?.page ?: current?.page ?: return
                 if (event.page.generation == target.generation) requestNeighbours(session, target)
+            }
+            is ReaderEvent.PageTextReady -> _state.update {
+                if (event.text.matches(it.page?.page)) {
+                    it.copy(pageText = event.text)
+                } else {
+                    it
+                }
             }
             is ReaderEvent.Preview -> onTextPreview(session, event)
             is ReaderEvent.OpenFailed -> {
@@ -2508,7 +2533,10 @@ class ReaderViewModel(
     private fun publishState() {
         val held = heldPreviewGeneration
         if (held != null && current?.page?.generation?.let { it != held } == true) dropTextPreview()
-        _state.update { it.copy(page = current, slide = slide) }
+        _state.update {
+            val freshPageText = it.pageText?.takeIf { text -> text.matches(current?.page) }
+            it.copy(page = current, slide = slide, pageText = freshPageText)
+        }
     }
 
     private fun publishNeighbours() {

@@ -96,6 +96,8 @@ impl Session {
             if self.fixed {
                 self.announce_fixed_viewport();
             }
+            self.page_text_sent = None;
+            self.request_page_text();
         }
         true
     }
