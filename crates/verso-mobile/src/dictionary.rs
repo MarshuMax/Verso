@@ -402,6 +402,14 @@ impl Dictionary {
         })
     }
 
+    /// Deletes a removed pack's kept files now: its Undo offer went away, so
+    /// the set-aside copy and its dictionaries can go.
+    pub fn discard_removed_pack(&self, id: String) -> Result<(), MobileError> {
+        self.guarded("Dictionary::discard_removed_pack", || {
+            self.downloads.discard(&id).map_err(|e| MobileError::Io { message: format!("{e:#}") })
+        })
+    }
+
     /// Turns one installed dictionary on or off in the default set.
     pub fn set_dictionary_enabled(&self, dictionary_id: String, enabled: bool) -> Result<(), MobileError> {
         self.guarded("Dictionary::set_dictionary_enabled", || {

@@ -254,8 +254,10 @@ fn read_pack_file(dir: &Path) -> io::Result<Option<PackFile>> {
 /// it. Runs on the dictionary worker. An update that stopped between
 /// moving the old version aside and moving the new one in gets the old
 /// one back; a removal that stopped is finished; `installed.json` loses
-/// packs that are gone and takes each pack's own version.
-pub fn recover(folder: &Folder) {
+/// packs that are gone and takes each pack's own version. Returns the
+/// dictionary IDs of any set-aside pack a restart discarded, for the
+/// caller to forget in every set.
+pub fn recover(folder: &Folder) -> Vec<String> {
     if let Ok(entries) = fs::read_dir(folder.root.join(".old")) {
         for entry in entries.flatten() {
             let id = entry.file_name();
@@ -269,11 +271,15 @@ pub fn recover(folder: &Folder) {
         }
     }
     remove_all(&folder.root.join(".removing"));
-    // A set-aside pack was only waiting for an Undo; a restart settles it.
-    remove_all(&folder.root.join(".removed"));
+    // A set-aside pack was only waiting for an Undo; a restart settles it,
+    // and its dictionaries leave every set.
+    let discarded = discard_set_aside(folder);
     let mut installed = match Installed::read_to_edit(folder) {
         Ok(installed) => installed,
-        Err(e) => return log::warn!("dictionary downloads: {e:#}"),
+        Err(e) => {
+            log::warn!("dictionary downloads: {e:#}");
+            return discarded;
+        }
     };
     let before = installed.clone();
     installed.packs.retain_mut(|pack| match read_pack_file(&folder.pack(&pack.id)) {
@@ -292,6 +298,57 @@ pub fn recover(folder: &Folder) {
     {
         log::warn!("dictionary downloads: {e:#}");
     }
+    discarded
+}
+
+/// Discards any set-aside pack: its files and record are deleted, and the
+/// dictionary IDs its `.ifo` files had are returned for the caller to
+/// forget in every set. One Undo at a time: the next set-aside discards
+/// the older copy this way, and a restart settles every one.
+pub fn discard_set_aside(folder: &Folder) -> Vec<String> {
+    let mut ids = Vec::new();
+    if let Ok(entries) = fs::read_dir(folder.root.join(".removed")) {
+        for entry in entries.flatten() {
+            if let Some(id) = entry.file_name().to_str() {
+                ids.extend(set_aside_ids(folder, id, &entry.path()));
+            }
+        }
+    }
+    remove_all(&folder.root.join(".removed"));
+    ids.sort();
+    ids
+}
+
+/// Discards one set-aside pack for good (its Undo offer went away) and
+/// returns the dictionary IDs its files had, for the caller to forget in
+/// every set. Called by the dictionary worker with every file closed.
+pub fn discard(folder: &Folder, id: &str) -> anyhow::Result<Vec<String>> {
+    anyhow::ensure!(verso_update::is_pack_id(id), "{id:?} isn't a pack id");
+    let removed = folder.removed(id);
+    anyhow::ensure!(removed.is_dir(), "{id} isn't set aside");
+    let ids = set_aside_ids(folder, id, &removed);
+    let _ = fs::remove_file(folder.removed_record(id));
+    remove_all(&removed);
+    // Gone when this was the only set-aside pack.
+    let _ = fs::remove_dir(removed.parent().unwrap());
+    Ok(ids)
+}
+
+/// The dictionary IDs a set-aside pack's `.ifo` files had before they
+/// moved: discovery's IDs keep the pack's own folder, so they are rebuilt
+/// from the downloads root rather than the `.removed` path the files have
+/// now. `dir` is where the files are.
+fn set_aside_ids(folder: &Folder, id: &str, dir: &Path) -> Vec<String> {
+    let real = fs::canonicalize(&folder.root).unwrap_or_else(|_| folder.root.clone());
+    fs::read_dir(dir)
+        .map(|entries| {
+            entries
+                .flatten()
+                .filter(|entry| entry.path().extension().is_some_and(|e| e == "ifo"))
+                .map(|entry| real.join(id).join(entry.file_name()).to_string_lossy().into_owned())
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 /// Moves the pack unpacked in `staged` into its folder, replacing an
@@ -388,8 +445,10 @@ pub fn remove(folder: &Folder, id: &str, cache: &Path) -> anyhow::Result<Vec<Str
 /// Sets an installed pack aside for an Undo: its index caches are dropped,
 /// its folder moves to `.removed/<id>` and its `installed.json` record to
 /// `.removed/<id>.json`, and it leaves `installed.json`; every file stays
-/// until the next set-aside or a restart, so `restore` can put it back.
-/// The worker keeps its dictionaries' places in the sets. Called by the
+/// until the copy is discarded or a restart, so `restore` can put it back.
+/// The caller discards an older set-aside copy first
+/// ([`discard_set_aside`]), one Undo at a time, and forgets its IDs. The
+/// worker keeps its dictionaries' places in the sets. Called by the
 /// dictionary worker with every file closed. Returns the IDs its
 /// dictionaries had.
 pub fn set_aside(folder: &Folder, id: &str, cache: &Path) -> anyhow::Result<Vec<String>> {
@@ -405,9 +464,8 @@ pub fn set_aside(folder: &Folder, id: &str, cache: &Path) -> anyhow::Result<Vec<
             ids.push(path.to_string_lossy().into_owned());
         }
     }
-    // One Undo at a time: an older set-aside pack is gone for good.
+    // One Undo at a time: the caller discarded any older copy already.
     let removed = folder.removed(id);
-    remove_all(removed.parent().unwrap());
     // The record travels with the folder, so restoring adds it back.
     let record = Installed::read_to_edit(folder).ok().and_then(|installed| installed.pack(id).cloned());
     if let Some(record) = record {
@@ -737,6 +795,13 @@ impl Downloads {
         if self.enqueue_restore(id) {
             self.queue(Job::Restore(id.into()), None, waker);
         }
+    }
+
+    /// Deletes a set-aside pack's kept files now, on the dictionary worker
+    /// (which owns them), and forgets its dictionaries in every set; its
+    /// Undo offer went away.
+    pub fn discard(&self, id: &str) -> anyhow::Result<()> {
+        self.service.discard(id)
     }
 
     /// Notes an Undo for pack `id`. A set-aside that hasn't started yet (it

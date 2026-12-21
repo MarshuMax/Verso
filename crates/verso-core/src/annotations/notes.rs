@@ -149,8 +149,10 @@ pub enum ExportFormat {
 pub struct Export {
     /// The file name to suggest, without a directory.
     pub file_name: String,
-    /// The formatted entries, whole ones within [`MAX_EXPORT_BYTES`]; the
-    /// header adds a few more bytes.
+    /// The formatted entries within [`MAX_EXPORT_BYTES`]: whole ones,
+    /// except that the first entry's quotation and note are cut at a char
+    /// boundary when it alone is over the cap. The header adds a few more
+    /// bytes.
     pub text: String,
     /// The entries the query found.
     pub total: usize,
@@ -160,8 +162,9 @@ pub struct Export {
 }
 
 /// The most an export's entries may take, in bytes. Whole entries only, so
-/// the text stays valid; the first entry is kept even when it alone exceeds
-/// this, and the header is built to fit beside them.
+/// the text stays valid; when the first entry alone is over this, its
+/// quotation and note are cut at a char boundary to fit, and the header is
+/// built to fit beside them.
 pub const MAX_EXPORT_BYTES: usize = 256 << 10;
 
 #[derive(Clone, Debug, Default)]
@@ -468,7 +471,7 @@ impl Notes {
     /// list. A one-book export reads in reading order and a cross-book one by
     /// book title, so each book's chapters stay together, whatever the list's
     /// sort. `MAX_EXPORT_BYTES` bounds the entries; `truncated` says the text
-    /// left some out.
+    /// left some out or cut the first entry short.
     pub fn export(&self, query: &Query, format: ExportFormat) -> Export {
         let scoped = query.book.as_deref().and_then(|key| self.book(key)).map(|b| b.as_ref());
         let sort = if query.book.is_some() { Sort::Reading } else { Sort::Book };
@@ -491,22 +494,40 @@ impl Notes {
         let mut len = 0;
         let mut last_book: Option<String> = None;
         let mut last_chapter: Option<String> = None;
+        let mut cut = false;
         for item in &found.items {
             let chunk = match format {
-                ExportFormat::Markdown => markdown_entry(item, scoped.is_some(), &mut last_book, &mut last_chapter),
-                ExportFormat::Text => text_entry(item),
+                ExportFormat::Markdown => {
+                    markdown_entry(&item.book, &item.entry.record, scoped.is_some(), &mut last_book, &mut last_chapter)
+                }
+                ExportFormat::Text => text_entry(&item.book, &item.entry.record),
             };
-            let joined = if chunks.is_empty() { 0 } else { separator };
-            if !chunks.is_empty() && len + joined + chunk.len() > budget {
+            if chunks.is_empty() {
+                if chunk.len() > budget {
+                    // The first entry alone is over the cap: keep it with its
+                    // quotation and note cut so the text still fits.
+                    let (chunk, shortened) =
+                        cut_first_entry(&item.book, &item.entry.record, format, scoped.is_some(), budget);
+                    counts.add(&item.entry);
+                    chunks.push(chunk);
+                    cut = shortened;
+                    break;
+                }
+                len = chunk.len();
+                counts.add(&item.entry);
+                chunks.push(chunk);
+                continue;
+            }
+            if len + separator + chunk.len() > budget {
                 break;
             }
-            len += joined + chunk.len();
+            len += separator + chunk.len();
             counts.add(&item.entry);
             chunks.push(chunk);
         }
         let total = found.items.len();
         let included = chunks.len();
-        let truncated = included < total;
+        let truncated = included < total || cut;
         if truncated && format == ExportFormat::Markdown {
             header = markdown_header(scoped, &counts, &exported);
         }
@@ -516,6 +537,96 @@ impl Notes {
         };
         Export { file_name, text, total, included, truncated }
     }
+}
+
+/// The first entry's chunk cut to `budget` bytes. The note is the reader's
+/// own writing, so the quotation is cut first, then the note, then the
+/// chapter heading, all at char boundaries; `true` says the text holds less
+/// than the whole entry.
+fn cut_first_entry(
+    book: &NoteBook,
+    record: &Annotation,
+    format: ExportFormat,
+    scoped: bool,
+    budget: usize,
+) -> (String, bool) {
+    let render = |record: &Annotation| {
+        let mut last_book = None;
+        let mut last_chapter = None;
+        match format {
+            ExportFormat::Markdown => markdown_entry(book, record, scoped, &mut last_book, &mut last_chapter),
+            ExportFormat::Text => text_entry(book, record),
+        }
+    };
+    if let Some(quotation) = fit_prefix(&render, record, &record.quotation, |r, q| r.quotation = q, budget) {
+        let mut cut = record.clone();
+        cut.quotation = quotation;
+        return (render(&cut), true);
+    }
+    let mut empty = record.clone();
+    empty.quotation = String::new();
+    if let Some(note) =
+        record.note.as_deref().and_then(|note| fit_prefix(&render, &empty, note, |r, n| r.note = Some(n), budget))
+    {
+        let mut cut = empty.clone();
+        cut.note = Some(note);
+        return (render(&cut), true);
+    }
+    let mut bare = empty;
+    bare.note = None;
+    if let Some(chapter) = fit_prefix(&render, &bare, &record.chapter, |r, c| r.chapter = c, budget) {
+        let mut cut = bare.clone();
+        cut.chapter = chapter;
+        return (render(&cut), true);
+    }
+    // The headings and footer alone are over the budget: cut the rendered
+    // text itself, so the cap still holds.
+    let text = render(&bare);
+    (text[..char_boundary(&text, budget)].to_owned(), true)
+}
+
+/// The longest prefix of `text` that keeps `render` within `budget`,
+/// cut at a char boundary. None when even an empty `text` is over it.
+fn fit_prefix(
+    render: &impl Fn(&Annotation) -> String,
+    record: &Annotation,
+    text: &str,
+    set: impl Fn(&mut Annotation, String),
+    budget: usize,
+) -> Option<String> {
+    let mut candidate = record.clone();
+    set(&mut candidate, String::new());
+    if render(&candidate).len() > budget {
+        return None;
+    }
+    // The search is over characters: a longer prefix never renders shorter.
+    let (mut lo, mut hi) = (0, text.chars().count());
+    while lo < hi {
+        let mid = lo + (hi - lo).div_ceil(2);
+        set(&mut candidate, text[..byte_at(text, mid)].to_owned());
+        if render(&candidate).len() <= budget {
+            lo = mid;
+        } else {
+            hi = mid - 1;
+        }
+    }
+    let end = byte_at(text, lo);
+    set(&mut candidate, text[..end].to_owned());
+    Some(text[..end].to_owned())
+}
+
+/// The byte index of the `n`th character, or the text's length past the end.
+fn byte_at(text: &str, n: usize) -> usize {
+    text.char_indices().nth(n).map_or(text.len(), |(i, _)| i)
+}
+
+/// The largest char boundary in `text` at or below `at`.
+fn char_boundary(text: &str, at: usize) -> usize {
+    let mut at = at.min(text.len());
+    while !text.is_char_boundary(at) {
+        at -= 1;
+    }
+    at
 }
 
 /// The counts of the entries an export holds.
@@ -562,16 +673,16 @@ fn markdown_header(scoped: Option<&NoteBook>, counts: &Counts, exported: &str) -
 /// `last_book` and `last_chapter` carry the previous entry's so consecutive
 /// ones share a heading; a one-book export has no book heading.
 fn markdown_entry(
-    item: &Item,
+    book: &NoteBook,
+    record: &Annotation,
     scoped: bool,
     last_book: &mut Option<String>,
     last_chapter: &mut Option<String>,
 ) -> String {
-    let record = &item.entry.record;
     let mut out = String::new();
-    if !scoped && last_book.as_deref() != Some(item.book.key.as_str()) {
-        out.push_str(&format!("\n## {}\n", book_name(&item.book)));
-        *last_book = Some(item.book.key.clone());
+    if !scoped && last_book.as_deref() != Some(book.key.as_str()) {
+        out.push_str(&format!("\n## {}\n", book_name(book)));
+        *last_book = Some(book.key.clone());
         *last_chapter = None;
     }
     let chapter = super::export::one_line(&record.chapter);
@@ -612,9 +723,8 @@ fn markdown_entry(
 
 /// One entry's plain text: the book and chapter, the words or bookmark, and
 /// the note, with a blank line between entries.
-fn text_entry(item: &Item) -> String {
-    let record = &item.entry.record;
-    let mut out = book_name(&item.book);
+fn text_entry(book: &NoteBook, record: &Annotation) -> String {
+    let mut out = book_name(book);
     let chapter = super::export::one_line(&record.chapter);
     if !chapter.is_empty() {
         out.push_str(&format!(" · {chapter}"));
@@ -1053,5 +1163,46 @@ mod tests {
         let txt = notes.export(&Query { book: Some("big".into()), ..Default::default() }, ExportFormat::Text);
         assert!(txt.truncated && txt.included > 0 && txt.text.len() <= MAX_EXPORT_BYTES);
         Ok(())
+    }
+
+    #[test]
+    fn an_oversized_first_entry_is_cut_to_the_cap_at_a_char_boundary() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let store = Store::at(dir.path().to_path_buf());
+        let mut huge = entry("big", "h1", "/body/p[1]", "2026-11-01");
+        huge.chapter = "Chapter".into();
+        // Twice the cap in two-byte characters: the cut must land on a char
+        // boundary, and the note after it survives.
+        huge.quotation = "é".repeat(MAX_EXPORT_BYTES);
+        huge.note = Some("a note".into());
+        commit(&store, "big", Some("Big Book"), vec![huge]);
+        let mut notes = Notes::default();
+        notes.refresh(&store, &[]);
+        for format in [ExportFormat::Markdown, ExportFormat::Text] {
+            let export = notes.export(&Query { book: Some("big".into()), ..Default::default() }, format);
+            assert_eq!((export.total, export.included, export.truncated), (1, 1, true), "{format:?}");
+            assert!(export.text.len() <= MAX_EXPORT_BYTES, "{format:?}: {}", export.text.len());
+            assert!(export.text.contains('é'), "{format:?}: the quotation's start stays");
+            assert!(export.text.contains("a note"), "{format:?}: the note survives the cut");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn fit_prefix_keeps_the_longest_char_prefix_that_fits() {
+        let record = entry("b", "id", "/p", "x");
+        let render = |r: &Annotation| r.quotation.clone();
+        let cut = |text: &str, budget| fit_prefix(&render, &record, text, |r, q| r.quotation = q, budget);
+
+        // A three-byte character: its byte midpoint is not a char boundary,
+        // so a byte-wise search would give up at nothing.
+        assert_eq!(cut("€", 3).unwrap(), "€");
+        assert_eq!(cut("€", 2).unwrap(), "");
+        // The longest whole prefix, and none when even one char is over.
+        assert_eq!(cut("éééé", 5).unwrap(), "éé");
+        assert_eq!(cut("éééé", 1).unwrap(), "");
+        // None when even an empty text is over the budget.
+        let over = |_r: &Annotation| "way too long".to_owned();
+        assert!(fit_prefix(&over, &record, "é", |r, q| r.quotation = q, 3).is_none());
     }
 }

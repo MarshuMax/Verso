@@ -158,7 +158,7 @@ fn export_of(events: &[NotesEvent], request: u64) -> NotesExport {
     events
         .iter()
         .find_map(|e| match e {
-            NotesEvent::Exported { request_id, export } if *request_id == request => Some(export.clone()),
+            NotesEvent::Exported { request_id, export, .. } if *request_id == request => Some(export.clone()),
             _ => None,
         })
         .expect("the request's export")
@@ -186,10 +186,20 @@ fn an_export_walks_the_query_bounded_and_replaced_exports_never_arrive() {
         sort: NotesSort::Newest,
     };
     let request = notes.export(scoped.clone(), NotesExportFormat::Markdown).unwrap();
-    let export = export_of(
-        &wait(&notes, |e| matches!(e, NotesEvent::Exported { request_id, .. } if *request_id == request)),
-        request,
-    );
+    let events = wait(&notes, |e| matches!(e, NotesEvent::Exported { request_id, .. } if *request_id == request));
+    // The reply carries the query and format it was built for, so the
+    // preview can take only the reply for its current selection.
+    let (reply_query, reply_format) = events
+        .iter()
+        .find_map(|e| match e {
+            NotesEvent::Exported { request_id, query, format, .. } if *request_id == request => {
+                Some((query.clone(), *format))
+            }
+            _ => None,
+        })
+        .expect("the request's export");
+    assert_eq!((reply_query, reply_format), (scoped.clone(), NotesExportFormat::Markdown));
+    let export = export_of(&events, request);
     assert_eq!(export.file_name, "Dune.md");
     assert_eq!((export.total, export.included, export.truncated), (2, 2, false));
     assert!(export.text.starts_with("# Dune\n\n"), "{}", export.text);

@@ -546,6 +546,12 @@ class FakeVersoCore : VersoCore {
         undonePacks += id
     }
 
+    val discardedPacks = mutableListOf<String>()
+
+    override suspend fun discardRemovedPack(id: String) {
+        discardedPacks += id
+    }
+
     var nextSetId = 1
     val createdSets = mutableListOf<String>()
     val renamedSets = mutableListOf<Pair<String, String>>()

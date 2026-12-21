@@ -185,9 +185,13 @@ pub enum NotesEvent {
         request_id: u64,
         books: NotesBooks,
     },
-    /// An export of a query's entries, ready to show.
+    /// An export of a query's entries, ready to show. `query` and `format`
+    /// are what it was built for, so the preview takes only the reply for
+    /// its current selection.
     Exported {
         request_id: u64,
+        query: NotesQuery,
+        format: NotesExportFormat,
         export: NotesExport,
     },
     /// An edit was saved: `replacement` is the entry's new id (its old one

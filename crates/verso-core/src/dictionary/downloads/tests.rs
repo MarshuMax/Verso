@@ -439,6 +439,64 @@ fn a_set_aside_pack_keeps_its_place_and_undo_brings_it_back() {
 }
 
 #[test]
+fn a_new_set_aside_forgets_the_older_copys_dictionaries() {
+    let b = Bench::new();
+    let (first, first_bytes) = pack("en-first", "en", "1111111111111111", "word", "first text");
+    let (second, second_bytes) = pack("en-second", "en", "2222222222222222", "word", "second text");
+    b.offer(&[&(first, first_bytes), &(second, second_bytes)]);
+    assert_eq!(b.install("en-first"), None);
+    assert_eq!(b.install("en-second"), None);
+    assert_eq!(b.run(Job::SetAside("en-first".into()), None), None);
+    let first_id = b.ifo("en-first");
+    assert!(enabled(&b.preferences(), DEFAULT).iter().any(|(id, _)| *id == first_id), "the Undo keeps its place");
+
+    // Removing another pack discards the first copy for good: its dictionary
+    // leaves the sets while the new copy keeps its own place.
+    assert_eq!(b.run(Job::SetAside("en-second".into()), None), None);
+    let listed = enabled(&b.preferences(), DEFAULT);
+    assert!(!listed.iter().any(|(id, _)| *id == first_id), "the older copy's dictionary is forgotten");
+    assert!(listed.iter().any(|(id, _)| *id == b.ifo("en-second")), "the new copy keeps its place");
+    assert!(!b.store.dictionary_downloads_dir().join(".removed/en-first").exists());
+    assert!(b.store.dictionary_downloads_dir().join(".removed/en-second").is_dir());
+}
+
+#[test]
+fn discarding_a_set_aside_copy_forgets_its_dictionaries() {
+    let b = Bench::new();
+    b.offer(&[&pack("en-first", "en", "1111111111111111", "word", "first text")]);
+    assert_eq!(b.install("en-first"), None);
+    assert_eq!(b.run(Job::SetAside("en-first".into()), None), None);
+    let id = b.ifo("en-first");
+    assert!(enabled(&b.preferences(), DEFAULT).iter().any(|(d, _)| *d == id), "the Undo keeps its place");
+
+    // The Undo offer went away: the kept files are deleted now and the
+    // dictionary forgotten, so installing the pack again starts afresh.
+    b.downloads.service.discard("en-first").unwrap();
+    assert!(!b.store.dictionary_downloads_dir().join(".removed").exists());
+    assert!(enabled(&b.preferences(), DEFAULT).iter().all(|(d, _)| *d != id));
+    // Discarding again has nothing left to discard.
+    assert!(b.downloads.service.discard("en-first").is_err());
+}
+
+#[test]
+fn a_restart_forgets_a_set_aside_packs_dictionaries() {
+    let b = Bench::new();
+    b.offer(&[&pack("en-first", "en", "1111111111111111", "word", "first text")]);
+    assert_eq!(b.install("en-first"), None);
+    assert_eq!(b.run(Job::SetAside("en-first".into()), None), None);
+    let id = b.ifo("en-first");
+    assert!(enabled(&b.preferences(), DEFAULT).iter().any(|(d, _)| *d == id));
+
+    // A restart settles the Undo: the startup recovery deletes the kept
+    // files and the dictionary leaves the sets.
+    let store = Store::at(b.root.join("data"));
+    let worker = Worker::new(store, Waker::new(|| {}));
+    assert_eq!(define(&worker, "word"), None, "the pack stays gone");
+    assert!(!b.store.dictionary_downloads_dir().join(".removed").exists());
+    assert!(enabled(&b.preferences(), DEFAULT).iter().all(|(d, _)| *d != id));
+}
+
+#[test]
 fn an_undo_drops_a_set_aside_still_queued_and_waits_behind_a_running_one() {
     let b = Bench::new();
     b.offer(&[&pack("en-first", "en", "1111111111111111", "word", "first text")]);

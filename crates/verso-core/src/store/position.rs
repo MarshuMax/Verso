@@ -33,8 +33,9 @@ pub struct Presented {
 /// Something chosen for the book in the lookup card.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Choice {
-    /// The dictionary set to look words up in.
-    DictionarySet(String),
+    /// The dictionary set to look words up in; None goes back to letting the
+    /// book's language decide.
+    DictionarySet(Option<String>),
     /// The Wikipedia edition, by language code.
     WikipediaLanguage(String),
 }
@@ -76,8 +77,8 @@ enum Command {
     /// This book's reading direction override, in order with positions.
     Direction(Option<crate::library::PageProgression>),
     /// A lookup card choice, in order with positions; the sender gets the
-    /// write's result, which the reader shows.
-    Choice(Choice, mpsc::Sender<Result<()>>),
+    /// write's result, which the reader shows. None only logs a failure.
+    Choice(Choice, Option<mpsc::Sender<Result<()>>>),
     /// Whether marked non-linear notes are left out of progress for this book,
     /// in order with positions.
     HideNotes(bool),
@@ -261,7 +262,7 @@ impl Backend for StoreBackend {
     }
     fn choice(&mut self, choice: &Choice) -> Result<()> {
         self.edit_state(|state| match choice {
-            Choice::DictionarySet(set) => state.dictionary_set = Some(set.clone()),
+            Choice::DictionarySet(set) => state.dictionary_set = set.clone(),
             Choice::WikipediaLanguage(code) => state.wikipedia_language = Some(code.clone()),
         })
     }
@@ -484,7 +485,15 @@ impl Writer {
                             best_effort("the reading direction", backend.direction(direction));
                         }
                         Command::Choice(choice, done) => {
-                            let _ = done.send(backend.choice(&choice));
+                            let result = backend.choice(&choice);
+                            match done {
+                                // The caller waits for the write's result.
+                                Some(done) => {
+                                    let _ = done.send(result);
+                                }
+                                // Best effort: without it the book opens with its previous set.
+                                None => best_effort("the lookup card choice", result),
+                            }
                         }
                         // Best effort: without it the book opens with its previous switch value.
                         Command::HideNotes(hide) => best_effort("the hide-notes switch", backend.hide_notes(hide)),
@@ -563,14 +572,13 @@ impl Writer {
     /// for the write. A removed book stays removed.
     pub fn save_choice(&self, choice: Choice) -> Result<()> {
         let (done, result) = mpsc::channel();
-        self.tx.send(Command::Choice(choice, done)).context("position worker stopped")?;
+        self.tx.send(Command::Choice(choice, Some(done))).context("position worker stopped")?;
         result.recv().context("position worker stopped before saving")?
     }
     /// Queues a lookup card choice after the positions before it; nothing
-    /// waits for the write.
+    /// waits for the write, so a failure is only logged.
     pub fn save_choice_queued(&self, choice: Choice) {
-        let (done, _) = mpsc::channel();
-        let _ = self.tx.send(Command::Choice(choice, done));
+        let _ = self.tx.send(Command::Choice(choice, None));
     }
     /// Queues the book's leave-notes-out-of-progress switch; nothing waits for it.
     pub fn save_hide_notes(&self, hide: bool) {
@@ -1076,9 +1084,12 @@ mod tests {
         writer.flush()?;
         assert_eq!(store.home_summary().unwrap().resume().unwrap().status.progress, 2000);
         // A lookup card choice keeps the position.
-        writer.save_choice(Choice::DictionarySet("french".into()))?;
+        writer.save_choice(Choice::DictionarySet(Some("french".into())))?;
         let saved = store.book(&book.id);
         assert_eq!((saved.dictionary_set.as_deref(), saved.progress), (Some("french"), 2000));
+        // Clearing the choice goes back to the book's language.
+        writer.save_choice(Choice::DictionarySet(None))?;
+        assert_eq!(store.book(&book.id).dictionary_set, None);
         // A delete (from the web app) under an open book isn't undone by its
         // later saves.
         store.remove_book(&book.id)?;
@@ -1243,7 +1254,7 @@ mod tests {
     }
     fn fmt_choice(c: &Choice) -> String {
         match c {
-            Choice::DictionarySet(set) => format!("choice:dict:{set}"),
+            Choice::DictionarySet(set) => format!("choice:dict:{set:?}"),
             Choice::WikipediaLanguage(code) => format!("choice:wiki:{code}"),
         }
     }
@@ -1592,7 +1603,7 @@ mod tests {
             Shape::Title(t) => writer.stats_title(t.clone()),
             Shape::Choice(c) => {
                 let (done, rx) = mpsc::channel();
-                writer.tx.send(Command::Choice(c.clone(), done)).unwrap();
+                writer.tx.send(Command::Choice(c.clone(), Some(done))).unwrap();
                 ack_rx.push((idx, rx));
             }
             Shape::Flush => {
@@ -1818,8 +1829,9 @@ mod tests {
         ])
         .map(Shape::Title);
         let choice = r#gen::constant_from([
-            Choice::DictionarySet("english".into()),
-            Choice::DictionarySet("french".into()),
+            Choice::DictionarySet(Some("english".into())),
+            Choice::DictionarySet(Some("french".into())),
+            Choice::DictionarySet(None),
             Choice::WikipediaLanguage("de".into()),
         ])
         .map(Shape::Choice);

@@ -485,6 +485,14 @@ class NotesViewModelTest {
         truncated: Boolean = false,
     ) = NotesExport(fileName = fileName, text = text, total = total, included = included, truncated = truncated)
 
+    /** The reply event for the export request [core] recorded last. */
+    private fun reply(core: FakeVersoCore, requestId: Long, fileName: String, text: String) = NotesEvent.Exported(
+        requestId = requestId,
+        query = core.notesExportRequests.last().first,
+        format = core.notesExportRequests.last().second,
+        export = exported(fileName, text),
+    )
+
     @Test
     fun theExportPreviewUsesTheShownFiltersAndAFormatSwitchRebuildsIt() = runTest(dispatcher) {
         val core = FakeVersoCore()
@@ -506,7 +514,7 @@ class NotesViewModelTest {
         assertEquals(NotesExportFormat.Markdown, format)
         assertTrue(viewModel.state.value.export.open)
 
-        core.notesEvents.emit(NotesEvent.Exported(3, exported("Verso Notes.md", "# Verso Notes\n")))
+        core.notesEvents.emit(reply(core, 3, "Verso Notes.md", "# Verso Notes\n"))
         advanceUntilIdle()
         assertEquals("# Verso Notes\n", viewModel.state.value.export.export.text)
         assertEquals("Verso Notes.md", viewModel.state.value.export.export.fileName)
@@ -514,17 +522,52 @@ class NotesViewModelTest {
         viewModel.setExportFormat(NotesExportFormat.Text)
         advanceUntilIdle()
         assertEquals(NotesExportFormat.Text, core.notesExportRequests.last().second)
-        core.notesEvents.emit(NotesEvent.Exported(4, exported("Verso Notes.txt", "Dune · Chapter\nquote")))
+        core.notesEvents.emit(reply(core, 4, "Verso Notes.txt", "Dune · Chapter\nquote"))
         advanceUntilIdle()
         assertEquals("Dune · Chapter\nquote", viewModel.state.value.export.export.text)
         assertEquals(NotesExportFormat.Text, viewModel.state.value.export.format)
 
         // Closing drops it; a late reply doesn't bring it back.
         viewModel.closeExport()
-        core.notesEvents.emit(NotesEvent.Exported(5, exported("late.md", "late")))
+        core.notesEvents.emit(reply(core, 5, "late.md", "late"))
         advanceUntilIdle()
         assertFalse(viewModel.state.value.export.open)
         assertEquals("", viewModel.state.value.export.export.text)
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun anOlderFormatsExportReplyDoesNotLandOnTheSwitchedPreview() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val viewModel = viewModel(core)
+        viewModel.onShown()
+        advanceUntilIdle()
+        core.notesEvents.emit(NotesEvent.Entries(1, entries(list = 1, total = 1, items = listOf(entry("one")))))
+        advanceUntilIdle()
+
+        viewModel.openExport()
+        advanceUntilIdle()
+        val (query, _) = core.notesExportRequests.last()
+
+        // Switching the format starts a new request; the Markdown reply,
+        // already on its way, arrives before the Text one.
+        viewModel.setExportFormat(NotesExportFormat.Text)
+        advanceUntilIdle()
+        assertEquals(NotesExportFormat.Text, core.notesExportRequests.last().second)
+        core.notesEvents.emit(
+            NotesEvent.Exported(2, query, NotesExportFormat.Markdown, exported("Verso Notes.md", "# Verso Notes")),
+        )
+        advanceUntilIdle()
+        assertEquals("", viewModel.state.value.export.export.text, "the Markdown reply stays out")
+        assertTrue(viewModel.state.value.export.loading)
+
+        // The Text reply for the same query is the one shown.
+        core.notesEvents.emit(
+            NotesEvent.Exported(3, query, NotesExportFormat.Text, exported("Verso Notes.txt", "plain")),
+        )
+        advanceUntilIdle()
+        assertEquals("plain", viewModel.state.value.export.export.text)
+        assertEquals("Verso Notes.txt", viewModel.state.value.export.export.fileName)
         viewModel.viewModelScope.cancel()
     }
 
@@ -538,8 +581,11 @@ class NotesViewModelTest {
         advanceUntilIdle()
 
         viewModel.openExport()
-        // The bridge can drain the reply before the request's id comes back.
-        core.notesEvents.emit(NotesEvent.Exported(2, exported("Verso Notes.md", "# Verso Notes")))
+        // The bridge can drain the reply before the request comes back.
+        val query = viewModel.state.value.export.query!!
+        core.notesEvents.emit(
+            NotesEvent.Exported(2, query, NotesExportFormat.Markdown, exported("Verso Notes.md", "# Verso Notes")),
+        )
         advanceUntilIdle()
         assertEquals("# Verso Notes", viewModel.state.value.export.export.text)
         assertEquals(1, core.notesExportRequests.size)
@@ -567,7 +613,10 @@ class NotesViewModelTest {
         advanceUntilIdle()
         suspend fun openAndReply(id: Long) {
             viewModel.openExport()
-            core.notesEvents.emit(NotesEvent.Exported(id, exported("Война и мир.md", "# Война и мир")))
+            val query = viewModel.state.value.export.query!!
+            core.notesEvents.emit(
+                NotesEvent.Exported(id, query, NotesExportFormat.Markdown, exported("Война и мир.md", "# Война и мир")),
+            )
         }
 
         openAndReply(1)
@@ -609,6 +658,43 @@ class NotesViewModelTest {
         advanceUntilIdle()
         viewModel.exportSave()
         advanceUntilIdle()
+        assertEquals("notes-export-failed", viewModel.state.value.notice?.messageId)
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun aLargeExportIsSharedAsAFileAndRefusalsAreShown() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val viewModel = viewModel(core)
+        advanceUntilIdle()
+        suspend fun openAndReply(id: Long, text: String) {
+            viewModel.openExport()
+            val query = viewModel.state.value.export.query!!
+            core.notesEvents.emit(
+                NotesEvent.Exported(id, query, NotesExportFormat.Markdown, exported("Verso Notes.md", text)),
+            )
+        }
+
+        // Over 100 KiB: the share goes as a cache file, not an Intent extra.
+        val large = "x".repeat(120 * 1024)
+        openAndReply(1, large)
+        advanceUntilIdle()
+        viewModel.exportShare()
+        assertEquals(listOf("Verso Notes.md" to large), sharing.sharedTextFiles)
+        assertTrue(sharing.shared.isEmpty())
+        assertFalse(viewModel.state.value.export.open)
+
+        // A platform refusal shows the export's failure notice, on share and copy.
+        sharing.succeeds = false
+        openAndReply(2, "small")
+        advanceUntilIdle()
+        viewModel.exportShare()
+        assertEquals("notes-export-failed", viewModel.state.value.notice?.messageId)
+        viewModel.noticeShown(viewModel.state.value.notice!!.id)
+
+        openAndReply(3, "small")
+        advanceUntilIdle()
+        viewModel.exportCopy()
         assertEquals("notes-export-failed", viewModel.state.value.notice?.messageId)
         viewModel.viewModelScope.cancel()
     }

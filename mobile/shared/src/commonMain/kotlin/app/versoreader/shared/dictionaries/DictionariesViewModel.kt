@@ -195,9 +195,11 @@ class DictionariesViewModel(
         viewModelScope.launch { core.undoRemovePack(removed.id) }
     }
 
-    /** The Undo offer went away without being used. */
+    /** The Undo offer went away without being used: the kept files can go now. */
     fun undoDismissed() {
+        val removed = _state.value.removed ?: return
         _state.update { it.copy(removed = null) }
+        viewModelScope.launch { core.discardRemovedPack(removed.id) }
     }
 
     fun setEnabled(dictionaryId: String, enabled: Boolean) {
@@ -214,8 +216,8 @@ class DictionariesViewModel(
         _state.update { it.copy(downloadQuery = query, downloads = downloadsFor(it.available, query)) }
     }
 
-    /** Chooses the open book's dictionary group and saves it. */
-    fun chooseBookSet(setId: String) {
+    /** Chooses the open book's dictionary group, or null to let its language decide. */
+    fun chooseBookSet(setId: String?) {
         val session = core.reader.value ?: return
         session.setDictionarySet(setId)
         _state.update { it.copy(bookSetId = setId) }

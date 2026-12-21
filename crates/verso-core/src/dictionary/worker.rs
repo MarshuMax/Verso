@@ -183,6 +183,12 @@ enum Command {
         id: String,
         done: mpsc::Sender<Result<(), String>>,
     },
+    /// A set-aside pack whose Undo offer went away: delete its kept files
+    /// now and forget its dictionaries.
+    Discard {
+        id: String,
+        done: mpsc::Sender<Result<(), String>>,
+    },
     /// Deletes one native dictionary's files. `done` answers a caller that
     /// waits (the web app); a screen requests it like `Retry` and gets the
     /// catalog by mailbox, so either or both may be set.
@@ -574,32 +580,50 @@ impl Inner {
         self.definitions = None;
         let folder = Folder::new(self.store.dictionary_downloads_dir());
         // Rescan even after a failure: files may already have moved.
-        let result = downloads::remove(&folder, id, &self.store.dictionary_cache()).map(|ids| {
-            if self.prefs_error.is_none() {
-                for dictionary in ids {
-                    // Forget only fails for an unknown set, and it names Default.
-                    let _ = self.preferences.edit(Edit::Forget { set: DEFAULT.into(), dictionary });
-                }
-                self.save();
-            }
-        });
+        let result = downloads::remove(&folder, id, &self.store.dictionary_cache()).map(|ids| self.forget(ids));
         self.fresh = false;
         self.discover(alive);
         result
     }
     /// Sets a downloaded pack aside for an Undo, keeping its dictionaries'
     /// places in every set (a missing installation keeps its position and
-    /// flags), and rescans. Nothing is deleted until the next set-aside or
-    /// a restart.
+    /// flags), and rescans. The copy an earlier set-aside kept is gone for
+    /// good now, and its dictionaries are forgotten with it.
     fn set_aside_pack(&mut self, id: &str, alive: &impl Fn() -> bool) -> anyhow::Result<()> {
         self.probes.clear();
         self.definitions = None;
         let folder = Folder::new(self.store.dictionary_downloads_dir());
+        self.forget(downloads::discard_set_aside(&folder));
         // Rescan even after a failure: files may already have moved.
         let result = downloads::set_aside(&folder, id, &self.store.dictionary_cache());
         self.fresh = false;
         self.discover(alive);
         result.map(|_| ())
+    }
+    /// Deletes a set-aside pack's kept files for good (its Undo offer went
+    /// away) and forgets its dictionaries in every set, so installing it
+    /// again starts afresh.
+    fn discard_pack(&mut self, id: &str, alive: &impl Fn() -> bool) -> anyhow::Result<()> {
+        self.probes.clear();
+        self.definitions = None;
+        let folder = Folder::new(self.store.dictionary_downloads_dir());
+        // Rescan even after a failure: files may already have moved.
+        let result = downloads::discard(&folder, id).map(|ids| self.forget(ids));
+        self.fresh = false;
+        self.discover(alive);
+        result
+    }
+    /// Forgets each dictionary in every set and saves once; nothing for an
+    /// empty list or preferences that couldn't be read.
+    fn forget(&mut self, ids: Vec<String>) {
+        if ids.is_empty() || self.prefs_error.is_some() {
+            return;
+        }
+        for dictionary in ids {
+            // Forget only fails for an unknown set, and it names Default.
+            let _ = self.preferences.edit(Edit::Forget { set: DEFAULT.into(), dictionary });
+        }
+        self.save();
     }
     /// Puts a set-aside pack back and rescans; its index is built again on
     /// first use.
@@ -825,8 +849,10 @@ impl Service {
                     prefs_error: None,
                     logged_problems: Vec::new(),
                 };
-                downloads::recover(&Folder::new(inner.store.dictionary_downloads_dir()));
+                let discarded = downloads::recover(&Folder::new(inner.store.dictionary_downloads_dir()));
                 inner.load();
+                // A set-aside copy a restart discarded leaves every set.
+                inner.forget(discarded);
                 for command in std::iter::once(first).chain(commands) {
                     // Only the asking client's newer request (or stopping the
                     // service) cancels; other clients' edits are queued in order.
@@ -877,6 +903,10 @@ impl Service {
                         }
                         Command::Restore { id, done } => {
                             let result = inner.restore_pack(&id, &alive);
+                            let _ = done.send(result.map_err(|e| format!("{e:#}")));
+                        }
+                        Command::Discard { id, done } => {
+                            let result = inner.discard_pack(&id, &alive);
                             let _ = done.send(result.map_err(|e| format!("{e:#}")));
                         }
                         Command::Delete { request, set, dictionary, done } => {
@@ -992,6 +1022,14 @@ impl Service {
         let (tx, rx) = mpsc::channel();
         self.revision.fetch_add(1, Ordering::Relaxed);
         self.send(Command::Restore { id: id.into(), done: tx });
+        rx.recv()?.map_err(anyhow::Error::msg)
+    }
+    /// Deletes a set-aside pack's kept files and waits until they're gone
+    /// and forgotten in every set; its Undo offer went away.
+    pub fn discard(&self, id: &str) -> anyhow::Result<()> {
+        let (tx, rx) = mpsc::channel();
+        self.revision.fetch_add(1, Ordering::Relaxed);
+        self.send(Command::Discard { id: id.into(), done: tx });
         rx.recv()?.map_err(anyhow::Error::msg)
     }
     /// Deletes one native dictionary on the worker thread and waits until

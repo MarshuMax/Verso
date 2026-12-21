@@ -33,8 +33,11 @@ interface ReaderSession {
     /** Chooses this book's reading direction and saves it; a new layout follows. */
     fun setReadingDirection(direction: ReadingDirection)
 
-    /** Chooses this book's dictionary group and saves it; lookups use it from the next one. */
-    fun setDictionarySet(setId: String)
+    /**
+     * Chooses this book's dictionary group, or null to let its language
+     * decide again; lookups use it from the next one.
+     */
+    fun setDictionarySet(setId: String?)
 
     /** This book's dictionary group, or null while its language decides. */
     suspend fun dictionarySet(): String?

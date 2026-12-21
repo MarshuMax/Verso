@@ -282,6 +282,9 @@ interface VersoCore {
     /** Puts a removed pack [id] back, files, record and place in the order included. */
     suspend fun undoRemovePack(id: String)
 
+    /** Deletes a removed pack [id]'s kept files now; its Undo offer has gone. */
+    suspend fun discardRemovedPack(id: String)
+
     /** Turns one installed dictionary on or off. */
     suspend fun setDictionaryEnabled(dictionaryId: String, enabled: Boolean)
 

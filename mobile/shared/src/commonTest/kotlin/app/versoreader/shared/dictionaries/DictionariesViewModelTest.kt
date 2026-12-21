@@ -214,13 +214,16 @@ class DictionariesViewModelTest {
         assertEquals(listOf("en-de"), core.undonePacks)
         assertNull(viewModel.state.value.removed)
 
-        // The Undo offer going away untouched leaves the pack removed.
+        // The Undo offer going away untouched leaves the pack removed and
+        // its kept files deleted.
         viewModel.askRemove("en-de")
         viewModel.confirmRemove()
         advanceUntilIdle()
         viewModel.undoDismissed()
+        advanceUntilIdle()
         assertNull(viewModel.state.value.removed)
         assertTrue(core.undonePacks.size == 1)
+        assertEquals(listOf("en-de"), core.discardedPacks)
         viewModel.viewModelScope.cancel()
     }
 
@@ -364,8 +367,14 @@ class DictionariesViewModelTest {
         advanceUntilIdle()
         assertEquals("book", viewModel.state.value.bookId)
         viewModel.chooseBookSet("at-sea")
-        assertEquals(listOf("at-sea"), session.dictionarySetCalls)
+        assertEquals(listOf<String?>("at-sea"), session.dictionarySetCalls)
         assertEquals("at-sea", viewModel.state.value.bookSetId)
+
+        // The automatic row clears the choice: the book's language decides.
+        viewModel.chooseBookSet(null)
+        assertEquals(listOf<String?>("at-sea", null), session.dictionarySetCalls)
+        assertNull(session.dictionarySetId)
+        assertNull(viewModel.state.value.bookSetId)
         viewModel.viewModelScope.cancel()
     }
 

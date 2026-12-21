@@ -282,9 +282,14 @@ impl Notes {
                 }
                 Job::Export { request_id, generation, query, format, library } => {
                     lists.loaded.refresh(&lists.store, &library.books);
-                    let export =
-                        NotesExport::from(lists.loaded.export(&core_query(&lists.loaded, query), format.into()));
-                    bridge.post(Lane::NotesExport, generation, NotesEvent::Exported { request_id, export });
+                    let export = NotesExport::from(
+                        lists.loaded.export(&core_query(&lists.loaded, query.clone()), format.into()),
+                    );
+                    bridge.post(
+                        Lane::NotesExport,
+                        generation,
+                        NotesEvent::Exported { request_id, query, format, export },
+                    );
                 }
                 Job::Edit { request_id, key, id, edit, library } => {
                     let name = named(&library, &key);

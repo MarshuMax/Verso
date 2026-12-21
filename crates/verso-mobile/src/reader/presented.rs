@@ -161,14 +161,15 @@ impl Session {
         self.thread.send(Command::PageText(request));
     }
 
-    /// Chooses this book's dictionary group, saves it through the position
-    /// FIFO and prepares it for the next lookup; false when the book is
-    /// closed or the group is already the one.
-    pub(super) fn set_dictionary_set(&mut self, set: String) -> bool {
-        if self.phase != Phase::Open || self.dictionary_set.as_deref() == Some(set.as_str()) {
+    /// Chooses this book's dictionary group, or None to let its language
+    /// decide, saves it through the position FIFO and prepares it for the
+    /// next lookup; false when the book is closed or the choice is already
+    /// the one.
+    pub(super) fn set_dictionary_set(&mut self, set: Option<String>) -> bool {
+        if self.phase != Phase::Open || self.dictionary_set == set {
             return false;
         }
-        self.dictionary_set = Some(set.clone());
+        self.dictionary_set = set.clone();
         if let Some(writer) = &self.writer {
             writer.save_choice_queued(verso_core::store::position::Choice::DictionarySet(set));
         }

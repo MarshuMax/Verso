@@ -40,8 +40,8 @@ class FakeReaderSession(
 ) : ReaderSession {
     override val noteLimit: Int = 4000
 
-    /** The dictionary groups this session was told to use, in order. */
-    val dictionarySetCalls = mutableListOf<String>()
+    /** The dictionary groups this session was told to use, in order (null clears). */
+    val dictionarySetCalls = mutableListOf<String?>()
     var dictionarySetId: String? = null
 
     override val layout = MutableStateFlow<ReaderLayout?>(
@@ -530,7 +530,7 @@ class FakeReaderSession(
         return true
     }
 
-    override fun setDictionarySet(setId: String) {
+    override fun setDictionarySet(setId: String?) {
         dictionarySetCalls += setId
         dictionarySetId = setId
     }

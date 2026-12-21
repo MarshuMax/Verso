@@ -84,7 +84,7 @@ class DictionariesActions(
     val onSearchDownloads: (String) -> Unit,
     val onNoticeShown: () -> Unit,
     /** The group the open book should look up in. */
-    val onChooseBookSet: (String) -> Unit,
+    val onChooseBookSet: (String?) -> Unit,
     val onOpenGroup: (String) -> Unit,
     val onCloseGroup: () -> Unit,
     val onCreateGroup: (String) -> Unit,
@@ -540,7 +540,7 @@ private fun CategoryHeading(category: PackCategory) {
 private fun BookGroupDialog(
     groups: List<GroupEntry>,
     chosen: String?,
-    onChoose: (String) -> Unit,
+    onChoose: (String?) -> Unit,
     onDismiss: () -> Unit,
 ) {
     AlertDialog(
@@ -548,6 +548,21 @@ private fun BookGroupDialog(
         title = { Text(tr("dictionaries-book-group")) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
+                val automatic = chosen == null
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = Layout.touchTarget)
+                        .selectable(selected = automatic, onClick = { onChoose(null) }),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    RadioButton(selected = automatic, onClick = { onChoose(null) })
+                    Text(
+                        tr("dictionaries-book-group-auto"),
+                        style = MaterialTheme.typography.titleMedium,
+                        modifier = Modifier.padding(start = 8.dp, top = 10.dp, bottom = 10.dp),
+                    )
+                }
                 groups.forEach { group ->
                     Row(
                         modifier = Modifier

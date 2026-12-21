@@ -64,7 +64,7 @@ internal class AndroidReaderSession(
     override fun setReadingDirection(direction: ReadingDirection) =
         run("set_reading_direction") { it.setReadingDirection(direction.toRust()) }
 
-    override fun setDictionarySet(setId: String) =
+    override fun setDictionarySet(setId: String?) =
         run("set_dictionary_set") { it.setDictionarySet(setId) }
 
     override suspend fun dictionarySet(): String? = ask("dictionary_set", null) { it.dictionarySet() }

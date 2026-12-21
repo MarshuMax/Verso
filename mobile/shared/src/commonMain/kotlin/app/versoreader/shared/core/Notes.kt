@@ -195,8 +195,17 @@ sealed interface NotesEvent {
     /** The list of books, or a further page of it. */
     data class Books(val requestId: Long, val books: NotesBooks) : NotesEvent
 
-    /** An export of a query's entries, ready to show. */
-    data class Exported(val requestId: Long, val export: NotesExport) : NotesEvent
+    /**
+     * An export of a query's entries, ready to show. [query] and [format]
+     * are what it was built for, so the preview takes only the reply for
+     * its current selection.
+     */
+    data class Exported(
+        val requestId: Long,
+        val query: NotesQuery,
+        val format: NotesExportFormat,
+        val export: NotesExport,
+    ) : NotesEvent
 
     /** An edit was saved; lists made before are outdated. */
     data class Edited(val requestId: Long, val key: String, val id: String, val replacement: String?) : NotesEvent

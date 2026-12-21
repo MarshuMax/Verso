@@ -442,9 +442,10 @@ impl ReaderSession {
         self.with("ReaderSession::set_reading_direction", |s| s.set_reading_direction(direction))
     }
 
-    /// Chooses this book's dictionary group and saves it; lookups use it
-    /// from the next one. True when it changed.
-    pub fn set_dictionary_set(&self, set: String) -> Result<bool, MobileError> {
+    /// Chooses this book's dictionary group, or None to let its language
+    /// decide, and saves it; lookups use it from the next one. True when it
+    /// changed.
+    pub fn set_dictionary_set(&self, set: Option<String>) -> Result<bool, MobileError> {
         self.with("ReaderSession::set_dictionary_set", |s| s.set_dictionary_set(set))
     }
 

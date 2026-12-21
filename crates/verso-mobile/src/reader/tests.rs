@@ -489,8 +489,8 @@ fn a_dictionary_group_choice_is_saved_for_the_book_and_kept_on_reopen() {
     let session = shelf.open("rtl.epub");
     laid_out(&session);
     assert_eq!(session.dictionary_set().unwrap(), None, "the language decides at first");
-    assert!(session.set_dictionary_set("at-sea".into()).unwrap());
-    assert!(!session.set_dictionary_set("at-sea".into()).unwrap(), "the same group changes nothing");
+    assert!(session.set_dictionary_set(Some("at-sea".into())).unwrap());
+    assert!(!session.set_dictionary_set(Some("at-sea".into())).unwrap(), "the same group changes nothing");
     assert_eq!(session.dictionary_set().unwrap().as_deref(), Some("at-sea"));
     assert!(flushed(&session));
     assert_eq!(shelf.saved(&session).unwrap().dictionary_set.as_deref(), Some("at-sea"));
@@ -502,6 +502,19 @@ fn a_dictionary_group_choice_is_saved_for_the_book_and_kept_on_reopen() {
     let session = shelf.open("rtl.epub");
     laid_out(&session);
     assert_eq!(session.dictionary_set().unwrap().as_deref(), Some("at-sea"));
+
+    // Clearing it goes back to the book's language, saved too.
+    assert!(session.set_dictionary_set(None).unwrap());
+    assert!(!session.set_dictionary_set(None).unwrap(), "clearing again changes nothing");
+    assert_eq!(session.dictionary_set().unwrap(), None);
+    assert!(flushed(&session));
+    assert_eq!(shelf.saved(&session).unwrap().dictionary_set, None);
+    session.close_book().unwrap();
+    closed(&session);
+    drop(session);
+    let session = shelf.open("rtl.epub");
+    laid_out(&session);
+    assert_eq!(session.dictionary_set().unwrap(), None, "the cleared choice stays cleared");
 }
 
 #[test]

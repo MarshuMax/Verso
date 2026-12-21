@@ -1008,6 +1008,16 @@ class AndroidVersoCore(
         }
     }
 
+    override suspend fun discardRemovedPack(id: String) {
+        onDispatcher {
+            try {
+                dictionaryObject()?.discardRemovedPack(id)
+            } catch (e: MobileException) {
+                VersoLog.e("VersoCore", "discard_removed_pack failed: $e")
+            }
+        }
+    }
+
     override suspend fun setDictionaryEnabled(dictionaryId: String, enabled: Boolean) {
         onDispatcher {
             try {
@@ -1586,7 +1596,12 @@ class AndroidVersoCore(
             val model = when (event) {
                 is RustNotesEvent.Entries -> NotesEvent.Entries(event.requestId.toLong(), event.entries.toModel())
                 is RustNotesEvent.Books -> NotesEvent.Books(event.requestId.toLong(), event.books.toModel())
-                is RustNotesEvent.Exported -> NotesEvent.Exported(event.requestId.toLong(), event.export.toModel())
+                is RustNotesEvent.Exported -> NotesEvent.Exported(
+                    event.requestId.toLong(),
+                    event.query.toModel(),
+                    event.format.toModel(),
+                    event.export.toModel(),
+                )
                 is RustNotesEvent.Edited ->
                     NotesEvent.Edited(event.requestId.toLong(), event.key, event.id, event.replacement)
                 is RustNotesEvent.EditFailed ->
@@ -1875,6 +1890,39 @@ private fun RustNotesExport.toModel() = NotesExport(
     included = included.toInt(),
     truncated = truncated,
 )
+
+private fun RustNotesQuery.toModel() = NotesQuery(
+    scope = scope.toModel(),
+    show = show.toModel(),
+    color = color?.toModel(),
+    text = text,
+    sort = sort.toModel(),
+)
+
+private fun RustNotesScope.toModel(): NotesScope = when (this) {
+    RustNotesScope.All -> NotesScope.All
+    is RustNotesScope.Book -> NotesScope.Book(key)
+    is RustNotesScope.LibraryBook -> NotesScope.LibraryBook(id)
+}
+
+private fun RustNotesShow.toModel(): NotesShow = when (this) {
+    RustNotesShow.ALL -> NotesShow.All
+    RustNotesShow.NOTES -> NotesShow.Notes
+    RustNotesShow.HIGHLIGHTS -> NotesShow.Highlights
+    RustNotesShow.BOOKMARKS -> NotesShow.Bookmarks
+}
+
+private fun RustNotesSort.toModel(): NotesSort = when (this) {
+    RustNotesSort.NEWEST -> NotesSort.Newest
+    RustNotesSort.OLDEST -> NotesSort.Oldest
+    RustNotesSort.BY_BOOK -> NotesSort.ByBook
+    RustNotesSort.BOOK_ORDER -> NotesSort.BookOrder
+}
+
+private fun RustNotesExportFormat.toModel(): NotesExportFormat = when (this) {
+    RustNotesExportFormat.MARKDOWN -> NotesExportFormat.Markdown
+    RustNotesExportFormat.TEXT -> NotesExportFormat.Text
+}
 
 private fun RustNotesEditFailure.toModel(): NotesEditFailure = when (this) {
     RustNotesEditFailure.Missing -> NotesEditFailure.Missing

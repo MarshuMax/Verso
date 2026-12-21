@@ -160,6 +160,12 @@ private class NotesJob(
 private const val SAVE_WAIT_MS = 25L
 private const val SAVE_WAIT_TRIES = 40
 
+/**
+ * Above this many bytes, Share hands the export over as a cache file: an
+ * Intent's extras go through Binder, which refuses text this large.
+ */
+private const val EXPORT_FILE_BYTES = 100 * 1024
+
 /** One edit sent to Notes, kept so its answer can be applied to the lists. */
 private class PendingEdit(
     val key: String,
@@ -210,8 +216,7 @@ class NotesViewModel(
     private var labelsByPosition: Map<String, String> = emptyMap()
     private var labelsToken = 0L
 
-    /** The export request the preview waits for, and the newest id accepted. */
-    private var exportRequest = 0L
+    /** The newest export reply accepted, so an older one never lands after it. */
     private var lastExportAccepted = 0L
 
     private var nextNotice = 0L
@@ -448,9 +453,6 @@ class NotesViewModel(
     /** The export preview opened from the shown list (the All tab or a scoped book). */
     fun openExport() {
         val query = exportQuery() ?: return
-        // A reply can arrive before its request's id is noted here; dropping
-        // the old id lets `onExported`'s fallback accept this request's.
-        exportRequest = 0
         _state.update { it.copy(export = NotesExportState(open = true, query = query, loading = true)) }
         requestExport(query, NotesExportFormat.Markdown)
     }
@@ -459,14 +461,12 @@ class NotesViewModel(
     fun setExportFormat(format: NotesExportFormat) {
         val export = _state.value.export
         if (!export.open || export.format == format) return
-        exportRequest = 0
         _state.update { it.copy(export = it.export.copy(format = format, loading = true, failed = false)) }
         export.query?.let { requestExport(it, format) }
     }
 
     /** The export preview was closed. */
     fun closeExport() {
-        exportRequest = 0
         _state.update { it.copy(export = NotesExportState()) }
     }
 
@@ -474,17 +474,27 @@ class NotesViewModel(
     fun exportCopy() {
         val text = _state.value.export.export.text
         if (text.isEmpty()) return
-        sharing.copyText(text)
         closeExport()
-        showNotice("reader-selection-copied")
+        val copied = sharing.copyText(text)
+        showNotice(if (copied) "reader-selection-copied" else "notes-export-failed")
     }
 
-    /** Shares the export text through the platform's share sheet; the preview closes as it opens. */
+    /**
+     * Shares the export through the platform's share sheet; the preview
+     * closes as it opens. A large export goes as a cache file, which Binder
+     * can carry, where an Intent's text could be refused.
+     */
     fun exportShare() {
-        val text = _state.value.export.export.text
+        val export = _state.value.export
+        val text = export.export.text
         if (text.isEmpty()) return
-        sharing.shareText(text)
         closeExport()
+        val shared = if (text.encodeToByteArray().size > EXPORT_FILE_BYTES) {
+            sharing.shareTextFile(export.export.fileName, text)
+        } else {
+            sharing.shareText(text)
+        }
+        if (!shared) showNotice("notes-export-failed")
     }
 
     /** Saves the export through the platform's document picker; the sheet closes as it opens. */
@@ -541,22 +551,21 @@ class NotesViewModel(
             } catch (e: Throwable) {
                 null
             }
-            if (id == null) {
-                failExport()
-            } else {
-                exportRequest = id
-            }
+            if (id == null) failExport()
         }
     }
 
-    /** The export reply arrived: show it when it is the one the preview waits for. */
+    /**
+     * The export reply arrived: show it only when it was built for the
+     * selection the preview shows. A reply for an older format or scope
+     * (a switch can race its answer) must not land on the new one, and an
+     * older id must not replace a newer reply's text.
+     */
     private fun onExported(event: NotesEvent.Exported) {
-        // A reply can arrive before its request's id is noted here; ids only
-        // grow, so anything newer than the last accepted one is this request's.
-        val fresh = if (exportRequest != 0L) event.requestId == exportRequest else event.requestId > lastExportAccepted
-        if (!fresh) return
-        exportRequest = event.requestId
-        lastExportAccepted = maxOf(lastExportAccepted, event.requestId)
+        val sheet = _state.value.export
+        if (!sheet.open || event.format != sheet.format || event.query != sheet.query) return
+        if (event.requestId <= lastExportAccepted) return
+        lastExportAccepted = event.requestId
         _state.update { state ->
             if (!state.export.open) {
                 state
