@@ -248,12 +248,12 @@ private fun ContentsSheet(
                 Tab(
                     selected = tab == ContentsTab.Contents,
                     onClick = { tab = ContentsTab.Contents },
-                    text = { Text(tr("reader-contents")) },
+                    text = { Text(tr("reader-contents"), maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 )
                 Tab(
                     selected = tab == ContentsTab.Annotations,
                     onClick = { tab = ContentsTab.Annotations },
-                    text = { Text(tr("reader-annotations")) },
+                    text = { Text(tr("reader-annotations"), maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 )
             }
             if (tab == ContentsTab.Contents) {

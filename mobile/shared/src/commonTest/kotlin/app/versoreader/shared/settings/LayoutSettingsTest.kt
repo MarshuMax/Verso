@@ -283,7 +283,7 @@ class LayoutSettingsTest {
             "settings-layout-field-chapter-time" -> "Chapter time"
             "reader-bar-page" -> "Page { \$page }"
             "reader-bar-time-left" -> "{ \$time } left"
-            "reader-bar-battery" -> "{ \$percent }%"
+            "reader-bar-battery", "reading-progress" -> "{ \$percent }%"
             "reader-book-fallback" -> "Book"
             "stats-duration-min" -> "{ \$minutes } min"
             else -> id

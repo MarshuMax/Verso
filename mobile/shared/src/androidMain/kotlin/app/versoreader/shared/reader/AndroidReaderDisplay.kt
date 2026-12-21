@@ -10,6 +10,8 @@ import android.util.DisplayMetrics
 import android.view.KeyEvent
 import android.view.WindowInsets
 import android.view.WindowManager
+import androidx.compose.foundation.layout.WindowInsets as ComposeWindowInsets
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -20,6 +22,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -49,7 +53,17 @@ class AndroidReaderDisplay(private val activity: Activity) : ReaderDisplay {
     @Composable
     override fun viewport(): ReaderViewport {
         val configuration = LocalConfiguration.current
-        return remember(configuration) { computeViewport() }
+        // A half turn moves the cutout to the other side without a configuration change.
+        val density = LocalDensity.current
+        val direction = LocalLayoutDirection.current
+        val cutout = ComposeWindowInsets.displayCutout
+        return remember(
+            configuration,
+            cutout.getLeft(density, direction),
+            cutout.getTop(density),
+            cutout.getRight(density, direction),
+            cutout.getBottom(density),
+        ) { computeViewport() }
     }
 
     private fun computeViewport(): ReaderViewport {

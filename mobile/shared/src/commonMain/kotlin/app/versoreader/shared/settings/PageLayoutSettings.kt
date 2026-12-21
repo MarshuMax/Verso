@@ -214,7 +214,7 @@ internal fun readerBarText(
         ReaderBarField.PagesLeftInChapter -> strings.count("reader-bar-pages-left", chrome.pagesLeftChapter.toLong())
         ReaderBarField.ChapterTime -> timeLeftText(chrome.chapterMinutes, strings)
         ReaderBarField.BookTime -> timeLeftText(chrome.bookMinutes, strings)
-        ReaderBarField.Percentage -> "${chrome.percent}%"
+        ReaderBarField.Percentage -> strings.fmt("reading-progress", mapOf("percent" to chrome.percent.toString()))
         ReaderBarField.Clock -> clockText
         ReaderBarField.Battery -> batteryPercent?.let {
             strings.fmt("reader-bar-battery", mapOf("percent" to it.toString()))

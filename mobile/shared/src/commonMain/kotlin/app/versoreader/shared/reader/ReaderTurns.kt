@@ -61,11 +61,20 @@ internal fun chapterTarget(entries: List<ContentsEntry>, page: Int, forward: Boo
     val section = entries.indexOfLast { it.page <= page }
     return if (forward) {
         entries.getOrNull(section + 1)
-    } else if (section > 0) {
-        entries[section - 1]
     } else if (section == 0) {
         entries.first().takeIf { it.page < page }
     } else {
-        null
+        // Entries sharing this page would go nowhere.
+        entries.take(section.coerceAtLeast(0)).lastOrNull { it.page < page }
     }
 }
+
+/** Whether a sheet, popup, picture, note editor or selection sits over the page. */
+internal fun coversPage(state: ReaderUiState, annotations: ReaderAnnotationUi): Boolean =
+    state.sheet != null || state.footnote != null || state.lookup != null || state.externalLink != null ||
+        state.viewer != null || annotations.selection != null || annotations.selectionMenu ||
+        annotations.highlightMenu != null || annotations.noteEditor != null || annotations.bookmarkConfirm
+
+/** Whether the volume buttons may turn: the page is in view, on its own or behind the search bar. */
+internal fun volumeButtonsTurn(state: ReaderUiState, annotations: ReaderAnnotationUi): Boolean =
+    state.search?.view != ReaderSearchView.Results && !coversPage(state, annotations)

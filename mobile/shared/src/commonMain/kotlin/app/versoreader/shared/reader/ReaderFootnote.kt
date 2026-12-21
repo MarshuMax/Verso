@@ -21,6 +21,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.dp
 import app.versoreader.shared.i18n.tr
 import app.versoreader.shared.ui.VersoIcons
@@ -34,8 +35,8 @@ internal fun ReaderFootnotePopup(
     onClose: () -> Unit,
 ) {
     val density = LocalDensity.current
-    val startInset = with(density) { viewport.left.toDp() }
-    val endInset = with(density) { viewport.right.toDp() }
+    val startInset = with(density) { viewport.startInset(LocalLayoutDirection.current).toDp() }
+    val endInset = with(density) { viewport.endInset(LocalLayoutDirection.current).toDp() }
     val topInset = with(density) { viewport.top.toDp() }
     val bottomInset = with(density) { viewport.bottom.toDp() }
     val outerPx = with(density) { 10.dp.toPx() }

@@ -31,6 +31,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
@@ -87,9 +88,9 @@ internal fun ReaderLookupCard(
         modifier = Modifier
             .fillMaxSize()
             .padding(
-                start = with(density) { viewport.left.toDp() } + 10.dp,
+                start = with(density) { viewport.startInset(LocalLayoutDirection.current).toDp() } + 10.dp,
                 top = with(density) { viewport.top.toDp() } + 8.dp,
-                end = with(density) { viewport.right.toDp() } + 10.dp,
+                end = with(density) { viewport.endInset(LocalLayoutDirection.current).toDp() } + 10.dp,
                 bottom = with(density) { viewport.bottom.toDp() } + 8.dp,
             ),
     ) {

@@ -26,6 +26,7 @@ import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.IntOffset
@@ -49,7 +50,7 @@ internal fun ReaderImageViewerOverlay(
 ) {
     val density = LocalDensity.current
     val topInset = with(density) { viewport.top.toDp() }
-    val endInset = with(density) { viewport.right.toDp() }
+    val endInset = with(density) { viewport.endInset(LocalLayoutDirection.current).toDp() }
     val loadingLabel = tr("reader-image-loading")
     Box(modifier = Modifier.fillMaxSize().background(Color.Black).blockPointerInput()) {
         val bitmap = (viewer as? ReaderImageViewer.Shown)?.bitmap

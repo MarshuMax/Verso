@@ -763,7 +763,7 @@ private fun BoxScope.ReaderBackButton(
     onClick: () -> Unit,
 ) {
     val density = LocalDensity.current
-    val startInset = with(density) { viewport.left.toDp() }
+    val startInset = with(density) { viewport.startInset(LocalLayoutDirection.current).toDp() }
     val bottomInset = with(density) { viewport.bottom.toDp() }
     val bottom = bottomInset + if (barsVisible) 208.dp else 16.dp
     val label = tr("reader-back")
@@ -841,8 +841,8 @@ private fun ReaderBars(
     actions: ReaderActions,
 ) {
     val density = LocalDensity.current
-    val startInset = with(density) { viewport.left.toDp() }
-    val endInset = with(density) { viewport.right.toDp() }
+    val startInset = with(density) { viewport.startInset(LocalLayoutDirection.current).toDp() }
+    val endInset = with(density) { viewport.endInset(LocalLayoutDirection.current).toDp() }
     val topInset = with(density) { viewport.top.toDp() }
     val bottomInset = with(density) { viewport.bottom.toDp() }
     val gutter = with(density) { viewport.screen.width.toDp() } * 0.05f

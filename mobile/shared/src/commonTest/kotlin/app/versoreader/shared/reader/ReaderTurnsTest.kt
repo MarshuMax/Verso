@@ -1,9 +1,16 @@
 package app.versoreader.shared.reader
 
 import app.versoreader.shared.core.ContentsEntry
+import app.versoreader.shared.core.PhoneSettings
 import app.versoreader.shared.core.TapZone
+import app.versoreader.shared.settings.ProgressBarStyle
+import app.versoreader.shared.settings.ReaderBarField
+import app.versoreader.shared.settings.withFooterField
+import app.versoreader.shared.settings.withProgressStyle
+import app.versoreader.shared.test.FakeVersoCore
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 
 class ReaderTurnsTest {
@@ -70,6 +77,45 @@ class ReaderTurnsTest {
         assertNull(chapterTarget(entries, 40, forward = true))
         assertNull(chapterTarget(entries, 0, forward = false))
         assertNull(chapterTarget(emptyList(), 0, forward = true))
+        val shared = listOf(entries[0], entries[1], ContentsEntry("Two, one", 2, 20, "/c2/s1"))
+        assertEquals(entries[0], chapterTarget(shared, 20, forward = false), "entries on this page are passed over")
+    }
+
+    @Test
+    fun volumeButtonsTurnOnlyThePageInView() {
+        val bare = ReaderAnnotationUi()
+        val search = ReaderSearchUi(query = "whale")
+        for ((state, turns) in listOf(
+            ReaderUiState() to true,
+            ReaderUiState(barsVisible = true) to true,
+            ReaderUiState(search = search.copy(view = ReaderSearchView.Bar)) to true,
+            ReaderUiState(search = search) to false,
+            ReaderUiState(sheet = ReaderSheet.Contents) to false,
+            ReaderUiState(externalLink = "https://example.com") to false,
+        )) {
+            assertEquals(turns, volumeButtonsTurn(state, bare), "$state")
+        }
+        assertFalse(volumeButtonsTurn(ReaderUiState(), bare.copy(selectionMenu = true)))
+    }
+
+    @Test
+    fun footerTouchesReachItsFieldsWithoutTakingTheText() {
+        val settings = FakeVersoCore().phoneSettings
+        val place = furniturePlacement(settings.pageLayout, fixed = false)
+        fun at(up: Float, x: Float = 0.2f, hold: Boolean = false, of: PhoneSettings = settings) =
+            footerTargetAt(of, fixed = false, heightDp = 800f, x = x, y = 1f - up / 800f, hold = hold)
+        assertEquals(FooterTarget.Left, at(place.footerCenter))
+        assertEquals(FooterTarget.Right, at(place.footerCenter, x = 0.8f))
+        // A tap reaches a little over the last line; a hold there selects its text.
+        assertEquals(FooterTarget.Left, at(place.footerRoom + 4f))
+        assertNull(at(place.footerRoom + 4f, hold = true))
+        assertEquals(FooterTarget.Left, at(place.footerRoom - 4f, hold = true))
+        assertNull(at(100f))
+        // The bar is below the fields, and only while there is one.
+        assertEquals(FooterTarget.Bar, at(1f))
+        assertNull(at(1f, of = settings.withProgressStyle(ProgressBarStyle.Off)))
+        // An empty side belongs to the page.
+        assertNull(at(place.footerCenter, of = settings.withFooterField(left = true, ReaderBarField.Nothing)))
     }
 
     @Test

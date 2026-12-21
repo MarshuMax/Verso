@@ -38,6 +38,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -264,8 +265,8 @@ internal fun BoxScope.ReaderSearchBar(
     onClose: () -> Unit,
 ) {
     val density = LocalDensity.current
-    val startInset = with(density) { viewport.left.toDp() }
-    val endInset = with(density) { viewport.right.toDp() }
+    val startInset = with(density) { viewport.startInset(LocalLayoutDirection.current).toDp() }
+    val endInset = with(density) { viewport.endInset(LocalLayoutDirection.current).toDp() }
     val topInset = with(density) { viewport.top.toDp() }
     val bottomInset = with(density) { viewport.bottom.toDp() }
     val barHeightPx = with(density) { 52.dp.toPx() }

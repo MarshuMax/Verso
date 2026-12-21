@@ -109,6 +109,28 @@ class ReaderViewModelTest {
     }
 
     @Test
+    fun aSlideKeepsGoingWhenItsPageUpdatesAndABookmarkMarksThePageComingIn() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val viewModel = ReaderViewModel(core, FakePageDecoder(), FakeSharing())
+        val session = open(core, viewModel)
+        session.updateAnnotations(snapshot(emptyList()))
+        viewModel.turn(forward = true)
+        advanceUntilIdle()
+        val slide = assertNotNull(viewModel.state.value.slide)
+
+        session.page.value = session.page.value!!.copy(label = "ii")
+        advanceUntilIdle()
+        assertEquals(slide.id, viewModel.state.value.slide?.id)
+        assertEquals("ii", viewModel.state.value.slide?.to?.page?.label)
+        assertEquals(0, viewModel.state.value.page?.page?.page)
+
+        viewModel.toggleBookmark()
+        advanceUntilIdle()
+        assertEquals(listOf(1), viewModel.annotations.value.annotations?.bookmarkedPages)
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
     fun presentedIsOnlyCalledForTheSettledPage() = runTest(dispatcher) {
         val core = FakeVersoCore()
         val viewModel = ReaderViewModel(core, FakePageDecoder(), FakeSharing())
@@ -1132,6 +1154,11 @@ class ReaderViewModelTest {
         advanceUntilIdle()
         assertEquals(listOf(4, 0), session.pageJumps)
         assertEquals(0, viewModel.state.value.page?.page?.page)
+        // A second tap before the first chapter's page arrives goes one further.
+        viewModel.nextChapter()
+        viewModel.nextChapter()
+        advanceUntilIdle()
+        assertEquals(listOf(4, 0, 4, 8), session.pageJumps)
 
         viewModel.openMore()
         advanceUntilIdle()

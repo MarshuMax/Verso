@@ -238,6 +238,8 @@ class ReaderViewModel(
     private var slide: ReaderSlide? = null
     private var slideTiming: SlideTiming? = null
     private var slideSequence = 0L
+    /** The generation and page a chapter step is going to, until its page arrives. */
+    private var chapterStep: Pair<Long, Int>? = null
     private var presented: Pair<PageKey, Long>? = null
 
     private val pendingTurns = ArrayDeque<TurnRequest>()
@@ -557,6 +559,12 @@ class ReaderViewModel(
             toggleBookmark()
             return
         }
+        when (footerTarget(zoneX, zoneY, hold = false)) {
+            FooterTarget.Left -> return cycleFooter(left = true)
+            FooterTarget.Right -> return cycleFooter(left = false)
+            FooterTarget.Bar -> return showControls()
+            null -> Unit
+        }
         val layout = _state.value.layout
         val tapZone = _state.value.settings?.tapZones ?: TapZone.Standard
         when (readerTapAction(zoneX, zoneY, layout?.rtl == true, tapZone)) {
@@ -564,6 +572,23 @@ class ReaderViewModel(
             ReaderTapAction.Forward -> turn(forward = true)
             ReaderTapAction.Menu -> toggleBars()
         }
+    }
+
+    /** The footer part under page fractions [zoneX], [zoneY], when the footer shows. */
+    internal fun footerTarget(zoneX: Float, zoneY: Float, hold: Boolean): FooterTarget? {
+        val state = _state.value
+        val settings = state.settings ?: return null
+        val layout = state.layout ?: return null
+        val screen = latestScreen ?: return null
+        if (screen.dpi <= 0 || !pageIsBare(state, annotationController.ui.value)) return null
+        return footerTargetAt(settings, layout.fixed, screen.height * 160f / screen.dpi, zoneX, zoneY, hold)
+    }
+
+    /** The footer field a long press at page pixel ([x], [y]) holds; null leaves the press to the page. */
+    internal fun footerHoldTarget(x: Int, y: Int): FooterTarget? {
+        val screen = latestScreen ?: return null
+        if (screen.width <= 0 || screen.height <= 0) return null
+        return footerTarget(x.toFloat() / screen.width, y.toFloat() / screen.height, hold = true)
     }
 
     /** Whether a tap at page fractions [zoneX], [zoneY] falls in the top-right 48dp bookmark corner. */
@@ -669,7 +694,9 @@ class ReaderViewModel(
 
     /** Toggles the bookmark on the displayed page; a noted bookmark asks first. */
     fun toggleBookmark() {
-        val page = _state.value.page?.page?.page ?: return
+        // During a slide the page meant is the one coming in.
+        val shown = _state.value
+        val page = (shown.slide?.to ?: shown.page)?.page?.page ?: return
         annotationController.toggleBookmark(page)
     }
 
@@ -1021,8 +1048,11 @@ class ReaderViewModel(
         val page = state.page?.page ?: return
         val contents = state.contents ?: return
         if (contents.generation != page.generation) return
-        val target = chapterTarget(contents.entries, page.page, forward) ?: return
+        // A quick second tap steps on from the chapter the first one is still going to.
+        val from = chapterStep?.takeIf { it.first == page.generation }?.second ?: page.page
+        val target = chapterTarget(contents.entries, from, forward) ?: return
         val session = prepareJump() ?: return
+        chapterStep = page.generation to target.page
         if (target.position.isNotEmpty()) {
             session.goToPosition(target.position)
         } else {
@@ -1443,6 +1473,7 @@ class ReaderViewModel(
         val session = bound ?: return null
         if (leaving) return null
         cancelTurnWork()
+        chapterStep = null
         pendingLongPress = null
         pendingLinkTap = null
         if (_state.value.footnote != null) dismissFootnote()
@@ -1869,11 +1900,13 @@ class ReaderViewModel(
         if (layoutNow.generation != page.generation) return
         if (_state.value.layout?.generation != layoutNow.generation) onLayout(session, layoutNow)
         val key = keyOf(page)
-        val shown = current
-        if (shown != null && keyOf(shown.page) == key) {
+        chapterStep = null
+        // A slide's own target updates in place; the slide goes on.
+        val shown = listOfNotNull(current, slide?.to).firstOrNull { keyOf(it.page) == key }
+        if (shown != null) {
             if (shown.page.revision == page.revision) {
                 if (shown.page != page) {
-                    current = shown.copy(page = page)
+                    if (current?.page?.let(::keyOf) == key) current = shown.copy(page = page)
                     if (slide != null) {
                         slide = slide?.let {
                             it.copy(

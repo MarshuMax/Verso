@@ -2,6 +2,7 @@ package app.versoreader.shared.reader
 
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.unit.LayoutDirection
 import app.versoreader.shared.core.PagePixels
 import app.versoreader.shared.core.ReaderImage
 import app.versoreader.shared.core.ReaderScreen
@@ -32,7 +33,12 @@ data class ReaderViewport(
     val top: Int = 0,
     val right: Int = 0,
     val bottom: Int = 0,
-)
+) {
+    // The cutout insets are physical; in a right-to-left interface the start is on the right.
+    fun startInset(direction: LayoutDirection): Int = if (direction == LayoutDirection.Rtl) right else left
+
+    fun endInset(direction: LayoutDirection): Int = if (direction == LayoutDirection.Rtl) left else right
+}
 
 /** A screen rectangle in pixels that should not start the system edge back gesture. */
 data class ReaderGestureRect(val left: Int, val top: Int, val right: Int, val bottom: Int)

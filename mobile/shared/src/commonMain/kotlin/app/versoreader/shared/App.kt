@@ -83,6 +83,7 @@ import app.versoreader.shared.library.LibraryScreen
 import app.versoreader.shared.library.LibraryUiState
 import app.versoreader.shared.library.LibraryViewModel
 import app.versoreader.shared.library.isLinkedFolderPath
+import app.versoreader.shared.reader.FooterTarget
 import app.versoreader.shared.reader.LinkOpener
 import app.versoreader.shared.reader.PageDecoder
 import app.versoreader.shared.reader.ReaderActions
@@ -92,6 +93,7 @@ import app.versoreader.shared.reader.ReaderViewModel
 import app.versoreader.shared.reader.isLight
 import app.versoreader.shared.reader.paper
 import app.versoreader.shared.reader.readerFailureSpec
+import app.versoreader.shared.reader.volumeButtonsTurn
 import app.versoreader.shared.settings.SettingIds
 import app.versoreader.shared.settings.SettingsActions
 import app.versoreader.shared.settings.SettingsPage
@@ -290,6 +292,15 @@ fun App(
                         }
                     }
                     val readerActions = remember(readerViewModel, dictionariesViewModel, settingsViewModel) {
+                        // A held footer field opens Page layout with its row marked.
+                        val openFooterLayout: (Boolean) -> Unit = { left ->
+                            val fixed = readerViewModel.state.value.layout?.fixed == true
+                            readerViewModel.dismissSheet()
+                            settingsViewModel.openPageLayout(
+                                markRowId = if (left) SettingIds.LayoutFooterLeft else SettingIds.LayoutFooterRight,
+                                fixed = fixed,
+                            )
+                        }
                         ReaderActions(
                             onTap = readerViewModel::onTap,
                             onTurn = readerViewModel::turn,
@@ -336,18 +347,7 @@ fun App(
                             onGoToPage = { readerViewModel.goToPage(it) },
                             onGoToPercent = { readerViewModel.goToPercent(it) },
                             onFooterCycle = readerViewModel::cycleFooter,
-                            onFooterHold = { left ->
-                                val fixed = readerViewModel.state.value.layout?.fixed == true
-                                readerViewModel.dismissSheet()
-                                settingsViewModel.openPageLayout(
-                                    markRowId = if (left) {
-                                        SettingIds.LayoutFooterLeft
-                                    } else {
-                                        SettingIds.LayoutFooterRight
-                                    },
-                                    fixed = fixed,
-                                )
-                            },
+                            onFooterHold = openFooterLayout,
                             onShowControls = readerViewModel::showControls,
                             onThemeChange = readerViewModel::setTheme,
                             onTypeface = {
@@ -359,7 +359,13 @@ fun App(
                             onFontSizeStep = readerViewModel::stepFontSize,
                             onMarginsChange = readerViewModel::setMargins,
                             onLineSpacingChange = readerViewModel::setLineSpacing,
-                            onSelectionStart = readerViewModel::startSelection,
+                            onSelectionStart = { x, y ->
+                                when (readerViewModel.footerHoldTarget(x, y)) {
+                                    FooterTarget.Left -> openFooterLayout(true)
+                                    FooterTarget.Right -> openFooterLayout(false)
+                                    else -> readerViewModel.startSelection(x, y)
+                                }
+                            },
                             onSelectionDrag = readerViewModel::dragSelection,
                             onSelectionEnd = readerViewModel::endSelectionTouch,
                             onHandleDragStart = readerViewModel::beginHandleDrag,
@@ -446,7 +452,8 @@ fun App(
                         active = target.destination == Destination.Reader && !covered,
                         rotation = phoneSettings?.rotation ?: Rotation.FollowPhone,
                         keepScreenOn = phoneSettings?.keepScreenOn ?: true,
-                        volumeButtons = phoneSettings?.volumeButtons ?: false,
+                        volumeButtons = phoneSettings?.volumeButtons == true &&
+                            volumeButtonsTurn(readerState, annotationState),
                         onTurn = { forward -> readerViewModel.turn(forward) },
                     )
                     var linkFailed by remember { mutableStateOf(false) }
