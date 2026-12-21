@@ -1199,8 +1199,7 @@ impl Library {
                     } else {
                         None
                     };
-                    // The count behind the details screen's Notes row; the
-                    // manifest is small, and details are asked for one book at a time.
+                    // The count behind the details screen's Notes row.
                     let annotations = worker
                         .current()
                         .books
@@ -1208,9 +1207,10 @@ impl Library {
                         .find(|b| b.id == book.id)
                         .map(|b| if b.annotation_id.is_empty() { b.id.clone() } else { b.annotation_id.clone() })
                         .unwrap_or_else(|| book.id.clone());
-                    let annotations = verso_core::annotations::Collection::load(&store, &annotations)
-                        .map(|c| u32::try_from(c.records.len()).unwrap_or(u32::MAX))
-                        .unwrap_or(0);
+                    // The manifest alone: reading every record file would cost
+                    // thousands of reads for a book with many imported highlights.
+                    let annotations =
+                        u32::try_from(verso_core::annotations::notes::count(&store, &annotations)).unwrap_or(u32::MAX);
                     let details = BookDetails {
                         book,
                         status,

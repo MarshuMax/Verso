@@ -25,7 +25,7 @@ use crate::library::{Book, search::fold};
 use crate::store::Store;
 use anyhow::{Result, ensure};
 use std::cmp::Ordering;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::Read;
 use std::path::Path;
 use std::sync::Arc;
@@ -224,6 +224,12 @@ fn read_capped(path: &Path, cap: u64) -> std::io::Result<Option<Vec<u8>>> {
     Ok((bytes.len() as u64 <= cap).then_some(bytes))
 }
 
+/// How many entries a book's committed manifest names, read as the lists
+/// read it (capped, no record files); 0 when it has none or can't be read.
+pub fn count(store: &Store, key: &str) -> usize {
+    read_manifest(store, key).map_or(0, |m| m.records.iter().collect::<HashSet<_>>().len())
+}
+
 fn read_manifest(store: &Store, key: &str) -> Option<Manifest> {
     let path = super::manifest_path(store, key).ok()?;
     let bytes = read_capped(&path, MAX_MANIFEST_BYTES).ok()??;
@@ -309,7 +315,9 @@ impl Notes {
                 continue;
             };
             let mut records = Vec::with_capacity(manifest.records.len().min(MAX_ENTRIES - entries));
-            for id in &manifest.records {
+            // A damaged manifest can name an id twice: list it once.
+            let mut seen = HashSet::new();
+            for id in manifest.records.iter().filter(|id| seen.insert(id.as_str())) {
                 if entries == MAX_ENTRIES {
                     self.limited = true;
                     break;
@@ -771,6 +779,12 @@ mod tests {
         let mut long = entry("b", "b5", "/p", "x");
         long.quotation = "x".repeat(MAX_RECORD_BYTES as usize);
         std::fs::write(records.join("b5.json"), serde_json::to_vec(&long)?)?;
+        // A damaged manifest naming one entry twice lists it once.
+        let manifest_a = records.join("book-a.json");
+        let mut m: Manifest = serde_json::from_slice(&std::fs::read(&manifest_a)?)?;
+        m.records.push("a1".into());
+        std::fs::write(&manifest_a, serde_json::to_vec(&m)?)?;
+        assert_eq!(count(&store, "a"), 2);
         // Written but never committed: not an entry.
         std::fs::write(records.join("orphan.json"), serde_json::to_vec(&entry("a", "orphan", "/p", "x"))?)?;
         std::fs::write(records.join("book-c.json"), b"{not a manifest")?;
