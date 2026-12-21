@@ -1,5 +1,6 @@
-//! The session over the real engine, on one book thread for all the tests:
-//! crengine is one per process. Books are fixtures in the app's books folder.
+//! The session over the real engine. crengine is one per process, so these
+//! tests take turns, each with a book thread that ends before the test does.
+//! Books are fixtures in the app's books folder.
 
 use std::path::Path;
 use std::sync::{Arc, MutexGuard, OnceLock};
@@ -16,7 +17,7 @@ use crate::settings::Theme;
 
 pub(super) const SCREEN: ReaderScreen = ReaderScreen { width: 400, height: 600, dpi: 160 };
 
-static ENGINE: Mutex<Option<Arc<BookThread>>> = Mutex::new(None);
+static ENGINE: Mutex<()> = Mutex::new(());
 static ENGINE_ROOT: OnceLock<std::path::PathBuf> = OnceLock::new();
 
 extern "C" fn remove_engine_root() {
@@ -31,6 +32,7 @@ fn engine_root() -> &'static Path {
         let dir =
             tempfile::Builder::new().prefix(&format!("verso-mobile-engine-{}-", std::process::id())).tempdir().unwrap();
         let path = dir.path().to_path_buf();
+        std::fs::create_dir_all(verso_core::store::test_paths(path.clone()).cache).unwrap();
         std::mem::forget(dir);
         // SAFETY: the handler only reads the static path, which is set before
         // the process can exit.
@@ -41,11 +43,23 @@ fn engine_root() -> &'static Path {
     })
 }
 
-/// An app with fixtures as its library, holding the shared book thread.
+/// An app with fixtures as its library and a running book thread, holding the
+/// engine until that thread has ended.
 pub(super) struct Shelf {
     pub(super) app: Arc<App>,
     pub(super) dir: tempfile::TempDir,
-    engine: MutexGuard<'static, Option<Arc<BookThread>>>,
+    _engine: MutexGuard<'static, ()>,
+}
+
+impl Drop for Shelf {
+    /// Waits for the book thread. A session only asks it to close the book, so
+    /// one left running after the last test would still be in crengine while
+    /// `exit` destroys crengine's C++ statics, and the process would crash.
+    fn drop(&mut self) {
+        let thread = self.app.book_thread.lock_unpoisoned().take();
+        let ended = thread.is_none_or(|thread| Arc::into_inner(thread).map(drop).is_some());
+        assert!(ended || std::thread::panicking(), "a session outlived its shelf, so the book thread still runs");
+    }
 }
 
 impl Shelf {
@@ -59,22 +73,15 @@ impl Shelf {
     }
 
     pub(super) fn with_books(count: usize, populate: impl FnOnce(&Path)) -> Self {
-        let mut engine = ENGINE.lock_unpoisoned();
+        let engine = ENGINE.lock_unpoisoned();
         let (dir, app) = test_app(TestWaker::new());
-        let thread = engine.get_or_insert_with(|| {
-            let root = engine_root().to_path_buf();
-            let _ = std::fs::remove_dir_all(&root);
-            let mut paths = verso_core::store::test_paths(root);
-            let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-            paths.font_dirs =
-                vec![repo.join("assets/fonts"), repo.join("mobile/androidApp/src/main/assets/engine/fonts")];
-            paths.font_face.clone_from(&app.paths.font_face);
-            paths.fallback_face = app.paths.fallback_face;
-            let paths = Arc::new(paths);
-            std::fs::create_dir_all(&paths.cache).unwrap();
-            Arc::new(BookThread::start(paths, SCREEN, verso_core::device::Waker::new(|| {})))
-        });
-        *app.book_thread.lock_unpoisoned() = Some(thread.clone());
+        let mut paths = verso_core::store::test_paths(engine_root().to_path_buf());
+        let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        paths.font_dirs = vec![repo.join("assets/fonts"), repo.join("mobile/androidApp/src/main/assets/engine/fonts")];
+        paths.font_face.clone_from(&app.paths.font_face);
+        paths.fallback_face = app.paths.fallback_face;
+        let thread = BookThread::start(Arc::new(paths), SCREEN, verso_core::device::Waker::new(|| {}));
+        *app.book_thread.lock_unpoisoned() = Some(Arc::new(thread));
         populate(&dir.path().join("files/books"));
         wait_event(&app.library().unwrap(), |event| match event {
             LibraryEvent::Snapshot { snapshot } => snapshot.books.len() == count && !snapshot.partial,
@@ -106,7 +113,7 @@ impl Shelf {
         settings.progress_scope = crate::settings::ProgressScope::Book;
         settings.page_numbers = crate::settings::PageNumberSource::Screen;
         app.update_settings(settings).unwrap();
-        Self { app, dir, engine }
+        Self { app, dir, _engine: engine }
     }
 
     pub(super) fn id(&self, fixture: &str) -> String {
@@ -586,7 +593,7 @@ fn available_fonts_lists_the_registered_book_fonts() {
 
 #[test]
 fn a_second_book_thread_in_the_process_still_has_fonts() {
-    let mut shelf = Shelf::new(&["reader.epub"]);
+    let shelf = Shelf::new(&["reader.epub"]);
     let session = shelf.open("reader.epub");
     laid_out(&session);
     session.close_book().unwrap();
@@ -594,7 +601,6 @@ fn a_second_book_thread_in_the_process_still_has_fonts() {
     drop(session);
     // The app starts another once this one is gone, as after a panic in it.
     // crengine keeps its registered fonts, and takes none of them twice.
-    shelf.engine.take();
     shelf.app.book_thread.lock_unpoisoned().take();
     laid_out(&shelf.open("reader.epub"));
 }
