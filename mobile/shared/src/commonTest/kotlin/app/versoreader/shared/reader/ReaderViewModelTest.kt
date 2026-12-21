@@ -1716,6 +1716,132 @@ class ReaderViewModelTest {
     }
 
     @Test
+    fun reopeningTheResultsListReturnsToTheBarAndKeepsTheSearch() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val viewModel = ReaderViewModel(core, FakePageDecoder(), FakeSharing())
+        val session = open(core, viewModel)
+        advanceUntilIdle()
+
+        viewModel.openSearch()
+        viewModel.submitSearch("Ada")
+        session.emit(
+            ReaderEvent.Search(
+                searchSnapshot(id = 1, query = "Ada", matches = listOf(searchMatch(0), searchMatch(1))),
+            ),
+        )
+        advanceUntilIdle()
+        viewModel.openSearchResult(1)
+        advanceUntilIdle()
+        assertEquals(ReaderSearchView.Bar, viewModel.state.value.search?.view)
+        assertEquals(1, viewModel.state.value.search?.current)
+
+        viewModel.showSearchResults()
+        advanceUntilIdle()
+        assertEquals(ReaderSearchView.Results, viewModel.state.value.search?.view)
+        assertEquals(1, viewModel.state.value.search?.current, "the hit being visited stays marked")
+        assertEquals(0, session.clearSearchCalls, "reopening keeps the search")
+        assertEquals(listOf(true), session.covered)
+
+        viewModel.closeSearch()
+        advanceUntilIdle()
+        assertEquals(ReaderSearchView.Bar, viewModel.state.value.search?.view, "Back returns to the bar")
+        assertEquals(0, session.clearSearchCalls)
+        assertEquals(listOf(true), session.covered, "the page stays covered")
+
+        viewModel.closeSearch()
+        advanceUntilIdle()
+        assertNull(viewModel.state.value.search)
+        assertEquals(1, session.clearSearchCalls)
+        assertEquals(listOf(true, false), session.covered, "closing the slim bar uncovers the page")
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun searchFromSelectionStartsWithTheTrimmedQuote() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val viewModel = ReaderViewModel(core, FakePageDecoder(), FakeSharing())
+        val session = open(core, viewModel)
+        advanceUntilIdle()
+
+        session.showSelection(selection(text = "“A gull”."))
+        advanceUntilIdle()
+        assertNotNull(viewModel.annotations.value.selection)
+
+        viewModel.searchSelection()
+        advanceUntilIdle()
+        val search = viewModel.state.value.search
+        assertNotNull(search)
+        assertEquals("A gull", search.query)
+        assertEquals(listOf("A gull"), session.searchQueries)
+        assertEquals(1, session.clearSelectionCalls, "the selection gives way to the search screen")
+        assertNull(viewModel.annotations.value.selection)
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun aTapWhileTheSlimSearchBarShowsClosesTheSearchWithoutTurning() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val viewModel = ReaderViewModel(core, FakePageDecoder(), FakeSharing())
+        val session = open(core, viewModel)
+        advanceUntilIdle()
+        session.tapResult = ReaderTap.None
+
+        viewModel.openSearch()
+        viewModel.submitSearch("Ada")
+        session.emit(
+            ReaderEvent.Search(
+                searchSnapshot(id = 1, query = "Ada", matches = listOf(searchMatch(0), searchMatch(1))),
+            ),
+        )
+        advanceUntilIdle()
+        viewModel.openSearchResult(0)
+        advanceUntilIdle()
+        assertEquals(ReaderSearchView.Bar, viewModel.state.value.search?.view)
+
+        session.tapCalls.clear()
+        viewModel.onTap(0.9f, 0.5f, 320, 240)
+        advanceUntilIdle()
+        assertEquals(listOf(320 to 240), session.tapCalls)
+        assertNull(viewModel.state.value.search, "the tap closes the search")
+        assertEquals(1, session.clearSearchCalls)
+        assertTrue(session.turnCalls.isEmpty(), "the tap never turns")
+        assertNull(viewModel.state.value.slide)
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun aTurnWhileTheSlimSearchBarShowsClosesTheSearch() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val viewModel = ReaderViewModel(core, FakePageDecoder(), FakeSharing())
+        val session = open(core, viewModel)
+        advanceUntilIdle()
+
+        viewModel.openSearch()
+        viewModel.submitSearch("Ada")
+        session.emit(
+            ReaderEvent.Search(
+                searchSnapshot(id = 1, query = "Ada", matches = listOf(searchMatch(0), searchMatch(1))),
+            ),
+        )
+        advanceUntilIdle()
+        viewModel.openSearchResult(0)
+        advanceUntilIdle()
+        assertEquals(ReaderSearchView.Bar, viewModel.state.value.search?.view)
+
+        viewModel.turn(forward = true)
+        advanceUntilIdle()
+        assertNull(viewModel.state.value.search, "the turn closes the search")
+        assertEquals(1, session.clearSearchCalls)
+        assertEquals(listOf(true), session.turnCalls, "the turn still happens")
+        val slide = viewModel.state.value.slide
+        assertNotNull(slide)
+        viewModel.onSlideFinished(slide.id)
+        advanceUntilIdle()
+        assertEquals(1, viewModel.state.value.page?.page?.page)
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
     fun aTapThatHitsNoLinkTurnsThePage() = runTest(dispatcher) {
         val core = FakeVersoCore()
         val viewModel = ReaderViewModel(core, FakePageDecoder(), FakeSharing())

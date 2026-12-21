@@ -150,6 +150,7 @@ data class ReaderActions(
     val onSearchClose: () -> Unit,
     val onSearchSubmit: (String) -> Unit,
     val onSearchResult: (Int) -> Unit,
+    val onSearchShowResults: () -> Unit,
     val onSearchPrevious: () -> Unit,
     val onSearchNext: () -> Unit,
     val onBookmark: () -> Unit,
@@ -183,6 +184,7 @@ data class ReaderActions(
     val onSelectionCopy: () -> Unit,
     val onSelectionShare: () -> Unit,
     val onSelectionLookup: () -> Unit,
+    val onSelectionSearch: () -> Unit,
     val onHighlightMenuDismiss: () -> Unit,
     val onHighlightStyle: (HighlightStyle) -> Unit,
     val onHighlightColor: (HighlightColor) -> Unit,
@@ -739,6 +741,7 @@ private fun ReaderScreenBody(
                 ReaderSearchView.Bar -> ReaderSearchBar(
                     search = search,
                     viewport = viewport,
+                    onShowResults = actions.onSearchShowResults,
                     onPrevious = actions.onSearchPrevious,
                     onNext = actions.onSearchNext,
                     onClose = actions.onSearchClose,

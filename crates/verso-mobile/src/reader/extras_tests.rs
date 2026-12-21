@@ -193,6 +193,128 @@ fn an_opened_search_hit_marks_its_text_on_the_page() {
 }
 
 #[test]
+fn a_search_trip_keeps_one_origin_and_returns_to_it() {
+    let shelf = Shelf::new(&["search.epub"]);
+    let session = shelf.open("search.epub");
+    let (_, page) = laid_out(&session);
+    assert!(present(&session, &page));
+
+    assert!(session.search("Ada".into()).unwrap());
+    let events = wait(
+        &session,
+        |event| matches!(event, ReaderEvent::Search { search } if search.query == "Ada" && search.done && !search.searching),
+    );
+    let snapshot = events
+        .into_iter()
+        .rev()
+        .find_map(|event| match event {
+            ReaderEvent::Search { search } if search.query == "Ada" && search.done && !search.searching => Some(search),
+            _ => None,
+        })
+        .expect("a finished search");
+    let first = snapshot.matches.first().cloned().expect("a match");
+    let later_index = snapshot.matches.iter().position(|hit| hit.page != first.page).expect("a hit on a later page");
+
+    // Opening the first hit remembers the page the search left, once.
+    assert!(session.go_to_search_hit(snapshot.id, 0).unwrap());
+    let opened = current_page(&session);
+    assert_eq!(opened.page, first.page);
+    assert!(present(&session, &opened));
+    assert_eq!(session.return_history().unwrap().places, 1, "the search left one place");
+
+    // Later hits of the same search add no place.
+    assert!(session.go_to_search_hit(snapshot.id, later_index as u32).unwrap());
+    let moved = current_page(&session);
+    assert_eq!(moved.page, snapshot.matches[later_index].page);
+    assert!(present(&session, &moved));
+    assert_eq!(session.return_history().unwrap().places, 1, "repeated hits count once");
+
+    // Closing the search ends the trip; Return goes back to where it started.
+    assert!(session.clear_search().unwrap());
+    assert_eq!(session.return_history().unwrap().places, 1, "the origin stays after the trip");
+    assert!(session.go_back().unwrap());
+    let returned = current_page(&session);
+    assert_eq!(returned.page, page.page, "Return goes back to where the search started");
+    assert!(!session.can_go_back().unwrap());
+}
+
+#[test]
+fn a_relayout_drops_the_search_and_its_open_hit_mark() {
+    let shelf = Shelf::new(&["search.epub"]);
+    let session = shelf.open("search.epub");
+    let (layout, page) = laid_out(&session);
+    assert!(present(&session, &page));
+
+    assert!(session.search("Ada".into()).unwrap());
+    let events = wait(
+        &session,
+        |event| matches!(event, ReaderEvent::Search { search } if search.query == "Ada" && search.done && !search.searching),
+    );
+    let snapshot = events
+        .into_iter()
+        .rev()
+        .find_map(|event| match event {
+            ReaderEvent::Search { search } if search.query == "Ada" && search.done && !search.searching => Some(search),
+            _ => None,
+        })
+        .expect("a finished search");
+    // A hit away from the page the search started on, so its place stays
+    // through the relayout.
+    let later_index = snapshot.matches.iter().position(|hit| hit.page != page.page).expect("a hit on a later page");
+    let hit = snapshot.matches[later_index].clone();
+
+    // The hit is open and marked on its page.
+    assert!(session.go_to_search_hit(snapshot.id, later_index as u32).unwrap());
+    let mut events = wait(&session, |event| matches!(event, ReaderEvent::Page { page } if page.page == hit.page));
+    let opened = events
+        .iter()
+        .rev()
+        .find_map(|event| match event {
+            ReaderEvent::Page { page } if page.page == hit.page => Some(page.clone()),
+            _ => None,
+        })
+        .expect("the hit's page");
+    assert!(present(&session, &opened));
+    if !events.iter().any(|event| matches!(event, ReaderEvent::SearchHit { .. })) {
+        events.extend(wait(&session, |event| matches!(event, ReaderEvent::SearchHit { .. })));
+    }
+    assert!(
+        events.iter().any(
+            |event| matches!(event, ReaderEvent::SearchHit { hit } if hit.search_id == snapshot.id && hit.index as usize == later_index)
+        ),
+        "the opened hit is marked: {events:?}"
+    );
+    assert_eq!(session.return_history().unwrap().places, 1);
+
+    // The relayout ends the search with a cleared snapshot and drops the mark.
+    session.resize(ReaderScreen { width: 600, height: 400, dpi: 160 }).unwrap();
+    let cleared_events = session.drain().unwrap();
+    let cleared = cleared_events
+        .iter()
+        .rev()
+        .find_map(|event| match event {
+            ReaderEvent::Search { search } => Some(search.clone()),
+            _ => None,
+        })
+        .expect("a cleared snapshot");
+    assert!(cleared.query.is_empty() && cleared.matches.is_empty() && cleared.done);
+    assert!(cleared.id > snapshot.id, "clearing advances the search id");
+    let (wide, first) = laid_out(&session);
+    assert!(wide.generation > layout.generation);
+    let after = session.drain().unwrap();
+    assert!(
+        !cleared_events.iter().chain(after.iter()).any(|event| matches!(event, ReaderEvent::SearchHit { .. })),
+        "no mark survives the relayout"
+    );
+    assert_eq!(session.return_history().unwrap().places, 1, "the origin survives the relayout");
+    assert!(present(&session, &first));
+    assert!(session.go_back().unwrap());
+    let returned = current_page(&session);
+    assert_eq!(returned.page, page.page, "Return goes back to where the search started");
+    assert!(!session.can_go_back().unwrap());
+}
+
+#[test]
 fn a_footnote_link_returns_its_text() {
     let shelf = Shelf::new(&["footnotes.epub"]);
     let session = shelf.open("footnotes.epub");

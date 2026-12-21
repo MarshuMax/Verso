@@ -601,6 +601,11 @@ class ReaderViewModel(
     }
 
     private fun performTap(zoneX: Float, zoneY: Float) {
+        // A tap while a search hit is open closes its slim bar; it never turns.
+        if (_state.value.search?.view == ReaderSearchView.Bar) {
+            closeSearch()
+            return
+        }
         if (inBookmarkCorner(zoneX, zoneY)) {
             toggleBookmark()
             return
@@ -1258,10 +1263,36 @@ class ReaderViewModel(
         session.search(query)
     }
 
-    /** Closes the search screen or slim bar and clears the search in Rust. */
+    /** Reopens the results list from the slim bar, keeping the hit being visited. */
+    fun showSearchResults() {
+        val current = _state.value
+        val search = current.search ?: return
+        if (search.view != ReaderSearchView.Bar || search.snapshot == null) return
+        _state.update { state ->
+            val ui = state.search ?: return@update state
+            if (ui.view != ReaderSearchView.Bar) state else state.copy(search = ui.copy(view = ReaderSearchView.Results))
+        }
+    }
+
+    /**
+     * Closes the search screen or slim bar and clears the search in Rust. From
+     * the list reopened over the slim bar, Back returns to the bar and the
+     * search keeps running, as closing the prototype's sheet does.
+     */
     fun closeSearch() {
         val current = _state.value
         val search = current.search ?: return
+        if (search.view == ReaderSearchView.Results && search.current != null) {
+            _state.update { state ->
+                val ui = state.search ?: return@update state
+                if (ui.view != ReaderSearchView.Results || ui.current == null) {
+                    state
+                } else {
+                    state.copy(search = ui.copy(view = ReaderSearchView.Bar))
+                }
+            }
+            return
+        }
         val fromBar = search.view == ReaderSearchView.Bar
         activeSearchId = null
         val bars = if (fromBar) false else current.barsVisible
@@ -1270,6 +1301,15 @@ class ReaderViewModel(
         session?.clearSearch()
         if (session != null) refreshReturnHistory(session)
         updateCovered()
+    }
+
+    /** Opens in-book search with the selected text as the query, as the selection's Search in book does. */
+    fun searchSelection() {
+        if (leaving) return
+        val selection = annotationController.ui.value.selection ?: return
+        val query = searchQueryForSelection(selection.text)
+        openSearch()
+        submitSearch(query)
     }
 
     /** Opens match [index] of the results, hiding them behind the slim search bar. */
@@ -1527,6 +1567,8 @@ class ReaderViewModel(
     fun turn(forward: Boolean, initialProgress: Float = 0f) {
         val session = bound ?: return
         if (leaving || session.layout.value == null) return
+        // A turn ends the search trip: the slim bar closes with it.
+        if (_state.value.search?.view == ReaderSearchView.Bar) closeSearch()
         annotationController.onTurnStarted()
         pendingLinkTap = null
         val current = _state.value

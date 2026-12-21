@@ -277,6 +277,7 @@ private fun PositionedMenu(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SelectionMenuContent(selection: ReaderSelection, actions: ReaderActions) {
     Surface(
@@ -285,9 +286,11 @@ private fun SelectionMenuContent(selection: ReaderSelection, actions: ReaderActi
         tonalElevation = 3.dp,
         shadowElevation = 6.dp,
     ) {
-        Row(
+        // Six actions don't fit one phone width, so the row wraps.
+        FlowRow(
             modifier = Modifier.blockPointerInput().padding(horizontal = 4.dp, vertical = 2.dp),
-            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
             MenuTextButton(label = tr("reader-selection-lookup"), onClick = actions.onSelectionLookup)
             MenuTextButton(
@@ -301,6 +304,7 @@ private fun SelectionMenuContent(selection: ReaderSelection, actions: ReaderActi
                 onClick = actions.onSelectionNote,
             )
             MenuTextButton(label = tr("reader-action-copy"), onClick = actions.onSelectionCopy)
+            MenuTextButton(label = tr("reader-selection-search"), onClick = actions.onSelectionSearch)
             MenuTextButton(label = tr("reader-action-share"), onClick = actions.onSelectionShare)
         }
     }

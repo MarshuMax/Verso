@@ -1,8 +1,10 @@
 package app.versoreader.shared.reader
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -12,12 +14,16 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -26,6 +32,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -34,8 +41,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -44,7 +53,6 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
@@ -70,6 +78,15 @@ data class ReaderSearchUi(
     val mark: SearchHitMark? = null,
 )
 
+/** The query for a search started from a selection: its text without the punctuation around it. */
+internal fun searchQueryForSelection(text: String): String {
+    val trimmed = text.trim()
+    val start = trimmed.indexOfFirst { it.isLetterOrDigit() }
+    if (start < 0) return trimmed
+    val end = trimmed.indexOfLast { it.isLetterOrDigit() }
+    return trimmed.substring(start, end + 1)
+}
+
 /** The full-screen search field and results list over the reader page. */
 @Composable
 internal fun ReaderSearchScreen(
@@ -84,12 +101,20 @@ internal fun ReaderSearchScreen(
     val focusManager = LocalFocusManager.current
     val listState = rememberLazyListState()
     val snapshot = search.snapshot
+    val matches = snapshot?.matches.orEmpty()
+    // Reopened from the match bar, the list opens at the hit being visited and
+    // leaves the keyboard down; a fresh search focuses the field.
+    val current = search.current
     LaunchedEffect(Unit) {
-        focusRequester.requestFocus()
-        keyboard?.show()
+        if (current != null && current in matches.indices) {
+            listState.scrollToItem(current)
+        } else if (current == null) {
+            focusRequester.requestFocus()
+            keyboard?.show()
+        }
     }
     LaunchedEffect(snapshot?.id) {
-        if (snapshot != null) listState.scrollToItem(0)
+        if (snapshot != null && search.current == null) listState.scrollToItem(0)
     }
     Surface(
         modifier = Modifier.fillMaxSize().blockPointerInput(),
@@ -127,7 +152,6 @@ internal fun ReaderSearchScreen(
                     ),
                 )
             }
-            val matches = snapshot?.matches.orEmpty()
             val searching = snapshot?.searching == true || (snapshot == null && search.query.isNotEmpty())
             val percent = if (snapshot != null && snapshot.pages > 0) {
                 (snapshot.searchedPages * 100 / snapshot.pages).coerceIn(0, 100)
@@ -202,7 +226,11 @@ internal fun ReaderSearchScreen(
                         items = matches,
                         key = { index, _ -> "$searchId:$index" },
                     ) { index, match ->
-                        SearchResultRow(match = match, onClick = { onOpenResult(index) })
+                        SearchResultRow(
+                            match = match,
+                            current = index == search.current,
+                            onClick = { onOpenResult(index) },
+                        )
                     }
                 }
             }
@@ -211,11 +239,16 @@ internal fun ReaderSearchScreen(
 }
 
 @Composable
-private fun SearchResultRow(match: SearchMatch, onClick: () -> Unit) {
+private fun SearchResultRow(match: SearchMatch, current: Boolean, onClick: () -> Unit) {
     val chapter = match.chapter.ifBlank { tr("reader-book-fallback") }
+    val colors = MaterialTheme.colorScheme
+    val content = if (current) colors.onPrimaryContainer else colors.onSurface
     Column(
         modifier = Modifier
             .fillMaxWidth()
+            .padding(horizontal = 8.dp, vertical = 2.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(if (current) colors.primaryContainer else Color.Transparent)
             .clickable(onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 10.dp),
     ) {
@@ -225,14 +258,14 @@ private fun SearchResultRow(match: SearchMatch, onClick: () -> Unit) {
                 mapOf("chapter" to chapter, "page" to match.label.ifBlank { (match.page + 1).toString() }),
             ),
             style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            color = if (current) content else colors.onSurfaceVariant,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
         Spacer(Modifier.height(2.dp))
         val emphasis = SpanStyle(
             fontWeight = FontWeight.SemiBold,
-            color = MaterialTheme.colorScheme.primary,
+            color = if (current) content else colors.primary,
         )
         val snippet = buildAnnotatedString {
             append(match.before)
@@ -242,6 +275,7 @@ private fun SearchResultRow(match: SearchMatch, onClick: () -> Unit) {
         Text(
             text = snippet,
             style = MaterialTheme.typography.bodyMedium,
+            color = content,
             maxLines = 3,
             overflow = TextOverflow.Ellipsis,
         )
@@ -260,6 +294,7 @@ internal fun markUnderTopBar(mark: SearchHitMark?, barHeightPx: Float): Boolean 
 internal fun BoxScope.ReaderSearchBar(
     search: ReaderSearchUi,
     viewport: ReaderViewport,
+    onShowResults: () -> Unit,
     onPrevious: () -> Unit,
     onNext: () -> Unit,
     onClose: () -> Unit,
@@ -303,16 +338,33 @@ internal fun BoxScope.ReaderSearchBar(
                 .padding(horizontal = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            TextButton(
+                onClick = onShowResults,
+                enabled = current != null && total > 0,
+                shape = RoundedCornerShape(50),
+                colors = ButtonDefaults.textButtonColors(
+                    containerColor = MaterialTheme.colorScheme.primaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                ),
+                contentPadding = PaddingValues(horizontal = 14.dp),
+                modifier = Modifier.height(40.dp),
+            ) {
+                Icon(
+                    VersoIcons.List,
+                    contentDescription = tr("reader-search-all-results"),
+                    modifier = Modifier.size(18.dp),
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = counter,
+                    style = MaterialTheme.typography.labelLarge,
+                    maxLines = 1,
+                )
+            }
+            Spacer(Modifier.weight(1f))
             IconButton(onClick = onPrevious, enabled = canPrevious) {
                 Icon(VersoIcons.ChevronLeft, contentDescription = tr("reader-search-previous-match"))
             }
-            Text(
-                text = counter,
-                style = MaterialTheme.typography.labelLarge,
-                textAlign = TextAlign.Center,
-                maxLines = 1,
-                modifier = Modifier.weight(1f),
-            )
             IconButton(onClick = onNext, enabled = canNext) {
                 Icon(VersoIcons.ChevronRight, contentDescription = tr("reader-search-next-match"))
             }
