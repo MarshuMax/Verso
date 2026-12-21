@@ -84,8 +84,21 @@ impl Session {
         self.jump = 0;
         self.jump_destination = None;
         self.pending_page = None;
-        self.target = (page.min(self.pages - 1), part);
-        self.target_share = share.min(10_000);
+        let clamped = page.min(self.pages - 1);
+        let share = share.min(10_000);
+        if self.two_pages() != self.layout_two_pages {
+            if let Some(cached) = self.cache.get(clamped, part) {
+                self.anchor = cached.position.clone();
+                self.anchor_held = None;
+                self.relayout();
+            } else {
+                self.relayout();
+                self.pending_page = Some(share);
+            }
+            return true;
+        }
+        self.target = (clamped, part);
+        self.target_share = share;
         self.stepping = stepping;
         match self.cache.get(self.target.0, self.target.1) {
             Some(page) => self.announce(&page),
@@ -104,6 +117,11 @@ impl Session {
         self.cancel_search_hit();
         // A position jump is the latest choice, over any pending page jump.
         self.pending_page = None;
+        if self.phase == Phase::Open && self.two_pages() != self.layout_two_pages {
+            self.relayout();
+            self.pending_jump = Some(position);
+            return;
+        }
         if !self.laid_out() {
             // Page numbers are about to change; the latest choice wins.
             self.pending_jump = Some(position);

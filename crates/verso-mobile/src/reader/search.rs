@@ -76,7 +76,7 @@ impl Session {
         }
         let query = query.split_whitespace().collect::<Vec<_>>().join(" ");
         if query.is_empty() {
-            self.clear_search_state(true);
+            self.clear_search();
             return false;
         }
         self.search.hit.reset();

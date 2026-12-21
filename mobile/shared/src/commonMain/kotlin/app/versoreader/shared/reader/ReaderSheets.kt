@@ -675,7 +675,7 @@ private fun GoToSheet(
                 )
             },
             keyboardOptions = KeyboardOptions(
-                keyboardType = KeyboardType.Number,
+                keyboardType = KeyboardType.Text,
                 imeAction = androidx.compose.ui.text.input.ImeAction.Go,
             ),
             keyboardActions = androidx.compose.foundation.text.KeyboardActions(onGo = { submit() }),

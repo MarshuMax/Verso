@@ -1806,6 +1806,23 @@ class ReaderViewModelTest {
         assertEquals(1, session.clearSearchCalls)
         assertTrue(session.turnCalls.isEmpty(), "the tap never turns")
         assertNull(viewModel.state.value.slide)
+
+        // Following an in-book link while the slim search bar shows also closes it.
+        viewModel.openSearch()
+        viewModel.submitSearch("Ada")
+        session.emit(
+            ReaderEvent.Search(
+                searchSnapshot(id = 2, query = "Ada", matches = listOf(searchMatch(0), searchMatch(1))),
+            ),
+        )
+        advanceUntilIdle()
+        viewModel.openSearchResult(0)
+        advanceUntilIdle()
+        assertEquals(ReaderSearchView.Bar, viewModel.state.value.search?.view)
+        session.emit(ReaderEvent.LinkJump("/ch2"))
+        advanceUntilIdle()
+        assertNull(viewModel.state.value.search, "a link jump closes the slim search bar")
+        assertEquals(2, session.clearSearchCalls)
         viewModel.viewModelScope.cancel()
     }
 

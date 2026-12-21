@@ -348,6 +348,12 @@ impl Session {
         if after != before {
             self.events.push(ReaderEvent::Selection { selection: after });
         }
+        if self.selection.selected().is_none() && !self.selection.busy() && self.selection.fallback {
+            self.selection.fallback = false;
+            if self.phase == Phase::Open && self.two_pages() != self.layout_two_pages {
+                self.relayout();
+            }
+        }
     }
 
     /// Saves the active selection as a highlight and clears it on success.

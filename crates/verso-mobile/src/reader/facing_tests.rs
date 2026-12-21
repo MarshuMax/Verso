@@ -226,8 +226,16 @@ fn fallbacks_for_narrow_rtl_fixed_search_and_selection() {
         .expect("search completed");
     assert_eq!(snapshot.matches.len(), 1, "search found match in single-page fallback");
     assert!(search.clear_search().unwrap());
-    let (restored_search_layout, _) = laid_out(&search);
+    let (restored_search_layout, restored_search_page) = laid_out(&search);
     assert_eq!(restored_search_layout.columns, 2, "closing search restores two pages");
+    assert!(present(&search, &restored_search_page));
+    // A blank search query while in single-page search fallback also restores two pages.
+    assert!(search.search("Lovelace".into()).unwrap());
+    let (again_single, _) = laid_out(&search);
+    assert_eq!(again_single.columns, 1);
+    assert!(!search.search("   ".into()).unwrap());
+    let (blank_restored, _) = laid_out(&search);
+    assert_eq!(blank_restored.columns, 2, "blank search query restores two pages");
     search.close_book().unwrap();
     closed(&search);
 
@@ -268,8 +276,30 @@ fn fallbacks_for_narrow_rtl_fixed_search_and_selection() {
     assert_eq!(restored.text, word, "restored selection keeps the same word");
     assert_eq!(restored.generation, single_sel_layout.generation);
     assert!(sel.clear_selection().unwrap());
-    let (restored_sel_layout, _) = laid_out(&sel);
+    let (restored_sel_layout, restored_sel_page) = laid_out(&sel);
     assert_eq!(restored_sel_layout.columns, 2, "clearing selection restores two pages");
+    assert!(present(&sel, &restored_sel_page));
+
+    // Turning while in selection fallback also restores two pages instead of getting stuck on one.
+    'probe2: for y in (80..320).step_by(24) {
+        for x in (60..740).step_by(40) {
+            assert!(sel.start_selection(x, y).unwrap());
+            let events = wait(&sel, |e| matches!(e, ReaderEvent::Selection { .. }));
+            if events
+                .into_iter()
+                .any(|e| matches!(e, ReaderEvent::Selection { selection: Some(s) } if !s.text.is_empty()))
+            {
+                break 'probe2;
+            }
+        }
+    }
+    assert!(sel.end_handle_drag().unwrap());
+    let (single_again, single_again_page) = laid_out(&sel);
+    assert_eq!(single_again.columns, 1);
+    assert!(present(&sel, &single_again_page));
+    assert!(sel.turn(true).unwrap());
+    let (turned_restored, _) = laid_out(&sel);
+    assert_eq!(turned_restored.columns, 2, "turning from selection fallback restores two pages");
     sel.close_book().unwrap();
     closed(&sel);
 }

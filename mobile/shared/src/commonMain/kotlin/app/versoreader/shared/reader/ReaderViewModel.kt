@@ -1235,11 +1235,13 @@ class ReaderViewModel(
     }
 
     /** Opens the in-book search results screen, covering the page like a sheet. */
-    fun openSearch() {
+    fun openSearch() = openSearch(dismissSelection = true)
+
+    private fun openSearch(dismissSelection: Boolean) {
         if (leaving) return
         val current = _state.value
         if (current.search != null) return
-        annotationController.dismissSelection()
+        if (dismissSelection) annotationController.dismissSelection()
         annotationController.closeMenus()
         activeSearchId = null
         _state.update {
@@ -1316,8 +1318,11 @@ class ReaderViewModel(
         if (leaving) return
         val selection = annotationController.ui.value.selection ?: return
         val query = searchQueryForSelection(selection.text)
-        openSearch()
+        // Start search before clearing selection so two-page fallback stays on
+        // one page instead of relayouting 1 -> 2 -> 1.
+        openSearch(dismissSelection = false)
         submitSearch(query)
+        annotationController.dismissSelection()
     }
 
     /** Opens match [index] of the results, hiding them behind the slim search bar. */
@@ -2090,6 +2095,7 @@ class ReaderViewModel(
         pendingLinkTap = null
         pendingLongPress = null
         cancelTurnWork()
+        if (_state.value.search?.view == ReaderSearchView.Bar) closeSearch()
         val current = _state.value
         if (current.barsVisible || current.sheet != null || current.footnote != null) {
             _state.update { it.copy(barsVisible = false, sheet = null, footnote = null) }
