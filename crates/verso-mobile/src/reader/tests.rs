@@ -245,14 +245,16 @@ fn contrast_redraws_the_page_in_the_same_layout() {
         "pages drawn at the old contrast are dropped"
     );
     assert_eq!(session.state.lock_unpoisoned().cache.generation, layout.generation);
+    // The open's text map can announce the same layout again, with its page
+    // numbers; only another generation is a new layout.
+    let relayout = |event: &ReaderEvent| matches!(event, ReaderEvent::Layout { layout: new } if new.generation != layout.generation);
     let events = wait(&session, |event| match event {
         ReaderEvent::Page { page } => {
             page.page == first.page && page.generation == layout.generation && page.revision > first.revision
         }
-        ReaderEvent::Layout { .. } => true,
-        _ => false,
+        event => relayout(event),
     });
-    assert!(!events.iter().any(|event| matches!(event, ReaderEvent::Layout { .. })), "contrast keeps the layout");
+    assert!(!events.iter().any(relayout), "contrast keeps the layout");
     let page = events
         .iter()
         .rev()
