@@ -5,6 +5,11 @@
 //! layout and the return history stay. The newest request wins; a real
 //! layout, a close or a flush drops older replies.
 //!
+//! Each preview has a generation of its own, never the announced layout's. A
+//! prefetch or a page-text request still queued for that layout is then stale
+//! on the book thread, which skips it; with the same generation it would end
+//! the preview with a full layout in the unsaved settings.
+//!
 //! A book that can't lay out in part replies with a full layout instead
 //! (one with a single section or no cache file). That full layout is
 //! swallowed, the applied settings are laid out again and the book is not
@@ -25,16 +30,29 @@ use crate::settings::TypographySettings;
 #[derive(Default)]
 pub(super) struct Preview {
     /// A preview layout is on the book thread; its reply is awaited.
-    pub(super) sent: Option<u64>,
+    sent: Option<Sent>,
     /// The newest request waiting for `sent`'s reply; older ones are dropped.
-    pub(super) waiting: Option<(u64, Typography)>,
+    waiting: Option<(u64, Typography)>,
     /// The engine holds this typography in partial layout.
-    pub(super) active: bool,
+    active: bool,
     /// The book can't lay out in part: no more previews this session.
-    pub(super) unsupported: bool,
+    unsupported: bool,
+}
+
+/// A preview layout on the book thread.
+struct Sent {
+    /// The request id its `Preview` event carries.
+    id: u64,
+    /// The generation its reply carries.
+    generation: u64,
 }
 
 impl Preview {
+    /// Whether a reply of `generation` answers the sent request.
+    pub(super) fn awaits(&self, generation: u64) -> bool {
+        self.sent.as_ref().is_some_and(|sent| sent.generation == generation)
+    }
+
     /// Drops whatever a preview left. A real layout uses this; `unsupported`
     /// stays, since it is a fact about the book.
     pub(super) fn clear(&mut self) {
@@ -46,7 +64,8 @@ impl Preview {
 
 impl Session {
     /// A preview is laid out, or on its way: page commands must wait, since
-    /// the book thread ends a preview with a full layout when one arrives.
+    /// the book thread skips those of the announced layout until the layout
+    /// after the preview.
     pub(super) fn previewing(&self) -> bool {
         self.preview.sent.is_some() || self.preview.active
     }
@@ -65,8 +84,7 @@ impl Session {
         self.next_preview += 1;
         let id = self.next_preview;
         if self.preview.sent.is_none() {
-            self.preview.sent = Some(id);
-            self.send_preview(typography);
+            self.send_preview(id, typography);
         } else {
             // The newest request replaces an older one still waiting.
             self.preview.waiting = Some((id, typography));
@@ -90,9 +108,11 @@ impl Session {
 
     /// The preview layout for tried text settings: the current page layout,
     /// theme and place, with only the typography unsaved.
-    pub(super) fn send_preview(&mut self, typography: Typography) {
+    fn send_preview(&mut self, id: u64, typography: Typography) {
+        let generation = self.thread.next_generation();
+        self.preview.sent = Some(Sent { id, generation });
         self.send(Command::Layout {
-            generation: self.cache.generation,
+            generation,
             typography,
             page: self.effective_page_layout(),
             colors: theme_colors(self.applied.theme),
@@ -109,15 +129,14 @@ impl Session {
     /// newer one waits, so a steady drag keeps updating; nothing of it enters
     /// the cache or moves the target.
     pub(super) fn receive_preview(&mut self, page: &Arc<Page>) {
-        let Some(id) = self.preview.sent.take() else { return };
+        let Some(Sent { id, .. }) = self.preview.sent.take() else { return };
         self.preview.active = true;
         self.events.push(ReaderEvent::Preview {
             request_id: id,
             pixels: PagePixels { width: self.screen.width, height: self.screen.height, rgba: page.pixels.to_vec() },
         });
         if let Some((next, typography)) = self.preview.waiting.take() {
-            self.preview.sent = Some(next);
-            self.send_preview(typography);
+            self.send_preview(next, typography);
         }
     }
 

@@ -225,8 +225,8 @@ impl Session {
     }
 
     pub(super) fn request_target(&mut self) {
-        // A page asked for now would end a preview with a full layout; the
-        // layout after the preview asks for it again.
+        // The book thread skips a page asked for during a preview; the layout
+        // after the preview asks for it again.
         if self.previewing() {
             return;
         }

@@ -1,6 +1,8 @@
 //! Text previews over the real engine: unsaved typography laid out in part,
 //! stale replies dropped, and the reader left exactly as it was.
 
+use verso_core::document::thread::Command;
+
 use super::tests::{SCREEN, Shelf, closed, flushed, laid_out, present, wait};
 use super::*;
 use crate::settings::TypographySettings;
@@ -76,6 +78,15 @@ fn previews_arrive_in_order_and_a_real_layout_drops_them() {
     // A finished preview is shown though a newer request waits, so a steady
     // drag keeps updating; the newest comes last.
     let older = session.preview_typography(sized(&shelf, -3.0)).unwrap().expect("the book lays out in part");
+    // A prefetch the first preview overtook runs after it, and must not end it
+    // with a full layout.
+    session.state.lock_unpoisoned().send(Command::Page {
+        generation: layout.generation,
+        number: 1,
+        part: 0,
+        dark: false,
+        prefetch: true,
+    });
     let newer = session.preview_typography(sized(&shelf, 3.0)).unwrap().expect("a newer request");
     assert!(newer > older);
     let events =
@@ -113,8 +124,10 @@ fn a_book_that_cant_lay_out_in_part_is_not_previewed() {
 
     let id = session.preview_typography(sized(&shelf, 6.0)).unwrap().expect("the request is made");
     // The fallback full layout is swallowed and the applied one laid out
-    // again: no preview reaches Kotlin and the reader stays put.
-    let events = wait(&session, |event| matches!(event, ReaderEvent::Page { .. }));
+    // again: no preview reaches Kotlin and the reader stays put. The open's
+    // text map can announce the old layout's page again before that.
+    let events =
+        wait(&session, |event| matches!(event, ReaderEvent::Page { page } if page.generation > layout.generation));
     assert!(
         !events.iter().any(|event| matches!(event, ReaderEvent::Preview { request_id, .. } if *request_id == id)),
         "no preview for a book that can't lay out in part"

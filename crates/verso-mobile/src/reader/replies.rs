@@ -39,7 +39,7 @@ impl Session {
             // A preview that had to lay out in full: the book can't lay out
             // in part. It must not move the reader: swallow it (its page is
             // stale by then) and lay the applied settings out again.
-            Reply::Opened { generation, .. } if generation == current && self.preview.sent.is_some() => {
+            Reply::Opened { generation, .. } if self.preview.awaits(generation) => {
                 self.preview_fell_back();
             }
             Reply::Opened {
@@ -144,7 +144,7 @@ impl Session {
                     self.emit_chrome();
                 }
             }
-            Reply::Preview(page) if page.generation == current => {
+            Reply::Preview(page) if self.preview.awaits(page.generation) => {
                 self.receive_preview(&page);
             }
             Reply::Page(page) if page.generation == current => {
@@ -225,9 +225,7 @@ impl Session {
                 }
             }
             // The preview's layout failed: back to the applied settings.
-            Reply::Error { generation, message, jump: None, .. }
-                if generation == current && self.preview.sent.is_some() =>
-            {
+            Reply::Error { generation, message, jump: None, .. } if self.preview.awaits(generation) => {
                 log::error!("text preview: {message}");
                 self.preview_fell_back();
             }
