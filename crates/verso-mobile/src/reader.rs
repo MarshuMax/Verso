@@ -192,6 +192,11 @@ struct Session {
     target: (usize, usize),
     /// The unsaved-text-settings preview, if one was asked for.
     preview: preview::Preview,
+    /// The page a relayout or a new size landed on. While it is the target,
+    /// `anchor` stays the place the reader came to it from: taking each
+    /// layout's own page top would drift back a little with every setting
+    /// tried or rotation.
+    anchor_held: Option<(u64, usize, usize)>,
     /// Counts preview requests, so their events carry the caller's id.
     next_preview: u64,
     /// Where `target` is in the book (basis points of its main pages), so a

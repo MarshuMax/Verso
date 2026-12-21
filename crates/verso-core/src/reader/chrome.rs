@@ -24,16 +24,21 @@ pub fn chapter_range(toc: &[TocEntry], page: usize, pages: usize) -> (usize, usi
     (start, end)
 }
 
-/// Position in the current chapter over screen pages, in basis points.
+/// Position in the current chapter over screen pages that count toward
+/// progress, in basis points. A chapter left out whole counts its own pages.
 /// `page` is raw 0-based; `pages` is the layout's page count.
-pub fn chapter_progress(toc: &[TocEntry], page: usize, pages: usize) -> u32 {
+pub fn chapter_progress(toc: &[TocEntry], hidden: &Hidden, page: usize, pages: usize) -> u32 {
     if pages == 0 {
         return 0;
     }
     let page = page.min(pages.saturating_sub(1));
     let (start, end) = chapter_range(toc, page, pages);
-    let span = end.saturating_sub(start).max(1) as u64;
-    let here = page.saturating_sub(start).saturating_add(1) as u64;
+    let counted = |to: usize| hidden.main_before(to).saturating_sub(hidden.main_before(start));
+    let (here, span) = match counted(end) {
+        0 => (page.saturating_sub(start) + 1, end.saturating_sub(start).max(1)),
+        span => (counted(page + 1), span),
+    };
+    let (here, span) = (here as u64, span as u64);
     ((here * u64::from(WHOLE)) / span).min(u64::from(WHOLE)) as u32
 }
 
@@ -119,21 +124,27 @@ mod tests {
     #[test]
     fn chapter_progress_counts_screen_pages_of_the_current_chapter() {
         let toc = toc();
+        let none = Hidden::none();
         // Chapter one pages 0..20: first page 1/20, last page 20/20.
-        assert_eq!(chapter_progress(&toc, 0, 100), 500);
-        assert_eq!(chapter_progress(&toc, 9, 100), 5_000);
-        assert_eq!(chapter_progress(&toc, 19, 100), 10_000);
+        assert_eq!(chapter_progress(&toc, none, 0, 100), 500);
+        assert_eq!(chapter_progress(&toc, none, 9, 100), 5_000);
+        assert_eq!(chapter_progress(&toc, none, 19, 100), 10_000);
         // Chapter two pages 20..80: page 20 starts 1/60, page 79 is full.
-        assert_eq!(chapter_progress(&toc, 20, 100), 166);
-        assert_eq!(chapter_progress(&toc, 79, 100), 10_000);
+        assert_eq!(chapter_progress(&toc, none, 20, 100), 166);
+        assert_eq!(chapter_progress(&toc, none, 79, 100), 10_000);
         // The last chapter runs to the end of the layout.
-        assert_eq!(chapter_progress(&toc, 80, 100), 500);
+        assert_eq!(chapter_progress(&toc, none, 80, 100), 500);
         // Before the first entry the book stands in, up to the first chapter.
         let late = vec![TocEntry { page: 5, ..toc[0].clone() }];
-        assert_eq!(chapter_progress(&late, 0, 10), 2_000);
+        assert_eq!(chapter_progress(&late, none, 0, 10), 2_000);
         // No contents: the whole book is one chapter.
-        assert_eq!(chapter_progress(&[], 4, 10), 5_000);
-        assert_eq!(chapter_progress(&toc, 0, 0), 0);
+        assert_eq!(chapter_progress(&[], none, 4, 10), 5_000);
+        assert_eq!(chapter_progress(&toc, none, 0, 0), 0);
+        // Left-out pages at a chapter's end don't count: page 9 is its last.
+        let notes = Hidden::default().with_pages(100, std::iter::once(10..20));
+        assert_eq!(chapter_progress(&toc, &notes, 9, 100), 10_000);
+        // A chapter left out whole counts its own pages.
+        assert_eq!(chapter_progress(&toc, &Hidden::default().with_pages(100, std::iter::once(0..20)), 9, 100), 5_000);
     }
 
     #[test]

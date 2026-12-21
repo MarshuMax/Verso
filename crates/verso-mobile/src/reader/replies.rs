@@ -126,6 +126,9 @@ impl Session {
                 self.recount_from(available_before);
                 if numbering_changed {
                     self.announce_numbering();
+                } else if !self.laying_out {
+                    // Ticks and time left come from the text map.
+                    self.emit_chrome();
                 }
             }
             Reply::Preview(page) if page.generation == current => {

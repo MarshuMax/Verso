@@ -106,21 +106,15 @@ impl Session {
         } else if self.applied.page_numbers == PageNumbers::Book
             && let GeneratedPages::Generated(stable) = self.stable_pages()
         {
-            // Generated pages divide the text, not the layout: land at the
-            // start of that page's share of the text, mapped to main pages.
-            let main_total = self.hidden.main_total(self.pages);
-            let index = if stable.length == 0 || main_total == 0 {
-                0
-            } else {
-                let offset = u128::from(number.saturating_sub(1)) * u128::from(stable.chars.max(1));
-                let length = u128::from(stable.length);
-                let scaled = offset * main_total as u128;
-                // The first main page whose start reaches this generated
-                // page's first character, clamped to the book.
-                let index = scaled.div_ceil(length) as usize;
-                index.min(main_total.saturating_sub(1))
-            };
-            return self.hidden.main_page(index.min(main_total.saturating_sub(1)), self.pages);
+            // Generated pages divide all of the book's text, left-out
+            // sections included: land on the first screen page that starts
+            // at or after that page's share of it.
+            if stable.length == 0 {
+                return 0;
+            }
+            let offset = u128::from(number.saturating_sub(1)) * u128::from(stable.chars.max(1));
+            let page = (offset * self.pages as u128).div_ceil(u128::from(stable.length));
+            return (page as usize).min(self.pages.saturating_sub(1));
         }
         self.hidden.main_page((number - 1) as usize, self.pages)
     }
@@ -152,7 +146,7 @@ impl Session {
         let last_main = self.hidden.last_main_page(self.pages);
         let percent = book_percent(page.number, last_main, progress);
         let book_progress = if page.number >= last_main { 10_000 } else { progress.min(10_000) };
-        let chapter_progress = chapter_progress(&self.toc, page.number, self.pages);
+        let chapter_progress = chapter_progress(&self.toc, &self.hidden, page.number, self.pages);
         let offset = self.page_offset(page);
         let (page_label, page_total_label) = {
             let numbering = self.page_numbering();

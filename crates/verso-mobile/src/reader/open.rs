@@ -451,6 +451,7 @@ impl ReaderSession {
             target_share: 0,
             preview: Default::default(),
             next_preview: 0,
+            anchor_held: None,
             pending_page: None,
             announced: None,
             anchor: Default::default(),

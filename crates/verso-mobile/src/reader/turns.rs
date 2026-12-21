@@ -119,13 +119,19 @@ impl Session {
 
     /// The target is drawn: tells Kotlin, and draws the pages beside it.
     pub(super) fn announce(&mut self, page: &Arc<Page>) {
-        self.laying_out = false;
+        let relaid = std::mem::take(&mut self.laying_out) && self.announced.is_some() && !self.fixed;
         self.reopening = false;
         // A last part asked for is now known.
         self.target = (page.number, page.part);
-        self.announced = Some((page.generation, page.number, page.part));
-        self.anchor = page.position.clone();
-        self.anchor_progress = page.progress;
+        let now = (page.generation, page.number, page.part);
+        self.announced = Some(now);
+        if relaid {
+            self.anchor_held = Some(now);
+        } else if self.anchor_held != Some(now) {
+            self.anchor_held = None;
+            self.anchor = page.position.clone();
+            self.anchor_progress = page.progress;
+        }
         let described = self.describe(page);
         self.events.push(ReaderEvent::Page { page: described });
         let numbering_pending = std::mem::take(&mut self.numbering_pending);

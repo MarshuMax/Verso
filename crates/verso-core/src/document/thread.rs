@@ -1301,6 +1301,14 @@ impl EngineLoop {
                 log::warn!("relayout keeps the current place: {e}");
             }
             d.doc().set_typography(&typography, self.dpi, &page, colors.as_ref())?;
+            // The engine carried over the start of the old layout's page, up
+            // to a page before the anchor: go to the anchor itself.
+            if !position.0.is_empty()
+                && let Some(c) = d.cre()
+                && let Err(e) = c.go_to_position(position)
+            {
+                log::warn!("relayout keeps the current place: {e:#}");
+            }
         }
         let layout_ms = layout_started.elapsed().as_millis() as u32;
         if let Some((path, layout, opened_in)) = &mut self.open_book {

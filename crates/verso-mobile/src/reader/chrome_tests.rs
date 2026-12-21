@@ -256,3 +256,49 @@ fn generated_pages_agree_and_keep_the_passage_across_relayout() {
     assert_eq!(landed_chrome.generation, after.generation);
     assert_eq!(landed_chrome.page, after.page, "the anchored passage stayed on this page");
 }
+
+/// Settings tried back and forth, and a rotation there and back, return to
+/// the page they started from: a layout's own page never becomes the place.
+#[test]
+fn trying_layouts_does_not_drift_from_the_passage() {
+    let shelf = Shelf::new(&["reader.epub"]);
+    let session = shelf.open("reader.epub");
+    settle(&session);
+    assert!(session.go_to_page(37).unwrap());
+    let start = last_chrome(&wait(&session, |event| matches!(event, ReaderEvent::Chrome { .. }))).unwrap();
+    let anchor = session.state.lock_unpoisoned().anchor.clone();
+    for size in [16.0, 9.0, 13.0, 21.0, 10.0] {
+        let mut settings = shelf.app.settings().unwrap();
+        let original = settings.typography.size_pt;
+        settings.typography.size_pt = size;
+        shelf.app.update_settings(settings).unwrap();
+        assert!(session.settings_changed().unwrap() || size == original);
+        settle(&session);
+        assert_eq!(session.state.lock_unpoisoned().anchor, anchor, "at {size} pt");
+    }
+    let end = session.state.lock_unpoisoned().target;
+    assert_eq!(end.0 as u32, start.page, "back at the first size, on the first page");
+    // A turn takes the new page as the place again.
+    assert!(session.turn(true).unwrap());
+    wait(&session, |event| matches!(event, ReaderEvent::Page { .. }));
+    assert_ne!(session.state.lock_unpoisoned().anchor, anchor);
+}
+
+/// Generated numbers count left-out text, so Go to must as well.
+#[test]
+fn go_to_a_generated_page_agrees_with_the_footer_when_sections_are_left_out() {
+    let shelf = Shelf::new(&["reader.epub"]);
+    let mut settings = shelf.app.settings().unwrap();
+    settings.page_numbers = PageNumberSource::Book;
+    shelf.app.update_settings(settings).unwrap();
+    let session = shelf.open("reader.epub");
+    let s = settle(&session);
+    let second = s.contents.entries.iter().find(|e| e.title == "Second chapter").unwrap().clone();
+    session.set_section_left_out(second.position, second.level, true).unwrap();
+    wait(&session, |event| matches!(event, ReaderEvent::Contents { contents } if contents.main_pages < s.layout.pages));
+    let target = s.layout.numbered_pages / 3;
+    assert!(session.go_to_numbered_page(target).unwrap());
+    let chrome = last_chrome(&wait(&session, |event| matches!(event, ReaderEvent::Chrome { .. }))).unwrap();
+    let label: u32 = chrome.page_label.parse().unwrap();
+    assert!(label.abs_diff(target) <= 1, "asked for {target}, landed on {label}");
+}
