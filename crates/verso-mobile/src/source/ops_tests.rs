@@ -441,6 +441,11 @@ impl BookSource for FakeProvider {
         }
         let new_id = if state.path_ids { rekey_subtree(&mut state, &document_id) } else { document_id.clone() };
         state.children.get_mut(&to_parent_id).unwrap().push(new_id.clone());
+        // Android's storage provider updates a folder's modified time when it moves.
+        if node.folder {
+            let moved = state.nodes.get_mut(&new_id).expect("moved folder");
+            moved.modified_ms = Some(moved.modified_ms.unwrap_or(0) + 100);
+        }
         let fail_after = state.fail_after_move.contains(&node.name);
         ProviderMutation {
             document_id: (!fail_after).then_some(new_id),
@@ -921,23 +926,25 @@ fn descendant_with_new_bytes(change_ids: bool) {
 fn undo_is_stale_after_target_metadata_changes() {
     let provider = FakeProvider::new();
     let root = provider.add_root("a", full());
-    provider.add_folder(&root, "Old", full());
+    provider.add_folder(&root, "Dest", full());
     provider.add_book(&root, "seed.epub", "reader.epub", full());
     let (_dir, app, library) = setup(provider.clone());
     reconcile(&library, &provider, "a");
     let root_path = root_display(&app);
-    let (change, error) =
-        operation(&library, || library.rename_linked_folder(format!("{root_path}/Old"), "New".into()));
+    let book = linked_index(&app).books[0].clone();
+    let (change, error) = operation(&library, || {
+        library.move_linked_items(vec![LinkedFileTarget::Book { id: book.id.clone() }], format!("{root_path}/Dest"))
+    });
     assert_eq!(error, None);
     let undo_id = change.unwrap().undo.unwrap();
-    provider.set_modified_at("a", &["New"], Some(900));
+    provider.set_modified_at("a", &["Dest", "seed.epub"], Some(900));
     let before = provider.mutations();
     let (change, error) = operation(&library, || library.undo_linked_file_action(undo_id));
     assert_eq!(change, None);
     assert_eq!(error, Some(LinkedFileError::Stale));
     assert_eq!(provider.mutations(), before);
-    assert!(provider.has("a", &["New"]));
-    assert!(!provider.has("a", &["Old"]));
+    assert!(provider.has("a", &["Dest", "seed.epub"]));
+    assert!(!provider.has("a", &["seed.epub"]));
 }
 
 #[test]

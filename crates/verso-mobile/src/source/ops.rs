@@ -132,9 +132,10 @@ fn normalized_mime(mime: Option<&str>) -> Option<String> {
 
 fn same_document_metadata(a: &ProviderDocument, b: &ProviderDocument) -> bool {
     a.folder == b.folder
-        && normalized_size(a.size) == normalized_size(b.size)
-        && normalized_modified(a.modified_ms) == normalized_modified(b.modified_ms)
         && normalized_mime(a.mime_type.as_deref()) == normalized_mime(b.mime_type.as_deref())
+        && (a.folder
+            || (normalized_size(a.size) == normalized_size(b.size)
+                && normalized_modified(a.modified_ms) == normalized_modified(b.modified_ms)))
 }
 
 fn same_linked_metadata(a: &LinkedDocument, b: &LinkedDocument) -> bool {
