@@ -81,6 +81,11 @@ pub struct ReaderLayout {
     pub columns: u32,
     /// A PDF or comic: text settings and themes don't apply.
     pub fixed: bool,
+    /// Active view settings for a fixed-page book; `None` for reflowable books.
+    pub fixed_view: Option<crate::settings::FixedPageView>,
+    /// True when this fixed-page book has its own saved override instead of
+    /// following the shared PDF and comic defaults.
+    pub fixed_customized: bool,
     /// The book turns pages right to left now: its direction override or
     /// its own direction. Page-turn taps, swipes and progress follow this.
     pub rtl: bool,

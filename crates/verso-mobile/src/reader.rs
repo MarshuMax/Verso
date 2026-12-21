@@ -36,6 +36,8 @@ mod chrome_tests;
 mod extras_tests;
 #[cfg(test)]
 mod facing_tests;
+#[cfg(test)]
+mod fixed_tests;
 mod history;
 #[cfg(test)]
 mod history_tests;
@@ -171,6 +173,9 @@ struct Session {
     pdf: Option<PdfView>,
     /// The PDF view in `books/<id>.json`, or queued for it.
     saved_pdf: Option<PdfView>,
+    /// Whether this fixed-page book uses its own saved view override instead
+    /// of the phone's shared PDF and comic defaults.
+    pdf_customized: bool,
     /// This book's reading direction override in `books/<id>.json`; None is Automatic.
     reading_direction: Option<PageProgression>,
     /// The book's own leave-notes-out-of-progress switch; `None` follows the phone default.
@@ -424,6 +429,18 @@ impl ReaderSession {
     /// saves it. True when it changed; a layout event follows when open.
     pub fn set_reading_direction(&self, direction: ReadingDirection) -> Result<bool, MobileError> {
         self.with("ReaderSession::set_reading_direction", |s| s.set_reading_direction(direction))
+    }
+
+    /// Saves a per-book view override for this PDF or comic and lays it out
+    /// again. True when it changed.
+    pub fn set_fixed_view(&self, view: crate::settings::FixedPageView) -> Result<bool, MobileError> {
+        self.with("ReaderSession::set_fixed_view", |s| s.set_fixed_view(view))
+    }
+
+    /// Removes this PDF or comic's per-book view override so it follows the
+    /// shared PDF and comic defaults again (keeping cached auto-crop boxes).
+    pub fn reset_fixed_view(&self) -> Result<bool, MobileError> {
+        self.with("ReaderSession::reset_fixed_view", |s| s.reset_fixed_view())
     }
 
     /// Sets this book's leave-notes-out-of-progress switch, saving it with the

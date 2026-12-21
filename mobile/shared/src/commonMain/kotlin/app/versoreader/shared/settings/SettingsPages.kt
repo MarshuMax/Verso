@@ -6,6 +6,9 @@ import app.versoreader.shared.core.AppearancePalette
 import app.versoreader.shared.core.BookFont
 import app.versoreader.shared.core.CollectionPreviews
 import app.versoreader.shared.core.FOLLOW_PHONE
+import app.versoreader.shared.core.FixedCrop
+import app.versoreader.shared.core.FixedFit
+import app.versoreader.shared.core.FixedPageView
 import app.versoreader.shared.core.LinkedFolder
 import app.versoreader.shared.core.LinkedFolderScan
 import app.versoreader.shared.core.LinkedProblem
@@ -35,6 +38,7 @@ enum class SettingsPage(val id: String) {
     PageLayout("layout"),
     Turns("turns"),
     Screen("screen"),
+    FixedDefaults("fixed-defaults"),
     ReadingDirection("reading-direction"),
     Appearance("appearance"),
     Language("language"),
@@ -325,6 +329,16 @@ internal object SettingIds {
     const val PageAnimation = "page-animation"
     const val KeepScreenOn = "keep-screen-on"
     const val Rotation = "rotation"
+    const val FixedFit = "fixed-fit"
+    const val FixedTrim = "fixed-trim"
+    const val FixedTrimLeft = "fixed-left"
+    const val FixedTrimRight = "fixed-right"
+    const val FixedTrimTop = "fixed-top"
+    const val FixedTrimBottom = "fixed-bottom"
+    const val FixedContrast = "fixed-contrast"
+    const val FixedInvert = "fixed-invert"
+    const val FixedReset = "fixed-reset"
+    const val FixedDefaultsNote = "fixed-defaults-note"
     const val ReadingDirection = "reading-direction"
     const val ReadingDirectionNote = "reading-direction-note"
     const val LineSpacing = "line-spacing"
@@ -535,6 +549,120 @@ private fun Rotation.nameKey(): String = when (this) {
     Rotation.Landscape -> "settings-rotation-landscape"
 }
 
+internal fun FixedFit.settingValue(): String = when (this) {
+    FixedFit.Page -> "page"
+    FixedFit.Width -> "width"
+}
+
+internal fun fixedFitFromSettingValue(value: String): FixedFit? = when (value) {
+    "page" -> FixedFit.Page
+    "width" -> FixedFit.Width
+    else -> null
+}
+
+internal fun FixedFit.nameKey(): String = when (this) {
+    FixedFit.Page -> "settings-fixed-fit-page"
+    FixedFit.Width -> "settings-fixed-fit-width"
+}
+
+internal fun FixedCrop.settingValue(): String = when (this) {
+    FixedCrop.Off -> "off"
+    FixedCrop.Auto -> "auto"
+    FixedCrop.Manual -> "manual"
+}
+
+internal fun fixedCropFromSettingValue(value: String): FixedCrop? = when (value) {
+    "off" -> FixedCrop.Off
+    "auto" -> FixedCrop.Auto
+    "manual" -> FixedCrop.Manual
+    else -> null
+}
+
+internal fun FixedCrop.nameKey(): String = when (this) {
+    FixedCrop.Off -> "settings-fixed-trim-off"
+    FixedCrop.Auto -> "settings-fixed-trim-auto"
+    FixedCrop.Manual -> "settings-fixed-trim-manual"
+}
+
+/** Shared rows for PDF/comic defaults (Settings) and per-book View (reader sheet). */
+fun fixedViewRows(
+    view: FixedPageView,
+    defaults: Boolean,
+    resetEnabled: Boolean = true,
+): List<SettingRow> = buildList {
+    add(
+        SettingChoice(
+            id = SettingIds.FixedFit,
+            name = key("settings-fixed-fit"),
+            options = FixedFit.entries.map { SettingChoiceOption(it.settingValue(), key(it.nameKey())) },
+            selected = view.fit.settingValue(),
+            words = "settings-words-fixed-fit",
+        ),
+    )
+    add(
+        SettingChoice(
+            id = SettingIds.FixedTrim,
+            name = key("settings-fixed-trim"),
+            options = FixedCrop.entries.map { SettingChoiceOption(it.settingValue(), key(it.nameKey())) },
+            selected = view.crop.settingValue(),
+            words = "settings-words-fixed-trim",
+        ),
+    )
+    if (view.crop == FixedCrop.Manual) {
+        val trims = listOf(
+            Triple(SettingIds.FixedTrimLeft, "settings-fixed-trim-left", view.cropLeft),
+            Triple(SettingIds.FixedTrimRight, "settings-fixed-trim-right", view.cropRight),
+            Triple(SettingIds.FixedTrimTop, "settings-fixed-trim-top", view.cropTop),
+            Triple(SettingIds.FixedTrimBottom, "settings-fixed-trim-bottom", view.cropBottom),
+        )
+        for ((id, nameKey, value) in trims) {
+            add(
+                SettingRange(
+                    id = id,
+                    name = key(nameKey),
+                    value = value,
+                    min = 0,
+                    max = 24,
+                    step = 1,
+                    valueKey = "settings-fixed-trim-value",
+                    valueArg = "percent",
+                    words = "settings-words-fixed-trim",
+                ),
+            )
+        }
+    }
+    add(
+        SettingRange(
+            id = SettingIds.FixedContrast,
+            name = key("settings-fixed-contrast"),
+            value = view.contrast,
+            min = 60,
+            max = 180,
+            step = 1,
+            valueKey = "settings-fixed-contrast-value",
+            valueArg = "percent",
+            words = "settings-words-fixed-contrast",
+        ),
+    )
+    add(
+        SettingSwitch(
+            id = SettingIds.FixedInvert,
+            name = key("settings-fixed-invert"),
+            checked = view.invert,
+            words = "settings-words-fixed-invert",
+        ),
+    )
+    add(
+        SettingAction(
+            id = SettingIds.FixedReset,
+            name = key(if (defaults) "settings-fixed-reset-defaults" else "settings-fixed-reset-book"),
+            icon = SettingIcon.Refresh,
+            words = "settings-words-fixed-reset",
+            enabled = resetEnabled,
+        ),
+    )
+}
+
 internal fun TextAlignment.settingValue(): String = when (this) {
     TextAlignment.Book -> "book"
     TextAlignment.Left -> "left"
@@ -653,6 +781,14 @@ fun settingsPage(
         )
         SettingsPage.Screen -> SettingsPageData(
             page, key("settings-page-screen"), settings?.let(::screenRows).orEmpty(),
+        )
+        SettingsPage.FixedDefaults -> SettingsPageData(
+            page,
+            key("settings-fixed-defaults"),
+            settings?.let {
+                fixedViewRows(it.fixedView, defaults = true) +
+                    SettingNote(SettingIds.FixedDefaultsNote, key("settings-fixed-defaults-note"))
+            }.orEmpty(),
         )
         SettingsPage.ReadingDirection -> SettingsPageData(
             page, key("settings-reading-direction"), readingDirectionRows(origin),
@@ -952,6 +1088,18 @@ private fun readingRows(
                 icon = SettingIcon.Smartphone,
                 words = "settings-words-screen",
                 target = SettingsTarget.Page(SettingsPage.Screen),
+            ),
+        )
+        add(
+            SettingPageRow(
+                id = SettingsPage.FixedDefaults.id,
+                name = key("settings-fixed-defaults"),
+                value = SettingText.Combine(
+                    listOf(key(settings.fixedView.fit.nameKey()), key(settings.fixedView.crop.nameKey())),
+                ),
+                icon = SettingIcon.File,
+                words = "settings-words-fixed",
+                target = SettingsTarget.Page(SettingsPage.FixedDefaults),
             ),
         )
         if (origin.fromReader) {

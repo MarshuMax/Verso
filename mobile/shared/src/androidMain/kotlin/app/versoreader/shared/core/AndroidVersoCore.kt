@@ -113,10 +113,15 @@ import uniffi.verso_mobile.TextAlignment as RustTextAlignment
 import uniffi.verso_mobile.Theme as RustTheme
 import uniffi.verso_mobile.TypographySettings as RustTypographySettings
 import uniffi.verso_mobile.Waker
+import uniffi.verso_mobile.FixedCrop as RustFixedCrop
+import uniffi.verso_mobile.FixedFit as RustFixedFit
+import uniffi.verso_mobile.FixedPageLimits as RustFixedPageLimits
+import uniffi.verso_mobile.FixedPageView as RustFixedPageView
 import uniffi.verso_mobile.ReadingReset as RustReadingReset
 import uniffi.verso_mobile.ReadingSettings as RustReadingSettings
 import uniffi.verso_mobile.SettingLimits as RustSettingLimits
 import uniffi.verso_mobile.TextSettingsLimits as RustTextSettingsLimits
+import uniffi.verso_mobile.fixedPageLimits as rustFixedPageLimits
 import uniffi.verso_mobile.resolveLanguage as rustResolveLanguage
 import uniffi.verso_mobile.supportedLocales as rustSupportedLocales
 import uniffi.verso_mobile.textSettingsLimits as rustTextSettingsLimits
@@ -764,6 +769,15 @@ class AndroidVersoCore(
             rustTextSettingsLimits().toModel()
         } catch (e: Exception) {
             VersoLog.e("VersoCore", "text_settings_limits failed: $e")
+            null
+        }
+    }
+
+    override suspend fun fixedPageLimits(): FixedPageLimits? = onDispatcher {
+        try {
+            rustFixedPageLimits().toModel()
+        } catch (e: Exception) {
+            VersoLog.e("VersoCore", "fixed_page_limits failed: $e")
             null
         }
     }
@@ -2100,6 +2114,7 @@ private fun RustPhoneSettings.toModel() = PhoneSettings(
     progressScope = progressScope.toModel(),
     pageNumbers = pageNumbers.toModel(),
     brightness = brightness.toInt(),
+    fixedView = fixedView.toModel(),
 )
 
 private fun PhoneSettings.toRust() = RustPhoneSettings(
@@ -2126,6 +2141,7 @@ private fun PhoneSettings.toRust() = RustPhoneSettings(
     progressScope = progressScope.toRust(),
     pageNumbers = pageNumbers.toRust(),
     brightness = brightness.coerceAtLeast(0).toUInt(),
+    fixedView = fixedView.toRust(),
 )
 
 private fun RustTypographySettings.toModel() = TypographySettings(
@@ -2227,6 +2243,7 @@ private fun RustReadingSettings.toModel() = ReadingSettings(
     skipHidden = skipHidden,
     progressScope = progressScope.toModel(),
     pageNumbers = pageNumbers.toModel(),
+    fixedView = fixedView.toModel(),
 )
 
 private fun ReadingSettings.toRust() = RustReadingSettings(
@@ -2245,6 +2262,48 @@ private fun ReadingSettings.toRust() = RustReadingSettings(
     skipHidden = skipHidden,
     progressScope = progressScope.toRust(),
     pageNumbers = pageNumbers.toRust(),
+    fixedView = fixedView.toRust(),
+)
+
+internal fun RustFixedPageView.toModel() = FixedPageView(
+    fit = when (fit) {
+        RustFixedFit.PAGE -> FixedFit.Page
+        RustFixedFit.WIDTH -> FixedFit.Width
+    },
+    crop = when (crop) {
+        RustFixedCrop.OFF -> FixedCrop.Off
+        RustFixedCrop.AUTO -> FixedCrop.Auto
+        RustFixedCrop.MANUAL -> FixedCrop.Manual
+    },
+    cropLeft = cropLeft.toInt(),
+    cropTop = cropTop.toInt(),
+    cropRight = cropRight.toInt(),
+    cropBottom = cropBottom.toInt(),
+    contrast = contrast.toInt(),
+    invert = invert,
+)
+
+internal fun FixedPageView.toRust() = RustFixedPageView(
+    fit = when (fit) {
+        FixedFit.Page -> RustFixedFit.PAGE
+        FixedFit.Width -> RustFixedFit.WIDTH
+    },
+    crop = when (crop) {
+        FixedCrop.Off -> RustFixedCrop.OFF
+        FixedCrop.Auto -> RustFixedCrop.AUTO
+        FixedCrop.Manual -> RustFixedCrop.MANUAL
+    },
+    cropLeft = cropLeft.coerceAtLeast(0).toUInt(),
+    cropTop = cropTop.coerceAtLeast(0).toUInt(),
+    cropRight = cropRight.coerceAtLeast(0).toUInt(),
+    cropBottom = cropBottom.coerceAtLeast(0).toUInt(),
+    contrast = contrast.coerceAtLeast(0).toUInt(),
+    invert = invert,
+)
+
+private fun RustFixedPageLimits.toModel() = FixedPageLimits(
+    trim = trim.toModel(),
+    contrast = contrast.toModel(),
 )
 
 private fun RustBarSettings.toModel() = BarSettings(

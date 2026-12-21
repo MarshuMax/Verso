@@ -3,6 +3,7 @@ package app.versoreader.shared.settings
 import app.versoreader.shared.core.AppearanceMode
 import app.versoreader.shared.core.AppearancePalette
 import app.versoreader.shared.core.BookFont
+import app.versoreader.shared.core.FixedPageView
 import app.versoreader.shared.core.ParagraphsMode
 import app.versoreader.shared.core.PhoneSettings
 import app.versoreader.shared.core.ReadingReset
@@ -157,3 +158,5 @@ internal fun PhoneSettings.withBookStyles(enabled: Boolean) = copy(typography = 
 internal fun PhoneSettings.withBookMargins(enabled: Boolean) = copy(typography = typography.copy(bookMargins = enabled))
 
 internal fun PhoneSettings.withBrightness(percent: Int) = copy(brightness = percent)
+
+internal fun PhoneSettings.withFixedView(view: FixedPageView) = copy(fixedView = view)

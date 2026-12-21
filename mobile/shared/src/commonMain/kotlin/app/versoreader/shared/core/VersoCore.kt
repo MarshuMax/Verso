@@ -170,6 +170,9 @@ interface VersoCore {
     /** The engine's ranges, steps and fresh-install defaults for the phone's text settings. */
     suspend fun textSettingsLimits(): TextSettingsLimits?
 
+    /** Ranges, steps and defaults for fixed-page (PDF and comic) controls. */
+    suspend fun fixedPageLimits(): FixedPageLimits? = null
+
     /**
      * Resets the reading settings to the fresh-install defaults in one save:
      * Text, both reading papers, brightness, Page layout and the reader's turn

@@ -1390,14 +1390,30 @@ mod tests {
         assert!(!plain.contains("direction"), "{plain}");
         let old: BookState = serde_json::from_str(&plain)?;
         assert_eq!(old.pdf.as_ref().unwrap().direction, None);
-        // An unknown direction (a newer build's value, say) reads as
-        // None (follow ComicInfo) without failing the whole file.
+        // An unknown direction or crop mode (a newer build's value) reads as
+        // None without failing the whole file.
         let future: BookState = serde_json::from_str(
-            r#"{"page":3,"finished":true,"pdf":{"view":"page","crop":true,"direction":"sideways","contrast":0,"boxes":null}}"#,
+            r#"{"page":3,"finished":true,"pdf":{"view":"page","crop":true,"direction":"sideways","crop_mode":"smart","contrast":0,"boxes":null}}"#,
         )?;
         assert_eq!(future.page, 3);
         assert!(future.finished);
         assert_eq!(future.pdf.as_ref().unwrap().direction, None);
+        assert_eq!(future.pdf.as_ref().unwrap().crop_mode, None);
+        assert_eq!(future.pdf.as_ref().unwrap().effective_crop_mode(), crate::document::pdf::CropMode::Auto);
+        // Phone fixed-page fields stay omitted by default and round-trip when set.
+        assert!(!plain.contains("crop_mode") && !plain.contains("manual_crop"));
+        assert!(!plain.contains("contrast_percent") && !plain.contains("invert") && !plain.contains("customized"));
+        let phone = crate::document::pdf::PdfView {
+            crop_mode: Some(crate::document::pdf::CropMode::Manual),
+            manual_crop: Some(crate::document::pdf::ManualCrop { left: 6, top: 8, right: 4, bottom: 10 }),
+            contrast_percent: Some(140),
+            invert: true,
+            customized: true,
+            ..Default::default()
+        };
+        let phone_json = serde_json::to_string(&BookState { pdf: Some(phone.clone()), ..Default::default() })?;
+        let phone_restored: BookState = serde_json::from_str(&phone_json)?;
+        assert_eq!(phone_restored.pdf, Some(phone));
         // A build without the field reads the same file the same way.
         #[derive(serde::Deserialize, PartialEq, Debug)]
         struct OldPdfView {

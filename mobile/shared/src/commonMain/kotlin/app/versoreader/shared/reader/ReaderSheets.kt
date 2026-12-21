@@ -64,6 +64,7 @@ import androidx.compose.ui.unit.dp
 import app.versoreader.shared.design.Layout
 import app.versoreader.shared.core.AnnotationItem
 import app.versoreader.shared.core.ContentsEntry
+import app.versoreader.shared.core.FixedPageView
 import app.versoreader.shared.core.PhoneSettings
 import app.versoreader.shared.core.ReaderContents
 import app.versoreader.shared.core.ReaderLayout
@@ -78,7 +79,19 @@ import app.versoreader.shared.settings.readingTheme
 import app.versoreader.shared.design.VersoRange
 import app.versoreader.shared.design.VersoRow
 import app.versoreader.shared.design.VersoStepper
+import app.versoreader.shared.design.VersoToggle
+import app.versoreader.shared.design.VersoChoices
+import app.versoreader.shared.i18n.LocalStrings
 import app.versoreader.shared.i18n.tr
+import app.versoreader.shared.settings.SettingAction
+import app.versoreader.shared.settings.SettingChoice
+import app.versoreader.shared.settings.SettingIds
+import app.versoreader.shared.settings.SettingRange
+import app.versoreader.shared.settings.SettingSwitch
+import app.versoreader.shared.settings.fixedCropFromSettingValue
+import app.versoreader.shared.settings.fixedFitFromSettingValue
+import app.versoreader.shared.settings.fixedViewRows
+import app.versoreader.shared.settings.resolve
 import app.versoreader.shared.ui.VersoIcons
 import kotlin.math.roundToInt
 
@@ -105,6 +118,8 @@ internal fun ReaderSheetsHost(
     /** A brightness drag step, shown live before the value is saved on release. */
     onBrightnessPreview: (Int) -> Unit,
     onAllSettings: () -> Unit,
+    onFixedViewChange: (FixedPageView) -> Unit,
+    onFixedViewReset: () -> Unit,
     onOpenDirection: () -> Unit,
     onReadingDirection: (ReadingDirection) -> Unit,
     onAnnotationsExport: () -> Unit,
@@ -175,6 +190,13 @@ internal fun ReaderSheetsHost(
                 onBrightnessChange = onBrightnessChange,
                 onBrightnessPreview = onBrightnessPreview,
                 onAllSettings = onAllSettings,
+                onDismiss = onDismiss,
+            )
+            ReaderSheet.View -> ViewSheet(
+                view = state.layout?.fixedView ?: state.settings?.fixedView ?: FixedPageView(),
+                customized = state.layout?.fixedCustomized == true,
+                onChange = onFixedViewChange,
+                onReset = onFixedViewReset,
                 onDismiss = onDismiss,
             )
             ReaderSheet.More -> MoreSheet(
@@ -686,6 +708,93 @@ private fun GoToSheet(
             modifier = Modifier.fillMaxWidth(),
         ) {
             Text(tr("reader-go-to-go"))
+        }
+    }
+}
+
+@Composable
+private fun ViewSheet(
+    view: FixedPageView,
+    customized: Boolean,
+    onChange: (FixedPageView) -> Unit,
+    onReset: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val strings = LocalStrings.current
+    val rows = remember(view, customized) {
+        fixedViewRows(view, defaults = false, resetEnabled = customized)
+    }
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 24.dp)
+            .padding(bottom = 24.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        SheetHeader(tr("settings-fixed-view"), onDismiss)
+        rows.forEach { row ->
+            when (row) {
+                is SettingChoice -> {
+                    val selected = row.options.firstOrNull { it.value == row.selected } ?: row.options.first()
+                    VersoControlLabel(row.name.resolve(strings), Modifier.padding(top = 6.dp))
+                    VersoChoices(
+                        options = row.options,
+                        selected = selected,
+                        label = { it.name.resolve(strings) },
+                        onSelect = { option ->
+                            when (row.id) {
+                                SettingIds.FixedFit -> fixedFitFromSettingValue(option.value)
+                                    ?.let { onChange(view.copy(fit = it)) }
+                                SettingIds.FixedTrim -> fixedCropFromSettingValue(option.value)
+                                    ?.let { onChange(view.copy(crop = it)) }
+                            }
+                        },
+                    )
+                }
+                is SettingRange -> {
+                    VersoRange(
+                        label = row.name.resolve(strings),
+                        value = row.value.toFloat(),
+                        valueRange = row.min.toFloat()..row.max.toFloat(),
+                        step = row.step,
+                        valueText = { current ->
+                            tr(row.valueKey, mapOf(row.valueArg to row.snap(current).toString()))
+                        },
+                        onChange = { current ->
+                            val snapped = row.snap(current)
+                            when (row.id) {
+                                SettingIds.FixedTrimLeft -> onChange(view.copy(cropLeft = snapped))
+                                SettingIds.FixedTrimRight -> onChange(view.copy(cropRight = snapped))
+                                SettingIds.FixedTrimTop -> onChange(view.copy(cropTop = snapped))
+                                SettingIds.FixedTrimBottom -> onChange(view.copy(cropBottom = snapped))
+                                SettingIds.FixedContrast -> onChange(view.copy(contrast = snapped))
+                            }
+                        },
+                    )
+                }
+                is SettingSwitch -> {
+                    VersoToggle(
+                        title = row.name.resolve(strings),
+                        checked = row.checked,
+                        onChange = { checked ->
+                            if (row.id == SettingIds.FixedInvert) {
+                                onChange(view.copy(invert = checked))
+                            }
+                        },
+                    )
+                }
+                is SettingAction -> {
+                    VersoRow(
+                        title = row.name.resolve(strings),
+                        icon = DesignIcons.Refresh,
+                        enabled = row.enabled,
+                        showArrow = false,
+                        onClick = onReset,
+                    )
+                }
+                else -> Unit
+            }
         }
     }
 }

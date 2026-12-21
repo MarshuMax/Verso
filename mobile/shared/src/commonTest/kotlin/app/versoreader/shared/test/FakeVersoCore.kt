@@ -19,6 +19,8 @@ import app.versoreader.shared.core.BookStatus
 import app.versoreader.shared.core.CollectionError
 import app.versoreader.shared.core.CollectionResult
 import app.versoreader.shared.core.CollectionSummary
+import app.versoreader.shared.core.FixedPageLimits
+import app.versoreader.shared.core.FixedPageView
 import app.versoreader.shared.core.HomeSnapshot
 import app.versoreader.shared.core.ImportError
 import app.versoreader.shared.core.ImportResult
@@ -290,6 +292,11 @@ class FakeVersoCore : VersoCore {
 
     override suspend fun textSettingsLimits(): TextSettingsLimits? = textLimits
 
+    override suspend fun fixedPageLimits(): FixedPageLimits = FixedPageLimits(
+        trim = SettingLimits(min = 0, max = 24, step = 1, coarseFrom = 0, coarseStep = 1, default = 4),
+        contrast = SettingLimits(min = 60, max = 180, step = 1, coarseFrom = 0, coarseStep = 1, default = 100),
+    )
+
     /** Resets like Rust: everything the reset covers goes back to the fresh install's. */
     override suspend fun resetReadingSettings(): ReadingReset? {
         val before = phoneSettings
@@ -312,6 +319,7 @@ class FakeVersoCore : VersoCore {
             skipHidden = defaults.skipHidden,
             progressScope = defaults.progressScope,
             pageNumbers = defaults.pageNumbers,
+            fixedView = defaults.fixedView,
         )
         return reset
     }
@@ -343,6 +351,7 @@ class FakeVersoCore : VersoCore {
         restore(current.skipHidden, reset.before.skipHidden, defaults.skipHidden) { phoneSettings = phoneSettings.copy(skipHidden = it) }
         restore(current.progressScope, reset.before.progressScope, defaults.progressScope) { phoneSettings = phoneSettings.copy(progressScope = it) }
         restore(current.pageNumbers, reset.before.pageNumbers, defaults.pageNumbers) { phoneSettings = phoneSettings.copy(pageNumbers = it) }
+        restore(current.fixedView, reset.before.fixedView, defaults.fixedView) { phoneSettings = phoneSettings.copy(fixedView = it) }
         return undone
     }
 
@@ -604,6 +613,7 @@ private fun PhoneSettings.readingSettings() = ReadingSettings(
     skipHidden = skipHidden,
     progressScope = progressScope,
     pageNumbers = pageNumbers,
+    fixedView = fixedView,
 )
 
 private fun defaultPhoneSettings() = PhoneSettings(

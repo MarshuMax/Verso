@@ -12,7 +12,7 @@ use verso_core::reader::PageCache;
 
 use super::types::{ReaderEvent, ReaderLayout, ReaderScreen, ReadingDirection, argb, theme_colors};
 use super::{Phase, Session};
-use crate::settings::{ProgressScope, SettingsFile, Theme};
+use crate::settings::{FixedPageView, ProgressScope, SettingsFile, Theme};
 
 /// Pages the cache has room for: the target and the ones beside it.
 const CACHED_PAGES: usize = 3;
@@ -29,6 +29,7 @@ pub(super) struct TextSettings {
     pub(super) progress_scope: ProgressScope,
     pub(super) page_numbers: PageNumbers,
     pub(super) page_chars: u32,
+    pub(super) fixed_view: FixedPageView,
 }
 
 impl TextSettings {
@@ -40,6 +41,7 @@ impl TextSettings {
             progress_scope: settings.progress_scope,
             page_numbers: settings.page_numbers.into(),
             page_chars: settings.page_chars,
+            fixed_view: settings.fixed_view,
         }
     }
 }
@@ -134,11 +136,69 @@ impl Session {
         page
     }
 
+    /// Saves a per-book view override for this fixed-page book and relayouts.
+    pub(super) fn set_fixed_view(&mut self, view: FixedPageView) -> bool {
+        if self.phase != Phase::Open || !self.fixed {
+            return false;
+        }
+        let next = view.to_pdf_view(self.pdf.as_ref(), true);
+        if self.pdf_customized && self.pdf.as_ref() == Some(&next) {
+            return false;
+        }
+        let fit_changed = self.pdf.as_ref().is_some_and(|old| old.view != next.view);
+        if fit_changed {
+            self.anchor = verso_core::document::pdf::position(self.target.0, 0);
+        }
+        self.pdf_customized = true;
+        self.pdf = Some(next.clone());
+        self.saved_pdf = Some(next.clone());
+        if let Some(writer) = &self.writer {
+            writer.save_pdf_view(next);
+        }
+        self.relayout();
+        true
+    }
+
+    /// Clears this book's view override so it follows the shared defaults again.
+    pub(super) fn reset_fixed_view(&mut self) -> bool {
+        if self.phase != Phase::Open || !self.fixed || !self.pdf_customized {
+            return false;
+        }
+        let cached = verso_core::document::pdf::PdfView {
+            boxes: self.pdf.as_ref().and_then(|p| p.boxes),
+            panels: self.pdf.as_ref().is_some_and(|p| p.panels),
+            direction: self.pdf.as_ref().and_then(|p| p.direction),
+            customized: false,
+            ..Default::default()
+        };
+        let next = self.applied.fixed_view.to_pdf_view(Some(&cached), false);
+        let fit_changed = self.pdf.as_ref().is_some_and(|old| old.view != next.view);
+        if fit_changed {
+            self.anchor = verso_core::document::pdf::position(self.target.0, 0);
+        }
+        self.pdf_customized = false;
+        self.pdf = Some(next);
+        self.saved_pdf = Some(cached.clone());
+        if let Some(writer) = &self.writer {
+            writer.save_pdf_view(cached);
+        }
+        self.relayout();
+        true
+    }
+
     pub(super) fn announce_layout(&mut self) {
         let title = self.metadata.title.trim();
         let black_on_white =
             ThemeColors { text: Color::gray(0), background: Color::gray(255), link: None, override_book: false };
-        let colors = theme_colors(self.applied.theme).filter(|_| !self.fixed).unwrap_or(black_on_white);
+        let white_on_black =
+            ThemeColors { text: Color::gray(255), background: Color::gray(0), link: None, override_book: false };
+        let colors = if self.fixed {
+            if self.pdf.as_ref().is_some_and(|v| v.invert) { white_on_black } else { black_on_white }
+        } else {
+            theme_colors(self.applied.theme).unwrap_or(black_on_white)
+        };
+        let fixed_view =
+            self.fixed.then(|| self.pdf.as_ref().map_or(self.applied.fixed_view, FixedPageView::from_pdf_view));
         let layout = ReaderLayout {
             generation: self.cache.generation,
             title: if title.is_empty() { self.book.title() } else { title.to_owned() },
@@ -148,6 +208,8 @@ impl Session {
             numbered_pages: self.numbered_pages(),
             columns: self.columns,
             fixed: self.fixed,
+            fixed_view,
+            fixed_customized: self.fixed && self.pdf_customized,
             rtl: self.turns_rtl(),
             direction: ReadingDirection::of(self.reading_direction),
             auto_rtl: self.automatic_rtl(),
@@ -244,7 +306,15 @@ impl Session {
         let now = &self.applied;
         let contrast_changed = !self.fixed && now.typography.contrast != before.typography.contrast;
         let moves = if self.fixed {
-            now.page_layout.moves_fixed(&before.page_layout)
+            let fixed_changed = !self.pdf_customized && now.fixed_view != before.fixed_view;
+            if fixed_changed {
+                let next = now.fixed_view.to_pdf_view(self.pdf.as_ref(), false);
+                if self.pdf.as_ref().is_some_and(|old| old.view != next.view) {
+                    self.anchor = verso_core::document::pdf::position(self.target.0, 0);
+                }
+                self.pdf = Some(next);
+            }
+            fixed_changed || now.page_layout.moves_fixed(&before.page_layout)
         } else {
             let rest = Typography { contrast: before.typography.contrast, ..now.typography.clone() };
             let before_two = self.two_pages_for(&before.page_layout, &before.typography);

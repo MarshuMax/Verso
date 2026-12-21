@@ -94,6 +94,7 @@ import app.versoreader.shared.SHORT_MS
 import app.versoreader.shared.STANDARD_MS
 import app.versoreader.shared.core.AnnotationItem
 import app.versoreader.shared.core.ContentsEntry
+import app.versoreader.shared.core.FixedPageView
 import app.versoreader.shared.core.HighlightColor
 import app.versoreader.shared.core.HighlightStyle
 import app.versoreader.shared.core.ReaderChrome
@@ -139,6 +140,9 @@ data class ReaderActions(
     val onContents: () -> Unit,
     val onGoTo: () -> Unit,
     val onSettings: () -> Unit,
+    val onView: () -> Unit = {},
+    val onFixedViewChange: (FixedPageView) -> Unit = {},
+    val onFixedViewReset: () -> Unit = {},
     val onMore: () -> Unit,
     val onDirection: () -> Unit,
     val onSavedPassages: () -> Unit,
@@ -210,10 +214,10 @@ data class ReaderActions(
     val onViewerImageDisposed: (ImageBitmap) -> Unit,
 )
 
-/** The paper the open book is drawn on; fixed pages keep their own white. */
+/** The paper the open book is drawn on; fixed pages follow invert polarity. */
 internal val ReaderUiState.paper: Theme
     get() = if (layout?.fixed == true) {
-        Theme.Light
+        if (layout.fixedView?.invert == true) Theme.Black else Theme.Light
     } else {
         settings?.readingTheme(appDark) ?: if (appDark) Theme.Dark else Theme.Light
     }
@@ -735,6 +739,8 @@ private fun ReaderScreenBody(
                 onBrightnessChange = actions.onBrightnessChange,
                 onBrightnessPreview = { value -> dragBrightness = value },
                 onAllSettings = actions.onAllReadingSettings,
+                onFixedViewChange = actions.onFixedViewChange,
+                onFixedViewReset = actions.onFixedViewReset,
                 onOpenDirection = actions.onDirection,
                 onReadingDirection = actions.onReadingDirection,
                 onAnnotationsExport = actions.onAnnotationsExport,
@@ -1298,35 +1304,65 @@ private fun ReaderBars(
                         IconButton(onClick = actions.onContents, modifier = Modifier.size(48.dp)) {
                             Icon(VersoIcons.List, contentDescription = tr("reader-contents"))
                         }
-                        Surface(
-                            onClick = actions.onSettings,
-                            modifier = Modifier.heightIn(min = 48.dp),
-                            shape = RoundedCornerShape(26.dp),
-                            color = MaterialTheme.colorScheme.primaryContainer,
-                            contentColor = MaterialTheme.colorScheme.primary,
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .padding(horizontal = 15.dp)
-                                    .heightIn(min = 48.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(7.dp),
+                        if (layout?.fixed == true) {
+                            Surface(
+                                onClick = actions.onView,
+                                modifier = Modifier.heightIn(min = 48.dp),
+                                shape = RoundedCornerShape(26.dp),
+                                color = MaterialTheme.colorScheme.primaryContainer,
+                                contentColor = MaterialTheme.colorScheme.primary,
                             ) {
-                                Text(
-                                    text = "Aa",
-                                    style = MaterialTheme.typography.headlineSmall.copy(
-                                        fontFamily = FontFamily.Serif,
-                                        fontWeight = FontWeight.SemiBold,
-                                        fontSize = 20.sp,
-                                        lineHeight = 24.sp,
-                                    ),
-                                )
-                                Text(
-                                    text = tr("settings-text"),
-                                    style = MaterialTheme.typography.labelMedium.copy(
-                                        fontWeight = FontWeight(650),
-                                    ),
-                                )
+                                Row(
+                                    modifier = Modifier
+                                        .padding(horizontal = 15.dp)
+                                        .heightIn(min = 48.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(7.dp),
+                                ) {
+                                    Icon(
+                                        VersoIcons.Maximize,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                    Text(
+                                        text = tr("settings-fixed-view"),
+                                        style = MaterialTheme.typography.labelMedium.copy(
+                                            fontWeight = FontWeight(650),
+                                        ),
+                                    )
+                                }
+                            }
+                        } else {
+                            Surface(
+                                onClick = actions.onSettings,
+                                modifier = Modifier.heightIn(min = 48.dp),
+                                shape = RoundedCornerShape(26.dp),
+                                color = MaterialTheme.colorScheme.primaryContainer,
+                                contentColor = MaterialTheme.colorScheme.primary,
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .padding(horizontal = 15.dp)
+                                        .heightIn(min = 48.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(7.dp),
+                                ) {
+                                    Text(
+                                        text = "Aa",
+                                        style = MaterialTheme.typography.headlineSmall.copy(
+                                            fontFamily = FontFamily.Serif,
+                                            fontWeight = FontWeight.SemiBold,
+                                            fontSize = 20.sp,
+                                            lineHeight = 24.sp,
+                                        ),
+                                    )
+                                    Text(
+                                        text = tr("settings-text"),
+                                        style = MaterialTheme.typography.labelMedium.copy(
+                                            fontWeight = FontWeight(650),
+                                        ),
+                                    )
+                                }
                             }
                         }
                         IconButton(onClick = actions.onSavedPassages, modifier = Modifier.size(48.dp)) {

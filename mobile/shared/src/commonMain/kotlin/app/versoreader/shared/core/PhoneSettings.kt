@@ -45,6 +45,31 @@ enum class ProgressLineMode { Off, Top, Bottom }
 /** Whether the phone progress line fills with the whole book or the current chapter. */
 enum class ProgressScope { Book, Chapter }
 
+/** How a fixed-page book (PDF or comic) fits the screen. */
+enum class FixedFit { Page, Width }
+
+/** How a fixed-page book trims its margins. */
+enum class FixedCrop { Off, Auto, Manual }
+
+/** Shared defaults or one book's view settings for PDFs and comics. */
+data class FixedPageView(
+    val fit: FixedFit = FixedFit.Page,
+    val crop: FixedCrop = FixedCrop.Off,
+    val cropLeft: Int = 4,
+    val cropTop: Int = 4,
+    val cropRight: Int = 4,
+    val cropBottom: Int = 4,
+    /** Contrast percentage (60..180, 100 = unchanged). */
+    val contrast: Int = 100,
+    val invert: Boolean = false,
+)
+
+/** Ranges, steps and defaults for fixed-page controls. */
+data class FixedPageLimits(
+    val trim: SettingLimits,
+    val contrast: SettingLimits,
+)
+
 /** What page numbers the phone shows outside its bars. */
 enum class PageNumberSource { Screen, Book }
 
@@ -158,6 +183,7 @@ data class ReadingSettings(
     val skipHidden: Boolean,
     val progressScope: ProgressScope,
     val pageNumbers: PageNumberSource,
+    val fixedView: FixedPageView = FixedPageView(),
 )
 
 /**
@@ -209,4 +235,6 @@ data class PhoneSettings(
     val pageNumbers: PageNumberSource = PageNumberSource.Screen,
     /** Reading brightness in percent (25–100): the dimmer over the page. */
     val brightness: Int = 100,
+    /** Shared view defaults for PDFs and comics not customized per book. */
+    val fixedView: FixedPageView = FixedPageView(),
 )

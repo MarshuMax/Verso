@@ -46,9 +46,10 @@ pub use reader::{
     SelectionHandleGeometry, SelectionRect, note_limit,
 };
 pub use settings::{
-    AppearanceMode, AppearancePalette, BarItem, BarSettings, CollectionPreviews, PageLayoutSettings, PageNumberSource,
-    ParagraphsMode, PhoneSettings, ProgressLineMode, ProgressScope, ReadingReset, ReadingSettings, Rotation,
-    SettingLimits, TapZone, TextAlignment, TextSettingsLimits, Theme, TypographySettings, text_settings_limits,
+    AppearanceMode, AppearancePalette, BarItem, BarSettings, CollectionPreviews, FixedCrop, FixedFit, FixedPageLimits,
+    FixedPageView, PageLayoutSettings, PageNumberSource, ParagraphsMode, PhoneSettings, ProgressLineMode,
+    ProgressScope, ReadingReset, ReadingSettings, Rotation, SettingLimits, TapZone, TextAlignment, TextSettingsLimits,
+    Theme, TypographySettings, fixed_page_limits, text_settings_limits,
 };
 pub use source::{
     BookSource, DocumentCapabilities, LinkFailure, LinkedDeletePreview, LinkedDocument, LinkedFileChange,

@@ -9,6 +9,9 @@ import app.versoreader.shared.core.BookFont
 import app.versoreader.shared.core.CollectionPreviews
 import app.versoreader.shared.core.EnglishLanguagePlatform
 import app.versoreader.shared.core.FOLLOW_PHONE
+import app.versoreader.shared.core.FixedCrop
+import app.versoreader.shared.core.FixedFit
+import app.versoreader.shared.core.FixedPageView
 import app.versoreader.shared.core.LanguagePlatform
 import app.versoreader.shared.core.PageNumberSource
 import app.versoreader.shared.core.ParagraphsMode
@@ -330,8 +333,15 @@ class SettingsViewModel(
 
     fun setVolumeButtons(enabled: Boolean) = edit { it.withVolumeButtons(enabled) }
 
+    fun resetFixedDefaults() = edit { it.withFixedView(FixedPageView()) }
+
+    fun setFixedView(transform: (FixedPageView) -> FixedPageView) =
+        edit { it.withFixedView(transform(it.fixedView)) }
+
     fun onChoice(rowId: String, value: String) {
         when (rowId) {
+            SettingIds.FixedFit -> fixedFitFromSettingValue(value)?.let { fit -> setFixedView { it.copy(fit = fit) } }
+            SettingIds.FixedTrim -> fixedCropFromSettingValue(value)?.let { crop -> setFixedView { it.copy(crop = crop) } }
             SettingIds.Paper -> themeFromSettingValue(value)?.let(::setTheme)
             SettingIds.PaperDark -> themeFromSettingValue(value)?.let(::setThemeDark)
             SettingIds.AppTheme -> appPaletteFromSettingValue(value)?.let(::setAppPalette)
@@ -383,6 +393,13 @@ class SettingsViewModel(
     }
 
     fun onRange(rowId: String, value: Int) {
+        when (rowId) {
+            SettingIds.FixedTrimLeft -> return setFixedView { it.copy(cropLeft = value.coerceIn(0, 24)) }.let {}
+            SettingIds.FixedTrimRight -> return setFixedView { it.copy(cropRight = value.coerceIn(0, 24)) }.let {}
+            SettingIds.FixedTrimTop -> return setFixedView { it.copy(cropTop = value.coerceIn(0, 24)) }.let {}
+            SettingIds.FixedTrimBottom -> return setFixedView { it.copy(cropBottom = value.coerceIn(0, 24)) }.let {}
+            SettingIds.FixedContrast -> return setFixedView { it.copy(contrast = value.coerceIn(60, 180)) }.let {}
+        }
         val draft = _textDraft.value
         viewModelScope.launch {
             store.edit { it.withTextRange(rowId, value) ?: it }
@@ -415,6 +432,7 @@ class SettingsViewModel(
             SettingIds.Hyphenation -> setHyphenate(value)
             SettingIds.BookStyles -> setBookStyles(value)
             SettingIds.BookMargins -> setBookMargins(value)
+            SettingIds.FixedInvert -> setFixedView { it.copy(invert = value) }
         }
     }
 

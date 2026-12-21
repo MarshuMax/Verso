@@ -349,6 +349,9 @@ fun App(
                             onContents = readerViewModel::openContents,
                             onGoTo = readerViewModel::openGoTo,
                             onSettings = readerViewModel::openSettingsSheet,
+                            onView = readerViewModel::openViewSheet,
+                            onFixedViewChange = readerViewModel::setFixedView,
+                            onFixedViewReset = readerViewModel::resetFixedView,
                             onMore = readerViewModel::openMore,
                             onDirection = readerViewModel::openDirection,
                             onSavedPassages = readerViewModel::openAnnotations,
@@ -697,6 +700,7 @@ fun App(
                                                         SettingIds.DiscoveryRescan -> discoveryViewModel.rescan()
                                                         SettingIds.DiscoveryStop -> discoveryViewModel.stop()
                                                         SettingIds.ResetReading -> settingsViewModel.resetReading()
+                                                        SettingIds.FixedReset -> settingsViewModel.resetFixedDefaults()
                                                     }
                                                 },
                                                 onReconnectFolder = discoveryViewModel::reconnectFolder,

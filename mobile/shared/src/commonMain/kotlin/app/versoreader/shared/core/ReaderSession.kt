@@ -33,6 +33,12 @@ interface ReaderSession {
     /** Chooses this book's reading direction and saves it; a new layout follows. */
     fun setReadingDirection(direction: ReadingDirection)
 
+    /** Saves a per-book view override for this PDF or comic; a new layout follows. */
+    fun setFixedView(view: FixedPageView) {}
+
+    /** Removes this PDF or comic's per-book override so it follows the shared defaults again. */
+    fun resetFixedView() {}
+
     /**
      * Sets this book's leave-notes-out-of-progress switch, saving it with the
      * book. Refused when it would leave no page counting toward progress; fixed
@@ -225,6 +231,10 @@ data class ReaderLayout(
     val columns: Int,
     /** A PDF or comic: text settings and themes don't apply. */
     val fixed: Boolean,
+    /** Active view settings for a fixed-page book; null for reflowable books. */
+    val fixedView: FixedPageView? = null,
+    /** True when this fixed-page book has its own saved override instead of following defaults. */
+    val fixedCustomized: Boolean = false,
     /** The book turns pages right to left now: its direction choice or its own direction. */
     val rtl: Boolean,
     /** The reading direction chosen for this book. */

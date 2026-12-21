@@ -1,6 +1,9 @@
 package app.versoreader.shared.settings
 
 import app.versoreader.shared.core.AppearancePalette
+import app.versoreader.shared.core.FixedCrop
+import app.versoreader.shared.core.FixedFit
+import app.versoreader.shared.core.FixedPageView
 import app.versoreader.shared.core.ImportError
 import app.versoreader.shared.core.LinkedFailure
 import app.versoreader.shared.core.LinkedFolder
@@ -128,14 +131,20 @@ class SettingsPagesTest {
         val app = settingsPage(SettingsPage.Reading, settings)
         val appRows = app.rows.filterIsInstance<SettingPageRow>()
         assertEquals(
-            listOf(SettingsPage.Text.id, SettingsPage.PageLayout.id, SettingsPage.Turns.id, SettingsPage.Screen.id),
+            listOf(
+                SettingsPage.Text.id,
+                SettingsPage.PageLayout.id,
+                SettingsPage.Turns.id,
+                SettingsPage.Screen.id,
+                SettingsPage.FixedDefaults.id,
+            ),
             appRows.map { it.id },
         )
         val turns = appRows.first { it.id == SettingsPage.Turns.id }
         assertEquals(SettingsPage.Turns, (turns.target as SettingsTarget.Page).page)
         assertEquals(SettingIcon.ArrowRight, turns.icon)
         assertEquals("settings-tap-zones-left-handed", (turns.value as SettingText.Key).id)
-        val screen = appRows.last()
+        val screen = appRows.single { it.id == SettingsPage.Screen.id }
         assertEquals(SettingsPage.Screen, (screen.target as SettingsTarget.Page).page)
         assertEquals(SettingIcon.Smartphone, screen.icon)
         assertEquals("settings-page-screen", (screen.name as SettingText.Key).id)
@@ -472,5 +481,59 @@ class SettingsPagesTest {
         ).rows
         // Only brightness reaches PDFs and comics; the note says so.
         assertEquals(listOf(SettingIds.Brightness, SettingIds.TextNote), rows.map { it.id })
+    }
+
+    @Test
+    fun fixedDefaultsAndViewRowsShareControlsAndToggleManualTrims() {
+        val core = FakeVersoCore()
+        val offRows = settingsPage(SettingsPage.FixedDefaults, core.phoneSettings).rows
+        assertEquals(
+            listOf(
+                SettingIds.FixedFit,
+                SettingIds.FixedTrim,
+                SettingIds.FixedContrast,
+                SettingIds.FixedInvert,
+                SettingIds.FixedReset,
+                SettingIds.FixedDefaultsNote,
+            ),
+            offRows.map { it.id },
+        )
+        val manual = FixedPageView(fit = FixedFit.Width, crop = FixedCrop.Manual, contrast = 140, invert = true)
+        val manualRows = fixedViewRows(manual, defaults = false, resetEnabled = false)
+        assertEquals(
+            listOf(
+                SettingIds.FixedFit,
+                SettingIds.FixedTrim,
+                SettingIds.FixedTrimLeft,
+                SettingIds.FixedTrimRight,
+                SettingIds.FixedTrimTop,
+                SettingIds.FixedTrimBottom,
+                SettingIds.FixedContrast,
+                SettingIds.FixedInvert,
+                SettingIds.FixedReset,
+            ),
+            manualRows.map { it.id },
+        )
+        val reset = manualRows.filterIsInstance<SettingAction>().single { it.id == SettingIds.FixedReset }
+        assertEquals("settings-fixed-reset-book", (reset.name as SettingText.Key).id)
+        assertEquals(false, reset.enabled)
+        // None of the text-only controls appear on the fixed view sheet or defaults page.
+        val forbidden = setOf(
+            SettingIds.TextSize,
+            SettingIds.Paper,
+            SettingIds.PaperDark,
+            SettingIds.Typeface,
+            SettingIds.Weight,
+            SettingIds.Alignment,
+            SettingIds.LineSpacing,
+            SettingIds.WordSpacing,
+            SettingIds.Hyphenation,
+            SettingIds.ParagraphStyle,
+            SettingIds.ParagraphSpacing,
+            SettingIds.BookStyles,
+            SettingIds.BookMargins,
+        )
+        assertTrue(manualRows.none { it.id in forbidden })
+        assertTrue(offRows.none { it.id in forbidden })
     }
 }

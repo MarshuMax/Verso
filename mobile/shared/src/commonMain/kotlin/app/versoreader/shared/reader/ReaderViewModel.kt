@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import app.versoreader.shared.core.AnnotationItem
 import app.versoreader.shared.core.ContentsEntry
 import app.versoreader.shared.core.ExclusionChange
+import app.versoreader.shared.core.FixedPageView
 import app.versoreader.shared.core.HighlightColor
 import app.versoreader.shared.core.HighlightStyle
 import app.versoreader.shared.core.LookupError
@@ -104,7 +105,7 @@ data class ReaderNotice(val id: Long, val message: ReaderMessage)
 enum class ReaderExclusionError { RefusedLast, Unavailable }
 
 /** A bottom sheet over the reader page. Annotations opens Contents on its highlights tab. */
-enum class ReaderSheet { Contents, Annotations, GoTo, Settings, More, Direction }
+enum class ReaderSheet { Contents, Annotations, GoTo, Settings, View, More, Direction }
 
 /** A book footnote over its page, with the tapped marker point in page pixels. */
 data class ReaderFootnoteUi(
@@ -1198,6 +1199,22 @@ class ReaderViewModel(
     fun openSettingsSheet() {
         openSheet(ReaderSheet.Settings)
         refreshFonts()
+    }
+
+    fun openViewSheet() {
+        openSheet(ReaderSheet.View)
+    }
+
+    fun setFixedView(view: FixedPageView) {
+        val session = bound ?: return
+        if (leaving || _state.value.layout?.fixed != true) return
+        session.setFixedView(view)
+    }
+
+    fun resetFixedView() {
+        val session = bound ?: return
+        if (leaving || _state.value.layout?.fixed != true) return
+        session.resetFixedView()
     }
 
     fun openMore() = openSheet(ReaderSheet.More)

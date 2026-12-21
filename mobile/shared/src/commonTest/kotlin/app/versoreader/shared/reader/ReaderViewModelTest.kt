@@ -5,6 +5,9 @@ import app.versoreader.shared.core.AnnotationItem
 import app.versoreader.shared.core.AnnotationKind
 import app.versoreader.shared.core.AnnotationsSnapshot
 import app.versoreader.shared.core.ContentsEntry
+import app.versoreader.shared.core.FixedCrop
+import app.versoreader.shared.core.FixedFit
+import app.versoreader.shared.core.FixedPageView
 import app.versoreader.shared.core.HighlightColor
 import app.versoreader.shared.core.HighlightStyle
 import app.versoreader.shared.core.LookupDictionary
@@ -2501,6 +2504,36 @@ class ReaderViewModelTest {
         assertNull(parseGoToInput("51", 50))
         assertNull(parseGoToInput("101%", 50))
         assertNull(parseGoToInput("abc", 50))
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun fixedViewSheetOverridesResetsAndFollowsInvertPolarity() = runTest {
+        val core = FakeVersoCore()
+        val viewModel = ReaderViewModel(core, FakePageDecoder(), FakeSharing())
+        viewModel.open("pdf-book", ReaderScreen(400, 800, 160))
+        advanceUntilIdle()
+        val session = assertNotNull(core.reader.value as? FakeReaderSession)
+        val layout = assertNotNull(session.layout.value)
+        session.layout.value = layout.copy(fixed = true, fixedView = FixedPageView())
+        advanceUntilIdle()
+        assertEquals(Theme.Light, viewModel.state.value.paper)
+
+        viewModel.openViewSheet()
+        assertEquals(ReaderSheet.View, viewModel.state.value.sheet)
+
+        val inverted = FixedPageView(fit = FixedFit.Width, crop = FixedCrop.Manual, contrast = 140, invert = true)
+        viewModel.setFixedView(inverted)
+        advanceUntilIdle()
+        assertEquals(listOf(inverted), session.fixedViewCalls)
+        assertEquals(Theme.Black, viewModel.state.value.paper)
+        assertTrue(viewModel.state.value.layout?.fixedCustomized == true)
+
+        viewModel.resetFixedView()
+        advanceUntilIdle()
+        assertEquals(1, session.resetFixedCalls)
+        assertEquals(Theme.Light, viewModel.state.value.paper)
+        assertEquals(false, viewModel.state.value.layout?.fixedCustomized)
         viewModel.viewModelScope.cancel()
     }
 }

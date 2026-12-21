@@ -71,11 +71,25 @@ impl Session {
                 self.pdf = pdf;
                 self.latch_stable_screen();
                 // The crop computed on the first open, or a corrected view.
-                if let (Some(view), Some(writer)) = (&self.pdf, &self.writer)
-                    && self.saved_pdf.as_ref() != Some(view)
-                {
-                    self.saved_pdf = Some(view.clone());
-                    writer.save_pdf_view(view.clone());
+                // Uncustomized fixed books only cache auto-crop boxes so shared
+                // defaults still apply on later opens.
+                if let (Some(view), Some(writer)) = (&self.pdf, &self.writer) {
+                    if self.pdf_customized {
+                        if self.saved_pdf.as_ref() != Some(view) {
+                            self.saved_pdf = Some(view.clone());
+                            writer.save_pdf_view(view.clone());
+                        }
+                    } else if view.boxes != self.saved_pdf.as_ref().and_then(|s| s.boxes) {
+                        let cached = verso_core::document::pdf::PdfView {
+                            boxes: view.boxes,
+                            panels: view.panels,
+                            direction: view.direction,
+                            customized: false,
+                            ..Default::default()
+                        };
+                        self.saved_pdf = Some(cached.clone());
+                        writer.save_pdf_view(cached);
+                    }
                 }
                 self.rebuild_hidden();
                 self.resolve_annotations();

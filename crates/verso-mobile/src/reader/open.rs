@@ -435,6 +435,7 @@ impl ReaderSession {
             text: None,
             pdf: None,
             saved_pdf: None,
+            pdf_customized: false,
             reading_direction: None,
             hide_notes: None,
             hide_notes_default: false,
@@ -524,13 +525,24 @@ impl Session {
         self.language.detected = saved.language;
         self.hide_notes = saved.hide_notes;
         self.hidden_sections = saved.hidden_sections;
-        self.saved_pdf = saved.pdf.clone();
-        self.pdf = saved.pdf;
         self.reading_direction = saved.reading_direction;
         let settings = self.settings.get();
         self.hide_notes_default = settings.hide_notes;
         self.skip_hidden = settings.skip_hidden;
         self.applied = TextSettings::of(&settings, self.app_dark);
+        self.saved_pdf = saved.pdf.clone();
+        if self.fixed {
+            let customized = saved.pdf.as_ref().is_some_and(|p| p.customized);
+            self.pdf_customized = customized;
+            self.pdf = if customized {
+                saved.pdf
+            } else {
+                Some(self.applied.fixed_view.to_pdf_view(saved.pdf.as_ref(), false))
+            };
+        } else {
+            self.pdf_customized = false;
+            self.pdf = saved.pdf;
+        }
         self.send_open();
         self.opened = self.cache.generation;
     }

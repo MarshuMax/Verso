@@ -426,6 +426,163 @@ impl From<&PageLayout> for PageLayoutSettings {
     }
 }
 
+/// How a fixed-page book (PDF or comic) fits the screen on the phone.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]
+#[serde(rename_all = "snake_case")]
+pub enum FixedFit {
+    #[default]
+    Page,
+    Width,
+}
+
+/// How a fixed-page book trims its margins on the phone.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]
+#[serde(rename_all = "snake_case")]
+pub enum FixedCrop {
+    #[default]
+    Off,
+    Auto,
+    Manual,
+}
+
+/// Shared defaults or one book's view settings for PDFs and comics.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
+#[serde(default)]
+pub struct FixedPageView {
+    pub fit: FixedFit,
+    pub crop: FixedCrop,
+    pub crop_left: u32,
+    pub crop_top: u32,
+    pub crop_right: u32,
+    pub crop_bottom: u32,
+    /// Contrast percentage (`60..=180`, 100 = unchanged).
+    pub contrast: u32,
+    pub invert: bool,
+}
+
+impl Default for FixedPageView {
+    fn default() -> Self {
+        Self {
+            fit: FixedFit::Page,
+            crop: FixedCrop::Off,
+            crop_left: 4,
+            crop_top: 4,
+            crop_right: 4,
+            crop_bottom: 4,
+            contrast: 100,
+            invert: false,
+        }
+    }
+}
+
+impl FixedPageView {
+    pub(crate) fn normalize(self) -> Self {
+        let max_trim = u32::from(verso_core::document::pdf::ManualCrop::MAX_PERCENT);
+        Self {
+            fit: self.fit,
+            crop: self.crop,
+            crop_left: self.crop_left.min(max_trim),
+            crop_top: self.crop_top.min(max_trim),
+            crop_right: self.crop_right.min(max_trim),
+            crop_bottom: self.crop_bottom.min(max_trim),
+            contrast: verso_core::document::pdf::PdfView::CONTRAST_PERCENT.clamp(self.contrast as i32) as u32,
+            invert: self.invert,
+        }
+    }
+
+    pub(crate) fn to_pdf_view(
+        self,
+        existing: Option<&verso_core::document::pdf::PdfView>,
+        customized: bool,
+    ) -> verso_core::document::pdf::PdfView {
+        use verso_core::document::pdf::{CropMode, ManualCrop, PdfView, View};
+        let v = self.normalize();
+        let view = match v.fit {
+            FixedFit::Page => View::Page,
+            FixedFit::Width => View::Width,
+        };
+        let crop_mode = match v.crop {
+            FixedCrop::Off => CropMode::Off,
+            FixedCrop::Auto => CropMode::Auto,
+            FixedCrop::Manual => CropMode::Manual,
+        };
+        PdfView {
+            view,
+            panels: existing.is_some_and(|e| e.panels),
+            crop: v.crop != FixedCrop::Off,
+            direction: existing.and_then(|e| e.direction),
+            contrast: 0,
+            crop_mode: Some(crop_mode),
+            manual_crop: Some(ManualCrop {
+                left: v.crop_left as u8,
+                top: v.crop_top as u8,
+                right: v.crop_right as u8,
+                bottom: v.crop_bottom as u8,
+            }),
+            contrast_percent: Some(v.contrast as u16),
+            invert: v.invert,
+            customized,
+            boxes: existing.and_then(|e| e.boxes),
+        }
+    }
+
+    pub(crate) fn from_pdf_view(pdf: &verso_core::document::pdf::PdfView) -> Self {
+        use verso_core::document::pdf::{CropMode, View};
+        let fit = match pdf.view {
+            View::Width => FixedFit::Width,
+            _ => FixedFit::Page,
+        };
+        let crop = match pdf.effective_crop_mode() {
+            CropMode::Off => FixedCrop::Off,
+            CropMode::Manual => FixedCrop::Manual,
+            CropMode::Auto | CropMode::Unknown => FixedCrop::Auto,
+        };
+        let manual = pdf.effective_manual_crop();
+        Self {
+            fit,
+            crop,
+            crop_left: u32::from(manual.left),
+            crop_top: u32::from(manual.top),
+            crop_right: u32::from(manual.right),
+            crop_bottom: u32::from(manual.bottom),
+            contrast: u32::from(pdf.effective_contrast_percent()),
+            invert: pdf.invert,
+        }
+        .normalize()
+    }
+}
+
+/// Ranges, steps and defaults for fixed-page (PDF and comic) controls.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct FixedPageLimits {
+    pub trim: SettingLimits,
+    pub contrast: SettingLimits,
+}
+
+#[uniffi::export]
+pub fn fixed_page_limits() -> FixedPageLimits {
+    let d = FixedPageView::default();
+    let c = verso_core::document::pdf::PdfView::CONTRAST_PERCENT;
+    FixedPageLimits {
+        trim: SettingLimits {
+            min: 0,
+            max: i32::from(verso_core::document::pdf::ManualCrop::MAX_PERCENT),
+            step: 1,
+            coarse_from: 0,
+            coarse_step: 1,
+            default: d.crop_left as i32,
+        },
+        contrast: SettingLimits {
+            min: c.min,
+            max: c.max,
+            step: c.step,
+            coarse_from: c.coarse_from,
+            coarse_step: c.coarse_step,
+            default: d.contrast as i32,
+        },
+    }
+}
+
 /// The phone settings crossing the bridge.
 #[derive(Clone, Debug, PartialEq, uniffi::Record)]
 pub struct PhoneSettings {
@@ -468,13 +625,15 @@ pub struct PhoneSettings {
     pub page_numbers: PageNumberSource,
     /// Reading brightness in percent (25–100): the dimmer over the page.
     pub brightness: u32,
+    /// Shared view defaults for PDFs and comics not customized per book.
+    pub fixed_view: FixedPageView,
 }
 
 /// The reading settings a Reset covers: the Text settings, the reading paper
 /// for both the app's light and dark modes, brightness, Page layout and the
 /// reader's turn and screen choices. App appearance, language, library, sync
 /// and goal settings are not part of it, and neither are a book's own choices
-/// (direction, exclusions), which live in `books/<id>.json`.
+/// (direction, exclusions, per-book PDF view), which live in `books/<id>.json`.
 #[derive(Clone, Debug, PartialEq, uniffi::Record)]
 pub struct ReadingSettings {
     pub typography: TypographySettings,
@@ -492,6 +651,7 @@ pub struct ReadingSettings {
     pub skip_hidden: bool,
     pub progress_scope: ProgressScope,
     pub page_numbers: PageNumberSource,
+    pub fixed_view: FixedPageView,
 }
 
 /// What a reading-settings reset changed, for Undo: the covered settings as
@@ -523,6 +683,7 @@ impl ReadingSettings {
             skip_hidden: file.skip_hidden,
             progress_scope: file.progress_scope,
             page_numbers: file.page_numbers,
+            fixed_view: file.fixed_view,
         }
     }
 
@@ -580,6 +741,7 @@ impl ReadingSettings {
         restore_field(&mut changed, &mut file.skip_hidden, &self.skip_hidden, &defaults.skip_hidden);
         restore_field(&mut changed, &mut file.progress_scope, &self.progress_scope, &defaults.progress_scope);
         restore_field(&mut changed, &mut file.page_numbers, &self.page_numbers, &defaults.page_numbers);
+        restore_field(&mut changed, &mut file.fixed_view, &self.fixed_view, &defaults.fixed_view);
         changed
     }
 }
@@ -628,6 +790,7 @@ fn apply_reading_defaults(file: &mut SettingsFile) {
     file.skip_hidden = defaults.skip_hidden;
     file.progress_scope = defaults.progress_scope;
     file.page_numbers = defaults.page_numbers;
+    file.fixed_view = defaults.fixed_view;
 }
 
 /// One setting's range, step and fresh-install default.
@@ -690,6 +853,8 @@ pub(crate) struct SettingsFile {
     pub page_layout: PageLayout,
     /// Reading brightness in percent (25–100): the dimmer over the page.
     pub brightness: u32,
+    /// Shared view defaults for PDFs and comics not customized per book.
+    pub fixed_view: FixedPageView,
     pub tap_zones: TapZone,
     pub theme: Theme,
     pub theme_dark: Theme,
@@ -730,6 +895,7 @@ impl Default for SettingsFile {
             typography: Typography { font: DEFAULT_BOOK_FONT.into(), ..Typography::default() },
             page_layout: phone_page_layout(),
             brightness: MAX_BRIGHTNESS,
+            fixed_view: FixedPageView::default(),
             tap_zones: TapZone::default(),
             theme: Theme::Light,
             theme_dark: Theme::Dark,
@@ -792,6 +958,7 @@ impl SettingsFile {
         self.daily_reading_goal_pages = self.daily_reading_goal_pages.min(crate::stats::MAX_GOAL_PAGES);
         self.page_chars = self.page_chars.clamp(MIN_PAGE_CHARS, MAX_PAGE_CHARS);
         self.brightness = BRIGHTNESS.clamp(self.brightness as i32) as u32;
+        self.fixed_view = self.fixed_view.normalize();
         self
     }
 }
@@ -822,6 +989,7 @@ impl From<&SettingsFile> for PhoneSettings {
             progress_scope: settings.progress_scope,
             page_numbers: settings.page_numbers,
             brightness: settings.brightness,
+            fixed_view: settings.fixed_view,
         }
     }
 }
@@ -858,6 +1026,7 @@ impl SettingsFile {
         self.progress_scope = settings.progress_scope;
         self.page_numbers = settings.page_numbers;
         self.brightness = settings.brightness;
+        self.fixed_view = settings.fixed_view;
     }
 }
 
@@ -869,10 +1038,11 @@ const MAX_PAGE_CHARS: u32 = 5_000;
 const BRIGHTNESS: Steps = Steps::new(25, 100, 1);
 const MAX_BRIGHTNESS: u32 = BRIGHTNESS.max as u32;
 
-const KNOWN_KEYS: [&str; 28] = [
+const KNOWN_KEYS: [&str; 29] = [
     "typography",
     "page_layout",
     "brightness",
+    "fixed_view",
     "tap_zones",
     "theme",
     "theme_dark",
@@ -927,6 +1097,7 @@ pub(crate) fn read_settings(path: &std::path::Path) -> anyhow::Result<SettingsFi
                     "typography" => serde_json::from_value(value.clone()).map(|v| settings.typography = v).is_ok(),
                     "page_layout" => serde_json::from_value(value.clone()).map(|v| settings.page_layout = v).is_ok(),
                     "brightness" => serde_json::from_value(value.clone()).map(|v| settings.brightness = v).is_ok(),
+                    "fixed_view" => serde_json::from_value(value.clone()).map(|v| settings.fixed_view = v).is_ok(),
                     "tap_zones" => serde_json::from_value(value.clone()).map(|v| settings.tap_zones = v).is_ok(),
                     "theme" => {
                         let ok = serde_json::from_value(value.clone()).map(|v| settings.theme = v).is_ok();

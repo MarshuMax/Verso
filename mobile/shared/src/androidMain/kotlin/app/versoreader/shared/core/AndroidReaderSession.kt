@@ -59,6 +59,12 @@ internal class AndroidReaderSession(
     override fun setReadingDirection(direction: ReadingDirection) =
         run("set_reading_direction") { it.setReadingDirection(direction.toRust()) }
 
+    override fun setFixedView(view: FixedPageView) =
+        run("set_fixed_view") { it.setFixedView(view.toRust()) }
+
+    override fun resetFixedView() =
+        run("reset_fixed_view") { it.resetFixedView() }
+
     override suspend fun setHideNotes(on: Boolean): ExclusionChange =
         ask("set_hide_notes", ExclusionChange.Unavailable) { it.setHideNotes(on).toModel() }
 
@@ -318,6 +324,8 @@ private fun RustReaderLayout.toModel() = ReaderLayout(
     pages = pages.toInt(),
     columns = columns.toInt(),
     fixed = fixed,
+    fixedView = fixedView?.toModel(),
+    fixedCustomized = fixedCustomized,
     rtl = rtl,
     direction = direction.toModel(),
     autoRtl = autoRtl,

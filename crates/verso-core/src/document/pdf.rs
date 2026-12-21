@@ -165,12 +165,69 @@ impl CropBox {
             .all(|d| d.abs() < SAME_BOX)
     }
     fn valid(self) -> bool {
-        (0.0..1.0).contains(&self.left)
+        self.left.is_finite()
+            && self.top.is_finite()
+            && self.right.is_finite()
+            && self.bottom.is_finite()
+            && (0.0..1.0).contains(&self.left)
             && (0.0..1.0).contains(&self.top)
             && self.right <= 1.0
             && self.bottom <= 1.0
             && self.right > self.left
             && self.bottom > self.top
+    }
+}
+
+/// How a fixed-page book trims its margins.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CropMode {
+    Off,
+    #[default]
+    Auto,
+    Manual,
+    /// A value written by a newer build: reads as unset so an old build keeps
+    /// the book's place and falls back to `PdfView::crop`.
+    #[serde(other)]
+    Unknown,
+}
+
+/// Manual margin trims as integer percentages of each side (`0..=24`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct ManualCrop {
+    pub left: u8,
+    pub top: u8,
+    pub right: u8,
+    pub bottom: u8,
+}
+
+impl Default for ManualCrop {
+    fn default() -> Self {
+        Self { left: 4, top: 4, right: 4, bottom: 4 }
+    }
+}
+
+impl ManualCrop {
+    pub const MAX_PERCENT: u8 = 24;
+
+    pub fn clamped(self) -> Self {
+        Self {
+            left: self.left.min(Self::MAX_PERCENT),
+            top: self.top.min(Self::MAX_PERCENT),
+            right: self.right.min(Self::MAX_PERCENT),
+            bottom: self.bottom.min(Self::MAX_PERCENT),
+        }
+    }
+
+    pub fn to_crop_box(self) -> CropBox {
+        let c = self.clamped();
+        CropBox {
+            left: f32::from(c.left) / 100.0,
+            top: f32::from(c.top) / 100.0,
+            right: 1.0 - f32::from(c.right) / 100.0,
+            bottom: 1.0 - f32::from(c.bottom) / 100.0,
+        }
     }
 }
 
@@ -212,19 +269,92 @@ pub struct PdfView {
     pub direction: Option<crate::library::PageProgression>,
     /// Steps darker (positive) or lighter; see [`PdfView::CONTRAST`].
     pub contrast: i32,
+    /// Explicit crop mode (`Off`, `Auto`, `Manual`). `None` defers to `crop`
+    /// so Kindle files and older saves behave unchanged.
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "lenient_crop_mode")]
+    pub crop_mode: Option<CropMode>,
+    /// Per-side trim percentages when `crop_mode` is `Manual`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub manual_crop: Option<ManualCrop>,
+    /// Percentage contrast (`60..=180`, 100 = normal). When `Some`, overrides
+    /// the step-based `contrast` gamma.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub contrast_percent: Option<u16>,
+    /// Invert rendered page colors and margins (white on black).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub invert: bool,
+    /// True when a phone user customized this book's view instead of
+    /// following the shared PDF and comic defaults.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub customized: bool,
     /// Computed on first open.
     pub boxes: Option<Crop>,
 }
 
 impl Default for PdfView {
     fn default() -> Self {
-        Self { view: View::Page, panels: false, crop: true, direction: None, contrast: 0, boxes: None }
+        Self {
+            view: View::Page,
+            panels: false,
+            crop: true,
+            direction: None,
+            contrast: 0,
+            crop_mode: None,
+            manual_crop: None,
+            contrast_percent: None,
+            invert: false,
+            customized: false,
+            boxes: None,
+        }
     }
 }
 
 impl PdfView {
     /// Gamma 1.25^-3 (lighter) to 1.25^5 (darker).
     pub const CONTRAST: Steps = Steps::new(-3, 5, 1);
+    /// Percentage gamma contrast range (0.60 to 1.80; 100 = unchanged).
+    pub const CONTRAST_PERCENT: Steps = Steps::new(60, 180, 1);
+
+    pub fn effective_crop_mode(&self) -> CropMode {
+        match self.crop_mode {
+            Some(CropMode::Off) => CropMode::Off,
+            Some(CropMode::Auto) => CropMode::Auto,
+            Some(CropMode::Manual) => CropMode::Manual,
+            Some(CropMode::Unknown) | None => {
+                if self.crop {
+                    CropMode::Auto
+                } else {
+                    CropMode::Off
+                }
+            }
+        }
+    }
+
+    pub fn effective_manual_crop(&self) -> ManualCrop {
+        self.manual_crop.unwrap_or_default().clamped()
+    }
+
+    pub fn effective_contrast_percent(&self) -> u16 {
+        let raw = self
+            .contrast_percent
+            .unwrap_or_else(|| (1.25f32.powi(Self::CONTRAST.clamp(self.contrast)) * 100.0).round() as u16);
+        Self::CONTRAST_PERCENT.clamp(i32::from(raw)) as u16
+    }
+}
+
+/// `PdfView::crop_mode` as read: anything but a known mode reads as `None`
+/// (defer to `crop`), so a newer build's value never fails `books/<id>.json`.
+fn lenient_crop_mode<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<CropMode>, D::Error> {
+    #[derive(serde::Deserialize)]
+    #[serde(untagged)]
+    enum Mode {
+        Known(CropMode),
+        Other(serde::de::IgnoredAny),
+    }
+    Ok(match <Mode as serde::Deserialize<'_>>::deserialize(d)? {
+        Mode::Known(CropMode::Unknown) | Mode::Other(_) => None,
+        Mode::Known(mode) => Some(mode),
+    })
 }
 
 /// `PdfView::direction` as read: anything but a known progression reads
@@ -284,30 +414,42 @@ pub fn page_parts(
     let (pw, ph) = size;
     let b = crop.filter(|b| b.valid()).unwrap_or(CropBox { left: 0.0, top: 0.0, right: 1.0, bottom: 1.0 });
     let (x0, y0, bw, bh) = (b.left * pw, b.top * ph, (b.right - b.left) * pw, (b.bottom - b.top) * ph);
-    if !(bw > 0.0 && bh > 0.0) || vw <= 0 || vh <= 0 {
+    if !pw.is_finite()
+        || !ph.is_finite()
+        || !bw.is_finite()
+        || !bh.is_finite()
+        || !(bw > 0.0 && bh > 0.0)
+        || vw <= 0
+        || vh <= 0
+    {
         return vec![Part { scale: 1.0, src: Rect::new(0, 0, 1, 1), at: Point::default() }];
     }
-    let round = |v: f32| v.round() as i32;
+    let clamp_i32 = |v: f64| v.round().clamp((i32::MIN / 2) as f64, (i32::MAX / 2) as f64) as i32;
+    let round = |v: f32| clamp_i32(f64::from(v));
     if !panels.is_empty() {
-        let whole = (vw as f32 / bw).min(vh as f32 / bh);
+        let whole = (vw as f64 / bw as f64).min(vh as f64 / bh as f64);
         return panels
             .iter()
+            .filter(|p| p.valid())
             .map(|p| {
-                let (px0, py0) = (p.left * pw, p.top * ph);
-                let (pbw, pbh) = ((p.right - p.left) * pw, (p.bottom - p.top) * ph);
+                let (px0, py0) = (f64::from(p.left) * f64::from(pw), f64::from(p.top) * f64::from(ph));
+                let (pbw, pbh) =
+                    (f64::from(p.right - p.left) * f64::from(pw), f64::from(p.bottom - p.top) * f64::from(ph));
                 // No floor at `whole`: a panel inside the cropped page fits at
                 // least that large anyway, and one bleeding past the crop
                 // (taken from other pages) must fit whole, not be cut off.
-                let scale = (vw as f32 / pbw).min(vh as f32 / pbh).min(whole * MAX_PANEL_ZOOM);
-                let (w, h) = (round(pbw * scale).clamp(1, vw), round(pbh * scale).clamp(1, vh));
-                let src = Rect::new(round(px0 * scale), round(py0 * scale), w, h);
-                Part { scale, src, at: Point::new((vw - w) / 2, (vh - h) / 2) }
+                let scale64 = (vw as f64 / pbw).min(vh as f64 / pbh).min(whole * f64::from(MAX_PANEL_ZOOM));
+                let scale = if scale64.is_finite() && scale64 > 0.0 { scale64 } else { 1.0 };
+                let (w, h) = (clamp_i32(pbw * scale).clamp(1, vw), clamp_i32(pbh * scale).clamp(1, vh));
+                let src = Rect::new(clamp_i32(px0 * scale), clamp_i32(py0 * scale), w, h);
+                Part { scale: scale as f32, src, at: Point::new((vw - w) / 2, (vh - h) / 2) }
             })
             .collect();
     }
     match view {
         View::Page | View::Unknown => {
-            let scale = (vw as f32 / bw).min(vh as f32 / bh);
+            let scale64 = (vw as f64 / bw as f64).min(vh as f64 / bh as f64);
+            let scale = if scale64.is_finite() && scale64 > 0.0 { scale64 as f32 } else { 1.0 };
             let (w, h) = (round(bw * scale).clamp(1, vw), round(bh * scale).clamp(1, vh));
             let src = Rect::new(round(x0 * scale), round(y0 * scale), w, h);
             vec![Part { scale, src, at: Point::new((vw - w) / 2, (vh - h) / 2) }]
@@ -317,7 +459,8 @@ pub fn page_parts(
             .iter()
             .map(|c| {
                 let (cx0, cy0, cw, ch) = (c.left * pw, c.top * ph, (c.right - c.left) * pw, (c.bottom - c.top) * ph);
-                let scale = (vw as f32 / cw).min(vh as f32 / ch);
+                let scale64 = (vw as f64 / cw as f64).min(vh as f64 / ch as f64);
+                let scale = if scale64.is_finite() && scale64 > 0.0 { scale64 as f32 } else { 1.0 };
                 let (w, h) = (round(cw * scale).clamp(1, vw), round(ch * scale).clamp(1, vh));
                 let src = Rect::new(round(cx0 * scale), round(cy0 * scale), w, h);
                 Part { scale, src, at: Point::new((vw - w) / 2, (vh - h) / 2) }
@@ -370,14 +513,20 @@ const MAX_SLICES: i32 = 256;
 /// viewport-high slices that overlap by `OVERLAP`, the last one aligned to
 /// the box's bottom. A box shorter than the viewport is one part, centred.
 fn slices(x0: f32, y0: f32, bw: f32, bh: f32, (vw, vh): (i32, i32)) -> Vec<Part> {
-    let scale = vw as f32 / bw;
-    let (x, top, height) = (x0 * scale, y0 * scale, (bh * scale).round() as i32);
-    let src = |y: i32, h: i32| Rect::new(x.round() as i32, top.round() as i32 + y, vw, h);
+    let scale64 = vw as f64 / bw as f64;
+    if !scale64.is_finite() || scale64 <= 0.0 {
+        return vec![Part { scale: 1.0, src: Rect::new(0, 0, 1, 1), at: Point::default() }];
+    }
+    let scale = scale64 as f32;
+    let clamp_i32 = |v: f64| v.round().clamp((i32::MIN / 2) as f64, (i32::MAX / 2) as f64) as i32;
+    let (x, top) = (clamp_i32(f64::from(x0) * scale64), clamp_i32(f64::from(y0) * scale64));
+    let height = (f64::from(bh) * scale64).round().clamp(1.0, (i32::MAX / 2) as f64) as i32;
+    let src = |y: i32, h: i32| Rect::new(x, top.saturating_add(y), vw, h);
     if height <= vh {
         return vec![Part { scale, src: src(0, height.max(1)), at: Point::new(0, (vh - height) / 2) }];
     }
     let step = (vh - (vh as f32 * OVERLAP).round() as i32).max(1);
-    let count = (((height as i64 - vh as i64 + step as i64 - 1) / step as i64 + 1).min(MAX_SLICES as i64)) as i32;
+    let count = (((height as i64 - vh as i64 + step as i64 - 1) / step as i64 + 1).clamp(1, MAX_SLICES as i64)) as i32;
     (0..count)
         .map(|i| {
             let y = if i + 1 == count { height - vh } else { i * step };
@@ -412,18 +561,42 @@ pub fn viewport(width: u32, height: u32, dpi: u32, layout: &PageLayout) -> Rect 
     Rect::new(0, top, w, h - top - bottom)
 }
 
-/// Fills `out` (rows of `stride` bytes) with white, except the `w` × `h`
-/// bytes from byte `x` of row `y`.
-fn fill_around(out: &mut [u8], stride: usize, (x, y): (usize, usize), (w, h): (usize, usize)) {
-    let (above, rest) = out.split_at_mut((y * stride).min(out.len()));
-    above.fill(255);
-    for row in rest.chunks_mut(stride).take(h) {
-        let (start, end) = (x.min(row.len()), (x + w).min(row.len()));
-        row[..start].fill(255);
-        row[end..].fill(255);
+/// Fills `out` (rows of `stride` bytes, `n` bytes per pixel) with `margin`,
+/// except the `w` × `h` bytes from byte `x` of row `y`. RGBA keeps alpha opaque.
+fn fill_around(out: &mut [u8], stride: usize, n: usize, (x, y): (usize, usize), (w, h): (usize, usize), margin: u8) {
+    let fill_slice = |slice: &mut [u8]| {
+        if margin == 255 || n != 4 {
+            slice.fill(margin);
+        } else {
+            for px in slice.as_chunks_mut::<4>().0 {
+                px[0] = margin;
+                px[1] = margin;
+                px[2] = margin;
+                px[3] = 255;
+            }
+        }
+    };
+    let (above, rest) = out.split_at_mut(y.saturating_mul(stride).min(out.len()));
+    if margin == 255 || n != 4 {
+        above.fill(margin);
+    } else {
+        for row in above.chunks_mut(stride) {
+            fill_slice(row);
+        }
     }
-    let below = ((y + h) * stride).min(out.len());
-    out[below..].fill(255);
+    for row in rest.chunks_mut(stride).take(h) {
+        let (start, end) = (x.min(row.len()), x.saturating_add(w).min(row.len()));
+        fill_slice(&mut row[..start]);
+        fill_slice(&mut row[end..]);
+    }
+    let below = y.saturating_add(h).saturating_mul(stride).min(out.len());
+    if margin == 255 || n != 4 {
+        out[below..].fill(margin);
+    } else {
+        for row in out[below..].chunks_mut(stride) {
+            fill_slice(row);
+        }
+    }
 }
 
 /// Maps the colour channels of `n`-byte pixels (gray, or RGB before a
@@ -453,7 +626,13 @@ fn flip_rgb(line: &mut [u8]) {
 /// scaled down to fit both rather than cut off. The page fills the size
 /// to within half a pixel each way.
 fn sample_size((pw, ph): (f32, f32), width: f32) -> (f32, i32, i32) {
+    if !pw.is_finite() || !ph.is_finite() || pw <= 0.0 || ph <= 0.0 || !width.is_finite() || width <= 0.0 {
+        return (1.0, 1, 1);
+    }
     let scale = (width.min(SAMPLE_MAX_ROWS as f32) / pw).min(SAMPLE_MAX_ROWS as f32 / ph);
+    if !scale.is_finite() || scale <= 0.0 {
+        return (1.0, 1, 1);
+    }
     (
         scale,
         ((pw * scale).round() as i32).clamp(1, SAMPLE_MAX_ROWS),
@@ -750,9 +929,15 @@ impl Pdf {
         offset: usize,
         stride: usize,
     ) -> Result<bool> {
+        ensure!(scale.is_finite() && scale > 0.0, "invalid render scale");
         ensure!(src.w > 0 && src.h > 0, "empty part");
-        let end = offset + (src.h as usize - 1) * stride + src.w as usize * n;
-        ensure!(end <= out.len() && stride >= src.w as usize * n, "part outside the page buffer");
+        let row_bytes = (src.w as usize).checked_mul(n).context("part width overflow")?;
+        let end = (src.h as usize - 1)
+            .checked_mul(stride)
+            .and_then(|rows| rows.checked_add(row_bytes))
+            .and_then(|size| offset.checked_add(size))
+            .context("part size overflow")?;
+        ensure!(end <= out.len() && stride >= row_bytes, "part outside the page buffer");
         let mut images = 0;
         // SAFETY: the rectangle's rows lie inside `out`, checked above.
         let code = unsafe {
@@ -955,12 +1140,13 @@ pub fn info(path: &Path, noun: &str) -> Result<Info> {
 pub fn cover(path: &Path, width: u32, height: u32, fill: bool) -> Result<(u32, u32, Vec<u8>)> {
     let pdf = Pdf::open(path, LIBRARY_STORE_BYTES)?;
     let (pw, ph) = pdf.page_size(0)?;
-    ensure!(pw > 0.0 && ph > 0.0, "page 1 has no size");
+    ensure!(pw.is_finite() && ph.is_finite() && pw > 0.0 && ph > 0.0, "page 1 has no size");
     let found = pdf.content_box(0, (pw, ph), &mut Vec::new())?;
     let b = book_crop(1, &[(0, found)]).odd.unwrap_or(CropBox { left: 0.0, top: 0.0, right: 1.0, bottom: 1.0 });
     let (bw, bh) = ((b.right - b.left) * pw, (b.bottom - b.top) * ph);
     let (sx, sy) = (width as f32 / bw, height as f32 / bh);
     let scale = if fill { sx.max(sy) } else { sx.min(sy) };
+    ensure!(scale.is_finite() && scale > 0.0, "page 1 has invalid scale");
     let w = ((bw * scale).round() as u32).clamp(1, width);
     let h = ((bh * scale).round() as u32).clamp(1, height);
     // Fill's overflow is cut off centred.
@@ -1061,6 +1247,8 @@ impl PdfDocument {
         ensure!(pages > 0, "The PDF has no pages");
         let mut view = view.unwrap_or_default();
         view.contrast = PdfView::CONTRAST.clamp(view.contrast);
+        view.contrast_percent = view.contrast_percent.map(|p| PdfView::CONTRAST_PERCENT.clamp(i32::from(p)) as u16);
+        view.manual_crop = view.manual_crop.map(ManualCrop::clamped);
         let mut d = Self {
             pdf,
             pages,
@@ -1086,8 +1274,8 @@ impl PdfDocument {
             // The metadata `Reply::Opened` carries anyway, read once.
             d.comic_rtl = Document::metadata(&mut d).page_progression;
         }
-        d.set_contrast(d.view.contrast);
-        if d.view.boxes.is_none_or(|c| c.pages != pages) {
+        d.rebuild_gamma();
+        if d.view.effective_crop_mode() == CropMode::Auto && d.view.boxes.is_none_or(|c| c.pages != pages) {
             let started = Instant::now();
             d.view.boxes = Some(d.compute_crop(near.min(pages - 1)));
             log::info!("pdf crop {:?} in {:?}", d.view.boxes, started.elapsed());
@@ -1121,13 +1309,34 @@ impl PdfDocument {
         if view.boxes.is_none_or(|c| c.pages != self.pages) {
             view.boxes = self.view.boxes;
         }
-        let contrast = view.contrast;
+        view.contrast = PdfView::CONTRAST.clamp(view.contrast);
+        view.contrast_percent = view.contrast_percent.map(|p| PdfView::CONTRAST_PERCENT.clamp(i32::from(p)) as u16);
+        view.manual_crop = view.manual_crop.map(ManualCrop::clamped);
         self.view = view;
-        self.set_contrast(contrast);
+        self.rebuild_gamma();
+        if self.view.effective_crop_mode() == CropMode::Auto && self.view.boxes.is_none_or(|c| c.pages != self.pages) {
+            let started = Instant::now();
+            self.view.boxes = Some(self.compute_crop(self.page.min(self.pages - 1)));
+            log::info!("pdf crop {:?} in {:?}", self.view.boxes, started.elapsed());
+        }
         if panels_changed {
             self.part = 0;
         }
         self.part();
+    }
+
+    fn rebuild_gamma(&mut self) {
+        let gamma = match self.view.contrast_percent {
+            Some(pct) => {
+                let p = PdfView::CONTRAST_PERCENT.clamp(i32::from(pct)) as u16;
+                (p != 100).then_some(f32::from(p) / 100.0)
+            }
+            None => {
+                let c = PdfView::CONTRAST.clamp(self.view.contrast);
+                (c != 0).then(|| 1.25f32.powi(c))
+            }
+        };
+        self.gamma = gamma.map(|g| std::array::from_fn(|v| (255.0 * (v as f32 / 255.0).powf(g)).round() as u8));
     }
 
     fn compute_crop(&mut self, near: usize) -> Crop {
@@ -1148,11 +1357,12 @@ impl PdfDocument {
             return Ok(size);
         }
         let size = match self.pdf.page_size(page)? {
-            (w, h) if w > 0.0 && h > 0.0 => (w, h),
-            // A comic page whose image MuPDF can't load has no size: it
-            // shows blank, filling the viewport, rather than failing.
+            (w, h) if w.is_finite() && h.is_finite() && w > 0.0 && h > 0.0 => (w, h),
+            // A comic page whose image MuPDF can't load (or a malformed PDF
+            // MediaBox) has no valid size: it shows blank, filling the
+            // viewport, rather than failing.
             _ => {
-                log::warn!("pdf: page {} has no size", page + 1);
+                log::warn!("pdf: page {} has no valid size", page + 1);
                 (self.viewport.w.max(1) as f32, self.viewport.h.max(1) as f32)
             }
         };
@@ -1237,9 +1447,13 @@ impl PdfDocument {
         Ok(parts)
     }
 
-    /// Page `page`'s crop box when Crop margins is on.
+    /// Page `page`'s crop box in the active crop mode.
     fn crop(&self, page: usize) -> Option<CropBox> {
-        if self.view.crop { self.view.boxes.and_then(|c| c.for_page(page)) } else { None }
+        match self.view.effective_crop_mode() {
+            CropMode::Off => None,
+            CropMode::Auto | CropMode::Unknown => self.view.boxes.and_then(|c| c.for_page(page)),
+            CropMode::Manual => Some(self.view.effective_manual_crop().to_crop_box()),
+        }
     }
 
     /// Moves to part `part` of page `page` (both clamped);
@@ -1340,14 +1554,37 @@ impl PdfDocument {
         ensure!(stride >= screen_w * n && out.len() >= stride * screen_h, "page buffer too small");
         let (index, _) = self.part();
         let part = self.parts(self.page)?[index];
+        ensure!(
+            part.scale.is_finite()
+                && part.scale > 0.0
+                && part.src.w > 0
+                && part.src.h > 0
+                && part.src.w <= self.viewport.w
+                && part.src.h <= self.viewport.h,
+            "part outside viewport"
+        );
         let (x, y) = (self.viewport.x + part.at.x, self.viewport.y + part.at.y);
-        ensure!(x >= 0 && y >= 0, "part outside the screen");
+        ensure!(
+            x >= 0
+                && y >= 0
+                && x.saturating_add(part.src.w) <= self.screen.0 as i32
+                && y.saturating_add(part.src.h) <= self.screen.1 as i32,
+            "part outside the screen"
+        );
         let offset = y as usize * stride + x as usize * n;
+        let flip = if (dark && self.comic) ^ self.view.invert { 0xff } else { 0 };
+        let margin = if self.view.invert { 0 } else { 255 };
         // MuPDF clears the part itself.
-        fill_around(out, stride, (x as usize * n, y as usize), (part.src.w as usize * n, part.src.h as usize));
+        fill_around(
+            out,
+            stride,
+            n,
+            (x as usize * n, y as usize),
+            (part.src.w as usize * n, part.src.h as usize),
+            margin,
+        );
         let images = self.pdf.render(self.page, part.scale, part.src, n, out, offset, stride)?;
         self.images.insert(self.page, images);
-        let flip = if dark && self.comic { 0xff } else { 0 };
         // Pictures on a gray screen are dithered to the panel's grays (the
         // whole part: MuPDF only says whether the page drew any).
         let dither = images && n == 1;
@@ -1569,11 +1806,9 @@ impl Document for PdfDocument {
     }
 
     fn set_contrast(&mut self, contrast: i32) {
+        self.view.contrast_percent = None;
         self.view.contrast = PdfView::CONTRAST.clamp(contrast);
-        self.gamma = (self.view.contrast != 0).then(|| {
-            let g = 1.25f32.powi(self.view.contrast);
-            std::array::from_fn(|v| (255.0 * (v as f32 / 255.0).powf(g)).round() as u8)
-        });
+        self.rebuild_gamma();
     }
 
     fn contrast(&self) -> i32 {
@@ -2355,5 +2590,134 @@ mod tests {
         flip_rgb(&mut fast);
         apply_table(&mut slow, 4, &table);
         assert_eq!(fast, slow);
+    }
+
+    #[test]
+    fn manual_crop_bounds_contrast_percent_and_invert() {
+        let (w, h) = (600usize, 800usize);
+        let mut d = open("text.pdf", View::Page, (w as u32, h as u32));
+        let whole_part = d.parts(0).unwrap()[0];
+
+        // Off mode shows the whole uncropped page and skips auto boxes.
+        d.set_view(PdfView { crop: false, crop_mode: Some(CropMode::Off), ..d.view().clone() });
+        assert_eq!(d.crop(0), None);
+        assert_eq!(d.parts(0).unwrap()[0].src, {
+            let uncropped = page_parts(d.size(0).unwrap(), None, View::Page, &[], false, (d.viewport.w, d.viewport.h));
+            uncropped[0].src
+        });
+
+        // Manual crop clamps oversized inputs to MAX_PERCENT (24%) so at least 52% remains.
+        let huge = ManualCrop { left: 90, top: 80, right: 90, bottom: 80 };
+        let clamped = huge.clamped();
+        assert_eq!(clamped, ManualCrop { left: 24, top: 24, right: 24, bottom: 24 });
+        let box_clamped = huge.to_crop_box();
+        assert!(box_clamped.valid());
+        near(box_clamped.left, 0.24, "manual left");
+        near(box_clamped.right, 0.76, "manual right");
+
+        d.set_view(PdfView {
+            crop: true,
+            crop_mode: Some(CropMode::Manual),
+            manual_crop: Some(ManualCrop { left: 10, top: 15, right: 5, bottom: 10 }),
+            ..d.view().clone()
+        });
+        let manual_box = d.crop(0).unwrap();
+        near(manual_box.left, 0.10, "left");
+        near(manual_box.top, 0.15, "top");
+        near(manual_box.right, 0.95, "right");
+        near(manual_box.bottom, 0.90, "bottom");
+
+        // Auto crop lazily computes boxes when switching back from Off/Manual.
+        let mut fresh = PdfDocument::open(
+            &Path::new(FIXTURES).join("text.pdf"),
+            (w as u32, h as u32),
+            150,
+            &PageLayout::default(),
+            Some(PdfView { crop: false, crop_mode: Some(CropMode::Off), ..PdfView::default() }),
+            0,
+        )
+        .unwrap();
+        assert!(fresh.view().boxes.is_none(), "Off mode skips sampling on open");
+        fresh.set_view(PdfView { crop: true, crop_mode: Some(CropMode::Auto), ..fresh.view().clone() });
+        assert!(fresh.view().boxes.is_some_and(|b| b.odd.is_some()));
+        let _ = whole_part;
+
+        // Contrast percent clamps to 60..=180 and darkens faint text; set_contrast clears it.
+        d.set_view(PdfView {
+            crop: false,
+            crop_mode: Some(CropMode::Off),
+            contrast_percent: Some(100),
+            ..d.view().clone()
+        });
+        let mut normal = vec![0u8; w * h * 4];
+        d.draw_rgba(&mut normal, w * 4, false).unwrap();
+        d.set_view(PdfView { contrast_percent: Some(300), ..d.view().clone() });
+        assert_eq!(d.view().contrast_percent, Some(180));
+        let mut high = vec![0u8; w * h * 4];
+        d.draw_rgba(&mut high, w * 4, false).unwrap();
+        let ink = |px: &[u8]| px.as_chunks::<4>().0.iter().map(|p| 255 - p[0] as u64).sum::<u64>();
+        assert!(ink(&high) > ink(&normal), "180% contrast darkens ink");
+        d.set_contrast(0);
+        assert_eq!(d.view().contrast_percent, None);
+
+        // Invert flips both page content and surrounding margins while keeping alpha opaque.
+        d.set_view(PdfView { contrast_percent: Some(100), invert: true, ..d.view().clone() });
+        let mut inverted = vec![0u8; w * h * 4];
+        d.draw_rgba(&mut inverted, w * 4, false).unwrap();
+        for (n, inv) in normal.as_chunks::<4>().0.iter().zip(inverted.as_chunks::<4>().0) {
+            assert_eq!(inv[3], 255, "inverted pixel keeps opaque alpha");
+            assert_eq!([inv[0], inv[1], inv[2]], [255 - n[0], 255 - n[1], 255 - n[2]]);
+        }
+        // Top-left margin pixel is opaque black when inverted.
+        assert_eq!(&inverted[0..4], &[0, 0, 0, 255]);
+    }
+
+    #[test]
+    fn oversized_and_malformed_pages_stay_capped_and_safe() {
+        let viewport = (400, 600);
+        for size in [
+            (f32::NAN, 800.0),
+            (600.0, f32::INFINITY),
+            (-100.0, 800.0),
+            (0.0, 0.0),
+            (1e9, 1e9),
+            (1e-4, 1e6),
+            (1e6, 1e-4),
+        ] {
+            for view in [View::Page, View::Width] {
+                let parts = page_parts(size, None, view, &[], false, viewport);
+                assert!(!parts.is_empty() && parts.len() <= MAX_SLICES as usize, "{size:?} {view:?}");
+                for part in &parts {
+                    assert!(part.scale.is_finite() && part.scale > 0.0, "{size:?}: {part:?}");
+                    assert!(part.src.w > 0 && part.src.w <= viewport.0, "{size:?}: {part:?}");
+                    assert!(part.src.h > 0 && part.src.h <= viewport.1, "{size:?}: {part:?}");
+                }
+            }
+            let (s, sw, sh) = sample_size(size, CROP_SAMPLE_WIDTH);
+            assert!(
+                s.is_finite() && s > 0.0 && (1..=SAMPLE_MAX_ROWS).contains(&sw) && (1..=SAMPLE_MAX_ROWS).contains(&sh)
+            );
+        }
+
+        // Invalid CropBox with NaN / inverted edges is rejected.
+        assert!(!(CropBox { left: f32::NAN, top: 0.0, right: 1.0, bottom: 1.0 }).valid());
+        assert!(!(CropBox { left: 0.6, top: 0.0, right: 0.4, bottom: 1.0 }).valid());
+
+        // Synthetic PDF with a huge 50,000 × 50,000 pt MediaBox renders capped to screen bounds.
+        let pdf = "%PDF-1.4\n\
+            1 0 obj <</Type/Catalog/Pages 2 0 R>> endobj\n\
+            2 0 obj <</Type/Pages/Kids[3 0 R]/Count 1>> endobj\n\
+            3 0 obj <</Type/Page/Parent 2 0 R/MediaBox[0 0 50000 50000]>> endobj\n\
+            trailer <</Root 1 0 R>>\n%%EOF\n";
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("huge.pdf");
+        std::fs::write(&path, pdf).unwrap();
+        let (w, h) = (400u32, 600u32);
+        let mut d = PdfDocument::open(&path, (w, h), 160, &PageLayout::default(), None, 0).unwrap();
+        let part = d.parts(0).unwrap()[0];
+        assert!(part.src.w <= w as i32 && part.src.h <= h as i32);
+        let mut rgba = vec![0u8; (w * h * 4) as usize];
+        d.draw_rgba(&mut rgba, w as usize * 4, false).unwrap();
+        assert!(rgba.as_chunks::<4>().0.iter().all(|p| p[3] == 255));
     }
 }
