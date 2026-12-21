@@ -34,6 +34,8 @@ mod chrome;
 mod chrome_tests;
 #[cfg(test)]
 mod extras_tests;
+#[cfg(test)]
+mod facing_tests;
 mod history;
 #[cfg(test)]
 mod history_tests;
@@ -161,6 +163,8 @@ struct Session {
     images: images::ImageState,
     pages: usize,
     columns: u32,
+    /// The `two_pages` flag sent to the current or in-flight layout.
+    layout_two_pages: bool,
     flows: Vec<u16>,
     starts: Vec<u16>,
     text: Option<Arc<TextMap>>,

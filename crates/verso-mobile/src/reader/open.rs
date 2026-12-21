@@ -429,6 +429,7 @@ impl ReaderSession {
             images: Default::default(),
             pages: 0,
             columns: 1,
+            layout_two_pages: false,
             flows: Vec::new(),
             starts: Vec::new(),
             text: None,
@@ -540,6 +541,8 @@ impl Session {
         let dpi = self.thread.dpi() as f32;
         let margin = (7.0 * dpi / 25.4).round() as u32;
         let typography = self.applied.typography.clone();
+        let page = self.effective_page_layout();
+        self.layout_two_pages = page.two_pages;
         self.send(Command::Open {
             generation: self.cache.generation,
             path: self.book.path.clone(),
@@ -554,7 +557,7 @@ impl Session {
                 hanging_punctuation: true,
             },
             typography,
-            page: self.applied.page_layout.clone(),
+            page,
             colors: theme_colors(self.applied.theme),
             position: self.anchor.clone(),
             progress: self.anchor_progress,

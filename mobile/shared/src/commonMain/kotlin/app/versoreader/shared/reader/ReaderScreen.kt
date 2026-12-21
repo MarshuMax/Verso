@@ -303,6 +303,20 @@ private fun ReaderScreenBody(
     val searchHitFill = MaterialTheme.colorScheme.primary.copy(alpha = 0.32f)
     val selectionAccent = MaterialTheme.colorScheme.primary
     val selectionRing = MaterialTheme.colorScheme.surface
+    val spreadRule = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.14f)
+    val twoPagesShown = (state.layout?.columns ?: 1) >= 2
+    val spreadTopInsetPx = with(density) {
+        val topRoom = state.settings?.let {
+            if (it.pageLayout.top.on) furniturePlacement(it.pageLayout, state.layout?.fixed == true).headerCenter + FURNITURE_TEXT_HALF_DP else 0f
+        } ?: 0f
+        (topRoom + 12f).dp.toPx()
+    }
+    val spreadBottomInsetPx = with(density) {
+        val bottomRoom = state.settings?.let {
+            furniturePlacement(it.pageLayout, state.layout?.fixed == true).footerRoom
+        } ?: 0f
+        (bottomRoom + 12f).dp.toPx()
+    }
     val loading = state.page == null
     var showLoading by remember { mutableStateOf(false) }
     LaunchedEffect(loading) {
@@ -567,21 +581,21 @@ private fun ReaderScreenBody(
                 val enterSign = if (shownSlide.forward != rtl) 1f else -1f
                 val fromX = -progress * pageWidth * enterSign
                 val toX = (1f - progress) * pageWidth * enterSign
-                drawPageFrame(shownSlide.from.bitmap, viewport, fromX)
-                drawPageFrame(shownSlide.to.bitmap, viewport, toX)
+                drawPageFrame(shownSlide.from.bitmap, viewport, fromX, twoPagesShown, spreadRule, spreadTopInsetPx, spreadBottomInsetPx)
+                drawPageFrame(shownSlide.to.bitmap, viewport, toX, twoPagesShown, spreadRule, spreadTopInsetPx, spreadBottomInsetPx)
             } else if (drag != 0f) {
                 val forward = if (rtl) drag > 0 else drag < 0
                 val neighbour = if (forward) state.next else state.previous
                 if (neighbour?.bitmap != null) {
                     val enterSign = if (forward != rtl) 1f else -1f
                     val fraction = (abs(drag) / pageWidth).coerceIn(0f, 1f)
-                    drawPageFrame(state.page?.bitmap, viewport, -fraction * pageWidth * enterSign)
-                    drawPageFrame(neighbour.bitmap, viewport, (1f - fraction) * pageWidth * enterSign)
+                    drawPageFrame(state.page?.bitmap, viewport, -fraction * pageWidth * enterSign, twoPagesShown, spreadRule, spreadTopInsetPx, spreadBottomInsetPx)
+                    drawPageFrame(neighbour.bitmap, viewport, (1f - fraction) * pageWidth * enterSign, twoPagesShown, spreadRule, spreadTopInsetPx, spreadBottomInsetPx)
                 } else {
-                    drawPageFrame(state.page?.bitmap, viewport, drag)
+                    drawPageFrame(state.page?.bitmap, viewport, drag, twoPagesShown, spreadRule, spreadTopInsetPx, spreadBottomInsetPx)
                 }
             } else {
-                drawPageFrame(state.page?.bitmap, viewport, 0f)
+                drawPageFrame(state.page?.bitmap, viewport, 0f, twoPagesShown, spreadRule, spreadTopInsetPx, spreadBottomInsetPx)
             }
             val selection = annotations.selection
             val shownPage = state.page?.page
@@ -926,7 +940,15 @@ private fun pagePoint(position: Offset, viewport: ReaderViewport): Pair<Float, F
     return x to y
 }
 
-private fun DrawScope.drawPageFrame(bitmap: ImageBitmap?, viewport: ReaderViewport, xOffset: Float) {
+private fun DrawScope.drawPageFrame(
+    bitmap: ImageBitmap?,
+    viewport: ReaderViewport,
+    xOffset: Float,
+    twoPages: Boolean = false,
+    spreadRule: Color = Color.Transparent,
+    topInsetPx: Float = 0f,
+    bottomInsetPx: Float = 0f,
+) {
     if (bitmap == null) return
     drawImage(
         image = bitmap,
@@ -936,6 +958,17 @@ private fun DrawScope.drawPageFrame(bitmap: ImageBitmap?, viewport: ReaderViewpo
         dstSize = IntSize(bitmap.width, bitmap.height),
         filterQuality = FilterQuality.None,
     )
+    if (twoPages && spreadRule.alpha > 0f) {
+        val x = viewport.left + xOffset + bitmap.width / 2f
+        val top = viewport.top + topInsetPx
+        val bottom = (viewport.top + bitmap.height - bottomInsetPx).coerceAtLeast(top)
+        drawLine(
+            color = spreadRule,
+            start = Offset(x, top),
+            end = Offset(x, bottom),
+            strokeWidth = 1.dp.toPx(),
+        )
+    }
 }
 
 private fun DrawScope.drawBookmarkMark(viewport: ReaderViewport, color: Color, halo: Color) {

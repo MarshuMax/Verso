@@ -355,6 +355,7 @@ internal object SettingIds {
     const val LayoutSectionPages = "layout-section-pages"
     const val PageNumbers = "page-numbers"
     const val LayoutPageNumbersNote = "layout-page-numbers-note"
+    const val TwoPages = "two-pages"
     const val LayoutSectionMargins = "layout-section-margins"
     const val TextNote = "text-note"
     const val LayoutNote = "layout-note"
@@ -1484,7 +1485,15 @@ private fun layoutRows(settings: PhoneSettings, origin: SettingsOrigin): List<Se
             ),
         )
         add(SettingNote(SettingIds.LayoutPageNumbersNote, key("settings-layout-page-numbers-note")))
-        // Phase 34 adds Two pages in landscape here.
+        add(
+            SettingSwitch(
+                id = SettingIds.TwoPages,
+                name = key("settings-layout-two-pages"),
+                hint = key("settings-layout-two-pages-hint"),
+                checked = settings.pageLayout.twoPages,
+                words = "settings-words-layout-two-pages",
+            ),
+        )
 
         add(SettingHeading(SettingIds.LayoutSectionMargins, key("settings-section-margins")))
         add(

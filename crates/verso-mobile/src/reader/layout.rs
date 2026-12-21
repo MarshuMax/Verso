@@ -17,6 +17,9 @@ use crate::settings::{ProgressScope, SettingsFile, Theme};
 /// Pages the cache has room for: the target and the ones beside it.
 const CACHED_PAGES: usize = 3;
 
+/// Minimum usable width in density-independent pixels (dp) for two facing pages.
+const MIN_SPREAD_WIDTH_DP: u64 = 600;
+
 /// The phone settings a layout depends on.
 #[derive(Clone, PartialEq)]
 pub(super) struct TextSettings {
@@ -69,8 +72,8 @@ impl Session {
     }
 
     /// Chooses this book's reading direction and saves it through the
-    /// position writer. The text layout keeps the book's own direction;
-    /// turning and progress follow the choice.
+    /// position writer. The text layout keeps the book's own direction,
+    /// except that an RTL override falls back from two facing pages to one.
     pub(super) fn set_reading_direction(&mut self, direction: ReadingDirection) -> bool {
         if self.phase != Phase::Open {
             return false;
@@ -79,23 +82,56 @@ impl Session {
         if self.reading_direction == wanted {
             return false;
         }
+        let before_two_pages = self.two_pages();
         self.reading_direction = wanted;
         if let Some(writer) = &self.writer {
             writer.save_direction(wanted);
         }
-        self.announce_layout();
+        if !self.fixed && self.two_pages() != before_two_pages {
+            self.relayout();
+        } else {
+            self.announce_layout();
+        }
         true
     }
 
+    /// Whether the current screen is wide enough in dp for facing pages.
+    fn screen_wide_for_spread(&self) -> bool {
+        u64::from(self.screen.width) * 160 >= MIN_SPREAD_WIDTH_DP * u64::from(self.screen.dpi.max(1))
+    }
+
+    /// Temporary modes (search, active selection) drop facing pages back to one.
+    fn two_pages_suppressed(&self) -> bool {
+        self.search.active() || self.selection.suppressed()
+    }
+
     pub(super) fn two_pages(&self) -> bool {
-        self.two_pages_with(&self.applied.typography)
+        self.two_pages_for(&self.applied.page_layout, &self.applied.typography)
     }
 
     /// Whether the book would show two pages side by side with `typography`.
     pub(super) fn two_pages_with(&self, typography: &Typography) -> bool {
+        self.two_pages_for(&self.applied.page_layout, typography)
+    }
+
+    fn two_pages_for(&self, page_layout: &PageLayout, typography: &Typography) -> bool {
         let font_px = typography.font_px(self.thread.dpi() as f32);
         let (width, height) = (self.screen.width as i32, self.screen.height as i32);
-        !self.fixed && self.applied.page_layout.effective_two_pages(width, height, font_px, self.book_rtl())
+        let rtl = self.book_rtl() || self.turns_rtl();
+        !self.fixed
+            && !self.two_pages_suppressed()
+            && self.screen_wide_for_spread()
+            && page_layout.effective_two_pages(width, height, font_px, rtl)
+    }
+
+    /// The page layout handed to the engine, with `two_pages` cleared whenever
+    /// mobile's narrower-width, RTL-override, search or selection fallback applies.
+    pub(super) fn effective_page_layout(&self) -> PageLayout {
+        let mut page = self.applied.page_layout.clone();
+        if !self.two_pages() {
+            page.two_pages = false;
+        }
+        page
     }
 
     pub(super) fn announce_layout(&mut self) {
@@ -126,10 +162,18 @@ impl Session {
     /// Starts a generation: nothing of the layout before it counts any more.
     /// A jump under way is made again once the new pages are known.
     pub(super) fn begin_layout(&mut self) {
-        self.reset_search_for_layout();
+        self.begin_layout_with(false, false);
+    }
+
+    fn begin_layout_with(&mut self, keep_search: bool, keep_selection: bool) {
+        if !keep_search {
+            self.reset_search_for_layout();
+        }
         self.cancel_pending_link();
         self.cancel_pending_image();
-        self.clear_selection_state();
+        if !keep_selection {
+            self.clear_selection_state();
+        }
         if self.jump != 0 {
             self.pending_jump = self.jump_destination.take();
             self.jump = 0;
@@ -154,6 +198,10 @@ impl Session {
     }
 
     pub(super) fn relayout(&mut self) {
+        self.relayout_with(false, false);
+    }
+
+    pub(super) fn relayout_with(&mut self, keep_search: bool, keep_selection: bool) {
         self.language.pending_relayout = false;
         if self.reopening || self.announced.is_none() {
             // The book is still opening: it opens again with these settings
@@ -161,11 +209,13 @@ impl Session {
             // open's own error would be of an older generation.
             return self.send_open();
         }
-        self.begin_layout();
+        self.begin_layout_with(keep_search, keep_selection);
+        let page = self.effective_page_layout();
+        self.layout_two_pages = page.two_pages;
         self.send(Command::Layout {
             generation: self.cache.generation,
             typography: self.applied.typography.clone(),
-            page: self.applied.page_layout.clone(),
+            page,
             colors: theme_colors(self.applied.theme),
             position: self.anchor.clone(),
             pdf: self.pdf.clone(),
@@ -196,12 +246,14 @@ impl Session {
         let moves = if self.fixed {
             now.page_layout.moves_fixed(&before.page_layout)
         } else {
-            let font_px = now.typography.font_px(self.thread.dpi() as f32);
-            let (width, height) = (self.screen.width as i32, self.screen.height as i32);
             let rest = Typography { contrast: before.typography.contrast, ..now.typography.clone() };
+            let before_two = self.two_pages_for(&before.page_layout, &before.typography);
+            let now_two = self.two_pages();
             rest != before.typography
                 || now.theme != before.theme
-                || now.page_layout.moves_text(&before.page_layout, width, height, font_px, self.book_rtl())
+                || now.page_layout.margins != before.page_layout.margins
+                || now.page_layout.moves_fixed(&before.page_layout)
+                || now_two != before_two
         };
         let numbering_changed = before.page_numbers != now.page_numbers || before.page_chars != now.page_chars;
         let chrome_changed = before.page_layout.top.slots != now.page_layout.top.slots
@@ -255,6 +307,7 @@ impl Session {
             return;
         }
         self.screen = screen;
+        self.thread.configure(screen);
         if self.phase == Phase::Open {
             // The engine takes a page size only with an open, as the Kindle's
             // rotation does; crengine's cache makes it quick.

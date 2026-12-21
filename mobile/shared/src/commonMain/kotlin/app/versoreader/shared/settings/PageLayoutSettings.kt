@@ -176,6 +176,10 @@ internal fun PhoneSettings.withProgressScope(scope: ProgressScope): PhoneSetting
 
 internal fun PhoneSettings.withPageNumbers(source: PageNumberSource): PhoneSettings = copy(pageNumbers = source)
 
+internal fun PhoneSettings.withTwoPages(enabled: Boolean): PhoneSettings = copy(
+    pageLayout = pageLayout.copy(twoPages = enabled),
+)
+
 internal fun PhoneSettings.withMarginPreset(preset: MarginPreset): PhoneSettings = copy(
     pageLayout = pageLayout.copy(
         marginsSides = preset.mm,

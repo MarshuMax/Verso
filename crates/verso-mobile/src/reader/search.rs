@@ -58,7 +58,7 @@ pub(super) struct SearchState {
 }
 
 impl SearchState {
-    fn active(&self) -> bool {
+    pub(super) fn active(&self) -> bool {
         self.pending.is_some() || !self.core.query.is_empty() || self.core.status.is_some()
     }
 
@@ -82,7 +82,14 @@ impl Session {
         self.search.hit.reset();
         self.search.next_id += 1;
         self.search.id = self.search.next_id;
-        if !self.laid_out() {
+        if self.layout_two_pages {
+            // Search falls back from two facing pages to one; run it once that
+            // single-page layout's first page arrives.
+            self.cancel_core_search();
+            self.search.core.clear();
+            self.search.pending = Some(query);
+            self.relayout_with(true, false);
+        } else if !self.laid_out() {
             // The thread must see Layout before Search; start once that page arrives.
             self.cancel_core_search();
             self.search.core.clear();
@@ -97,9 +104,14 @@ impl Session {
     }
 
     /// Stops any running search and clears its results; true when there was
-    /// a search to clear. Emits a cleared snapshot with a fresh id.
+    /// a search to clear. Emits a cleared snapshot with a fresh id, and
+    /// restores facing pages when search had forced a single-page layout.
     pub(super) fn clear_search(&mut self) -> bool {
-        self.clear_search_state(true)
+        let cleared = self.clear_search_state(true);
+        if self.phase == Phase::Open && self.two_pages() != self.layout_two_pages {
+            self.relayout();
+        }
+        cleared
     }
 
     /// Clears the search on a relayout, telling Kotlin when there was one.

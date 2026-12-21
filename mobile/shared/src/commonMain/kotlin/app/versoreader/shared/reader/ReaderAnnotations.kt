@@ -146,6 +146,10 @@ internal class ReaderAnnotationsController(
         val staleSelection = current.selection != null && current.selection.generation != generation
         val confirm = current.bookmarkConfirm
         if (staleSelection || current.highlightMenu != null || confirm) {
+            if (staleSelection && current.selectionMenu) {
+                // Keep the menu ready when a two-to-one selection fallback restores the selection.
+                showMenuOnRelease = true
+            }
             if (confirm) bookmarkConfirmPage = null
             _ui.value = current.copy(
                 selection = if (staleSelection) null else current.selection,

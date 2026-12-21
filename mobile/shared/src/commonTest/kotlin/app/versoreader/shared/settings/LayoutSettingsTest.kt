@@ -194,6 +194,7 @@ class LayoutSettingsTest {
                 SettingIds.LayoutSectionPages,
                 SettingIds.PageNumbers,
                 SettingIds.LayoutPageNumbersNote,
+                SettingIds.TwoPages,
                 SettingIds.LayoutSectionMargins,
                 SettingIds.Margins,
                 SettingIds.LayoutNote,
@@ -347,5 +348,28 @@ class LayoutSettingsTest {
             "21 min left",
             readerBarText(ReaderBarField.BookTime, chrome, strings),
         )
+    }
+
+    @Test
+    fun twoPagesSwitchTogglesSettingAndHidesOnFixedPages() {
+        val start = fresh()
+        assertFalse(start.pageLayout.twoPages)
+        val enabled = start.withTwoPages(true)
+        assertTrue(enabled.pageLayout.twoPages)
+
+        val textRows = settingsPage(
+            page = SettingsPage.PageLayout,
+            settings = enabled,
+            origin = SettingsOrigin(fromReader = true, fixedPage = false),
+        ).rows
+        val row = assertIs<SettingSwitch>(textRows.firstOrNull { it.id == SettingIds.TwoPages })
+        assertTrue(row.checked)
+
+        val fixedRows = settingsPage(
+            page = SettingsPage.PageLayout,
+            settings = enabled,
+            origin = SettingsOrigin(fromReader = true, fixedPage = true),
+        ).rows
+        assertNull(fixedRows.firstOrNull { it.id == SettingIds.TwoPages }, "fixed pages omit Two pages in landscape")
     }
 }

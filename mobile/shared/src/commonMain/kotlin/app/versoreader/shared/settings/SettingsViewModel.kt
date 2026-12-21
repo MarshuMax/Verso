@@ -411,6 +411,7 @@ class SettingsViewModel(
             SettingIds.KeepScreenOn -> setKeepScreenOn(value)
             SettingIds.NotesProgress -> setHideNotes(value)
             SettingIds.SkipHidden -> setSkipHidden(value)
+            SettingIds.TwoPages -> setTwoPages(value)
             SettingIds.Hyphenation -> setHyphenate(value)
             SettingIds.BookStyles -> setBookStyles(value)
             SettingIds.BookMargins -> setBookMargins(value)
@@ -428,6 +429,8 @@ class SettingsViewModel(
     fun setHideNotes(value: Boolean) = edit { it.copy(hideNotes = value) }
 
     fun setSkipHidden(value: Boolean) = edit { it.copy(skipHidden = value) }
+
+    fun setTwoPages(value: Boolean) = edit { it.withTwoPages(value) }
 
     private fun edit(transform: (PhoneSettings) -> PhoneSettings) {
         viewModelScope.launch { store.edit(transform) }

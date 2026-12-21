@@ -6,8 +6,8 @@
 //! `Selecting::fit` leaves "not while a touch holds the selection" to the app:
 //! `SelectionState::touch_holds` records that for it.
 
-use verso_core::document::Selection;
 use verso_core::document::thread::SelectionRequest;
+use verso_core::document::{Selection, TextRange};
 use verso_core::geom::{Point, Rect};
 use verso_core::reader::selection::{Received, Selecting};
 
@@ -25,6 +25,12 @@ pub(super) struct SelectionState {
     page: Option<usize>,
     /// A handle drag began with this handle and hasn't ended.
     held: Option<SelectionHandle>,
+    /// Selection forced a fallback from two facing pages to one.
+    fallback: bool,
+    /// The finger lifted while a two-page selection request was still in flight.
+    fallback_on_reply: bool,
+    /// Range to select again once the single-page fallback layout arrives.
+    pending_restore: Option<TextRange>,
 }
 
 impl SelectionState {
@@ -37,7 +43,15 @@ impl SelectionState {
     }
 
     pub(super) fn active(&self) -> bool {
-        self.selecting.active()
+        self.selecting.active() || self.pending_restore.is_some()
+    }
+
+    pub(super) fn suppressed(&self) -> bool {
+        self.fallback || self.pending_restore.is_some()
+    }
+
+    pub(super) fn has_pending_restore(&self) -> bool {
+        self.pending_restore.is_some()
     }
 
     /// A touch holds the selection: a handle drag, or a drag extending the
@@ -51,6 +65,9 @@ impl SelectionState {
         self.generation = None;
         self.page = None;
         self.held = None;
+        self.fallback = false;
+        self.fallback_on_reply = false;
+        self.pending_restore = None;
     }
 }
 
@@ -145,9 +162,14 @@ impl Session {
         self.events.push(ReaderEvent::Selection { selection });
     }
 
-    /// Clears the active selection (the public `clear_selection`).
+    /// Clears the active selection (the public `clear_selection`), restoring
+    /// facing pages when selection had forced a single-page layout.
     pub(super) fn clear_selection(&mut self) -> bool {
-        self.clear_selection_state()
+        let cleared = self.clear_selection_state();
+        if self.phase == Phase::Open && self.two_pages() != self.layout_two_pages {
+            self.relayout();
+        }
+        cleared
     }
 
     /// Drops the selection (and any request in flight) and tells Kotlin when
@@ -249,10 +271,47 @@ impl Session {
         thread.with_worker(|worker| selecting.release(None, context, worker));
         let _ = selecting.take_released();
         self.selection.held = None;
+        if self.layout_two_pages {
+            if !self.selection.busy() {
+                if let Some(range) = self.selection.selected().map(|s| s.range.clone()) {
+                    self.enter_selection_fallback(range);
+                    return true;
+                }
+            } else {
+                self.selection.fallback_on_reply = true;
+            }
+        }
         if self.selection_snapshot() != before {
             self.emit_selection();
         }
         true
+    }
+
+    /// Drops facing pages to a single page anchored on the selected passage,
+    /// and re-selects `range` once that layout arrives.
+    fn enter_selection_fallback(&mut self, range: TextRange) {
+        self.selection.selecting.clear();
+        self.selection.generation = None;
+        self.selection.page = None;
+        self.selection.held = None;
+        self.selection.fallback = true;
+        self.selection.fallback_on_reply = false;
+        self.selection.pending_restore = Some(range.clone());
+        self.anchor = range.start;
+        self.anchor_held = None;
+        self.relayout_with(false, true);
+    }
+
+    /// Re-selects a passage carried across a two-to-one selection fallback.
+    pub(super) fn restore_pending_selection(&mut self) {
+        if self.phase != Phase::Open || self.laying_out {
+            return;
+        }
+        let Some(range) = self.selection.pending_restore.take() else { return };
+        let Some(context) = self.selection_context() else { return };
+        let selecting = &mut self.selection.selecting;
+        let thread = &self.thread;
+        thread.with_worker(|worker| selecting.select_range(range, context, worker));
     }
 
     /// Handles the book thread's answer to a selection request. Replies for
@@ -276,6 +335,15 @@ impl Session {
             self.selection.generation = None;
             self.selection.page = None;
         }
+        if self.selection.fallback_on_reply && !self.selection.busy() {
+            self.selection.fallback_on_reply = false;
+            if self.layout_two_pages
+                && let Some(range) = self.selection.selected().map(|s| s.range.clone())
+            {
+                self.enter_selection_fallback(range);
+                return;
+            }
+        }
         let after = self.selection_snapshot();
         if after != before {
             self.events.push(ReaderEvent::Selection { selection: after });
@@ -298,6 +366,9 @@ impl Session {
         }
         let id = self.create_highlight_from_selection(&selection, style, color, note)?;
         self.clear_selection_state();
+        if self.phase == Phase::Open && self.two_pages() != self.layout_two_pages {
+            self.relayout();
+        }
         Some(id)
     }
 

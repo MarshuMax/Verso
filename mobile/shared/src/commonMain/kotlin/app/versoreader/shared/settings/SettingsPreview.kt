@@ -140,6 +140,7 @@ internal fun PageLayoutPreview(
     BoxWithConstraints(modifier.fillMaxWidth().padding(top = 4.dp, bottom = 4.dp)) {
         val marginPad = maxWidth * marginShare
         val headerPad = maxWidth * 0.06f
+        val wide = maxWidth >= 560.dp
         PreviewCard(background, ink.copy(alpha = 0.16f), 136.dp) {
             val header = settings.headerField
             val headerText = fieldText(header)
@@ -177,7 +178,10 @@ internal fun PageLayoutPreview(
                         modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(4.dp)),
                     )
                 } else {
-                    PlaceholderLines(ink.copy(alpha = 0.16f))
+                    PlaceholderLines(
+                        color = ink.copy(alpha = 0.16f),
+                        twoColumns = settings.pageLayout.twoPages && wide,
+                    )
                 }
             }
             val leftText = fieldText(settings.footerLeftField)
@@ -359,9 +363,26 @@ private fun TextSample(
 }
 
 @Composable
-private fun PlaceholderLines(color: Color) {
-    Column(
+private fun PlaceholderLines(color: Color, twoColumns: Boolean = false) {
+    if (!twoColumns) {
+        PlaceholderColumn(color, Modifier.fillMaxSize())
+        return
+    }
+    Row(
         modifier = Modifier.fillMaxSize(),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        PlaceholderColumn(color, Modifier.weight(1f).fillMaxSize())
+        Box(Modifier.width(1.dp).height(46.dp).background(color))
+        PlaceholderColumn(color, Modifier.weight(1f).fillMaxSize())
+    }
+}
+
+@Composable
+private fun PlaceholderColumn(color: Color, modifier: Modifier = Modifier) {
+    Column(
+        modifier = modifier,
         verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically),
     ) {
         listOf(1f, 0.86f, 0.72f).forEach { share ->

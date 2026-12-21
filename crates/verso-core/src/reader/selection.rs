@@ -190,6 +190,14 @@ impl Selecting {
         self.request(context, SelectionQuery::Word(p), worker);
     }
 
+    /// Selects `range` directly on `context`, e.g. to restore an active
+    /// selection after falling back from two pages to one.
+    pub fn select_range(&mut self, range: TextRange, context: SelectionRequest, worker: &Worker) {
+        self.clear();
+        self.anchor = Some(range.clone());
+        self.request(context, SelectionQuery::Range(range), worker);
+    }
+
     /// The touch took handle `index` (0 the start, 1 the end): the other
     /// end stays where it is while the touch drags this one.
     pub fn grab(&mut self, index: usize) {

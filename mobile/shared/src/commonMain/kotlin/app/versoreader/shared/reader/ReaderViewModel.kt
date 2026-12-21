@@ -2173,7 +2173,11 @@ class ReaderViewModel(
             pendingLongPress = null
             val oldViewer = _state.value.viewer
             viewerToken++
-            if (_state.value.search != null) closeSearchFromRust()
+            val search = _state.value.search
+            val staleSearch = search != null &&
+                search.snapshot != null &&
+                search.snapshot.generation != layout.generation
+            if (staleSearch) closeSearchFromRust()
             pendingTurns.clear()
             turnJob?.cancel()
             turnJob = null

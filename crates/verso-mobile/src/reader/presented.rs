@@ -65,7 +65,9 @@ impl Session {
         if !again {
             // Gone from the cache: newer turns have already passed it.
             let Some(page) = self.cache.get(number, part) else { return false };
-            self.clear_selection_state();
+            if !self.selection.has_pending_restore() {
+                self.clear_selection_state();
+            }
             // Quick turns can skip presenting a page, which `step_between` reads
             // as a jump; for the return history they are still turns.
             let stepped = self.stepping && self.shown.as_ref().is_some_and(|from| from.generation == generation);
@@ -95,6 +97,7 @@ impl Session {
             self.shown = Some(page);
         }
         self.apply_search_hit_mark();
+        self.restore_pending_selection();
         self.save(at);
         let last = self.hidden.last_main_page(self.pages);
         if let Some(status) = self.status.presented(self.shown.as_deref(), last, &self.book.id, at.unix)

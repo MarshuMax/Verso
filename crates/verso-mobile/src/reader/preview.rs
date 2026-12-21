@@ -94,7 +94,7 @@ impl Session {
         self.send(Command::Layout {
             generation: self.cache.generation,
             typography,
-            page: self.applied.page_layout.clone(),
+            page: self.effective_page_layout(),
             colors: theme_colors(self.applied.theme),
             position: self.anchor.clone(),
             pdf: None,
