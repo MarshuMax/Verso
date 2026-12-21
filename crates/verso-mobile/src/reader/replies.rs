@@ -234,6 +234,19 @@ impl Session {
                 if self.announced.is_some() && !self.reopening && generation != 0 {
                     return self.failed(message, jump);
                 }
+                // A jump asked for before the first page went nowhere: the
+                // page it replaced (cached, never announced) opens the book,
+                // as a failed jump after the first page leaves reading there.
+                if generation != 0
+                    && jump.is_some_and(|jump| jump != 0 && jump == self.jump)
+                    && let Some(page) = self.cache.get(self.target.0, self.target.1)
+                {
+                    self.jump = 0;
+                    self.jump_destination = None;
+                    self.announce(&page);
+                    self.events.push(ReaderEvent::Failed { detail: message });
+                    return;
+                }
                 let reason = match refused {
                     Some(Refused::Drm) => ReaderFailure::Drm,
                     Some(Refused::Password) => ReaderFailure::Password,

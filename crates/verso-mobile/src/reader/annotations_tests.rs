@@ -503,6 +503,20 @@ fn a_jump_asked_for_before_the_first_page_opens_at_the_passage() {
     assert_eq!(opened.page, target.page, "the passage page, not the saved page, is announced first");
     second.close_book().unwrap();
     assert!(closed(&second).contains(&ReaderEvent::Closed { saved: true }));
+
+    // A passage the book no longer has opens the book where it would have
+    // opened, with the failure shown, instead of failing the open.
+    let third = shelf.open("reader.epub");
+    third.jump_to_position("/body/DocFragment[999]/p[999]/text().0".into(), ReaderJump::Passage).unwrap();
+    let events = wait(&third, |e| matches!(e, ReaderEvent::Failed { .. } | ReaderEvent::OpenFailed { .. }));
+    assert!(events.iter().any(|e| matches!(e, ReaderEvent::Failed { .. })), "{events:?}");
+    let opened = events.iter().find_map(|e| match e {
+        ReaderEvent::Page { page } => Some(page.clone()),
+        _ => None,
+    });
+    assert_eq!(opened.map(|p| p.page), Some(0), "the saved place (none was presented, so the start)");
+    third.close_book().unwrap();
+    assert!(closed(&third).contains(&ReaderEvent::Closed { saved: true }));
 }
 
 #[test]
