@@ -734,10 +734,36 @@ impl Downloads {
 
     /// Puts a set-aside pack `id` back in the background.
     pub fn restore(self: &Arc<Self>, id: &str, waker: &Waker) {
-        let job = Job::Restore(id.into());
-        if self.enqueue(&job) {
-            self.queue(job, None, waker);
+        if self.enqueue_restore(id) {
+            self.queue(Job::Restore(id.into()), None, waker);
         }
+    }
+
+    /// Notes an Undo for pack `id`. A set-aside that hasn't started yet (it
+    /// waits behind a download) is dropped instead, which is the Undo; one
+    /// that is running gets the restore queued behind it, where `enqueue`
+    /// would refuse a second job for the pack and lose the Undo. True when
+    /// the restore was queued and must be sent to the thread.
+    fn enqueue_restore(&self, id: &str) -> bool {
+        let mut state = self.lock();
+        let status = &mut state.status;
+        let set_aside = Job::SetAside(id.into());
+        if let Some(at) = status.queued.iter().position(|q| *q == set_aside) {
+            status.queued.remove(at);
+            status.revision += 1;
+            self.wake(state);
+            return false;
+        }
+        let behind = status.working.as_ref().is_some_and(|(w, step)| w == id && *step == Step::Removing)
+            && !status.queued.iter().any(|q| q.pack() == Some(id));
+        if !behind {
+            drop(state);
+            return self.enqueue(&Job::Restore(id.into()));
+        }
+        status.queued.push(Job::Restore(id.into()));
+        status.failed.retain(|(f, _)| f != id);
+        status.revision += 1;
+        true
     }
 
     /// Stops pack `id`'s job: a queued one never starts, a running one

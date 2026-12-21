@@ -439,6 +439,25 @@ fn a_set_aside_pack_keeps_its_place_and_undo_brings_it_back() {
 }
 
 #[test]
+fn an_undo_drops_a_set_aside_still_queued_and_waits_behind_a_running_one() {
+    let b = Bench::new();
+    b.offer(&[&pack("en-first", "en", "1111111111111111", "word", "first text")]);
+    assert_eq!(b.install("en-first"), None);
+
+    // Queued behind another job: the Undo drops it, and the thread skips it.
+    assert!(b.downloads.enqueue(&Job::SetAside("en-first".into())));
+    assert!(!b.downloads.enqueue_restore("en-first"));
+    assert!(b.downloads.status().queued.is_empty());
+    b.downloads.run(&Job::SetAside("en-first".into()), None);
+    assert!(b.pack_dir("en-first").is_dir(), "a dropped set-aside moves nothing");
+
+    // Running: the restore is queued behind it instead of refused.
+    b.downloads.lock().status.working = Some(("en-first".into(), Step::Removing));
+    assert!(b.downloads.enqueue_restore("en-first"));
+    assert_eq!(b.downloads.status().queued, vec![Job::Restore("en-first".into())]);
+}
+
+#[test]
 fn low_battery_or_too_little_space_refuses_before_downloading() {
     let b = Bench::new();
     let p = pack("en-test", "en", "1111111111111111", "word", "text");
