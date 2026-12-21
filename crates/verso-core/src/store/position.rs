@@ -566,6 +566,12 @@ impl Writer {
         self.tx.send(Command::Choice(choice, done)).context("position worker stopped")?;
         result.recv().context("position worker stopped before saving")?
     }
+    /// Queues a lookup card choice after the positions before it; nothing
+    /// waits for the write.
+    pub fn save_choice_queued(&self, choice: Choice) {
+        let (done, _) = mpsc::channel();
+        let _ = self.tx.send(Command::Choice(choice, done));
+    }
     /// Queues the book's leave-notes-out-of-progress switch; nothing waits for it.
     pub fn save_hide_notes(&self, hide: bool) {
         let _ = self.tx.send(Command::HideNotes(hide));

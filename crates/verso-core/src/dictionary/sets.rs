@@ -16,6 +16,17 @@ pub struct Set {
     pub name: String,
     pub languages: Vec<String>,
     pub dictionaries: Vec<Preference>,
+    /// Keep this set's own dictionary order. False follows Default's order,
+    /// re-derived whenever it changes; missing from older files and written
+    /// only when false, so a set saved before this field keeps its order.
+    #[serde(default = "own_order_default", skip_serializing_if = "is_true")]
+    pub custom_order: bool,
+}
+fn own_order_default() -> bool {
+    true
+}
+fn is_true(value: &bool) -> bool {
+    *value
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Preferences {
@@ -23,7 +34,15 @@ pub struct Preferences {
 }
 impl Default for Preferences {
     fn default() -> Self {
-        Self { sets: vec![Set { id: DEFAULT.into(), name: "Default".into(), languages: vec![], dictionaries: vec![] }] }
+        Self {
+            sets: vec![Set {
+                id: DEFAULT.into(),
+                name: "Default".into(),
+                languages: vec![],
+                dictionaries: vec![],
+                custom_order: true,
+            }],
+        }
     }
 }
 
@@ -71,6 +90,11 @@ pub enum Edit {
         dictionary: String,
         position: usize,
     },
+    /// The set follows Default's order again, derived now; Default itself
+    /// is the order being followed, so it ignores this.
+    InheritOrder {
+        set: String,
+    },
 }
 
 impl Edit {
@@ -84,6 +108,7 @@ impl Edit {
             | Edit::Languages { set, .. }
             | Edit::Disabled { set, .. }
             | Edit::MoveDictionary { set, .. }
+            | Edit::InheritOrder { set }
             | Edit::Forget { set, .. } => set,
         }
     }
@@ -147,7 +172,12 @@ impl Preferences {
             set.group();
             set.languages = clean_languages(&set.languages)?;
             ensure!(set.languages.iter().all(|l| languages.insert(l.clone())), "Language assigned twice");
+            // Default is the order the others follow.
+            if set.id == DEFAULT {
+                set.custom_order = true;
+            }
         }
+        prefs.reorder_inheriting();
         Ok((prefs, migrated))
     }
     pub fn set(&self, id: &str) -> &Set {
@@ -166,6 +196,7 @@ impl Preferences {
                 }
             }
         }
+        self.reorder_inheriting();
         changed
     }
     /// Adds a downloaded pack's dictionaries: enabled in the set for its
@@ -187,6 +218,7 @@ impl Preferences {
                 }
             }
         }
+        self.reorder_inheriting();
         changed
     }
     pub fn choose(&self, selection: &Selection, query: &str) -> &Set {
@@ -222,7 +254,14 @@ impl Preferences {
                 for d in &mut dictionaries {
                     d.disabled = true;
                 }
-                self.sets.push(Set { id, name: name.trim().into(), languages: vec![], dictionaries });
+                self.sets.push(Set {
+                    id,
+                    name: name.trim().into(),
+                    languages: vec![],
+                    dictionaries,
+                    // A new set keeps the order it copied; only Reset follows Default.
+                    custom_order: true,
+                });
             }
             Edit::Delete { set } => {
                 if set == DEFAULT {
@@ -281,9 +320,31 @@ impl Preferences {
                 set.dictionaries.insert(position.min(set.dictionaries.len()), entry);
                 // A position from a stale list can cross the boundary.
                 set.group();
+                // Moving one here is customizing: it stops following Default.
+                set.custom_order = true;
+            }
+            Edit::InheritOrder { set } => {
+                if set != DEFAULT {
+                    self.find_mut(&set)?.custom_order = false;
+                }
             }
         }
+        self.reorder_inheriting();
         Ok(())
+    }
+
+    /// Sets that follow Default's order take it again: Default's dictionaries
+    /// in its order, each keeping the set's own enabled flag, and any of the
+    /// set's dictionaries Default doesn't list after them.
+    fn reorder_inheriting(&mut self) {
+        let default = self.set(DEFAULT).dictionaries.clone();
+        for set in self.sets.iter_mut().filter(|s| s.id != DEFAULT && !s.custom_order) {
+            let mut ordered: Vec<Preference> =
+                default.iter().filter_map(|d| set.dictionaries.iter().find(|p| p.id == d.id).cloned()).collect();
+            ordered.extend(set.dictionaries.iter().filter(|p| !default.iter().any(|d| d.id == p.id)).cloned());
+            set.dictionaries = ordered;
+            set.group();
+        }
     }
     fn find_mut(&mut self, id: &str) -> Result<&mut Set, EditError> {
         self.sets.iter_mut().find(|s| s.id == id).ok_or(EditError::UnknownSet)
@@ -532,5 +593,82 @@ mod tests {
         ] {
             assert!(Preferences::parse(invalid).is_err());
         }
+    }
+    fn dict(id: &str) -> Dictionary {
+        Dictionary {
+            id: id.into(),
+            name: id.into(),
+            path: id.into(),
+            relative: id.into(),
+            source: 0,
+            word_count: None,
+            error: None,
+            disabled: false,
+        }
+    }
+    /// The set's lookup order: enabled ids, then disabled ones lowercased.
+    fn set_order(p: &Preferences, set: &str) -> String {
+        p.set(set).dictionaries.iter().map(|d| if d.disabled { d.id.to_lowercase() } else { d.id.clone() }).collect()
+    }
+    #[test]
+    fn groups_follow_the_main_order_until_customized_and_reset_returns_to_it() {
+        let mut p = Preferences::default();
+        p.discover(&[dict("A"), dict("B"), dict("C")]);
+        language_set(&mut p, "x", &[]);
+        language_set(&mut p, "y", &[]);
+        let toggle = |p: &mut Preferences, set: &str, id: &str, disabled| {
+            p.edit(Edit::Disabled { set: set.into(), dictionary: id.into(), disabled }).unwrap();
+        };
+        // A set following Default: its enabled dictionaries in Default's order.
+        p.edit(Edit::InheritOrder { set: "x".into() }).unwrap();
+        toggle(&mut p, "x", "C", false);
+        toggle(&mut p, "x", "A", false);
+        assert_eq!(set_order(&p, "x"), "ACb");
+        // Reordering Default moves the inheriting set too.
+        p.edit(Edit::MoveDictionary { set: DEFAULT.into(), dictionary: "C".into(), position: 0 }).unwrap();
+        assert_eq!(set_order(&p, DEFAULT), "CAB");
+        assert_eq!(set_order(&p, "x"), "CAb");
+        // Moving one inside a set customizes it: later Default changes leave it alone.
+        p.edit(Edit::MoveDictionary { set: "x".into(), dictionary: "A".into(), position: 0 }).unwrap();
+        assert!(p.set("x").custom_order, "moving one here is customizing");
+        p.edit(Edit::MoveDictionary { set: DEFAULT.into(), dictionary: "C".into(), position: 2 }).unwrap();
+        assert_eq!(set_order(&p, DEFAULT), "ABC");
+        assert_eq!(set_order(&p, "x"), "ACb");
+        // Reset takes Default's order again, keeping membership and flags.
+        p.edit(Edit::MoveDictionary { set: DEFAULT.into(), dictionary: "C".into(), position: 0 }).unwrap();
+        assert_eq!(set_order(&p, DEFAULT), "CAB");
+        assert_eq!(set_order(&p, "x"), "ACb", "customized: unchanged");
+        p.edit(Edit::InheritOrder { set: "x".into() }).unwrap();
+        assert_eq!(set_order(&p, "x"), "CAb");
+        // A set that was never reset keeps its own order.
+        toggle(&mut p, "y", "B", false);
+        assert_eq!(set_order(&p, "y"), "Bac");
+        p.edit(Edit::MoveDictionary { set: DEFAULT.into(), dictionary: "A".into(), position: 0 }).unwrap();
+        assert_eq!(set_order(&p, DEFAULT), "ACB");
+        assert_eq!(set_order(&p, "y"), "Bac");
+    }
+    #[test]
+    fn a_saved_sets_file_without_own_order_loads_unchanged() {
+        // Written before sets could follow Default's order: no custom_order field.
+        let text = r#"{"sets":[
+            {"id":"default","name":"Default","languages":[],"dictionaries":[
+                {"id":"a","disabled":false},{"id":"b","disabled":false},{"id":"c","disabled":false}]},
+            {"id":"russian","name":"Russian","languages":["ru"],"dictionaries":[
+                {"id":"c","disabled":false},{"id":"b","disabled":false},{"id":"a","disabled":false}]}]}"#;
+        let (mut p, migrated) = Preferences::parse(text).unwrap();
+        assert!(!migrated);
+        assert!(p.sets.iter().all(|s| s.custom_order), "older sets keep their own order");
+        assert_eq!(set_order(&p, DEFAULT), "abc");
+        assert_eq!(set_order(&p, "russian"), "cba");
+        // Moving one in Default doesn't reorder a set that has its own order.
+        p.edit(Edit::MoveDictionary { set: DEFAULT.into(), dictionary: "c".into(), position: 0 }).unwrap();
+        assert_eq!(set_order(&p, DEFAULT), "cab");
+        assert_eq!(set_order(&p, "russian"), "cba");
+        // And it writes back exactly as read: the field stays out of the file.
+        let round = serde_json::to_string(&p).unwrap();
+        assert!(!round.contains("custom_order"));
+        let (again, migrated) = Preferences::parse(&round).unwrap();
+        assert!(!migrated);
+        assert_eq!(again, p);
     }
 }

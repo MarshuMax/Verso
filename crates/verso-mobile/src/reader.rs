@@ -442,6 +442,17 @@ impl ReaderSession {
         self.with("ReaderSession::set_reading_direction", |s| s.set_reading_direction(direction))
     }
 
+    /// Chooses this book's dictionary group and saves it; lookups use it
+    /// from the next one. True when it changed.
+    pub fn set_dictionary_set(&self, set: String) -> Result<bool, MobileError> {
+        self.with("ReaderSession::set_dictionary_set", |s| s.set_dictionary_set(set))
+    }
+
+    /// This book's dictionary group, or None while its language decides.
+    pub fn dictionary_set(&self) -> Result<Option<String>, MobileError> {
+        self.with("ReaderSession::dictionary_set", |s| s.dictionary_set())
+    }
+
     /// Saves a per-book view override for this PDF or comic and lays it out
     /// again. True when it changed.
     pub fn set_fixed_view(&self, view: crate::settings::FixedPageView) -> Result<bool, MobileError> {

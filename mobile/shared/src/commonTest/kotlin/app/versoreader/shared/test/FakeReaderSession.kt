@@ -40,6 +40,10 @@ class FakeReaderSession(
 ) : ReaderSession {
     override val noteLimit: Int = 4000
 
+    /** The dictionary groups this session was told to use, in order. */
+    val dictionarySetCalls = mutableListOf<String>()
+    var dictionarySetId: String? = null
+
     override val layout = MutableStateFlow<ReaderLayout?>(
         ReaderLayout(
             generation = 1,
@@ -525,6 +529,13 @@ class FakeReaderSession(
         page.value = neighbour(forward) ?: return false
         return true
     }
+
+    override fun setDictionarySet(setId: String) {
+        dictionarySetCalls += setId
+        dictionarySetId = setId
+    }
+
+    override suspend fun dictionarySet(): String? = dictionarySetId
 
     override fun setReadingDirection(direction: ReadingDirection) {
         directionCalls += direction

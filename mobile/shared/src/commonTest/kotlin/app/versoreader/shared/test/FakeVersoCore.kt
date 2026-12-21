@@ -540,6 +540,50 @@ class FakeVersoCore : VersoCore {
         removedPacks += id
     }
 
+    val undonePacks = mutableListOf<String>()
+
+    override suspend fun undoRemovePack(id: String) {
+        undonePacks += id
+    }
+
+    var nextSetId = 1
+    val createdSets = mutableListOf<String>()
+    val renamedSets = mutableListOf<Pair<String, String>>()
+    val deletedSets = mutableListOf<String>()
+    val setLanguages = mutableListOf<Pair<String, List<String>>>()
+    val groupEnabledChanges = mutableListOf<Triple<String, String, Boolean>>()
+    val groupMoves = mutableListOf<Triple<String, String, Int>>()
+    val resetOrders = mutableListOf<String>()
+
+    override suspend fun createDictionarySet(name: String): String {
+        createdSets += name
+        return "set-" + nextSetId++
+    }
+
+    override suspend fun renameDictionarySet(id: String, name: String) {
+        renamedSets += id to name
+    }
+
+    override suspend fun deleteDictionarySet(id: String) {
+        deletedSets += id
+    }
+
+    override suspend fun setDictionarySetLanguages(id: String, languages: List<String>) {
+        setLanguages += id to languages
+    }
+
+    override suspend fun setGroupDictionaryEnabled(setId: String, dictionaryId: String, enabled: Boolean) {
+        groupEnabledChanges += Triple(setId, dictionaryId, enabled)
+    }
+
+    override suspend fun moveGroupDictionary(setId: String, dictionaryId: String, position: Int) {
+        groupMoves += Triple(setId, dictionaryId, position)
+    }
+
+    override suspend fun resetDictionarySetOrder(setId: String) {
+        resetOrders += setId
+    }
+
     override suspend fun setDictionaryEnabled(dictionaryId: String, enabled: Boolean) {
         enabledChanges += dictionaryId to enabled
     }

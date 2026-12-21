@@ -483,6 +483,7 @@ fn compact_orientations_page_many_sets_and_keep_editor_controls_above_keyboard()
         wait(&mut s, &t);
         for i in 0..20 {
             s.sets.push(Set {
+                custom_order: true,
                 id: i.to_string(),
                 name: "A very long multilingual dictionary set name".repeat(3),
                 languages: vec!["en".into(), "ru".into()],
@@ -587,6 +588,7 @@ fn offered_russian_forms_replace_the_missing_pack_row_and_open_the_install_sheet
     assert!(s.details.is_some() && s.install.is_none(), "details say where to find it");
     s.details = None;
     let set = |languages: &[&str]| Set {
+        custom_order: true,
         id: "x".into(),
         name: "X".into(),
         languages: languages.iter().map(|l| l.to_string()).collect(),

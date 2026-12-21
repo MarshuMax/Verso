@@ -4,7 +4,9 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import app.versoreader.shared.core.BatteryMonitor
 import app.versoreader.shared.core.DictionaryManageError
+import app.versoreader.shared.core.DictionarySet
 import app.versoreader.shared.core.InstalledDictionary
+import app.versoreader.shared.core.PackCategory
 import app.versoreader.shared.core.PackError
 import app.versoreader.shared.core.PackInfo
 import app.versoreader.shared.core.PackStep
@@ -41,16 +43,56 @@ data class InstalledEntry(
     val job: PackJob?,
 )
 
+/** One dictionary's place in a group. */
+data class GroupDictionary(
+    val dictionaryId: String,
+    val name: String,
+    /** False when it isn't downloaded now; null when the pack's dictionary isn't read yet. */
+    val installed: Boolean?,
+    /** Whether the group includes it. */
+    val enabled: Boolean,
+    val unreadable: Boolean,
+)
+
+/** A group of dictionaries (a core dictionary set) and its ordered dictionaries. */
+data class GroupEntry(
+    val id: String,
+    val name: String,
+    val languages: List<String>,
+    /** False while the group follows the main list's order. */
+    val customOrder: Boolean,
+    val dictionaries: List<GroupDictionary>,
+)
+
+/** One section of the download search: a category of offered packs. */
+data class DownloadGroup(val category: PackCategory, val packs: List<AvailablePack>)
+
+/** A pack removed in this session, while Undo is offered. */
+data class RemovedPack(val id: String, val name: String)
+
 data class DictionariesUiState(
     val visible: Boolean = false,
     /** The catalog has loaded, saved or fresh. */
     val catalogLoaded: Boolean = false,
     val fetching: Boolean = false,
     val catalogError: PackError? = null,
+    /** Every installed dictionary in the main list's order. */
     val installed: List<InstalledEntry> = emptyList(),
     val available: List<AvailablePack> = emptyList(),
+    /** The dictionary groups, in their own order. */
+    val groups: List<GroupEntry> = emptyList(),
+    /** What the download search is looking for; empty shows everything offered. */
+    val downloadQuery: String = "",
+    /** The offered packs the search asks for, grouped by category. */
+    val downloads: List<DownloadGroup> = emptyList(),
+    /** The open book this choice is for; null when no book is open. */
+    val bookId: String? = null,
+    /** The open book's group; null while its language decides. */
+    val bookSetId: String? = null,
     /** The installed pack waiting for the user to confirm its removal. */
     val confirmRemove: PackInfo? = null,
+    /** The pack just removed, while Undo is offered. */
+    val removed: RemovedPack? = null,
     /** A failed change of a dictionary's setting, shown once. */
     val notice: DictionaryManageError? = null,
 )
@@ -73,14 +115,18 @@ class DictionariesViewModel(
         }
     }
 
-    /** Shows the screen and loads the catalog and the installed dictionaries. */
+    /** Shows the screen and loads the catalog, the installed dictionaries and the book's choice. */
     fun open() {
         _state.update { it.copy(visible = true) }
-        viewModelScope.launch { core.refreshPacks() }
+        viewModelScope.launch {
+            val session = core.reader.value
+            _state.update { it.copy(bookId = session?.bookId, bookSetId = session?.dictionarySet()) }
+            core.refreshPacks()
+        }
     }
 
     fun close() {
-        _state.update { it.copy(visible = false, confirmRemove = null, notice = null) }
+        _state.update { it.copy(visible = false, confirmRemove = null, removed = null, notice = null) }
     }
 
     fun refresh() {
@@ -106,14 +152,70 @@ class DictionariesViewModel(
         _state.update { it.copy(confirmRemove = null) }
     }
 
+    /** Removes the pack, keeping its files while Undo is offered. */
     fun confirmRemove() {
         val pack = _state.value.confirmRemove ?: return
-        _state.update { it.copy(confirmRemove = null) }
+        _state.update { it.copy(confirmRemove = null, removed = RemovedPack(pack.id, pack.name)) }
         viewModelScope.launch { core.removePack(pack.id) }
+    }
+
+    /** Puts the removed pack back, files and place in the order included. */
+    fun undoRemove() {
+        val removed = _state.value.removed ?: return
+        _state.update { it.copy(removed = null) }
+        viewModelScope.launch { core.undoRemovePack(removed.id) }
+    }
+
+    /** The Undo offer went away without being used. */
+    fun undoDismissed() {
+        _state.update { it.copy(removed = null) }
     }
 
     fun setEnabled(dictionaryId: String, enabled: Boolean) {
         viewModelScope.launch { core.setDictionaryEnabled(dictionaryId, enabled) }
+    }
+
+    /** What the download search looks for; an empty query shows everything offered. */
+    fun searchDownloads(query: String) {
+        _state.update { it.copy(downloadQuery = query, downloads = downloadsFor(it.available, query)) }
+    }
+
+    /** Chooses the open book's dictionary group and saves it. */
+    fun chooseBookSet(setId: String) {
+        val session = core.reader.value ?: return
+        session.setDictionarySet(setId)
+        _state.update { it.copy(bookSetId = setId) }
+    }
+
+    fun createGroup(name: String) {
+        viewModelScope.launch { core.createDictionarySet(name) }
+    }
+
+    fun renameGroup(id: String, name: String) {
+        viewModelScope.launch { core.renameDictionarySet(id, name) }
+    }
+
+    fun deleteGroup(id: String) {
+        viewModelScope.launch { core.deleteDictionarySet(id) }
+    }
+
+    fun setGroupLanguages(id: String, languages: List<String>) {
+        viewModelScope.launch { core.setDictionarySetLanguages(id, languages) }
+    }
+
+    /** Includes or excludes one dictionary in a group; excluding keeps its place. */
+    fun setGroupEnabled(setId: String, dictionaryId: String, enabled: Boolean) {
+        viewModelScope.launch { core.setGroupDictionaryEnabled(setId, dictionaryId, enabled) }
+    }
+
+    /** Moves one dictionary inside a group; the group keeps its own order from then on. */
+    fun moveGroupDictionary(setId: String, dictionaryId: String, position: Int) {
+        viewModelScope.launch { core.moveGroupDictionary(setId, dictionaryId, position) }
+    }
+
+    /** The group follows the main list's order again. */
+    fun resetGroupOrder(setId: String) {
+        viewModelScope.launch { core.resetDictionarySetOrder(setId) }
     }
 
     fun noticeShown() {
@@ -121,56 +223,116 @@ class DictionariesViewModel(
     }
 
     private fun PacksSnapshot?.toState(previous: DictionariesUiState): DictionariesUiState {
-        if (this == null) return previous.copy(catalogLoaded = false, fetching = false, installed = emptyList(), available = emptyList())
+        if (this == null) {
+            return previous.copy(
+                catalogLoaded = false,
+                fetching = false,
+                installed = emptyList(),
+                available = emptyList(),
+                groups = emptyList(),
+                downloads = emptyList(),
+            )
+        }
         fun jobOf(id: String): PackJob? = when {
             working?.id == id -> PackJob.Working(working.step)
             id in queued -> PackJob.Queued
             else -> failed.firstOrNull { it.id == id && it.error != PackError.Cancelled }?.let { PackJob.Failed(it.error) }
         }
+        // The main list is the dictionaries in their saved order, with the
+        // packs whose dictionaries aren't read yet after them.
+        val packs = installed.associateBy { it.id }
         val entries = mutableListOf<InstalledEntry>()
-        installed.forEach { pack ->
-            val own = dictionaries.filter { it.packId == pack.id }
-            if (own.isEmpty()) {
-                entries += InstalledEntry(
-                    key = "pack:${pack.id}",
-                    name = pack.name,
-                    packId = pack.id,
-                    dictionaryId = null,
-                    enabled = true,
-                    wordCount = null,
-                    unreadable = false,
-                    updateAvailable = pack.updateAvailable,
-                    job = jobOf(pack.id),
-                )
-            } else {
-                own.forEach { entries += it.toEntry(pack.id, pack.updateAvailable, jobOf(pack.id)) }
-            }
+        dictionaries.forEach { dictionary ->
+            val pack = dictionary.packId?.let(packs::get)
+            entries += InstalledEntry(
+                key = "dictionary:" + dictionary.id,
+                name = dictionary.name,
+                packId = dictionary.packId,
+                dictionaryId = dictionary.id,
+                enabled = dictionary.enabled,
+                wordCount = dictionary.wordCount,
+                unreadable = dictionary.unreadable,
+                updateAvailable = pack?.updateAvailable == true,
+                job = dictionary.packId?.let(::jobOf),
+            )
         }
-        val packIds = installed.mapTo(HashSet()) { it.id }
-        dictionaries.filter { it.packId == null || it.packId !in packIds }.forEach {
-            entries += it.toEntry(null, false, null)
+        val read = dictionaries.mapNotNullTo(HashSet()) { it.packId }
+        installed.filter { it.id !in read }.forEach { pack ->
+            entries += InstalledEntry(
+                key = "pack:" + pack.id,
+                name = pack.name,
+                packId = pack.id,
+                dictionaryId = null,
+                enabled = true,
+                wordCount = null,
+                unreadable = false,
+                updateAvailable = pack.updateAvailable,
+                job = jobOf(pack.id),
+            )
         }
-        val offered = catalog.orEmpty()
-            .filter { it.installedVersion == null }
-            .map { AvailablePack(it, jobOf(it.id)) }
+        val byId = dictionaries.associateBy { it.id }
+        val groups = sets.map { set -> set.toGroup(byId) }
+        val offered = catalog.orEmpty().filter { it.installedVersion == null }.map { AvailablePack(it, jobOf(it.id)) }
         return previous.copy(
             catalogLoaded = catalog != null,
             fetching = fetching,
             catalogError = catalogError,
             installed = entries,
             available = offered,
+            groups = groups,
+            downloads = downloadsFor(offered, previous.downloadQuery),
         )
     }
 
-    private fun InstalledDictionary.toEntry(packId: String?, update: Boolean, job: PackJob?) = InstalledEntry(
-        key = "dictionary:$id",
+    private fun DictionarySet.toGroup(installed: Map<String, InstalledDictionary>) = GroupEntry(
+        id = id,
         name = name,
-        packId = packId,
-        dictionaryId = id,
-        enabled = enabled,
-        wordCount = wordCount,
-        unreadable = unreadable,
-        updateAvailable = update,
-        job = job,
+        languages = languages,
+        customOrder = customOrder,
+        dictionaries = dictionaries.map { entry ->
+            val dictionary = installed[entry.id]
+            GroupDictionary(
+                dictionaryId = entry.id,
+                name = dictionary?.name ?: fallbackName(entry.id),
+                installed = dictionary?.let { !it.unreadable },
+                enabled = entry.enabled,
+                unreadable = dictionary?.unreadable == true,
+            )
+        },
     )
+
+    /** The offered packs the query asks for, grouped by category in a fixed order. */
+    private fun downloadsFor(offered: List<AvailablePack>, query: String): List<DownloadGroup> {
+        val needle = query.trim().lowercase()
+        val matching = offered.filter { needle.isEmpty() || it.pack.matches(needle) }
+        return CATEGORY_ORDER.mapNotNull { category ->
+            matching.filter { it.pack.category == category }.takeIf { it.isNotEmpty() }?.let { DownloadGroup(category, it) }
+        }
+    }
+
+    private fun PackInfo.matches(needle: String): Boolean =
+        name.lowercase().contains(needle) ||
+            description.lowercase().contains(needle) ||
+            languageFrom.lowercase().contains(needle) ||
+            languageTo.lowercase().contains(needle) ||
+            (languageFrom + "-" + languageTo).lowercase().contains(needle)
+}
+
+private val CATEGORY_ORDER = listOf(
+    PackCategory.EnglishExplanations,
+    PackCategory.ToEnglish,
+    PackCategory.Thesaurus,
+    PackCategory.Monolingual,
+)
+
+/** A missing dictionary's name from its id, as a saved preference holds it. */
+private fun fallbackName(id: String): String {
+    var name = id.substringAfterLast('/')
+    for (suffix in listOf(".ifo.gz", ".ifo", ".idx.gz", ".idx")) {
+        if (name.endsWith(suffix)) {
+            name = name.dropLast(suffix.length)
+            break
+        }
+    }
+    return name
 }

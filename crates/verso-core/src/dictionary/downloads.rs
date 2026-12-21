@@ -19,6 +19,9 @@
 //! - `.old/<id>/`: the version an update replaces, until the new one is in;
 //!   after a crash in between, [`recover`] puts it back
 //! - `.removing/<id>/`: a pack being deleted
+//! - `.removed/<id>/` and `.removed/<id>.json`: a pack set aside for an
+//!   Undo (its folder and its `installed.json` record), until the next
+//!   set-aside or a restart
 use crate::lock::MutexExt;
 use std::fs;
 use std::io::{self, BufReader, Read, Write};
@@ -102,6 +105,14 @@ impl Folder {
     }
     fn removing(&self, id: &str) -> PathBuf {
         self.root.join(".removing").join(id)
+    }
+    /// A pack set aside for an Undo.
+    fn removed(&self, id: &str) -> PathBuf {
+        self.root.join(".removed").join(id)
+    }
+    /// The set-aside pack's installed.json record, kept for the restore.
+    fn removed_record(&self, id: &str) -> PathBuf {
+        self.root.join(".removed").join(format!("{id}.json"))
     }
     fn download_dir(&self) -> PathBuf {
         self.root.join(".download")
@@ -258,6 +269,8 @@ pub fn recover(folder: &Folder) {
         }
     }
     remove_all(&folder.root.join(".removing"));
+    // A set-aside pack was only waiting for an Undo; a restart settles it.
+    remove_all(&folder.root.join(".removed"));
     let mut installed = match Installed::read_to_edit(folder) {
         Ok(installed) => installed,
         Err(e) => return log::warn!("dictionary downloads: {e:#}"),
@@ -289,6 +302,9 @@ pub fn swap_in(folder: &Folder, pack: &Pack, staged: &Path, cache: &Path) -> any
     let target = folder.pack(&pack.id);
     let old = folder.old(&pack.id);
     remove_all(&old);
+    // Installing again replaces any set-aside copy kept for an Undo.
+    remove_all(&folder.removed(&pack.id));
+    let _ = fs::remove_file(folder.removed_record(&pack.id));
     let replacing = target.exists();
     if replacing {
         fs::create_dir_all(old.parent().unwrap())?;
@@ -369,6 +385,84 @@ pub fn remove(folder: &Folder, id: &str, cache: &Path) -> anyhow::Result<Vec<Str
     Ok(ids)
 }
 
+/// Sets an installed pack aside for an Undo: its index caches are dropped,
+/// its folder moves to `.removed/<id>` and its `installed.json` record to
+/// `.removed/<id>.json`, and it leaves `installed.json`; every file stays
+/// until the next set-aside or a restart, so `restore` can put it back.
+/// The worker keeps its dictionaries' places in the sets. Called by the
+/// dictionary worker with every file closed. Returns the IDs its
+/// dictionaries had.
+pub fn set_aside(folder: &Folder, id: &str, cache: &Path) -> anyhow::Result<Vec<String>> {
+    anyhow::ensure!(verso_update::is_pack_id(id), "{id:?} isn't a pack id");
+    let target = folder.pack(id);
+    anyhow::ensure!(target.is_dir(), "{id} isn't installed");
+    let real = fs::canonicalize(&target)?;
+    let mut ids = Vec::new();
+    for entry in fs::read_dir(&real)? {
+        let path = entry?.path();
+        if path.extension().is_some_and(|e| e == "ifo") {
+            super::remove_cache(&path, cache);
+            ids.push(path.to_string_lossy().into_owned());
+        }
+    }
+    // One Undo at a time: an older set-aside pack is gone for good.
+    let removed = folder.removed(id);
+    remove_all(removed.parent().unwrap());
+    // The record travels with the folder, so restoring adds it back.
+    let record = Installed::read_to_edit(folder).ok().and_then(|installed| installed.pack(id).cloned());
+    if let Some(record) = record {
+        fs::create_dir_all(removed.parent().unwrap())?;
+        atomic_bytes(&folder.removed_record(id), &serde_json::to_vec(&record)?)?;
+    }
+    fs::rename(&target, &removed)?;
+    // The pack is already gone; a failed write keeps the old record, which
+    // the next rescan or `recover` drops.
+    if let Err(e) = Installed::read_to_edit(folder).and_then(|mut installed| {
+        installed.packs.retain(|p| p.id != id);
+        installed.write(folder)
+    }) {
+        log::error!("dictionary {id}: recording the set-aside: {e:#}");
+    }
+    ids.sort();
+    Ok(ids)
+}
+
+/// Puts a set-aside pack back where it was: its folder returns from
+/// `.removed/<id>` and its `installed.json` record from
+/// `.removed/<id>.json`. Its index is built again on first use. Called by
+/// the dictionary worker with every file closed. Returns the IDs its
+/// dictionaries have again.
+pub fn restore(folder: &Folder, id: &str) -> anyhow::Result<Vec<String>> {
+    anyhow::ensure!(verso_update::is_pack_id(id), "{id:?} isn't a pack id");
+    let removed = folder.removed(id);
+    anyhow::ensure!(removed.is_dir(), "{id} isn't set aside");
+    let target = folder.pack(id);
+    anyhow::ensure!(!target.exists(), "{id} is installed again");
+    let record = fs::read(folder.removed_record(id)).ok().and_then(|bytes| serde_json::from_slice::<Pack>(&bytes).ok());
+    fs::rename(&removed, &target)?;
+    let real = fs::canonicalize(&target)?;
+    let mut ids: Vec<String> = fs::read_dir(&real)?
+        .map(|entry| entry.map(|e| e.path()))
+        .filter(|path| path.as_ref().map_or(true, |p| p.extension().is_some_and(|e| e == "ifo")))
+        .collect::<io::Result<Vec<_>>>()?
+        .into_iter()
+        .map(|path| path.to_string_lossy().into_owned())
+        .collect();
+    if let Some(record) = record
+        && let Err(e) = Installed::read_to_edit(folder).and_then(|mut installed| {
+            installed.set(record);
+            installed.write(folder)
+        })
+    {
+        log::error!("dictionary {id}: recording the restore: {e:#}");
+    }
+    let _ = fs::remove_file(folder.removed_record(id));
+    // Gone when this was the only set-aside pack.
+    let _ = fs::remove_dir(removed.parent().unwrap());
+    ids.sort();
+    Ok(ids)
+}
+
 fn remove_all(path: &Path) {
     if let Err(e) = fs::remove_dir_all(path)
         && e.kind() != io::ErrorKind::NotFound
@@ -433,6 +527,8 @@ pub enum InstallError {
     Storage(String),
     /// Removing a pack that isn't installed.
     NotInstalled,
+    /// Undoing a removal whose pack isn't set aside any more.
+    NotSetAside,
     Cancelled,
 }
 
@@ -466,14 +562,18 @@ pub enum Job {
     Catalog,
     Install(String),
     Remove(String),
+    /// A removal kept for an Undo ([Downloads::set_aside]).
+    SetAside(String),
+    /// Putting a set-aside pack back ([Downloads::restore]).
+    Restore(String),
 }
 
 impl Job {
-    /// The pack an install or removal is about.
+    /// The pack an install, removal or undo is about.
     pub fn pack(&self) -> Option<&str> {
         match self {
             Job::Catalog => None,
-            Job::Install(id) | Job::Remove(id) => Some(id),
+            Job::Install(id) | Job::Remove(id) | Job::SetAside(id) | Job::Restore(id) => Some(id),
         }
     }
 }
@@ -624,6 +724,22 @@ impl Downloads {
         }
     }
 
+    /// Sets pack `id` aside for an Undo in the background.
+    pub fn set_aside(self: &Arc<Self>, id: &str, waker: &Waker) {
+        let job = Job::SetAside(id.into());
+        if self.enqueue(&job) {
+            self.queue(job, None, waker);
+        }
+    }
+
+    /// Puts a set-aside pack `id` back in the background.
+    pub fn restore(self: &Arc<Self>, id: &str, waker: &Waker) {
+        let job = Job::Restore(id.into());
+        if self.enqueue(&job) {
+            self.queue(job, None, waker);
+        }
+    }
+
     /// Stops pack `id`'s job: a queued one never starts, a running one
     /// stops at its next step (a download within the idle timeout).
     pub fn cancel(&self, id: &str) {
@@ -706,7 +822,7 @@ impl Downloads {
                 state.status.revision += 1;
                 return self.wake(state);
             }
-            Job::Install(id) | Job::Remove(id) => id,
+            Job::Install(id) | Job::Remove(id) | Job::SetAside(id) | Job::Restore(id) => id,
         };
         {
             let mut state = self.lock();
@@ -714,7 +830,11 @@ impl Downloads {
             // other kind of job, which runs from its own place in the channel).
             let Some(at) = state.status.queued.iter().position(|q| q == job) else { return };
             state.status.queued.remove(at);
-            let step = if matches!(job, Job::Remove(_)) { Step::Removing } else { Step::Preparing };
+            let step = match job {
+                Job::Remove(_) | Job::SetAside(_) => Step::Removing,
+                Job::Restore(_) => Step::Installing,
+                _ => Step::Preparing,
+            };
             state.status.working = Some((id.clone(), step));
             state.status.revision += 1;
             self.cancel.store(false, Ordering::Relaxed);
@@ -723,6 +843,8 @@ impl Downloads {
         let started = Instant::now();
         let result = match job {
             Job::Install(_) => self.install_now(id, battery),
+            Job::SetAside(_) => self.set_aside_now(id),
+            Job::Restore(_) => self.restore_now(id),
             _ => self.remove_now(id),
         };
         match &result {
@@ -931,6 +1053,20 @@ impl Downloads {
             return Err(InstallError::NotInstalled);
         }
         self.service.remove(id).map_err(storage)
+    }
+
+    fn set_aside_now(&self, id: &str) -> Result<(), InstallError> {
+        if !self.folder.pack(id).is_dir() {
+            return Err(InstallError::NotInstalled);
+        }
+        self.service.set_aside(id).map_err(storage)
+    }
+
+    fn restore_now(&self, id: &str) -> Result<(), InstallError> {
+        if !self.folder.removed(id).is_dir() {
+            return Err(InstallError::NotSetAside);
+        }
+        self.service.restore(id).map_err(storage)
     }
 }
 

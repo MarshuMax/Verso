@@ -173,6 +173,16 @@ enum Command {
         id: String,
         done: mpsc::Sender<Result<(), String>>,
     },
+    /// A downloaded pack to keep aside for an Undo.
+    SetAside {
+        id: String,
+        done: mpsc::Sender<Result<(), String>>,
+    },
+    /// A set-aside pack to put back.
+    Restore {
+        id: String,
+        done: mpsc::Sender<Result<(), String>>,
+    },
     /// Deletes one native dictionary's files. `done` answers a caller that
     /// waits (the web app); a screen requests it like `Retry` and gets the
     /// catalog by mailbox, so either or both may be set.
@@ -577,6 +587,32 @@ impl Inner {
         self.discover(alive);
         result
     }
+    /// Sets a downloaded pack aside for an Undo, keeping its dictionaries'
+    /// places in every set (a missing installation keeps its position and
+    /// flags), and rescans. Nothing is deleted until the next set-aside or
+    /// a restart.
+    fn set_aside_pack(&mut self, id: &str, alive: &impl Fn() -> bool) -> anyhow::Result<()> {
+        self.probes.clear();
+        self.definitions = None;
+        let folder = Folder::new(self.store.dictionary_downloads_dir());
+        // Rescan even after a failure: files may already have moved.
+        let result = downloads::set_aside(&folder, id, &self.store.dictionary_cache());
+        self.fresh = false;
+        self.discover(alive);
+        result.map(|_| ())
+    }
+    /// Puts a set-aside pack back and rescans; its index is built again on
+    /// first use.
+    fn restore_pack(&mut self, id: &str, alive: &impl Fn() -> bool) -> anyhow::Result<()> {
+        self.probes.clear();
+        self.definitions = None;
+        let folder = Folder::new(self.store.dictionary_downloads_dir());
+        // Rescan even after a failure: files may already have moved.
+        let result = downloads::restore(&folder, id);
+        self.fresh = false;
+        self.discover(alive);
+        result.map(|_| ())
+    }
     /// Deletes one dictionary in Verso's own folder: closes its files, drops
     /// its index cache, forgets it in every set, and rescans, so nothing
     /// keeps a handle on the deleted files (which matters on FUSE). A pack's
@@ -835,6 +871,14 @@ impl Service {
                             let result = inner.remove_pack(&id, &alive);
                             let _ = done.send(result.map_err(|e| format!("{e:#}")));
                         }
+                        Command::SetAside { id, done } => {
+                            let result = inner.set_aside_pack(&id, &alive);
+                            let _ = done.send(result.map_err(|e| format!("{e:#}")));
+                        }
+                        Command::Restore { id, done } => {
+                            let result = inner.restore_pack(&id, &alive);
+                            let _ = done.send(result.map_err(|e| format!("{e:#}")));
+                        }
                         Command::Delete { request, set, dictionary, done } => {
                             let result = inner.delete_dictionary(&dictionary, &alive);
                             if let Some(request) = &request {
@@ -933,6 +977,21 @@ impl Service {
         let (tx, rx) = mpsc::channel();
         self.revision.fetch_add(1, Ordering::Relaxed);
         self.send(Command::Remove { id: id.into(), done: tx });
+        rx.recv()?.map_err(anyhow::Error::msg)
+    }
+    /// Sets a downloaded pack aside for an Undo and waits until it's out of
+    /// discovery. Its files and its dictionaries' places in the sets stay.
+    pub fn set_aside(&self, id: &str) -> anyhow::Result<()> {
+        let (tx, rx) = mpsc::channel();
+        self.revision.fetch_add(1, Ordering::Relaxed);
+        self.send(Command::SetAside { id: id.into(), done: tx });
+        rx.recv()?.map_err(anyhow::Error::msg)
+    }
+    /// Puts a set-aside pack back and waits until it's in.
+    pub fn restore(&self, id: &str) -> anyhow::Result<()> {
+        let (tx, rx) = mpsc::channel();
+        self.revision.fetch_add(1, Ordering::Relaxed);
+        self.send(Command::Restore { id: id.into(), done: tx });
         rx.recv()?.map_err(anyhow::Error::msg)
     }
     /// Deletes one native dictionary on the worker thread and waits until

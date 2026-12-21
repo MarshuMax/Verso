@@ -83,6 +83,21 @@ data class BatteryReading(val percent: Int, val charging: Boolean)
 /** What a pack holds. */
 enum class PackKind { Dictionary, Thesaurus }
 
+/** What a pack explains, for grouping the download list. */
+enum class PackCategory {
+    /** English words explained in English (or another language). */
+    EnglishExplanations,
+
+    /** Another language's words explained in English. */
+    ToEnglish,
+
+    /** Synonyms for English words. */
+    Thesaurus,
+
+    /** A language's words explained in that language. */
+    Monolingual,
+}
+
 /** A pack's size variant. */
 enum class PackVariant { Full, Compact }
 
@@ -93,6 +108,7 @@ data class PackInfo(
     val name: String,
     val description: String,
     val kind: PackKind,
+    val category: PackCategory,
     val languageFrom: String,
     val languageTo: String,
     val variant: PackVariant,
@@ -124,6 +140,9 @@ sealed interface PackError {
     data class UpdateApp(val version: String) : PackError
     data object NotOffered : PackError
     data object NotInstalled : PackError
+
+    /** Undoing a removal that isn't set aside any more. */
+    data object NotSetAside : PackError
     data class Storage(val detail: String) : PackError
     data object Cancelled : PackError
     data class Other(val detail: String) : PackError
@@ -141,6 +160,22 @@ sealed interface PackStep {
 data class PackWorking(val id: String, val step: PackStep)
 
 data class PackFailure(val id: String, val error: PackError)
+
+/** One dictionary's place in a group: its order and whether it answers. */
+data class SetDictionary(val id: String, val enabled: Boolean)
+
+/**
+ * A group of dictionaries: its languages, whether it keeps its own order or
+ * follows the main list, and its dictionaries in order.
+ */
+data class DictionarySet(
+    val id: String,
+    val name: String,
+    val languages: List<String>,
+    /** False while the group follows the main list's order. */
+    val customOrder: Boolean,
+    val dictionaries: List<SetDictionary>,
+)
 
 /** An installed dictionary, from a downloaded pack or the native folder. */
 data class InstalledDictionary(
@@ -163,6 +198,7 @@ data class PacksSnapshot(
     val catalogError: PackError?,
     val installed: List<PackInfo>,
     val dictionaries: List<InstalledDictionary>,
+    val sets: List<DictionarySet>,
     val working: PackWorking?,
     val queued: List<String>,
     val failed: List<PackFailure>,

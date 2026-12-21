@@ -33,10 +33,10 @@ use crate::bridge::{self, Waker};
 use crate::error::MobileError;
 
 pub use types::{
-    BatteryReading, DictionaryEvent, DictionaryManageError, DictionaryWarning, InstalledDictionary, LookupBaseForms,
-    LookupBlock, LookupBlockKind, LookupDictionary, LookupEntry, LookupError, LookupMatch, LookupPreparing,
-    LookupResult, LookupSpan, LookupState, PackCatalog, PackError, PackFailure, PackInfo, PackKind, PackStep,
-    PackVariant, PackWorking, PacksSnapshot,
+    BatteryReading, DictionaryEvent, DictionaryManageError, DictionarySet, DictionaryWarning, InstalledDictionary,
+    LookupBaseForms, LookupBlock, LookupBlockKind, LookupDictionary, LookupEntry, LookupError, LookupMatch,
+    LookupPreparing, LookupResult, LookupSpan, LookupState, PackCatalog, PackCategory, PackError, PackFailure,
+    PackInfo, PackKind, PackStep, PackVariant, PackWorking, PacksSnapshot, SetDictionary,
 };
 
 /// The app's lazy dictionary slot, shared with the reader session so
@@ -63,6 +63,7 @@ struct State {
     prepared_book_set: Option<String>,
     prepared_language: Option<String>,
     dictionaries: Vec<InstalledDictionary>,
+    sets: Vec<DictionarySet>,
     warnings: Vec<DictionaryWarning>,
     packs: PacksSnapshot,
     packs_revision: u64,
@@ -97,7 +98,7 @@ impl Dictionary {
         let lookup = Worker::new(store.clone(), core_waker.clone());
         let manage = Worker::new(store.clone(), core_waker.clone());
         let status = downloads.status();
-        let packs = packs::build_snapshot(&status, &[], &[], 0);
+        let packs = packs::build_snapshot(&status, &[], &[], &[], 0);
         let state = State {
             next_request: 0,
             latest_request: 0,
@@ -106,6 +107,7 @@ impl Dictionary {
             prepared_book_set: None,
             prepared_language: None,
             dictionaries: Vec::new(),
+            sets: Vec::new(),
             warnings: Vec::new(),
             packs,
             packs_revision: 0,
@@ -152,6 +154,16 @@ impl Dictionary {
     #[cfg(test)]
     pub(crate) fn prepared_language_for_test(&self) -> Option<String> {
         self.state.lock_unpoisoned().prepared_language.clone()
+    }
+
+    /// Queues a dictionary-set edit and marks the snapshot to refresh; the
+    /// reply (or its failure) arrives in `drain`.
+    fn edit_set(&self, what: &str, edit: Edit) -> Result<(), MobileError> {
+        self.guarded(what, || {
+            self.manage.edit(edit);
+            self.state.lock_unpoisoned().manage_pending = true;
+            Ok(())
+        })
     }
 
     fn guarded<T>(&self, what: &str, f: impl FnOnce() -> Result<T, MobileError>) -> Result<T, MobileError> {
@@ -264,8 +276,9 @@ impl Dictionary {
             }
             if let Some(reply) = self.manage.receive() {
                 state.manage_pending = false;
-                let (dictionaries, warnings) = packs::dictionaries_from_reply(&reply);
+                let (dictionaries, sets, warnings) = packs::manage_reply_parts(&reply);
                 state.dictionaries = dictionaries;
+                state.sets = sets;
                 state.warnings = warnings;
                 state.dictionaries_dirty = true;
                 let error = reply
@@ -308,8 +321,13 @@ impl Dictionary {
                 state.last_downloads_revision = Some(status.revision);
                 state.dictionaries_dirty = false;
                 state.packs_revision += 1;
-                let snapshot =
-                    packs::build_snapshot(&status, &state.dictionaries, &state.warnings, state.packs_revision);
+                let snapshot = packs::build_snapshot(
+                    &status,
+                    &state.dictionaries,
+                    &state.sets,
+                    &state.warnings,
+                    state.packs_revision,
+                );
                 state.packs = snapshot.clone();
                 events.push(DictionaryEvent::Packs { packs: snapshot });
             }
@@ -363,10 +381,22 @@ impl Dictionary {
         })
     }
 
-    /// Removes installed pack `id`.
+    /// Removes installed pack `id`, keeping its files for an Undo until
+    /// the next removal or a restart; the dictionaries keep their places in
+    /// the sets. Undo with `undo_remove_pack`.
     pub fn remove_pack(&self, id: String) -> Result<(), MobileError> {
         self.guarded("Dictionary::remove_pack", || {
-            self.downloads.remove(&id, &self.core_waker);
+            self.downloads.set_aside(&id, &self.core_waker);
+            self.waker.wake();
+            Ok(())
+        })
+    }
+
+    /// Puts a removed pack `id` back, files, record and place in the order
+    /// included. Nothing to do once the Undo window has passed.
+    pub fn undo_remove_pack(&self, id: String) -> Result<(), MobileError> {
+        self.guarded("Dictionary::undo_remove_pack", || {
+            self.downloads.restore(&id, &self.core_waker);
             self.waker.wake();
             Ok(())
         })
@@ -391,5 +421,62 @@ impl Dictionary {
             self.state.lock_unpoisoned().manage_pending = true;
             Ok(())
         })
+    }
+
+    /// Creates a group named `name` and returns its id. The group follows
+    /// the main list's order until one of its dictionaries is moved.
+    pub fn create_dictionary_set(&self, name: String) -> Result<String, MobileError> {
+        self.guarded("Dictionary::create_dictionary_set", || {
+            let id = format!(
+                "set-{}",
+                std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos()
+            );
+            self.manage.edit(Edit::Create { id: id.clone(), name });
+            self.manage.edit(Edit::InheritOrder { set: id.clone() });
+            self.state.lock_unpoisoned().manage_pending = true;
+            Ok(id)
+        })
+    }
+
+    /// Renames group `id`.
+    pub fn rename_dictionary_set(&self, id: String, name: String) -> Result<(), MobileError> {
+        self.edit_set("Dictionary::rename_dictionary_set", Edit::Rename { set: id, name })
+    }
+
+    /// Deletes group `id`; the main list can't be deleted.
+    pub fn delete_dictionary_set(&self, id: String) -> Result<(), MobileError> {
+        self.edit_set("Dictionary::delete_dictionary_set", Edit::Delete { set: id })
+    }
+
+    /// Sets the languages group `id` is for.
+    pub fn set_dictionary_set_languages(&self, id: String, languages: Vec<String>) -> Result<(), MobileError> {
+        self.edit_set("Dictionary::set_dictionary_set_languages", Edit::Languages { set: id, languages })
+    }
+
+    /// Includes or excludes one dictionary in a group; excluding keeps its
+    /// place in the group's order.
+    pub fn set_group_dictionary_enabled(
+        &self,
+        set: String,
+        dictionary_id: String,
+        enabled: bool,
+    ) -> Result<(), MobileError> {
+        let edit = Edit::Disabled { set, dictionary: dictionary_id, disabled: !enabled };
+        self.edit_set("Dictionary::set_group_dictionary_enabled", edit)
+    }
+
+    /// Moves one dictionary inside a group; the group keeps its own order
+    /// from then on instead of following the main list.
+    pub fn move_group_dictionary(&self, set: String, dictionary_id: String, position: u32) -> Result<(), MobileError> {
+        let position = usize::try_from(position).unwrap_or(usize::MAX);
+        self.edit_set(
+            "Dictionary::move_group_dictionary",
+            Edit::MoveDictionary { set, dictionary: dictionary_id, position },
+        )
+    }
+
+    /// The group follows the main list's order again.
+    pub fn reset_dictionary_set_order(&self, set: String) -> Result<(), MobileError> {
+        self.edit_set("Dictionary::reset_dictionary_set_order", Edit::InheritOrder { set })
     }
 }

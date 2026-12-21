@@ -22,6 +22,7 @@ internal fun packErrorSpec(error: PackError): MessageSpec? = when (error) {
     PackError.Signature, PackError.Damaged, is PackError.CatalogInvalid -> MessageSpec("dictionaries-error-damaged")
     PackError.CatalogTooNew, is PackError.UpdateApp -> MessageSpec("dictionaries-error-update-app")
     PackError.StaleCatalog, PackError.NotOffered -> MessageSpec("dictionaries-error-stale")
+    PackError.NotSetAside -> MessageSpec("dictionaries-error-not-set-aside")
     PackError.NotInstalled, is PackError.Storage, is PackError.Other -> MessageSpec("dictionaries-error-failed")
 }
 

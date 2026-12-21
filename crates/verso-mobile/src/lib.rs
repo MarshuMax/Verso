@@ -26,10 +26,10 @@ mod strings;
 pub use app::{App, AppConfig, NetworkLink};
 pub use bridge::Waker;
 pub use dictionary::{
-    BatteryReading, Dictionary, DictionaryEvent, DictionaryManageError, DictionaryWarning, InstalledDictionary,
-    LookupBaseForms, LookupBlock, LookupBlockKind, LookupDictionary, LookupEntry, LookupError, LookupMatch,
-    LookupPreparing, LookupResult, LookupSpan, LookupState, PackCatalog, PackError, PackFailure, PackInfo, PackKind,
-    PackStep, PackVariant, PackWorking, PacksSnapshot,
+    BatteryReading, Dictionary, DictionaryEvent, DictionaryManageError, DictionarySet, DictionaryWarning,
+    InstalledDictionary, LookupBaseForms, LookupBlock, LookupBlockKind, LookupDictionary, LookupEntry, LookupError,
+    LookupMatch, LookupPreparing, LookupResult, LookupSpan, LookupState, PackCatalog, PackCategory, PackError,
+    PackFailure, PackInfo, PackKind, PackStep, PackVariant, PackWorking, PacksSnapshot, SetDictionary,
 };
 pub use error::{ImportError, MobileError, SizeLimit};
 pub use fonts::BookFont;

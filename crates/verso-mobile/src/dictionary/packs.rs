@@ -13,11 +13,13 @@ use verso_update::{MAX_PACKS, Pack};
 
 use super::lookup::{MAX_DETAIL_CHARS, MAX_ID_CHARS, MAX_NAME_CHARS, clip_chars, warnings_from_reply};
 use super::types::{
-    BatteryReading, DictionaryManageError, DictionaryWarning, InstalledDictionary, PackCatalog, PackError, PackFailure,
-    PackInfo, PackKind, PackStep, PackVariant, PackWorking, PacksSnapshot,
+    BatteryReading, DictionaryManageError, DictionarySet, DictionaryWarning, InstalledDictionary, PackCatalog,
+    PackCategory, PackError, PackFailure, PackInfo, PackKind, PackStep, PackVariant, PackWorking, PacksSnapshot,
+    SetDictionary,
 };
 
 const MAX_DICTIONARIES: usize = 1024;
+const MAX_SETS: usize = 64;
 const MAX_DESCRIPTION_CHARS: usize = 512;
 const MAX_URL_CHARS: usize = 1024;
 const MAX_DICTIONARY_ID_CHARS: usize = 4096;
@@ -30,7 +32,9 @@ pub(super) fn installed_signature(installed: &Installed) -> Vec<(String, String)
     installed.packs.iter().take(MAX_PACKS).map(|p| (p.id.clone(), p.version.clone())).collect()
 }
 
-pub(super) fn dictionaries_from_reply(reply: &Reply) -> (Vec<InstalledDictionary>, Vec<DictionaryWarning>) {
+pub(super) fn manage_reply_parts(
+    reply: &Reply,
+) -> (Vec<InstalledDictionary>, Vec<DictionarySet>, Vec<DictionaryWarning>) {
     let dictionaries = reply
         .dictionaries
         .iter()
@@ -53,12 +57,30 @@ pub(super) fn dictionaries_from_reply(reply: &Reply) -> (Vec<InstalledDictionary
             }
         })
         .collect();
-    (dictionaries, warnings_from_reply(reply))
+    let sets = reply
+        .sets
+        .iter()
+        .take(MAX_SETS)
+        .map(|set| DictionarySet {
+            id: clip_chars(&set.id, MAX_ID_CHARS),
+            name: clip_chars(&set.name, MAX_NAME_CHARS),
+            languages: set.languages.iter().take(MAX_SETS).map(|l| clip_chars(l, 32)).collect(),
+            custom_order: set.custom_order,
+            dictionaries: set
+                .dictionaries
+                .iter()
+                .take(MAX_DICTIONARIES)
+                .map(|d| SetDictionary { id: clip_chars(&d.id, MAX_DICTIONARY_ID_CHARS), enabled: !d.disabled })
+                .collect(),
+        })
+        .collect();
+    (dictionaries, sets, warnings_from_reply(reply))
 }
 
 pub(super) fn build_snapshot(
     status: &Status,
     dictionaries: &[InstalledDictionary],
+    sets: &[DictionarySet],
     warnings: &[DictionaryWarning],
     revision: u64,
 ) -> PacksSnapshot {
@@ -110,6 +132,7 @@ pub(super) fn build_snapshot(
         catalog_error: status.catalog_error.as_ref().map(map_install_error),
         installed,
         dictionaries: dictionaries.to_vec(),
+        sets: sets.to_vec(),
         warnings: warnings.to_vec(),
         working,
         queued,
@@ -124,6 +147,7 @@ fn pack_info(pack: &Pack, installed_version: Option<String>, update_available: b
         name: clip_chars(&pack.name, MAX_NAME_CHARS),
         description: clip_chars(&pack.description, MAX_DESCRIPTION_CHARS),
         kind: if pack.kind == "thesaurus" { PackKind::Thesaurus } else { PackKind::Dictionary },
+        category: pack_category(pack),
         language_from: clip_chars(&pack.languages.from, 32),
         language_to: clip_chars(&pack.languages.to, 32),
         variant: if pack.variant == "compact" { PackVariant::Compact } else { PackVariant::Full },
@@ -135,6 +159,23 @@ fn pack_info(pack: &Pack, installed_version: Option<String>, update_available: b
         min_app: clip_chars(&pack.min_app.to_string(), 32),
         installed_version: installed_version.map(|v| clip_chars(&v, MAX_ID_CHARS)),
         update_available,
+    }
+}
+
+/// What a pack explains, for grouping the download list: English words in
+/// English, another language's words in English, synonyms, or a language's
+/// own words in that language.
+fn pack_category(pack: &Pack) -> PackCategory {
+    if pack.kind == "thesaurus" {
+        return PackCategory::Thesaurus;
+    }
+    let (from, to) = (pack.languages.from.as_str(), pack.languages.to.as_str());
+    if from == "en" {
+        PackCategory::EnglishExplanations
+    } else if to == "en" {
+        PackCategory::ToEnglish
+    } else {
+        PackCategory::Monolingual
     }
 }
 
@@ -161,6 +202,7 @@ pub(super) fn map_install_error(error: &InstallError) -> PackError {
         InstallError::Damaged(_) => PackError::Damaged,
         InstallError::Storage(detail) => PackError::Storage { detail: clip_chars(detail, MAX_DETAIL_CHARS) },
         InstallError::NotInstalled => PackError::NotInstalled,
+        InstallError::NotSetAside => PackError::NotSetAside,
         InstallError::Cancelled => PackError::Cancelled,
     }
 }

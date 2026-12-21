@@ -827,6 +827,7 @@ dictionaries-error-update-app = This needs a newer version of Verso. Update the 
 dictionaries-error-stale = The list of dictionaries has changed. Try again.
 dictionaries-error-failed = Something went wrong. Try again.
 dictionaries-error-unknown = That dictionary is no longer installed.
+dictionaries-error-not-set-aside = There's nothing left to put back.
 dictionaries-error-save = Couldn't save that change. Try again.
 
 stats-title = Reading stats

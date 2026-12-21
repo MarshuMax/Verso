@@ -46,6 +46,8 @@ pub enum PackError {
     },
     NotOffered,
     NotInstalled,
+    /// Undoing a removal that isn't set aside any more.
+    NotSetAside,
     Storage {
         detail: String,
     },
@@ -200,6 +202,7 @@ pub struct PackInfo {
     pub name: String,
     pub description: String,
     pub kind: PackKind,
+    pub category: PackCategory,
     pub language_from: String,
     pub language_to: String,
     pub variant: PackVariant,
@@ -219,6 +222,19 @@ pub struct PackInfo {
 pub enum PackKind {
     Dictionary,
     Thesaurus,
+}
+
+/// What a pack explains, for grouping the download list.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum PackCategory {
+    /// English words explained in English (or another language).
+    EnglishExplanations,
+    /// Another language's words explained in English.
+    ToEnglish,
+    /// Synonyms for English words.
+    Thesaurus,
+    /// A language's words explained in that language.
+    Monolingual,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
@@ -257,6 +273,26 @@ pub struct PackFailure {
     pub error: PackError,
 }
 
+/// One dictionary's place in a group: its order and whether it answers.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct SetDictionary {
+    pub id: String,
+    pub enabled: bool,
+}
+
+/// A group of dictionaries (a core dictionary set): its language set,
+/// whether it keeps its own order or follows the main list, and its
+/// dictionaries in order.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct DictionarySet {
+    pub id: String,
+    pub name: String,
+    pub languages: Vec<String>,
+    /// False while the group follows the main list's order.
+    pub custom_order: bool,
+    pub dictionaries: Vec<SetDictionary>,
+}
+
 /// An installed StarDict dictionary from a pack or the native folder.
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
 pub struct InstalledDictionary {
@@ -281,6 +317,7 @@ pub struct PacksSnapshot {
     pub catalog_error: Option<PackError>,
     pub installed: Vec<PackInfo>,
     pub dictionaries: Vec<InstalledDictionary>,
+    pub sets: Vec<DictionarySet>,
     pub warnings: Vec<DictionaryWarning>,
     pub working: Option<PackWorking>,
     pub queued: Vec<String>,

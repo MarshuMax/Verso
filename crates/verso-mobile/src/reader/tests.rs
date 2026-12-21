@@ -484,6 +484,27 @@ fn reading_direction_overrides_turns_for_one_book_and_is_saved() {
 }
 
 #[test]
+fn a_dictionary_group_choice_is_saved_for_the_book_and_kept_on_reopen() {
+    let shelf = Shelf::new(&["rtl.epub"]);
+    let session = shelf.open("rtl.epub");
+    laid_out(&session);
+    assert_eq!(session.dictionary_set().unwrap(), None, "the language decides at first");
+    assert!(session.set_dictionary_set("at-sea".into()).unwrap());
+    assert!(!session.set_dictionary_set("at-sea".into()).unwrap(), "the same group changes nothing");
+    assert_eq!(session.dictionary_set().unwrap().as_deref(), Some("at-sea"));
+    assert!(flushed(&session));
+    assert_eq!(shelf.saved(&session).unwrap().dictionary_set.as_deref(), Some("at-sea"));
+
+    // A new session keeps the choice.
+    session.close_book().unwrap();
+    closed(&session);
+    drop(session);
+    let session = shelf.open("rtl.epub");
+    laid_out(&session);
+    assert_eq!(session.dictionary_set().unwrap().as_deref(), Some("at-sea"));
+}
+
+#[test]
 fn the_background_and_covers_stop_reading_time() {
     let shelf = Shelf::new(&["reader.epub"]);
     let session = shelf.open("reader.epub");

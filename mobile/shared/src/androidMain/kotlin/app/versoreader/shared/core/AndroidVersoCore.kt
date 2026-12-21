@@ -43,13 +43,16 @@ import uniffi.verso_mobile.CollectionPreviews as RustCollectionPreviews
 import uniffi.verso_mobile.CollectionSummary as RustCollectionSummary
 import uniffi.verso_mobile.Dictionary as RustDictionary
 import uniffi.verso_mobile.DictionaryManageError as RustDictionaryManageError
+import uniffi.verso_mobile.DictionarySet as RustDictionarySet
 import uniffi.verso_mobile.InstalledDictionary as RustInstalledDictionary
+import uniffi.verso_mobile.PackCategory as RustPackCategory
 import uniffi.verso_mobile.PackError as RustPackError
 import uniffi.verso_mobile.PackInfo as RustPackInfo
 import uniffi.verso_mobile.PackKind as RustPackKind
 import uniffi.verso_mobile.PackStep as RustPackStep
 import uniffi.verso_mobile.PackVariant as RustPackVariant
 import uniffi.verso_mobile.PacksSnapshot as RustPacksSnapshot
+import uniffi.verso_mobile.SetDictionary as RustSetDictionary
 import uniffi.verso_mobile.DictionaryEvent as RustDictionaryEvent
 import uniffi.verso_mobile.HomeBook as RustHomeBook
 import uniffi.verso_mobile.HomeSnapshot as RustHomeSnapshot
@@ -995,12 +998,91 @@ class AndroidVersoCore(
         }
     }
 
+    override suspend fun undoRemovePack(id: String) {
+        onDispatcher {
+            try {
+                dictionaryObject()?.undoRemovePack(id)
+            } catch (e: MobileException) {
+                VersoLog.e("VersoCore", "undo_remove_pack failed: $e")
+            }
+        }
+    }
+
     override suspend fun setDictionaryEnabled(dictionaryId: String, enabled: Boolean) {
         onDispatcher {
             try {
                 dictionaryObject()?.setDictionaryEnabled(dictionaryId, enabled)
             } catch (e: MobileException) {
                 VersoLog.e("VersoCore", "set_dictionary_enabled failed: $e")
+            }
+        }
+    }
+
+    override suspend fun createDictionarySet(name: String): String? = onDispatcher {
+        try {
+            dictionaryObject()?.createDictionarySet(name)
+        } catch (e: MobileException) {
+            VersoLog.e("VersoCore", "create_dictionary_set failed: $e")
+            null
+        }
+    }
+
+    override suspend fun renameDictionarySet(id: String, name: String) {
+        onDispatcher {
+            try {
+                dictionaryObject()?.renameDictionarySet(id, name)
+            } catch (e: MobileException) {
+                VersoLog.e("VersoCore", "rename_dictionary_set failed: $e")
+            }
+        }
+    }
+
+    override suspend fun deleteDictionarySet(id: String) {
+        onDispatcher {
+            try {
+                dictionaryObject()?.deleteDictionarySet(id)
+            } catch (e: MobileException) {
+                VersoLog.e("VersoCore", "delete_dictionary_set failed: $e")
+            }
+        }
+    }
+
+    override suspend fun setDictionarySetLanguages(id: String, languages: List<String>) {
+        onDispatcher {
+            try {
+                dictionaryObject()?.setDictionarySetLanguages(id, languages)
+            } catch (e: MobileException) {
+                VersoLog.e("VersoCore", "set_dictionary_set_languages failed: $e")
+            }
+        }
+    }
+
+    override suspend fun setGroupDictionaryEnabled(setId: String, dictionaryId: String, enabled: Boolean) {
+        onDispatcher {
+            try {
+                dictionaryObject()?.setGroupDictionaryEnabled(setId, dictionaryId, enabled)
+            } catch (e: MobileException) {
+                VersoLog.e("VersoCore", "set_group_dictionary_enabled failed: $e")
+            }
+        }
+    }
+
+    override suspend fun moveGroupDictionary(setId: String, dictionaryId: String, position: Int) {
+        onDispatcher {
+            try {
+                dictionaryObject()?.moveGroupDictionary(setId, dictionaryId, position.coerceAtLeast(0).toUInt())
+            } catch (e: MobileException) {
+                VersoLog.e("VersoCore", "move_group_dictionary failed: $e")
+            }
+        }
+    }
+
+    override suspend fun resetDictionarySetOrder(setId: String) {
+        onDispatcher {
+            try {
+                dictionaryObject()?.resetDictionarySetOrder(setId)
+            } catch (e: MobileException) {
+                VersoLog.e("VersoCore", "reset_dictionary_set_order failed: $e")
             }
         }
     }
@@ -1851,10 +1933,21 @@ private fun RustPacksSnapshot.toModel() = PacksSnapshot(
     catalogError = catalogError?.toModel(),
     installed = installed.map { it.toModel() },
     dictionaries = dictionaries.map { it.toModel() },
+    sets = sets.map { it.toModel() },
     working = working?.let { PackWorking(it.id, it.step.toModel()) },
     queued = queued,
     failed = failed.map { PackFailure(it.id, it.error.toModel()) },
 )
+
+private fun RustDictionarySet.toModel() = DictionarySet(
+    id = id,
+    name = name,
+    languages = languages,
+    customOrder = customOrder,
+    dictionaries = dictionaries.map { SetDictionary(it.id, it.enabled) },
+)
+
+private fun RustSetDictionary.toModel() = SetDictionary(id = id, enabled = enabled)
 
 private fun RustPackInfo.toModel() = PackInfo(
     id = id,
@@ -1864,6 +1957,12 @@ private fun RustPackInfo.toModel() = PackInfo(
     kind = when (kind) {
         RustPackKind.DICTIONARY -> PackKind.Dictionary
         RustPackKind.THESAURUS -> PackKind.Thesaurus
+    },
+    category = when (category) {
+        RustPackCategory.ENGLISH_EXPLANATIONS -> PackCategory.EnglishExplanations
+        RustPackCategory.TO_ENGLISH -> PackCategory.ToEnglish
+        RustPackCategory.THESAURUS -> PackCategory.Thesaurus
+        RustPackCategory.MONOLINGUAL -> PackCategory.Monolingual
     },
     languageFrom = languageFrom,
     languageTo = languageTo,
@@ -1913,6 +2012,7 @@ private fun RustPackError.toModel(): PackError = when (this) {
     is RustPackError.UpdateApp -> PackError.UpdateApp(version)
     is RustPackError.NotOffered -> PackError.NotOffered
     is RustPackError.NotInstalled -> PackError.NotInstalled
+    is RustPackError.NotSetAside -> PackError.NotSetAside
     is RustPackError.Storage -> PackError.Storage(detail)
     is RustPackError.Cancelled -> PackError.Cancelled
     is RustPackError.Other -> PackError.Other(detail)

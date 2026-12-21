@@ -128,7 +128,10 @@ impl Bench {
 
     /// Runs a job on this thread, as the download thread would.
     fn run(&self, job: Job, battery: Option<Battery>) -> Option<InstallError> {
-        let (Job::Install(id) | Job::Remove(id)) = &job else { unreachable!() };
+        let id = match &job {
+            Job::Install(id) | Job::Remove(id) | Job::SetAside(id) | Job::Restore(id) => id,
+            Job::Catalog => unreachable!(),
+        };
         assert!(self.downloads.enqueue(&job));
         self.downloads.run(&job, battery);
         let status = self.downloads.status();
@@ -402,6 +405,37 @@ fn removing_during_a_lookup_is_safe() {
     assert!(b.downloads.status().installed.packs.is_empty());
     assert!(enabled(&b.preferences(), DEFAULT).is_empty(), "forgotten, so installing again starts afresh");
     assert_eq!(b.run(Job::Remove("en-test".into()), None), Some(InstallError::NotInstalled));
+}
+
+#[test]
+fn a_set_aside_pack_keeps_its_place_and_undo_brings_it_back() {
+    let b = Bench::new();
+    let (first, first_bytes) = pack("en-first", "en", "1111111111111111", "word", "first text");
+    let (second, second_bytes) = pack("en-second", "en", "2222222222222222", "word", "second text");
+    b.offer(&[&(first, first_bytes), &(second, second_bytes)]);
+    assert_eq!(b.install("en-first"), None);
+    assert_eq!(b.install("en-second"), None);
+    let worker = b.worker();
+    assert_eq!(define(&worker, "word").as_deref(), Some("first text"));
+
+    // Removing the first answers from the next enabled dictionary.
+    assert_eq!(b.run(Job::SetAside("en-first".into()), None), None);
+    assert!(!b.pack_dir("en-first").exists());
+    assert_eq!(define(&worker, "word").as_deref(), Some("second text"));
+    let listed = |p: &crate::dictionary::sets::Preferences| {
+        p.set(DEFAULT).dictionaries.iter().map(|d| (d.id.clone(), d.disabled)).collect::<Vec<_>>()
+    };
+    let before = listed(&b.preferences());
+    assert_eq!(before.len(), 2, "the removed dictionary keeps its place");
+
+    // Undo restores the files and the place in the order.
+    assert_eq!(b.run(Job::Restore("en-first".into()), None), None);
+    assert!(b.pack_dir("en-first").is_dir());
+    assert_eq!(listed(&b.preferences()), before);
+    assert_eq!(define(&worker, "word").as_deref(), Some("first text"));
+    assert!(!b.store.dictionary_downloads_dir().join(".removed").exists());
+    // A second Undo has nothing left to restore.
+    assert_eq!(b.run(Job::Restore("en-first".into()), None), Some(InstallError::NotSetAside));
 }
 
 #[test]

@@ -273,11 +273,38 @@ interface VersoCore {
     /** Stops pack [id]'s queued or running job. */
     suspend fun cancelPack(id: String)
 
-    /** Removes installed pack [id]. */
+    /**
+     * Removes installed pack [id], keeping its files for an Undo until the next removal or a
+     * restart; its dictionaries keep their places in the groups. Undo with [undoRemovePack].
+     */
     suspend fun removePack(id: String)
+
+    /** Puts a removed pack [id] back, files, record and place in the order included. */
+    suspend fun undoRemovePack(id: String)
 
     /** Turns one installed dictionary on or off. */
     suspend fun setDictionaryEnabled(dictionaryId: String, enabled: Boolean)
+
+    /** Creates a group named [name]; it follows the main list until customized. Returns its id. */
+    suspend fun createDictionarySet(name: String): String?
+
+    /** Renames group [id]. */
+    suspend fun renameDictionarySet(id: String, name: String)
+
+    /** Deletes group [id]; the main list can't be deleted. */
+    suspend fun deleteDictionarySet(id: String)
+
+    /** Sets the languages group [id] is for. */
+    suspend fun setDictionarySetLanguages(id: String, languages: List<String>)
+
+    /** Includes or excludes one dictionary in a group; excluding keeps its place. */
+    suspend fun setGroupDictionaryEnabled(setId: String, dictionaryId: String, enabled: Boolean)
+
+    /** Moves one dictionary inside a group; the group keeps its own order from then on. */
+    suspend fun moveGroupDictionary(setId: String, dictionaryId: String, position: Int)
+
+    /** The group follows the main list's order again. */
+    suspend fun resetDictionarySetOrder(setId: String)
 
     /** Stats results as they are drained; a newer request of a kind supersedes an older one. */
     val statsEvents: SharedFlow<StatsEvent>

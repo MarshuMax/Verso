@@ -65,6 +65,7 @@ fn fixture() -> (std::path::PathBuf, Store) {
     let mut prefs = Preferences::default();
     prefs.sets[0].dictionaries = (0..14).map(|i| Preference { id: format!("{i:02}.ifo"), disabled: false }).collect();
     prefs.sets.push(Set {
+        custom_order: true,
         id: "english".into(),
         name: "English".into(),
         languages: vec!["en".into()],

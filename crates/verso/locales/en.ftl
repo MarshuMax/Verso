@@ -373,6 +373,7 @@ dict-dl-err-download = The download stopped. Try again to continue where it left
 dict-dl-err-damaged = The download was damaged, so nothing was installed. Try again.
 dict-dl-err-storage = Couldn’t save the dictionary: { $error }
 dict-dl-err-not-installed = This dictionary isn’t installed.
+dict-dl-err-not-set-aside = There’s nothing left to put back.
 dict-dl-err-cancelled = Cancelled.
 sync-err-unauthorized = Wrong username or password
 sync-err-forbidden = The server refused access

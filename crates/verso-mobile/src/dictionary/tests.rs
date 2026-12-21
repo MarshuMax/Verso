@@ -111,16 +111,38 @@ fn pack_archive(id: &str, name: &str, from: &str, version: &str, word: &str, tex
     (pack, bytes)
 }
 
-fn server_with_pack(key: &TestKey, pack: &Pack, archive: &[u8]) -> Server {
-    let catalog = Catalog { format: CATALOG_FORMAT, generated: "2026-12-18".into(), packs: vec![pack.clone()] };
+fn server_with_packs(key: &TestKey, packs: &[(&Pack, &[u8])]) -> Server {
+    let catalog = Catalog {
+        format: CATALOG_FORMAT,
+        generated: "2026-12-18".into(),
+        packs: packs.iter().map(|(pack, _)| (*pack).clone()).collect(),
+    };
     let catalog_bytes = serde_json::to_vec(&catalog).unwrap();
     let signature = key.sign(&catalog_bytes, &verso_update::catalog_trusted_comment(&catalog));
     let mut files: HashMap<String, Serve> = HashMap::new();
     files.insert("/dictionary-catalog.json".into(), Serve::Ok(catalog_bytes));
     files.insert("/dictionary-catalog.json.minisig".into(), Serve::Ok(signature.into_bytes()));
-    files.insert(format!("/{}", pack.archive), Serve::Ranged(archive.to_vec()));
+    for (pack, archive) in packs {
+        files.insert(format!("/{}", pack.archive), Serve::Ranged(archive.to_vec()));
+    }
     let files = Arc::new(files);
     Server::answering(move |request| files.get(&request.path).cloned().unwrap_or(Serve::Status(404)))
+}
+
+fn server_with_pack(key: &TestKey, pack: &Pack, archive: &[u8]) -> Server {
+    server_with_packs(key, &[(pack, archive)])
+}
+
+/// The last Packs snapshot in the events.
+fn last_packs(events: &[DictionaryEvent]) -> PacksSnapshot {
+    events
+        .iter()
+        .rev()
+        .find_map(|event| match event {
+            DictionaryEvent::Packs { packs } => Some(packs.clone()),
+            _ => None,
+        })
+        .expect("a packs snapshot")
 }
 
 fn complete_lookup(events: &[DictionaryEvent], request_id: u64) -> Option<LookupResult> {
@@ -523,4 +545,173 @@ fn reader_closed_forgets_the_lookup() {
         &dictionary,
         |event| matches!(event, DictionaryEvent::Lookup { result } if result.request_id == again && result.complete),
     );
+}
+
+#[test]
+fn a_failed_download_reports_it_and_installs_nothing() {
+    let root = tempfile::tempdir().unwrap();
+    fs::create_dir_all(root.path()).unwrap();
+    let store = Store::at(root.path().to_path_buf());
+    let key = TestKey::new();
+    let (pack, mut archive) = pack_archive("en-test", "English test", "en", "1111111111111111", "word", "text");
+    let last = archive.len() - 1;
+    archive[last] ^= 0xff;
+    let server = server_with_pack(&key, &pack, &archive);
+    let source = Source { url: server.url("/dictionary-catalog.json"), keys: vec![key.public()] };
+    let dictionary =
+        Dictionary::open(store.clone(), crate::app::app_version().unwrap(), source, TestWaker::new()).unwrap();
+    dictionary.refresh().unwrap();
+    wait_dictionary(&dictionary, |event| match event {
+        DictionaryEvent::Packs { packs } => !packs.fetching && packs.catalog.is_some(),
+        _ => false,
+    });
+
+    dictionary.install_pack("en-test".into(), BatteryReading { percent: 80, charging: false }).unwrap();
+    let events = wait_dictionary(&dictionary, |event| match event {
+        DictionaryEvent::Packs { packs } => packs.failed.iter().any(|failed| failed.id == "en-test"),
+        _ => false,
+    });
+    let packs = last_packs(&events);
+    assert_eq!(packs.failed[0].error, PackError::Damaged);
+    assert!(packs.installed.is_empty(), "nothing was installed");
+    assert!(packs.dictionaries.is_empty());
+    let folder = store.dictionary_downloads_dir();
+    assert!(!folder.join("en-test").exists(), "no partial install");
+    assert!(!folder.join(".staging/en-test").exists());
+}
+
+#[test]
+fn removing_a_pack_offers_undo_that_restores_it_and_its_place() {
+    let root = tempfile::tempdir().unwrap();
+    fs::create_dir_all(root.path()).unwrap();
+    let store = Store::at(root.path().to_path_buf());
+    let key = TestKey::new();
+    let (first, first_bytes) = pack_archive("en-first", "First", "en", "1111111111111111", "word", "first text");
+    let (second, second_bytes) = pack_archive("en-second", "Second", "en", "2222222222222222", "word", "second text");
+    let server = server_with_packs(&key, &[(&first, &first_bytes), (&second, &second_bytes)]);
+    let source = Source { url: server.url("/dictionary-catalog.json"), keys: vec![key.public()] };
+    let dictionary = Dictionary::open(store, crate::app::app_version().unwrap(), source, TestWaker::new()).unwrap();
+    dictionary.refresh().unwrap();
+    wait_dictionary(&dictionary, |event| match event {
+        DictionaryEvent::Packs { packs } => packs.catalog.as_ref().is_some_and(|c| c.packs.len() == 2),
+        _ => false,
+    });
+    let battery = BatteryReading { percent: 80, charging: false };
+    dictionary.install_pack("en-first".into(), battery).unwrap();
+    wait_dictionary(&dictionary, |event| match event {
+        DictionaryEvent::Packs { packs } => packs.dictionaries.len() == 1,
+        _ => false,
+    });
+    dictionary.install_pack("en-second".into(), battery).unwrap();
+    let events = wait_dictionary(&dictionary, |event| match event {
+        DictionaryEvent::Packs { packs } => packs.dictionaries.len() == 2,
+        _ => false,
+    });
+    let names = |packs: &PacksSnapshot| packs.dictionaries.iter().map(|d| d.name.clone()).collect::<Vec<_>>();
+    assert_eq!(names(&last_packs(&events)), ["First", "Second"]);
+
+    // The first dictionary answers the lookup.
+    let request = dictionary.lookup("word".into(), Some("en".into())).unwrap();
+    let events = wait_dictionary(
+        &dictionary,
+        |event| matches!(event, DictionaryEvent::Lookup { result } if result.request_id == request && result.complete),
+    );
+    assert_eq!(complete_lookup(&events, request).unwrap().dictionary.unwrap().name, "First");
+
+    // Removing it leaves the next enabled dictionary answering.
+    dictionary.remove_pack("en-first".into()).unwrap();
+    let events = wait_dictionary(&dictionary, |event| match event {
+        DictionaryEvent::Packs { packs } => packs.working.is_none() && packs.dictionaries.len() == 1,
+        _ => false,
+    });
+    assert_eq!(names(&last_packs(&events)), ["Second"]);
+    let request = dictionary.lookup("word".into(), Some("en".into())).unwrap();
+    let events = wait_dictionary(
+        &dictionary,
+        |event| matches!(event, DictionaryEvent::Lookup { result } if result.request_id == request && result.complete),
+    );
+    assert_eq!(complete_lookup(&events, request).unwrap().dictionary.unwrap().name, "Second");
+
+    // Undo restores its files and its place in the order.
+    dictionary.undo_remove_pack("en-first".into()).unwrap();
+    let events = wait_dictionary(&dictionary, |event| match event {
+        DictionaryEvent::Packs { packs } => packs.working.is_none() && packs.dictionaries.len() == 2,
+        _ => false,
+    });
+    assert_eq!(names(&last_packs(&events)), ["First", "Second"]);
+    let request = dictionary.lookup("word".into(), Some("en".into())).unwrap();
+    let events = wait_dictionary(
+        &dictionary,
+        |event| matches!(event, DictionaryEvent::Lookup { result } if result.request_id == request && result.complete),
+    );
+    assert_eq!(complete_lookup(&events, request).unwrap().dictionary.unwrap().name, "First");
+}
+
+#[test]
+fn groups_are_created_inheriting_and_moving_one_customizes_it() {
+    let root = tempfile::tempdir().unwrap();
+    let store = Store::at(root.path().to_path_buf());
+    write_stardict(&root.path().join("dictionaries/a.ifo"), "Alpha", &[("a", "first")]);
+    write_stardict(&root.path().join("dictionaries/b.ifo"), "Beta", &[("b", "second")]);
+    let server = Server::start(vec![("/dictionary-catalog.json", Serve::Status(404))]);
+    let source = Source { url: server.url("/dictionary-catalog.json"), keys: Vec::new() };
+    let dictionary = Dictionary::open(store, crate::app::app_version().unwrap(), source, TestWaker::new()).unwrap();
+    dictionary.refresh().unwrap();
+    let events = wait_dictionary(&dictionary, |event| match event {
+        DictionaryEvent::Packs { packs } => packs.dictionaries.len() == 2,
+        _ => false,
+    });
+    let packs = last_packs(&events);
+    let alpha = packs.dictionaries.iter().find(|d| d.name == "Alpha").unwrap().id.clone();
+    let beta = packs.dictionaries.iter().find(|d| d.name == "Beta").unwrap().id.clone();
+
+    let set = dictionary.create_dictionary_set("At sea".into()).unwrap();
+    let group = |packs: &PacksSnapshot| packs.sets.iter().find(|s| s.id == set).cloned().unwrap();
+    let events = wait_dictionary(&dictionary, |event| match event {
+        DictionaryEvent::Packs { packs } => packs.sets.iter().any(|s| s.id == set && s.dictionaries.len() == 2),
+        _ => false,
+    });
+    let empty = group(&last_packs(&events));
+    assert!(!empty.custom_order, "a new group follows the main order");
+    assert!(empty.dictionaries.iter().all(|d| !d.enabled), "nothing is in it yet");
+
+    // Including both follows the main order, not the order they were added in.
+    dictionary.set_group_dictionary_enabled(set.clone(), beta.clone(), true).unwrap();
+    dictionary.set_group_dictionary_enabled(set.clone(), alpha.clone(), true).unwrap();
+    let enabled = |packs: &PacksSnapshot| {
+        packs
+            .sets
+            .iter()
+            .find(|s| s.id == set)
+            .unwrap()
+            .dictionaries
+            .iter()
+            .filter(|d| d.enabled)
+            .map(|d| d.id.clone())
+            .collect::<Vec<_>>()
+    };
+    let events = wait_dictionary(&dictionary, |event| match event {
+        DictionaryEvent::Packs { packs } => {
+            packs.sets.iter().any(|s| s.id == set && s.dictionaries.iter().filter(|d| d.enabled).count() == 2)
+        }
+        _ => false,
+    });
+    assert_eq!(enabled(&last_packs(&events)), [alpha.clone(), beta.clone()]);
+
+    // Moving one customizes the group; reset follows the main order again.
+    dictionary.move_group_dictionary(set.clone(), beta.clone(), 0).unwrap();
+    let events = wait_dictionary(&dictionary, |event| match event {
+        DictionaryEvent::Packs { packs } => packs
+            .sets
+            .iter()
+            .any(|s| s.id == set && s.custom_order && s.dictionaries.first().is_some_and(|d| d.id == beta)),
+        _ => false,
+    });
+    assert_eq!(enabled(&last_packs(&events)), [beta.clone(), alpha.clone()]);
+    dictionary.reset_dictionary_set_order(set.clone()).unwrap();
+    let events = wait_dictionary(&dictionary, |event| match event {
+        DictionaryEvent::Packs { packs } => packs.sets.iter().any(|s| s.id == set && !s.custom_order),
+        _ => false,
+    });
+    assert_eq!(enabled(&last_packs(&events)), [alpha, beta]);
 }
