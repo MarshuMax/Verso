@@ -629,6 +629,17 @@ impl ReaderSession {
         self.with("ReaderSession::export_annotations", Session::export_annotations)
     }
 
+    /// The footer's page label for each saved passage in `positions` (its
+    /// start position), when the open book's numbering can name it (screen
+    /// pages, publisher pages or generated book pages); None for a position
+    /// that isn't a saved entry here or hasn't resolved yet. A pure read: no
+    /// engine work and no events.
+    pub fn page_labels(&self, positions: Vec<String>) -> Result<Vec<Option<String>>, MobileError> {
+        self.with("ReaderSession::page_labels", |s| {
+            positions.iter().map(|position| s.passage_label(position)).collect()
+        })
+    }
+
     /// Retries a failed annotation save.
     pub fn retry_annotation_save(&self) -> Result<bool, MobileError> {
         self.with("ReaderSession::retry_annotation_save", Session::retry_annotation_save)

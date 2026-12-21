@@ -9,10 +9,10 @@ use verso_core::annotations::{Annotation, Collection, Kind};
 use verso_core::document::{Position, TextRange};
 use verso_core::sync::clippings::ClippingsState;
 
-use super::tests::{Shelf, closed, flushed, laid_out, present, wait};
+use super::tests::{Shelf, closed, flushed, laid_out, page_shown, present, wait};
 use super::*;
 
-fn wait_annotations_ready(session: &ReaderSession) -> AnnotationsSnapshot {
+pub(super) fn wait_annotations_ready(session: &ReaderSession) -> AnnotationsSnapshot {
     let deadline = Instant::now() + Duration::from_secs(20);
     loop {
         let _ = session.drain().unwrap();
@@ -21,6 +21,26 @@ fn wait_annotations_ready(session: &ReaderSession) -> AnnotationsSnapshot {
             return snap;
         }
         assert!(Instant::now() < deadline, "timed out waiting for annotations ready; got {snap:?}");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// Waits for the Notes event answering `request` (its Entries, Edited or
+/// EditFailed).
+fn notes_answer(notes: &crate::notes::Notes, request: u64) -> crate::notes::NotesEvent {
+    use crate::notes::NotesEvent;
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let found = notes.drain().unwrap().into_iter().find(|event| match event {
+            NotesEvent::Entries { request_id, .. }
+            | NotesEvent::Edited { request_id, .. }
+            | NotesEvent::EditFailed { request_id, .. } => *request_id == request,
+            _ => false,
+        });
+        if let Some(event) = found {
+            return event;
+        }
+        assert!(Instant::now() < deadline, "timed out waiting for Notes");
         std::thread::sleep(Duration::from_millis(5));
     }
 }
@@ -433,6 +453,59 @@ fn undoing_a_plain_bookmark_removal_puts_the_exact_record_back() {
 }
 
 #[test]
+fn deleting_a_bookmark_keeps_it_for_undo_like_a_toggle() {
+    let shelf = Shelf::new(&["reader.epub"]);
+    let session = shelf.open("reader.epub");
+    let (_layout, page0) = laid_out(&session);
+    assert!(present(&session, &page0));
+    wait_annotations_ready(&session);
+
+    assert_eq!(session.toggle_bookmark(Some(page0.page), false).unwrap(), BookmarkToggle::Requested);
+    wait(&session, |e| matches!(e, ReaderEvent::AnnotationsSaved));
+    let snap = session.annotations().unwrap();
+    let bookmark = snap.items.iter().find(|i| i.kind == AnnotationKind::Bookmark).unwrap().clone();
+
+    // Deleting the entry (the path a Notes removal takes while the book is
+    // open) leaves the bookmark restorable, like the page's own toggle.
+    assert!(session.delete_annotation(bookmark.id.clone()).unwrap());
+    wait(&session, |e| matches!(e, ReaderEvent::AnnotationsSaved));
+    assert!(session.annotations().unwrap().bookmarked_pages.is_empty());
+
+    assert!(session.restore_removed_bookmark().unwrap());
+    wait(&session, |e| matches!(e, ReaderEvent::Annotations { .. }));
+    let restored = session.annotations().unwrap();
+    let back = restored.items.iter().find(|i| i.kind == AnnotationKind::Bookmark).expect("back");
+    assert_eq!(back.id, bookmark.id, "the exact record comes back");
+
+    session.close_book().unwrap();
+    assert!(closed(&session).contains(&ReaderEvent::Closed { saved: true }));
+}
+
+#[test]
+fn a_jump_asked_for_before_the_first_page_opens_at_the_passage() {
+    let shelf = Shelf::new(&["reader.epub"]);
+    let first = shelf.open("reader.epub");
+    let (layout, page0) = laid_out(&first);
+    assert!(present(&first, &page0));
+    wait_annotations_ready(&first);
+    let last = layout.pages - 1;
+    first.go_to_page(last).unwrap();
+    let target = page_shown(&first, last);
+    let (start, ..) = opening_range(&first, target.page);
+    first.close_book().unwrap();
+    assert!(closed(&first).contains(&ReaderEvent::Closed { saved: true }));
+
+    // A jump asked for before the first page is drawn wins over the saved
+    // place: the passage's page is the first one announced.
+    let second = shelf.open("reader.epub");
+    second.jump_to_position(start, ReaderJump::Passage).unwrap();
+    let (_layout, opened) = laid_out(&second);
+    assert_eq!(opened.page, target.page, "the passage page, not the saved page, is announced first");
+    second.close_book().unwrap();
+    assert!(closed(&second).contains(&ReaderEvent::Closed { saved: true }));
+}
+
+#[test]
 fn highlight_paints_visibly_on_dark_and_black_themes() {
     use crate::settings::Theme;
 
@@ -509,32 +582,18 @@ fn notes_edits_go_through_the_open_reader_and_are_saved_by_notes_once_it_closes(
     wait(&session, |event| matches!(event, ReaderEvent::AnnotationsSaved));
 
     let notes = shelf.app.notes().unwrap();
-    let answer = |request: u64| {
-        let deadline = Instant::now() + Duration::from_secs(10);
-        loop {
-            let found = notes.drain().unwrap().into_iter().find(|event| match event {
-                NotesEvent::Entries { request_id, .. }
-                | NotesEvent::Edited { request_id, .. }
-                | NotesEvent::EditFailed { request_id, .. } => *request_id == request,
-                _ => false,
-            });
-            if let Some(event) = found {
-                return event;
-            }
-            assert!(Instant::now() < deadline, "timed out waiting for Notes");
-            std::thread::sleep(Duration::from_millis(5));
-        }
-    };
     let scope = NotesScope::LibraryBook { id: book_id.clone() };
     let query =
         NotesQuery { scope, show: NotesShow::All, color: None, text: String::new(), sort: NotesSort::BookOrder };
-    let NotesEvent::Entries { entries, .. } = answer(notes.entries(query, 10).unwrap()) else { panic!("no list") };
+    let NotesEvent::Entries { entries, .. } = notes_answer(&notes, notes.entries(query, 10).unwrap()) else {
+        panic!("no list")
+    };
     let book = entries.book.expect("the scoped book");
     assert_eq!((book.book_id.as_deref(), entries.total), (Some(book_id.as_str()), 1));
 
     // Open: the reader makes the edit and saves it, as its own.
     let NotesEvent::Edited { replacement: Some(noted), .. } =
-        answer(notes.set_note(book.key.clone(), id.clone(), Some("from Notes".into())).unwrap())
+        notes_answer(&notes, notes.set_note(book.key.clone(), id.clone(), Some("from Notes".into())).unwrap())
     else {
         panic!("not edited")
     };
@@ -544,7 +603,9 @@ fn notes_edits_go_through_the_open_reader_and_are_saved_by_notes_once_it_closes(
         (noted.as_str(), Some("from Notes"))
     );
     wait(&session, |event| matches!(event, ReaderEvent::AnnotationsSaved));
-    let NotesEvent::EditFailed { failure, .. } = answer(notes.remove(book.key.clone(), id.clone()).unwrap()) else {
+    let NotesEvent::EditFailed { failure, .. } =
+        notes_answer(&notes, notes.remove(book.key.clone(), id.clone()).unwrap())
+    else {
         panic!("removed a replaced entry")
     };
     assert_eq!(failure, NotesEditFailure::Missing);
@@ -553,7 +614,7 @@ fn notes_edits_go_through_the_open_reader_and_are_saved_by_notes_once_it_closes(
     session.close_book().unwrap();
     assert!(closed(&session).contains(&ReaderEvent::Closed { saved: true }));
     let removed = loop {
-        match answer(notes.remove(book.key.clone(), noted.clone()).unwrap()) {
+        match notes_answer(&notes, notes.remove(book.key.clone(), noted.clone()).unwrap()) {
             NotesEvent::EditFailed { failure: NotesEditFailure::Busy, .. } => {
                 std::thread::sleep(Duration::from_millis(10))
             }
@@ -564,4 +625,88 @@ fn notes_edits_go_through_the_open_reader_and_are_saved_by_notes_once_it_closes(
     let saved = Collection::load(&shelf.app.store, &book.key).unwrap();
     assert!(saved.records.is_empty());
     assert_eq!(saved.manifest.book.map(|b| b.title), Some(book.title));
+}
+
+#[test]
+fn a_notes_style_edit_repaints_the_open_page() {
+    use crate::notes::{NotesEvent, NotesQuery, NotesScope, NotesShow, NotesSort};
+    use verso_core::annotations::mark::Color as MarkColor;
+    use verso_core::gfx::Tint;
+
+    let shelf = Shelf::new(&["reader.epub"]);
+    let book_id = shelf.id("reader.epub");
+    let session = shelf.open("reader.epub");
+    let (_layout, page0) = laid_out(&session);
+    assert!(present(&session, &page0));
+    wait_annotations_ready(&session);
+
+    let (start, end, quotation) = opening_range(&session, page0.page);
+    let id = session
+        .add_highlight(start, end, quotation, page0.page, HighlightStyle::Highlight, HighlightColor::Yellow, None)
+        .unwrap()
+        .expect("highlight created");
+    // The fill is painted before the edit: count its pixels as the baseline.
+    let painted = wait(
+        &session,
+        |e| matches!(e, ReaderEvent::Page { page } if page.page == page0.page && page.revision > page0.revision),
+    )
+    .into_iter()
+    .rev()
+    .find_map(|e| match e {
+        ReaderEvent::Page { page } if page.page == page0.page && page.revision > page0.revision => Some(page),
+        _ => None,
+    })
+    .unwrap();
+    let yellow = Tint::of(MarkColor::Yellow).shades(false).0;
+    let before = session.pixels(painted.generation, painted.page, painted.part).unwrap().unwrap();
+    let yellow_before =
+        before.rgba.as_chunks::<4>().0.iter().filter(|&&p| p == [yellow.r, yellow.g, yellow.b, 255]).count();
+    assert!(yellow_before > 50, "the yellow fill is painted first; got {yellow_before} pixels");
+
+    // The same edit through Notes: the open reader makes it, and the page is
+    // rendered again in the new style and colour.
+    let notes = shelf.app.notes().unwrap();
+    let query = NotesQuery {
+        scope: NotesScope::LibraryBook { id: book_id.clone() },
+        show: NotesShow::All,
+        color: None,
+        text: String::new(),
+        sort: NotesSort::BookOrder,
+    };
+    let NotesEvent::Entries { entries, .. } = notes_answer(&notes, notes.entries(query, 10).unwrap()) else {
+        panic!("no list")
+    };
+    let book = entries.book.expect("the scoped book");
+    let NotesEvent::Edited { replacement: Some(edited), .. } = notes_answer(
+        &notes,
+        notes.set_style(book.key.clone(), id.clone(), HighlightStyle::Strikethrough, HighlightColor::Green).unwrap(),
+    ) else {
+        panic!("not edited")
+    };
+    assert_ne!(edited, id, "a restyled record gets a new id");
+    let repainted = wait(
+        &session,
+        |e| matches!(e, ReaderEvent::Page { page } if page.page == page0.page && page.revision > painted.revision),
+    )
+    .into_iter()
+    .rev()
+    .find_map(|e| match e {
+        ReaderEvent::Page { page } if page.page == page0.page && page.revision > painted.revision => Some(page),
+        _ => None,
+    })
+    .unwrap();
+    let after = session.pixels(repainted.generation, repainted.page, repainted.part).unwrap().unwrap();
+    let green_line = Tint::of(MarkColor::Green).shades(false).1;
+    let pixels = after.rgba.as_chunks::<4>().0;
+    let green = pixels.iter().filter(|&&p| p == [green_line.r, green_line.g, green_line.b, 255]).count();
+    let yellow_after = pixels.iter().filter(|&&p| p == [yellow.r, yellow.g, yellow.b, 255]).count();
+    assert!(green > 0, "the strikethrough line is painted in green; got {green} pixels");
+    assert_eq!(yellow_after, 0, "the old yellow fill is gone from the page");
+
+    let snapshot = wait_annotations_ready(&session);
+    let item = snapshot.items.iter().find(|i| i.id == edited).expect("the restyled entry");
+    assert_eq!((item.style, item.color), (HighlightStyle::Strikethrough, HighlightColor::Green));
+
+    session.close_book().unwrap();
+    assert!(closed(&session).contains(&ReaderEvent::Closed { saved: true }));
 }

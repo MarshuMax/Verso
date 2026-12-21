@@ -262,7 +262,7 @@ class ReaderViewModel(
         var firstFrameNanos: Long? = null
     }
 
-    private data class OpenRequest(val bookId: String, val screen: ReaderScreen)
+    private data class OpenRequest(val bookId: String, val screen: ReaderScreen, val start: String? = null)
 
     private data class PageTap(val zoneX: Float, val zoneY: Float, val pageX: Int, val pageY: Int)
 
@@ -411,10 +411,16 @@ class ReaderViewModel(
     }
 
     /** Opens [bookId], closing a different open book first. */
-    fun open(bookId: String, screen: ReaderScreen, appDark: Boolean = latestAppDark ?: false) {
+    fun open(
+        bookId: String,
+        screen: ReaderScreen,
+        appDark: Boolean = latestAppDark ?: false,
+        /** A saved passage's start position: the book lands there, not at its saved place. */
+        startPosition: String? = null,
+    ) {
         latestScreen = screen
         latestAppDark = appDark
-        val request = OpenRequest(bookId, screen)
+        val request = OpenRequest(bookId, screen, startPosition?.takeIf { it.isNotEmpty() })
         pendingOpen = request
         if (bound != null && bound?.bookId != bookId) teardownSession()
         _state.update { it.copy(visible = true, failure = null, appDark = sessionAppDark ?: appDark) }
@@ -465,6 +471,7 @@ class ReaderViewModel(
     private suspend fun handleOpen(request: OpenRequest) {
         val existing = core.reader.value
         if (existing != null && existing.bookId == request.bookId && !leaving) {
+            request.start?.let { existing.jumpToPosition(it, ReaderJump.Passage) }
             bindSession(existing)
             return
         }
@@ -480,6 +487,9 @@ class ReaderViewModel(
             if (pendingOpen !== request) return
             when (result) {
                 is OpenReaderResult.Opened -> {
+                    // Before binding: a jump asked for before the first page
+                    // wins, so the passage's page is the one announced.
+                    request.start?.let { result.session.jumpToPosition(it, ReaderJump.Passage) }
                     bindSession(result.session, screen, appDark)
                     return
                 }
@@ -877,6 +887,18 @@ class ReaderViewModel(
     fun dismissBookmarkConfirm() = annotationController.dismissBookmarkConfirm()
 
     fun exportAnnotations() = annotationController.exportAnnotations()
+
+    /** The book open now, if any; the reader's Saved passages scopes Notes with it. */
+    val openBookId: String?
+        get() = bound?.takeIf { _state.value.visible }?.bookId
+
+    /** Jumps to a saved passage (a Notes entry) in the open book, as a passage in Return history. */
+    fun jumpToPassage(startPosition: String) {
+        if (startPosition.isEmpty()) return
+        val session = prepareJump() ?: return
+        session.jumpToPosition(startPosition, ReaderJump.Passage)
+        finishJump()
+    }
 
     /** Jumps to a highlight or bookmark by position or page and closes the sheet. */
     fun selectAnnotation(item: AnnotationItem) {

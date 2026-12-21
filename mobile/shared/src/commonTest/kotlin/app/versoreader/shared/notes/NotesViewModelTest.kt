@@ -12,15 +12,18 @@ import app.versoreader.shared.core.NotesBookSort
 import app.versoreader.shared.core.NotesBooks
 import app.versoreader.shared.core.NotesCounts
 import app.versoreader.shared.core.NotesEntries
+import app.versoreader.shared.core.NotesEditFailure
 import app.versoreader.shared.core.NotesEvent
 import app.versoreader.shared.core.NotesScope
 import app.versoreader.shared.core.NotesShow
 import app.versoreader.shared.core.NotesSort
+import app.versoreader.shared.test.FakeReaderSession
 import app.versoreader.shared.test.FakeVersoCore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
@@ -266,6 +269,199 @@ class NotesViewModelTest {
         viewModel.setBooksSort(NotesBookSort.Title)
         advanceUntilIdle()
         assertEquals(NotesBookSort.Title, core.notesBooksRequests.last().second)
+        viewModel.viewModelScope.cancel()
+    }
+
+
+    @Test
+    fun aJumpKeepsTheScopedViewAndItsFiltersForWhenTheReaderComesBack() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val viewModel = NotesViewModel(core)
+        viewModel.openScoped(NotesScope.LibraryBook("w1"))
+        advanceUntilIdle()
+        core.notesEvents.emit(
+            NotesEvent.Entries(1, entries(list = 1, total = 2, items = listOf(entry("one"), entry("two")), book = waves)),
+        )
+        advanceUntilIdle()
+
+        viewModel.scopedSetShow(NotesShow.Highlights)
+        viewModel.scopedSetColor(HighlightColor.Blue)
+        viewModel.scopedSetQuery("sea")
+        advanceUntilIdle()
+        // The four changes coalesce into one query; its reply is the second.
+        core.notesEvents.emit(
+            NotesEvent.Entries(2, entries(list = 2, total = 1, items = listOf(entry("one")), book = waves)),
+        )
+        advanceUntilIdle()
+        core.notesEvents.emit(
+            NotesEvent.Entries(3, entries(list = 3, total = 1, items = listOf(entry("sea")), book = waves)),
+        )
+        advanceUntilIdle()
+        assertEquals(true, viewModel.state.value.scoped?.onTop)
+
+        // A jump raises the reader over the scoped view.
+        viewModel.readerRaised()
+        assertEquals(false, viewModel.state.value.scoped?.onTop)
+
+        // Back re-shows it: nothing was reloaded, and the filters are as they were.
+        val requests = core.notesEntriesRequests.size
+        viewModel.onScopedShown()
+        advanceUntilIdle()
+        assertEquals(requests, core.notesEntriesRequests.size, "the shown list is still current")
+        val scoped = viewModel.state.value.scoped!!
+        assertEquals(NotesShow.Highlights, scoped.show)
+        assertEquals(HighlightColor.Blue, scoped.color)
+        assertEquals("sea", scoped.query)
+        assertEquals(listOf("sea"), scoped.entries.entries.map { it.id })
+
+        // Opening the scoped view again starts fresh, as the prototype's does.
+        viewModel.openScoped(NotesScope.Book(waves.key), waves)
+        advanceUntilIdle()
+        assertEquals(true, viewModel.state.value.scoped?.onTop)
+        assertEquals(NotesShow.All, viewModel.state.value.scoped?.show)
+        assertEquals("", viewModel.state.value.scoped?.query)
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun anEditIsAppliedToTheShownListAndABusyAnswerIsShownWithoutRetrying() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val viewModel = NotesViewModel(core)
+        viewModel.onShown()
+        advanceUntilIdle()
+        core.notesEvents.emit(NotesEvent.Entries(1, entries(list = 1, total = 1, items = listOf(entry("one")))))
+        advanceUntilIdle()
+
+        viewModel.setNote(viewModel.state.value.entries.entries.single(), "a thought")
+        advanceUntilIdle()
+        assertEquals(listOf<Triple<String, String, String?>>(Triple("waves", "one", "a thought")), core.noteNoteChanges)
+        core.notesEvents.emit(NotesEvent.Edited(requestId = 1, key = "waves", id = "one", replacement = "one-2"))
+        advanceUntilIdle()
+        val edited = viewModel.state.value.entries.entries.single()
+        assertEquals("one-2", edited.id)
+        assertEquals("a thought", edited.note)
+
+        // A restyle answered Busy is shown once; the list keeps its style.
+        viewModel.setStyle(edited, HighlightStyle.Underline, HighlightColor.Green)
+        advanceUntilIdle()
+        assertEquals(1, core.noteStyleChanges.size)
+        core.notesEvents.emit(
+            NotesEvent.EditFailed(requestId = 2, key = "waves", id = "one-2", failure = NotesEditFailure.Busy),
+        )
+        advanceUntilIdle()
+        assertEquals("notes-edit-busy", viewModel.state.value.notice?.messageId)
+        assertEquals(1, core.noteStyleChanges.size, "a Busy answer is never retried")
+        assertEquals(HighlightStyle.Highlight, viewModel.state.value.entries.entries.single().style)
+        viewModel.noticeShown(viewModel.state.value.notice!!.id)
+        assertNull(viewModel.state.value.notice)
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun removingTheOpenBooksBookmarkOffersUndoAndPutsItBack() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val session = FakeReaderSession(bookId = "w1")
+        core.reader.value = session
+        val viewModel = NotesViewModel(core)
+        viewModel.openScoped(NotesScope.LibraryBook("w1"))
+        advanceUntilIdle()
+        val bookmark = entry("bm").copy(kind = AnnotationKind.Bookmark)
+        val other = entry("dune-bm", book = NotesBook("dune", "d2", true, "Dune", "Frank Herbert"))
+            .copy(kind = AnnotationKind.Bookmark)
+        core.notesEvents.emit(
+            NotesEvent.Entries(1, entries(list = 1, total = 2, items = listOf(bookmark, other), book = waves)),
+        )
+        advanceUntilIdle()
+
+        viewModel.remove(viewModel.state.value.scoped!!.entries.entries.first { it.id == "bm" })
+        advanceUntilIdle()
+        assertEquals(listOf("waves" to "bm"), core.noteRemovals)
+        core.notesEvents.emit(NotesEvent.Edited(requestId = 2, key = "waves", id = "bm", replacement = null))
+        advanceUntilIdle()
+        assertEquals(listOf("dune-bm"), viewModel.state.value.scoped!!.entries.entries.map { it.id })
+        val notice = viewModel.state.value.notice!!
+        assertEquals("notes-entry-removed", notice.messageId)
+        assertEquals(NotesUndo("w1"), notice.undo)
+
+        val requests = core.notesEntriesRequests.size
+        viewModel.undo(notice)
+        advanceTimeBy(100)
+        assertEquals(1, session.restoreRemovedCalls)
+        assertEquals(requests, core.notesEntriesRequests.size, "nothing is asked for before the save lands")
+        core.noteSavesCount += 1
+        advanceUntilIdle()
+        assertEquals(requests + 1, core.notesEntriesRequests.size, "the restored entry is asked for again")
+        // The fake's edit requests share its counter: 1 was the scoped load,
+        // 2 the removal, so the list asked for after the save is 3.
+        core.notesEvents.emit(
+            NotesEvent.Entries(3, entries(list = 2, total = 2, items = listOf(bookmark, other), book = waves)),
+        )
+        advanceUntilIdle()
+        assertEquals(listOf("bm", "dune-bm"), viewModel.state.value.scoped!!.entries.entries.map { it.id })
+
+        // A closed book's entry can't be put back, so its notice has no Undo.
+        viewModel.remove(viewModel.state.value.scoped!!.entries.entries.first { it.id == "dune-bm" })
+        advanceUntilIdle()
+        core.notesEvents.emit(NotesEvent.Edited(requestId = 3, key = "dune", id = "dune-bm", replacement = null))
+        advanceUntilIdle()
+        assertNull(viewModel.state.value.notice!!.undo)
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun aRemovedEntryLeavesNoGapToPageFor() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val viewModel = NotesViewModel(core)
+        viewModel.onShown()
+        advanceUntilIdle()
+        core.notesEvents.emit(
+            NotesEvent.Entries(1, entries(list = 1, total = 3, items = listOf(entry("a"), entry("b"), entry("c")))),
+        )
+        advanceUntilIdle()
+        assertEquals(false, viewModel.state.value.entries.hasMore)
+
+        viewModel.remove(viewModel.state.value.entries.entries.first { it.id == "b" })
+        advanceUntilIdle()
+        core.notesEvents.emit(NotesEvent.Edited(requestId = 2, key = "waves", id = "b", replacement = null))
+        advanceUntilIdle()
+
+        assertEquals(listOf("a", "c"), viewModel.state.value.entries.entries.map { it.id })
+        // The list lost an entry it showed: paging for the count it was made
+        // with would ask that list for the gap the removal left and get the
+        // removed record back out of it.
+        assertEquals(false, viewModel.state.value.entries.hasMore)
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun theOpenBooksPassagesTakeTheFootersPageLabels() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val session = FakeReaderSession(bookId = "w1")
+        session.pageLabelsByPosition = mapOf("/p[1]" to "12")
+        core.reader.value = session
+        val viewModel = NotesViewModel(core)
+        viewModel.onShown()
+        advanceUntilIdle()
+        val dune = NotesBook(key = "dune", bookId = "d2", available = true, title = "Dune", authors = "Frank Herbert")
+        core.notesEvents.emit(
+            NotesEvent.Entries(1, entries(list = 1, total = 2, items = listOf(entry("one"), entry("two", dune)))),
+        )
+        advanceUntilIdle()
+        assertEquals(listOf("/p[1]"), session.pageLabelRequests.last())
+        assertEquals("12", viewModel.state.value.entries.entries[0].pageLabel)
+        assertNull(viewModel.state.value.entries.entries[1].pageLabel, "another book's page can't be named")
+
+        // The reader saving or resolving again re-asks: a page it couldn't
+        // name before can be named now.
+        session.pageLabelsByPosition = mapOf("/p[1]" to "13")
+        viewModel.onReaderAnnotations()
+        advanceUntilIdle()
+        assertEquals("13", viewModel.state.value.entries.entries[0].pageLabel)
+
+        // Closing the reader drops the labels again.
+        core.reader.value = null
+        advanceUntilIdle()
+        assertNull(viewModel.state.value.entries.entries[0].pageLabel)
         viewModel.viewModelScope.cancel()
     }
 }

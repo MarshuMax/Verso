@@ -66,7 +66,7 @@ impl Annotations {
         Ok(Toggle::Removed)
     }
     /// Remembers the entries `indices` name, as they stand, for Undo.
-    fn capture_removal(&mut self, generation: u64, indices: &[usize]) {
+    pub(super) fn capture_removal(&mut self, generation: u64, indices: &[usize]) {
         let entries: Vec<_> = indices
             .iter()
             .filter_map(|&index| {

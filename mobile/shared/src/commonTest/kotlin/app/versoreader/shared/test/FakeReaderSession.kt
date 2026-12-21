@@ -330,6 +330,15 @@ class FakeReaderSession(
         return true
     }
 
+    /** The footer labels [pageLabels] answers with, by start position. */
+    var pageLabelsByPosition: Map<String, String> = emptyMap()
+    val pageLabelRequests = mutableListOf<List<String>>()
+
+    override suspend fun pageLabels(positions: List<String>): List<String?> {
+        pageLabelRequests += positions
+        return positions.map { pageLabelsByPosition[it] }
+    }
+
     override suspend fun setAnnotationNote(id: String, note: String?): String? {
         noteUpdates += id to note
         if (noteFailuresRemaining > 0) {

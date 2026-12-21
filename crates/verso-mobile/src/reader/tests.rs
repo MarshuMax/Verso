@@ -171,7 +171,7 @@ pub(super) fn laid_out(session: &ReaderSession) -> (ReaderLayout, ReaderPage) {
 }
 
 /// The page events bring for page number `number`.
-fn page_shown(session: &ReaderSession, number: u32) -> ReaderPage {
+pub(super) fn page_shown(session: &ReaderSession, number: u32) -> ReaderPage {
     let events = wait(session, |event| matches!(event, ReaderEvent::Page { page } if page.page == number));
     let page = events.into_iter().rev().find_map(|event| match event {
         ReaderEvent::Page { page } if page.page == number => Some(page),

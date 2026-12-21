@@ -8,8 +8,9 @@ use verso_core::document::StablePages;
 use verso_core::lock::MutexExt;
 use verso_core::page_layout::PageNumbers;
 
-use super::tests::{Shelf, wait};
-use super::{Phase, ReaderSession};
+use super::annotations_tests::wait_annotations_ready;
+use super::tests::{Shelf, closed, wait};
+use super::{AnnotationKind, BookmarkToggle, Phase, ReaderSession};
 use crate::reader::types::{ReaderChrome, ReaderContents, ReaderEvent, ReaderLayout, ReaderPage};
 use crate::settings::PageNumberSource;
 
@@ -414,4 +415,75 @@ fn go_to_a_generated_page_is_exact_even_when_pictures_push_text_down() {
         "plates shifted page {target} past the linear guess {linear_raw} to {}",
         chrome.page
     );
+}
+
+#[test]
+fn saved_passages_are_labelled_as_the_footer_labels_their_page() {
+    let shelf = Shelf::new(&["page-list.epub"]);
+    let mut settings = shelf.app.settings().unwrap();
+    settings.page_numbers = PageNumberSource::Book;
+    shelf.app.update_settings(settings.clone()).unwrap();
+    let session = shelf.open("page-list.epub");
+    let _ = settle(&session);
+    // A page with a publisher label: the opening page can sit before the map's
+    // first marker, where the footer shows no label at all.
+    assert!(session.go_to_numbered_page(5).unwrap());
+    let chrome = last_chrome(&wait(&session, |event| matches!(event, ReaderEvent::Chrome { .. }))).unwrap();
+    assert!(!chrome.page_label.is_empty(), "the chosen page has a publisher label");
+    assert!(session.presented(chrome.generation, chrome.page, 0).unwrap());
+    wait_annotations_ready(&session);
+
+    assert_eq!(session.toggle_bookmark(Some(chrome.page), false).unwrap(), BookmarkToggle::Requested);
+    wait(&session, |event| matches!(event, ReaderEvent::AnnotationsSaved));
+    let snapshot = wait_annotations_ready(&session);
+    let bookmark = snapshot.items.iter().find(|i| i.kind == AnnotationKind::Bookmark).unwrap();
+    assert_eq!(
+        bookmark.page_label.as_deref(),
+        Some(chrome.page_label.as_str()),
+        "a publisher-page bookmark reads as the footer does"
+    );
+    assert_eq!(
+        session.page_labels(vec![bookmark.start_position.clone()]).unwrap(),
+        vec![Some(chrome.page_label.clone())],
+        "Notes asks for the same label"
+    );
+    assert_eq!(session.page_labels(vec!["/no-such-position".into()]).unwrap(), vec![None]);
+
+    // Screen pages: the same passage's label follows the numbering choice.
+    settings.page_numbers = PageNumberSource::Screen;
+    shelf.app.update_settings(settings).unwrap();
+    session.settings_changed().unwrap();
+    let _ = settle(&session);
+    let snapshot = wait_annotations_ready(&session);
+    let bookmark = snapshot.items.iter().find(|i| i.kind == AnnotationKind::Bookmark).unwrap();
+    let page = bookmark.page.expect("resolved");
+    assert_eq!(bookmark.page_label.as_deref(), Some((page + 1).to_string().as_str()));
+    assert_eq!(session.page_labels(vec![bookmark.start_position.clone()]).unwrap(), vec![bookmark.page_label.clone()]);
+
+    session.close_book().unwrap();
+    assert!(closed(&session).contains(&ReaderEvent::Closed { saved: true }));
+}
+
+#[test]
+fn generated_page_labels_name_a_saved_passage() {
+    let shelf = Shelf::new(&["reader.epub"]);
+    let mut settings = shelf.app.settings().unwrap();
+    settings.page_numbers = PageNumberSource::Book;
+    shelf.app.update_settings(settings).unwrap();
+    let session = shelf.open("reader.epub");
+    let s = settle(&session);
+    assert!(session.presented(s.chrome.generation, s.chrome.page, 0).unwrap());
+    wait_annotations_ready(&session);
+
+    assert_eq!(session.toggle_bookmark(Some(s.chrome.page), false).unwrap(), BookmarkToggle::Requested);
+    wait(&session, |event| matches!(event, ReaderEvent::AnnotationsSaved));
+    let snapshot = wait_annotations_ready(&session);
+    let bookmark = snapshot.items.iter().find(|i| i.kind == AnnotationKind::Bookmark).unwrap();
+    let label = bookmark.page_label.clone().expect("a generated page label");
+    assert!(label.parse::<u32>().is_ok_and(|n| n >= 1), "generated label is a page number: {label}");
+    assert_eq!(session.page_labels(vec![bookmark.start_position.clone()]).unwrap(), vec![Some(label.clone())]);
+    assert_eq!(label, s.chrome.page_label, "the passage on the shown page reads as the footer does");
+
+    session.close_book().unwrap();
+    assert!(closed(&session).contains(&ReaderEvent::Closed { saved: true }));
 }

@@ -234,6 +234,9 @@ internal class AndroidReaderSession(
             it.goToSearchHit(searchId.coerceAtLeast(0).toULong(), index.coerceAtLeast(0).toUInt())
         }
 
+    override suspend fun pageLabels(positions: List<String>): List<String?> =
+        ask("page_labels", emptyList()) { it.pageLabels(positions) }
+
     override suspend fun setAnnotationNote(id: String, note: String?): String? =
         ask("set_annotation_note", null) { it.setAnnotationNote(id, note) }
 
@@ -692,6 +695,8 @@ private fun uniffi.verso_mobile.AnnotationItem.toModel() = AnnotationItem(
     created = created,
     page = page?.toInt(),
     lastPage = lastPage?.toInt(),
+    pageLabel = pageLabel,
+    lastPageLabel = lastPageLabel,
     startPosition = startPosition,
     endPosition = endPosition,
 )

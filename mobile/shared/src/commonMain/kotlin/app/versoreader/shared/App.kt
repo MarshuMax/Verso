@@ -48,7 +48,11 @@ import app.versoreader.shared.core.EnglishLanguagePlatform
 import app.versoreader.shared.core.LanguagePlatform
 import app.versoreader.shared.core.LibraryBrowse
 import app.versoreader.shared.core.LibraryGroup
+import app.versoreader.shared.core.NoteEntry
+import app.versoreader.shared.core.NotesBook
+import app.versoreader.shared.core.NotesJump
 import app.versoreader.shared.core.NotesScope
+import app.versoreader.shared.core.notesJump
 import app.versoreader.shared.core.Rotation
 import app.versoreader.shared.core.Sharing
 import app.versoreader.shared.core.VersoCore
@@ -319,6 +323,24 @@ fun App(
                         }
                         settingsViewModel.noticeShown(notice.id)
                     }
+                    LaunchedEffect(notesState.notice?.id) {
+                        val notice = notesState.notice ?: return@LaunchedEffect
+                        val message = if (notice.args.isEmpty()) {
+                            currentStrings.t(notice.messageId)
+                        } else {
+                            currentStrings.fmt(notice.messageId, notice.args)
+                        }
+                        val undo = notice.undo
+                        if (undo != null) {
+                            if (actionSnackbar.showUndo(message, currentStrings.t("common-undo"))) {
+                                notesViewModel.undo(notice)
+                            }
+                        } else {
+                            actionSnackbar.currentSnackbarData?.dismiss()
+                            actionSnackbar.showSnackbar(message, duration = SnackbarDuration.Short)
+                        }
+                        notesViewModel.noticeShown(notice.id)
+                    }
                     LaunchedEffect(importer) {
                         importer.lateFolders.collect { pick ->
                             when (pick) {
@@ -336,7 +358,7 @@ fun App(
                             }
                         }
                     }
-                    val readerActions = remember(readerViewModel, dictionariesViewModel, settingsViewModel) {
+                    val readerActions = remember(readerViewModel, dictionariesViewModel, settingsViewModel, notesViewModel) {
                         // A held footer field opens Page layout with its row marked.
                         val openFooterLayout: (Boolean) -> Unit = { left ->
                             val fixed = readerViewModel.state.value.layout?.fixed == true
@@ -373,7 +395,14 @@ fun App(
                             onPageText = readerViewModel::openPageText,
                             onCopyPageText = readerViewModel::copyPageText,
                             onSharePageText = readerViewModel::sharePageText,
-                            onSavedPassages = readerViewModel::openAnnotations,
+                            onSavedPassages = {
+                                val bookId = readerViewModel.openBookId
+                                if (bookId != null) {
+                                    notesViewModel.openScoped(NotesScope.LibraryBook(bookId))
+                                } else {
+                                    readerViewModel.openAnnotations()
+                                }
+                            },
                             onPreviousChapter = readerViewModel::previousChapter,
                             onNextChapter = readerViewModel::nextChapter,
                             onReadingDirection = readerViewModel::setReadingDirection,
@@ -497,7 +526,8 @@ fun App(
                             statsState.visible, detailsBook != null, readerState.visible, dictionariesState.visible,
                             settingsState.page,
                             homeSearch = tab == Tab.Home && homeState.search.active,
-                            notesBook = tab == Tab.Notes && notesState.scoped != null,
+                            notesBook = notesState.scoped != null,
+                            notesBookOnTop = notesState.scoped?.onTop == true,
                         ),
                         settingsState.page,
                         settingsState.depth,
@@ -508,7 +538,8 @@ fun App(
                     val modal = importing || readerState.failure != null || bookActionsState.sheet != null
                     val firstLaunchShow = firstLaunchState.show
                     val covered = modal || firstLaunchShow != false || target.destination == Destination.Dictionaries ||
-                        target.destination.isSettings
+                        target.destination.isSettings ||
+                        (target.destination == Destination.NotesBook && readerState.visible)
                     SideEffect { readerViewModel.setAppScreenCovered(covered) }
                     SideEffect { readerViewModel.setAppDark(dark) }
                     readerDisplay.systemBarAppearance(
@@ -529,7 +560,23 @@ fun App(
                             volumeButtonsTurn(readerState, annotationState),
                         onTurn = { forward -> readerViewModel.turn(forward) },
                     )
-                    val notesActions = remember(notesViewModel, libraryViewModel, homeViewModel) {
+                    // Opens a saved passage: in the live reader, or by opening its book there.
+                    val openNote: (NoteEntry) -> Unit = { entry ->
+                        when (val jump = notesJump(entry)) {
+                            NotesJump.Removed -> notesViewModel.showNotice("notes-book-removed")
+                            NotesJump.Unavailable -> notesViewModel.showNotice("notes-book-unavailable")
+                            NotesJump.NoPlace -> Unit
+                            is NotesJump.Passage -> {
+                                notesViewModel.readerRaised()
+                                if (readerViewModel.openBookId == jump.bookId) {
+                                    readerViewModel.jumpToPassage(jump.position)
+                                } else {
+                                    readerViewModel.open(jump.bookId, viewport.screen, dark, jump.position)
+                                }
+                            }
+                        }
+                    }
+                    val notesActions = remember(notesViewModel, libraryViewModel, homeViewModel, readerViewModel, viewport, dark) {
                         NotesActions(
                             onTab = notesViewModel::setTab,
                             onToggleSearch = notesViewModel::toggleSearch,
@@ -540,6 +587,14 @@ fun App(
                             onBooksSort = notesViewModel::setBooksSort,
                             onClearFilters = notesViewModel::clearFilters,
                             onOpenBook = { book -> notesViewModel.openScoped(NotesScope.Book(book.key), book) },
+                            onJump = openNote,
+                            onSetNote = notesViewModel::setNote,
+                            onSetStyle = notesViewModel::setStyle,
+                            onRemove = notesViewModel::remove,
+                            onCopy = { entry -> sharing.copyText(entry.quotation) },
+                            onShare = { entry ->
+                                sharing.shareText(entry.quotation.ifBlank { entry.book.title })
+                            },
                             onCloseScoped = notesViewModel::closeScoped,
                             onScopedToggleSearch = notesViewModel::scopedToggleSearch,
                             onScopedQuery = notesViewModel::scopedSetQuery,
@@ -579,6 +634,11 @@ fun App(
                     }
                     LaunchedEffect(readerState.visible, viewport.screen) {
                         if (readerState.visible) readerViewModel.resize(viewport.screen)
+                    }
+                    // The reader's saved entries changed: a save, a removal or a
+                    // resolution finishing, so the pages it can name changed too.
+                    LaunchedEffect(annotationState.annotations) {
+                        notesViewModel.onReaderAnnotations()
                     }
                     LaunchedEffect(firstLaunchShow, importing) {
                         if (firstLaunchShow == true && importing) firstLaunchViewModel.importStarted()
@@ -700,6 +760,19 @@ fun App(
                                                     book = libraryState.details?.book ?: detailsBook,
                                                     fromDetails = true,
                                                     collectionId = libraryState.currentCollectionId,
+                                                )
+                                            },
+                                            onNotes = {
+                                                val noted = libraryState.details?.book ?: detailsBook
+                                                notesViewModel.openScoped(
+                                                    NotesScope.LibraryBook(noted.id),
+                                                    NotesBook(
+                                                        key = noted.id,
+                                                        bookId = noted.id,
+                                                        available = noted.available,
+                                                        title = noted.title,
+                                                        authors = noted.authors,
+                                                    ),
                                                 )
                                             },
                                         )

@@ -7,6 +7,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -18,6 +20,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -30,16 +33,21 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -75,8 +83,11 @@ import app.versoreader.shared.core.NotesCounts
 import app.versoreader.shared.core.NotesShow
 import app.versoreader.shared.core.NotesSort
 import app.versoreader.shared.covers.BookCover
+import app.versoreader.shared.design.HighlightColorDots
 import app.versoreader.shared.design.Layout
+import app.versoreader.shared.design.VersoConfirmation
 import app.versoreader.shared.design.VersoFilterChip
+import app.versoreader.shared.design.VersoRow
 import app.versoreader.shared.design.VersoIcons as DesignIcons
 import app.versoreader.shared.design.VersoScreenHeader
 import app.versoreader.shared.design.highlightLine
@@ -85,6 +96,7 @@ import app.versoreader.shared.design.readingFont
 import app.versoreader.shared.design.shortDate
 import app.versoreader.shared.i18n.tr
 import app.versoreader.shared.reader.colorLabel
+import app.versoreader.shared.reader.styleLabel
 import coil3.ImageLoader
 import kotlinx.coroutines.flow.distinctUntilChanged
 
@@ -99,6 +111,13 @@ class NotesActions(
     val onBooksSort: (NotesBookSort) -> Unit,
     val onClearFilters: () -> Unit,
     val onOpenBook: (NotesBook) -> Unit,
+    /** Opens the reader at the entry's passage (or says why it can't). */
+    val onJump: (NoteEntry) -> Unit,
+    val onSetNote: (NoteEntry, String?) -> Unit,
+    val onSetStyle: (NoteEntry, HighlightStyle, HighlightColor) -> Unit,
+    val onRemove: (NoteEntry) -> Unit,
+    val onCopy: (NoteEntry) -> Unit,
+    val onShare: (NoteEntry) -> Unit,
     val onCloseScoped: () -> Unit,
     val onScopedToggleSearch: () -> Unit,
     val onScopedQuery: (String) -> Unit,
@@ -162,6 +181,7 @@ fun NotesScreen(
                         onClearFilters = actions.onClearFilters,
                         onBrowseLibrary = actions.onBrowseLibrary,
                         gutter = gutter,
+                        actions = actions,
                     )
                 } else {
                     BooksList(
@@ -198,6 +218,7 @@ fun ScopedNotesScreen(
             val gutter = Layout.gutter(maxWidth)
             Column(modifier = Modifier.fillMaxSize()) {
                 ScopedHeader(scoped, actions)
+                ScopedStateLine(scoped.book, gutter)
                 if (scoped.searchOpen) {
                     NotesSearchField(
                         query = scoped.query,
@@ -229,6 +250,7 @@ fun ScopedNotesScreen(
                     onClearFilters = actions.onScopedClearFilters,
                     onBrowseLibrary = null,
                     gutter = gutter,
+                    actions = actions,
                 )
             }
         }
@@ -245,6 +267,24 @@ private fun NotesHeader(searchOpen: Boolean, actions: NotesActions) {
             )
         }
     }
+}
+
+/** Why the scoped book's entries can't be opened, when its file is gone. */
+@Composable
+private fun ScopedStateLine(book: NotesBook?, gutter: Dp) {
+    val state = when {
+        book == null -> null
+        book.removed -> "notes-removed-from-library"
+        !book.available -> "notes-unavailable"
+        else -> null
+    } ?: return
+    Text(
+        text = tr(state),
+        style = MaterialTheme.typography.labelMedium,
+        fontWeight = FontWeight.SemiBold,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(horizontal = gutter, vertical = 2.dp),
+    )
 }
 
 @Composable
@@ -535,6 +575,7 @@ private fun EntriesList(
     onClearFilters: () -> Unit,
     onBrowseLibrary: (() -> Unit)?,
     gutter: Dp,
+    actions: NotesActions,
 ) {
     if (list.loaded && list.entries.isEmpty()) {
         NotesEmpty(
@@ -572,6 +613,22 @@ private fun EntriesList(
             .distinctUntilChanged()
             .collect { onPositionChange(viewKey, it) }
     }
+    // The open menu, note editor and removal confirmation, by the entry's
+    // place and kind: an edit replaces its record (a new id), and the sheet
+    // must stay on the entry it was opened for. An entry that leaves the list
+    // (removed elsewhere) closes them.
+    var menuKey by remember { mutableStateOf<Pair<String, AnnotationKind>?>(null) }
+    var editKey by remember { mutableStateOf<Pair<String, AnnotationKind>?>(null) }
+    var removeKey by remember { mutableStateOf<Pair<String, AnnotationKind>?>(null) }
+    val menuEntry = menuKey?.let { (position, kind) ->
+        list.entries.firstOrNull { it.startPosition == position && it.kind == kind }
+    }
+    val editEntry = editKey?.let { (position, kind) ->
+        list.entries.firstOrNull { it.startPosition == position && it.kind == kind }
+    }
+    val removeEntry = removeKey?.let { (position, kind) ->
+        list.entries.firstOrNull { it.startPosition == position && it.kind == kind }
+    }
     LazyColumn(
         state = listState,
         modifier = Modifier.fillMaxSize(),
@@ -583,6 +640,8 @@ private fun EntriesList(
                 scoped = scoped,
                 coverKey = entry.book.bookId?.let { covers[it] },
                 imageLoader = imageLoader,
+                onOpen = { actions.onJump(entry) },
+                onMenu = { menuKey = entry.startPosition to entry.kind },
             )
         }
         if (list.failed) {
@@ -599,6 +658,48 @@ private fun EntriesList(
                 }
             }
         }
+    }
+    if (menuEntry != null) {
+        NotesEntryMenuSheet(
+            entry = menuEntry,
+            actions = actions,
+            onDismiss = { menuKey = null },
+            onEditNote = {
+                menuKey = null
+                editKey = menuEntry.startPosition to menuEntry.kind
+            },
+            onRemove = {
+                menuKey = null
+                if (menuEntry.kind == AnnotationKind.Bookmark && !menuEntry.note.isNullOrBlank()) {
+                    removeKey = menuEntry.startPosition to menuEntry.kind
+                } else {
+                    actions.onRemove(menuEntry)
+                }
+            },
+        )
+    }
+    if (editEntry != null) {
+        NotesNoteEditorSheet(
+            entry = editEntry,
+            onDismiss = { editKey = null },
+            onSave = { note ->
+                editKey = null
+                actions.onSetNote(editEntry, note)
+            },
+        )
+    }
+    if (removeEntry != null) {
+        VersoConfirmation(
+            title = tr("reader-bookmark-confirm-title"),
+            message = tr("reader-bookmark-confirm-body"),
+            confirmLabel = tr("reader-bookmark-confirm-remove"),
+            cancelLabel = tr("common-cancel"),
+            onDismiss = { removeKey = null },
+            onConfirm = {
+                removeKey = null
+                actions.onRemove(removeEntry)
+            },
+        )
     }
 }
 
@@ -714,9 +815,15 @@ private fun NotesEntryCard(
     scoped: Boolean,
     coverKey: String?,
     imageLoader: ImageLoader,
+    onOpen: () -> Unit,
+    onMenu: () -> Unit,
 ) {
     val reading = readingFont()
-    Column(modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp)) {
+    Column(
+        modifier = Modifier.fillMaxWidth()
+            .clickable(role = Role.Button, onClick = onOpen)
+            .padding(vertical = 12.dp),
+    ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             if (!scoped) {
                 BookCover(
@@ -740,10 +847,7 @@ private fun NotesEntryCard(
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f, fill = false),
                         )
-                        if (entry.book.removed) {
-                            Spacer(Modifier.width(6.dp))
-                            RemovedTag()
-                        }
+                        BookStateTag(entry.book)
                     }
                 }
                 val meta = entryMeta(entry)
@@ -757,6 +861,13 @@ private fun NotesEntryCard(
                         modifier = Modifier.padding(top = if (scoped) 0.dp else 2.dp),
                     )
                 }
+            }
+            IconButton(onClick = onMenu) {
+                Icon(
+                    imageVector = DesignIcons.More,
+                    contentDescription = tr("notes-entry-actions"),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
         }
         Spacer(Modifier.height(10.dp))
@@ -818,10 +929,142 @@ private fun NotesEntryCard(
     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 }
 
+/** The menu one saved passage's row opens: note, style, copy, share and remove. */
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
-private fun RemovedTag() {
+private fun NotesEntryMenuSheet(
+    entry: NoteEntry,
+    actions: NotesActions,
+    onDismiss: () -> Unit,
+    onEditNote: () -> Unit,
+    onRemove: () -> Unit,
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp).padding(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Text(
+                text = tr(
+                    if (entry.kind == AnnotationKind.Bookmark) "reader-annotations-bookmark" else "reader-selection-highlight",
+                ),
+                style = MaterialTheme.typography.titleLarge,
+            )
+            if (entry.kind == AnnotationKind.Highlight) {
+                val colorLabels = HighlightColor.entries.associateWith { tr(colorLabel(it)) }
+                HighlightColorDots(
+                    selected = entry.color,
+                    labels = { colorLabels.getValue(it) },
+                    onPick = { actions.onSetStyle(entry, entry.style, it) },
+                )
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    HighlightStyle.entries.forEach { style ->
+                        FilterChip(
+                            selected = entry.style == style,
+                            onClick = { actions.onSetStyle(entry, style, entry.color) },
+                            label = { Text(tr(styleLabel(style)), maxLines = 1) },
+                        )
+                    }
+                }
+            }
+            VersoRow(
+                title = tr(if (entry.note.isNullOrBlank()) "reader-bookmark-add-note" else "reader-highlight-edit-note"),
+                icon = DesignIcons.Pencil,
+                showArrow = false,
+                onClick = onEditNote,
+            )
+            VersoRow(
+                title = tr("reader-action-copy"),
+                icon = DesignIcons.Copy,
+                showArrow = false,
+                onClick = {
+                    actions.onCopy(entry)
+                    onDismiss()
+                },
+            )
+            VersoRow(
+                title = tr("reader-action-share"),
+                icon = DesignIcons.Share,
+                showArrow = false,
+                onClick = {
+                    actions.onShare(entry)
+                    onDismiss()
+                },
+            )
+            VersoRow(
+                title = tr("reader-highlight-delete"),
+                icon = DesignIcons.Trash,
+                showArrow = false,
+                onClick = onRemove,
+            )
+        }
+    }
+}
+
+/** The note editor for one saved passage; an unsaved draft asks before it goes. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun NotesNoteEditorSheet(
+    entry: NoteEntry,
+    onDismiss: () -> Unit,
+    onSave: (String) -> Unit,
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var text by remember(entry.id) { mutableStateOf(entry.note.orEmpty()) }
+    var confirmDiscard by remember { mutableStateOf(false) }
+    ModalBottomSheet(
+        onDismissRequest = { if (text.trim() == entry.note.orEmpty().trim()) onDismiss() else confirmDiscard = true },
+        sheetState = sheetState,
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth().imePadding().padding(horizontal = 24.dp).padding(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(tr("reader-note-title"), style = MaterialTheme.typography.titleLarge)
+            OutlinedTextField(
+                value = text,
+                onValueChange = { text = it },
+                modifier = Modifier.fillMaxWidth(),
+                placeholder = { Text(tr("reader-note-placeholder")) },
+                minLines = 3,
+                maxLines = 6,
+            )
+            Button(onClick = { onSave(text) }, modifier = Modifier.fillMaxWidth()) {
+                Text(tr("common-done"))
+            }
+        }
+    }
+    if (confirmDiscard) {
+        VersoConfirmation(
+            title = tr("reader-note-keep-title"),
+            message = tr("reader-note-keep-body"),
+            confirmLabel = tr("reader-note-discard"),
+            cancelLabel = tr("reader-note-keep-editing"),
+            onDismiss = { confirmDiscard = false },
+            onConfirm = {
+                confirmDiscard = false
+                onDismiss()
+            },
+        )
+    }
+}
+
+/** The Removed or Unavailable tag beside a book's name. */
+@Composable
+private fun BookStateTag(book: NotesBook) {
+    val label = when {
+        book.removed -> "notes-removed"
+        !book.available -> "notes-unavailable"
+        else -> return
+    }
+    Spacer(Modifier.width(6.dp))
     Text(
-        text = tr("notes-removed"),
+        text = tr(label),
         style = MaterialTheme.typography.labelSmall,
         fontWeight = FontWeight.SemiBold,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -893,6 +1136,7 @@ private fun NotesBookRow(
 private fun entryMeta(entry: NoteEntry): String = listOfNotNull(
     if (entry.kind == AnnotationKind.Bookmark) tr("reader-annotations-bookmark") else null,
     entry.chapter.takeIf { it.isNotBlank() },
+    entry.pageLabel?.takeIf { it.isNotBlank() }?.let { tr("reader-annotations-page", mapOf("page" to it)) },
     entry.created.takeIf { it.isNotBlank() }?.let { shortDate(it) }?.takeIf { it.isNotBlank() },
 ).joinToString(" · ")
 

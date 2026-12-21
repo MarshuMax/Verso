@@ -117,15 +117,19 @@ internal fun destination(
     settings: SettingsPage? = null,
     homeSearch: Boolean = false,
     notesBook: Boolean = false,
+    /** The scoped Notes view is the surface shown, over the reader when one is live. */
+    notesBookOnTop: Boolean = false,
 ): Destination = when {
     dictionaries -> Destination.Dictionaries
     settings != null -> Destination.Settings
+    notesBook && notesBookOnTop -> Destination.NotesBook
     reader -> Destination.Reader
+    // Open from Book details, or left underneath a reader that has left the screen.
+    notesBook -> Destination.NotesBook
     details -> Destination.Details
     stats -> Destination.Stats
     homeSearch -> Destination.HomeSearch
     tab == Tab.Home -> Destination.Home
-    notesBook && tab == Tab.Notes -> Destination.NotesBook
     tab == Tab.Notes -> Destination.Notes
     search -> Destination.Search
     group -> Destination.Group

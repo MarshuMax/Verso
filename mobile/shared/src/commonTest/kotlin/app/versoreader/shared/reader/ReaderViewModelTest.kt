@@ -385,6 +385,40 @@ class ReaderViewModelTest {
     }
 
     @Test
+    fun openingAtAPassageJumpsBeforeTheFirstPageAndInPlaceWhenItIsAlreadyOpen() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val viewModel = ReaderViewModel(core, FakePageDecoder(), FakeSharing())
+        viewModel.open("book", screen, startPosition = "/p[3]")
+        advanceUntilIdle()
+        val session = core.reader.value as FakeReaderSession
+        assertEquals(listOf("/p[3]" to ReaderJump.Passage), session.jumps)
+        assertTrue(viewModel.state.value.visible)
+
+        // The book is already open: the same book jumps in place, without reopening.
+        session.jumps.clear()
+        viewModel.open("book", screen, startPosition = "/p[5]")
+        advanceUntilIdle()
+        assertSame(session, core.reader.value)
+        assertEquals(listOf("/p[5]" to ReaderJump.Passage), session.jumps)
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun jumpingToAPassageClosesTheSheetAndUsesThePassageKind() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val viewModel = ReaderViewModel(core, FakePageDecoder(), FakeSharing())
+        val session = open(core, viewModel)
+        viewModel.openContents()
+        advanceUntilIdle()
+
+        viewModel.jumpToPassage("/p[7]")
+        advanceUntilIdle()
+        assertEquals(listOf("/p[7]" to ReaderJump.Passage), session.jumps)
+        assertNull(viewModel.state.value.sheet)
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
     fun barsCoverTheReadingTimeAndTurnsHideThemButTheSliderDoesNot() = runTest(dispatcher) {
         val core = FakeVersoCore()
         val viewModel = ReaderViewModel(core, FakePageDecoder(), FakeSharing())

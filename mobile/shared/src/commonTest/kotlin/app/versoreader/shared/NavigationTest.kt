@@ -32,6 +32,42 @@ class NavigationTest {
     }
 
     @Test
+    fun theScopedNotesSitsOverTheReaderWhileItIsOnTopAndUnderItAfterAJump() {
+        // Opened from the reader: the scoped view is shown over the live reader.
+        assertEquals(
+            Destination.NotesBook,
+            destination(
+                Tab.Home, false, false, false, details = false, reader = true, dictionaries = false,
+                notesBook = true, notesBookOnTop = true,
+            ),
+        )
+        // A jump raised the reader over it; the scoped view stays open underneath.
+        assertEquals(
+            Destination.Reader,
+            destination(
+                Tab.Home, false, false, false, details = false, reader = true, dictionaries = false,
+                notesBook = true, notesBookOnTop = false,
+            ),
+        )
+        // Back out of the reader: the scoped view comes back.
+        assertEquals(
+            Destination.NotesBook,
+            destination(
+                Tab.Home, false, false, false, details = false, reader = false, dictionaries = false,
+                notesBook = true, notesBookOnTop = false,
+            ),
+        )
+        // Opened from Book details: it sits over the details screen.
+        assertEquals(
+            Destination.NotesBook,
+            destination(
+                Tab.Home, false, false, false, details = true, reader = false, dictionaries = false,
+                notesBook = true, notesBookOnTop = true,
+            ),
+        )
+    }
+
+    @Test
     fun homeSearchSitsOverHomeWhileLibrarySearchStaysOnLibrary() {
         assertEquals(
             Destination.HomeSearch,

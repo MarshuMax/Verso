@@ -218,6 +218,14 @@ interface ReaderSession {
     /** Jumps to match [index] of search [searchId], with its way back; true when it moved. */
     suspend fun goToSearchHit(searchId: Long, index: Int): Boolean
 
+    /**
+     * The footer's page label for each saved passage in [positions] (its start
+     * position), when the open book's numbering can name it (screen pages,
+     * publisher pages or generated book pages). Null for a position that isn't
+     * a saved entry here or hasn't resolved yet.
+     */
+    suspend fun pageLabels(positions: List<String>): List<String?>
+
     /** Replaces the note on annotation [id] (blank removes it); returns the replacement id. */
     suspend fun setAnnotationNote(id: String, note: String?): String?
 
@@ -584,6 +592,14 @@ data class AnnotationItem(
     val page: Int?,
     /** 0-based last page covered by a multi-page highlight, or null while resolving / unresolved. */
     val lastPage: Int?,
+    /**
+     * The start page's number as the footer shows it in the active numbering
+     * (screen pages, publisher pages or generated book pages); null until the
+     * entry resolves or when the numbering can't name the page yet.
+     */
+    val pageLabel: String? = null,
+    /** The same for [lastPage], when it is another page and its label is known. */
+    val lastPageLabel: String? = null,
     val startPosition: String,
     val endPosition: String,
 )

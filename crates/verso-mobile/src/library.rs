@@ -283,6 +283,9 @@ pub struct BookDetails {
     pub hidden: bool,
     /// The description text read from the book file, when it has one.
     pub synopsis: Option<String>,
+    /// Saved highlights and bookmarks in the book's manifest (0 when it has
+    /// none, or its manifest can't be read).
+    pub annotations: u32,
     /// Author groups that hold the book; empty for Unknown author.
     pub authors: Vec<BookLink>,
     /// The series group that holds the book, when it has a series.
@@ -1196,6 +1199,18 @@ impl Library {
                     } else {
                         None
                     };
+                    // The count behind the details screen's Notes row; the
+                    // manifest is small, and details are asked for one book at a time.
+                    let annotations = worker
+                        .current()
+                        .books
+                        .iter()
+                        .find(|b| b.id == book.id)
+                        .map(|b| if b.annotation_id.is_empty() { b.id.clone() } else { b.annotation_id.clone() })
+                        .unwrap_or_else(|| book.id.clone());
+                    let annotations = verso_core::annotations::Collection::load(&store, &annotations)
+                        .map(|c| u32::try_from(c.records.len()).unwrap_or(u32::MAX))
+                        .unwrap_or(0);
                     let details = BookDetails {
                         book,
                         status,
@@ -1205,6 +1220,7 @@ impl Library {
                         pinned,
                         hidden,
                         synopsis,
+                        annotations,
                         authors,
                         series,
                         genres,
@@ -4072,6 +4088,44 @@ pub(crate) mod tests {
         let tale = request_details(&library, tale_id);
         assert!(tale.genres.iter().any(|genre| genre.name == "Fantasy" && !genre.key.is_empty()));
         assert!(tale.synopsis.is_some(), "FB2 annotation is read as the synopsis");
+    }
+
+    #[test]
+    fn details_count_the_books_saved_passages() {
+        let (_dir, app) = test_app(TestWaker::new());
+        let library = app.library().unwrap();
+        wait_event(&library, |event| matches!(event, LibraryEvent::Snapshot { .. }));
+        let id = import_fixture(&library, "rich.md", "Field Notes.md");
+        wait_index_book(&library, &id);
+        assert_eq!(request_details(&library, id.clone()).annotations, 0, "no saved passages yet");
+
+        let key = {
+            let index = library.current_index().unwrap();
+            let book = index.books.iter().find(|book| book.id == id).unwrap();
+            if book.annotation_id.is_empty() { book.id.clone() } else { book.annotation_id.clone() }
+        };
+        let mut collection = verso_core::annotations::Collection::load(&app.store, &key).unwrap();
+        collection.add(verso_core::annotations::Annotation {
+            version: 1,
+            kind: Default::default(),
+            style: Default::default(),
+            color: Default::default(),
+            id: "mark-1".into(),
+            book: key.clone(),
+            fingerprint: String::new(),
+            range: verso_core::document::TextRange {
+                start: verso_core::document::Position("/body[1]/p[1]/text()[1].0".into()),
+                end: verso_core::document::Position("/body[1]/p[1]/text()[1].4".into()),
+            },
+            quotation: "note".into(),
+            created: "2026-12-21 10:00:00 UTC".into(),
+            chapter: "First".into(),
+            note: None,
+            provenance: None,
+        });
+        collection.commit(&app.store, &key).unwrap();
+
+        assert_eq!(request_details(&library, id).annotations, 1);
     }
 
     #[test]

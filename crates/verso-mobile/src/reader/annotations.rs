@@ -234,7 +234,9 @@ impl Session {
     }
 
     /// Puts back the bookmarks the last plain removal took, at their saved
-    /// places. A bookmark added since stays where it is.
+    /// places. A bookmark added since stays where it is. The save goes to the
+    /// annotations worker as its own; a list read right after (Notes' Undo)
+    /// waits for that save's committed count before reading again.
     pub(super) fn restore_removed_bookmark(&mut self) -> bool {
         if self.phase != Phase::Open {
             return false;
@@ -249,8 +251,24 @@ impl Session {
 }
 
 impl Session {
+    /// The footer's label for a saved passage starting at `position`, when the
+    /// open book's numbering can name its page (screen pages, publisher pages
+    /// or generated book pages). None for an entry that isn't here or hasn't
+    /// resolved in this layout yet.
+    pub(super) fn passage_label(&self, position: &str) -> Option<String> {
+        let index = self.annotations.collection.records.iter().position(|a| a.range.start.0 == position)?;
+        self.annotation_label(index)
+    }
+
+    /// The footer's label for saved entry `index`'s start page.
+    fn annotation_label(&self, index: usize) -> Option<String> {
+        let page = self.annotations.pages_of(index)?;
+        self.page_numbering().point_label(page, self.annotations.offset_of(index))
+    }
+
     /// Current highlights and bookmarks in reading order (unresolved last).
     pub(super) fn annotations_snapshot(&self) -> AnnotationsSnapshot {
+        let numbering = self.page_numbering();
         let mut resolved_pages: HashMap<usize, (Option<u32>, Option<u32>)> = HashMap::new();
         let mut bookmarked_pages = Vec::new();
         let resolving = self.annotations.resolving || self.laying_out;
@@ -276,6 +294,13 @@ impl Session {
             .filter_map(|i| {
                 let a = self.annotations.collection.records.get(i)?;
                 let (page, last_page) = resolved_pages.get(&i).copied().unwrap_or((None, None));
+                // The footer's numbering names the entry's pages: its start's
+                // text offset labels a generated book page; a publisher map
+                // or screen pages need no offset.
+                let page_label = page.and_then(|p| numbering.point_label(p as usize, self.annotations.offset_of(i)));
+                let last_page_label = last_page
+                    .filter(|last| Some(*last) != page)
+                    .and_then(|last| numbering.point_label(last as usize, None));
                 Some(AnnotationItem {
                     id: a.id.clone(),
                     kind: a.kind.into(),
@@ -287,6 +312,8 @@ impl Session {
                     created: created_minute(&a.created),
                     page,
                     last_page,
+                    page_label,
+                    last_page_label,
                     start_position: a.range.start.0.clone(),
                     end_position: a.range.end.0.clone(),
                 })

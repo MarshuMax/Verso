@@ -354,6 +354,12 @@ pub struct AnnotationItem {
     pub page: Option<u32>,
     /// 0-based last page covered by a multi-page highlight, or `None` while resolving / unresolved.
     pub last_page: Option<u32>,
+    /// The start page's number as the footer shows it in the active numbering
+    /// (screen pages, publisher pages or generated book pages); `None` until
+    /// the entry resolves or when the numbering can't name the page yet.
+    pub page_label: Option<String>,
+    /// The same for `last_page`, when it is another page and its label is known.
+    pub last_page_label: Option<String>,
     /// Start position for `go_to_position`.
     pub start_position: String,
     pub end_position: String,

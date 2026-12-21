@@ -171,16 +171,28 @@ private fun AnnotationRow(
     onDelete: (AnnotationItem) -> Unit,
 ) {
     var menuOpen by remember { mutableStateOf(false) }
-    val pageLabel: String? = item.page?.let { page ->
-        val last = item.lastPage
-        if (last != null && last > page) {
+    // The footer's numbering names the entry's pages; the raw screen pages
+    // stand in only when the numbering can't (an unresolved entry).
+    val pageLabel: String? = when {
+        item.pageLabel != null && item.lastPageLabel != null ->
             tr(
                 "reader-annotations-page-range",
-                mapOf("from" to (page + 1).toString(), "to" to (last + 1).toString()),
+                mapOf("from" to item.pageLabel, "to" to item.lastPageLabel),
             )
-        } else {
-            tr("reader-annotations-page", mapOf("page" to (page + 1).toString()))
+        item.pageLabel != null -> tr("reader-annotations-page", mapOf("page" to item.pageLabel))
+        item.page != null -> {
+            val page = item.page
+            val last = item.lastPage
+            if (last != null && last > page) {
+                tr(
+                    "reader-annotations-page-range",
+                    mapOf("from" to (page + 1).toString(), "to" to (last + 1).toString()),
+                )
+            } else {
+                tr("reader-annotations-page", mapOf("page" to (page + 1).toString()))
+            }
         }
+        else -> null
     }
     val meta = listOfNotNull(
         item.chapter.takeIf { it.isNotBlank() },

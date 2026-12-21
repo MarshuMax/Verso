@@ -2098,6 +2098,7 @@ private fun RustBookDetails.toModel() = BookDetails(
     pinned = pinned,
     hidden = hidden,
     synopsis = synopsis,
+    annotations = annotations.toInt(),
     authors = authors.map { it.toModel() },
     series = series?.toModel(),
     genres = genres.map { it.toModel() },

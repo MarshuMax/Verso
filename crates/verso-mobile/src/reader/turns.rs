@@ -163,6 +163,29 @@ impl Session {
 
     /// The target is drawn: tells Kotlin, and draws the pages beside it.
     pub(super) fn announce(&mut self, page: &Arc<Page>) {
+        // A jump asked for before the first page arrived wins: the page it
+        // replaces is never announced, so opening at a saved passage doesn't
+        // show the place the book would have opened at first. The layout stays
+        // under way until the jump's page arrives, so nothing announces the
+        // replaced target meanwhile; its own announcements come with that page.
+        // (A jump after the first page is applied below, once that page is
+        // announced.)
+        if self.announced.is_none()
+            && let Some(position) = self.pending_jump.take()
+        {
+            self.clear_selection_state();
+            self.cancel_pending_link();
+            self.cancel_pending_image();
+            self.cancel_search_hit();
+            self.pending_page = None;
+            self.numbering_pending = true;
+            self.stepping = false;
+            self.next_jump += 1;
+            self.jump = self.next_jump;
+            self.jump_destination = Some(position.clone());
+            self.send(Command::Position { generation: self.cache.generation, position, jump: self.jump });
+            return;
+        }
         let relaid = std::mem::take(&mut self.laying_out) && self.announced.is_some() && !self.fixed;
         self.reopening = false;
         // A last part asked for is now known.

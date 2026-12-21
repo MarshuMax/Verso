@@ -415,6 +415,8 @@ data class BookDetails(
     val hidden: Boolean = false,
     /** The synopsis read from the book file, when it has one. */
     val synopsis: String? = null,
+    /** Saved highlights and bookmarks in the book's manifest; 0 when it has none. */
+    val annotations: Int = 0,
     /** Author groups that hold the book; empty for Unknown author. */
     val authors: List<BookLink> = emptyList(),
     /** The series group that holds the book, when it has a series. */

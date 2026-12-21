@@ -137,6 +137,8 @@ fun BookDetailsScreen(
     onMarkFinished: (Boolean) -> Unit,
     onOpenGroup: (LibraryBrowse, List<LibrarySegment>) -> Unit = { _, _ -> },
     onMoreActions: (() -> Unit)? = null,
+    /** Opens the book's saved passages in Notes. */
+    onNotes: () -> Unit = {},
 ) {
     var confirmDelete by rememberSaveable(book.id) { mutableStateOf(false) }
     var synopsisExpanded by rememberSaveable(book.id) { mutableStateOf(false) }
@@ -318,6 +320,7 @@ fun BookDetailsScreen(
                             )
                         }
                     }
+                    DetailsNotesRow(count = details?.annotations ?: 0, onClick = onNotes)
                     if (details != null) {
                         val nameLabel = tr("book-details-name")
                         val formatLabel = tr("book-details-label-format")
@@ -387,6 +390,32 @@ fun BookDetailsScreen(
                     Text(tr("common-cancel"))
                 }
             },
+        )
+    }
+}
+
+/** The row into the book's saved passages, with how many it has. */
+@Composable
+private fun DetailsNotesRow(count: Int, onClick: () -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth().heightIn(min = 60.dp)
+            .clickable(role = Role.Button, onClick = onClick).padding(vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Text(
+            text = if (count > 0) {
+                tr("book-details-notes-count", mapOf("count" to count.toString()))
+            } else {
+                tr("book-details-notes")
+            },
+            style = MaterialTheme.typography.bodyLarge,
+            modifier = Modifier.weight(1f),
+        )
+        Icon(
+            imageVector = DesignIcons.Next,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.primary,
         )
     }
 }

@@ -86,7 +86,37 @@ data class NoteEntry(
     val created: String,
     val startPosition: String,
     val endPosition: String,
+    /**
+     * The start page's number as the reader's footer shows it (screen pages,
+     * publisher pages or generated book pages). Filled from the open book's
+     * session when its page can be named; null for another book or before the
+     * page is known.
+     */
+    val pageLabel: String? = null,
 )
+
+/** What tapping a Notes entry does: jump to its passage, or why it can't. */
+sealed interface NotesJump {
+    /** Open [bookId] at [position]; a reader already holding it jumps there. */
+    data class Passage(val bookId: String, val position: String) : NotesJump
+
+    /** The book was deleted from the library. */
+    data object Removed : NotesJump
+
+    /** The book's file isn't there to open. */
+    data object Unavailable : NotesJump
+
+    /** The entry has no saved place to jump to. */
+    data object NoPlace : NotesJump
+}
+
+/** [entry]'s jump, decided by its book's library state and its saved place. */
+fun notesJump(entry: NoteEntry): NotesJump = when {
+    entry.book.bookId == null -> NotesJump.Removed
+    !entry.book.available -> NotesJump.Unavailable
+    entry.startPosition.isEmpty() -> NotesJump.NoPlace
+    else -> NotesJump.Passage(entry.book.bookId, entry.startPosition)
+}
 
 /** Records Notes couldn't read and left out. */
 data class NotesSkipped(val books: Int = 0, val entries: Int = 0)
