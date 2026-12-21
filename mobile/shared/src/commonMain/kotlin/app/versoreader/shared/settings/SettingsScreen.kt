@@ -68,6 +68,7 @@ import app.versoreader.shared.LocalReducedMotion
 import app.versoreader.shared.core.AppLanguageState
 import app.versoreader.shared.core.AppearancePalette
 import app.versoreader.shared.core.BookFont
+import app.versoreader.shared.core.HighlightColor
 import app.versoreader.shared.core.LinkedFailure
 import app.versoreader.shared.core.LinkedFolder
 import app.versoreader.shared.core.PhoneSettings
@@ -75,6 +76,7 @@ import app.versoreader.shared.core.Strings
 import app.versoreader.shared.core.TapZone
 import app.versoreader.shared.core.TextSettingsLimits
 import app.versoreader.shared.design.AccessibilityAnnouncement
+import app.versoreader.shared.design.HighlightColorDots
 import app.versoreader.shared.design.Layout
 import app.versoreader.shared.core.Theme
 import app.versoreader.shared.design.PaperPreviewChoices
@@ -271,6 +273,8 @@ fun SettingsScreen(
                                                 fonts = fonts,
                                                 appDark = appDark,
                                             )
+                                        } else if (row.id == SettingIds.HighlightPreview) {
+                                            HighlightsPreview(settings = settings, fonts = fonts, appDark = appDark)
                                         } else {
                                             PageLayoutPreview(
                                                 settings = settings,
@@ -694,6 +698,18 @@ private fun ChoiceRow(row: SettingChoice, strings: Strings, actions: SettingsAct
                 onSelect = { actions.onChoice(row.id, it.settingValue()) },
             )
         }
+        row.look == ChoiceLook.HighlightColors -> {
+            val colors = row.options.mapNotNull { option ->
+                option.swatch?.let { it to labels.getValue(option) }
+            }
+            VersoControlLabel(row.name.resolve(strings), Modifier.padding(top = 12.dp, bottom = 4.dp))
+            HighlightColorDots(
+                selected = highlightColorFromSettingValue(row.selected) ?: HighlightColor.Yellow,
+                labels = { color -> colors.firstOrNull { it.first == color }?.second.orEmpty() },
+                onPick = { color -> actions.onChoice(row.id, color.settingValue()) },
+                modifier = Modifier.padding(horizontal = 4.dp),
+            )
+        }
         else -> {
             val selected = row.options.firstOrNull { it.value == row.selected } ?: row.options.firstOrNull() ?: return
             if (!row.bare) {
@@ -731,4 +747,5 @@ internal fun SettingIcon.vector(): ImageVector = when (this) {
     SettingIcon.Chart -> VersoIcons.Chart
     SettingIcon.ArrowRight -> VersoIcons.ArrowRight
     SettingIcon.ArrowDownUp -> VersoIcons.ArrowDownUp
+    SettingIcon.Highlighter -> VersoIcons.Highlighter
 }

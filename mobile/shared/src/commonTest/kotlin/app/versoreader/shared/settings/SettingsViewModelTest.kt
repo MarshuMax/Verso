@@ -9,6 +9,9 @@ import app.versoreader.shared.core.AppearancePalette
 import app.versoreader.shared.core.BookItem
 import app.versoreader.shared.core.CollectionPreviews
 import app.versoreader.shared.core.FOLLOW_PHONE
+import app.versoreader.shared.core.HighlightColor
+import app.versoreader.shared.core.HighlightMark
+import app.versoreader.shared.core.HighlightStyle
 import app.versoreader.shared.core.LibrarySnapshot
 import app.versoreader.shared.core.LocaleInfo
 import app.versoreader.shared.core.PageNumberSource
@@ -149,6 +152,44 @@ class SettingsViewModelTest {
         advanceUntilIdle()
         assertEquals(saves, core.settingsUpdates.size)
         assertEquals(TapZone.Halves, core.phoneSettings.tapZones)
+        reader.viewModelScope.cancel()
+        settings.viewModelScope.cancel()
+    }
+
+
+    @Test
+    fun highlightChoicesSaveAndUpdateTheOpenReader() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val settings = SettingsViewModel(core)
+        val reader = ReaderViewModel(core, FakePageDecoder(), FakeSharing(), settingsStore = settings.store)
+        reader.open("book", screen)
+        advanceUntilIdle()
+
+        settings.onChoice(SettingIds.HighlightColor, "blue")
+        settings.onChoice(SettingIds.HighlightStyle, "underline")
+        advanceUntilIdle()
+        assertEquals(
+            HighlightMark(HighlightStyle.Underline, HighlightColor.Blue),
+            core.phoneSettings.highlight,
+        )
+        assertEquals(core.phoneSettings.highlight, reader.state.value.settings?.highlight)
+
+        val page = settingsPage(SettingsPage.Highlights, settings.settings.value)
+        assertEquals(
+            "blue",
+            page.rows.filterIsInstance<SettingChoice>().single { it.id == SettingIds.HighlightColor }.selected,
+        )
+        assertEquals(
+            "underline",
+            page.rows.filterIsInstance<SettingChoice>().single { it.id == SettingIds.HighlightStyle }.selected,
+        )
+
+        // An unknown value is ignored without saving.
+        val saves = core.settingsUpdates.size
+        settings.onChoice(SettingIds.HighlightColor, "bogus")
+        advanceUntilIdle()
+        assertEquals(saves, core.settingsUpdates.size)
+        assertEquals(HighlightColor.Blue, core.phoneSettings.highlight.color)
         reader.viewModelScope.cancel()
         settings.viewModelScope.cancel()
     }
@@ -913,6 +954,8 @@ class SettingsViewModelTest {
         settings.setTheme(Theme.Sepia)
         settings.setBookmarkCorner(false)
         settings.setBookStyles(false)
+        settings.setHighlightStyle(HighlightStyle.Underline)
+        settings.setHighlightColor(HighlightColor.Blue)
         advanceUntilIdle()
         val changesBefore = session.settingsChanges
 
@@ -923,6 +966,7 @@ class SettingsViewModelTest {
         assertEquals(Theme.Light, core.phoneSettings.theme)
         assertTrue(core.phoneSettings.bookmarkCorner)
         assertTrue(core.phoneSettings.typography.bookStyles)
+        assertEquals(HighlightMark(), core.phoneSettings.highlight)
         assertEquals(settings.settings.value, reader.state.value.settings)
         assertTrue(session.settingsChanges > changesBefore, "the open book follows the reset")
         val notice = assertNotNull(settings.notice.value)
@@ -939,6 +983,7 @@ class SettingsViewModelTest {
         assertEquals(Theme.Sepia, core.phoneSettings.theme)
         assertFalse(core.phoneSettings.bookmarkCorner)
         assertFalse(core.phoneSettings.typography.bookStyles)
+        assertEquals(HighlightMark(HighlightStyle.Underline, HighlightColor.Blue), core.phoneSettings.highlight)
         assertEquals(settings.settings.value, reader.state.value.settings)
 
         // A field changed after the reset keeps its new value when Undo runs.

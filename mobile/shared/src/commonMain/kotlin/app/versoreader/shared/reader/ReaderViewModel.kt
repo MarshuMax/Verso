@@ -9,6 +9,7 @@ import app.versoreader.shared.core.ExclusionChange
 import app.versoreader.shared.core.FixedPageView
 import app.versoreader.shared.core.FixedViewport
 import app.versoreader.shared.core.HighlightColor
+import app.versoreader.shared.core.HighlightMark
 import app.versoreader.shared.core.HighlightStyle
 import app.versoreader.shared.core.LookupError
 import app.versoreader.shared.core.LookupResult
@@ -99,14 +100,29 @@ internal const val RETURN_ON_PAGE_TURNS = 5
 /** A short reader message: a failed page or layout, a failed save, or annotations. */
 enum class ReaderMessage {
     PageFailed, Failed, SaveFailed, AnnotationsLoadFailed, AnnotationsSaveFailed,
-    BookmarkFailed, HighlightNotSaved, NoteNotSaved, StyleNotSaved, ExportFailed,
+    BookmarkFailed, BookmarkAdded, BookmarkRemoved, HighlightNotSaved, HighlightUpdated,
+    HighlightNotAdjusted, NoteNotSaved, StyleNotSaved, ExportFailed,
     ImageFailed, ExternalLinkFailed, ReturnClosed, FixedViewStep, Copied,
+}
+
+/** What the action button on a reader notice does. */
+sealed interface ReaderNoticeAction {
+    /** Restores the return places the notice's clear took. */
+    data object UndoClearReturn : ReaderNoticeAction
+
+    /** Puts back the bookmarks the notice's removal took. */
+    data object UndoBookmarkRemoval : ReaderNoticeAction
+
+    /** Opens the note editor for the bookmark just added on [page]. */
+    data class AddBookmarkNote(val page: Int) : ReaderNoticeAction
 }
 
 data class ReaderNotice(
     val id: Long,
     val message: ReaderMessage,
     val args: Map<String, String> = emptyMap(),
+    /** An action the notice offers (Undo, Add note); null for a plain notice. */
+    val action: ReaderNoticeAction? = null,
 )
 
 /** Why a change to what counts toward progress didn't take, shown in the Contents sheet. */
@@ -115,7 +131,7 @@ enum class ReaderExclusionError { RefusedLast, Unavailable }
 /** A bottom sheet over the reader page. Annotations opens Contents on its highlights tab. */
 enum class ReaderSheet {
     Contents, Annotations, GoTo, Settings, View, More, Direction, PageText,
-    AdjustSelection, SelectText,
+    AdjustSelection, SelectText, HighlightPalette,
 }
 
 /** A book footnote over its page, with the tapped marker point in page pixels. */
@@ -209,10 +225,14 @@ class ReaderViewModel(
         sharing = sharing,
         scope = viewModelScope,
         onNoteEditorCovered = ::onNoteEditorCovered,
-        onNotice = ::showNotice,
+        onNotice = { message, action -> showNotice(message, action = action) },
         onWordSelected = { selection -> lookupSelected(selection) },
         onSelectionMoved = ::closeLookupCard,
         dragSlop = { SELECTION_DRAG_SLOP_DP * (latestScreen?.dpi ?: 160) / 160 },
+        defaultMark = { settingsStore.settings.value?.highlight ?: HighlightMark() },
+        onMarkPicked = { style, color ->
+            viewModelScope.launch { settingsStore.edit { it.copy(highlight = HighlightMark(style, color)) } }
+        },
     )
 
     /** Selection, annotations and their menus over the page. */
@@ -780,6 +800,37 @@ class ReaderViewModel(
 
     fun highlightSelection() = annotationController.highlightSelection()
 
+    /** Opens the highlight palette (a hold on Highlight), showing the remembered style and colour. */
+    fun openHighlightPalette() {
+        annotationController.openHighlightPalette()
+        openSheet(ReaderSheet.HighlightPalette)
+    }
+
+    fun pickPaletteStyle(style: HighlightStyle) = annotationController.pickPaletteStyle(style)
+
+    fun pickPaletteColor(color: HighlightColor) = annotationController.pickPaletteColor(color)
+
+    /** Saves the selection with the palette's pick. */
+    fun paletteHighlight() {
+        annotationController.paletteHighlight()
+        dismissSheet()
+    }
+
+    /** Starts adjusting the highlighted text of the open highlight menu, keeping its note. */
+    fun startHighlightAdjust() = annotationController.startHighlightAdjust()
+
+    fun saveHighlightAdjust() = annotationController.saveHighlightAdjust()
+
+    fun cancelHighlightAdjust() = annotationController.cancelHighlightAdjust()
+
+    fun restoreRemovedBookmark() = annotationController.restoreRemovedBookmark()
+
+    /** Opens the note editor for the bookmark just added on [page]. */
+    fun addBookmarkNote(page: Int) = annotationController.openBookmarkNote(page)
+
+    /** Opens the note editor for the noted bookmark the removal confirmation names. */
+    fun editBookmarkConfirmNote() = annotationController.editBookmarkConfirmNote()
+
     fun copySelection() = annotationController.copySelection()
 
     fun shareSelection() = annotationController.shareSelection()
@@ -805,6 +856,12 @@ class ReaderViewModel(
     fun saveNote() = annotationController.saveNote()
 
     fun cancelNote() = annotationController.cancelNote()
+
+    /** Drops the changed note draft after the reader confirmed it. */
+    fun discardNote() = annotationController.discardNote()
+
+    /** Keeps the note editor open with the draft. */
+    fun keepEditingNote() = annotationController.keepEditingNote()
 
     /** Toggles the bookmark on the displayed page; a noted bookmark asks first. */
     fun toggleBookmark() {
@@ -1156,11 +1213,13 @@ class ReaderViewModel(
             current.externalLink != null -> dismissExternalLink()
             current.lookup != null -> dismissLookup()
             current.footnote != null -> dismissFootnote()
+            annotations.discardConfirm -> annotationController.keepEditingNote()
             annotations.noteEditor != null -> annotationController.cancelNote()
             annotations.bookmarkConfirm -> annotationController.dismissBookmarkConfirm()
             current.search != null -> closeSearch()
             current.sheet != null -> dismissSheet()
             annotations.highlightMenu != null -> annotationController.closeHighlightMenu()
+            annotations.adjusting != null -> annotationController.cancelHighlightAdjust()
             annotations.selection != null || annotations.selectionMenu -> annotationController.dismissSelection()
             inReturnWindow -> goBack()
             else -> leave()
@@ -1357,8 +1416,11 @@ class ReaderViewModel(
         val current = _state.value
         if (current.sheet == null) return
         _state.update { it.copy(sheet = null) }
-        if (current.sheet == ReaderSheet.AdjustSelection && current.lookup == null) {
-            annotationController.restoreSelectionMenu()
+        when (current.sheet) {
+            // Adjust selection goes back to the passage and its menu.
+            ReaderSheet.AdjustSelection -> if (current.lookup == null) annotationController.restoreSelectionMenu()
+            ReaderSheet.HighlightPalette -> annotationController.closeHighlightPalette()
+            else -> {}
         }
         updateCovered()
     }
@@ -1592,8 +1654,9 @@ class ReaderViewModel(
         _state.update {
             it.copy(
                 sheet = sheet,
-                // Adjust selection goes back to the passage and its menu, not to the controls.
-                barsVisible = it.barsVisible || sheet != ReaderSheet.AdjustSelection,
+                // Adjust selection and the palette go back to the passage and its menu, not to the controls.
+                barsVisible = it.barsVisible ||
+                    (sheet != ReaderSheet.AdjustSelection && sheet != ReaderSheet.HighlightPalette),
                 contentsExpanded = initialContentsExpanded(current.contents, current.page?.page),
                 exclusionError = null,
             )
@@ -2190,6 +2253,7 @@ class ReaderViewModel(
             is ReaderEvent.Selection -> annotationController.onEvent(event)
             is ReaderEvent.Search -> onSearchSnapshot(event.search)
             is ReaderEvent.SearchHit -> onSearchHitMark(event.hit)
+            is ReaderEvent.HighlightAdjust -> annotationController.onEvent(event)
             is ReaderEvent.Footnote -> onFootnote(event.footnote)
             is ReaderEvent.ExternalLink -> onExternalLink(event.url)
             is ReaderEvent.LinkJump -> onLinkJump()
@@ -2324,8 +2388,12 @@ class ReaderViewModel(
         waiter.complete(Unit)
     }
 
-    private fun showNotice(message: ReaderMessage, args: Map<String, String> = emptyMap()) {
-        _state.update { it.copy(notice = ReaderNotice(++noticeSequence, message, args)) }
+    private fun showNotice(
+        message: ReaderMessage,
+        args: Map<String, String> = emptyMap(),
+        action: ReaderNoticeAction? = null,
+    ) {
+        _state.update { it.copy(notice = ReaderNotice(++noticeSequence, message, args, action)) }
     }
 
     fun noticeShown(id: Long) {

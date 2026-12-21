@@ -77,6 +77,7 @@ impl Session {
             if !self.selection.has_pending_restore() && !self.selection.has_pending_turn() {
                 self.clear_selection_state();
             }
+            self.drop_missed_adjustment(number);
             // Quick turns can skip presenting a page, which `step_between` reads
             // as a jump; for the return history they are still turns.
             let stepped =
@@ -121,6 +122,7 @@ impl Session {
         }
         self.apply_search_hit_mark();
         self.restore_pending_selection();
+        self.seed_pending_adjustment();
         self.finish_pending_selection_turn();
         self.save(at);
         if let Some(status) = self.status.presented(self.shown.as_deref(), last, &self.book.id, at.unix)

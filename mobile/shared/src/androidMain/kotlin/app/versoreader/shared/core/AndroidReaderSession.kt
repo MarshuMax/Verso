@@ -242,6 +242,18 @@ internal class AndroidReaderSession(
 
     override fun deleteAnnotation(id: String) = run("delete_annotation") { it.deleteAnnotation(id) }
 
+    override suspend fun beginHighlightAdjust(id: String): Boolean =
+        ask("begin_highlight_adjust", false) { it.beginHighlightAdjust(id) }
+
+    override suspend fun saveHighlightAdjust(): Boolean =
+        ask("save_highlight_adjust", false) { it.saveHighlightAdjust() }
+
+    override suspend fun cancelHighlightAdjust(): Boolean =
+        ask("cancel_highlight_adjust", false) { it.cancelHighlightAdjust() }
+
+    override suspend fun restoreRemovedBookmark(): Boolean =
+        ask("restore_removed_bookmark", false) { it.restoreRemovedBookmark() }
+
     override suspend fun toggleBookmark(page: Int?, confirmed: Boolean): BookmarkToggle =
         ask("toggle_bookmark", BookmarkToggle.NotReady) {
             it.toggleBookmark(page?.coerceAtLeast(0)?.toUInt(), confirmed).toModel()
@@ -280,6 +292,7 @@ internal class AndroidReaderSession(
                 is RustReaderEvent.Closed -> end(event.saved)
                 is RustReaderEvent.Annotations -> emit(ReaderEvent.Annotations(event.annotations.toModel()))
                 is RustReaderEvent.Selection -> emit(ReaderEvent.Selection(event.selection?.toModel()))
+                is RustReaderEvent.HighlightAdjust -> emit(ReaderEvent.HighlightAdjust(event.id))
                 is RustReaderEvent.PageWordsReady -> emit(ReaderEvent.PageWordsReady(event.words.toModel()))
                 is RustReaderEvent.Search -> emit(ReaderEvent.Search(event.search.toModel()))
                 is RustReaderEvent.SearchHit -> emit(ReaderEvent.SearchHit(event.hit.toModel()))
@@ -501,19 +514,19 @@ private fun RustReaderFailure.toModel() = when (this) {
     RustReaderFailure.LINKED_NO_SPACE -> ReaderFailure.LinkedNoSpace
 }
 
-private fun HighlightStyle.toRust() = when (this) {
+internal fun HighlightStyle.toRust() = when (this) {
     HighlightStyle.Highlight -> RustHighlightStyle.HIGHLIGHT
     HighlightStyle.Underline -> RustHighlightStyle.UNDERLINE
     HighlightStyle.Strikethrough -> RustHighlightStyle.STRIKETHROUGH
 }
 
-private fun RustHighlightStyle.toModel() = when (this) {
+internal fun RustHighlightStyle.toModel() = when (this) {
     RustHighlightStyle.HIGHLIGHT -> HighlightStyle.Highlight
     RustHighlightStyle.UNDERLINE -> HighlightStyle.Underline
     RustHighlightStyle.STRIKETHROUGH -> HighlightStyle.Strikethrough
 }
 
-private fun HighlightColor.toRust() = when (this) {
+internal fun HighlightColor.toRust() = when (this) {
     HighlightColor.Yellow -> RustHighlightColor.YELLOW
     HighlightColor.Orange -> RustHighlightColor.ORANGE
     HighlightColor.Blue -> RustHighlightColor.BLUE
@@ -521,7 +534,7 @@ private fun HighlightColor.toRust() = when (this) {
     HighlightColor.Green -> RustHighlightColor.GREEN
 }
 
-private fun RustHighlightColor.toModel() = when (this) {
+internal fun RustHighlightColor.toModel() = when (this) {
     RustHighlightColor.YELLOW -> HighlightColor.Yellow
     RustHighlightColor.ORANGE -> HighlightColor.Orange
     RustHighlightColor.BLUE -> HighlightColor.Blue

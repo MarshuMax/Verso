@@ -415,6 +415,43 @@ class FakeReaderSession(
         return exportResult
     }
 
+    /** What [beginHighlightAdjust] answers; false simulates a highlight that can't be adjusted. */
+    var beginAdjustResult = true
+    /** What [saveHighlightAdjust] answers; false keeps the edit open. */
+    var saveAdjustResult = true
+    var restoreRemovedResult = true
+    val adjustStarts = mutableListOf<String>()
+    var adjustSaves = 0
+    var adjustCancels = 0
+    var restoreRemovedCalls = 0
+
+    override suspend fun beginHighlightAdjust(id: String): Boolean {
+        adjustStarts += id
+        if (!beginAdjustResult) return false
+        emit(ReaderEvent.HighlightAdjust(id))
+        return true
+    }
+
+    override suspend fun saveHighlightAdjust(): Boolean {
+        adjustSaves += 1
+        if (!saveAdjustResult) return false
+        emit(ReaderEvent.HighlightAdjust(null))
+        showSelection(null)
+        return true
+    }
+
+    override suspend fun cancelHighlightAdjust(): Boolean {
+        adjustCancels += 1
+        emit(ReaderEvent.HighlightAdjust(null))
+        showSelection(null)
+        return true
+    }
+
+    override suspend fun restoreRemovedBookmark(): Boolean {
+        restoreRemovedCalls += 1
+        return restoreRemovedResult
+    }
+
     private fun defaultSelection(x: Int, y: Int): ReaderSelection {
         val page = page.value
         val rect = SelectionRect(x = (x - 40).coerceAtLeast(0), y = y.coerceAtLeast(0), width = 80, height = 24)

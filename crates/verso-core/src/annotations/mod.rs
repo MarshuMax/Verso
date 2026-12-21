@@ -267,6 +267,17 @@ impl Collection {
         self.manifest.records.push(annotation.id.clone());
         self.records.push(annotation);
     }
+    /// Puts `annotation` back at `index`, the saved place it had before a
+    /// removal: undoing a removal must not move it or disturb later records.
+    /// Like `add`, but positional; the record file on disk is reused.
+    pub fn restore(&mut self, index: usize, annotation: Annotation) {
+        if let Some(p) = &annotation.provenance {
+            self.manifest.sources.insert(p.entry.clone());
+        }
+        let at = index.min(self.records.len());
+        self.manifest.records.insert(at, annotation.id.clone());
+        self.records.insert(at, annotation);
+    }
     /// Puts `new` where the record `old` was, keeping its place in reading
     /// and saved order. The old record file stays on disk, like a removed
     /// record's, and import identities stay in `sources`. False if `old` is

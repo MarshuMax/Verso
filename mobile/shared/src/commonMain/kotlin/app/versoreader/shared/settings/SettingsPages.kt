@@ -10,6 +10,8 @@ import app.versoreader.shared.core.FixedCrop
 import app.versoreader.shared.core.FixedFit
 import app.versoreader.shared.core.FixedLayout
 import app.versoreader.shared.core.FixedPageView
+import app.versoreader.shared.core.HighlightColor
+import app.versoreader.shared.core.HighlightStyle
 import app.versoreader.shared.core.LinkedFolder
 import app.versoreader.shared.core.LinkedFolderScan
 import app.versoreader.shared.core.LinkedProblem
@@ -51,17 +53,18 @@ enum class SettingsPage(val id: String) {
     HomeAndLibrary("home-library"),
     FilesAndDiscovery("storage"),
     SkippedFiles("skipped"),
+    Highlights("highlights"),
 }
 
 enum class SettingKind { Page, Switch, Choice, Select, Preview, Range, Stepper, Heading, Note, Paragraph, Info, Link, Action, Folder }
 
 /** How a choice is drawn. */
-enum class ChoiceLook { Chips, List, ThemeCards, PaperPreviews, TapZones }
+enum class ChoiceLook { Chips, List, ThemeCards, PaperPreviews, TapZones, HighlightColors }
 
 enum class SettingIcon {
     BookOpen, Typeface, BookText, BookA, Palette, Languages, HelpCircle, Info, ScrollText, Heart,
     Sun, Moon, Smartphone, Monitor, ExternalLink, Library, Folder, File, Refresh, Trash, Close, Chart,
-    ArrowRight, ArrowDownUp,
+    ArrowRight, ArrowDownUp, Highlighter,
 }
 
 /** A localized message, or a proper name such as a font family that is not translated. */
@@ -138,6 +141,8 @@ data class SettingChoiceOption(
     val hint: SettingText? = null,
     val icon: SettingIcon? = null,
     val themeSample: AppearancePalette? = null,
+    /** A highlight colour's dot, for `ChoiceLook.HighlightColors`. */
+    val swatch: HighlightColor? = null,
 )
 
 data class SettingChoice(
@@ -352,6 +357,10 @@ internal object SettingIds {
     const val Version = "version"
     const val Source = "source"
     const val TextPreview = "text-preview"
+    const val HighlightPreview = "highlight-preview"
+    const val HighlightColor = "highlight-color"
+    const val HighlightStyle = "highlight-style"
+    const val HighlightNote = "highlight-note"
     const val TextSectionPage = "text-section-page"
     const val TextSectionLetters = "text-section-letters"
     const val TextSectionLines = "text-section-lines"
@@ -823,6 +832,9 @@ fun settingsPage(
         SettingsPage.Reading -> SettingsPageData(
             page, key("settings-reading"), settings?.let { readingRows(it, origin, limits) }.orEmpty(),
         )
+        SettingsPage.Highlights -> SettingsPageData(
+            page, key("settings-highlights"), settings?.let(::highlightsRows).orEmpty(),
+        )
         SettingsPage.Turns -> SettingsPageData(
             page, key("settings-page-turns"), settings?.let(::turnsRows).orEmpty(),
         )
@@ -1129,6 +1141,21 @@ private fun readingRows(
         )
         add(
             SettingPageRow(
+                id = SettingsPage.Highlights.id,
+                name = key("settings-highlights"),
+                value = SettingText.Combine(
+                    listOf(
+                        key(highlightStyleKey(settings.highlight.style)),
+                        key(highlightColorKey(settings.highlight.color)),
+                    ),
+                ),
+                icon = SettingIcon.Highlighter,
+                words = "settings-words-highlights",
+                target = SettingsTarget.Page(SettingsPage.Highlights),
+            ),
+        )
+        add(
+            SettingPageRow(
                 id = SettingsPage.Screen.id,
                 name = key("settings-page-screen"),
                 value = readingScreenValue(settings),
@@ -1205,6 +1232,75 @@ private fun turnsRows(settings: PhoneSettings): List<SettingRow> = listOf(
         words = "settings-words-page-animation",
     ),
 )
+
+
+private fun highlightsRows(settings: PhoneSettings): List<SettingRow> = listOf(
+    SettingPreview(SettingIds.HighlightPreview),
+    SettingChoice(
+        id = SettingIds.HighlightColor,
+        name = key("settings-highlight-color"),
+        options = HighlightColor.entries.map { color ->
+            SettingChoiceOption(color.settingValue(), key(highlightColorKey(color)), swatch = color)
+        },
+        selected = settings.highlight.color.settingValue(),
+        look = ChoiceLook.HighlightColors,
+        words = "settings-words-highlight-color",
+    ),
+    SettingChoice(
+        id = SettingIds.HighlightStyle,
+        name = key("settings-highlight-style"),
+        options = HighlightStyle.entries.map { style ->
+            SettingChoiceOption(style.settingValue(), key(highlightStyleKey(style)))
+        },
+        selected = settings.highlight.style.settingValue(),
+        words = "settings-words-highlight-style",
+    ),
+    SettingNote(SettingIds.HighlightNote, key("settings-highlight-note")),
+)
+
+internal fun HighlightStyle.settingValue(): String = when (this) {
+    HighlightStyle.Highlight -> "highlight"
+    HighlightStyle.Underline -> "underline"
+    HighlightStyle.Strikethrough -> "strikethrough"
+}
+
+internal fun highlightStyleFromSettingValue(value: String): HighlightStyle? = when (value) {
+    "highlight" -> HighlightStyle.Highlight
+    "underline" -> HighlightStyle.Underline
+    "strikethrough" -> HighlightStyle.Strikethrough
+    else -> null
+}
+
+internal fun HighlightColor.settingValue(): String = when (this) {
+    HighlightColor.Yellow -> "yellow"
+    HighlightColor.Orange -> "orange"
+    HighlightColor.Blue -> "blue"
+    HighlightColor.Pink -> "pink"
+    HighlightColor.Green -> "green"
+}
+
+internal fun highlightColorFromSettingValue(value: String): HighlightColor? = when (value) {
+    "yellow" -> HighlightColor.Yellow
+    "orange" -> HighlightColor.Orange
+    "blue" -> HighlightColor.Blue
+    "pink" -> HighlightColor.Pink
+    "green" -> HighlightColor.Green
+    else -> null
+}
+
+private fun highlightStyleKey(style: HighlightStyle): String = when (style) {
+    HighlightStyle.Highlight -> "reader-highlight-style-highlight"
+    HighlightStyle.Underline -> "reader-highlight-style-underline"
+    HighlightStyle.Strikethrough -> "reader-highlight-style-strikethrough"
+}
+
+private fun highlightColorKey(color: HighlightColor): String = when (color) {
+    HighlightColor.Yellow -> "reader-highlight-color-yellow"
+    HighlightColor.Orange -> "reader-highlight-color-orange"
+    HighlightColor.Blue -> "reader-highlight-color-blue"
+    HighlightColor.Pink -> "reader-highlight-color-pink"
+    HighlightColor.Green -> "reader-highlight-color-green"
+}
 
 private fun readingScreenValue(settings: PhoneSettings): SettingText {
     val rotation = key(settings.rotation.nameKey())

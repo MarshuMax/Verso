@@ -75,6 +75,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEvent
+import androidx.compose.ui.input.pointer.changedToDown
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -112,6 +113,7 @@ import app.versoreader.shared.core.TextSettingsLimits
 import app.versoreader.shared.core.Theme
 import app.versoreader.shared.design.VersoIcons
 import app.versoreader.shared.design.dimAlpha
+import app.versoreader.shared.design.showAction
 import app.versoreader.shared.design.showUndo
 import app.versoreader.shared.i18n.LocalStrings
 import app.versoreader.shared.i18n.tr
@@ -172,6 +174,9 @@ data class ReaderActions(
     val onBookmark: () -> Unit,
     val onBookmarkConfirm: () -> Unit,
     val onBookmarkConfirmDismiss: () -> Unit,
+    val onBookmarkConfirmEdit: () -> Unit = {},
+    val onBookmarkAddNote: (Int) -> Unit = {},
+    val onUndoBookmarkRemoval: () -> Unit = {},
     val onDismissSheet: () -> Unit,
     val onContentsEntry: (ContentsEntry) -> Unit,
     val onContentsGroup: (Int) -> Unit,
@@ -202,6 +207,7 @@ data class ReaderActions(
     val onHandleDragStart: (SelectionHandle) -> Unit,
     val onSelectionDismiss: () -> Unit,
     val onSelectionHighlight: () -> Unit,
+    val onSelectionHighlightHold: () -> Unit = {},
     val onSelectionNote: () -> Unit,
     val onSelectionCopy: () -> Unit,
     val onSelectionShare: () -> Unit,
@@ -214,9 +220,17 @@ data class ReaderActions(
     val onHighlightCopy: () -> Unit,
     val onHighlightShare: () -> Unit,
     val onHighlightDelete: () -> Unit,
+    val onHighlightAdjust: () -> Unit = {},
+    val onHighlightAdjustSave: () -> Unit = {},
+    val onHighlightAdjustCancel: () -> Unit = {},
+    val onPaletteStyle: (HighlightStyle) -> Unit = {},
+    val onPaletteColor: (HighlightColor) -> Unit = {},
+    val onPaletteSave: () -> Unit = {},
     val onNoteChange: (String) -> Unit,
     val onNoteSave: () -> Unit,
     val onNoteCancel: () -> Unit,
+    val onNoteDiscard: () -> Unit = {},
+    val onNoteKeepEditing: () -> Unit = {},
     val onLookupDictionary: (String) -> Unit,
     val onLookupText: (String) -> Unit,
     val onLookupDismiss: () -> Unit,
@@ -381,15 +395,24 @@ private fun ReaderScreenBody(
         if (mergedArgs.isEmpty()) tr(spec.id) else tr(spec.id, mergedArgs)
     }
     val undoLabel = tr("common-undo")
+    val addNoteLabel = tr("reader-bookmark-add-note")
     val snackbarHostState = remember { SnackbarHostState() }
     LaunchedEffect(notice?.id) {
         if (notice != null && noticeText != null) {
-            if (notice.message == ReaderMessage.ReturnClosed) {
-                if (snackbarHostState.showUndo(noticeText, undoLabel)) {
-                    latestActions.value.onUndoClearReturn()
-                }
-            } else {
-                snackbarHostState.showSnackbar(noticeText, duration = SnackbarDuration.Short)
+            when (val action = notice.action) {
+                null -> snackbarHostState.showSnackbar(noticeText, duration = SnackbarDuration.Short)
+                ReaderNoticeAction.UndoClearReturn ->
+                    if (snackbarHostState.showUndo(noticeText, undoLabel)) {
+                        latestActions.value.onUndoClearReturn()
+                    }
+                ReaderNoticeAction.UndoBookmarkRemoval ->
+                    if (snackbarHostState.showUndo(noticeText, undoLabel)) {
+                        latestActions.value.onUndoBookmarkRemoval()
+                    }
+                is ReaderNoticeAction.AddBookmarkNote ->
+                    if (snackbarHostState.showAction(noticeText, addNoteLabel)) {
+                        latestActions.value.onBookmarkAddNote(action.page)
+                    }
             }
             onNoticeShown(notice.id)
         }
@@ -1097,6 +1120,9 @@ private fun ReaderScreenBody(
                 onOpenSelectText = actions.onSelectText,
                 onSelectPageWord = actions.onSelectPageWord,
                 onAdjustSelection = actions.onSelectionAdjust,
+                onPaletteStyle = actions.onPaletteStyle,
+                onPaletteColor = actions.onPaletteColor,
+                onPaletteSave = actions.onPaletteSave,
                 onAnnotationsExport = actions.onAnnotationsExport,
                 onAnnotationSelect = actions.onAnnotationSelect,
                 onAnnotationEditNote = actions.onAnnotationEditNote,
@@ -1132,19 +1158,49 @@ private fun ReaderScreenBody(
                 onCancel = actions.onNoteCancel,
             )
         }
+        if (annotations.discardConfirm) {
+            AlertDialog(
+                onDismissRequest = actions.onNoteKeepEditing,
+                title = { Text(tr("reader-note-keep-title")) },
+                text = { Text(tr("reader-note-keep-body")) },
+                confirmButton = {
+                    TextButton(onClick = actions.onNoteKeepEditing) {
+                        Text(tr("reader-note-keep-editing"))
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = actions.onNoteDiscard) {
+                        Text(tr("reader-note-discard"), color = MaterialTheme.colorScheme.error)
+                    }
+                },
+            )
+        }
         if (annotations.bookmarkConfirm) {
             AlertDialog(
                 onDismissRequest = actions.onBookmarkConfirmDismiss,
                 title = { Text(tr("reader-bookmark-confirm-title")) },
-                text = { Text(tr("reader-bookmark-confirm-body")) },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(tr("reader-bookmark-confirm-body"))
+                        annotations.bookmarkConfirmNotes.forEach { note ->
+                            Text(
+                                text = note,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 6,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                },
                 confirmButton = {
                     TextButton(onClick = actions.onBookmarkConfirm) {
                         Text(tr("reader-bookmark-confirm-remove"))
                     }
                 },
                 dismissButton = {
-                    TextButton(onClick = actions.onBookmarkConfirmDismiss) {
-                        Text(tr("common-cancel"))
+                    TextButton(onClick = actions.onBookmarkConfirmEdit) {
+                        Text(tr("reader-bookmark-confirm-edit"))
                     }
                 },
             )
@@ -1732,11 +1788,16 @@ private fun ReaderBars(
     }
 }
 
+/**
+ * Keeps touches on an overlay from reaching the page below. Only the press is
+ * consumed: taking its moves too would cancel a hold on a button inside as
+ * soon as the finger wavers.
+ */
 internal fun Modifier.blockPointerInput(): Modifier = pointerInput(Unit) {
     awaitPointerEventScope {
         while (true) {
             val event = awaitPointerEvent()
-            event.changes.forEach { it.consume() }
+            event.changes.forEach { if (it.changedToDown()) it.consume() }
         }
     }
 }

@@ -12,6 +12,8 @@ import app.versoreader.shared.core.FOLLOW_PHONE
 import app.versoreader.shared.core.FixedCrop
 import app.versoreader.shared.core.FixedFit
 import app.versoreader.shared.core.FixedPageView
+import app.versoreader.shared.core.HighlightColor
+import app.versoreader.shared.core.HighlightStyle
 import app.versoreader.shared.core.LanguagePlatform
 import app.versoreader.shared.core.PageNumberSource
 import app.versoreader.shared.core.ParagraphsMode
@@ -369,6 +371,8 @@ class SettingsViewModel(
             SettingIds.ParagraphStyle -> paragraphsFromSettingValue(value)?.let { (mode, indent) ->
                 setParagraphStyle(mode, indent)
             }
+            SettingIds.HighlightStyle -> highlightStyleFromSettingValue(value)?.let(::setHighlightStyle)
+            SettingIds.HighlightColor -> highlightColorFromSettingValue(value)?.let(::setHighlightColor)
         }
     }
 
@@ -452,6 +456,10 @@ class SettingsViewModel(
     fun setSkipHidden(value: Boolean) = edit { it.copy(skipHidden = value) }
 
     fun setTwoPages(value: Boolean) = edit { it.withTwoPages(value) }
+
+    fun setHighlightStyle(style: HighlightStyle) = edit { it.withHighlightStyle(style) }
+
+    fun setHighlightColor(color: HighlightColor) = edit { it.withHighlightColor(color) }
 
     private fun edit(transform: (PhoneSettings) -> PhoneSettings) {
         viewModelScope.launch { store.edit(transform) }

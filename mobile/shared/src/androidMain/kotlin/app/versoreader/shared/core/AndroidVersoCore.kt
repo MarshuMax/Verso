@@ -82,6 +82,9 @@ import uniffi.verso_mobile.LookupBlock as RustLookupBlock
 import uniffi.verso_mobile.LookupBlockKind as RustLookupBlockKind
 import uniffi.verso_mobile.LookupDictionary as RustLookupDictionary
 import uniffi.verso_mobile.LookupEntry as RustLookupEntry
+import uniffi.verso_mobile.HighlightColor as RustHighlightColor
+import uniffi.verso_mobile.HighlightMark as RustHighlightMark
+import uniffi.verso_mobile.HighlightStyle as RustHighlightStyle
 import uniffi.verso_mobile.LookupError as RustLookupError
 import uniffi.verso_mobile.LookupMatch as RustLookupMatch
 import uniffi.verso_mobile.LookupResult as RustLookupResult
@@ -2116,6 +2119,7 @@ private fun RustPhoneSettings.toModel() = PhoneSettings(
     pageNumbers = pageNumbers.toModel(),
     brightness = brightness.toInt(),
     fixedView = fixedView.toModel(),
+    highlight = highlight.toModel(),
 )
 
 private fun PhoneSettings.toRust() = RustPhoneSettings(
@@ -2143,6 +2147,7 @@ private fun PhoneSettings.toRust() = RustPhoneSettings(
     pageNumbers = pageNumbers.toRust(),
     brightness = brightness.coerceAtLeast(0).toUInt(),
     fixedView = fixedView.toRust(),
+    highlight = highlight.toRust(),
 )
 
 private fun RustTypographySettings.toModel() = TypographySettings(
@@ -2245,6 +2250,7 @@ private fun RustReadingSettings.toModel() = ReadingSettings(
     progressScope = progressScope.toModel(),
     pageNumbers = pageNumbers.toModel(),
     fixedView = fixedView.toModel(),
+    highlight = highlight.toModel(),
 )
 
 private fun ReadingSettings.toRust() = RustReadingSettings(
@@ -2264,6 +2270,17 @@ private fun ReadingSettings.toRust() = RustReadingSettings(
     progressScope = progressScope.toRust(),
     pageNumbers = pageNumbers.toRust(),
     fixedView = fixedView.toRust(),
+    highlight = highlight.toRust(),
+)
+
+internal fun RustHighlightMark.toModel() = HighlightMark(
+    style = style.toModel(),
+    color = color.toModel(),
+)
+
+internal fun HighlightMark.toRust() = RustHighlightMark(
+    style = style.toRust(),
+    color = color.toRust(),
 )
 
 internal fun RustFixedPageView.toModel() = FixedPageView(

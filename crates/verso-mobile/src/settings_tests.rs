@@ -2,6 +2,7 @@ use std::sync::Arc;
 
 use verso_core::paths::CorePaths;
 
+use verso_core::annotations::mark::{Color, Mark, Style};
 use verso_core::document::typography::{Alignment, Paragraphs};
 use verso_core::page_layout::ProgressLine;
 use verso_core::stats::goal::GoalKind;
@@ -618,6 +619,37 @@ fn text_settings_limits_match_the_engine_and_the_fresh_defaults() {
 }
 
 #[test]
+fn highlight_mark_defaults_round_trips_and_an_invalid_value_resets_only_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let paths = phone_test_paths(dir.path());
+    std::fs::create_dir_all(&paths.data).unwrap();
+    let saved = SavedSettings::load(paths.clone());
+    assert_eq!(saved.get().highlight, Mark { style: Style::Highlight, color: Color::Yellow });
+
+    saved
+        .update(|file| {
+            file.highlight = Mark { style: Style::Strikethrough, color: Color::Pink };
+        })
+        .unwrap();
+    let raw: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(paths.data.join("settings.json")).unwrap()).unwrap();
+    assert_eq!(raw["highlight"]["style"], "strikethrough");
+    assert_eq!(raw["highlight"]["color"], "pink");
+    let reloaded = SavedSettings::load(paths.clone()).get();
+    assert_eq!(reloaded.highlight, Mark { style: Style::Strikethrough, color: Color::Pink });
+
+    // An invalid highlight resets only that field; the rest of the file stays.
+    saved.update(|file| file.brightness = 60).unwrap();
+    let path = paths.data.join("settings.json");
+    let mut value: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    value["highlight"]["style"] = serde_json::json!("future_style");
+    std::fs::write(&path, serde_json::to_vec(&value).unwrap()).unwrap();
+    let loaded = SavedSettings::load(paths).get();
+    assert_eq!(loaded.highlight, Mark::default(), "an invalid highlight resets only itself");
+    assert_eq!(loaded.brightness, 60);
+}
+
+#[test]
 fn a_reading_reset_restores_the_fresh_defaults_and_undo_keeps_later_changes() {
     let dir = tempfile::tempdir().unwrap();
     let paths = phone_test_paths(dir.path());
@@ -653,6 +685,7 @@ fn a_reading_reset_restores_the_fresh_defaults_and_undo_keeps_later_changes() {
             file.skip_hidden = true;
             file.progress_scope = ProgressScope::Chapter;
             file.page_numbers = PageNumberSource::Book;
+            file.highlight = Mark { style: Style::Underline, color: Color::Blue };
             // Not covered by a reading reset.
             file.app_palette = AppearancePalette::Warm;
             file.app_mode = AppearanceMode::Dark;
@@ -696,6 +729,7 @@ fn a_reading_reset_restores_the_fresh_defaults_and_undo_keeps_later_changes() {
     assert_eq!(after.skip_hidden, fresh.skip_hidden);
     assert_eq!(after.progress_scope, fresh.progress_scope);
     assert_eq!(after.page_numbers, fresh.page_numbers);
+    assert_eq!(after.highlight, fresh.highlight, "the highlight palette default too");
     // Everything a reset doesn't cover keeps its value.
     assert_eq!(after.app_palette, AppearancePalette::Warm);
     assert_eq!(after.app_mode, AppearanceMode::Dark);
@@ -723,6 +757,7 @@ fn a_reading_reset_restores_the_fresh_defaults_and_undo_keeps_later_changes() {
     assert_eq!((undone.theme, undone.theme_dark), (before.theme, before.theme_dark));
     assert_eq!(undone.brightness, before.brightness);
     assert_eq!(undone.progress_scope, before.progress_scope);
+    assert_eq!(undone.highlight, before.highlight);
     assert!(!saved.undo_reading(&reset).unwrap(), "undoing twice does nothing");
     assert_eq!(std::fs::read(&state).unwrap(), bytes);
 

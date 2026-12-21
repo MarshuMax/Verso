@@ -8,6 +8,7 @@ use std::sync::{Arc, Mutex};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
+use verso_core::annotations::mark::Mark;
 use verso_core::config::{CoreConfig, SharedConfig};
 use verso_core::document::typography::{Steps, Typography};
 use verso_core::library::format::TextFiles;
@@ -19,6 +20,23 @@ use verso_core::store::{atomic, read_to_edit};
 use verso_core::sync::config::{Config as SyncConfig, ReadestLogin};
 
 use crate::error::MobileError;
+
+/// The style and colour a new highlight saves with: the reader's highlight
+/// palette and Settings → Reading → Highlights share it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, uniffi::Record)]
+pub struct HighlightMark {
+    pub style: crate::reader::HighlightStyle,
+    pub color: crate::reader::HighlightColor,
+}
+
+impl HighlightMark {
+    pub(crate) fn to_core(self) -> verso_core::annotations::mark::Mark {
+        verso_core::annotations::mark::Mark { style: self.style.into(), color: self.color.into() }
+    }
+    pub(crate) fn from_core(mark: verso_core::annotations::mark::Mark) -> Self {
+        Self { style: mark.style.into(), color: mark.color.into() }
+    }
+}
 
 /// A phone reader's colour theme.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]
@@ -661,6 +679,8 @@ pub struct PhoneSettings {
     pub brightness: u32,
     /// Shared view defaults for PDFs and comics not customized per book.
     pub fixed_view: FixedPageView,
+    /// What a new highlight saves with; the reader's palette changes it too.
+    pub highlight: HighlightMark,
 }
 
 /// The reading settings a Reset covers: the Text settings, the reading paper
@@ -686,6 +706,7 @@ pub struct ReadingSettings {
     pub progress_scope: ProgressScope,
     pub page_numbers: PageNumberSource,
     pub fixed_view: FixedPageView,
+    pub highlight: HighlightMark,
 }
 
 /// What a reading-settings reset changed, for Undo: the covered settings as
@@ -718,6 +739,7 @@ impl ReadingSettings {
             progress_scope: file.progress_scope,
             page_numbers: file.page_numbers,
             fixed_view: file.fixed_view,
+            highlight: HighlightMark::from_core(file.highlight),
         }
     }
 
@@ -776,6 +798,7 @@ impl ReadingSettings {
         restore_field(&mut changed, &mut file.progress_scope, &self.progress_scope, &defaults.progress_scope);
         restore_field(&mut changed, &mut file.page_numbers, &self.page_numbers, &defaults.page_numbers);
         restore_field(&mut changed, &mut file.fixed_view, &self.fixed_view, &defaults.fixed_view);
+        restore_field(&mut changed, &mut file.highlight, &self.highlight.to_core(), &defaults.highlight);
         changed
     }
 }
@@ -825,6 +848,7 @@ fn apply_reading_defaults(file: &mut SettingsFile) {
     file.progress_scope = defaults.progress_scope;
     file.page_numbers = defaults.page_numbers;
     file.fixed_view = defaults.fixed_view;
+    file.highlight = defaults.highlight;
 }
 
 /// One setting's range, step and fresh-install default.
@@ -917,6 +941,8 @@ pub(crate) struct SettingsFile {
     pub daily_goal_kind: GoalKind,
     pub daily_reading_goal_mins: u32,
     pub daily_reading_goal_pages: u32,
+    /// What a new highlight saves with; the phone's `Settings::highlight`.
+    pub highlight: Mark,
     #[serde(flatten)]
     pub extra: Map<String, Value>,
 }
@@ -955,6 +981,7 @@ impl Default for SettingsFile {
             daily_goal_kind: GoalKind::default(),
             daily_reading_goal_mins: 0,
             daily_reading_goal_pages: 0,
+            highlight: Mark::default(),
             extra: Map::new(),
         }
     }
@@ -1024,6 +1051,7 @@ impl From<&SettingsFile> for PhoneSettings {
             page_numbers: settings.page_numbers,
             brightness: settings.brightness,
             fixed_view: settings.fixed_view,
+            highlight: HighlightMark::from_core(settings.highlight),
         }
     }
 }
@@ -1061,6 +1089,7 @@ impl SettingsFile {
         self.page_numbers = settings.page_numbers;
         self.brightness = settings.brightness;
         self.fixed_view = settings.fixed_view;
+        self.highlight = settings.highlight.to_core();
     }
 }
 
@@ -1072,7 +1101,7 @@ const MAX_PAGE_CHARS: u32 = 5_000;
 const BRIGHTNESS: Steps = Steps::new(25, 100, 1);
 const MAX_BRIGHTNESS: u32 = BRIGHTNESS.max as u32;
 
-const KNOWN_KEYS: [&str; 29] = [
+const KNOWN_KEYS: [&str; 30] = [
     "typography",
     "page_layout",
     "brightness",
@@ -1102,6 +1131,7 @@ const KNOWN_KEYS: [&str; 29] = [
     "daily_goal_kind",
     "daily_reading_goal_mins",
     "daily_reading_goal_pages",
+    "highlight",
 ];
 
 /// Reads settings field by field when the whole file doesn't parse, keeping
@@ -1189,6 +1219,7 @@ pub(crate) fn read_settings(path: &std::path::Path) -> anyhow::Result<SettingsFi
                     "progress_sync" => {
                         serde_json::from_value(value.clone()).map(|v| settings.progress_sync = v).is_ok()
                     }
+                    "highlight" => serde_json::from_value(value.clone()).map(|v| settings.highlight = v).is_ok(),
                     _ => false,
                 };
                 if known {

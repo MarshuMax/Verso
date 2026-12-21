@@ -227,6 +227,22 @@ interface ReaderSession {
     /** Deletes annotation [id] (a highlight or bookmark). */
     fun deleteAnnotation(id: String)
 
+    /** Starts adjusting saved highlight [id]'s range; false when it can't start now. */
+    suspend fun beginHighlightAdjust(id: String): Boolean
+
+    /**
+     * Saves the adjusted range as a new record (note, style, colour and
+     * creation date stay). False when there is no selection or saving can't
+     * start; the edit stays open so the selection isn't lost.
+     */
+    suspend fun saveHighlightAdjust(): Boolean
+
+    /** Ends the range adjustment without saving, showing the paint again. */
+    suspend fun cancelHighlightAdjust(): Boolean
+
+    /** Puts back the bookmarks the last plain removal took. False when there is nothing to restore. */
+    suspend fun restoreRemovedBookmark(): Boolean
+
     /**
      * Toggles the bookmark on [page] (or the displayed page), or removes every
      * bookmark on it; asks for confirmation when one has a note.
@@ -677,6 +693,9 @@ sealed interface ReaderEvent {
 
     /** The temporary selection was made, changed, or cleared. */
     data class Selection(val selection: ReaderSelection?) : ReaderEvent
+
+    /** A saved highlight's range is being adjusted ([id] set), or the edit ended. */
+    data class HighlightAdjust(val id: String?) : ReaderEvent
 
     /** Selectable words for the displayed page (for More → Select text). */
     data class PageWordsReady(val words: ReaderPageWords) : ReaderEvent

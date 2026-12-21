@@ -329,6 +329,7 @@ class SettingsSearchTest {
                 "layout|two-pages",
                 "layout|margins",
                 "turns|", "turns|tap-zones", "turns|bookmark-corner", "turns|volume-buttons", "turns|page-animation",
+                "highlights|", "highlights|highlight-color", "highlights|highlight-style",
                 "screen|", "screen|keep-screen-on", "screen|rotation",
                 "fixed-defaults|", "fixed-defaults|fixed-fit", "fixed-defaults|fixed-layout",
                 "fixed-defaults|fixed-trim",

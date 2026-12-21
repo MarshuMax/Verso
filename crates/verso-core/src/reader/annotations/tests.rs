@@ -507,3 +507,45 @@ fn removing_a_bookmark_from_the_list_keeps_the_resolution_and_a_highlight_starts
     assert!(matches!(sent.pop(), Some(Command::Resolve { .. })));
     assert!(!state.remove_with(9, 1, &mut |c| sent.push(c)));
 }
+#[test]
+fn undoing_a_plain_removal_puts_the_exact_bookmarks_back_and_keeps_a_newer_one() {
+    let mut state = with_bookmarks();
+    let mut sent = vec![];
+    let page = 6;
+    // The ribbon on the page removes b1 and b2 (both plain): one tap, undoable.
+    assert_eq!(state.toggle_with(7, page, false, &mut |c| sent.push(c)), Ok(Toggle::Removed));
+    assert!(state.pending && sent.is_empty(), "no new resolution for a bookmark");
+    assert_eq!(state.collection.manifest.records, ["h0", "b0", "h1"]);
+    assert_eq!(state.pages(), vec![Some(2), Some(4), Some(6)]);
+
+    // A newer bookmark joins before Undo is taken: the restore must not touch it.
+    let newer = {
+        let mut a = testing::entry("newer", None);
+        a.kind = Kind::Bookmark;
+        a
+    };
+    state.pending = false;
+    state.add(newer.clone()).unwrap();
+    // Its opening words arrived, as a ribbon tap's do: the resolution is in step.
+    let at = state.collection.records.len() - 1;
+    state.resolved.push(Resolved { index: at, page: Some(1), last: 1, offset: None });
+    state.pending = false;
+
+    assert!(state.restore_removed_with(7, &mut |c| sent.push(c)));
+    assert!(sent.is_empty(), "the layout is unchanged: the stored resolution is spliced back");
+    assert_eq!(state.collection.manifest.records, ["h0", "b0", "h1", "b1", "b2", "newer"]);
+    assert_eq!(state.ordered(), vec![0, 1, 3, 4, 2, 5], "the restored pair keeps its place in reading order");
+    assert_eq!(state.pages(), vec![Some(2), Some(4), Some(6), Some(6), Some(6), Some(1)]);
+    assert!(state.bookmarked(6) && state.bookmarks_on(6) == vec![3, 4]);
+    assert_eq!(state.collection.records[5].id, newer.id, "the newer bookmark is untouched");
+    // Nothing left to restore.
+    assert!(!state.restore_removed_with(7, &mut |c| sent.push(c)));
+
+    // A layout change since the removal places them with a fresh resolution.
+    state.pending = false;
+    assert_eq!(state.toggle_with(8, 4, false, &mut |c| sent.push(c)), Ok(Toggle::Removed));
+    state.pending = false;
+    assert!(state.restore_removed_with(9, &mut |c| sent.push(c)));
+    assert!(matches!(sent.pop(), Some(Command::Resolve { .. })));
+    assert_eq!(state.collection.manifest.records, ["h0", "b0", "h1", "b1", "b2", "newer"]);
+}

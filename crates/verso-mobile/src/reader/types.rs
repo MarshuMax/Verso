@@ -647,6 +647,11 @@ pub enum ReaderEvent {
     Selection {
         selection: Option<ReaderSelection>,
     },
+    /// A saved highlight's range is being adjusted (`Some`), or the edit
+    /// ended — saved, cancelled, or dropped by a relayout (`None`).
+    HighlightAdjust {
+        id: Option<String>,
+    },
     /// Selectable words for the displayed page (for More → Select text).
     PageWordsReady {
         words: ReaderPageWords,

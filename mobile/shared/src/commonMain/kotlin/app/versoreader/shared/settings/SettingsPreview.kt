@@ -21,6 +21,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -28,21 +32,28 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextIndent
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import app.versoreader.shared.core.BookFont
+import app.versoreader.shared.core.HighlightStyle
 import app.versoreader.shared.core.ParagraphsMode
 import app.versoreader.shared.core.PhoneSettings
 import app.versoreader.shared.core.ProgressScope
@@ -51,6 +62,8 @@ import app.versoreader.shared.core.TextAlignment
 import app.versoreader.shared.core.Theme
 import app.versoreader.shared.core.TypographySettings
 import app.versoreader.shared.design.dimAlpha
+import app.versoreader.shared.design.highlightFill
+import app.versoreader.shared.design.highlightLine
 import app.versoreader.shared.design.paperPreviewColors
 import app.versoreader.shared.design.rememberBookFontFamily
 import app.versoreader.shared.i18n.LocalStrings
@@ -396,6 +409,68 @@ private fun PlaceholderColumn(color: Color, modifier: Modifier = Modifier) {
         }
     }
 }
+
+/**
+ * The Highlights page's live preview: the sample sentence on the reading
+ * paper with its phrase drawn in the chosen style and colour, as the page
+ * draws it (verso-core's tints).
+ */
+@Composable
+internal fun HighlightsPreview(
+    settings: PhoneSettings,
+    fonts: List<BookFont>,
+    appDark: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val strings = LocalStrings.current
+    val colors = paperPreviewColors(settings.readingTheme(appDark))
+    val dark = colors.background.luminance() < 0.5f
+    val typography = settings.typography
+    val family = rememberBookFontFamily(fonts.firstOrNull { it.name == effectiveTypeface(typography.font, false) })
+    val sizeDp = (typography.sizePt * 160f / 72f).dp
+    val size = with(LocalDensity.current) { sizeDp.toSp() }
+    val mark = settings.highlight
+    val before = strings.t("settings-highlight-preview-before") + " "
+    val text = buildAnnotatedString {
+        append(before)
+        val fill = if (mark.style == HighlightStyle.Highlight) highlightFill(mark.color, dark) else Color.Unspecified
+        withStyle(SpanStyle(background = fill)) { append(strings.t("settings-highlight-preview-mark")) }
+    }
+    val line = highlightLine(mark.color, dark)
+    var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
+    Box(modifier.fillMaxWidth().padding(top = 4.dp, bottom = 4.dp)) {
+        PreviewCard(colors.background, colors.text.copy(alpha = 0.16f), 88.dp, dimAlpha(settings.brightness)) {
+            Text(
+                text = text,
+                color = colors.text,
+                fontFamily = family,
+                fontSize = size,
+                lineHeight = size * (typography.lineSpacing / 100f),
+                onTextLayout = { layout = it },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 12.dp)
+                    .drawWithContent {
+                        drawContent()
+                        val laid = layout ?: return@drawWithContent
+                        if (mark.style == HighlightStyle.Highlight) return@drawWithContent
+                        markedLines(laid, before.length, laid.layoutInput.text.length).forEach { area ->
+                            val share = if (mark.style == HighlightStyle.Underline) 0.9f else 0.55f
+                            val y = area.top + area.height * share
+                            drawLine(line, Offset(area.left, y), Offset(area.right, y), (area.height * 0.06f).coerceAtLeast(1f))
+                        }
+                    },
+            )
+        }
+    }
+}
+
+/** The area characters [start] until [end] take on each line of [layout]. */
+private fun markedLines(layout: TextLayoutResult, start: Int, end: Int): List<Rect> =
+    (start until end).groupBy(layout::getLineForOffset).values.map { offsets ->
+        val boxes = offsets.map(layout::getBoundingBox)
+        Rect(boxes.minOf { it.left }, boxes.minOf { it.top }, boxes.maxOf { it.right }, boxes.maxOf { it.bottom })
+    }
 
 @Composable
 internal fun ProgressTrack(

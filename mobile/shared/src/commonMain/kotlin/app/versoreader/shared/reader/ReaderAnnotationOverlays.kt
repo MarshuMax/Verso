@@ -1,8 +1,7 @@
 package app.versoreader.shared.reader
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -12,12 +11,14 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
@@ -35,6 +36,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
@@ -43,12 +46,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import app.versoreader.shared.core.AnnotationItem
+import app.versoreader.shared.core.AnnotationKind
 import app.versoreader.shared.core.HighlightColor
 import app.versoreader.shared.core.HighlightStyle
 import app.versoreader.shared.core.ReaderPage
 import app.versoreader.shared.core.ReaderSelection
 import app.versoreader.shared.core.SelectionHandle
 import app.versoreader.shared.core.SelectionHandleGeometry
+import app.versoreader.shared.design.HighlightColorDots
 import app.versoreader.shared.i18n.tr
 import kotlin.math.max
 import kotlin.math.roundToInt
@@ -196,14 +201,6 @@ internal fun colorLabel(color: HighlightColor): String = when (color) {
     HighlightColor.Green -> "reader-highlight-color-green"
 }
 
-internal fun highlightSwatch(color: HighlightColor): Color = when (color) {
-    HighlightColor.Yellow -> Color(0xFFFDD835)
-    HighlightColor.Orange -> Color(0xFFFB8C00)
-    HighlightColor.Blue -> Color(0xFF64B5F6)
-    HighlightColor.Pink -> Color(0xFFF06292)
-    HighlightColor.Green -> Color(0xFF66BB6A)
-}
-
 /** The selection and highlight menus over the page, kept inside the cutout bounds. */
 @Composable
 internal fun ReaderAnnotationOverlays(
@@ -227,7 +224,7 @@ internal fun ReaderAnnotationOverlays(
             dotRadius = with(density) { HANDLE_DOT_RADIUS.toPx() },
         )
         PositionedMenu(anchor = anchor, viewport = viewport) {
-            SelectionMenuContent(selection, actions)
+            if (ui.adjusting != null) AdjustMenuContent(actions) else SelectionMenuContent(selection, actions)
         }
     }
     val highlightMenu = ui.highlightMenu
@@ -315,6 +312,41 @@ private fun PositionedMenu(
     }
 }
 
+/** The menu while a saved highlight's range is adjusted: adjust, cancel or save it. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun AdjustMenuContent(actions: ReaderActions) {
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.surface,
+        tonalElevation = 3.dp,
+        shadowElevation = 6.dp,
+    ) {
+        Column(
+            modifier = Modifier.blockPointerInput().padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Text(
+                text = tr("reader-highlight-adjusting"),
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                MenuTextButton(label = tr("reader-selection-adjust"), onClick = actions.onSelectionAdjustMenu)
+                MenuTextButton(label = tr("common-cancel"), onClick = actions.onHighlightAdjustCancel)
+                MenuTextButton(
+                    label = tr("reader-highlight-save-range"),
+                    color = MaterialTheme.colorScheme.primary,
+                    onClick = actions.onHighlightAdjustSave,
+                )
+            }
+        }
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SelectionMenuContent(selection: ReaderSelection, actions: ReaderActions) {
@@ -335,6 +367,8 @@ private fun SelectionMenuContent(selection: ReaderSelection, actions: ReaderActi
                 label = tr("reader-selection-highlight"),
                 enabled = selection.canSave,
                 onClick = actions.onSelectionHighlight,
+                onLongClick = actions.onSelectionHighlightHold,
+                onLongClickLabel = tr("reader-selection-highlight-hold"),
             )
             MenuTextButton(
                 label = tr("reader-selection-note"),
@@ -355,6 +389,7 @@ private fun SelectionMenuContent(selection: ReaderSelection, actions: ReaderActi
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun HighlightMenuContent(item: AnnotationItem, actions: ReaderActions) {
+    val colorLabels = HighlightColor.entries.associateWith { tr(colorLabel(it)) }
     Surface(
         shape = RoundedCornerShape(18.dp),
         color = MaterialTheme.colorScheme.surface,
@@ -377,42 +412,16 @@ private fun HighlightMenuContent(item: AnnotationItem, actions: ReaderActions) {
                     )
                 }
             }
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                HighlightColor.entries.forEach { color ->
-                    val label = tr(colorLabel(color))
-                    Box(
-                        modifier = Modifier
-                            .size(40.dp)
-                            .clip(CircleShape)
-                            .clickable { actions.onHighlightColor(color) }
-                            .semantics { contentDescription = label },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(26.dp)
-                                .clip(CircleShape)
-                                .background(highlightSwatch(color))
-                                .border(
-                                    width = if (item.color == color) 3.dp else 1.dp,
-                                    color = if (item.color == color) {
-                                        MaterialTheme.colorScheme.onSurface
-                                    } else {
-                                        MaterialTheme.colorScheme.outline
-                                    },
-                                    shape = CircleShape,
-                                ),
-                        )
-                    }
-                }
-            }
-            Row(
+            HighlightColorDots(
+                selected = item.color,
+                labels = { colorLabels.getValue(it) },
+                onPick = actions.onHighlightColor,
+            )
+            FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(2.dp),
-                verticalAlignment = Alignment.CenterVertically,
+                verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
+                MenuTextButton(label = tr("reader-highlight-adjust"), onClick = actions.onHighlightAdjust)
                 MenuTextButton(label = tr("reader-highlight-edit-note"), onClick = actions.onHighlightNote)
                 MenuTextButton(label = tr("reader-action-copy"), onClick = actions.onHighlightCopy)
                 MenuTextButton(label = tr("reader-action-share"), onClick = actions.onHighlightShare)
@@ -432,19 +441,47 @@ private fun MenuTextButton(
     onClick: () -> Unit,
     enabled: Boolean = true,
     color: Color = Color.Unspecified,
+    onLongClick: (() -> Unit)? = null,
+    onLongClickLabel: String? = null,
 ) {
-    TextButton(
-        onClick = onClick,
-        enabled = enabled,
-        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
-    ) {
-        Text(
-            text = label,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            color = color,
-        )
+    if (onLongClick == null) {
+        TextButton(
+            onClick = onClick,
+            enabled = enabled,
+            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+        ) {
+            MenuTextButtonLabel(label, color)
+        }
+        return
     }
+    // Holding it offers the palette; a tap saves with the remembered choice.
+    Box(
+        modifier = Modifier
+            .heightIn(min = 48.dp)
+            .clip(RoundedCornerShape(24.dp))
+            .combinedClickable(
+                enabled = enabled,
+                role = Role.Button,
+                onClick = onClick,
+                onLongClickLabel = onLongClickLabel,
+                onLongClick = onLongClick,
+            )
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        MenuTextButtonLabel(label, color)
+    }
+}
+
+@Composable
+private fun MenuTextButtonLabel(label: String, color: Color) {
+    Text(
+        text = label,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        color = if (color == Color.Unspecified) MaterialTheme.colorScheme.primary else color,
+        style = MaterialTheme.typography.labelLarge,
+    )
 }
 
 /** The note editor over the page; its window keeps the field above the keyboard. */
@@ -455,9 +492,63 @@ internal fun ReaderNoteEditorDialog(
     onSave: () -> Unit,
     onCancel: () -> Unit,
 ) {
-    val excerpt = when (val target = editor.target) {
+    val target = editor.target
+    val excerpt = when (target) {
         is ReaderNoteTarget.NewHighlight -> target.quotation
         is ReaderNoteTarget.Existing -> target.quotation
+    }
+    val bookmark = (target as? ReaderNoteTarget.Existing)?.takeIf { it.kind == AnnotationKind.Bookmark }
+    val title = when {
+        bookmark == null -> tr("reader-note-title")
+        editor.original.isBlank() -> tr("reader-bookmark-note-title")
+        else -> tr("reader-bookmark-note-edit-title")
+    }
+    val meta = bookmark?.let { note ->
+        listOfNotNull(
+            note.page?.let { tr("reader-annotations-page", mapOf("page" to (it + 1).toString())) },
+            note.chapter.takeIf(String::isNotBlank),
+        ).joinToString(" " + tr("reader-annotations-separator") + " ")
+    }
+    // In a phone's landscape the keyboard leaves room for little more than the
+    // field: it keeps two lines, with the buttons beside it. Decided by the
+    // window, not by the keyboard, so the field isn't moved while it has focus.
+    val short = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() } < 480.dp
+    val field: @Composable (Modifier) -> Unit = { modifier ->
+        OutlinedTextField(
+            value = editor.text,
+            onValueChange = onTextChange,
+            modifier = modifier,
+            enabled = !editor.saving,
+            label = { Text(tr("reader-note-placeholder")) },
+            supportingText = if (editor.text.length * 10 >= editor.limit * 9) {
+                {
+                    Text(
+                        tr(
+                            "reader-note-counter",
+                            mapOf("count" to editor.text.length.toString(), "limit" to editor.limit.toString()),
+                        ),
+                    )
+                }
+            } else {
+                null
+            },
+            minLines = if (short) 1 else 3,
+            maxLines = if (short) 2 else 6,
+        )
+    }
+    val buttons: @Composable () -> Unit = {
+        TextButton(onClick = onCancel, enabled = !editor.saving) { Text(tr("common-cancel")) }
+        Button(onClick = onSave, enabled = !editor.saving) { Text(tr("common-done")) }
+    }
+    val error: @Composable () -> Unit = {
+        editor.error?.let { message ->
+            val spec = readerMessageSpec(message)
+            Text(
+                text = if (spec.args.isEmpty()) tr(spec.id) else tr(spec.id, spec.args),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
+            )
+        }
     }
     Dialog(
         onDismissRequest = onCancel,
@@ -468,21 +559,46 @@ internal fun ReaderNoteEditorDialog(
                 .fillMaxSize()
                 .background(Color.Black.copy(alpha = 0.32f))
                 .imePadding()
-                .padding(24.dp),
+                .padding(horizontal = 24.dp, vertical = if (short) 8.dp else 24.dp),
             contentAlignment = Alignment.Center,
         ) {
             Surface(
-                modifier = Modifier.widthIn(max = 560.dp).fillMaxWidth(),
+                modifier = Modifier.widthIn(max = if (short) 720.dp else 560.dp).fillMaxWidth(),
                 shape = RoundedCornerShape(20.dp),
                 color = MaterialTheme.colorScheme.surface,
                 tonalElevation = 3.dp,
                 shadowElevation = 8.dp,
             ) {
+                if (short) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .verticalScroll(rememberScrollState())
+                            .padding(horizontal = 16.dp, vertical = 8.dp),
+                    ) {
+                        error()
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            field(Modifier.weight(1f))
+                            buttons()
+                        }
+                    }
+                    return@Surface
+                }
                 Column(
                     modifier = Modifier.fillMaxWidth().padding(20.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    Text(tr("reader-note-title"), style = MaterialTheme.typography.titleLarge)
+                    Text(title, style = MaterialTheme.typography.titleLarge)
+                    if (meta != null && meta.isNotEmpty()) {
+                        Text(
+                            text = meta,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                     if (excerpt.isNotBlank()) {
                         Text(
                             text = excerpt,
@@ -492,46 +608,14 @@ internal fun ReaderNoteEditorDialog(
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
-                    OutlinedTextField(
-                        value = editor.text,
-                        onValueChange = onTextChange,
-                        modifier = Modifier.fillMaxWidth(),
-                        enabled = !editor.saving,
-                        label = { Text(tr("reader-note-placeholder")) },
-                        supportingText = if (editor.text.length * 10 >= editor.limit * 9) {
-                            {
-                                Text(
-                                    tr(
-                                        "reader-note-counter",
-                                        mapOf(
-                                            "count" to editor.text.length.toString(),
-                                            "limit" to editor.limit.toString(),
-                                        ),
-                                    ),
-                                )
-                            }
-                        } else {
-                            null
-                        },
-                        minLines = 3,
-                        maxLines = 6,
-                    )
-                    val error = editor.error
-                    if (error != null) {
-                        val spec = readerMessageSpec(error)
-                        Text(
-                            text = if (spec.args.isEmpty()) tr(spec.id) else tr(spec.id, spec.args),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.error,
-                        )
-                    }
+                    field(Modifier.fillMaxWidth())
+                    error()
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        TextButton(onClick = onCancel, enabled = !editor.saving) { Text(tr("common-cancel")) }
-                        Button(onClick = onSave, enabled = !editor.saving) { Text(tr("common-done")) }
+                        buttons()
                     }
                 }
             }

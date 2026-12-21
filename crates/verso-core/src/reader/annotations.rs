@@ -24,6 +24,14 @@ use crate::{
 use std::collections::HashMap;
 use std::path::PathBuf;
 
+/// One bookmark captured for Undo: its index in the collection's records, the
+/// record, its place in `resolved`, and its resolved entry.
+pub(super) type RemovedBookmark = (usize, Annotation, usize, Resolved);
+
+/// The page bookmarks the last removal took, with the layout generation they
+/// were removed in. A newer removal replaces it.
+pub(super) type RemovedBookmarks = Option<(u64, Vec<RemovedBookmark>)>;
+
 #[derive(Default)]
 pub struct Annotations {
     pub service: Option<worker::Worker>,
@@ -34,6 +42,8 @@ pub struct Annotations {
     pub painted: u64,
     /// Highlight id currently hidden from painted pages (while adjusting).
     pub hidden: Option<String>,
+    /// The page bookmarks the last removal took, for Undo.
+    removal: RemovedBookmarks,
     pub resolved: Vec<Resolved>,
     /// Text offsets of saved annotations' starts, by start position, from
     /// the text map's batch: the fallback for entries whose resolution ran

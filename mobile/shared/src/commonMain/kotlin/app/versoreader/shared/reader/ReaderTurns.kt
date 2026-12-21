@@ -73,7 +73,8 @@ internal fun chapterTarget(entries: List<ContentsEntry>, page: Int, forward: Boo
 internal fun coversPage(state: ReaderUiState, annotations: ReaderAnnotationUi): Boolean =
     state.sheet != null || state.footnote != null || state.lookup != null || state.externalLink != null ||
         state.viewer != null || annotations.selection != null || annotations.selectionMenu ||
-        annotations.highlightMenu != null || annotations.noteEditor != null || annotations.bookmarkConfirm
+        annotations.highlightMenu != null || annotations.noteEditor != null || annotations.bookmarkConfirm ||
+        annotations.discardConfirm
 
 /** Whether the volume buttons may turn: the page is in view, on its own or behind the search bar. */
 internal fun volumeButtonsTurn(state: ReaderUiState, annotations: ReaderAnnotationUi): Boolean =

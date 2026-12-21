@@ -42,6 +42,7 @@ import androidx.compose.ui.unit.dp
 import app.versoreader.shared.core.AnnotationItem
 import app.versoreader.shared.core.AnnotationKind
 import app.versoreader.shared.core.HighlightStyle
+import app.versoreader.shared.design.highlightSwatch
 import app.versoreader.shared.i18n.tr
 import app.versoreader.shared.ui.VersoIcons
 

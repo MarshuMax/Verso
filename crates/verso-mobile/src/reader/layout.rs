@@ -241,6 +241,9 @@ impl Session {
         self.cancel_pending_link();
         self.cancel_pending_image();
         if !keep_selection {
+            // A relayout ends an adjustment: its seeded selection no longer
+            // belongs to the layout (a two-page fallback keeps it instead).
+            self.end_highlight_adjust(false);
             self.clear_selection_state();
         }
         if self.jump != 0 {

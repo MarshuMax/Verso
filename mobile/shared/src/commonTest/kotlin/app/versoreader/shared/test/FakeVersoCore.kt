@@ -321,6 +321,7 @@ class FakeVersoCore : VersoCore {
             progressScope = defaults.progressScope,
             pageNumbers = defaults.pageNumbers,
             fixedView = defaults.fixedView,
+            highlight = defaults.highlight,
         )
         return reset
     }
@@ -353,6 +354,7 @@ class FakeVersoCore : VersoCore {
         restore(current.progressScope, reset.before.progressScope, defaults.progressScope) { phoneSettings = phoneSettings.copy(progressScope = it) }
         restore(current.pageNumbers, reset.before.pageNumbers, defaults.pageNumbers) { phoneSettings = phoneSettings.copy(pageNumbers = it) }
         restore(current.fixedView, reset.before.fixedView, defaults.fixedView) { phoneSettings = phoneSettings.copy(fixedView = it) }
+        restore(current.highlight, reset.before.highlight, defaults.highlight) { phoneSettings = phoneSettings.copy(highlight = it) }
         return undone
     }
 
@@ -615,6 +617,7 @@ private fun PhoneSettings.readingSettings() = ReadingSettings(
     progressScope = progressScope,
     pageNumbers = pageNumbers,
     fixedView = fixedView,
+    highlight = highlight,
 )
 
 private fun defaultPhoneSettings() = PhoneSettings(

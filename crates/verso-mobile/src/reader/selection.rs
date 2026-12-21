@@ -59,7 +59,7 @@ pub(super) struct SelectionState {
 }
 
 impl SelectionState {
-    fn selected(&self) -> Option<&Selection> {
+    pub(super) fn selected(&self) -> Option<&Selection> {
         self.selecting.selected.as_ref()
     }
 
@@ -239,6 +239,9 @@ impl Session {
     /// Clears the active selection (the public `clear_selection`), restoring
     /// facing pages when selection had forced a single-page layout.
     pub(super) fn clear_selection(&mut self) -> bool {
+        if self.adjusting.is_some() {
+            return self.cancel_highlight_adjust();
+        }
         let cleared = self.clear_selection_state();
         if self.phase == Phase::Open && self.two_pages() != self.layout_two_pages {
             self.relayout();
@@ -246,9 +249,19 @@ impl Session {
         cleared
     }
 
+    /// `drop_selection`, ending the range adjustment the selection belonged to:
+    /// without it the highlight would stay hidden and new selections refused.
+    pub(super) fn clear_selection_state(&mut self) -> bool {
+        let active = self.drop_selection();
+        if self.adjusting.as_ref().is_some_and(|adjust| adjust.seeded) {
+            self.stop_adjusting(true);
+        }
+        active
+    }
+
     /// Drops the selection (and any request in flight) and tells Kotlin when
     /// there was one. True when one was active.
-    pub(super) fn clear_selection_state(&mut self) -> bool {
+    fn drop_selection(&mut self) -> bool {
         let active = self.selection.active();
         self.selection.clear();
         if active {
@@ -259,8 +272,12 @@ impl Session {
 
     /// Long-press word select at `(x, y)` on the displayed page. The touch
     /// holds the selection until `end_handle_drag`, so a drag can extend it
-    /// and nothing saves it under the finger.
+    /// and nothing saves it under the finger. Refused while a saved
+    /// highlight's range is being adjusted: that selection is the edit.
     pub(super) fn start_selection(&mut self, x: i32, y: i32) -> bool {
+        if self.adjusting.is_some() {
+            return false;
+        }
         let Some(context) = self.selection_context() else {
             self.clear_selection_state();
             return false;
@@ -398,7 +415,11 @@ impl Session {
         if self.laying_out || origin.generation != self.cache.generation {
             // Dropped to one page since: `origin.page` counts spreads.
             let restore = origin.range.is_some();
-            self.clear_selection_state();
+            if restore {
+                self.drop_selection();
+            } else {
+                self.clear_selection_state();
+            }
             self.selection.fallback = restore;
             self.selection.pending_restore = origin.range;
             self.anchor = origin.position;
@@ -583,6 +604,9 @@ impl Session {
 
     /// Selects the `index`-th word on the displayed page (matching `PageWordsReady`).
     pub(super) fn select_page_word(&mut self, index: u32) -> bool {
+        if self.adjusting.is_some() {
+            return false;
+        }
         let Some(context) = self.selection_context() else {
             self.clear_selection_state();
             return false;
@@ -617,6 +641,24 @@ impl Session {
         self.anchor = range.start;
         self.anchor_held = None;
         self.relayout_with(false, true);
+    }
+
+    /// Seeds the selection with a saved highlight's range and quotation on
+    /// the shown `page` and asks for its rectangles; false when another
+    /// page is shown.
+    pub(super) fn seed_adjust_selection(&mut self, range: TextRange, text: String, page: usize) -> bool {
+        let Some(context) = self.selection_context() else { return false };
+        if context.page != page {
+            return false;
+        }
+        self.selection.selecting.seed(range, text, page);
+        self.selection.selecting.extend();
+        self.selection.generation = None;
+        self.selection.page = None;
+        let selecting = &mut self.selection.selecting;
+        let thread = &self.thread;
+        thread.with_worker(|worker| selecting.page(context, worker));
+        true
     }
 
     /// Re-selects a passage carried across a two-to-one selection fallback.

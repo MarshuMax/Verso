@@ -258,6 +258,165 @@ fn edit_delete_bookmark_and_markdown_export() {
 }
 
 #[test]
+fn adjusting_a_highlights_range_saves_it_and_cancel_puts_it_back() {
+    let shelf = Shelf::new(&["reader.epub"]);
+    let session = shelf.open("reader.epub");
+    let (_layout, page0) = laid_out(&session);
+    assert!(present(&session, &page0));
+    wait_annotations_ready(&session);
+
+    let (start, end, quotation) = opening_range(&session, page0.page);
+    let id = session
+        .add_highlight(
+            start.clone(),
+            end.clone(),
+            quotation,
+            page0.page,
+            HighlightStyle::Underline,
+            HighlightColor::Blue,
+            Some("keep me".into()),
+        )
+        .unwrap()
+        .expect("highlight created");
+    wait(&session, |e| matches!(e, ReaderEvent::AnnotationsSaved));
+
+    // Begin: the event names the highlight, and its saved range seeds a selection.
+    assert!(session.begin_highlight_adjust(id.clone()).unwrap());
+    let events = wait(&session, |e| matches!(e, ReaderEvent::Selection { selection: Some(_) }));
+    assert!(events.contains(&ReaderEvent::HighlightAdjust { id: Some(id.clone()) }));
+    let seeded = events
+        .iter()
+        .rev()
+        .find_map(|e| match e {
+            ReaderEvent::Selection { selection: Some(selection) } => Some(selection.clone()),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(seeded.start_position, start);
+    assert_eq!(seeded.end_position, end);
+
+    // Cancel: the record keeps its range and note.
+    assert!(session.cancel_highlight_adjust().unwrap());
+    wait(&session, |e| matches!(e, ReaderEvent::HighlightAdjust { id: None }));
+    let snap = session.annotations().unwrap();
+    let item = snap.items.iter().find(|i| i.id == id).expect("still there");
+    assert_eq!(item.start_position, start);
+    assert_eq!(item.end_position, end);
+    assert_eq!(item.note.as_deref(), Some("keep me"));
+
+    // Begin again, extend by a word and save: a new record keeps the note,
+    // style and colour.
+    assert!(session.begin_highlight_adjust(id.clone()).unwrap());
+    wait(&session, |e| matches!(e, ReaderEvent::Selection { selection: Some(_) }));
+    assert!(session.adjust_selection(SelectionAdjust::ExtendWord).unwrap());
+    // The reply that moves the end comes with the rectangles, so wait for the
+    // changed range itself.
+    let events = wait(
+        &session,
+        |e| matches!(e, ReaderEvent::Selection { selection: Some(selection) } if selection.end_position != end),
+    );
+    let extended = events
+        .iter()
+        .rev()
+        .find_map(|e| match e {
+            ReaderEvent::Selection { selection: Some(selection) } => Some(selection.clone()),
+            _ => None,
+        })
+        .unwrap();
+    assert_ne!(extended.end_position, end, "extending moves the range's end");
+
+    assert!(session.save_highlight_adjust().unwrap());
+    wait(&session, |e| matches!(e, ReaderEvent::AnnotationsSaved));
+    let snap = session.annotations().unwrap();
+    let item = snap.items.iter().find(|i| i.kind == AnnotationKind::Highlight).expect("saved");
+    assert_ne!(item.id, id, "an adjusted range is a new immutable record");
+    assert_eq!(item.end_position, extended.end_position);
+    assert_eq!(item.style, HighlightStyle::Underline, "style stays");
+    assert_eq!(item.color, HighlightColor::Blue, "colour stays");
+    assert_eq!(item.note.as_deref(), Some("keep me"), "the note stays");
+
+    session.close_book().unwrap();
+    assert!(closed(&session).contains(&ReaderEvent::Closed { saved: true }));
+}
+
+#[test]
+fn adjusting_from_another_page_goes_to_the_highlight_and_a_turn_ends_it() {
+    let shelf = Shelf::new(&["reader.epub"]);
+    let session = shelf.open("reader.epub");
+    let (_layout, page0) = laid_out(&session);
+    assert!(present(&session, &page0));
+    wait_annotations_ready(&session);
+    let (start, end, quotation) = opening_range(&session, page0.page);
+    let (style, color) = (HighlightStyle::Highlight, HighlightColor::Yellow);
+    let id =
+        session.add_highlight(start.clone(), end, quotation, page0.page, style, color, None).unwrap().expect("created");
+    wait(&session, |e| matches!(e, ReaderEvent::AnnotationsSaved));
+    wait_annotations_ready(&session);
+    let go_to = |page: u32| {
+        assert!(session.go_to_page(page).unwrap());
+        let events = wait(&session, |e| matches!(e, ReaderEvent::Page { page: p } if p.page == page));
+        let page = events.into_iter().rev().find_map(|e| match e {
+            ReaderEvent::Page { page: p } if p.page == page => Some(p),
+            _ => None,
+        });
+        assert!(present(&session, &page.unwrap()));
+    };
+    go_to(page0.page + 1);
+
+    // The highlight starts on another page: its range is selected once that page is shown.
+    assert!(session.begin_highlight_adjust(id.clone()).unwrap());
+    let events = wait(&session, |e| matches!(e, ReaderEvent::Page { page: p } if p.page == page0.page));
+    let target = events.into_iter().rev().find_map(|e| match e {
+        ReaderEvent::Page { page: p } if p.page == page0.page => Some(p),
+        _ => None,
+    });
+    assert!(present(&session, &target.unwrap()));
+    let selected =
+        |e: &ReaderEvent| matches!(e, ReaderEvent::Selection { selection: Some(s) } if s.start_position == start);
+    let events = wait(&session, selected);
+    assert!(!events.contains(&ReaderEvent::HighlightAdjust { id: None }), "showing its page keeps the edit");
+
+    // Leaving the page drops the selection, so the edit ends with it and text can be selected again.
+    assert!(session.go_to_page(page0.page + 1).unwrap());
+    wait(&session, |e| matches!(e, ReaderEvent::HighlightAdjust { id: None }));
+    assert!(!session.save_highlight_adjust().unwrap());
+    go_to(page0.page);
+    assert!(session.start_selection(300, 300).unwrap());
+    session.close_book().unwrap();
+    assert!(closed(&session).contains(&ReaderEvent::Closed { saved: true }));
+}
+
+#[test]
+fn undoing_a_plain_bookmark_removal_puts_the_exact_record_back() {
+    let shelf = Shelf::new(&["reader.epub"]);
+    let session = shelf.open("reader.epub");
+    let (_layout, page0) = laid_out(&session);
+    assert!(present(&session, &page0));
+    wait_annotations_ready(&session);
+
+    assert_eq!(session.toggle_bookmark(Some(page0.page), false).unwrap(), BookmarkToggle::Requested);
+    wait(&session, |e| matches!(e, ReaderEvent::AnnotationsSaved));
+    let snap = session.annotations().unwrap();
+    let bookmark = snap.items.iter().find(|i| i.kind == AnnotationKind::Bookmark).unwrap().clone();
+
+    assert_eq!(session.toggle_bookmark(Some(page0.page), false).unwrap(), BookmarkToggle::Removed);
+    wait(&session, |e| matches!(e, ReaderEvent::AnnotationsSaved));
+    assert!(session.annotations().unwrap().bookmarked_pages.is_empty());
+
+    assert!(session.restore_removed_bookmark().unwrap());
+    wait(&session, |e| matches!(e, ReaderEvent::Annotations { .. }));
+    let snap = session.annotations().unwrap();
+    assert_eq!(snap.bookmarked_pages, vec![page0.page]);
+    let restored = snap.items.iter().find(|i| i.kind == AnnotationKind::Bookmark).expect("back");
+    assert_eq!(restored.id, bookmark.id, "the exact record comes back");
+    assert_eq!(restored.quotation, bookmark.quotation);
+    assert!(!session.restore_removed_bookmark().unwrap(), "nothing left to undo");
+
+    session.close_book().unwrap();
+    assert!(closed(&session).contains(&ReaderEvent::Closed { saved: true }));
+}
+
+#[test]
 fn highlight_paints_visibly_on_dark_and_black_themes() {
     use crate::settings::Theme;
 

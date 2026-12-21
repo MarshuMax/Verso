@@ -191,6 +191,13 @@ data class ReadingSettings(
     val progressScope: ProgressScope,
     val pageNumbers: PageNumberSource,
     val fixedView: FixedPageView = FixedPageView(),
+    val highlight: HighlightMark = HighlightMark(),
+)
+
+/** The style and colour a new highlight saves with; the reader's palette and Settings → Reading → Highlights share it. */
+data class HighlightMark(
+    val style: HighlightStyle = HighlightStyle.Highlight,
+    val color: HighlightColor = HighlightColor.Yellow,
 )
 
 /**
@@ -244,4 +251,6 @@ data class PhoneSettings(
     val brightness: Int = 100,
     /** Shared view defaults for PDFs and comics not customized per book. */
     val fixedView: FixedPageView = FixedPageView(),
+    /** What a new highlight saves with. */
+    val highlight: HighlightMark = HighlightMark(),
 )

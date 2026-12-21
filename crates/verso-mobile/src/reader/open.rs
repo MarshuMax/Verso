@@ -423,6 +423,7 @@ impl ReaderSession {
             page_map: PageMap::default(),
             contents_pending: false,
             annotations: Annotations::default(),
+            adjusting: None,
             selection: SelectionState::default(),
             search: Default::default(),
             links: Default::default(),

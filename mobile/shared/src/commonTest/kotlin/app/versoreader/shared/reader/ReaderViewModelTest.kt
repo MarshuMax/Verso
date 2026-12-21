@@ -9,6 +9,7 @@ import app.versoreader.shared.core.FixedCrop
 import app.versoreader.shared.core.FixedFit
 import app.versoreader.shared.core.FixedPageView
 import app.versoreader.shared.core.HighlightColor
+import app.versoreader.shared.core.HighlightMark
 import app.versoreader.shared.core.HighlightStyle
 import app.versoreader.shared.core.LookupDictionary
 import app.versoreader.shared.core.LookupEntry
@@ -1065,7 +1066,8 @@ class ReaderViewModelTest {
     @Test
     fun changingAStyleOrColourUpdatesTheHighlightAndKeepsTheMenuOpen() = runTest(dispatcher) {
         val core = FakeVersoCore()
-        val viewModel = ReaderViewModel(core, FakePageDecoder(), FakeSharing())
+        val store = SettingsStore(core)
+        val viewModel = ReaderViewModel(core, FakePageDecoder(), FakeSharing(), settingsStore = store)
         val session = open(core, viewModel)
         advanceUntilIdle()
         session.updateAnnotations(snapshot(listOf(highlight())))
@@ -1082,6 +1084,11 @@ class ReaderViewModelTest {
         assertEquals(HighlightStyle.Underline, afterStyle?.style)
         assertEquals(HighlightColor.Yellow, afterStyle?.color)
         assertEquals(afterStyle?.id, viewModel.annotations.value.highlightMenu?.id)
+        assertEquals(
+            HighlightMark(HighlightStyle.Underline, HighlightColor.Yellow),
+            store.settings.value?.highlight,
+            "changing a saved highlight also remembers the pick",
+        )
 
         val styledId = afterStyle!!.id
         viewModel.changeHighlightColor(HighlightColor.Blue)
@@ -1091,6 +1098,10 @@ class ReaderViewModelTest {
         assertEquals(HighlightStyle.Underline, afterColor?.style)
         assertEquals(HighlightColor.Blue, afterColor?.color)
         assertEquals(afterColor?.id, viewModel.annotations.value.highlightMenu?.id)
+        assertEquals(
+            HighlightMark(HighlightStyle.Underline, HighlightColor.Blue),
+            store.settings.value?.highlight,
+        )
         viewModel.viewModelScope.cancel()
     }
 
@@ -1316,6 +1327,168 @@ class ReaderViewModelTest {
         assertFalse(viewModel.annotations.value.bookmarkConfirm)
         assertTrue(viewModel.annotations.value.annotations?.items.isNullOrEmpty())
         assertTrue(viewModel.annotations.value.annotations?.bookmarkedPages.isNullOrEmpty())
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun theHighlightPaletteShowsAndRemembersTheSharedDefault() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        core.phoneSettings = core.phoneSettings.copy(
+            highlight = HighlightMark(HighlightStyle.Underline, HighlightColor.Blue),
+        )
+        val store = SettingsStore(core)
+        val viewModel = ReaderViewModel(core, FakePageDecoder(), FakeSharing(), settingsStore = store)
+        val session = open(core, viewModel)
+        advanceUntilIdle()
+        session.updateAnnotations(snapshot(emptyList()))
+        advanceUntilIdle()
+        viewModel.startSelection(120, 200)
+        viewModel.dragSelection(160, 210)
+        viewModel.endSelectionTouch()
+        advanceUntilIdle()
+        assertTrue(viewModel.annotations.value.selectionMenu)
+
+        viewModel.openHighlightPalette()
+        assertEquals(
+            ReaderHighlightPalette(HighlightStyle.Underline, HighlightColor.Blue),
+            viewModel.annotations.value.palette,
+            "the palette opens with the remembered style and colour",
+        )
+        assertFalse(viewModel.annotations.value.selectionMenu)
+
+        viewModel.pickPaletteStyle(HighlightStyle.Strikethrough)
+        viewModel.pickPaletteColor(HighlightColor.Pink)
+        advanceUntilIdle()
+        assertEquals(
+            HighlightMark(HighlightStyle.Strikethrough, HighlightColor.Pink),
+            store.settings.value?.highlight,
+            "each pick changes the remembered default at once",
+        )
+
+        viewModel.dismissSheet()
+        assertNull(viewModel.annotations.value.palette)
+        assertTrue(viewModel.annotations.value.selectionMenu, "closing the palette goes back to the selection's menu")
+        viewModel.openHighlightPalette()
+
+        viewModel.paletteHighlight()
+        advanceUntilIdle()
+        assertFalse(viewModel.annotations.value.selectionMenu)
+        assertEquals(
+            listOf(HighlightSelectionCall(HighlightStyle.Strikethrough, HighlightColor.Pink, null)),
+            session.highlightSelectionCalls,
+        )
+        assertNull(viewModel.annotations.value.palette)
+
+        // The plain Highlight button saves with the same remembered default.
+        session.showSelection(selection())
+        advanceUntilIdle()
+        viewModel.highlightSelection()
+        advanceUntilIdle()
+        assertEquals(
+            listOf(
+                HighlightSelectionCall(HighlightStyle.Strikethrough, HighlightColor.Pink, null),
+                HighlightSelectionCall(HighlightStyle.Strikethrough, HighlightColor.Pink, null),
+            ),
+            session.highlightSelectionCalls,
+        )
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun adjustingASavedHighlightsTextGoesThroughTheSession() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val viewModel = ReaderViewModel(core, FakePageDecoder(), FakeSharing())
+        val session = open(core, viewModel)
+        advanceUntilIdle()
+        session.updateAnnotations(snapshot(listOf(highlight())))
+        advanceUntilIdle()
+        session.annotationAtResult = "h1"
+
+        viewModel.onTap(0.5f, 0.5f, 100, 100)
+        advanceUntilIdle()
+        assertEquals("h1", viewModel.annotations.value.highlightMenu?.id)
+        viewModel.startHighlightAdjust()
+        advanceUntilIdle()
+        assertEquals(listOf("h1"), session.adjustStarts)
+        assertEquals("h1", viewModel.annotations.value.adjusting)
+        assertNull(viewModel.annotations.value.highlightMenu, "the menu hands over to the adjustment")
+
+        viewModel.saveHighlightAdjust()
+        advanceUntilIdle()
+        assertEquals(1, session.adjustSaves)
+        assertNull(viewModel.annotations.value.adjusting)
+        assertEquals(ReaderMessage.HighlightUpdated, viewModel.state.value.notice?.message)
+
+        // A highlight the engine refuses to adjust says so and stays as it was.
+        session.beginAdjustResult = false
+        viewModel.onTap(0.5f, 0.5f, 100, 100)
+        advanceUntilIdle()
+        viewModel.startHighlightAdjust()
+        advanceUntilIdle()
+        assertNull(viewModel.annotations.value.adjusting)
+        assertEquals(ReaderMessage.HighlightNotAdjusted, viewModel.state.value.notice?.message)
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun aNewBookmarkOffersItsNoteAndAPlainRemovalOffersUndo() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val viewModel = ReaderViewModel(core, FakePageDecoder(), FakeSharing())
+        val session = open(core, viewModel)
+        advanceUntilIdle()
+        session.updateAnnotations(snapshot(emptyList()))
+        advanceUntilIdle()
+
+        viewModel.toggleBookmark()
+        advanceUntilIdle()
+        assertEquals(ReaderMessage.BookmarkAdded, viewModel.state.value.notice?.message)
+        assertEquals(ReaderNoticeAction.AddBookmarkNote(0), viewModel.state.value.notice?.action)
+
+        viewModel.addBookmarkNote(0)
+        val target = viewModel.annotations.value.noteEditor?.target as? ReaderNoteTarget.Existing
+        assertEquals("bookmark-1", target?.id)
+        assertEquals(AnnotationKind.Bookmark, target?.kind)
+        viewModel.cancelNote()
+        assertNull(viewModel.annotations.value.noteEditor)
+
+        viewModel.toggleBookmark()
+        advanceUntilIdle()
+        assertEquals(ReaderMessage.BookmarkRemoved, viewModel.state.value.notice?.message)
+        assertEquals(ReaderNoticeAction.UndoBookmarkRemoval, viewModel.state.value.notice?.action)
+
+        viewModel.restoreRemovedBookmark()
+        advanceUntilIdle()
+        assertEquals(1, session.restoreRemovedCalls)
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun aChangedNoteDraftAsksBeforeItIsDropped() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val viewModel = ReaderViewModel(core, FakePageDecoder(), FakeSharing())
+        val session = open(core, viewModel)
+        advanceUntilIdle()
+        session.updateAnnotations(snapshot(emptyList()))
+        advanceUntilIdle()
+        viewModel.startSelection(120, 200)
+        viewModel.dragSelection(160, 210)
+        viewModel.endSelectionTouch()
+        advanceUntilIdle()
+        viewModel.openSelectionNote()
+        viewModel.updateNoteDraft("half-written")
+
+        viewModel.cancelNote()
+        assertTrue(viewModel.annotations.value.discardConfirm, "a changed draft asks first")
+        assertEquals("half-written", viewModel.annotations.value.noteEditor?.text, "the draft is still there")
+
+        viewModel.keepEditingNote()
+        assertFalse(viewModel.annotations.value.discardConfirm)
+        assertEquals("half-written", viewModel.annotations.value.noteEditor?.text)
+
+        viewModel.cancelNote()
+        viewModel.discardNote()
+        assertNull(viewModel.annotations.value.noteEditor)
+        assertEquals(listOf(true, false), session.covered, "the page is uncovered when the editor really goes")
         viewModel.viewModelScope.cancel()
     }
 

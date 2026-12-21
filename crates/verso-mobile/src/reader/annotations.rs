@@ -5,7 +5,7 @@ use std::collections::HashMap;
 
 use verso_core::annotations::mark::Mark;
 use verso_core::annotations::{Kind, NOTE_LIMIT, created_local};
-use verso_core::document::thread::{OpeningRequest, Page, Reply};
+use verso_core::document::thread::{Command, OpeningRequest, Page, Reply};
 use verso_core::document::{Opening, Position, Selection, TextRange};
 use verso_core::reader::annotations::{Notice, Toggle};
 use verso_core::reader::chapter_title;
@@ -35,6 +35,176 @@ fn clean_note(text: Option<&str>) -> Option<String> {
         note = note.trim_end().to_owned();
     }
     (!note.is_empty()).then_some(note)
+}
+
+/// A saved highlight whose range is being adjusted: the record's id, the
+/// page its rects seed from, and whether the selection was asked for yet.
+pub(super) struct Adjusting {
+    pub(super) id: String,
+    pub(super) page: usize,
+    pub(super) seeded: bool,
+}
+
+impl Session {
+    /// Hides one highlight from painted pages while its range is adjusted,
+    /// or clears the hide. Takes a fresh paint revision and evicts the pages
+    /// that held a highlight; while a resolution runs its reply renders them
+    /// again, so the revision is left alone.
+    pub(super) fn hide_annotation(&mut self, id: Option<String>, repaint: bool) {
+        if self.annotations.hidden == id {
+            return;
+        }
+        self.annotations.hidden = id.clone();
+        if self.annotations.resolving {
+            self.send(Command::Hide { id, revision: None });
+            return;
+        }
+        self.annotations.revision += 1;
+        let revision = self.annotations.revision;
+        self.annotations.painted = revision;
+        self.send(Command::Hide { id, revision: Some(revision) });
+        let stale = |p: &Page| {
+            p.annotation_revision != revision
+                && (!p.annotations.is_empty() || !p.painted.is_empty() || self.annotations.highlighted(p.number))
+        };
+        self.cache.evict(stale);
+        if repaint && self.phase == Phase::Open && !self.laying_out && self.pages > 0 {
+            if self.cache.get(self.target.0, self.target.1).is_none() {
+                self.request_target();
+            } else {
+                self.prefetch_settled();
+            }
+        }
+    }
+
+    /// Starts adjusting saved highlight `id`: hides its paint, jumps to its
+    /// start page when another page is shown, and seeds a selection with its
+    /// range (as soon as that page arrives). False when it can't start now.
+    pub(super) fn begin_highlight_adjust(&mut self, id: &str) -> bool {
+        if self.phase != Phase::Open || self.adjusting.is_some() || self.annotations.checking() || self.laying_out {
+            return false;
+        }
+        let Some(index) = self.annotations.adjust_index(id) else { return false };
+        if !self.annotations.can_adjust(index, self.laying_out) {
+            return false;
+        }
+        let Some(page) = self.annotations.pages_of(index) else { return false };
+        self.adjusting = Some(Adjusting { id: id.to_owned(), page, seeded: false });
+        let shown = self.shown.as_ref().filter(|p| p.generation == self.cache.generation).map(|p| p.number);
+        self.hide_annotation(Some(id.to_owned()), shown == Some(page));
+        self.clear_selection_state();
+        if shown == Some(page) {
+            self.seed_pending_adjustment();
+        } else if !self.go_to(page, 0, false) {
+            self.cancel_highlight_adjust();
+            return false;
+        }
+        self.events.push(ReaderEvent::HighlightAdjust { id: Some(id.to_owned()) });
+        true
+    }
+
+    /// Seeds the adjustment waiting for its page (now shown) with the saved
+    /// highlight's range and quotation, and asks for its rectangles.
+    pub(super) fn seed_pending_adjustment(&mut self) {
+        let Some(adjust) = &self.adjusting else { return };
+        if adjust.seeded {
+            return;
+        }
+        let Some(index) = self.annotations.adjust_index(&adjust.id) else { return };
+        let Some(record) = self.annotations.collection.records.get(index).cloned() else { return };
+        let (page, range, text) = (adjust.page, record.range.clone(), record.quotation.clone());
+        if self.seed_adjust_selection(range, text, page)
+            && let Some(adjust) = &mut self.adjusting
+        {
+            adjust.seeded = true;
+        }
+    }
+
+    /// Saves the adjusted range as a new record (note, style, colour,
+    /// creation date and provenance stay), or ends the edit when the range
+    /// didn't change. False when there is no selection or saving can't start;
+    /// the edit stays open so the selection isn't lost.
+    pub(super) fn save_highlight_adjust(&mut self) -> bool {
+        let Some(adjust) = self.adjusting.as_ref().map(|a| a.id.clone()) else { return false };
+        let Some(selection) = self.selection.selected().cloned() else {
+            self.cancel_highlight_adjust();
+            return false;
+        };
+        let Some(index) = self.annotations.adjust_index(&adjust) else {
+            self.cancel_highlight_adjust();
+            return false;
+        };
+        let chapter = chapter_title(&self.toc, selection.start_page).unwrap_or_default().into_owned();
+        let generation = self.cache.generation;
+        let result = self.thread.with_worker(|worker| {
+            self.annotations.set_range(
+                index,
+                selection.range.clone(),
+                selection.text.clone(),
+                chapter,
+                generation,
+                worker,
+            )
+        });
+        match result {
+            Ok(_) => {
+                self.end_highlight_adjust(true);
+                true
+            }
+            Err(_) => false,
+        }
+    }
+
+    /// Ends the adjustment without saving, clearing the hide.
+    pub(super) fn cancel_highlight_adjust(&mut self) -> bool {
+        self.end_highlight_adjust(true)
+    }
+
+    /// Ends the adjustment (after a save too): drops the selection, shows the
+    /// highlight's paint again and restores facing pages. A relayout ending it
+    /// passes `repaint` false, since it draws every page anyway.
+    pub(super) fn end_highlight_adjust(&mut self, repaint: bool) -> bool {
+        if !self.stop_adjusting(repaint) {
+            return false;
+        }
+        self.clear_selection_state();
+        if repaint && self.phase == Phase::Open && self.two_pages() != self.layout_two_pages {
+            self.relayout();
+        }
+        true
+    }
+
+    /// Forgets the adjustment and unhides its highlight, leaving the selection.
+    pub(super) fn stop_adjusting(&mut self, repaint: bool) -> bool {
+        if self.adjusting.take().is_none() {
+            return false;
+        }
+        self.hide_annotation(None, repaint);
+        self.events.push(ReaderEvent::HighlightAdjust { id: None });
+        true
+    }
+
+    /// Another page than the one the adjustment waits for was shown: the
+    /// reader went elsewhere, so there is nothing left to adjust.
+    pub(super) fn drop_missed_adjustment(&mut self, shown: usize) {
+        if self.adjusting.as_ref().is_some_and(|adjust| !adjust.seeded && adjust.page != shown) {
+            self.end_highlight_adjust(true);
+        }
+    }
+
+    /// Puts back the bookmarks the last plain removal took, at their saved
+    /// places. A bookmark added since stays where it is.
+    pub(super) fn restore_removed_bookmark(&mut self) -> bool {
+        if self.phase != Phase::Open {
+            return false;
+        }
+        let generation = self.cache.generation;
+        let restored = self.thread.with_worker(|worker| self.annotations.restore_removed(generation, worker));
+        if restored {
+            self.emit_annotations();
+        }
+        restored
+    }
 }
 
 impl Session {

@@ -64,10 +64,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import app.versoreader.shared.design.HighlightColorDots
 import app.versoreader.shared.design.Layout
 import app.versoreader.shared.core.AnnotationItem
 import app.versoreader.shared.core.ContentsEntry
 import app.versoreader.shared.core.FixedPageView
+import app.versoreader.shared.core.HighlightColor
+import app.versoreader.shared.core.HighlightStyle
 import app.versoreader.shared.core.PhoneSettings
 import app.versoreader.shared.core.ReaderContents
 import app.versoreader.shared.core.ReaderLayout
@@ -136,6 +139,9 @@ internal fun ReaderSheetsHost(
     onOpenSelectText: () -> Unit = {},
     onSelectPageWord: (Int) -> Unit = {},
     onAdjustSelection: (SelectionAdjust) -> Unit = {},
+    onPaletteStyle: (HighlightStyle) -> Unit = {},
+    onPaletteColor: (HighlightColor) -> Unit = {},
+    onPaletteSave: () -> Unit = {},
     onAnnotationsExport: () -> Unit,
     onAnnotationSelect: (AnnotationItem) -> Unit,
     onAnnotationEditNote: (AnnotationItem) -> Unit,
@@ -255,6 +261,61 @@ internal fun ReaderSheetsHost(
                 onSelectWord = onSelectPageWord,
                 onDismiss = onDismiss,
             )
+            ReaderSheet.HighlightPalette -> HighlightPaletteSheet(
+                palette = annotations.palette,
+                onStyle = onPaletteStyle,
+                onColor = onPaletteColor,
+                onSave = onPaletteSave,
+                onDismiss = onDismiss,
+            )
+        }
+    }
+}
+
+/**
+ * The highlight palette (a hold on Highlight): five colours and three
+ * styles, the remembered pick; the button saves the selection with it.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun HighlightPaletteSheet(
+    palette: ReaderHighlightPalette?,
+    onStyle: (HighlightStyle) -> Unit,
+    onColor: (HighlightColor) -> Unit,
+    onSave: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    if (palette == null) return
+    val labels = HighlightColor.entries.associateWith { tr(colorLabel(it)) }
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 24.dp)
+            .padding(bottom = 24.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        SheetHeader(tr("reader-highlight-palette-title"), onDismiss)
+        HighlightColorDots(
+            selected = palette.color,
+            labels = { labels.getValue(it) },
+            onPick = onColor,
+        )
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            HighlightStyle.entries.forEach { style ->
+                FilterChip(
+                    selected = palette.style == style,
+                    onClick = { onStyle(style) },
+                    label = { Text(tr(styleLabel(style)), maxLines = 1) },
+                )
+            }
+        }
+        Button(onClick = onSave, modifier = Modifier.fillMaxWidth().padding(top = 4.dp)) {
+            Text(tr("reader-selection-highlight"))
         }
     }
 }

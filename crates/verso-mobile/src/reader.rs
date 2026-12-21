@@ -162,6 +162,8 @@ struct Session {
     page_map: PageMap,
     contents_pending: bool,
     annotations: Annotations,
+    /// The saved highlight whose range is being adjusted, if any.
+    adjusting: Option<annotations::Adjusting>,
     selection: selection::SelectionState,
     search: search::SearchState,
     links: links::LinkState,
@@ -585,6 +587,31 @@ impl ReaderSession {
     /// Deletes annotation `id` (highlight or bookmark).
     pub fn delete_annotation(&self, id: String) -> Result<bool, MobileError> {
         self.with("ReaderSession::delete_annotation", |s| s.delete_annotation(&id))
+    }
+
+    /// Starts adjusting saved highlight `id`'s range: hides its paint and
+    /// seeds a selection with it (jumping to its start page first when
+    /// needed). `HighlightAdjust` follows; false when it can't start now.
+    pub fn begin_highlight_adjust(&self, id: String) -> Result<bool, MobileError> {
+        self.with("ReaderSession::begin_highlight_adjust", |s| s.begin_highlight_adjust(&id))
+    }
+
+    /// Saves the adjusted range as a new record (the note, style, colour,
+    /// creation date and provenance stay). False when there is no selection
+    /// or saving can't start; the edit stays open so the selection isn't lost.
+    pub fn save_highlight_adjust(&self) -> Result<bool, MobileError> {
+        self.with("ReaderSession::save_highlight_adjust", Session::save_highlight_adjust)
+    }
+
+    /// Ends the range adjustment without saving, showing the paint again.
+    pub fn cancel_highlight_adjust(&self) -> Result<bool, MobileError> {
+        self.with("ReaderSession::cancel_highlight_adjust", Session::cancel_highlight_adjust)
+    }
+
+    /// Puts back the bookmarks the last plain removal took, at their saved
+    /// places. False when there is nothing to restore.
+    pub fn restore_removed_bookmark(&self) -> Result<bool, MobileError> {
+        self.with("ReaderSession::restore_removed_bookmark", Session::restore_removed_bookmark)
     }
 
     /// Toggles the page bookmark on `page` (or the current page when `None`).

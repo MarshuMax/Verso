@@ -91,7 +91,11 @@ fun VersoNoticeHost(state: SnackbarHostState, modifier: Modifier = Modifier) {
     }
 }
 
-suspend fun SnackbarHostState.showUndo(message: String, undoLabel: String): Boolean {
+suspend fun SnackbarHostState.showUndo(message: String, undoLabel: String): Boolean =
+    showAction(message, undoLabel)
+
+/** Shows [message] with one action button; true when it was tapped. */
+suspend fun SnackbarHostState.showAction(message: String, actionLabel: String): Boolean {
     currentSnackbarData?.dismiss()
-    return showSnackbar(message, undoLabel, duration = SnackbarDuration.Long) == SnackbarResult.ActionPerformed
+    return showSnackbar(message, actionLabel, duration = SnackbarDuration.Long) == SnackbarResult.ActionPerformed
 }

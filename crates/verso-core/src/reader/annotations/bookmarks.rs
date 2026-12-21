@@ -59,10 +59,63 @@ impl Annotations {
         if !confirmed && marks.iter().any(|&i| self.collection.records[i].note.is_some()) {
             return Ok(Toggle::Confirm);
         }
+        self.capture_removal(generation, &marks);
         self.remove_resolved(&marks);
         self.save();
         self.quiet = true;
         Ok(Toggle::Removed)
+    }
+    /// Remembers the entries `indices` name, as they stand, for Undo.
+    fn capture_removal(&mut self, generation: u64, indices: &[usize]) {
+        let entries: Vec<_> = indices
+            .iter()
+            .filter_map(|&index| {
+                let record = self.collection.records.get(index)?.clone();
+                let at = self.resolved.iter().position(|e| e.index == index)?;
+                Some((index, record, at, self.resolved[at].clone()))
+            })
+            .collect();
+        if !entries.is_empty() {
+            self.removal = Some((generation, entries));
+        }
+    }
+    /// Puts back the bookmarks the last removal took, at their saved places,
+    /// and saves; false when there is nothing to restore. The resolution is
+    /// kept when it still belongs to this layout and no check is running;
+    /// otherwise a fresh one places the entries. A bookmark added since the
+    /// removal keeps its own place.
+    pub fn restore_removed(&mut self, generation: u64, worker: &Worker) -> bool {
+        self.restore_removed_with(generation, &mut |c| worker.send(c))
+    }
+    pub(super) fn restore_removed_with(&mut self, generation: u64, send: &mut dyn FnMut(Command)) -> bool {
+        let Some((removed_generation, entries)) = self.removal.take() else {
+            return false;
+        };
+        let splice =
+            removed_generation == generation && !self.resolving && self.resolved.len() == self.collection.records.len();
+        let mut records: Vec<_> = entries.iter().map(|(index, record, ..)| (*index, record.clone())).collect();
+        records.sort_unstable_by_key(|(index, _)| *index);
+        for (index, record) in records {
+            self.collection.restore(index, record);
+            if splice {
+                for e in &mut self.resolved {
+                    if e.index >= index {
+                        e.index += 1;
+                    }
+                }
+            }
+        }
+        if splice {
+            let mut placed: Vec<_> = entries.into_iter().map(|(_, _, at, resolved)| (at, resolved)).collect();
+            placed.sort_unstable_by_key(|(at, _)| *at);
+            for (at, resolved) in placed {
+                self.resolved.insert(at.min(self.resolved.len()), resolved);
+            }
+        } else {
+            self.resolve_with(generation, send);
+        }
+        self.save();
+        true
     }
     /// Removes saved entries without a new resolution, keeping the resolved
     /// table in step: later indices shift down. Only for entries that are

@@ -4,6 +4,9 @@ import app.versoreader.shared.core.AppearancePalette
 import app.versoreader.shared.core.FixedCrop
 import app.versoreader.shared.core.FixedFit
 import app.versoreader.shared.core.FixedPageView
+import app.versoreader.shared.core.HighlightColor
+import app.versoreader.shared.core.HighlightMark
+import app.versoreader.shared.core.HighlightStyle
 import app.versoreader.shared.core.ImportError
 import app.versoreader.shared.core.LinkedFailure
 import app.versoreader.shared.core.LinkedFolder
@@ -135,6 +138,7 @@ class SettingsPagesTest {
                 SettingsPage.Text.id,
                 SettingsPage.PageLayout.id,
                 SettingsPage.Turns.id,
+                SettingsPage.Highlights.id,
                 SettingsPage.Screen.id,
                 SettingsPage.FixedDefaults.id,
             ),
@@ -144,6 +148,13 @@ class SettingsPagesTest {
         assertEquals(SettingsPage.Turns, (turns.target as SettingsTarget.Page).page)
         assertEquals(SettingIcon.ArrowRight, turns.icon)
         assertEquals("settings-tap-zones-left-handed", (turns.value as SettingText.Key).id)
+        val highlights = appRows.single { it.id == SettingsPage.Highlights.id }
+        assertEquals(SettingsPage.Highlights, (highlights.target as SettingsTarget.Page).page)
+        assertEquals(SettingIcon.Highlighter, highlights.icon)
+        assertEquals(
+            listOf("reader-highlight-style-highlight", "reader-highlight-color-yellow"),
+            (highlights.value as SettingText.Combine).parts.map { (it as SettingText.Key).id },
+        )
         val screen = appRows.single { it.id == SettingsPage.Screen.id }
         assertEquals(SettingsPage.Screen, (screen.target as SettingsTarget.Page).page)
         assertEquals(SettingIcon.Smartphone, screen.icon)
@@ -174,6 +185,40 @@ class SettingsPagesTest {
             listOf("settings-direction-automatic", "settings-direction-right-to-left"),
             value.parts.map { (it as SettingText.Key).id },
         )
+    }
+
+
+    @Test
+    fun highlightsPageCarriesThePreviewColorAndStyleRows() {
+        val settings = FakeVersoCore().phoneSettings.copy(
+            highlight = HighlightMark(HighlightStyle.Underline, HighlightColor.Green),
+        )
+        val page = settingsPage(SettingsPage.Highlights, settings)
+        assertEquals("settings-highlights", (page.title as SettingText.Key).id)
+        assertEquals(
+            SettingKind.Preview,
+            page.rows.single { it.id == SettingIds.HighlightPreview }.kind,
+        )
+        val color = page.rows.filterIsInstance<SettingChoice>().single { it.id == SettingIds.HighlightColor }
+        assertEquals(HighlightColor.entries.map { it.settingValue() }, color.options.map { it.value })
+        assertEquals(HighlightColor.entries, color.options.map { it.swatch })
+        assertEquals("green", color.selected)
+        assertEquals(ChoiceLook.HighlightColors, color.look)
+        val style = page.rows.filterIsInstance<SettingChoice>().single { it.id == SettingIds.HighlightStyle }
+        assertEquals(HighlightStyle.entries.map { it.settingValue() }, style.options.map { it.value })
+        assertEquals("underline", style.selected)
+        assertEquals(
+            "settings-highlight-note",
+            (page.rows.filterIsInstance<SettingNote>().single().name as SettingText.Key).id,
+        )
+        for (entry in HighlightColor.entries) {
+            assertEquals(entry, highlightColorFromSettingValue(entry.settingValue()))
+        }
+        for (entry in HighlightStyle.entries) {
+            assertEquals(entry, highlightStyleFromSettingValue(entry.settingValue()))
+        }
+        assertNull(highlightColorFromSettingValue("bogus"))
+        assertNull(highlightStyleFromSettingValue("bogus"))
     }
 
     @Test
