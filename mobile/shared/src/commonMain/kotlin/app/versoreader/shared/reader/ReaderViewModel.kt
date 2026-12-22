@@ -102,9 +102,6 @@ data class ReaderSlide(
     val initialProgress: Float,
 )
 
-/** How long the Return button shows its page label before shrinking to an arrow. */
-internal const val RETURN_LABEL_MS = 4_000L
-
 /** How often the place is saved while a Continuous book moves. */
 internal const val SAVE_ON_THE_WAY_MS = 2_000L
 
@@ -116,16 +113,13 @@ enum class ReaderMessage {
     PageFailed, Failed, SaveFailed, AnnotationsLoadFailed, AnnotationsSaveFailed,
     BookmarkFailed, BookmarkAdded, BookmarkRemoved, HighlightNotSaved, HighlightUpdated,
     HighlightNotAdjusted, NoteNotSaved, StyleNotSaved, ExportFailed,
-    ImageFailed, ExternalLinkFailed, ReturnClosed, FixedViewStep, Copied,
+    ImageFailed, ExternalLinkFailed, FixedViewStep, Copied,
     /** Mark unfinished took the finish back; the book is in Continue reading again. */
     FinishUndone,
 }
 
 /** What the action button on a reader notice does. */
 sealed interface ReaderNoticeAction {
-    /** Restores the return places the notice's clear took. */
-    data object UndoClearReturn : ReaderNoticeAction
-
     /** Puts back the bookmarks the notice's removal took. */
     data object UndoBookmarkRemoval : ReaderNoticeAction
 
@@ -252,8 +246,6 @@ data class ReaderUiState(
     val canGoBack: Boolean = false,
     /** The open book's return history (places, newest page/label, turns since jumping). */
     val returnHistory: ReturnHistory = ReturnHistory(),
-    /** Whether the Return button shows its page label (4 seconds after a jump, until a turn). */
-    val returnLabelVisible: Boolean = false,
     /** A footnote over the page its marker is on. */
     val footnote: ReaderFootnoteUi? = null,
     /** The dictionary lookup card over the page. */
@@ -489,9 +481,6 @@ class ReaderViewModel(
     /** The Dictionaries page was opened from the card. */
     private var managingDictionaries = false
 
-    private data class ReturnKey(val places: Int, val page: Int?, val label: String?)
-    private var lastReturnKey: ReturnKey? = null
-    private var returnLabelJob: Job? = null
     private var returnHistoryToken = 0L
 
     init {
@@ -728,7 +717,6 @@ class ReaderViewModel(
         noteEditorCovered = false
         viewerToken++
         resetLookup()
-        resetReturnTimer()
         returnHistoryToken++
         releaseViewer(_state.value.viewer)
         _state.update {
@@ -741,7 +729,6 @@ class ReaderViewModel(
                 contents = null,
                 canGoBack = false,
                 returnHistory = ReturnHistory(),
-                returnLabelVisible = false,
                 footnote = null,
                 lookup = null,
                 externalLink = null,
@@ -1509,47 +1496,21 @@ class ReaderViewModel(
         }
     }
 
-    /** Clears the return history and offers Undo. */
+    /** Clears the return history: the Return button's close. */
     fun clearReturnHistory() {
         val session = bound ?: return
         if (leaving || _state.value.returnHistory.places == 0) return
-        resetReturnTimer()
-        _state.update { it.copy(canGoBack = false, returnHistory = ReturnHistory(), returnLabelVisible = false) }
+        _state.update { it.copy(canGoBack = false, returnHistory = ReturnHistory()) }
         viewModelScope.launch {
-            val cleared = try {
+            try {
                 session.clearReturnHistory()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {
                 platform.logDebug("Reader", "clearing return history failed: $e")
-                false
-            }
-            if (bound !== session) return@launch
-            if (cleared) showNotice(ReaderMessage.ReturnClosed)
-            refreshReturnHistory(session)
-        }
-    }
-
-    /** Undoes clearing the return history. */
-    fun undoClearReturnHistory() {
-        val session = bound ?: return
-        if (leaving) return
-        viewModelScope.launch {
-            try {
-                session.restoreReturnHistory()
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Throwable) {
-                platform.logDebug("Reader", "restoring return history failed: $e")
             }
             if (bound === session) refreshReturnHistory(session)
         }
-    }
-
-    private fun resetReturnTimer() {
-        returnLabelJob?.cancel()
-        returnLabelJob = null
-        lastReturnKey = null
     }
 
     /** Reads the latest return history on the FIFO dispatcher (after presented/Back/closeSearch). */
@@ -1570,45 +1531,12 @@ class ReaderViewModel(
     }
 
     private fun applyReturnHistory(history: ReturnHistory) {
-        if (history.places == 0) {
-            resetReturnTimer()
-            _state.update {
-                if (!it.canGoBack && it.returnHistory.places == 0 && !it.returnLabelVisible) {
-                    it
-                } else {
-                    it.copy(canGoBack = false, returnHistory = ReturnHistory(), returnLabelVisible = false)
-                }
-            }
-            return
-        }
-        val key = ReturnKey(history.places, history.page, history.label)
-        val expanded = if (history.turns == 0) {
-            if (key != lastReturnKey) {
-                lastReturnKey = key
-                returnLabelJob?.cancel()
-                returnLabelJob = viewModelScope.launch {
-                    delay(RETURN_LABEL_MS)
-                    if (lastReturnKey == key) {
-                        _state.update { state ->
-                            if (state.returnLabelVisible) state.copy(returnLabelVisible = false) else state
-                        }
-                    }
-                }
-                true
-            } else {
-                _state.value.returnLabelVisible
-            }
-        } else {
-            returnLabelJob?.cancel()
-            returnLabelJob = null
-            false
-        }
         _state.update {
-            it.copy(
-                canGoBack = true,
-                returnHistory = history,
-                returnLabelVisible = expanded,
-            )
+            if (history.places == 0) {
+                it.copy(canGoBack = false, returnHistory = ReturnHistory())
+            } else {
+                it.copy(canGoBack = true, returnHistory = history)
+            }
         }
     }
 
@@ -2698,7 +2626,6 @@ class ReaderViewModel(
         noteEditorCovered = false
         viewerToken++
         resetLookup()
-        resetReturnTimer()
         returnHistoryToken++
         releaseViewer(_state.value.viewer)
         annotationController.unbind()
@@ -2745,7 +2672,6 @@ class ReaderViewModel(
                 search = null,
                 canGoBack = false,
                 returnHistory = ReturnHistory(),
-                returnLabelVisible = false,
                 footnote = null,
                 lookup = null,
                 externalLink = null,
@@ -2876,9 +2802,8 @@ class ReaderViewModel(
             is ReaderEvent.LinkJump -> onLinkJump()
             is ReaderEvent.Back -> {
                 if (!event.canGoBack) {
-                    resetReturnTimer()
                     _state.update {
-                        it.copy(canGoBack = false, returnHistory = ReturnHistory(), returnLabelVisible = false)
+                        it.copy(canGoBack = false, returnHistory = ReturnHistory())
                     }
                 } else {
                     _state.update { it.copy(canGoBack = true) }

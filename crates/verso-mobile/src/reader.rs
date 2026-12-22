@@ -396,16 +396,9 @@ impl ReaderSession {
         self.with("ReaderSession::return_history", |s| s.return_history())
     }
 
-    /// Clears the return history, keeping it so `restore_return_history` can
-    /// undo it. False when there were no places to clear.
+    /// Clears the return history. False when there were no places to clear.
     pub fn clear_return_history(&self) -> Result<bool, MobileError> {
         self.with("ReaderSession::clear_return_history", |s| s.clear_return_history())
-    }
-
-    /// Restores the return history cleared by `clear_return_history`. False
-    /// when nothing is saved for Undo.
-    pub fn restore_return_history(&self) -> Result<bool, MobileError> {
-        self.with("ReaderSession::restore_return_history", |s| s.restore_return_history())
     }
 
     /// Starts a new in-book search, replacing any running one. Snapshots arrive

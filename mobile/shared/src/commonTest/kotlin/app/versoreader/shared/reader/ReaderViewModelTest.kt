@@ -2766,7 +2766,7 @@ class ReaderViewModelTest {
     }
 
     @Test
-    fun returnLabelTurnsFiveTurnWindowUndoAndJumpKinds() = runTest(dispatcher) {
+    fun returnFiveTurnWindowAndJumpKinds() = runTest(dispatcher) {
         val core = FakeVersoCore()
         val viewModel = ReaderViewModel(core, FakePageDecoder(), FakeSharing())
         val session = open(core, viewModel)
@@ -2797,23 +2797,10 @@ class ReaderViewModelTest {
             session.jumps,
         )
 
-        // Label stays visible for 4 seconds, then shrinks.
-        session.returnHistoryState = ReturnHistory(places = 1, page = 0, label = "1", turns = 0)
-        session.emit(ReaderEvent.Back(canGoBack = true))
-        advanceTimeBy(100)
-        assertTrue(viewModel.state.value.returnLabelVisible)
-        advanceTimeBy(RETURN_LABEL_MS)
-        assertFalse(viewModel.state.value.returnLabelVisible)
-
-        // A turn collapses a fresh label and keeps Back active through turn 5, then exits on turn 6.
-        session.returnHistoryState = ReturnHistory(places = 2, page = 2, label = "3", turns = 0)
-        session.emit(ReaderEvent.Back(canGoBack = true))
-        advanceTimeBy(100)
-        assertTrue(viewModel.state.value.returnLabelVisible)
+        // Back stays active through turn 5, then exits on turn 6.
         session.returnHistoryState = ReturnHistory(places = 2, page = 2, label = "3", turns = 5)
         session.emit(ReaderEvent.Back(canGoBack = true))
         advanceTimeBy(100)
-        assertFalse(viewModel.state.value.returnLabelVisible)
         viewModel.onSystemBack()
         advanceUntilIdle()
         assertEquals(1, session.goBackCalls, "Back returns during the five-turn window")
@@ -2832,7 +2819,7 @@ class ReaderViewModelTest {
     }
 
     @Test
-    fun clearAndUndoReturnHistoryAndSliderPreviewNeverSaves() = runTest(dispatcher) {
+    fun closingReturnIsSilentAndSliderPreviewNeverSaves() = runTest(dispatcher) {
         val core = FakeVersoCore()
         val viewModel = ReaderViewModel(core, FakePageDecoder(), FakeSharing())
         val session = open(core, viewModel)
@@ -2847,12 +2834,7 @@ class ReaderViewModelTest {
         advanceTimeBy(100)
         assertEquals(1, session.clearReturnCalls)
         assertEquals(0, viewModel.state.value.returnHistory.places)
-        assertEquals(ReaderMessage.ReturnClosed, viewModel.state.value.notice?.message)
-
-        viewModel.undoClearReturnHistory()
-        advanceTimeBy(100)
-        assertEquals(1, session.restoreReturnCalls)
-        assertEquals(2, viewModel.state.value.returnHistory.places)
+        assertNull(viewModel.state.value.notice)
 
         // Slider preview computes chapter/page/percent without touching the session or saving.
         val layout = assertNotNull(session.layout.value)

@@ -97,6 +97,7 @@ impl Session {
                 self.target = (page.min(self.pages - 1), part);
                 self.announce_layout();
                 self.announce_contents();
+                self.locate_return();
                 if self.is_fixed_continuous() {
                     // Drawn as an area, so no page of its own follows.
                     let page = self.continuous_shown_page(generation, self.target.0);
@@ -123,6 +124,7 @@ impl Session {
                 self.receive_page_words(request, result);
             }
             Reply::Link { request, result } => self.receive_link(request, result),
+            Reply::Located { request, found } => self.receive_located(request, found),
             Reply::Image { request, result } => self.receive_image(request, result),
             Reply::Search { request, result } => self.receive_search(request, result),
             Reply::Contents { generation, toc } if generation == current => {

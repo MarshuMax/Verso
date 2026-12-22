@@ -91,24 +91,10 @@ fn after_a_relayout_places_match_by_position_or_text_offset() {
 }
 
 #[test]
-fn clear_and_restore_keep_order_and_elapsed_turns() {
+fn a_located_place_is_recognized_by_its_page_in_the_new_layout() {
     let mut history = History::default();
-    assert!(history.clear().is_none(), "empty history has nothing to clear");
-    history.remember(place(2), Leave::Jump);
     history.remember(place(9), Leave::Jump);
-    history.turned();
-    let cleared = history.clear().expect("snapshot saved for undo");
-    assert!(history.is_empty());
-    assert_eq!(history.turns(), 0);
-    history.turned();
-    history.restore(cleared);
-    assert_eq!(history.turns(), 2, "turns made after clear still count");
-    assert_eq!(pages(&mut history), [9, 2]);
-
-    // A new jump before Undo keeps both, with the restored places underneath.
-    history.remember(place(3), Leave::Jump);
-    let cleared = history.clear().unwrap();
-    history.remember(place(12), Leave::Jump);
-    history.restore(cleared);
-    assert_eq!(pages(&mut history), [12, 3]);
+    history.located(&Position("/p9".into()), 2, 4);
+    assert_eq!(history.last().map(|p| (p.generation, p.page)), Some((2, 4)));
+    assert!(history.reached(&spot(&Position("/other".into()), 2, 4, None, None)));
 }

@@ -119,9 +119,7 @@ class FakeReaderSession(
     var backAvailable = false
     var goBackCalls = 0
     var returnHistoryState = ReturnHistory()
-    private var clearedHistory: ReturnHistory? = null
     var clearReturnCalls = 0
-    var restoreReturnCalls = 0
     var inspectImageResult = false
     val imageInspections = mutableListOf<Pair<Int, Int>>()
     val selectionStarts = mutableListOf<Pair<Int, Int>>()
@@ -708,20 +706,9 @@ class FakeReaderSession(
     override suspend fun clearReturnHistory(): Boolean {
         clearReturnCalls += 1
         if (returnHistoryState.places == 0) return false
-        clearedHistory = returnHistoryState
         returnHistoryState = ReturnHistory()
         backAvailable = false
         emit(ReaderEvent.Back(canGoBack = false))
-        return true
-    }
-
-    override suspend fun restoreReturnHistory(): Boolean {
-        restoreReturnCalls += 1
-        val saved = clearedHistory ?: return false
-        clearedHistory = null
-        returnHistoryState = saved
-        backAvailable = saved.places > 0
-        emit(ReaderEvent.Back(canGoBack = backAvailable))
         return true
     }
 

@@ -171,9 +171,6 @@ internal class AndroidReaderSession(
     override suspend fun clearReturnHistory(): Boolean =
         ask("clear_return_history", false) { it.clearReturnHistory() }
 
-    override suspend fun restoreReturnHistory(): Boolean =
-        ask("restore_return_history", false) { it.restoreReturnHistory() }
-
     override fun presented(page: ReaderPage) =
         run("presented") { it.presented(page.generation.toULong(), page.page.toUInt(), page.part.toUInt()) }
 
