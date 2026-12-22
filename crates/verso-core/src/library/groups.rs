@@ -412,6 +412,19 @@ fn sort_groups(groups: &mut [Group]) {
     groups.sort_by(|a, b| a.order.cmp(&b.order).then_with(|| a.key.cmp(&b.key)));
 }
 
+/// The folded keys a book's authors meet under, as the Authors view groups
+/// them; empty for a book without one (calibre's Unknown included).
+pub(crate) fn author_keys(book: &Book) -> Vec<String> {
+    let mut keys: Vec<String> = Vec::new();
+    for (name, _) in creators(book) {
+        let key = author_key(name);
+        if !key.is_empty() && !keys.contains(&key) {
+            keys.push(key);
+        }
+    }
+    keys
+}
+
 /// A book's authors as (name, sort name). A record from before `creators`
 /// counts its `authors` string as one creator. calibre writes `Unknown` for
 /// an author it doesn't have, and some tools end a name with `;`.

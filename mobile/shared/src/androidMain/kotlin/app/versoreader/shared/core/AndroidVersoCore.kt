@@ -99,6 +99,8 @@ import uniffi.verso_mobile.LookupResult as RustLookupResult
 import uniffi.verso_mobile.LookupSpan as RustLookupSpan
 import uniffi.verso_mobile.LookupState as RustLookupState
 import uniffi.verso_mobile.MobileException
+import uniffi.verso_mobile.NextBook as RustNextBook
+import uniffi.verso_mobile.NextBookKind as RustNextBookKind
 import uniffi.verso_mobile.NoteEntry as RustNoteEntry
 import uniffi.verso_mobile.Notes as RustNotes
 import uniffi.verso_mobile.NotesBook as RustNotesBook
@@ -234,6 +236,7 @@ class AndroidVersoCore(
         mutableMapOf<LibraryQuerySource, MutableMap<Long, CancellableContinuation<LibraryListing?>>>()
     private val pendingDetails = mutableMapOf<Long, CancellableContinuation<BookDetails?>>()
     private val pendingScopeBooks = mutableMapOf<Long, CancellableContinuation<List<BookItem>?>>()
+    private val pendingNextBooks = mutableMapOf<Long, CancellableContinuation<NextBook?>>()
     private val pendingCovers = mutableMapOf<Long, CancellableContinuation<ByteArray?>>()
     private val pendingImports = mutableMapOf<Long, CancellableContinuation<ImportResult>>()
     private val editReplies = LinkReplies(LinkedFileResult(0, null, LinkedFileError.Failed("worker stopped")))
@@ -652,6 +655,27 @@ class AndroidVersoCore(
                     if (continuation.isActive) continuation.resume(null)
                 } else {
                     pendingDetails[request] = continuation
+                }
+            }
+            if (!posted && continuation.isActive) continuation.resume(null)
+        }
+
+    override suspend fun nextBook(bookId: String): NextBook? =
+        suspendCancellableCoroutine { continuation ->
+            val posted = dispatcher.post {
+                pendingNextBooks.values.forEach { if (it.isActive) it.resume(null) }
+                pendingNextBooks.clear()
+                if (!continuation.isActive) return@post
+                val request = try {
+                    library?.requestNextBook(bookId)?.toLong()
+                } catch (e: MobileException) {
+                    VersoLog.e("VersoCore", "request_next_book failed: $e")
+                    null
+                }
+                if (request == null) {
+                    if (continuation.isActive) continuation.resume(null)
+                } else {
+                    pendingNextBooks[request] = continuation
                 }
             }
             if (!posted && continuation.isActive) continuation.resume(null)
@@ -1491,6 +1515,8 @@ class AndroidVersoCore(
             pendingDetails.clear()
             pendingScopeBooks.values.forEach { if (it.isActive) it.resume(null) }
             pendingScopeBooks.clear()
+            pendingNextBooks.values.forEach { if (it.isActive) it.resume(null) }
+            pendingNextBooks.clear()
             pendingCovers.values.forEach { if (it.isActive) it.resume(null) }
             pendingCovers.clear()
             pendingImports.values.forEach {
@@ -1872,6 +1898,11 @@ class AndroidVersoCore(
                     }
                     linkReplies.answer(event.requestId.toLong(), LinkedReply.Failed(event.error.toModel()))
                 }
+                is RustLibraryEvent.NextBook -> {
+                    pendingNextBooks.remove(event.requestId.toLong())?.let {
+                        if (it.isActive) it.resume(event.next.toModel())
+                    }
+                }
                 else -> publish(event.toModel())
             }
         }
@@ -1923,6 +1954,8 @@ class AndroidVersoCore(
                 pendingDetails.clear()
                 pendingScopeBooks.values.forEach { if (it.isActive) it.resume(null) }
                 pendingScopeBooks.clear()
+                pendingNextBooks.values.forEach { if (it.isActive) it.resume(null) }
+                pendingNextBooks.clear()
                 pendingCovers.values.forEach { if (it.isActive) it.resume(null) }
                 pendingCovers.clear()
                 pendingImports.values.forEach {
@@ -2479,6 +2512,19 @@ private fun RustBookItem.toModel() = BookItem(
     hidden = hidden,
 )
 
+private fun RustNextBook.toModel() = NextBook(
+    book = book?.toModel(),
+    kind = kind?.toModel(),
+    ended = ended,
+    series = series,
+    folder = folder,
+)
+
+private fun RustNextBookKind.toModel(): NextBookKind = when (this) {
+    RustNextBookKind.SERIES -> NextBookKind.Series
+    RustNextBookKind.FOLDER -> NextBookKind.Folder
+}
+
 private fun LibrarySort.toRust(): RustLibrarySort = when (this) {
     LibrarySort.Title -> RustLibrarySort.TITLE
     LibrarySort.Author -> RustLibrarySort.AUTHOR
@@ -2748,6 +2794,7 @@ private fun RustLibraryEvent.toModel(): LibraryEvent = when (this) {
     is RustLibraryEvent.LinkedCheck, is RustLibraryEvent.LinkedFolderSaved, is RustLibraryEvent.LinkedFileEdited,
     -> error("import replies are handled directly")
     is RustLibraryEvent.Cover -> error("cover replies are handled directly")
+    is RustLibraryEvent.NextBook -> error("next book replies are handled directly")
     is RustLibraryEvent.Deleted -> LibraryEvent.Deleted(
         requestId = requestId.toLong(),
         deleted = deleted.toLong(),

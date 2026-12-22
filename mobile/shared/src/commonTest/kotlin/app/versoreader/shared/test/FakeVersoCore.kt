@@ -46,6 +46,7 @@ import app.versoreader.shared.core.LinkedScan
 import app.versoreader.shared.core.LocaleInfo
 import app.versoreader.shared.core.LanguageResolution
 import app.versoreader.shared.core.LookupResult
+import app.versoreader.shared.core.NextBook
 import app.versoreader.shared.core.NotesBookSort
 import app.versoreader.shared.core.NotesEvent
 import app.versoreader.shared.core.NotesExportFormat
@@ -416,6 +417,15 @@ class FakeVersoCore : VersoCore {
                 finished = false,
             )
         }
+
+    /** Optional reply for [nextBook]; the default answers nothing. */
+    var onNextBook: (suspend (String) -> NextBook?)? = null
+    val nextBookIds = mutableListOf<String>()
+
+    override suspend fun nextBook(bookId: String): NextBook? {
+        nextBookIds += bookId
+        return onNextBook?.let { it(bookId) }
+    }
 
     override suspend fun deleteBooks(ids: List<String>): Long? {
         deletedBatches += ids

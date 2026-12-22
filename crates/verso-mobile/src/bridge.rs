@@ -44,6 +44,8 @@ pub(crate) enum Lane {
     /// A folder query for the file manager's destination chooser.
     FilesQuery,
     Details,
+    /// The finish screen's next-book offer.
+    NextBook,
     /// Stats: a month or a year of reading.
     Calendar,
     /// Stats: one day's sessions.

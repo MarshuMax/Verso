@@ -112,6 +112,13 @@ interface VersoCore {
     /** Resolves every available book in a tab/folder/group/series scope, recursively. */
     suspend fun scopeBooks(query: LibraryQuery): List<BookItem>?
 
+    /**
+     * The next book to offer after [bookId] was finished, answered by the library worker
+     * with the books' current reading states; null when the library isn't ready. A newer
+     * request supersedes an older one.
+     */
+    suspend fun nextBook(bookId: String): NextBook?
+
     /** Reads a book's reading state for the details screen; null if it failed. */
     suspend fun bookDetails(id: String): BookDetails?
 
@@ -511,6 +518,29 @@ data class BookDetails(
     val language: String = "",
     /** The local day the book was added (YYYY-MM-DD), empty when unknown. */
     val addedDay: String = "",
+)
+
+/** Which rule chose the next book the finish screen offers. */
+enum class NextBookKind {
+    /** A higher series number of the same author, anywhere in the library. */
+    Series,
+
+    /** An unread book in the finished book's folder. */
+    Folder,
+}
+
+/** What follows a finished book, for the finish screen. */
+data class NextBook(
+    /** The book to offer, with its saved reading state; null when nothing is left. */
+    val book: BookItem?,
+    /** Which rule chose [book]; null when there is no book. */
+    val kind: NextBookKind?,
+    /** The finished book was the last numbered volume of its series in the library. */
+    val ended: Boolean,
+    /** The finished book's series name, for the "last book" line; empty when it has none. */
+    val series: String,
+    /** The display name of the folder the offer came from; empty at a single root. */
+    val folder: String,
 )
 
 /** The library's current index content. */

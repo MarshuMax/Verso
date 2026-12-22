@@ -303,6 +303,38 @@ pub struct BookDetails {
     pub added_day: String,
 }
 
+/// Which rule chose the next book the finish screen offers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum NextBookKind {
+    /// A higher series number of the same author, anywhere in the library.
+    Series,
+    /// An unread book in the finished book's folder.
+    Folder,
+}
+impl From<verso_core::library::next::Kind> for NextBookKind {
+    fn from(kind: verso_core::library::next::Kind) -> Self {
+        match kind {
+            verso_core::library::next::Kind::Series => NextBookKind::Series,
+            verso_core::library::next::Kind::Folder => NextBookKind::Folder,
+        }
+    }
+}
+
+/// What follows a finished book, for the finish screen.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct NextBook {
+    /// The book to offer, with its saved reading state; None when nothing is left.
+    pub book: Option<BookItem>,
+    /// Which rule chose `book`; None when there is no book.
+    pub kind: Option<NextBookKind>,
+    /// The finished book was the last numbered volume of its series in the library.
+    pub ended: bool,
+    /// The finished book's series name, for the "last book" line; empty when it has none.
+    pub series: String,
+    /// The display name of the folder the offer came from; empty at a single root.
+    pub folder: String,
+}
+
 /// The library's current index content.
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
 pub struct LibrarySnapshot {
@@ -642,6 +674,11 @@ pub enum LibraryEvent {
         request_id: u64,
         details: Box<BookDetails>,
     },
+    /// The next book to offer after a finish, with its current reading state.
+    NextBook {
+        request_id: u64,
+        next: NextBook,
+    },
     Cover {
         request_id: u64,
         key: String,
@@ -879,6 +916,22 @@ fn details_folder(
     Some(BookFolder { name, segments })
 }
 
+/// The Folders tab's name for the folder a book sits in: a root's label when
+/// several roots exist, the folder's own name below it, and empty for a book
+/// directly in the single root (the UI words it as the library).
+fn folder_display_name(book: &Book, collections: &Collections, labels: &HashMap<PathBuf, String>) -> String {
+    let Some(folder) = verso_core::library::next::folder_of(&book.path) else {
+        return String::new();
+    };
+    if !collections.roots.contains(&folder) {
+        return collections::name(&folder);
+    }
+    if collections.roots.len() == 1 {
+        return String::new();
+    }
+    labels.get(&folder).filter(|label| !label.is_empty()).cloned().unwrap_or_else(|| collections::name(&folder))
+}
+
 enum LibraryJob {
     Cover {
         request_id: u64,
@@ -935,6 +988,14 @@ enum LibraryJob {
         generation: u64,
         book: BookItem,
         extras: Box<DetailsExtras>,
+    },
+    NextBook {
+        request_id: u64,
+        lane: Lane,
+        generation: u64,
+        finished_id: String,
+        index: Arc<LibraryIndex>,
+        collections: Arc<Collections>,
     },
     Collections {
         request_id: u64,
@@ -1248,6 +1309,42 @@ impl Library {
                         generation,
                         LibraryEvent::Details { request_id, details: Box::new(details) },
                     );
+                }
+                LibraryJob::NextBook { request_id, lane, generation, finished_id, index, collections } => {
+                    let saved = store.saved_book_ids();
+                    let state_of = |id: &str| saved.book(&store, id);
+                    let next = match index.books.iter().find(|book| book.id == finished_id) {
+                        Some(finished) => {
+                            let offer = verso_core::library::next::next_book(&index, finished, state_of);
+                            let book = offer.book.map(|book| {
+                                let state = saved.book(&store, &book.id);
+                                BookItem {
+                                    status: ReadingStatus::of(&state).into(),
+                                    progress: state.progress.min(10_000),
+                                    pinned: state.pinned(),
+                                    hidden: state.hidden_from_continue,
+                                    ..BookItem::from(book)
+                                }
+                            });
+                            NextBook {
+                                book,
+                                kind: offer.kind.map(NextBookKind::from),
+                                ended: offer.ended,
+                                series: finished.metadata.series.clone(),
+                                folder: folder_display_name(finished, &collections, &root_labels(&links, &books_dir)),
+                            }
+                        }
+                        // The dispatcher checked the book was there; a delete
+                        // since then still answers.
+                        None => NextBook {
+                            book: None,
+                            kind: None,
+                            ended: false,
+                            series: String::new(),
+                            folder: String::new(),
+                        },
+                    };
+                    bridge.post(lane, generation, LibraryEvent::NextBook { request_id, next });
                 }
                 LibraryJob::Collections { request_id } => {
                     let (collections, error) = match store.collections() {
@@ -1893,6 +1990,29 @@ impl Library {
             let request_id = self.next_request();
             let generation = self.bridge.issue(crate::bridge::Lane::Details);
             self.jobs.send(LibraryJob::Details { request_id, generation, book, extras: Box::new(extras) })?;
+            Ok(request_id)
+        })
+    }
+
+    /// The next book to offer after `finished_id` was finished, answered by
+    /// the job thread with the books' current reading states. A newer request
+    /// supersedes an older one.
+    pub fn request_next_book(&self, finished_id: String) -> Result<u64, MobileError> {
+        self.guarded("Library::request_next_book", || {
+            let (index, collections) = {
+                let state = self.state.lock_unpoisoned();
+                match (state.index.clone(), state.collections.clone()) {
+                    (Some(index), Some(collections)) => (index, collections),
+                    _ => return Err(MobileError::NotReady),
+                }
+            };
+            if !index.books.iter().any(|book| book.id == finished_id) {
+                return Err(MobileError::UnknownBook { id: finished_id });
+            }
+            let request_id = self.next_request();
+            let lane = Lane::NextBook;
+            let generation = self.bridge.issue(lane);
+            self.jobs.send(LibraryJob::NextBook { request_id, lane, generation, finished_id, index, collections })?;
             Ok(request_id)
         })
     }
@@ -3896,6 +4016,101 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn next_book_answers_from_a_scanned_library() {
+        use verso_core::library::Metadata;
+        use verso_core::library::selection_tests;
+        use verso_core::library::worker::stamp;
+
+        let waker = TestWaker::new();
+        let (dir, app) = test_app(waker);
+        let books_dir = dir.path().join("files/books");
+        std::fs::create_dir_all(&books_dir).unwrap();
+        let fixture_path =
+            |name: &str| Path::new(env!("CARGO_MANIFEST_DIR")).join("../verso/tests/fixtures").join(name);
+        // The cached index is what the first scan keeps, since the files'
+        // stamps match: this is the series metadata the library reads.
+        let specs = [
+            ("reader.epub", "Dune.epub", "Dune", "Frank Herbert", "Dune", "1"),
+            ("library2.epub", "Dune Messiah.epub", "Dune Messiah", "Frank Herbert", "Dune", "2"),
+            ("library3.epub", "Children of Dune.epub", "Children of Dune", "Frank Herbert", "Dune", "3"),
+            ("images.epub", "The White Plague.epub", "The White Plague", "Frank Herbert", "", ""),
+        ];
+        let mut books = Vec::new();
+        for (i, (source, name, title, author, series, number)) in specs.iter().enumerate() {
+            let path = books_dir.join(name);
+            std::fs::copy(fixture_path(source), &path).unwrap();
+            let mut book = selection_tests::book(i);
+            book.stamp = stamp(&std::fs::metadata(&path).unwrap()).unwrap();
+            book.path = path;
+            book.metadata = Metadata {
+                title: (*title).into(),
+                authors: (*author).into(),
+                series: (*series).into(),
+                series_index: (*number).into(),
+                version: Metadata::VERSION,
+                ..Default::default()
+            };
+            books.push(book);
+        }
+        app.store
+            .save_library(&LibraryIndex { version: LibraryIndex::VERSION, books, empty_folders: Vec::new() })
+            .unwrap();
+        let library = app.library().unwrap();
+        wait_event(
+            &library,
+            |event| matches!(event, LibraryEvent::Snapshot { snapshot } if snapshot.books.len() == 4 && snapshot.books.iter().all(|book| book.available)),
+        );
+        let index = library.worker().current();
+        let id_of = |title: &str| index.books.iter().find(|book| book.title() == title).unwrap().id.clone();
+        let (dune, messiah, children, plague) =
+            (id_of("Dune"), id_of("Dune Messiah"), id_of("Children of Dune"), id_of("The White Plague"));
+
+        let next_of = |finished: &str| {
+            let request = library.request_next_book(finished.to_owned()).unwrap();
+            let events = wait_event(
+                &library,
+                |event| matches!(event, LibraryEvent::NextBook { request_id, .. } if *request_id == request),
+            );
+            events
+                .into_iter()
+                .find_map(|event| match event {
+                    LibraryEvent::NextBook { request_id, next } if request_id == request => Some(next),
+                    _ => None,
+                })
+                .expect("a next book answer")
+        };
+
+        // The finished book was marked just before asking, and the next
+        // book's own state must come from the store too.
+        app.store.save_book(&dune, &BookState { finished: true, status_at: 100, ..Default::default() }).unwrap();
+        app.store.save_book(&messiah, &test_state("page", 50, 3300)).unwrap();
+        let next = next_of(&dune);
+        assert_eq!(next.kind, Some(NextBookKind::Series));
+        let book = next.book.expect("the next volume");
+        assert_eq!(book.id, messiah);
+        assert_eq!(book.status, BookStatus::Reading);
+        assert_eq!(book.progress, 3300);
+        assert_eq!(next.series, "Dune");
+        assert!(!next.ended);
+        assert_eq!(next.folder, "", "the books folder is the single root");
+
+        app.store.save_book(&messiah, &BookState { finished: true, status_at: 200, ..Default::default() }).unwrap();
+        let next = next_of(&messiah);
+        assert_eq!(next.book.expect("the next volume").id, children);
+        assert_eq!(next.kind, Some(NextBookKind::Series));
+        assert!(!next.ended);
+
+        // The last volume of the series: the folder offers the book beside
+        // it, and the screen can say the series is done.
+        app.store.save_book(&children, &BookState { finished: true, status_at: 300, ..Default::default() }).unwrap();
+        let next = next_of(&children);
+        assert_eq!(next.book.expect("a folder book").id, plague);
+        assert_eq!(next.kind, Some(NextBookKind::Folder));
+        assert!(next.ended);
+        assert_eq!(next.series, "Dune");
+    }
+
+    #[test]
     fn listing_badges_use_saved_reading_state() {
         let waker = TestWaker::new();
         let (_dir, app) = test_app(waker);
@@ -4707,8 +4922,13 @@ pub(crate) mod tests {
         };
         let managed = make_book("m1", "/books/SciFi/local.epub");
         let linked = make_book("l1", "/verso-linked/store/1-deadbeef/Classics/odyssey.epub");
+        let managed_top = make_book("m2", "/books/top.epub");
+        let linked_top = make_book("l2", "/verso-linked/store/1-deadbeef/top.epub");
 
-        let index = LibraryIndex { books: vec![managed.clone(), linked.clone()], ..Default::default() };
+        let index = LibraryIndex {
+            books: vec![managed.clone(), linked.clone(), managed_top.clone(), linked_top.clone()],
+            ..Default::default()
+        };
         let collections = Collections::from_index(&index, &[PathBuf::from("/books")]);
         let labels = HashMap::from([
             (PathBuf::from("/books"), "Verso".to_owned()),
@@ -4734,6 +4954,19 @@ pub(crate) mod tests {
                 BookLink { key: "/books/SciFi".into(), name: "SciFi".into() },
             ]
         );
+
+        // The finish screen's folder line: the last name below a root, a
+        // root's label at the top level of several roots, and empty for a
+        // book directly in the single root (the UI words it as the library).
+        assert_eq!(folder_display_name(&linked, &collections, &labels), "Classics");
+        assert_eq!(folder_display_name(&managed, &collections, &labels), "SciFi");
+        assert_eq!(folder_display_name(&linked_top, &collections, &labels), "Downloads");
+        assert_eq!(folder_display_name(&managed_top, &collections, &labels), "Verso");
+        let single = Collections::from_index(
+            &LibraryIndex { books: vec![managed_top.clone()], ..Default::default() },
+            &[PathBuf::from("/books")],
+        );
+        assert_eq!(folder_display_name(&managed_top, &single, &labels), "");
     }
 
     #[test]
