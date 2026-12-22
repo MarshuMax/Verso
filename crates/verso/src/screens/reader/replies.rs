@@ -462,7 +462,12 @@ impl Reader {
         self.stats_turn = turn;
         // Sent once the page is on screen; a page displayed before then
         // replaces it.
-        self.status.turned(turn == Turn::Forward);
+        // Turns that start past the last main page read the notes: they
+        // neither finish the book nor start a re-read. One that crosses it
+        // does count, as quick turns can skip showing it.
+        let last_main = self.bars.hidden.last_main_page(self.pages);
+        let in_notes = shown_page.is_some_and(|from| from > last_main);
+        self.status.turned(turn == Turn::Forward && !in_notes);
         if let Some(sample) = self.bars.sampler.shown(cx.now, page.offset, turn) {
             self.bars.speed.add(sample);
             self.bars.global_speed.add(sample);

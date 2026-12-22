@@ -201,7 +201,8 @@ pub struct ReaderPage {
     /// True when this page is left out of progress (marked notes or a left-out section).
     pub excluded: bool,
     /// The last page that counts, or the book's last: a forward turn from here
-    /// (on a fixed page, from its last step) brings `EndReached`, not a page.
+    /// (on a fixed page, from its last step) brings `EndReached`, not a page;
+    /// past the last that counts, only when the book is finished.
     pub at_end: bool,
 }
 

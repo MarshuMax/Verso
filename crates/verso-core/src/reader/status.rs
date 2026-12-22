@@ -1,9 +1,11 @@
 //! The book's reading status as the reader changes it. A forward turn onto
-//! the last main page (or a hidden page after it) finishes the book, as
+//! the last main page (or past it, to a hidden page) finishes the book, as
 //! does the end-of-book sheet; the session's first forward turn elsewhere
-//! starts a re-read of a finished book or resumes a did-not-finish one;
-//! *Undo* on the sheet unfinishes it. Jumps never change it, and the user
-//! guide is never finished (`crate::guide`).
+//! starts a re-read of a finished book or resumes a did-not-finish one,
+//! unless the book was finished this session; *Undo* on the sheet unfinishes
+//! it. Jumps never change it, nor do turns inside the hidden pages after the
+//! last main one (the callers leave those out), and the user guide is never
+//! finished (`crate::guide`).
 //!
 //! A change waits for its page or sheet to reach the screen, like the
 //! page's position: a sleep or close before then must not save "finished"
@@ -33,7 +35,7 @@ pub struct ReadStatus {
     since: u64,
     /// This session's latest finish, for `take_back`.
     finish: Option<FinishUndo>,
-    /// A forward turn was shown this session.
+    /// A forward turn was shown this session, or the book was finished in it.
     turned_forward: bool,
     waiting: Option<Waiting>,
 }
@@ -110,6 +112,8 @@ impl ReadStatus {
         self.finished = true;
         self.rereading = false;
         self.did_not_finish = false;
+        // Paging back and on again after a jump to the end isn't a re-read.
+        self.turned_forward = true;
         Some(Status::Finished(now))
     }
     /// *Undo* on the end sheet: the book is unfinished.
@@ -158,6 +162,15 @@ mod tests {
         assert!(!status.finished());
         assert_eq!(status.turned_forward_onto(4, true, 4, "book", 7), Some(Status::Finished(7)));
         assert!(status.finished());
+    }
+
+    #[test]
+    fn turning_back_and_on_after_finishing_from_a_jump_starts_no_reread() {
+        let mut status = ReadStatus::default();
+        status.end_opened();
+        assert_eq!(status.presented(None, 4, "book", 7), Some(Status::Finished(7)));
+        assert_eq!(status.turned_forward_onto(3, true, 4, "book", 8), None);
+        assert!(!status.rereading());
     }
 
     #[test]

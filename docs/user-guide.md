@@ -695,8 +695,9 @@ read. Verso can leave them out.
   works whether the switch is on or off. PDFs and comics don't have it.
 - **What changes:** the percentage, the progress line, the time left, and the
   page numbers and totals count only the rest of the book. The book is marked
-  **Finished** when you reach the last page that counts. A page that also has
-  some counted text still counts.
+  **Finished** when you reach the last page that counts. Turning pages in
+  left-out notes after it doesn't mark the book. A page that also has some
+  counted text still counts.
 - **What stays the same:** page numbers on highlights and in exports still count
   every page. So do publisher's page numbers, generated pages and the
   *Book page* bar item: generated pages count all of the book's text,

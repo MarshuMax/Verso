@@ -11,7 +11,9 @@
 //!   pages after the last counted one.
 //! - **Advancing.** Going forward from there marks the book if that didn't, and
 //!   sends one `EndReached`. An advance before the last page is on the screen
-//!   only lets it show.
+//!   only lets it show. From the book's very last page, past the counted end,
+//!   it only opens Finish for a book already finished: reading the notes
+//!   doesn't finish it.
 
 use verso_core::store::position::Status;
 
@@ -39,9 +41,14 @@ impl Session {
     }
 
     /// Marks the book unless it is already, and asks for the finish screen.
+    /// Past the last counted page it never marks, so a book that isn't
+    /// finished stays where it is.
     pub(super) fn reach_end(&mut self, now: u64) {
-        self.status.end_opened();
         let last = self.hidden.last_main_page(self.pages);
+        if self.target.0 > last && (!self.status.finished() || self.status.rereading()) {
+            return;
+        }
+        self.status.end_opened();
         let status = self.status.presented(self.shown.as_deref(), last, &self.book.id, now);
         self.change_status(status);
         let notes_follow = self.target.0 <= last && self.notes_follow();

@@ -287,6 +287,15 @@ fn ending_the_story_early_finishes_at_the_last_counted_page() {
     assert!(flushed(&session));
     assert!(!saved(&shelf, &session).finished, "a turn in the notes doesn't finish the book");
     session.foreground().unwrap();
+    // Nor does going on from the book's very last page, and Finish stays shut.
+    assert!(session.go_to_page(87).unwrap());
+    assert!(present(&session, &shown_page(&session, 87)));
+    session.drain().unwrap();
+    assert!(!session.turn(true).unwrap());
+    assert_eq!(endings(&session.drain().unwrap()), (vec![], vec![]));
+    assert!(flushed(&session));
+    assert!(!saved(&shelf, &session).finished, "reading the notes to their end doesn't either");
+    session.foreground().unwrap();
 
     // A forward turn onto it does.
     assert!(session.go_to_page(42).unwrap());
@@ -318,6 +327,13 @@ fn ending_the_story_early_finishes_at_the_last_counted_page() {
     assert!(flushed(&session));
     let read_on = saved(&shelf, &session);
     assert_eq!((read_on.finished, read_on.status_at, read_on.page), (true, state.status_at, 45));
+    // Once finished, the end of the notes opens Finish.
+    session.foreground().unwrap();
+    assert!(session.go_to_page(87).unwrap());
+    assert!(present(&session, &shown_page(&session, 87)));
+    session.drain().unwrap();
+    assert!(!session.turn(true).unwrap());
+    assert_eq!(endings(&session.drain().unwrap()), (vec![], vec![false]));
 }
 
 #[test]

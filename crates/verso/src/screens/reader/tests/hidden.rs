@@ -448,6 +448,18 @@ fn the_last_main_page_reads_100_and_finishes_and_later_notes_neither_reread_nor_
     assert!(matches!(r.overlay, Overlay::None));
     drop(r);
 
+    // An unfinished book: a turn inside those notes doesn't finish it, one
+    // that crosses the last main page does.
+    let mut r = notes_reader(name, BookState::default());
+    place(&mut r, 6);
+    tap_forward(&mut r, &t, Some(7));
+    assert_eq!(r.shown.as_ref().unwrap().number, 7);
+    assert!(!r.status.finished() && !saved_label(&mut r).finished);
+    place(&mut r, 5);
+    tap_forward(&mut r, &t, Some(6));
+    assert!(r.status.finished());
+    drop(r);
+
     // A finished book, in the notes after the last main page: a forward
     // turn starts no re-read; past the real last page the end sheet opens.
     let finished = BookState { finished: true, status_at: 100, ..Default::default() };
