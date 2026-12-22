@@ -121,7 +121,7 @@ pub fn next_book<'a>(index: &'a LibraryIndex, finished: &Book, state_of: impl Fn
     let Some(folder) = folder_of(&finished.path) else {
         return Offer { book: None, kind: None, ended };
     };
-    let mut candidates: Vec<usize> = Vec::new();
+    let mut ordered: Vec<usize> = Vec::new();
     for (i, book) in index.books.iter().enumerate() {
         if book.id == finished.id
             || folder_of(&book.path).as_deref() != Some(folder.as_path())
@@ -130,19 +130,22 @@ pub fn next_book<'a>(index: &'a LibraryIndex, finished: &Book, state_of: impl Fn
         {
             continue;
         }
-        // Last, as it may read the book's state from disk.
-        if !matches!(ReadingStatus::of(&state_of(&book.id)), ReadingStatus::Finished | ReadingStatus::DidNotFinish) {
-            candidates.push(i);
-        }
+        ordered.push(i);
     }
     let Some(anchor) = index.books.iter().position(|book| book.id == finished.id) else {
         return Offer { book: None, kind: None, ended };
     };
-    let mut ordered = candidates.clone();
     ordered.push(anchor);
     sort::order(&index.books, &mut ordered, Sort::Series, &Ranks::new());
     let at = ordered.iter().position(|&i| i == anchor).expect("the finished book is in the list");
-    let next = ordered[at + 1..].iter().chain(ordered[..at].iter()).copied().find(|&i| i != anchor);
+    // Only as far as the first one unread: each state may be read from disk.
+    let unread = |&i: &usize| {
+        !matches!(
+            ReadingStatus::of(&state_of(&index.books[i].id)),
+            ReadingStatus::Finished | ReadingStatus::DidNotFinish
+        )
+    };
+    let next = ordered[at + 1..].iter().chain(&ordered[..at]).copied().find(unread);
     Offer { book: next.map(|i| &index.books[i]), kind: next.map(|_| Kind::Folder), ended }
 }
 

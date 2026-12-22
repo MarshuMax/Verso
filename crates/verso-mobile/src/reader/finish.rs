@@ -7,7 +7,8 @@
 //!   once that page is presented; on a fixed page that is its last step, and in
 //!   Continuous the end of the last page, not a part of it showing. The move
 //!   that brought the page decides (`Session::forward`, `FixedState::advance`),
-//!   not its number: jumps, Return and panning never mark.
+//!   not its number: jumps, Return and panning never mark, nor do turns in the
+//!   pages after the last counted one.
 //! - **Advancing.** Going forward from there marks the book if that didn't, and
 //!   sends one `EndReached`. An advance before the last page is on the screen
 //!   only lets it show.

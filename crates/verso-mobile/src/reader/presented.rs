@@ -92,7 +92,9 @@ impl Session {
             self.stats_turn = turn;
             // A page the target has left by now isn't the one turned to.
             let forward = self.target == (page.number, page.part) && std::mem::take(&mut self.forward);
-            self.status.turned(forward && !self.fixed);
+            // Past the last counted page only a jump leads: turns there read
+            // the notes, and don't finish the book or start a re-read.
+            self.status.turned(forward && !self.fixed && page.number <= last);
             moved_on = self.shown.as_ref().is_some_and(|from| from.number < page.number);
             if let Some(sample) = self.sampler.shown(at.mono, page.offset, turn) {
                 self.speed.add(sample);

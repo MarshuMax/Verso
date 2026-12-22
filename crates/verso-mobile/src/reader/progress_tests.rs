@@ -278,6 +278,16 @@ fn ending_the_story_early_finishes_at_the_last_counted_page() {
     assert!(flushed(&session));
     assert!(!saved(&shelf, &session).finished);
 
+    // Nor does reading on in the part left out, reached by a link or Contents.
+    session.foreground().unwrap();
+    assert!(session.go_to_page(50).unwrap());
+    assert!(present(&session, &shown_page(&session, 50)));
+    assert!(session.turn(true).unwrap());
+    assert!(present(&session, &shown_page(&session, 51)));
+    assert!(flushed(&session));
+    assert!(!saved(&shelf, &session).finished, "a turn in the notes doesn't finish the book");
+    session.foreground().unwrap();
+
     // A forward turn onto it does.
     assert!(session.go_to_page(42).unwrap());
     let before = shown_page(&session, 42);
