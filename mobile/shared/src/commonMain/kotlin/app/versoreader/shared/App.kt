@@ -812,7 +812,6 @@ fun App(
                                         onRenameGroup = dictionariesViewModel::renameGroup,
                                         onDeleteGroup = dictionariesViewModel::deleteGroup,
                                         onSetGroupEnabled = dictionariesViewModel::setGroupEnabled,
-                                        onSetGroupLanguages = dictionariesViewModel::setGroupLanguages,
                                         onSetGroupLanguage = dictionariesViewModel::setGroupLanguage,
                                         onMoveGroup = dictionariesViewModel::moveGroupDictionary,
                                         onResetGroupOrder = dictionariesViewModel::resetGroupOrder,

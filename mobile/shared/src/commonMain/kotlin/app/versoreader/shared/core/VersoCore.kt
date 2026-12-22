@@ -317,8 +317,8 @@ interface VersoCore {
     /** Every language a group can be for, by name. */
     suspend fun dictionaryLanguages(): List<DictionaryLanguage>
 
-    /** Sets the languages group [id] is for. */
-    suspend fun setDictionarySetLanguages(id: String, languages: List<String>)
+    /** Adds or removes one of group [id]'s languages; adding takes it from any group that had it. */
+    suspend fun setDictionarySetLanguage(id: String, code: String, chosen: Boolean)
 
     /** Includes or excludes one dictionary in a group; excluding keeps its place. */
     suspend fun setGroupDictionaryEnabled(setId: String, dictionaryId: String, enabled: Boolean)

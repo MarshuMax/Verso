@@ -278,26 +278,25 @@ class DictionariesViewModel(
         viewModelScope.launch { core.deleteDictionarySet(id) }
     }
 
-    /** Makes group [id] the one for [languages], taking them from any group that had them. */
-    fun setGroupLanguages(id: String, languages: List<String>) {
-        // Shown at once, so the next tap in the list builds on this one.
+    /** Adds or removes one of group [id]'s languages, taking an added one from any group that had it. */
+    fun setGroupLanguage(id: String, code: String, chosen: Boolean) {
+        // Shown at once. Only the one change is sent: a snapshot from before it
+        // was saved can put the old list back on screen.
         _state.update { state ->
             state.copy(
                 groups = state.groups.map { group ->
                     when {
-                        group.id == id -> group.copy(languages = languages, suggestedLanguages = emptyList())
-                        else -> group.copy(languages = group.languages - languages.toSet())
+                        group.id == id -> group.copy(
+                            languages = if (chosen) (group.languages - code) + code else group.languages - code,
+                            suggestedLanguages = emptyList(),
+                        )
+                        chosen -> group.copy(languages = group.languages - code)
+                        else -> group
                     }
                 },
             )
         }
-        viewModelScope.launch { core.setDictionarySetLanguages(id, languages) }
-    }
-
-    /** Adds or removes one of group [id]'s languages. */
-    fun setGroupLanguage(id: String, code: String, chosen: Boolean) {
-        val current = _state.value.groups.firstOrNull { it.id == id }?.languages ?: return
-        setGroupLanguages(id, if (chosen) (current - code) + code else current - code)
+        viewModelScope.launch { core.setDictionarySetLanguage(id, code, chosen) }
     }
 
     /** Includes or excludes one dictionary in a group; excluding keeps its place. */

@@ -583,7 +583,7 @@ class FakeVersoCore : VersoCore {
     val createdSets = mutableListOf<String>()
     val renamedSets = mutableListOf<Pair<String, String>>()
     val deletedSets = mutableListOf<String>()
-    val setLanguages = mutableListOf<Pair<String, List<String>>>()
+    val languageChanges = mutableListOf<Triple<String, String, Boolean>>()
     val groupEnabledChanges = mutableListOf<Triple<String, String, Boolean>>()
     val groupMoves = mutableListOf<Triple<String, String, Int>>()
     val resetOrders = mutableListOf<String>()
@@ -608,8 +608,8 @@ class FakeVersoCore : VersoCore {
 
     override suspend fun dictionaryLanguages() = languages
 
-    override suspend fun setDictionarySetLanguages(id: String, languages: List<String>) {
-        setLanguages += id to languages
+    override suspend fun setDictionarySetLanguage(id: String, code: String, chosen: Boolean) {
+        languageChanges += Triple(id, code, chosen)
     }
 
     override suspend fun setGroupDictionaryEnabled(setId: String, dictionaryId: String, enabled: Boolean) {

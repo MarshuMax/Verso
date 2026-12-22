@@ -1137,12 +1137,12 @@ class AndroidVersoCore(
         uniffi.verso_mobile.dictionaryLanguages().map { DictionaryLanguage(it.code, it.name, it.nativeName) }
     }.orEmpty()
 
-    override suspend fun setDictionarySetLanguages(id: String, languages: List<String>) {
+    override suspend fun setDictionarySetLanguage(id: String, code: String, chosen: Boolean) {
         onDispatcher {
             try {
-                dictionaryObject()?.setDictionarySetLanguages(id, languages)
+                dictionaryObject()?.setDictionarySetLanguage(id, code, chosen)
             } catch (e: MobileException) {
-                VersoLog.e("VersoCore", "set_dictionary_set_languages failed: $e")
+                VersoLog.e("VersoCore", "set_dictionary_set_language failed: $e")
             }
         }
     }

@@ -159,7 +159,8 @@ internal fun ReaderTranslationTab(
                                     "translate-too-long",
                                     mapOf("length" to error.length.toString(), "limit" to error.limit.toString()),
                                 ),
-                                shortened = asked.shortened,
+                                // It would replace what was typed since.
+                                shortened = asked.shortened.takeIf { !translation.stale },
                                 useLabel = tr("translate-shortened"),
                                 onUseShortened = actions.onTranslateShortened,
                                 onAdjustSelection = onAdjustSelection,

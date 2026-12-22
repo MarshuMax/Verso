@@ -19,6 +19,8 @@ use super::types::{
 };
 
 const MAX_DICTIONARIES: usize = 1024;
+/// Far above what the language list offers, so no chosen language is cut.
+const MAX_LANGUAGES: usize = 1024;
 const MAX_DESCRIPTION_CHARS: usize = 512;
 const MAX_URL_CHARS: usize = 1024;
 const MAX_DICTIONARY_ID_CHARS: usize = 4096;
@@ -78,7 +80,7 @@ pub(super) fn manage_reply_parts(
         .map(|set| DictionarySet {
             id: clip_chars(&set.id, MAX_ID_CHARS),
             name: clip_chars(&set.name, MAX_NAME_CHARS),
-            languages: set.languages.iter().take(MAX_SETS).map(|l| clip_chars(l, 32)).collect(),
+            languages: set.languages.iter().take(MAX_LANGUAGES).map(|l| clip_chars(l, 32)).collect(),
             custom_order: set.custom_order,
             dictionaries: set
                 .dictionaries

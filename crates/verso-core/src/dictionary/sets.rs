@@ -76,6 +76,13 @@ pub enum Edit {
         set: String,
         languages: Vec<String>,
     },
+    /// Adds or removes one of a set's languages, so that a caller whose copy
+    /// of the list is behind can't undo an earlier change.
+    Language {
+        set: String,
+        language: String,
+        chosen: bool,
+    },
     Disabled {
         set: String,
         dictionary: String,
@@ -106,6 +113,7 @@ impl Edit {
             | Edit::Delete { set }
             | Edit::MoveSet { set, .. }
             | Edit::Languages { set, .. }
+            | Edit::Language { set, .. }
             | Edit::Disabled { set, .. }
             | Edit::MoveDictionary { set, .. }
             | Edit::InheritOrder { set }
@@ -294,6 +302,15 @@ impl Preferences {
                 }
                 self.find_mut(&set)?.languages = languages;
             }
+            Edit::Language { set, language, chosen } => {
+                let language = clean_languages(&[language])?;
+                let mut languages = self.find_mut(&set)?.languages.clone();
+                languages.retain(|l| !language.contains(l));
+                if chosen {
+                    languages.extend(language);
+                }
+                return self.edit(Edit::Languages { set, languages });
+            }
             Edit::Disabled { set, dictionary, disabled } => {
                 let set = self.find_mut(&set)?;
                 let Some(index) = set.dictionaries.iter().position(|d| d.id == dictionary) else {
@@ -445,6 +462,12 @@ mod tests {
         language_set(&mut p, "two", &["eng"]);
         assert_eq!(p.set("one").languages, ["ru"]);
         assert_eq!(p.set("two").languages, ["en"]);
+        // One at a time: added at the end, taken from its holder, removed alone.
+        for (set, language, chosen) in [("two", "rus", true), ("two", "de", true), ("two", "en", false)] {
+            p.edit(Edit::Language { set: set.into(), language: language.into(), chosen }).unwrap();
+        }
+        assert!(p.set("one").languages.is_empty());
+        assert_eq!(p.set("two").languages, ["ru", "de"]);
         let before = p.clone();
         assert!(p.edit(Edit::Languages { set: DEFAULT.into(), languages: vec!["en".into()] }).is_err());
         let invalid = p.edit(Edit::Languages { set: "one".into(), languages: vec!["???".into()] }).unwrap_err();

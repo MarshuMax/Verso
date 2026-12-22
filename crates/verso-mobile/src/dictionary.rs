@@ -485,9 +485,10 @@ impl Dictionary {
         self.edit_set("Dictionary::delete_dictionary_set", Edit::Delete { set: id })
     }
 
-    /// Sets the languages group `id` is for.
-    pub fn set_dictionary_set_languages(&self, id: String, languages: Vec<String>) -> Result<(), MobileError> {
-        self.edit_set("Dictionary::set_dictionary_set_languages", Edit::Languages { set: id, languages })
+    /// Adds or removes one of the languages group `id` is for. Adding takes it
+    /// from any group that had it.
+    pub fn set_dictionary_set_language(&self, id: String, language: String, chosen: bool) -> Result<(), MobileError> {
+        self.edit_set("Dictionary::set_dictionary_set_language", Edit::Language { set: id, language, chosen })
     }
 
     /// Includes or excludes one dictionary in a group; excluding keeps its

@@ -541,14 +541,18 @@ class DictionariesViewModelTest {
         val offered = viewModel.state.value
         assertEquals(listOf("en"), offered.groups.single().suggestedLanguages)
         assertEquals(listOf("Study"), offered.installed.first { it.dictionaryId == "a" }.usedBy)
-        assertTrue(core.setLanguages.isEmpty(), "a suggestion is only offered")
+        assertTrue(core.languageChanges.isEmpty(), "a suggestion is only offered")
 
-        // Two quick taps in the list: the second builds on the first.
+        // Two quick taps, with a snapshot from before the first was saved in
+        // between: the second must not undo the first.
         viewModel.setGroupLanguage("g", "de", true)
+        assertTrue(viewModel.state.value.groups.single().suggestedLanguages.isEmpty())
+        advanceUntilIdle()
+        core.packs.value = core.packs.value!!.copy(revision = 2)
+        advanceUntilIdle()
         viewModel.setGroupLanguage("g", "en", true)
         advanceUntilIdle()
-        assertEquals(listOf("g" to listOf("de"), "g" to listOf("de", "en")), core.setLanguages)
-        assertTrue(viewModel.state.value.groups.single().suggestedLanguages.isEmpty())
+        assertEquals(listOf(Triple("g", "de", true), Triple("g", "en", true)), core.languageChanges)
         viewModel.viewModelScope.cancel()
     }
 

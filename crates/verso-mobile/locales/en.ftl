@@ -963,7 +963,7 @@ dictionaries-group-summary =
        *[other] { $count } dictionaries
     }
 dictionaries-group-empty = No dictionaries in it yet
-dictionaries-group-note = Use a group to look up words in some of your dictionaries. Choose it in a word’s details.
+dictionaries-group-use-note = Books in a group’s languages use it. You can also choose one for a book at the full height of a word’s card.
 dictionaries-group-own-order = This group has its own order.
 dictionaries-group-main-order = This group follows the order under Dictionaries until you move one here.
 dictionaries-group-reset = Use the main order

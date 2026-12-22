@@ -88,7 +88,7 @@ fun DictionaryGroupScreen(state: DictionariesUiState, actions: DictionariesActio
                     modifier = Modifier.fillMaxWidth().weight(1f),
                     contentPadding = PaddingValues(start = gutter, end = gutter, bottom = 24.dp),
                 ) {
-                    item(key = "note") { Note(tr("dictionaries-group-note")) }
+                    item(key = "note") { Note(tr("dictionaries-group-use-note")) }
                     item(key = "rename") {
                         VersoRow(
                             title = tr("dictionaries-group-rename"),
@@ -201,7 +201,7 @@ private fun GroupLanguages(
                 hint = moved.joinToString("\n").ifEmpty { tr("dictionaries-group-suggest-hint") },
                 icon = VersoIcons.Plus,
                 showArrow = false,
-            ) { actions.onSetGroupLanguages(group.id, suggested) }
+            ) { suggested.forEach { actions.onSetGroupLanguage(group.id, it, true) } }
         }
     }
 }

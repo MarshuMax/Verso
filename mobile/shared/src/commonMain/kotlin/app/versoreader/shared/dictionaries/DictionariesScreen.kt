@@ -105,7 +105,6 @@ class DictionariesActions(
     val onRenameGroup: (String, String) -> Unit,
     val onDeleteGroup: (String) -> Unit,
     val onSetGroupEnabled: (String, String, Boolean) -> Unit,
-    val onSetGroupLanguages: (String, List<String>) -> Unit,
     val onSetGroupLanguage: (String, String, Boolean) -> Unit,
     val onMoveGroup: (String, String, Int) -> Unit,
     val onResetGroupOrder: (String) -> Unit,
