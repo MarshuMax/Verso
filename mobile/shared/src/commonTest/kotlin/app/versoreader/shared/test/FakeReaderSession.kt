@@ -88,12 +88,15 @@ class FakeReaderSession(
     val fixedPanCalls = mutableListOf<Pair<Float, Float>>()
     val fixedDoubleTapCalls = mutableListOf<Pair<Float, Float>>()
     val fixedPinchCalls = mutableListOf<List<Float>>()
-    val fixedScrollCalls = mutableListOf<Pair<Float, Float>>()
-    var fixedScrollSettleCalls = 0
+    /** The places the screen moved to: their id, page and vertical pan. */
+    val movedPlaces = mutableListOf<Triple<Long, Int, Float>>()
+    var pullsPastEnd = 0
     var currentFixedViewport: FixedViewport? = null
     val areaRequests = mutableListOf<Long>()
     var areasLent = 0
     val presentedPlaces = mutableListOf<Triple<Long, Int, Float>>()
+    /** Whether each of [presentedPlaces] was at rest. */
+    val presentedSettled = mutableListOf<Boolean>()
     val hideNotesCalls = mutableListOf<Boolean>()
     val sectionLeftOutCalls = mutableListOf<Triple<String, Int, Boolean>>()
     /** What [setHideNotes] and [setSectionLeftOut] answer. */
@@ -625,12 +628,12 @@ class FakeReaderSession(
         fixedPinchCalls += listOf(fromX, fromY, toX, toY, factor)
     }
 
-    override fun scrollFixed(deltaX: Float, deltaY: Float) {
-        fixedScrollCalls += deltaX to deltaY
+    override fun moveFixedPlace(placeId: Long, page: Int, panX: Float, panY: Float, dx: Float, dy: Float) {
+        movedPlaces += Triple(placeId, page, panY)
     }
 
-    override fun settleFixedScroll() {
-        fixedScrollSettleCalls++
+    override fun pullPastEnd() {
+        pullsPastEnd++
     }
 
     override suspend fun areaPixels(area: Long): AreaPixels {
@@ -646,8 +649,9 @@ class FakeReaderSession(
         }
     }
 
-    override suspend fun presentedPlace(area: Long, page: Int, panX: Float, panY: Float): Boolean {
+    override suspend fun presentedPlace(area: Long, page: Int, panX: Float, panY: Float, settled: Boolean): Boolean {
         presentedPlaces += Triple(area, page, panY)
+        presentedSettled += settled
         return true
     }
 

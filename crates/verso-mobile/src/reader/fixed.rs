@@ -266,6 +266,7 @@ impl Session {
             pdf::fixed_stop_index(frame.cols, frame.rows, self.fixed_state.pan, self.turns_rtl())
         };
         let (_, zoom) = self.active_fixed_mode();
+        let (place_id, zoom_id) = if continuous { self.continuous_ids() } else { (0, 0) };
         Some(FixedViewport {
             generation: self.cache.generation,
             page: self.target.0 as u32,
@@ -289,9 +290,8 @@ impl Session {
             draw_height: frame.src.h,
             continuous,
             slot_height: if continuous { frame.dy } else { frame.tall },
-            at_end: continuous && self.continuous.at_end,
-            end_armed: continuous && self.continuous.end_armed,
-            zoom_id: if continuous { self.continuous_zoom_id() } else { 0 },
+            place_id,
+            zoom_id,
         })
     }
 

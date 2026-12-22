@@ -88,11 +88,14 @@ interface ReaderSession {
     /** Commits a pinch gesture keeping ([fromX], [fromY]) anchored at ([toX], [toY]) while scaling by [factor]. */
     fun commitFixedPinch(fromX: Float, fromY: Float, toX: Float, toY: Float, factor: Float) {}
 
-    /** Scrolls a Continuous fixed-page book by ([deltaX], [deltaY]) viewport pixels (positive deltaY scrolls forward). */
-    fun scrollFixed(deltaX: Float, deltaY: Float) {}
+    /**
+     * The screen moved the place it has as [placeId] to [page] at ([panX], [panY]), by ([dx], [dy])
+     * pixels since the last time, positive down and forward. Ignored once Rust set another place.
+     */
+    fun moveFixedPlace(placeId: Long, page: Int, panX: Float, panY: Float, dx: Float, dy: Float) {}
 
-    /** Marks the end of a Continuous scroll gesture so a separate forward pull at the end can open Finish. */
-    fun settleFixedScroll() {}
+    /** A pull past the end of a Continuous book, made from rest there, which opens Finish. */
+    fun pullPastEnd() {}
 
     /**
      * Takes the pixels of the drawn area [area], once; close them as soon as they are copied. Null
@@ -105,7 +108,7 @@ interface ReaderSession {
      * takes the place of [presented], and only such a place is saved or counted. False when part of
      * what it shows isn't drawn.
      */
-    suspend fun presentedPlace(area: Long, page: Int, panX: Float, panY: Float): Boolean = false
+    suspend fun presentedPlace(area: Long, page: Int, panX: Float, panY: Float, settled: Boolean): Boolean = false
 
     /** The system asks for memory back: frees what no page needs right now. */
     fun trimMemory() {}
@@ -626,6 +629,8 @@ data class SearchHitMark(
     /** The part of a PDF page, 0 for books. */
     val part: Int,
     val rects: List<SelectionRect>,
+    /** [rects] are in 10,000ths of the page's width and height, not in screen pixels, as in Continuous. */
+    val ofPage: Boolean = false,
 )
 
 /** How a highlight marks its text. */
@@ -721,8 +726,8 @@ data class FixedViewport(
     val drawHeight: Int,
     val continuous: Boolean = false,
     val slotHeight: Float = pageHeight,
-    val atEnd: Boolean = false,
-    val endArmed: Boolean = false,
+    /** In Continuous, names the place: a new one replaces the screen's own. */
+    val placeId: Long = 0,
     /** The zoom this place belongs to; only a [FixedArea] of the same one can show it. */
     val zoomId: Long = 0,
 )
@@ -745,6 +750,7 @@ data class FixedArea(
     /** ARGB: outside that part, and between and beside the pages in it. */
     val marginColor: Long,
     val gapColor: Long,
+    val bookPages: Int,
     /** The drawn pages in order, and one more at either end. */
     val pages: List<FixedAreaPage>,
 )

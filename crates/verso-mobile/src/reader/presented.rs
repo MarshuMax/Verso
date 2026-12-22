@@ -61,10 +61,18 @@ impl Session {
     /// The page reached the screen. In Continuous only a place counts
     /// (`presented_place`).
     pub(super) fn presented(&mut self, generation: u64, number: usize, part: usize, at: Moment) -> bool {
-        !self.is_fixed_continuous() && self.page_presented(generation, number, part, at)
+        !self.is_fixed_continuous() && self.page_presented(generation, number, part, true, at)
     }
 
-    pub(super) fn page_presented(&mut self, generation: u64, number: usize, part: usize, at: Moment) -> bool {
+    /// `settled`: the page stays there, rather than passing by in a scroll.
+    pub(super) fn page_presented(
+        &mut self,
+        generation: u64,
+        number: usize,
+        part: usize,
+        settled: bool,
+        at: Moment,
+    ) -> bool {
         if self.phase != Phase::Open || generation != self.cache.generation {
             return false;
         }
@@ -138,7 +146,9 @@ impl Session {
         self.change_status(status);
         self.track(at);
         self.prepare_dictionary();
-        self.request_page_text();
+        if settled {
+            self.request_page_text();
+        }
         true
     }
 

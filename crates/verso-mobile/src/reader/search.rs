@@ -270,7 +270,8 @@ impl Session {
         {
             return None;
         }
-        if self.pdf.is_some() {
+        // A Continuous page is shown whole, and the hit is moved into the view.
+        if self.pdf.is_some() && !self.is_fixed_continuous() {
             let (_, part) = pdf::parse_position(&pending.at)?;
             if part != shown.part {
                 return None;
@@ -280,6 +281,10 @@ impl Session {
     }
 
     fn emit_search_hit(&mut self, pending: &HitRequest, part: usize, rects: Vec<Rect>) {
+        let of_page = self.is_fixed_continuous();
+        if of_page && let Some(first) = rects.first() {
+            self.show_on_page(pending.request.page, *first);
+        }
         let rects = rects.into_iter().map(|r| SelectionRect { x: r.x, y: r.y, width: r.w, height: r.h }).collect();
         let hit = SearchHitMark {
             search_id: pending.search_id,
@@ -287,6 +292,7 @@ impl Session {
             generation: pending.request.generation,
             page: pending.request.page as u32,
             part: part as u32,
+            of_page,
             rects,
         };
         self.events.push(ReaderEvent::SearchHit { hit });

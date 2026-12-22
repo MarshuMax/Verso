@@ -5,6 +5,7 @@ import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.rememberSplineBasedDecay
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.PaddingValues
@@ -37,11 +38,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
@@ -52,6 +54,8 @@ import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.input.pointer.PointerEvent
 import androidx.compose.ui.input.pointer.changedToDown
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.input.pointer.util.addPointerInputChange
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.contentDescription
@@ -60,6 +64,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import app.versoreader.shared.LocalReducedMotion
 import app.versoreader.shared.SHORT_MS
@@ -85,14 +90,27 @@ import app.versoreader.shared.i18n.tr
 import app.versoreader.shared.settings.readingTheme
 import kotlin.math.abs
 import kotlin.math.roundToInt
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
 private const val SLIDE_MS = 220
 private const val LOADING_DELAY_MS = 300L
 internal val StandardEasing = CubicBezierEasing(0.2f, 0f, 0f, 1f)
+
+/** How far a pull goes past the end of a Continuous book to open Finish. */
+private val END_PULL = 80.dp
+
+/** Slower than this a second, a lifted finger leaves the page where it is, as Android's own views do. */
+private val MIN_FLING = 50.dp
+
+/** A fling is the reader's own movement: like Android's lists, it goes on with animations switched off. */
+private object FlingTime : MotionDurationScale {
+    override val scaleFactor = 1f
+}
 
 /** The reader's callbacks, grouped to keep the screen signature short. */
 data class ReaderActions(
@@ -115,8 +133,6 @@ data class ReaderActions(
     val onFixedPan: (Float, Float) -> Unit = { _, _ -> },
     val onFixedDoubleTap: (Float, Float) -> Unit = { _, _ -> },
     val onFixedPinchCommit: (Float, Float, Float, Float, Float) -> Unit = { _, _, _, _, _ -> },
-    val onFixedScroll: (Float, Float) -> Unit = { _, _ -> },
-    val onFixedScrollSettle: () -> Unit = {},
     val onFixedFrame: (FixedPlaceImage) -> Unit = {},
     val onMore: () -> Unit,
     val onDirection: () -> Unit,
@@ -217,7 +233,7 @@ internal val ReaderUiState.paper: Theme
 
 /** Changes once what is drawn has the latest fit and zoom, so a gesture's preview can go. */
 private val ReaderUiState.drawnRevision: Long?
-    get() = fixedPlace?.area?.zoomId ?: page?.page?.revision
+    get() = fixedZoom ?: page?.page?.revision
 
 internal val Theme.isLight: Boolean
     get() = when (this) {
@@ -233,6 +249,8 @@ fun ReaderScreen(
     state: ReaderUiState,
     annotations: ReaderAnnotationUi,
     viewport: ReaderViewport,
+    /** Where a Continuous book is, which moves without `state` changing. */
+    fixedPlace: ContinuousPlace,
     actions: ReaderActions,
     display: ReaderDisplay? = null,
     limits: TextSettingsLimits? = null,
@@ -249,7 +267,7 @@ fun ReaderScreen(
     }
     display?.excludeSystemGestures(gestureRects)
     ReadingPaper(theme) {
-        ReaderScreenBody(state, annotations, viewport, actions, display, limits, wikipedia, translation)
+        ReaderScreenBody(state, annotations, viewport, fixedPlace, actions, display, limits, wikipedia, translation)
     }
 }
 
@@ -258,6 +276,7 @@ private fun ReaderScreenBody(
     state: ReaderUiState,
     annotations: ReaderAnnotationUi,
     viewport: ReaderViewport,
+    fixedPlace: ContinuousPlace,
     actions: ReaderActions,
     display: ReaderDisplay?,
     limits: TextSettingsLimits?,
@@ -319,11 +338,14 @@ private fun ReaderScreenBody(
             fixedPreviewRevision = null
         }
     }
-    val fixedPlace = state.fixedPlace
-    LaunchedEffect(fixedPlace?.area?.id, fixedPlace?.page, fixedPlace?.panX, fixedPlace?.panY) {
-        // The next frame starts once the one with this place is drawn.
-        if (fixedPlace != null) withFrameNanos { latestActions.value.onFixedFrame(fixedPlace) }
+    LaunchedEffect(fixedPlace) {
+        snapshotFlow { fixedPlace.shown }.filterNotNull().collect { shown ->
+            // A touch can move it just ahead of a frame: the one after that starts once it is drawn.
+            withFrameNanos { }
+            withFrameNanos { latestActions.value.onFixedFrame(shown) }
+        }
     }
+    val flingDecay = rememberSplineBasedDecay<Offset>()
     val pageWidth = viewport.screen.width.toFloat().coerceAtLeast(1f)
     val pageHeight = viewport.screen.height.toFloat().coerceAtLeast(1f)
     val latestState = rememberUpdatedState(state)
@@ -353,7 +375,7 @@ private fun ReaderScreenBody(
         (bottomRoom + 12f).dp.toPx()
     }
     val loading = state.page == null ||
-        state.layout?.continuous == true && state.fixedPlace == null && state.page.bitmap == null
+        state.layout?.continuous == true && state.fixedZoom == null && state.page.bitmap == null
     var showLoading by remember { mutableStateOf(false) }
     LaunchedEffect(loading) {
         if (!loading) {
@@ -556,6 +578,12 @@ private fun ReaderScreenBody(
                             return@awaitEachGesture
                         }
                         val isFixed = latestState.value.layout?.fixed == true
+                        val isContinuous = latestState.value.layout?.continuous == true
+                        // A touch that stops a fling does nothing else.
+                        val stoppedFling = isContinuous && fixedPlace.grab()
+                        if (stoppedFling) down.consume()
+                        val velocity = VelocityTracker().apply { addPointerInputChange(down) }
+                        val endPullPx = with(density) { END_PULL.toPx() }
                         val fixedSwipeThresholdPx = with(density) { 52.dp.toPx() }
                         val doubleTapRadiusPx = with(density) { 48.dp.toPx() }
                         var totalDx = 0f
@@ -658,6 +686,7 @@ private fun ReaderScreenBody(
                                     break
                                 }
                                 lastUptime = change.uptimeMillis
+                                if (isContinuous) velocity.addPointerInputChange(change)
                                 if (!change.pressed) {
                                     if (longPressed) {
                                         dragEdgeTurnJob?.cancel()
@@ -666,7 +695,14 @@ private fun ReaderScreenBody(
                                         latestActions.value.onSelectionEnd()
                                     } else if (scrollingContinuous) {
                                         change.consume()
-                                        latestActions.value.onFixedScrollSettle()
+                                        val most = viewConfiguration.maximumFlingVelocity
+                                        val v = velocity.calculateVelocity(Velocity(most, most))
+                                        val going = Offset(if (fixedPlace.movesSideways) -v.x else 0f, -v.y)
+                                        if (going.getDistance() >= with(density) { MIN_FLING.toPx() }) {
+                                            scope.launch(FlingTime, CoroutineStart.UNDISPATCHED) { fixedPlace.fling(going, flingDecay) }
+                                        } else {
+                                            fixedPlace.release()
+                                        }
                                     } else if (panningFixed) {
                                         val vp = latestState.value.fixedViewport
                                         if (vp != null) {
@@ -686,7 +722,7 @@ private fun ReaderScreenBody(
                                             fixedPreviewOffset = Offset.Zero
                                         }
                                     } else if (!dragging) {
-                                        if (abs(totalDx) < slop && abs(totalDy) < slop) {
+                                        if (!stoppedFling && abs(totalDx) < slop && abs(totalDy) < slop) {
                                             val fractionX = (downPage.first / pageWidth).coerceIn(0f, 1f)
                                             val fractionY = (downPage.second / pageHeight).coerceIn(0f, 1f)
                                             val p = pagePoint(change.position, viewport)
@@ -830,8 +866,11 @@ private fun ReaderScreenBody(
                                     movedTooFar = true
                                 }
                                 val vp = latestState.value.fixedViewport
-                                val isContinuous = isFixed && vp?.continuous == true
-                                val canPanX = isFixed && (vp?.travelX ?: 0f) > 0.5f
+                                val canPanX = if (isContinuous) {
+                                    fixedPlace.movesSideways
+                                } else {
+                                    isFixed && (vp?.travelX ?: 0f) > 0.5f
+                                }
                                 val canPanY = isFixed && (vp?.travelY ?: 0f) > 0.5f
                                 if (isContinuous && !scrollingContinuous && !dragging) {
                                     if (!canPanX && abs(totalDx) > slop && abs(totalDx) > abs(totalDy)) {
@@ -839,12 +878,12 @@ private fun ReaderScreenBody(
                                     } else if (abs(totalDy) > slop || (canPanX && abs(totalDx) > slop)) {
                                         scrollingContinuous = true
                                         change.consume()
-                                        latestActions.value.onFixedScroll(if (canPanX) -totalDx else 0f, -totalDy)
+                                        fixedPlace.drag(if (canPanX) -totalDx else 0f, -totalDy, endPullPx)
                                         continue
                                     }
                                 } else if (scrollingContinuous) {
                                     change.consume()
-                                    latestActions.value.onFixedScroll(if (canPanX) -dx else 0f, -dy)
+                                    fixedPlace.drag(if (canPanX) -dx else 0f, -dy, endPullPx)
                                     continue
                                 } else if (!panningFixed && !dragging && (canPanX || canPanY) &&
                                     ((canPanX && abs(totalDx) > slop) || (canPanY && abs(totalDy) > slop))
@@ -900,7 +939,8 @@ private fun ReaderScreenBody(
                                 if (cancelled) latestActions.value.onSelectionCancel()
                                 else latestActions.value.onSelectionEnd()
                             }
-                            if (scrollingContinuous && !ended) latestActions.value.onFixedScrollSettle()
+                            // Whatever ended the gesture, unless a fling took over from it.
+                            if (isContinuous && !(scrollingContinuous && ended)) fixedPlace.release()
                             if (!ended && (pinched || panningFixed)) {
                                 // Nothing was committed, so no new page will clear the preview.
                                 fixedPreviewScale = 1f
@@ -913,9 +953,16 @@ private fun ReaderScreenBody(
                     }
                 },
         ) {
+            // Read here, while drawing: a scroll draws again without composing.
+            val place = if (state.fixedZoom != null) fixedPlace.shown else null
+            val searchMark = state.search?.mark?.takeIf { shownSlide == null && drag == 0f }
             val drawShownPage = { xOffset: Float ->
-                if (fixedPlace != null) {
-                    drawFixedPlace(fixedPlace, viewport, background, xOffset)
+                if (place != null) {
+                    drawFixedPlace(place, viewport, background, xOffset)
+                    // With the page, also while a pinch scales it.
+                    if (searchMark?.ofPage == true) {
+                        markRects(searchMark, place, viewport).forEach { drawRect(searchHitFill, it.topLeft, it.size) }
+                    }
                 } else {
                     drawPageFrame(state.page?.bitmap, viewport, xOffset, twoPagesShown, spreadRule, spreadTopInsetPx, spreadBottomInsetPx)
                 }
@@ -963,19 +1010,12 @@ private fun ReaderScreenBody(
                     strokeWidth = handleStrokePx,
                 )
             }
-            val searchMark = state.search?.mark
-            if (shownSlide == null && drag == 0f && searchMark != null && shownPage != null &&
+            if (searchMark != null && !searchMark.ofPage && shownPage != null &&
                 searchMark.generation == shownPage.generation &&
                 searchMark.page == shownPage.page &&
                 searchMark.part == shownPage.part
             ) {
-                for (rect in searchMark.rects) {
-                    drawRect(
-                        color = searchHitFill,
-                        topLeft = Offset(viewport.left + rect.x.toFloat(), viewport.top + rect.y.toFloat()),
-                        size = Size(rect.width.toFloat(), rect.height.toFloat()),
-                    )
-                }
+                markRects(searchMark, null, viewport).forEach { drawRect(searchHitFill, it.topLeft, it.size) }
             }
             if (showBookmarkMark && shownSlide == null && drag == 0f) {
                 drawBookmarkMark(viewport, bookmarkColor, bookmarkHalo)
@@ -1135,6 +1175,7 @@ private fun ReaderScreenBody(
                 ReaderSearchView.Bar -> ReaderSearchBar(
                     search = search,
                     viewport = viewport,
+                    fixedPlace = fixedPlace,
                     onShowResults = actions.onSearchShowResults,
                     onPrevious = actions.onSearchPrevious,
                     onNext = actions.onSearchNext,

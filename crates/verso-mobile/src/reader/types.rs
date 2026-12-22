@@ -539,7 +539,10 @@ pub struct SearchHitMark {
     pub page: u32,
     /// The part of a PDF page, 0 for books.
     pub part: u32,
-    /// The matched text's rectangles in page pixels.
+    /// The rectangles are in 10,000ths of the page's width and height, to be
+    /// placed where the page is drawn, as in Continuous.
+    pub of_page: bool,
+    /// The matched text's rectangles in screen pixels, unless `of_page`.
     pub rects: Vec<SelectionRect>,
 }
 
@@ -600,10 +603,10 @@ pub struct FixedViewport {
     pub continuous: bool,
     /// Leading page's slot height (page height + gap) in viewport pixels.
     pub slot_height: f32,
-    /// True when the viewport has reached the end of the last page.
-    pub at_end: bool,
-    /// True after settling at the end so a separate forward pull opens Finish.
-    pub end_armed: bool,
+    /// In Continuous, names the place: a new one replaces the screen's own,
+    /// and the same one again tells only of the page. `move_fixed_place` takes
+    /// it back.
+    pub place_id: u64,
     /// The zoom this place belongs to: it can only be shown with a `FixedArea`
     /// of the same one.
     pub zoom_id: u64,
@@ -629,6 +632,8 @@ pub struct FixedArea {
     /// ARGB: outside that part, and between and beside the pages in it.
     pub margin_color: u32,
     pub gap_color: u32,
+    /// How many pages the book has: scrolling ends with the last one.
+    pub book_pages: u32,
     /// The drawn pages in order, and one more at either end.
     pub pages: Vec<FixedAreaPage>,
 }

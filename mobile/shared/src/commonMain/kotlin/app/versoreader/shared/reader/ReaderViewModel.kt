@@ -101,6 +101,9 @@ data class ReaderSlide(
 /** How long the Return button shows its page label before shrinking to an arrow. */
 internal const val RETURN_LABEL_MS = 4_000L
 
+/** How often the place is saved while a Continuous book moves. */
+internal const val SAVE_ON_THE_WAY_MS = 2_000L
+
 /** How many page turns after a jump the Return button stays on the page (and Back returns). */
 internal const val RETURN_ON_PAGE_TURNS = 5
 
@@ -223,8 +226,8 @@ data class ReaderUiState(
     val layout: ReaderLayout? = null,
     /** Zoom/pan/stop geometry for the displayed fixed page. */
     val fixedViewport: FixedViewport? = null,
-    /** In Continuous, the drawn area and the place of it to show instead of [page]'s bitmap. */
-    val fixedPlace: FixedPlaceImage? = null,
+    /** In Continuous, the zoom of the area [ReaderViewModel.fixedPlace] shows instead of [page]'s bitmap. */
+    val fixedZoom: Long? = null,
     /** Values for the phone's persistent header, footer and progress bar. */
     val chrome: ReaderChrome? = null,
     /** The page at rest; during a slide stays on the outgoing page until the slide finishes. */
@@ -426,14 +429,32 @@ class ReaderViewModel(
         viewModelScope,
         platform,
         show = { area, bitmap ->
-            val place = _state.value.fixedViewport?.let { area.placeOf(it, bitmap) }
-            if (place != null) _state.update { it.copy(fixedPlace = place) }
-            place != null
+            fixedPlace.show(area, bitmap).also { shown ->
+                if (shown) _state.update { if (it.fixedZoom == area.zoomId) it else it.copy(fixedZoom = area.zoomId) }
+            }
         },
         onFailed = { showNotice(ReaderMessage.PageFailed) },
     )
-    /** What the screen drew last of a Continuous book. */
+    /** The place of a Continuous book. */
+    val fixedPlace: ContinuousPlace = ContinuousPlace(object : ContinuousPlaceListener {
+        override fun moved(place: FixedPlaceImage, placeId: Long, dx: Float, dy: Float) {
+            if (leaving) return
+            bound?.moveFixedPlace(placeId, place.page, place.panX, place.panY, dx, dy)
+            saveOnTheWay()
+        }
+
+        override fun rested() {
+            if (shownPlace == fixedPlace.shown) shownPlace?.let { presentPlace(it, settled = true) }
+        }
+
+        override fun pulledPastEnd() {
+            bound?.pullPastEnd()
+        }
+    })
+    /** What the screen drew last of it, and the last of those with nothing left to draw. */
     private var shownPlace: FixedPlaceImage? = null
+    private var drawnPlace: FixedPlaceImage? = null
+    private var savingOnTheWay: Job? = null
     /** The last page presented by such a place. */
     private var shownPlacePage: PageKey? = null
 
@@ -573,7 +594,10 @@ class ReaderViewModel(
         if (_state.value.finish != null && bound?.bookId != bookId) closeFinish()
         val request = OpenRequest(bookId, screen, startPosition?.takeIf { it.isNotEmpty() })
         pendingOpen = request
-        if (bound != null && bound?.bookId != bookId) teardownSession()
+        if (bound != null && bound?.bookId != bookId) {
+            leavePlace()
+            teardownSession()
+        }
         _state.update { it.copy(visible = true, failure = null, appDark = sessionAppDark ?: appDark) }
         openRequests.trySend(request)
     }
@@ -720,6 +744,7 @@ class ReaderViewModel(
     /** The book is closing for good or for a switch; the app leaves the reader. */
     fun leave() {
         pendingOpen = null
+        leavePlace()
         leaving = true
         teardownSession()
         _state.update { it.copy(visible = false) }
@@ -1728,32 +1753,43 @@ class ReaderViewModel(
         session.commitFixedPinch(fromX, fromY, toX, toY, factor)
     }
 
-    fun scrollFixed(deltaX: Float, deltaY: Float) {
-        val session = bound ?: return
-        if (leaving || _state.value.layout?.fixed != true) return
-        session.scrollFixed(deltaX, deltaY)
-    }
-
-    fun settleFixedScroll() {
-        val session = bound ?: return
-        if (leaving || _state.value.layout?.fixed != true) return
-        session.settleFixedScroll()
-    }
-
-    /** The screen drew a frame with this place: only such a place is saved. */
+    /** The screen drew a frame with this place: only such a place is saved, mostly once it stays. */
     fun onFixedFrame(shown: FixedPlaceImage) {
         fixedAreas.onFrame(shown.area.id)
         shownPlace = shown
-        presentPlace()
+        if (shown.drawn) drawnPlace = shown
+        if (fixedPlace.atRest && shown == fixedPlace.shown) presentPlace(shown, settled = true)
     }
 
-    private fun presentPlace() {
-        val shown = shownPlace ?: return
+    /** Saves now and then while the place moves, so that little is lost if the app is killed. */
+    private fun saveOnTheWay() {
+        if (savingOnTheWay?.isActive == true) return
+        savingOnTheWay = viewModelScope.launch {
+            var saved: FixedPlaceImage? = null
+            while (true) {
+                delay(SAVE_ON_THE_WAY_MS)
+                if (fixedPlace.atRest) break
+                val place = drawnPlace?.takeIf { it != saved } ?: continue
+                presentPlace(place, settled = false)
+                saved = place
+            }
+        }
+    }
+
+    /** The reader or the app goes away: a scroll ends here, and the place on the screen is saved. */
+    fun leavePlace() {
+        if (fixedPlace.atRest) return
+        // Where part of the last frame wasn't drawn yet, this is what counts.
+        listOfNotNull(drawnPlace, shownPlace).distinct().forEach { presentPlace(it, settled = false) }
+        fixedPlace.stop()
+    }
+
+    private fun presentPlace(shown: FixedPlaceImage, settled: Boolean) {
         val session = bound ?: return
         if (appScreenCovered || shown.area.generation != session.layout.value?.generation) return
         val key = PageKey(shown.area.generation, shown.page, 0)
         viewModelScope.launch {
-            val presented = session.presentedPlace(shown.area.id, shown.page, shown.panX, shown.panY)
+            val presented = session.presentedPlace(shown.area.id, shown.page, shown.panX, shown.panY, settled)
             if (!presented || bound !== session || shownPlacePage == key) return@launch
             shownPlacePage = key
             refreshReturnHistory(session)
@@ -2649,7 +2685,7 @@ class ReaderViewModel(
                 layout = null,
                 chrome = null,
                 fixedViewport = null,
-                fixedPlace = null,
+                fixedZoom = null,
                 page = null,
                 pageText = null,
                 pageWords = null,
@@ -2738,11 +2774,8 @@ class ReaderViewModel(
                     onLayout(session, layout)
                 }
                 if (event.viewport.generation == _state.value.layout?.generation) {
-                    _state.update {
-                        // A place the drawn area doesn't hold waits for the next one.
-                        val place = it.fixedPlace?.let { shown -> shown.area.placeOf(event.viewport, shown.bitmap) }
-                        it.copy(fixedViewport = event.viewport, fixedPlace = place ?: it.fixedPlace)
-                    }
+                    _state.update { it.copy(fixedViewport = event.viewport) }
+                    if (event.viewport.continuous) fixedPlace.onViewport(event.viewport)
                 }
             }
             is ReaderEvent.FixedArea -> {
@@ -3015,7 +3048,7 @@ class ReaderViewModel(
             neighbourNext = null
             slide = null
             slideTiming = null
-            current = ReaderPageImage(page, current?.bitmap.takeIf { _state.value.fixedPlace == null })
+            current = ReaderPageImage(page, current?.bitmap.takeIf { fixedPlace.shown == null })
             publishState()
             publishNeighbours()
             releaseTurnWaiter()
@@ -3230,17 +3263,20 @@ class ReaderViewModel(
                 pageText = freshPageText,
                 pageWords = freshPageWords,
                 // Out of Continuous, the area stays until the page's own bitmap is there.
-                fixedPlace = it.fixedPlace?.takeIf { _ ->
+                fixedZoom = it.fixedZoom?.takeIf { _ ->
                     it.layout?.continuous == true || current != null && current?.bitmap == null
                 },
             )
         }
-        if (_state.value.fixedPlace == null && _state.value.layout?.continuous != true) dropFixedPlace()
+        if (_state.value.fixedZoom == null && _state.value.layout?.continuous != true) dropFixedPlace()
     }
 
     private fun dropFixedPlace() {
         fixedAreas.clear()
+        fixedPlace.clear()
+        savingOnTheWay?.cancel()
         shownPlace = null
+        drawnPlace = null
         shownPlacePage = null
     }
 
@@ -3257,7 +3293,10 @@ class ReaderViewModel(
         if (slide != null) return
         val frame = current ?: return
         val layout = session.layout.value ?: return
-        if (layout.continuous) return presentPlace()
+        if (layout.continuous) {
+            shownPlace?.let { presentPlace(it, settled = fixedPlace.atRest) }
+            return
+        }
         val page = frame.page
         if (page.generation != layout.generation) return
         val key = keyOf(page)

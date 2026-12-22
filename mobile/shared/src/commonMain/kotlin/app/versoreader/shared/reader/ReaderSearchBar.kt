@@ -20,11 +20,12 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.Layout
@@ -46,6 +47,8 @@ import app.versoreader.shared.core.SearchHitMark
 import app.versoreader.shared.core.SelectionRect
 import app.versoreader.shared.i18n.tr
 import app.versoreader.shared.ui.VersoIcons
+import kotlin.math.roundToInt
+import kotlinx.coroutines.flow.first
 
 private val FOLDED_MARGIN = 12.dp
 private val MATCH_GAP = 6.dp
@@ -56,6 +59,13 @@ internal fun searchBarHeight(fontScale: Float): Dp = maxOf(52f, 22f * fontScale 
 /** Whether any line of the opened match reaches below [barTop]. All in the same pixels. */
 internal fun matchUnderBar(match: List<SelectionRect>, barTop: Int): Boolean =
     match.any { it.y + it.height > barTop }
+
+/** The opened match's lines on the screen, where [shown] has their page now in Continuous. */
+internal fun matchOnScreen(mark: SearchHitMark, shown: FixedPlaceImage?, viewport: ReaderViewport): List<SelectionRect> =
+    markRects(mark, shown, viewport).map {
+        val (left, top) = it.left.roundToInt() to it.top.roundToInt()
+        SelectionRect(left, top, it.right.roundToInt() - left, it.bottom.roundToInt() - top)
+    }
 
 /**
  * Where the folded bar goes in [area]: at the bottom, at the end away from the
@@ -90,6 +100,7 @@ internal fun foldedBarSpot(match: List<SelectionRect>, area: IntRect, pill: IntS
 internal fun ReaderSearchBar(
     search: ReaderSearchUi,
     viewport: ReaderViewport,
+    fixedPlace: ContinuousPlace,
     onShowResults: () -> Unit,
     onPrevious: () -> Unit,
     onNext: () -> Unit,
@@ -108,11 +119,10 @@ internal fun ReaderSearchBar(
         ""
     }
     // The next match's place comes a moment after the tap. Until then the bar stays as it is.
-    val lastMark = remember { arrayOfNulls<SearchHitMark>(1) }
-    val mark = search.mark ?: lastMark[0]
-    SideEffect { lastMark[0] = mark }
-    val match = remember(mark, viewport) {
-        mark?.rects.orEmpty().map { it.copy(x = it.x + viewport.left, y = it.y + viewport.top) }
+    // In Continuous it is read once, when the page is there: the bar stays put while the page scrolls.
+    val match by produceState(emptyList<SelectionRect>(), search.mark, viewport) {
+        val mark = search.mark ?: return@produceState
+        value = snapshotFlow { matchOnScreen(mark, fixedPlace.shown, viewport) }.first { it.isNotEmpty() || !mark.ofPage }
     }
     var unfolded by remember(snapshot?.id, current) { mutableStateOf(false) }
     val barHeight = searchBarHeight(density.fontScale)

@@ -434,11 +434,19 @@ impl ReaderSession {
 
     /// The screen showed this place of Continuous area `area` (`FixedArea::id`):
     /// `page` leading, at `pan_x` of its horizontal travel and `pan_y` of its
-    /// slot. It is `presented` for Continuous pages, also while they move.
-    /// False, with nothing written, when part of what it shows isn't drawn.
-    pub fn presented_place(&self, area: u64, page: u32, pan_x: f32, pan_y: f32) -> Result<bool, MobileError> {
+    /// slot. It is `presented` for Continuous pages; `settled` when they are at
+    /// rest there. False, with nothing written, when part of what it shows isn't
+    /// drawn.
+    pub fn presented_place(
+        &self,
+        area: u64,
+        page: u32,
+        pan_x: f32,
+        pan_y: f32,
+        settled: bool,
+    ) -> Result<bool, MobileError> {
         self.with("ReaderSession::presented_place", |s| {
-            s.presented_place(area, page as usize, (pan_x, pan_y), Moment::now())
+            s.presented_place(area, page as usize, (pan_x, pan_y), settled, Moment::now())
         })
     }
 
@@ -565,17 +573,28 @@ impl ReaderSession {
         self.with("ReaderSession::commit_fixed_pinch", |s| s.commit_fixed_pinch(from_x, from_y, to_x, to_y, factor))
     }
 
-    /// Scrolls a Continuous fixed-page book by `(delta_x, delta_y)` viewport
-    /// pixels (positive `delta_y` scrolls forward/down). Coalesced in the book
-    /// thread; stops at the end until a separate forward pull after settling.
-    pub fn scroll_fixed(&self, delta_x: f32, delta_y: f32) -> Result<bool, MobileError> {
-        self.with("ReaderSession::scroll_fixed", |s| s.scroll_fixed(delta_x, delta_y, Moment::now()))
+    /// The screen moved the Continuous place it has as `place_id`
+    /// (`FixedViewport::place_id`) to page `page` at `(pan_x, pan_y)`, by
+    /// `(delta_x, delta_y)` pixels since the last time, positive down and
+    /// forward. Draws ahead of it. False once another place was set.
+    pub fn move_fixed_place(
+        &self,
+        place_id: u64,
+        page: u32,
+        pan_x: f32,
+        pan_y: f32,
+        delta_x: f32,
+        delta_y: f32,
+    ) -> Result<bool, MobileError> {
+        self.with("ReaderSession::move_fixed_place", |s| {
+            s.move_fixed_place(place_id, page as usize, (pan_x, pan_y), (delta_x, delta_y))
+        })
     }
 
-    /// Marks the end of a Continuous scroll gesture (finger lift / wheel idle),
-    /// arming the separate-forward-pull guard only when settled at the end.
-    pub fn settle_fixed_scroll(&self) -> Result<(), MobileError> {
-        self.with("ReaderSession::settle_fixed_scroll", |s| s.settle_fixed_scroll())
+    /// A pull past the end of a Continuous book, which opens Finish when it
+    /// was made from rest there. False otherwise.
+    pub fn pull_past_end(&self) -> Result<bool, MobileError> {
+        self.with("ReaderSession::pull_past_end", |s| s.pull_past_end(Moment::now()))
     }
 
     /// Sets this book's leave-notes-out-of-progress switch, saving it with the

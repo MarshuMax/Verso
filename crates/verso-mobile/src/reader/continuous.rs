@@ -2,25 +2,28 @@
 //!
 //! - **The place** is the leading page (`Session::target`) and the pan
 //!   (`FixedState::pan`): fractions of that page's horizontal travel and of its
-//!   slot (its height and the gap after it). Scrolling and steps move it at
-//!   once, over the pages the drawn area knows.
+//!   slot (its height and the gap after it). The screen moves it while a finger
+//!   or a fling does and only tells of it (`move_fixed_place`). Jumps, steps and
+//!   zooms set it here under a new `place_id`, which the screen then takes over;
+//!   a move from the place before is refused.
 //! - **The area** (`pdf::ContinuousArea`) is what `verso-book` draws: larger
 //!   than the screen, ahead in the direction of travel. A place inside it only
-//!   moves the drawing. One request is under way at a time; while it is, moves
-//!   only change the place, and its reply asks again for the latest one if that
-//!   runs out of the area. The pixels are handed over once (`area_pixels`), so
-//!   two buffers of a fixed size are all there ever are.
+//!   moves the drawing. One request is under way at a time, and its reply asks
+//!   again for the latest place if that runs out of the area. The pixels are
+//!   handed over once (`area_pixels`), so two buffers of a fixed size are all
+//!   there ever are.
 //! - **Presenting.** Nothing here saves or counts a place. The screen says which
-//!   place of which area it showed (`presented_place`), and only that one is
-//!   saved, timed and judged for the end of the book, and only when all of it
-//!   was drawn.
-//! - **The end.** Scrolling stops at the end of the last page; only a separate
-//!   forward pull after `settle_fixed_scroll` goes past it.
+//!   place of which area it showed (`presented_place`): once at rest, and now and
+//!   then on the way. Only that one is saved, timed and judged for the end of the
+//!   book, and only when all of it was drawn.
+//! - **The end.** Scrolling stops at the end of the last page. Only a pull made
+//!   from rest there (`pull_past_end`) goes past it.
 
 use std::sync::Arc;
 
 use verso_core::document::pdf::{self, ContinuousArea, ContinuousFrame, FixedFrame};
 use verso_core::document::thread::{Command, Page, PixelBuf};
+use verso_core::geom::Rect;
 use verso_core::gfx::ColorMode;
 use verso_core::stats::tracker::Moment;
 use verso_core::store::FixedOffset;
@@ -30,9 +33,9 @@ use super::types::{FixedArea, FixedAreaPage, ReaderEvent};
 use super::{Phase, Session};
 use crate::settings::FixedLayout;
 
-/// Forward pull past the end of the last page (in dp) required after settling
-/// at the end to open Finish.
-const END_PULL_DP: f32 = 80.0;
+/// The most the search bar takes at the bottom of the screen, with system text
+/// at twice its size (`searchBarHeight` in ReaderSearchBar.kt).
+const SEARCH_BAR_DP: f32 = 60.0;
 
 /// A leading page and pan.
 type Place = (usize, (f32, f32));
@@ -52,12 +55,10 @@ struct DrawnArea {
 struct Request {
     id: u64,
     zoom_id: u64,
-    /// `ContinuousState::moves` when it was sent.
-    moves: u64,
+    /// `ContinuousState::place_id` when it was sent.
+    place_id: u64,
     place: Place,
     travel: (f32, f32),
-    /// The scroll past the known pages it was asked to resolve.
-    overflow: f32,
 }
 
 /// What the screen showed last.
@@ -78,9 +79,11 @@ pub(super) struct ContinuousState {
     next_id: u64,
     /// Grows with each change of fit or zoom, which no older area suits.
     zoom_id: u64,
-    /// Grows when the place is set rather than scrolled, so that a request
-    /// still under way doesn't move it.
-    moves: u64,
+    /// Grows when the place is set here rather than moved by the screen, which
+    /// owns it from there on.
+    place_id: u64,
+    /// The last one the screen was told of.
+    told: Option<u64>,
     /// The last direction of travel, by its signs.
     travel: (f32, f32),
     /// How far the finger has gone back against `travel`.
@@ -90,26 +93,20 @@ pub(super) struct ContinuousState {
     presented: Option<Presented>,
     /// The page last reported as failed.
     failed: Option<usize>,
-    /// Vertical scroll past the known pages, not resolved yet.
-    pub(super) pending: f32,
     /// The place is at the end of the last page.
     pub(super) at_end: bool,
-    /// True only after settling at the end, so that a separate pull opens Finish.
-    pub(super) end_armed: bool,
-    /// How far that pull has come, in pixels.
-    end_pull: f32,
+    /// The screen came to rest there, so that a pull goes past it.
+    end_armed: bool,
 }
 
 impl ContinuousState {
-    /// The place is set anew: scrolls not resolved yet don't move it.
+    /// The place is set anew: moves from the one before no longer count.
     pub(super) fn place_set(&mut self) {
-        self.moves += 1;
-        self.pending = 0.0;
+        self.place_id += 1;
         self.travel = (0.0, 0.0);
         self.back = (0.0, 0.0);
         self.at_end = false;
         self.end_armed = false;
-        self.end_pull = 0.0;
     }
 
     /// Nothing drawn for the layout before counts any more.
@@ -162,9 +159,10 @@ impl ContinuousState {
         self.next_id
     }
 
+    /// The height of a slot in the latest area.
     #[cfg(test)]
-    pub(super) fn forget_area(&mut self) {
-        self.area = None;
+    pub(super) fn slot(&self) -> f32 {
+        self.area.as_ref().map_or(1.0, |a| a.area.pages[0].slot)
     }
 }
 
@@ -207,10 +205,6 @@ impl Session {
 
     pub(super) fn continuous_gap_px(&self) -> f32 {
         (pdf::CONTINUOUS_GAP_DP * self.screen.dpi.max(1) as f32 / 160.0).round().max(1.0)
-    }
-
-    fn end_pull_threshold_px(&self) -> f32 {
-        (END_PULL_DP * self.screen.dpi.max(1) as f32 / 160.0).max(24.0)
     }
 
     /// Page metadata for `presented`, whose pixels are the area's.
@@ -256,9 +250,9 @@ impl Session {
         self.current_area()?.area.page(self.target.0).map(|p| p.frame)
     }
 
-    /// The zoom of the current area, for Kotlin to match places to it.
-    pub(super) fn continuous_zoom_id(&self) -> u64 {
-        self.continuous.zoom_id
+    /// The place's id, and the zoom of the areas that can show it.
+    pub(super) fn continuous_ids(&self) -> (u64, u64) {
+        (self.continuous.place_id, self.continuous.zoom_id)
     }
 
     /// The most `pan.1` may be on `frame`'s page.
@@ -300,19 +294,19 @@ impl Session {
         let page = self.target.0;
         let max = self.continuous_max_pan(&frame);
         self.fixed_state.pan.1 = self.fixed_state.pan.1.clamp(0.0, max);
-        self.continuous.at_end = page + 1 >= self.pages
-            && (max - self.fixed_state.pan.1) * frame.dy <= 1.0
-            && self.continuous.pending == 0.0;
+        self.continuous.at_end = page + 1 >= self.pages && (max - self.fixed_state.pan.1) * frame.dy <= 1.0;
         if !self.continuous.at_end {
             self.continuous.end_armed = false;
-            self.continuous.end_pull = 0.0;
         }
         let generation = self.cache.generation;
         let turned = self.announced.replace((generation, page, 0)) != Some((generation, page, 0));
         self.target_share = self.share_of_page(page);
         self.anchor = pdf::position(page, 0);
         self.anchor_progress = pdf::page_progress(page, self.pages);
-        self.announce_fixed_viewport();
+        // The screen knows of its own moves; a new page may have another size.
+        if self.continuous.told.replace(self.continuous.place_id) != Some(self.continuous.place_id) || turned {
+            self.announce_fixed_viewport();
+        }
         if std::mem::take(&mut self.continuous.page_owed) || turned {
             self.next_revision += 1;
             self.revisions.insert((generation, page, 0), self.next_revision);
@@ -334,9 +328,7 @@ impl Session {
             return;
         }
         let (page, pan) = self.place();
-        if state.pending == 0.0
-            && let Some(drawn) = self.current_area()
-        {
+        if let Some(drawn) = self.current_area() {
             // The screen takes the last one before the next is worth drawing.
             let waiting = drawn.pixels.is_some() && drawn.area.covers(page, pan);
             if waiting || !drawn.area.runs_out(page, pan, state.travel) {
@@ -355,10 +347,9 @@ impl Session {
         let request = Request {
             id: state.next_id,
             zoom_id: state.zoom_id,
-            moves: state.moves,
+            place_id: state.place_id,
             place,
             travel: state.travel,
-            overflow: state.pending,
         };
         state.request = Some(request);
         // Pixels nobody took are too old now: the next area goes into their buffer.
@@ -373,7 +364,6 @@ impl Session {
             zoom_percent,
             pan_x: place.1.0.clamp(0.0, 1.0),
             pan_y: place.1.1.clamp(0.0, 1.0),
-            scroll_delta_y: request.overflow,
             travel: request.travel,
             gap_px,
             max_bytes: self.thread.area_budget(),
@@ -381,8 +371,8 @@ impl Session {
         });
     }
 
-    /// Takes the drawn area, moves on by what scrolled meanwhile, and asks for
-    /// the next one if the latest place already runs out of this.
+    /// Takes the drawn area, and asks for the next one if the latest place
+    /// already runs out of this.
     pub(super) fn receive_fixed_continuous(
         &mut self,
         generation: u64,
@@ -400,18 +390,13 @@ impl Session {
         if request.zoom_id != self.continuous.zoom_id {
             return self.draw_continuous();
         }
-        if request.moves == self.continuous.moves {
-            if request.overflow != 0.0 {
-                self.continuous.pending -= request.overflow;
-                self.target = (frame.leading, 0);
-                self.fixed_state.pan.1 = frame.pan_y;
-            } else if request.place == self.place() {
-                self.target = (frame.leading, 0);
-                self.fixed_state.pan = (frame.pan_x, frame.pan_y);
-            }
+        if request.place_id == self.continuous.place_id && request.place == self.place() {
+            // Kept inside the book.
+            self.target = (frame.leading, 0);
+            self.fixed_state.pan = (frame.pan_x, frame.pan_y);
         }
         if frame.area.page(self.target.0).is_none() {
-            // Drawn for a place the reader has jumped away from.
+            // Drawn for a place the reader has left by now.
             return self.draw_continuous();
         }
         let area = DrawnArea {
@@ -432,7 +417,6 @@ impl Session {
                 self.events.push(ReaderEvent::PageFailed { page: page as u32, detail });
             }
         }
-        self.resolve_scroll();
         self.place_moved();
         // After its place, which Kotlin needs to show it.
         self.events.push(ReaderEvent::FixedArea { area: described });
@@ -474,6 +458,7 @@ impl Session {
             view_height: area.viewport.h,
             margin_color: gray(margin),
             gap_color: gray(gap),
+            book_pages: self.pages as u32,
             pages: area
                 .pages
                 .iter()
@@ -504,105 +489,75 @@ impl Session {
         Some(Arc::new(AreaPixels { width, height, pixels }))
     }
 
-    /// Scrolls by `(delta_x, delta_y)` viewport pixels, positive down and
-    /// forward. Stops at the end; only a separate forward pull after
-    /// `settle_fixed_scroll` goes past it.
-    pub(super) fn scroll_fixed(&mut self, delta_x: f32, delta_y: f32, at: Moment) -> bool {
-        if !self.is_fixed_continuous() || !self.laid_out() {
+    /// Moves the place so that `hit`, in 10,000ths of page `page`, is in the
+    /// view, a third down it: a jump goes only to the page's top. The search bar
+    /// lies over the end of the view, so a hit there counts as outside.
+    pub(super) fn show_on_page(&mut self, page: usize, hit: Rect) {
+        let Some(view) = self.current_area().map(|a| a.area.viewport) else { return };
+        let Some(frame) = self.continuous_frame().filter(|_| page == self.target.0) else { return };
+        let of = |share: i32, size: f32| share as f32 / 10_000.0 * size;
+        let (left, right) = (of(hit.x, frame.wide), of(hit.x + hit.w, frame.wide));
+        let (top, bottom) = (of(hit.y, frame.tall), of(hit.y + hit.h, frame.tall));
+        let (w, h) = (view.w as f32, view.h as f32);
+        let bar = (SEARCH_BAR_DP * self.screen.dpi.max(1) as f32 / 160.0).min(h / 3.0);
+        let mut pan = self.fixed_state.pan;
+        let (x, y) = (pan.0 * frame.dx, pan.1 * frame.dy);
+        if frame.dx > 0.5 && (left < x || right > x + w) {
+            pan.0 = (((left + right - w) / 2.0) / frame.dx).clamp(0.0, 1.0);
+        }
+        if frame.dy > 0.0 && (top < y || bottom > y + h - bar) {
+            pan.1 = ((top - h / 3.0) / frame.dy).clamp(0.0, 1.0);
+        }
+        if pan != self.fixed_state.pan {
+            self.fixed_state.pan = pan;
+            self.fixed_state.pan_set = true;
+            self.show_continuous(false);
+        }
+    }
+
+    /// The screen moved the place it took over as `place_id` to `page` and
+    /// `pan`, by `(dx, dy)` pixels since the last time, positive down and
+    /// forward. False, with nothing changed, once the place was set anew.
+    pub(super) fn move_fixed_place(
+        &mut self,
+        place_id: u64,
+        page: usize,
+        pan: (f32, f32),
+        (dx, dy): (f32, f32),
+    ) -> bool {
+        if !self.is_fixed_continuous()
+            || !self.laid_out()
+            || place_id != self.continuous.place_id
+            || page >= self.pages
+            || ![pan.0, pan.1, dx, dy].iter().all(|v| v.is_finite())
+        {
             return false;
         }
-        let finite = |v: f32| if v.is_finite() { v } else { 0.0 };
-        let (dx, dy) = (finite(delta_x), finite(delta_y));
-        let was_at_end = self.continuous.at_end;
         self.continuous.turn_travel((dx, dy), self.screen.height as f32 / 64.0);
-        if let Some(frame) = self.continuous_frame().filter(|f| f.dx > 0.5) {
-            self.fixed_state.pan.0 = (self.fixed_state.pan.0 + dx / frame.dx).clamp(0.0, 1.0);
-        }
-        // Pulling at the end moves nothing, so it isn't reading onto it.
+        // Moving sideways at the end isn't reading onto it.
         if dy < 0.0 {
             self.fixed_state.advance = None;
-            self.continuous.end_armed = false;
-            self.continuous.end_pull = 0.0;
-        } else if dy > 0.0 && !was_at_end {
+        } else if dy > 0.0 && !self.continuous.at_end {
             self.fixed_state.advance = Some(Advance::Scroll);
         }
-        self.continuous.pending += dy;
-        // A request resolving a scroll says where it ends; this goes on from there.
-        let resolving = self.continuous.request.is_some_and(|r| r.overflow != 0.0 && r.moves == self.continuous.moves);
-        let past_end = if resolving { 0.0 } else { self.resolve_scroll() };
+        self.target = (page, 0);
+        self.fixed_state.pan = (pan.0.clamp(0.0, 1.0), pan.1.clamp(0.0, 1.0));
+        self.fixed_state.pan_set = true;
         self.place_moved();
-        if self.continuous.end_armed && past_end > 0.0 {
-            self.continuous.end_pull += past_end;
-            if self.continuous.end_pull >= self.end_pull_threshold_px() {
-                self.finish_fixed_end(at);
-                return true;
-            }
-        }
         self.draw_continuous();
         true
     }
 
-    /// Moves the place by the pending scroll over the pages the area knows,
-    /// and leaves what goes past them pending for `verso-book`. Returns how far
-    /// it went past the end of the book.
-    fn resolve_scroll(&mut self) -> f32 {
-        let Some(drawn) = self.current_area() else { return 0.0 };
-        let (area, last) = (&drawn.area, self.pages.saturating_sub(1));
-        let mut leading = self.target.0;
-        let Some(mut page) = area.page(leading) else { return 0.0 };
-        let (mut pending, mut past_end) = (0.0, 0.0);
-        let mut y = self.fixed_state.pan.1.clamp(0.0, 1.0) * page.slot + self.continuous.pending;
-        while y >= page.slot && leading < last {
-            let Some(next) = area.page(leading + 1) else {
-                (pending, y) = (y - page.slot, page.slot);
-                break;
-            };
-            y -= page.slot;
-            (leading, page) = (leading + 1, next);
+    /// A pull past the end of the last page, long enough to be meant and made
+    /// from rest there. False when the screen hadn't come to rest at the end.
+    pub(super) fn pull_past_end(&mut self, at: Moment) -> bool {
+        if !std::mem::take(&mut self.continuous.end_armed) || !self.is_fixed_continuous() {
+            return false;
         }
-        while y < 0.0 && leading > 0 {
-            let Some(previous) = area.page(leading - 1) else {
-                (pending, y) = (y, 0.0);
-                break;
-            };
-            y += previous.slot;
-            (leading, page) = (leading - 1, previous);
-        }
-        if leading == last {
-            let end = (page.frame.tall - area.viewport.h as f32).max(0.0);
-            past_end = (y - end).max(0.0);
-            y = y.min(end);
-        }
-        let pan_y = (y / page.slot).clamp(0.0, 1.0);
-        self.target = (leading, 0);
-        self.fixed_state.pan.1 = pan_y;
-        self.fixed_state.pan_set = true;
-        self.continuous.pending = pending;
-        past_end
-    }
-
-    /// Marks the end of a scroll gesture, arming the pull that opens Finish if
-    /// and only if it settled at the end of the last page.
-    pub(super) fn settle_fixed_scroll(&mut self) {
-        if !self.is_fixed_continuous() {
-            return;
-        }
-        self.continuous.end_pull = 0.0;
-        if self.continuous.end_armed != self.continuous.at_end {
-            self.continuous.end_armed = self.continuous.at_end;
-            self.announce_fixed_viewport();
-        }
-    }
-
-    /// A separate forward pull at the end went past it.
-    fn finish_fixed_end(&mut self, at: Moment) {
-        self.continuous.end_armed = false;
-        self.continuous.end_pull = 0.0;
-        self.announce_fixed_viewport();
-        // As with turns, one made before the end is on the screen lets it show.
         if self.continuous_end_shown() && self.ends_at(self.target.0) {
             self.reach_end(at.unix);
         }
+        true
     }
 
     /// Whether the screen shows the end of the last page, and the place is there.
@@ -620,8 +575,9 @@ impl Session {
     /// The screen showed this place of area `id`: the one way a Continuous
     /// place is saved or counted. False, with nothing written, for an area of
     /// an old layout or one long replaced, and while part of what the place
-    /// shows isn't drawn.
-    pub(super) fn presented_place(&mut self, id: u64, page: usize, pan: (f32, f32), at: Moment) -> bool {
+    /// shows isn't drawn. `settled`: the screen is at rest there, so its text is
+    /// read, and a pull at the end goes past it.
+    pub(super) fn presented_place(&mut self, id: u64, page: usize, pan: (f32, f32), settled: bool, at: Moment) -> bool {
         if self.phase != Phase::Open || !self.is_fixed_continuous() || !(pan.0.is_finite() && pan.1.is_finite()) {
             return false;
         }
@@ -637,6 +593,8 @@ impl Session {
                 .is_some_and(|p| pan.1 * p.slot >= (p.frame.tall - drawn.area.viewport.h as f32).max(0.0) - 1.0);
         let generation = drawn.generation;
         self.continuous.presented = Some(Presented { generation, place: (page, pan), at_end });
-        self.page_presented(generation, page, 0, at)
+        let presented = self.page_presented(generation, page, 0, settled, at);
+        self.continuous.end_armed = settled && presented && self.continuous.at_end && self.continuous_end_shown();
+        presented
     }
 }

@@ -266,6 +266,8 @@ fun App(
                     // front: the reader would come back still previewing.
                     LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
                         settingsViewModel.endTextPreview()
+                        // Before the app's own flush, which saves what was shown until then.
+                        readerViewModel.leavePlace()
                     }
                     val dictionariesViewModel: DictionariesViewModel = viewModel(
                         key = "dictionaries:$coreKey",
@@ -410,8 +412,6 @@ fun App(
                             onFixedPan = readerViewModel::setFixedPan,
                             onFixedDoubleTap = readerViewModel::doubleTapFixed,
                             onFixedPinchCommit = readerViewModel::commitFixedPinch,
-                            onFixedScroll = readerViewModel::scrollFixed,
-                            onFixedScrollSettle = readerViewModel::settleFixedScroll,
                             onFixedFrame = readerViewModel::onFixedFrame,
                             onMore = readerViewModel::openMore,
                             onDirection = readerViewModel::openDirection,
@@ -916,6 +916,7 @@ fun App(
                                                     state = readerState,
                                                     annotations = annotationState,
                                                     viewport = viewport,
+                                                    fixedPlace = readerViewModel.fixedPlace,
                                                     actions = readerActions,
                                                     display = readerDisplay,
                                                     limits = readerLimits,

@@ -834,8 +834,8 @@ impl ContinuousArea {
     }
 }
 
-/// One Continuous drawing: the place it was drawn for, once scrolled and kept
-/// inside the book, and what it holds.
+/// One Continuous drawing: the place it was drawn for, once kept inside the
+/// book, and what it holds.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ContinuousFrame {
     pub leading: usize,
@@ -1355,6 +1355,23 @@ fn part_rects(part: &Part, boxes: &[[f32; 4]]) -> Vec<Rect> {
             let (right, bottom) = (px(x1, f32::ceil) - part.src.x, px(y1, f32::ceil) - part.src.y);
             Rect::new(left, top, right - left, bottom - top).intersect(&frame)
         })
+        .collect()
+}
+
+/// The same in 10,000ths of the page's width and height, as cropped to `crop`.
+fn page_shares((w, h): (f32, f32), crop: Option<CropBox>, boxes: &[[f32; 4]]) -> Vec<Rect> {
+    let b = crop.unwrap_or(CropBox { left: 0.0, top: 0.0, right: 1.0, bottom: 1.0 });
+    let share = |v: f32, size: f32, from: f32, to: f32| {
+        ((v / size - from) / (to - from) * 10_000.0).round().clamp(0.0, 10_000.0) as i32
+    };
+    boxes
+        .iter()
+        .map(|&[x0, y0, x1, y1]| {
+            let (left, top) = (share(x0, w, b.left, b.right), share(y0, h, b.top, b.bottom));
+            let (right, bottom) = (share(x1, w, b.left, b.right), share(y1, h, b.top, b.bottom));
+            Rect::new(left, top, right - left, bottom - top)
+        })
+        .filter(|r| r.w > 0 && r.h > 0)
         .collect()
 }
 
@@ -2212,9 +2229,17 @@ impl PdfDocument {
     /// A search hit's rectangles (`boxes`, page points) on screen, over the
     /// part `at` names (its page's first when the part no longer exists),
     /// mapped through the crop, scale and part.
+    ///
+    /// Continuous pages have no place on the screen of their own: there the
+    /// rects are in 10,000ths of the page's width and height, as cropped.
     pub fn hit_rects(&mut self, at: &Position, boxes: &[[f32; 4]]) -> Result<Vec<Rect>> {
         let (page, part) =
             parse_position(at).filter(|(page, _)| *page < self.pages).context("The page is no longer in the book.")?;
+        if self.view.continuous {
+            let (w, h) = self.size(page)?;
+            let crop = self.crop(page).filter(|b| b.valid());
+            return Ok(page_shares((w, h), crop, boxes));
+        }
         let parts = self.parts(page)?;
         let part = parts.get(part).or(parts.first()).context("page without parts")?;
         let (x, y) = (self.viewport.x + part.at.x, self.viewport.y + part.at.y);
@@ -2302,8 +2327,8 @@ impl PdfDocument {
 
     /// Draws the pages around a place for Continuous mode, more than the
     /// screen shows and ahead in the direction of `travel`, from the start of
-    /// `out` with rows of the area's width. The place is `leading` and `pan`
-    /// after any `scroll_delta_y`. Only the pages' own pixels are written: what
+    /// `out` with rows of the area's width. The place is `leading` and `pan`,
+    /// kept inside the book. Only the pages' own pixels are written: what
     /// is around them is the reader's to fill. A page that fails is left blank.
     #[allow(clippy::too_many_arguments)]
     pub fn draw_fixed_continuous(
@@ -2312,7 +2337,6 @@ impl PdfDocument {
         view: View,
         zoom_percent: u16,
         pan: (f32, f32),
-        scroll_delta_y: f32,
         travel: (f32, f32),
         gap_px: f32,
         out: &mut [u8],
@@ -2329,9 +2353,8 @@ impl PdfDocument {
             let (size, crop) = size_of(doc, p);
             fixed_page_metrics(p, size, crop, view, zoom_percent, gap_px, vp)
         };
-        // Also keeps a place past the last page's bottom inside the book.
-        let (leading, pan_y, ..) =
-            scroll_continuous(leading, pan_y, scroll_delta_y, pages, vp.1, |p| metrics_of(self, p));
+        // Keeps a place past the last page's bottom inside the book.
+        let (leading, pan_y, ..) = scroll_continuous(leading, pan_y, 0.0, pages, vp.1, |p| metrics_of(self, p));
         let area = continuous_area(leading, (pan_x, pan_y), travel, pages, self.viewport, out.len() / n, |p| {
             let slot = metrics_of(self, p).slot;
             let (size, crop) = size_of(self, p);
@@ -3424,6 +3447,16 @@ mod tests {
             let around = Rect { x: r.x - 40, y: r.y - 40, w: r.w + 80, h: r.h + 80 };
             assert!(ink(r) > 0 && ink(r) == ink(around), "{view:?}: {r:?} is off the number");
         }
+    }
+
+    #[test]
+    fn hit_shares_follow_the_crop() {
+        let boxes = [[60.0, 84.0, 120.0, 168.0], [0.0, 0.0, 10.0, 10.0]];
+        let size = (600.0, 840.0);
+        assert_eq!(page_shares(size, None, &boxes)[0], Rect::new(1000, 1000, 1000, 1000));
+        // What the crop leaves out has no rect.
+        let crop = CropBox { left: 0.1, top: 0.1, right: 0.6, bottom: 0.35 };
+        assert_eq!(page_shares(size, Some(crop), &boxes), [Rect::new(0, 0, 2000, 4000)]);
     }
 
     #[test]

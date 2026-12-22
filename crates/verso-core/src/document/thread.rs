@@ -236,8 +236,7 @@ pub enum Command {
     },
     /// Draws an area larger than the screen for Continuous fixed pages, around
     /// `leading` and fractional `(pan_x, pan_y)` and ahead in the direction of
-    /// `travel` (`pdf::ContinuousArea`). `scroll_delta_y` is what the reader
-    /// couldn't place itself, past the pages it knows. The reader sends one at
+    /// `travel` (`pdf::ContinuousArea`). The reader sends one at
     /// a time, so at most two area buffers of up to `max_bytes` exist: one
     /// here, one it holds. `ContinuousFailed` answers when it can't be drawn.
     FixedContinuous {
@@ -248,7 +247,6 @@ pub enum Command {
         zoom_percent: u16,
         pan_x: f32,
         pan_y: f32,
-        scroll_delta_y: f32,
         travel: (f32, f32),
         gap_px: f32,
         max_bytes: usize,
@@ -1212,7 +1210,6 @@ impl EngineLoop {
                 zoom_percent,
                 pan_x,
                 pan_y,
-                scroll_delta_y,
                 travel,
                 gap_px,
                 max_bytes,
@@ -1238,7 +1235,6 @@ impl EngineLoop {
                         view,
                         zoom_percent,
                         (pan_x, pan_y),
-                        scroll_delta_y,
                         travel,
                         gap_px,
                         pixels.as_mut_slice(),

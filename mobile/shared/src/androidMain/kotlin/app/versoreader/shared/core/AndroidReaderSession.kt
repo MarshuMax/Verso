@@ -123,17 +123,17 @@ internal class AndroidReaderSession(
     override fun commitFixedPinch(fromX: Float, fromY: Float, toX: Float, toY: Float, factor: Float) =
         run("commit_fixed_pinch") { it.commitFixedPinch(fromX, fromY, toX, toY, factor) }
 
-    override fun scrollFixed(deltaX: Float, deltaY: Float) =
-        run("scroll_fixed") { it.scrollFixed(deltaX, deltaY) }
+    override fun moveFixedPlace(placeId: Long, page: Int, panX: Float, panY: Float, dx: Float, dy: Float) =
+        run("move_fixed_place") { it.moveFixedPlace(placeId.toULong(), page.toUInt(), panX, panY, dx, dy) }
 
-    override fun settleFixedScroll() =
-        run("settle_fixed_scroll") { it.settleFixedScroll() }
+    override fun pullPastEnd() =
+        run("pull_past_end") { it.pullPastEnd() }
 
     override suspend fun areaPixels(area: Long): AreaPixels? =
         ask("area_pixels", null) { session -> session.areaPixels(area.toULong())?.let(::BridgeAreaPixels) }
 
-    override suspend fun presentedPlace(area: Long, page: Int, panX: Float, panY: Float): Boolean =
-        ask("presented_place", false) { it.presentedPlace(area.toULong(), page.toUInt(), panX, panY) }
+    override suspend fun presentedPlace(area: Long, page: Int, panX: Float, panY: Float, settled: Boolean): Boolean =
+        ask("presented_place", false) { it.presentedPlace(area.toULong(), page.toUInt(), panX, panY, settled) }
 
     override fun trimMemory() = run("trim_memory") { it.trimMemory() }
 
@@ -452,8 +452,7 @@ private fun RustFixedViewport.toModel() = FixedViewport(
     drawHeight = drawHeight,
     continuous = continuous,
     slotHeight = slotHeight,
-    atEnd = atEnd,
-    endArmed = endArmed,
+    placeId = placeId.toLong(),
     zoomId = zoomId.toLong(),
 )
 
@@ -469,6 +468,7 @@ private fun RustFixedArea.toModel() = FixedArea(
     viewHeight = viewHeight,
     marginColor = marginColor.toLong(),
     gapColor = gapColor.toLong(),
+    bookPages = bookPages.toInt(),
     pages = pages.map {
         FixedAreaPage(
             page = it.page.toInt(),
@@ -721,6 +721,7 @@ private fun uniffi.verso_mobile.SearchHitMark.toModel() = SearchHitMark(
     page = page.toInt(),
     part = part.toInt(),
     rects = rects.map { it.toModel() },
+    ofPage = ofPage,
 )
 
 private fun uniffi.verso_mobile.ReaderFootnote.toModel() = ReaderFootnote(

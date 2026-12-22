@@ -174,24 +174,23 @@ fn layouts_coalesce_without_discarding_navigation() {
         Some(Command::Page { number: 2, dark: true, .. })
     ));
 
-    // The latest Continuous scroll already carries what the older ones asked for.
-    let scroll = |request_id, scroll_delta_y| Command::FixedContinuous {
+    // The latest Continuous place is the only one worth drawing.
+    let area = |request_id, pan_y| Command::FixedContinuous {
         generation: 2,
         request_id,
         leading: 0,
         view: pdf::View::Width,
         zoom_percent: 100,
         pan_x: 0.0,
-        pan_y: 1.0,
-        scroll_delta_y,
+        pan_y,
         travel: (0.0, 1.0),
         gap_px: 8.0,
         max_bytes: 1 << 20,
         dark: false,
     };
-    tx.send(scroll(2, 500.0)).unwrap();
-    let latest = coalesce(scroll(1, 300.0), &rx, &mut pending, false);
-    assert!(matches!(latest, Some(Command::FixedContinuous { request_id: 2, scroll_delta_y: 500.0, .. })));
+    tx.send(area(2, 0.5)).unwrap();
+    let latest = coalesce(area(1, 0.3), &rx, &mut pending, false);
+    assert!(matches!(latest, Some(Command::FixedContinuous { request_id: 2, pan_y: 0.5, .. })));
 }
 #[test]
 fn prefetches_yield_to_turns_and_to_commands_behind_them() {

@@ -268,7 +268,7 @@ pub enum SelectionQuery {
     Range(TextRange),
     Geometry(TextRange),
     /// A PDF search hit's rectangles (page points) on the part `at` names;
-    /// answered with their screen rects only.
+    /// answered with their rects only (`PdfDocument::hit_rects`).
     Boxes {
         at: Position,
         boxes: Vec<[f32; 4]>,
