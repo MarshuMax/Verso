@@ -683,6 +683,8 @@ pub struct PhoneSettings {
     pub show_reading_stats: bool,
     /// Library group previews: a mosaic of covers or a stack.
     pub collection_previews: CollectionPreviews,
+    /// Stretch covers to fill their frame, without margins.
+    pub stretch_covers: bool,
     /// Show series numbers from metadata on Library covers and lists.
     pub series_badges: bool,
     /// Show non-EPUB formats on Library covers and lists.
@@ -960,6 +962,7 @@ pub(crate) struct SettingsFile {
     pub first_launch_done: bool,
     pub show_reading_stats: bool,
     pub collection_previews: CollectionPreviews,
+    pub stretch_covers: bool,
     pub series_badges: bool,
     pub format_badges: bool,
     pub bookmark_corner: bool,
@@ -1047,6 +1050,7 @@ impl Default for SettingsFile {
             first_launch_done: false,
             show_reading_stats: true,
             collection_previews: CollectionPreviews::Mosaics,
+            stretch_covers: false,
             series_badges: true,
             format_badges: true,
             bookmark_corner: true,
@@ -1143,6 +1147,7 @@ impl From<&SettingsFile> for PhoneSettings {
             first_launch_done: settings.first_launch_done,
             show_reading_stats: settings.show_reading_stats,
             collection_previews: settings.collection_previews,
+            stretch_covers: settings.stretch_covers,
             series_badges: settings.series_badges,
             format_badges: settings.format_badges,
             bookmark_corner: settings.bookmark_corner,
@@ -1185,6 +1190,7 @@ impl SettingsFile {
         self.first_launch_done = settings.first_launch_done;
         self.show_reading_stats = settings.show_reading_stats;
         self.collection_previews = settings.collection_previews;
+        self.stretch_covers = settings.stretch_covers;
         self.series_badges = settings.series_badges;
         self.format_badges = settings.format_badges;
         self.bookmark_corner = settings.bookmark_corner;
@@ -1214,7 +1220,7 @@ const MAX_PAGE_CHARS: u32 = 5_000;
 const BRIGHTNESS: Steps = Steps::new(25, 100, 1);
 const MAX_BRIGHTNESS: u32 = BRIGHTNESS.max as u32;
 
-const KNOWN_KEYS: [&str; 34] = [
+const KNOWN_KEYS: [&str; 35] = [
     "typography",
     "page_layout",
     "brightness",
@@ -1228,6 +1234,7 @@ const KNOWN_KEYS: [&str; 34] = [
     "first_launch_done",
     "show_reading_stats",
     "collection_previews",
+    "stretch_covers",
     "series_badges",
     "format_badges",
     "bookmark_corner",
@@ -1305,6 +1312,9 @@ pub(crate) fn read_settings(path: &std::path::Path) -> anyhow::Result<SettingsFi
                     }
                     "collection_previews" => {
                         serde_json::from_value(value.clone()).map(|v| settings.collection_previews = v).is_ok()
+                    }
+                    "stretch_covers" => {
+                        serde_json::from_value(value.clone()).map(|v| settings.stretch_covers = v).is_ok()
                     }
                     "series_badges" => {
                         serde_json::from_value(value.clone()).map(|v| settings.series_badges = v).is_ok()
@@ -1558,7 +1568,7 @@ fn core_config(paths: &CorePaths, settings: &SettingsFile, logins: &SyncLogins) 
         // The phone imports books explicitly; every imported text file should
         // be listed, while the ignored names (README, LICENSE…) stay hidden.
         text_files: TextFiles { show: true, min_kb: 0 },
-        stretch_covers: false,
+        stretch_covers: settings.stretch_covers,
         catalog_folder: None,
         progress_sync: SyncConfig { username, key, readest, ..settings.progress_sync.clone() },
         online: Default::default(),

@@ -467,6 +467,7 @@ class SettingsViewModel(
     fun onToggle(rowId: String, value: Boolean) {
         when (rowId) {
             SettingIds.ShowReadingStats -> setShowReadingStats(value)
+            SettingIds.StretchCovers -> setStretchCovers(value)
             SettingIds.SeriesBadges -> setSeriesBadges(value)
             SettingIds.FormatBadges -> setFormatBadges(value)
             SettingIds.BookmarkCorner -> setBookmarkCorner(value)
@@ -494,6 +495,8 @@ class SettingsViewModel(
     fun setTranslateLanguage(value: String) = edit { it.copy(translateLanguage = value) }
 
     fun setTranslateProvider(value: TranslationProvider) = edit { it.copy(translateProvider = value) }
+
+    fun setStretchCovers(value: Boolean) = edit { it.copy(stretchCovers = value) }
 
     fun setSeriesBadges(value: Boolean) = edit { it.copy(seriesBadges = value) }
 
