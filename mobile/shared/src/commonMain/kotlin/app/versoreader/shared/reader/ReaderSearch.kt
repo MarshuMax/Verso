@@ -2,9 +2,7 @@ package app.versoreader.shared.reader
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -15,7 +13,6 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -23,7 +20,6 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -32,7 +28,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -45,9 +40,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -281,96 +274,4 @@ private fun SearchResultRow(match: SearchMatch, current: Boolean, onClick: () ->
         )
     }
     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
-}
-
-/** True when the opened match's lines would sit under the slim bar at the top. */
-internal fun markUnderTopBar(mark: SearchHitMark?, barHeightPx: Float): Boolean {
-    if (mark == null) return false
-    return mark.rects.any { it.y < barHeightPx && it.y + it.height > 0 }
-}
-
-/** The slim bar over the page while visiting search hits. */
-@Composable
-internal fun BoxScope.ReaderSearchBar(
-    search: ReaderSearchUi,
-    viewport: ReaderViewport,
-    onShowResults: () -> Unit,
-    onPrevious: () -> Unit,
-    onNext: () -> Unit,
-    onClose: () -> Unit,
-) {
-    val density = LocalDensity.current
-    val startInset = with(density) { viewport.startInset(LocalLayoutDirection.current).toDp() }
-    val endInset = with(density) { viewport.endInset(LocalLayoutDirection.current).toDp() }
-    val topInset = with(density) { viewport.top.toDp() }
-    val bottomInset = with(density) { viewport.bottom.toDp() }
-    val barHeightPx = with(density) { 52.dp.toPx() }
-    val atBottom = markUnderTopBar(search.mark, barHeightPx)
-    val snapshot = search.snapshot
-    val total = snapshot?.matches?.size ?: 0
-    val current = search.current
-    val canPrevious = current != null && current > 0
-    val canNext = current != null && snapshot != null && current + 1 < total
-    val counter = if (current != null && current in 0 until total) {
-        tr("reader-search-counter", mapOf("current" to (current + 1).toString(), "total" to total.toString()))
-    } else {
-        ""
-    }
-    Surface(
-        modifier = Modifier
-            .align(if (atBottom) Alignment.BottomCenter else Alignment.TopCenter)
-            .fillMaxWidth()
-            .blockPointerInput(),
-        color = MaterialTheme.colorScheme.surface,
-        tonalElevation = 3.dp,
-        shadowElevation = 6.dp,
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(
-                    top = if (atBottom) 0.dp else topInset,
-                    bottom = if (atBottom) bottomInset else 0.dp,
-                    start = startInset,
-                    end = endInset,
-                )
-                .height(52.dp)
-                .padding(horizontal = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            TextButton(
-                onClick = onShowResults,
-                enabled = current != null && total > 0,
-                shape = RoundedCornerShape(50),
-                colors = ButtonDefaults.textButtonColors(
-                    containerColor = MaterialTheme.colorScheme.primaryContainer,
-                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                ),
-                contentPadding = PaddingValues(horizontal = 14.dp),
-                modifier = Modifier.height(40.dp),
-            ) {
-                Icon(
-                    VersoIcons.List,
-                    contentDescription = tr("reader-search-all-results"),
-                    modifier = Modifier.size(18.dp),
-                )
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    text = counter,
-                    style = MaterialTheme.typography.labelLarge,
-                    maxLines = 1,
-                )
-            }
-            Spacer(Modifier.weight(1f))
-            IconButton(onClick = onPrevious, enabled = canPrevious) {
-                Icon(VersoIcons.ChevronLeft, contentDescription = tr("reader-search-previous-match"))
-            }
-            IconButton(onClick = onNext, enabled = canNext) {
-                Icon(VersoIcons.ChevronRight, contentDescription = tr("reader-search-next-match"))
-            }
-            IconButton(onClick = onClose) {
-                Icon(VersoIcons.Close, contentDescription = tr("common-close"))
-            }
-        }
-    }
 }

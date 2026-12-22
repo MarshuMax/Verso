@@ -633,6 +633,7 @@ reader-search-counter = { $current } of { $total }
 reader-search-all-results = All results
 reader-search-previous-match = Previous match
 reader-search-next-match = Next match
+reader-search-show-controls = Show search controls
 reader-book-fallback = Book
 reader-settings = Reading settings
 reader-settings-loading = Loading settings…

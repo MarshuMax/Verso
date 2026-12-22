@@ -1,11 +1,15 @@
 package app.versoreader.shared.design
 
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import app.versoreader.shared.core.Theme
+import app.versoreader.shared.reader.barAlpha
+import app.versoreader.shared.reader.readerColorScheme
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
@@ -39,6 +43,27 @@ class ThemeContrastTest {
             }
             colors.link?.let { assertContrast(it, colors.background, 4.5, "$theme link") }
         }
+    }
+
+    /** Black and white are the worst a page can put behind a bar: every other color falls between. */
+    @Test
+    fun readerBarsStayReadableOverAnyPageInEveryTheme() {
+        for (palette in Palette.entries) {
+            for (mode in listOf(InterfaceMode.Light, InterfaceMode.Dark, InterfaceMode.Black)) {
+                for (theme in Theme.entries) {
+                    val scheme = readerColorScheme(theme, interfaceScheme(palette, mode, systemDark = false))
+                    val bar = scheme.surface.copy(alpha = barAlpha(scheme))
+                    for (page in listOf(Color.Black, Color.White)) {
+                        val behind = bar.compositeOver(page)
+                        assertContrast(scheme.onSurface, behind, 4.5, "$palette $mode $theme bar text")
+                        assertContrast(scheme.onSurfaceVariant, behind, 4.5, "$palette $mode $theme quiet bar text")
+                    }
+                }
+            }
+        }
+        val modern = interfaceScheme(Palette.Modern, InterfaceMode.Light, systemDark = false)
+        assertTrue(barAlpha(modern) < 1f, "a theme with contrast to spare is see-through")
+        assertEquals(1f, barAlpha(modern.copy(onSurfaceVariant = Color(0xFF747474))), "one without stays opaque")
     }
 
     @Test
