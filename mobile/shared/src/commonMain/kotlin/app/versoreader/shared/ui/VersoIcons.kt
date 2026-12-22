@@ -195,6 +195,7 @@ object VersoIcons {
     val ArrowBack: ImageVector by lazy {
         ImageVector.Builder(
             name = "ArrowBack",
+            autoMirror = true,
             defaultWidth = 24.dp,
             defaultHeight = 24.dp,
             viewportWidth = 24f,

@@ -59,6 +59,24 @@ data class ReaderViewport(
     fun startInset(direction: LayoutDirection): Int = if (direction == LayoutDirection.Rtl) right else left
 
     fun endInset(direction: LayoutDirection): Int = if (direction == LayoutDirection.Rtl) left else right
+
+    /**
+     * This area of the whole window, seen from content that starts that far in from the window's
+     * edges. In split screen the system keeps the content below the status bar, and that room
+     * already covers the cutout there.
+     */
+    fun insideContent(left: Int, top: Int, right: Int, bottom: Int): ReaderViewport = copy(
+        screen = screen.copy(
+            width = (screen.width - (left - this.left).coerceAtLeast(0) - (right - this.right).coerceAtLeast(0))
+                .coerceAtLeast(1),
+            height = (screen.height - (top - this.top).coerceAtLeast(0) - (bottom - this.bottom).coerceAtLeast(0))
+                .coerceAtLeast(1),
+        ),
+        left = (this.left - left).coerceAtLeast(0),
+        top = (this.top - top).coerceAtLeast(0),
+        right = (this.right - right).coerceAtLeast(0),
+        bottom = (this.bottom - bottom).coerceAtLeast(0),
+    )
 }
 
 /** A screen rectangle in pixels that should not start the system edge back gesture. */

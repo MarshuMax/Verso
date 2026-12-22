@@ -9,6 +9,7 @@ import android.os.Build
 import android.util.DisplayMetrics
 import android.view.KeyEvent
 import android.view.RoundedCorner
+import android.view.View
 import android.view.WindowInsets
 import android.view.WindowManager
 import androidx.annotation.RequiresApi
@@ -59,13 +60,39 @@ class AndroidReaderDisplay(private val activity: Activity) : ReaderDisplay {
         val density = LocalDensity.current
         val direction = LocalLayoutDirection.current
         val cutout = ComposeWindowInsets.displayCutout
+        val content = remember { activity.findViewById<View>(android.R.id.content) }
+        var gaps by remember { mutableStateOf(contentGaps(content)) }
+        DisposableEffect(content) {
+            val listener = View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> gaps = contentGaps(content) }
+            content.addOnLayoutChangeListener(listener)
+            gaps = contentGaps(content)
+            onDispose { content.removeOnLayoutChangeListener(listener) }
+        }
         return remember(
             configuration,
+            gaps,
             cutout.getLeft(density, direction),
             cutout.getTop(density),
             cutout.getRight(density, direction),
             cutout.getBottom(density),
-        ) { computeViewport() }
+        ) {
+            // The header's place depends on the final size, so it is decided last.
+            computeViewport().insideContent(gaps.left, gaps.top, gaps.right, gaps.bottom).withHeaderPlace()
+        }
+    }
+
+    /** How far in from the window's edges the content starts; nothing before it is laid out. */
+    private fun contentGaps(content: View): Rect {
+        if (content.width == 0 || content.height == 0) return Rect()
+        val at = IntArray(2)
+        content.getLocationInWindow(at)
+        val window = content.rootView
+        return Rect(
+            at[0].coerceAtLeast(0),
+            at[1].coerceAtLeast(0),
+            (window.width - at[0] - content.width).coerceAtLeast(0),
+            (window.height - at[1] - content.height).coerceAtLeast(0),
+        )
     }
 
     private fun computeViewport(): ReaderViewport {
@@ -86,7 +113,7 @@ class AndroidReaderDisplay(private val activity: Activity) : ReaderDisplay {
                 right = cutout.right,
                 bottom = cutout.bottom,
                 camera = topCamera(metrics.windowInsets),
-            ).withHeaderPlace()
+            )
         }
         val dm = DisplayMetrics()
         @Suppress("DEPRECATION")
@@ -117,7 +144,7 @@ class AndroidReaderDisplay(private val activity: Activity) : ReaderDisplay {
             right = right,
             bottom = bottom,
             camera = camera,
-        ).withHeaderPlace()
+        )
     }
 
     /** The camera at the window's top; null in split screen, where the status bar may stay over that strip. */

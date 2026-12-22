@@ -30,10 +30,12 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.Button
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.Surface
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -63,6 +65,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.customActions
@@ -72,6 +75,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import app.versoreader.shared.LocalReducedMotion
 import app.versoreader.shared.SHORT_MS
 import app.versoreader.shared.STANDARD_MS
@@ -440,26 +444,42 @@ private fun ContentsSheet(
             .padding(horizontal = 24.dp)
             .padding(bottom = 24.dp),
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
+        // At large text a long name shrinks rather than lose letters.
+        val tabName: @Composable (String) -> Unit = { name ->
+            val style = LocalTextStyle.current
+            Text(
+                name,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                autoSize = TextAutoSize.StepBased(minFontSize = 10.sp, maxFontSize = style.fontSize),
+            )
+        }
+        val tabs: @Composable (Modifier) -> Unit = { modifier ->
             PrimaryTabRow(
                 selectedTabIndex = tab.ordinal,
-                modifier = Modifier.weight(1f),
+                modifier = modifier,
                 containerColor = Color.Transparent,
             ) {
                 Tab(
                     selected = tab == ContentsTab.Contents,
                     onClick = { tab = ContentsTab.Contents },
-                    text = { Text(tr("reader-contents"), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    text = { tabName(tr("reader-contents")) },
                 )
                 Tab(
                     selected = tab == ContentsTab.Annotations,
                     onClick = { tab = ContentsTab.Annotations },
-                    text = { Text(tr("reader-annotations"), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    text = { tabName(tr("reader-annotations")) },
                 )
             }
+        }
+        // Beside the buttons, large text would cut both tab names to a few letters.
+        val tabsBelow = LocalDensity.current.fontScale > 1.3f
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+            horizontalArrangement = Arrangement.End,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (!tabsBelow) tabs(Modifier.weight(1f))
             if (tab == ContentsTab.Contents) {
                 IconButton(onClick = onGoTo) {
                     Icon(VersoIcons.GoTo, contentDescription = tr("reader-go-to"))
@@ -474,6 +494,7 @@ private fun ContentsSheet(
                 Icon(VersoIcons.Close, contentDescription = tr("common-close"))
             }
         }
+        if (tabsBelow) tabs(Modifier.fillMaxWidth().padding(bottom = 8.dp))
         VersoSwap(
             target = tab,
             modifier = Modifier.fillMaxWidth(),

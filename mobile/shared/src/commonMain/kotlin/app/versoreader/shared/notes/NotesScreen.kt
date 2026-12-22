@@ -510,12 +510,13 @@ private fun NotesSearchField(
 
 @Composable
 private fun NotesTabBar(state: NotesUiState, actions: NotesActions, gutter: Dp) {
-    Row(
+    // The sort button goes to its own line when large text leaves no room beside.
+    FlowRow(
         modifier = Modifier.fillMaxWidth().padding(horizontal = gutter, vertical = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+        itemVerticalAlignment = Alignment.CenterVertically,
     ) {
         NotesSegment(tab = state.tab, onTab = actions.onTab)
-        Spacer(Modifier.weight(1f))
         if (state.tab == NotesTab.All) {
             val labels = allSorts.map { tr(sortLabelId(it)) }
             SortMenuButton(
@@ -538,9 +539,11 @@ private fun NotesTabBar(state: NotesUiState, actions: NotesActions, gutter: Dp) 
 
 @Composable
 private fun ScopedBar(scoped: ScopedNotes, actions: NotesActions, gutter: Dp) {
-    Row(
+    // The sort button goes to its own line when large text leaves no room beside.
+    FlowRow(
         modifier = Modifier.fillMaxWidth().padding(horizontal = gutter, vertical = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+        itemVerticalAlignment = Alignment.CenterVertically,
     ) {
         Row(
             modifier = Modifier.heightIn(min = Layout.touchTarget).clip(Layout.pill)
@@ -564,7 +567,6 @@ private fun ScopedBar(scoped: ScopedNotes, actions: NotesActions, gutter: Dp) {
                 maxLines = 1,
             )
         }
-        Spacer(Modifier.weight(1f))
         val labels = scopedSorts.map { tr(scopedSortLabelId(it)) }
         SortMenuButton(
             label = tr(scopedSortLabelId(scoped.sort)),

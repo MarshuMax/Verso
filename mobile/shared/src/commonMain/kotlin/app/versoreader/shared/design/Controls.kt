@@ -83,7 +83,7 @@ fun VersoHeader(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(Layout.unit),
         ) {
-            IconButton(onClick = onBack, modifier = controlTarget) { DirectionIcon(VersoIcons.Back, backLabel) }
+            IconButton(onClick = onBack, modifier = controlTarget) { Icon(VersoIcons.Back, backLabel) }
             Text(title, Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.titleLarge)
             actions()
         }
@@ -272,7 +272,7 @@ fun VersoScreenHeader(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             if (onBack != null) {
-                IconButton(onClick = onBack) { DirectionIcon(VersoIcons.Back, backLabel) }
+                IconButton(onClick = onBack) { Icon(VersoIcons.Back, backLabel) }
             }
             Text(
                 text = title,

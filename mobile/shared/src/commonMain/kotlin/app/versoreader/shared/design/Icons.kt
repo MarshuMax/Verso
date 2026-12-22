@@ -10,7 +10,8 @@ import androidx.compose.ui.unit.dp
 
 /** Lucide outlines, tinted by the enclosing Icon. See assets/licenses/icons-LICENSE. */
 object VersoIcons {
-    val Back = outline("Back", "M19 12H5m7 7-7-7 7-7")
+    // The arrows that lead back point the other way in a right-to-left interface.
+    val Back = icon("Back", listOf("M19 12H5m7 7-7-7 7-7"), autoMirror = true)
     val Next = outline("Next", "m9 18 6-6-6-6")
     val Search = outline("Search", "m21 21-4.34-4.34", "M19 11a8 8 0 1 1-16 0 8 8 0 1 1 16 0")
     val Close = outline("Close", "M6 6l12 12M6 18 18 6")
@@ -282,8 +283,10 @@ object VersoIcons {
 
     private fun outline(name: String, vararg paths: String): ImageVector = icon(name, paths.toList())
 
-    private fun icon(name: String, strokes: List<String>, fills: List<String> = emptyList()): ImageVector =
-        ImageVector.Builder(name, 22.dp, 22.dp, 24f, 24f).apply {
+    private fun icon(
+        name: String, strokes: List<String>, fills: List<String> = emptyList(), autoMirror: Boolean = false,
+    ): ImageVector =
+        ImageVector.Builder(name, 22.dp, 22.dp, 24f, 24f, autoMirror = autoMirror).apply {
             strokes.forEach {
                 addPath(
                     PathParser().parsePathString(it).toNodes(),

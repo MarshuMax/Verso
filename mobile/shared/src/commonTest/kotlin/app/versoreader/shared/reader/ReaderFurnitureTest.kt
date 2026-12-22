@@ -39,6 +39,18 @@ class ReaderFurnitureTest {
         }
     }
 
+    @Test
+    fun contentKeptBelowTheStatusBarTakesTheCutoutRoomOnce() {
+        val screen = ReaderScreen(width = 1080, height = 1044, dpi = 480)
+        val window = ReaderViewport(screen, top = 141)
+        assertEquals(window, window.insideContent(0, 0, 0, 0))
+        // Split screen: the content starts below a status bar taller than the cutout.
+        assertEquals(
+            ReaderViewport(screen.copy(height = 1029)),
+            window.insideContent(0, 156, 0, 0),
+        )
+    }
+
     /** A 400 dp wide phone at 160 dpi, so that pixels are dp. */
     @Test
     fun headerGoesBesideTheCameraWhereItsBookStartsAndThereIsRoom() {

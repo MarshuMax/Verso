@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
@@ -170,6 +171,11 @@ fun SettingsScreen(
         }
         val leading = if (page == SettingsPage.Root) 1 else 0
         listState.scrollToItem(index + leading)
+        // A pinned preview covers the top of the list; bring the row out from under it.
+        data.rows.take(index).lastOrNull { it is SettingPreview }?.let { pinned ->
+            listState.layoutInfo.visibleItemsInfo.firstOrNull { it.key == pinned.id }
+                ?.let { listState.scrollBy(-it.size.toFloat()) }
+        }
         val row = data.rows[index]
         val value = row.searchValue(strings)
         announcement = listOf(row.name.resolve(strings), value).filter { it.isNotBlank() }.joinToString(", ")

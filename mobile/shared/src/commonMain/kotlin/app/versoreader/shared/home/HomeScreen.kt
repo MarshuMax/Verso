@@ -509,7 +509,8 @@ private fun HomeHero(
                                     letterSpacing = 0.15.em,
                                 ),
                                 color = colors.sky,
-                                maxLines = 1,
+                                // Spaced capitals need a second line at large text.
+                                maxLines = 2,
                                 overflow = TextOverflow.Ellipsis,
                             )
                         }
