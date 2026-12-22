@@ -7,7 +7,7 @@ use super::super::{
 };
 #[cfg(test)]
 use super::Mailbox;
-use super::{BaseForms, FailedQuery, Inner, Match, PROGRESS_DELAY, Reply, Request, SecondTry, Session, State, publish};
+use super::{BaseForms, FailedQuery, Inner, Match, PROGRESS_DELAY, Reply, Request, Session, State, publish};
 #[cfg(test)]
 use crate::device::Waker;
 #[cfg(test)]
@@ -28,7 +28,7 @@ impl Inner {
     /// longest first, both answered from one memo per dictionary; then the
     /// query alone with base forms and parts.
     ///
-    /// With `second.again`, a search without any match publishes no final
+    /// With `again`, a search without any match publishes no final
     /// reply and returns true, for the caller to search Default next.
     pub(super) fn lookup_session(
         &mut self,
@@ -36,7 +36,7 @@ impl Inner {
         query: &str,
         book_language: &str,
         context: Option<&ContextWindow>,
-        second: SecondTry,
+        again: bool,
         current: &impl Fn() -> bool,
     ) -> bool {
         use std::{cell::RefCell, time::Instant};
@@ -68,11 +68,7 @@ impl Inner {
             State::NoResult
         };
         // Built once; the loop updates only the fields a search changes.
-        let first = Reply {
-            complete: false,
-            tried_first: second.earlier.map(str::to_owned),
-            ..self.reply(request.id, None, Some(state))
-        };
+        let first = Reply { complete: false, ..self.reply(request.id, None, Some(state)) };
         let snapshot = RefCell::new(first);
         let matches =
             || request.mailbox.session.lock().unwrap().as_ref().map(|s| s.matches.clone()).unwrap_or_default();
@@ -240,7 +236,7 @@ impl Inner {
             let on = &self.preferences.set(DEFAULT).dictionaries;
             on.iter().any(|p| !p.disabled && self.catalog.dictionaries.iter().any(|d| d.id == p.id))
         };
-        if second.again && !any_match() && default_on() {
+        if again && !any_match() && default_on() {
             log::debug!("dictionary search: nothing in set {}, trying the main list", self.active_set);
             return true;
         }
@@ -321,7 +317,7 @@ impl Inner {
             waker: Waker::new(|| {}),
         });
         let request = Request { id: 0, mailbox: mailbox.clone(), revision: 0 };
-        self.lookup_session(&request, query, language, None, SecondTry::default(), current);
+        self.lookup_session(&request, query, language, None, false, current);
         let Some(reply) = mailbox.result.lock().unwrap().take() else { return (None, State::NoResult) };
         (reply.selected, reply.state.unwrap())
     }

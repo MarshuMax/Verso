@@ -247,17 +247,17 @@ pub fn language_name(code: &str) -> &str {
 
 /// The book's language, when the card may say there is no dictionary for it:
 /// the word is written in its script, the catalog offers one (`offered`), and
-/// no dictionary that was searched explains it or may (`searched` gives each
-/// one's language, None where unknown).
+/// no installed dictionary explains it or may (`installed` gives each one's
+/// language, None where unknown).
 pub fn unexplained_language<'a>(
     book_language: &str,
     query: &str,
-    searched: impl IntoIterator<Item = Option<&'a str>>,
+    installed: impl IntoIterator<Item = Option<&'a str>>,
     mut offered: impl FnMut(&str) -> bool,
 ) -> Option<String> {
     let language = normalize_language(book_language);
     let fits = word_script(query).is_some_and(|script| language_scripts(&language).contains(&script));
-    let explained = searched.into_iter().any(|from| from.is_none_or(|from| normalize_language(from) == language));
+    let explained = installed.into_iter().any(|from| from.is_none_or(|from| normalize_language(from) == language));
     (fits && !explained && offered(&language)).then_some(language)
 }
 
@@ -320,8 +320,8 @@ mod tests {
     }
     #[test]
     fn a_missing_dictionary_is_named_only_when_sure() {
-        for (book, word, searched, offered, expected) in [
-            // Nothing on, or nothing installed, or only other languages.
+        for (book, word, installed, offered, expected) in [
+            // Nothing installed, or only other languages.
             ("ru", "слово", vec![], true, Some("ru")),
             ("rus-RU", "слово", vec![Some("en"), Some("de")], true, Some("ru")),
             // One explains it, one may, the catalog has none.
@@ -334,8 +334,8 @@ mod tests {
             ("ru", "word", vec![], true, None),
             ("ru", "123", vec![], true, None),
         ] {
-            let named = unexplained_language(book, word, searched.clone(), |_| offered);
-            assert_eq!(named.as_deref(), expected, "{book} {word} {searched:?} {offered}");
+            let named = unexplained_language(book, word, installed.clone(), |_| offered);
+            assert_eq!(named.as_deref(), expected, "{book} {word} {installed:?} {offered}");
         }
     }
     #[test]

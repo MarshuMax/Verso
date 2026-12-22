@@ -399,12 +399,12 @@ fn a_miss_in_a_language_set_tries_the_main_list_when_asked() {
             let reply = f.reply(id).0;
             if reply.complete {
                 let found = matches!(reply.state, Some(State::Definition { .. }));
-                return (reply.active_set.clone(), reply.tried_first.clone(), found);
+                return (reply.active_set.clone(), found);
             }
         }
     };
-    let main = |found| (DEFAULT.to_owned(), Some("russian".to_owned()), found);
-    let alone = |found| ("russian".to_owned(), None, found);
+    let main = |found| (DEFAULT.to_owned(), found);
+    let alone = |found| ("russian".to_owned(), found);
     assert_eq!(lookup("книга", None, true), alone(true));
     assert_eq!(lookup("кошка", None, true), main(true));
     assert_eq!(lookup("собака", None, true), main(false));

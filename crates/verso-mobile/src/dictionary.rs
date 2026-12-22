@@ -26,7 +26,7 @@ use verso_core::dictionary::ContextWindow;
 use verso_core::dictionary::downloads::Source;
 use verso_core::dictionary::languages::{all_languages, native_name};
 use verso_core::dictionary::sets::{DEFAULT, Edit, Selection};
-use verso_core::dictionary::worker::Worker;
+use verso_core::dictionary::worker::{Reply, Worker};
 use verso_core::lock::MutexExt;
 use verso_core::store::Store;
 use verso_update::Version;
@@ -56,6 +56,9 @@ struct ActiveLookup {
     /// The core worker's revision when it ran; another one means its session
     /// can no longer open a match.
     revision: u64,
+    /// A miss shown before the saved catalog was read, with the reply that
+    /// found nothing, to show again with the hint.
+    miss: Option<(LookupResult, Reply)>,
 }
 
 struct State {
@@ -77,6 +80,10 @@ struct State {
     manage_pending: bool,
     catalog_wanted: bool,
     dictionaries_dirty: bool,
+    /// The saved catalog and records had been read at the last snapshot.
+    downloads_loaded: bool,
+    /// `refresh` was called: the management page follows the snapshots.
+    page_asked: bool,
 }
 
 /// The dictionary object for one [`App`](crate::App).
@@ -121,7 +128,11 @@ impl Dictionary {
             manage_pending: false,
             catalog_wanted: false,
             dictionaries_dirty: false,
+            downloads_loaded: status.loaded,
+            page_asked: false,
         };
+        // The missing-dictionary hint needs the saved catalog.
+        downloads.load_saved(&core_waker);
         Ok(Arc::new(Self {
             waker,
             core_waker,
@@ -200,7 +211,8 @@ impl Dictionary {
         };
         let core_id = self.lookup.lookup_context(query.clone(), false, selection.clone(), context.clone());
         let revision = self.lookup.revision();
-        state.active_lookup = Some(ActiveLookup { request_id, core_id, query, selection, context, revision });
+        state.active_lookup =
+            Some(ActiveLookup { request_id, core_id, query, selection, context, revision, miss: None });
         request_id
     }
 
@@ -332,6 +344,7 @@ impl Dictionary {
                     .filter(|active| active.core_id == reply.id)
                     .map(|active| (active.request_id, active.query.clone(), active.selection.language.clone()));
                 if let Some((request_id, query, language)) = matching {
+                    let mut miss = None;
                     // The lookup stays active after it completes: `show` opens
                     // another match in the same core session and answers with the
                     // same core id.
@@ -342,9 +355,31 @@ impl Dictionary {
                     );
                     if missed && result.complete {
                         let status = self.downloads.status();
-                        result.missing_language = packs::missing_language(&reply, &language, &result.query, &status);
+                        if status.loaded {
+                            result.missing_language =
+                                packs::missing_language(&reply, &language, &result.query, &status);
+                        } else {
+                            miss = Some((result.clone(), reply));
+                        }
+                    }
+                    if let Some(active) = state.active_lookup.as_mut() {
+                        active.miss = miss;
                     }
                     events.push(DictionaryEvent::Lookup { result });
+                }
+            }
+            if let Some(active) = state.active_lookup.as_mut()
+                && active.miss.is_some()
+            {
+                let status = self.downloads.status();
+                if status.loaded
+                    && let Some((mut result, reply)) = active.miss.take()
+                {
+                    let language = &active.selection.language;
+                    result.missing_language = packs::missing_language(&reply, language, &result.query, &status);
+                    if result.missing_language.is_some() {
+                        events.push(DictionaryEvent::Lookup { result });
+                    }
                 }
             }
             // Every change to the status (installed packs included) moves its
@@ -354,8 +389,18 @@ impl Dictionary {
                 let signature = packs::installed_signature(&status.installed);
                 if signature != state.installed_signature {
                     state.installed_signature = signature;
-                    state.catalog_wanted = true;
+                    // Reading the saved records the first time is no change.
+                    state.catalog_wanted |= state.downloads_loaded;
                 }
+                // Nothing to tell when the saved files were read for a lookup.
+                let only_loaded = !state.downloads_loaded
+                    && !state.page_asked
+                    && !state.dictionaries_dirty
+                    && !status.fetching
+                    && status.working.is_none()
+                    && status.queued.is_empty()
+                    && status.failed.is_empty();
+                state.downloads_loaded = status.loaded;
                 state.last_downloads_revision = Some(status.revision);
                 state.dictionaries_dirty = false;
                 state.packs_revision += 1;
@@ -367,7 +412,9 @@ impl Dictionary {
                     state.packs_revision,
                 );
                 state.packs = snapshot.clone();
-                events.push(DictionaryEvent::Packs { packs: snapshot });
+                if !only_loaded {
+                    events.push(DictionaryEvent::Packs { packs: snapshot });
+                }
             }
             if state.catalog_wanted && !state.manage_pending {
                 state.manage_pending = true;
@@ -384,6 +431,7 @@ impl Dictionary {
         self.guarded("Dictionary::refresh", || {
             self.downloads.fetch_catalog(&self.core_waker);
             let mut state = self.state.lock_unpoisoned();
+            state.page_asked = true;
             state.catalog_wanted = true;
             if !state.manage_pending {
                 state.manage_pending = true;

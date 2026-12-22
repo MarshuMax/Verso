@@ -130,7 +130,7 @@ impl Bench {
     fn run(&self, job: Job, battery: Option<Battery>) -> Option<InstallError> {
         let id = match &job {
             Job::Install(id) | Job::Remove(id) | Job::SetAside(id) | Job::Restore(id) => id,
-            Job::Catalog => unreachable!(),
+            Job::Catalog | Job::Load => unreachable!(),
         };
         assert!(self.downloads.enqueue(&job));
         self.downloads.run(&job, battery);

@@ -121,7 +121,6 @@ fn reply(lookup: &Lookup) -> verso_core::dictionary::worker::Reply {
         selected: lookup.selected.clone(),
         sets: lookup.sets.clone(),
         active_set: lookup.active_set.clone(),
-        tried_first: None,
         change_error: None,
         word_forms: vec![],
         state: Some(lookup.state.clone()),

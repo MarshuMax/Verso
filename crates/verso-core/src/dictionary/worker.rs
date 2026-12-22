@@ -92,14 +92,6 @@ impl Match {
         words
     }
 }
-/// The place of one search among the sets a lookup tries.
-#[derive(Clone, Copy, Default)]
-struct SecondTry<'a> {
-    /// Another set follows if this one has no match.
-    again: bool,
-    /// The set already searched.
-    earlier: Option<&'a str>,
-}
 #[derive(Clone)]
 struct Session {
     active_set: String,
@@ -128,8 +120,6 @@ pub struct Reply {
     pub selected: Option<String>,
     pub sets: Vec<Set>,
     pub active_set: String,
-    /// The set searched without a match before `active_set` (lookups only).
-    pub tried_first: Option<String>,
     pub change_error: Option<ChangeError>,
     /// Catalog replies only: every word-form language and its source or error.
     pub word_forms: Vec<WordFormsStatus>,
@@ -726,7 +716,6 @@ impl Inner {
             selected,
             sets: self.preferences.sets.clone(),
             active_set: self.active_set.clone(),
-            tried_first: None,
             change_error: None,
             word_forms: vec![],
             state,
@@ -968,7 +957,6 @@ impl Service {
                             if inner.ensure_catalog(rescan, &current) {
                                 let mut set = inner.preferences.choose(&selection, query).id.clone();
                                 let mut again = inner.preferences.tries_default_after(&selection, &set);
-                                let mut earlier = None;
                                 loop {
                                     inner.apply_set(&set);
                                     let missed = inner.lookup_session(
@@ -976,13 +964,13 @@ impl Service {
                                         query,
                                         &selection.language,
                                         context.as_ref(),
-                                        SecondTry { again, earlier: earlier.as_deref() },
+                                        again,
                                         &current,
                                     );
                                     if !missed {
                                         break;
                                     }
-                                    earlier = Some(std::mem::replace(&mut set, DEFAULT.into()));
+                                    set = DEFAULT.into();
                                     again = false;
                                 }
                             }

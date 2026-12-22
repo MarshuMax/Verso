@@ -363,6 +363,62 @@ fn an_installed_pack_shows_up_and_lookups_use_it_without_restart() {
         assert_eq!(result.state, LookupState::NotFound);
         assert_eq!(result.missing_language.map(|l| l.name).as_deref(), missing, "{language}");
     }
+
+    // Turned off is still installed, so its language isn't missing.
+    let id = installed.id.clone();
+    dictionary.set_dictionary_enabled(id.clone(), false).unwrap();
+    wait_dictionary(&dictionary, |event| match event {
+        DictionaryEvent::Packs { packs } => packs.dictionaries.iter().any(|d| d.id == id && !d.enabled),
+        _ => false,
+    });
+    let request = dictionary.lookup("Katze".into(), Some("de".into())).unwrap();
+    let events = wait_dictionary(
+        &dictionary,
+        |event| matches!(event, DictionaryEvent::Lookup { result } if result.request_id == request && result.complete),
+    );
+    let result = complete_lookup(&events, request).unwrap();
+    assert_eq!(result.state, LookupState::Disabled);
+    assert_eq!(result.missing_language, None);
+}
+
+/// A named pipe for the saved catalog holds the read until it is written, so
+/// the lookup surely ends first.
+#[cfg(unix)]
+#[test]
+fn a_miss_gets_its_hint_from_the_saved_catalog_after_a_restart() {
+    let root = tempfile::tempdir().unwrap();
+    let store = Store::at(root.path().to_path_buf());
+    let key = TestKey::new();
+    let (french, _) = pack_archive("fr-test", "French test", "fr", "1111111111111111", "chien", "dog");
+    let catalog = Catalog { format: CATALOG_FORMAT, generated: "2026-12-18".into(), packs: vec![french] };
+    let bytes = serde_json::to_vec(&catalog).unwrap();
+    let folder = store.dictionary_downloads_dir();
+    fs::create_dir_all(&folder).unwrap();
+    let signature = key.sign(&bytes, &verso_update::catalog_trusted_comment(&catalog));
+    fs::write(folder.join("catalog.json.minisig"), signature).unwrap();
+    let saved = folder.join("catalog.json");
+    assert!(std::process::Command::new("mkfifo").arg(&saved).status().unwrap().success());
+    let server = Server::start(Vec::new());
+    let source = Source { url: server.url("/dictionary-catalog.json"), keys: vec![key.public()] };
+    let dictionary = Dictionary::open(store, crate::app::app_version().unwrap(), source, TestWaker::new()).unwrap();
+    let missed = |request: u64| move |event: &DictionaryEvent| matches!(event, DictionaryEvent::Lookup { result } if result.request_id == request && result.complete);
+    let hint = |events: &[DictionaryEvent], request| {
+        complete_lookup(events, request).unwrap().missing_language.map(|l| l.name)
+    };
+
+    let request = dictionary.lookup("chat".into(), Some("fr".into())).unwrap();
+    let events = wait_dictionary(&dictionary, missed(request));
+    assert_eq!(hint(&events, request), None);
+
+    fs::write(&saved, bytes).unwrap();
+    let events = wait_dictionary(&dictionary, missed(request));
+    assert_eq!(hint(&events, request).as_deref(), Some("French"));
+    // Reading for a lookup says nothing to the management page.
+    assert!(!events.iter().any(|event| matches!(event, DictionaryEvent::Packs { .. })), "{events:?}");
+
+    let request = dictionary.lookup("chien".into(), Some("fr".into())).unwrap();
+    let events = wait_dictionary(&dictionary, missed(request));
+    assert_eq!(hint(&events, request).as_deref(), Some("French"), "read once, known from then on");
 }
 
 #[test]

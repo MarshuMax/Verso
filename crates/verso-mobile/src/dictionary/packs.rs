@@ -48,33 +48,25 @@ fn pack_of<'a>(reply: &Reply, dictionary: &'a Dictionary) -> Option<&'a str> {
 }
 
 /// The language the card may say there is no dictionary for, after a lookup
-/// that found nothing in the sets it searched.
+/// that found nothing. Every installed dictionary counts, on or off.
 pub(super) fn missing_language(
     reply: &Reply,
     book_language: &str,
     query: &str,
     status: &Status,
 ) -> Option<OnlineLanguage> {
-    let on = |id: &str| {
-        reply
-            .sets
-            .iter()
-            .filter(|set| set.id == reply.active_set || reply.tried_first.as_ref() == Some(&set.id))
-            .any(|set| set.dictionaries.iter().any(|p| p.id == id && !p.disabled))
-    };
     // Only Verso's downloads say what they explain, and a thesaurus doesn't.
-    let searched = reply.dictionaries.iter().filter(|d| on(&d.id)).filter_map(|d| {
-        match pack_of(reply, d).and_then(|id| status.installed.pack(id)) {
+    let installed =
+        reply.dictionaries.iter().filter_map(|d| match pack_of(reply, d).and_then(|id| status.installed.pack(id)) {
             Some(pack) if pack.kind == "thesaurus" => None,
             pack => Some(pack.map(|pack| pack.languages.from.as_str())),
-        }
-    });
+        });
     let offered = |language: &str| {
         status.catalog.as_ref().is_some_and(|catalog| {
             catalog.packs.iter().any(|p| p.kind != "thesaurus" && normalize_language(&p.languages.from) == language)
         })
     };
-    let code = unexplained_language(book_language, query, searched, offered)?;
+    let code = unexplained_language(book_language, query, installed, offered)?;
     let name = language_name(&code).into();
     Some(OnlineLanguage { code, name })
 }

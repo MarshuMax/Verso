@@ -259,7 +259,6 @@ fn query_editing_switching_preferences_and_stale_replies() -> anyhow::Result<()>
         missing: vec![],
         sets: vec![],
         active_set: verso_core::dictionary::sets::DEFAULT.into(),
-        tried_first: None,
         change_error: None,
         word_forms: vec![],
         dictionaries: Vec::new(),

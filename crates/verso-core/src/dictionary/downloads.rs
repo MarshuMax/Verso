@@ -618,6 +618,8 @@ pub enum Step {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Job {
     Catalog,
+    /// Only reads what is saved ([Downloads::load_saved]).
+    Load,
     Install(String),
     Remove(String),
     /// A removal kept for an Undo ([Downloads::set_aside]).
@@ -630,7 +632,7 @@ impl Job {
     /// The pack an install, removal or undo is about.
     pub fn pack(&self) -> Option<&str> {
         match self {
-            Job::Catalog => None,
+            Job::Catalog | Job::Load => None,
             Job::Install(id) | Job::Remove(id) | Job::SetAside(id) | Job::Restore(id) => Some(id),
         }
     }
@@ -639,6 +641,8 @@ impl Job {
 /// What the Get dictionaries page shows.
 #[derive(Clone, Debug, Default)]
 pub struct Status {
+    /// The saved catalog and `installed.json` were read.
+    pub loaded: bool,
     /// The newest verified catalog: fetched, or saved from before.
     pub catalog: Option<Arc<Catalog>>,
     /// `catalog` was fetched in this session (otherwise it's the saved one).
@@ -683,8 +687,6 @@ struct State {
     status: Status,
     /// When `status.catalog` was fetched.
     fetched: Option<Instant>,
-    /// The saved catalog and `installed.json` were read.
-    loaded: bool,
     waker: Option<Waker>,
     /// Paces the running job's progress.
     pacer: Pacer,
@@ -726,8 +728,7 @@ impl Downloads {
     }
 
     pub(crate) fn with(folder: Folder, source: Source, app: Version, device: Device, service: Arc<Service>) -> Self {
-        let state =
-            State { status: Status::default(), fetched: None, loaded: false, waker: None, pacer: Pacer::default() };
+        let state = State { status: Status::default(), fetched: None, waker: None, pacer: Pacer::default() };
         Self {
             folder,
             source,
@@ -751,6 +752,14 @@ impl Downloads {
 
     pub fn revision(&self) -> u64 {
         self.lock().status.revision
+    }
+
+    /// Reads the saved catalog and `installed.json` in the background,
+    /// without the network.
+    pub fn load_saved(self: &Arc<Self>, waker: &Waker) {
+        if !self.lock().status.loaded {
+            self.queue(Job::Load, None, waker);
+        }
     }
 
     /// Fetches the catalog in the background (the saved one shows first).
@@ -881,6 +890,7 @@ impl Downloads {
                     let mut state = self.lock();
                     match &job {
                         Job::Catalog => state.status.fetching = false,
+                        Job::Load => {}
                         _ => state.status.queued.retain(|q| q != &job),
                     }
                     state.status.revision += 1;
@@ -905,6 +915,7 @@ impl Downloads {
     pub(crate) fn run(&self, job: &Job, battery: Option<Battery>) {
         self.load();
         let id = match job {
+            Job::Load => return,
             Job::Catalog => {
                 let result = self.fetch();
                 let mut state = self.lock();
@@ -958,7 +969,7 @@ impl Downloads {
 
     /// Reads the saved catalog and `installed.json` once, on this thread.
     fn load(&self) {
-        if self.lock().loaded {
+        if self.lock().status.loaded {
             return;
         }
         let saved = fs::read(self.folder.catalog()).ok().zip(fs::read_to_string(self.folder.signature()).ok());
@@ -969,7 +980,7 @@ impl Downloads {
         });
         let installed = Installed::read(&self.folder);
         let mut state = self.lock();
-        state.loaded = true;
+        state.status.loaded = true;
         if state.status.catalog.is_none() {
             state.status.catalog = catalog.map(Arc::new);
         }
