@@ -528,10 +528,13 @@ class FakeReaderSession(
         notesContinued++
     }
 
+    /** What [undoFinish] answers; false when there is no finish to take back. */
+    var finishUndoable = true
+
     override suspend fun undoFinish(): Boolean {
         finishUndos++
-        unseenFinish.value = null
-        return true
+        if (finishUndoable) unseenFinish.value = null
+        return finishUndoable
     }
 
     override suspend fun turn(forward: Boolean): Boolean {

@@ -171,6 +171,34 @@ fn a_home_request_is_answered_first_and_superseded_work_is_skipped() {
 }
 
 #[test]
+fn a_finished_books_read_leaves_out_what_was_read_after_the_finish() {
+    use verso_core::stats::store::{BookRecord, Year};
+    use verso_core::store::{BookState, atomic};
+
+    let (_dir, app) = test_app(TestWaker::new());
+    let stats = app.stats().unwrap();
+    let stats_dir = verso_core::stats::store::dir(&app.store.root());
+    std::fs::create_dir_all(&stats_dir).unwrap();
+    // Finished on the 1st; the notes, or the last page again, on the 2nd.
+    let session =
+        |date: &str, secs| ReadingSession { book_id: "a".into(), date: date.into(), secs, ..Default::default() };
+    let sessions = vec![session("2026-12-01", 600), session("2026-12-02", 300)];
+    atomic(&stats_dir.join("2026.json"), &Year { version: 1, sessions }).unwrap();
+    let record = BookRecord { finished: true, finished_dates: vec!["2026-12-01".into()], ..Default::default() };
+    let books = Books { version: 1, books: [("a".into(), record)].into(), ..Default::default() };
+    atomic(&stats_dir.join("books.json"), &books).unwrap();
+
+    // A re-read, on the other hand, is the read those sessions belong to.
+    for (rereading, expected) in [(false, (1, true, 600)), (true, (2, false, 300))] {
+        app.store.save_book("a", &BookState { finished: true, rereading, ..Default::default() }).unwrap();
+        stats.this_read("a".into()).unwrap();
+        let events = wait_stats(&stats, |event| matches!(event, StatsEvent::ThisRead { .. }));
+        let Some(StatsEvent::ThisRead { read: Some(read), .. }) = events.into_iter().next() else { unreachable!() };
+        assert_eq!((read.index, read.ended, read.totals.secs), expected, "rereading: {rereading}");
+    }
+}
+
+#[test]
 fn a_reset_clears_sessions_and_keeps_finishes_the_goal_and_other_books() {
     use verso_core::stats::BookStats;
     use verso_core::stats::store::{BookRecord, Books, Year, read_books, read_year};

@@ -391,7 +391,7 @@ pub enum StatsEvent {
         day: StatsDay,
     },
     /// The book's latest read: the current one while it has sessions, else
-    /// the last finished one. `None`: nothing read and never finished.
+    /// the last finished one, as always for a finished book. `None`: nothing read and never finished.
     ThisRead {
         request_id: u64,
         read: Option<StatsRead>,

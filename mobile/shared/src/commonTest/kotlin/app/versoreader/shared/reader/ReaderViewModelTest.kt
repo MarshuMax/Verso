@@ -3059,6 +3059,12 @@ class ReaderViewModelTest {
         assertEquals(1, session.finishUndos)
         assertEquals(ReaderMessage.FinishUndone, viewModel.state.value.notice?.message)
         assertFalse(session.inBackground, "reading goes on at the last page")
+
+        viewModel.noticeShown(viewModel.state.value.notice!!.id)
+        session.finishUndoable = false
+        viewModel.undoFinish()
+        advanceUntilIdle()
+        assertNull(viewModel.state.value.notice, "nothing was taken back, so nothing is said")
         viewModel.viewModelScope.cancel()
     }
 

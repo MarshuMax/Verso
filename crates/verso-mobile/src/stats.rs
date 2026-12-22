@@ -384,7 +384,8 @@ impl Stats {
                                 }
                                 Job::ThisRead { request_id, generation, book_id } => {
                                     let history = history.get_or_insert_with(load);
-                                    let read = history.this_read(&book_id).as_ref().map(Into::into);
+                                    let done = store.book(&book_id).done();
+                                    let read = history.this_read(&book_id, done).as_ref().map(Into::into);
                                     bridge.post(Lane::Read, generation, StatsEvent::ThisRead { request_id, read });
                                 }
                                 Job::Home { request_id, generation } => {
@@ -507,7 +508,8 @@ impl Stats {
     }
 
     /// Starts loading the read the finish screen shows for `book_id`: the
-    /// current one while it has sessions, else the last finished one.
+    /// current one while it has sessions, else the last finished one, as
+    /// always for a finished book.
     pub fn this_read(&self, book_id: String) -> Result<u64, MobileError> {
         self.start("Stats::this_read", Lane::Read, |request_id, generation| Job::ThisRead {
             request_id,

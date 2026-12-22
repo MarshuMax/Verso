@@ -2356,8 +2356,9 @@ class ReaderViewModel(
         val session = bound
         if (session != null) {
             closeFinish()
-            viewModelScope.launch { session.undoFinish() }
-            showNotice(ReaderMessage.FinishUndone)
+            viewModelScope.launch {
+                if (session.undoFinish() && bound === session) showNotice(ReaderMessage.FinishUndone)
+            }
             return
         }
         val undo = _finishNotice.value ?: return

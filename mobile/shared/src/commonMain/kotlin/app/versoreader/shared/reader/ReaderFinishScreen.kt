@@ -80,6 +80,7 @@ import app.versoreader.shared.design.VersoScene
 import app.versoreader.shared.design.controlTarget
 import app.versoreader.shared.design.sceneColors
 import app.versoreader.shared.i18n.LocalStrings
+import app.versoreader.shared.i18n.isolateBidi
 import app.versoreader.shared.i18n.tr
 import app.versoreader.shared.stats.CivilDay
 import app.versoreader.shared.stats.date
@@ -449,7 +450,8 @@ private fun FinishFigures(finish: ReaderFinish) {
 /** One figure of the read: its value over its label, as the statistics screens set them. */
 @Composable
 private fun FinishFigure(label: String, value: String, modifier: Modifier = Modifier) {
-    Column(modifier) {
+    // One stop for a screen reader: the value with its label.
+    Column(modifier.semantics(mergeDescendants = true) {}) {
         Text(value, style = MaterialTheme.typography.titleLarge.copy(fontSize = 20.sp), fontWeight = FontWeight.Bold)
         Text(label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
@@ -474,7 +476,7 @@ private fun FinishNext(
     Column(Modifier.fillMaxWidth()) {
         if (next.ended) {
             Text(
-                strings.fmt("finish-series-ended", mapOf("series" to next.series)),
+                strings.fmt("finish-series-ended", mapOf("series" to isolateBidi(next.series))),
                 style = MaterialTheme.typography.bodyMedium,
                 modifier = Modifier.padding(top = space),
             )
@@ -522,7 +524,7 @@ private fun FinishNext(
                         if (book.seriesNumber.isNotBlank()) {
                             strings.fmt(
                                 "finish-next-series-number",
-                                mapOf("n" to book.seriesNumber, "series" to book.series),
+                                mapOf("n" to book.seriesNumber, "series" to isolateBidi(book.series)),
                             )
                         } else {
                             book.series

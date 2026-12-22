@@ -594,7 +594,8 @@ impl History {
         Some(Compared {
             previous: Period { span: period.span, first: before.first, last },
             totals: self.totals(before.first, last),
-            covered: before.first >= self.earliest,
+            // Not `earliest`: a finish can be from years before statistics.
+            covered: self.sessions.first().is_some_and(|(day, _)| before.first >= *day),
         })
     }
 
@@ -826,10 +827,16 @@ impl History {
     }
 
     /// The read the finish screen shows: the current one while it has
-    /// sessions, else the last one finished. None when the book has no
-    /// reading and no finish on record.
-    pub fn this_read(&self, book_id: &str) -> Option<Read> {
-        self.reads(book_id).pop()
+    /// sessions, else the last one finished. A book that is `done` (finished,
+    /// not being re-read) has no current one: what was read after its finish,
+    /// such as its notes, isn't a read of its own here. None when the book
+    /// has no reading and no finish on record.
+    pub fn this_read(&self, book_id: &str, done: bool) -> Option<Read> {
+        let mut reads = self.reads(book_id);
+        match reads.iter().rposition(|read| read.ended) {
+            Some(last) if done => Some(reads.swap_remove(last)),
+            _ => reads.pop(),
+        }
     }
 
     /// The books read in `period`, most time first; their totals cover it.
@@ -1280,7 +1287,7 @@ mod tests {
             ]
         );
         // The current read is the last one; a day of it keeps the offset's clock.
-        assert_eq!(h.this_read("a"), Some(reads[3].clone()));
+        assert_eq!(h.this_read("a", false), Some(reads[3].clone()));
         let day = h.book_day("a", day("2026-11-26"));
         assert_eq!((day.totals.secs / 60, day.sessions.len()), (30, 1));
         let (start, end) = day.sessions[0].times();
@@ -1296,7 +1303,7 @@ mod tests {
         );
         let open = h.reads("open");
         assert_eq!((open.len(), open[0].ended, open[0].finish_day, open[0].totals.secs / 60), (1, false, None, 25));
-        assert_eq!(h.this_read("open"), Some(open[0].clone()));
+        assert_eq!(h.this_read("open", false), Some(open[0].clone()));
         // Finished on a day nobody recorded: one read, ended, no finish day.
         let unknown = h.reads("unknown");
         assert_eq!((unknown.len(), unknown[0].ended, unknown[0].finish_day), (1, true, None));
@@ -1334,6 +1341,13 @@ mod tests {
         // A period that starts before any reading can't be compared as a whole.
         let early = h.around(Span::Month, day("2026-09-10"));
         assert!(!h.compared(early).unwrap().covered);
+        // A finish from before statistics existed doesn't stretch the history.
+        let seeded = history(
+            vec![session("a", "2026-11-02", 9, 10)],
+            &[("old", record("Kim", true, &["2019-05-01"]))],
+            "2026-11-10",
+        );
+        assert!(!seeded.compared(seeded.period(Span::Month)).unwrap().covered);
         assert_eq!(h.compared(h.period(Span::AllTime)), None);
     }
 
