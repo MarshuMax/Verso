@@ -904,6 +904,7 @@ dictionaries-installed = Installed
 dictionaries-available = Available to download
 dictionaries-none-installed = No dictionaries yet.
 dictionaries-none-available = There are no more dictionaries to download.
+dictionaries-none-for-language = There are no more { $language } dictionaries to download.
 dictionaries-loading = Loading the list of dictionaries…
 dictionaries-order-note = Verso shows the definition from the first dictionary that has the word.
 dictionaries-removed = { $name } removed

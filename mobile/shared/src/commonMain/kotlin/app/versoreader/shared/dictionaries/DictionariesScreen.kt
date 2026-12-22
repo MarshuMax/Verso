@@ -616,9 +616,13 @@ private fun androidx.compose.foundation.lazy.LazyListScope.catalogStatus(
     } else if (state.catalogLoaded && state.downloads.isEmpty()) {
         item(key = "downloads-empty") {
             val query = state.downloadQuery.trim()
+            val language = state.downloadLanguage
             Note(
-                if (query.isEmpty()) tr("dictionaries-none-available")
-                else tr("dictionaries-none-match", mapOf("query" to isolateBidi(query))),
+                when {
+                    query.isNotEmpty() -> tr("dictionaries-none-match", mapOf("query" to isolateBidi(query)))
+                    language != null -> tr("dictionaries-none-for-language", mapOf("language" to language.name))
+                    else -> tr("dictionaries-none-available")
+                },
             )
         }
     }
