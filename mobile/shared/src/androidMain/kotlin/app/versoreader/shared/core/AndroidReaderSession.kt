@@ -412,6 +412,7 @@ internal fun ReaderScreen.toRust() = RustReaderScreen(
     width = width.coerceAtLeast(0).toUInt(),
     height = height.coerceAtLeast(0).toUInt(),
     dpi = dpi.coerceAtLeast(0).toUInt(),
+    headerOutside = headerOutside,
 )
 
 private fun ReaderJump.toRust() = when (this) {

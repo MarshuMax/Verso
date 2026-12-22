@@ -15,7 +15,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
@@ -68,7 +70,11 @@ import androidx.compose.ui.unit.TextUnit
 import app.versoreader.shared.core.PageLayoutSettings
 import app.versoreader.shared.core.ProgressLineMode
 import app.versoreader.shared.reader.FURNITURE_TEXT_HALF_DP
+import app.versoreader.shared.reader.HeaderBeside
+import app.versoreader.shared.reader.HeaderBesideCamera
+import app.versoreader.shared.reader.ReaderViewport
 import app.versoreader.shared.reader.furniturePlacement
+import app.versoreader.shared.reader.headerBesideCamera
 import app.versoreader.shared.reader.MM_TO_DP
 import app.versoreader.shared.reader.BAR_MM
 import app.versoreader.shared.reader.BAR_PAD_MM
@@ -97,6 +103,8 @@ data class PageLayoutPreviewData(
     val title: String,
     val authors: String,
     val rtl: Boolean = false,
+    /** Whether the book's lines start at the right, whichever way its pages turn. */
+    val linesRtl: Boolean = false,
     /** A PDF or comic, which the text margins don't move. */
     val fixed: Boolean = false,
 )
@@ -158,9 +166,9 @@ private fun PageLayoutSettings.textMargins(): Triple<Int, Int, Int> {
 /**
  * The Page layout page's pinned preview: the top of the open page, or the
  * sample text without a book, at near its real size, with the header over it
- * and the bottom margin, footer and bar under it. While a margin slider moves
- * ([draft]), the page already drawn is only shifted and cropped; its new
- * layout comes when the slider is let go.
+ * or above it beside the camera, and the bottom margin, footer and bar under
+ * it. While a margin slider moves ([draft]), the page already drawn is only
+ * shifted and cropped; its new layout comes when the slider is let go.
  */
 @Composable
 internal fun PageLayoutPreview(
@@ -169,6 +177,7 @@ internal fun PageLayoutPreview(
     preview: PageLayoutPreviewData?,
     fonts: List<BookFont>,
     appDark: Boolean,
+    viewport: ReaderViewport?,
     clockText: String,
     batteryPercent: Int?,
     modifier: Modifier = Modifier,
@@ -176,6 +185,9 @@ internal fun PageLayoutPreview(
     val strings = LocalStrings.current
     val layout = draft ?: settings.pageLayout
     val shown = settings.copy(pageLayout = layout)
+    // The page is laid out without a header that goes beside the camera.
+    val headerOutside = viewport?.screen?.headerOutside == true
+    val onPage = { it: PageLayoutSettings -> if (headerOutside) it.copy(top = it.top.copy(on = false)) else it }
     val paper = preview?.paper ?: settings.readingTheme(appDark)
     val colors = paperPreviewColors(paper)
     val ink = colors.text
@@ -199,7 +211,7 @@ internal fun PageLayoutPreview(
     preview?.bitmap?.let {
         if (it !== drawn.bitmap) {
             drawn.bitmap = it
-            drawn.layout = settings.pageLayout
+            drawn.layout = onPage(settings.pageLayout)
         }
     }
     val bitmap = drawn.bitmap.takeIf { preview != null }
@@ -221,11 +233,19 @@ internal fun PageLayoutPreview(
                 val textSize = (12f * pageDensity.fontScale.coerceAtMost(1.3f) / pageDensity.fontScale).sp
                 val lineHeight = with(pageDensity) { (FURNITURE_TEXT_HALF_DP * 2f).dp.toSp() }
                 val total = height / scale
+                val headerText = fieldText(shown.headerField)
+                val beside = viewport?.takeIf { headerOutside }
+                    ?.let { headerBesideCamera(it, place.side, preview?.linesRtl == true) }
                 Column(Modifier.fillMaxWidth().height(total)) {
+                    if (beside != null) {
+                        CameraStrip(viewport, beside, ink) {
+                            val align = if (beside.alignRight) TextAlign.Right else TextAlign.Left
+                            FurnitureText(headerText, ink, textSize, lineHeight, align, Modifier.fillMaxWidth())
+                        }
+                    }
                     Box(Modifier.fillMaxWidth().weight(1f).clipToBounds()) {
-                        PreviewPage(shown, preview, bitmap, drawn.layout, fonts, ink, colors.background)
-                        val headerText = fieldText(shown.headerField)
-                        if (headerText.isNotEmpty()) {
+                        PreviewPage(shown.copy(pageLayout = onPage(layout)), preview, bitmap, drawn.layout, fonts, ink, colors.background)
+                        if (beside == null && headerText.isNotEmpty()) {
                             Box(
                                 Modifier
                                     .align(Alignment.TopCenter)
@@ -288,6 +308,28 @@ internal fun PageLayoutPreview(
                 }
             }
         }
+    }
+}
+
+/** The strip above the page, with the camera marked and the header beside it. */
+@Composable
+private fun CameraStrip(viewport: ReaderViewport, place: HeaderBeside, ink: Color, header: @Composable () -> Unit) {
+    val dp = 160f / viewport.screen.dpi.coerceAtLeast(1)
+    Box(Modifier.fillMaxWidth().height(place.height.dp).clipToBounds()) {
+        viewport.camera?.let { camera ->
+            val room = (camera.right - camera.left) * dp
+            val side = minOf(room, place.height * 0.6f)
+            // Its bounds reach up to the screen's edge: a camera narrower than that is drawn round.
+            val width = if (room > place.height) room else side
+            Box(
+                Modifier
+                    .offset(x = (camera.left * dp + (room - width) / 2f).dp)
+                    .align(Alignment.CenterStart)
+                    .size(width.dp, side.dp)
+                    .background(ink.copy(alpha = 0.16f), RoundedCornerShape(50)),
+            )
+        }
+        HeaderBesideCamera(place, header)
     }
 }
 

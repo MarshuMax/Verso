@@ -286,6 +286,7 @@ fun SettingsScreen(
                                                 preview = preview,
                                                 fonts = fonts,
                                                 appDark = appDark,
+                                                viewport = display?.viewport(),
                                                 clockText = if (ReaderBarField.Clock in fields) display?.clockText().orEmpty() else "",
                                                 batteryPercent = if (ReaderBarField.Battery in fields) display?.batteryPercent() else null,
                                             )

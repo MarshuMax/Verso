@@ -20,6 +20,9 @@ pub struct ReaderScreen {
     /// Turns point sizes and millimetre margins into pixels. The first book
     /// opened sets it for as long as the app runs.
     pub dpi: u32,
+    /// The app draws the header above the page area, beside the camera, so
+    /// pages are laid out as if the header were off.
+    pub header_outside: bool,
 }
 
 impl ReaderScreen {

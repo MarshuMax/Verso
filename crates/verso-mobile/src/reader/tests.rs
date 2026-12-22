@@ -15,7 +15,7 @@ use crate::library::LibraryEvent;
 use crate::library::tests::{TestWaker, test_app, wait_event};
 use crate::settings::Theme;
 
-pub(super) const SCREEN: ReaderScreen = ReaderScreen { width: 400, height: 600, dpi: 160 };
+pub(super) const SCREEN: ReaderScreen = ReaderScreen { width: 400, height: 600, dpi: 160, header_outside: false };
 
 static ENGINE: Mutex<()> = Mutex::new(());
 static ENGINE_ROOT: OnceLock<std::path::PathBuf> = OnceLock::new();
@@ -309,7 +309,7 @@ fn a_page_jump_survives_a_layout_before_its_page_is_drawn() {
 
     // A go_to_progress whose page isn't drawn yet.
     assert!(session.go_to_progress(5_000).unwrap());
-    session.resize(ReaderScreen { width: 600, height: 400, dpi: 160 }).unwrap();
+    session.resize(ReaderScreen { width: 600, height: 400, dpi: 160, header_outside: false }).unwrap();
     let (landscape, first) = laid_out(&session);
     let expected = {
         let s = session.state.lock_unpoisoned();
@@ -429,7 +429,7 @@ fn turns_follow_the_pages_and_a_new_size_keeps_the_place() {
     assert!(shelf.saved(&session).unwrap().finished);
 
     let place = session.state.lock_unpoisoned().anchor.clone();
-    session.resize(ReaderScreen { width: 600, height: 400, dpi: 160 }).unwrap();
+    session.resize(ReaderScreen { width: 600, height: 400, dpi: 160, header_outside: false }).unwrap();
     let (turned, page) = laid_out(&session);
     assert!(turned.generation > layout.generation && page.page > 0);
     let pixels = session.pixels(page.generation, page.page, page.part).unwrap().unwrap();
@@ -993,8 +993,8 @@ fn reader_follows_app_dark_mode_without_saving_settings_and_skips_pdfs() {
 #[test]
 fn a_thread_started_for_fonts_gets_the_real_screen_once() {
     let (worker, commands) = Worker::recording_stub();
-    let thread = BookThread::over(worker, ReaderScreen { width: 1, height: 1, dpi: 160 });
-    let phone = ReaderScreen { width: 1080, height: 2400, dpi: 420 };
+    let thread = BookThread::over(worker, ReaderScreen { width: 1, height: 1, dpi: 160, header_outside: false });
+    let phone = ReaderScreen { width: 1080, height: 2400, dpi: 420, header_outside: false };
     thread.configure(phone);
     thread.configure(phone);
     let sent: Vec<_> = commands.try_iter().collect();

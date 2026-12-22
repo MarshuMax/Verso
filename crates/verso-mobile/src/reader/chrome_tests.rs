@@ -9,8 +9,8 @@ use verso_core::lock::MutexExt;
 use verso_core::page_layout::PageNumbers;
 
 use super::annotations_tests::wait_annotations_ready;
-use super::tests::{Shelf, closed, wait};
-use super::{AnnotationKind, BookmarkToggle, Phase, ReaderSession};
+use super::tests::{SCREEN, Shelf, closed, laid_out, page_shown, present, wait};
+use super::{AnnotationKind, BookmarkToggle, Phase, ReaderScreen, ReaderSession};
 use crate::reader::types::{ReaderChrome, ReaderContents, ReaderEvent, ReaderLayout, ReaderPage};
 use crate::settings::PageNumberSource;
 
@@ -486,4 +486,61 @@ fn generated_page_labels_name_a_saved_passage() {
 
     session.close_book().unwrap();
     assert!(closed(&session).contains(&ReaderEvent::Closed { saved: true }));
+}
+
+#[test]
+fn a_header_beside_the_camera_lays_out_as_if_it_were_off() {
+    const BESIDE: ReaderScreen = ReaderScreen { header_outside: true, ..SCREEN };
+    let shelf = Shelf::new(&["reader.epub", "text.pdf"]);
+    let header = |on: bool| {
+        let mut settings = shelf.app.settings().unwrap();
+        settings.page_layout.top.on = on;
+        shelf.app.update_settings(settings).unwrap();
+    };
+    let open = |fixture: &str, screen| shelf.app.open_reader(shelf.id(fixture), screen, false).unwrap();
+    let session = open("reader.epub", SCREEN);
+    let (off, first) = laid_out(&session);
+    let drawn = |page: &ReaderPage, session: &ReaderSession| {
+        session.pixels(page.generation, page.page, page.part).unwrap().unwrap().rgba
+    };
+    let without = drawn(&first, &session);
+    session.close_book().unwrap();
+    closed(&session);
+
+    header(true);
+    let session = open("reader.epub", BESIDE);
+    let (beside, first) = laid_out(&session);
+    assert_eq!(beside.pages, off.pages);
+    assert!(drawn(&first, &session) == without, "the same page as without a header");
+    assert!(present(&session, &{
+        session.go_to_page(off.pages / 2).unwrap();
+        page_shown(&session, off.pages / 2)
+    }));
+    let place = session.state.lock_unpoisoned().anchor.clone();
+    // Turning such a header off and on moves no text.
+    header(false);
+    assert!(!session.settings_changed().unwrap());
+    header(true);
+    assert!(!session.settings_changed().unwrap());
+    // It moves into the page of the same size, with one layout, and the place stays.
+    session.resize(SCREEN).unwrap();
+    let (inside, page) = laid_out(&session);
+    assert_eq!(inside.generation, beside.generation + 1);
+    assert!(page.page > 0);
+    assert_eq!(session.state.lock_unpoisoned().anchor, place);
+    // Bars and late insets that change nothing lay nothing out.
+    session.resize(SCREEN).unwrap();
+    assert_eq!(session.state.lock_unpoisoned().cache.generation, inside.generation);
+    session.go_to_page(0).unwrap();
+    assert!(drawn(&page_shown(&session, 0), &session) != without, "the header takes room in the page");
+    session.close_book().unwrap();
+    closed(&session);
+
+    // A PDF gets the header's row too.
+    let session = open("text.pdf", BESIDE);
+    laid_out(&session);
+    assert!(!session.state.lock_unpoisoned().effective_page_layout().top.on);
+    assert!(shelf.app.settings().unwrap().page_layout.top.on, "the setting stays");
+    session.close_book().unwrap();
+    closed(&session);
 }

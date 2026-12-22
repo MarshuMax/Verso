@@ -131,10 +131,19 @@ impl Session {
             && page_layout.effective_two_pages(width, height, font_px, rtl)
     }
 
-    /// The page layout handed to the engine, with `two_pages` cleared whenever
-    /// mobile's narrower-width, RTL-override, search or selection fallback applies.
+    /// `page_layout` as it takes room on the page: without a header that is
+    /// drawn beside the camera.
+    fn on_page(&self, page_layout: &PageLayout) -> PageLayout {
+        let mut page = page_layout.clone();
+        page.top.on &= !self.screen.header_outside;
+        page
+    }
+
+    /// The page layout handed to the engine, without a header outside the page,
+    /// and with `two_pages` cleared whenever mobile's narrower-width,
+    /// RTL-override, search or selection fallback applies.
     pub(super) fn effective_page_layout(&self) -> PageLayout {
-        let mut page = self.applied.page_layout.clone();
+        let mut page = self.on_page(&self.applied.page_layout);
         if !self.two_pages() {
             page.two_pages = false;
         }
@@ -317,6 +326,7 @@ impl Session {
         let file = self.settings.get();
         let before = std::mem::replace(&mut self.applied, TextSettings::of(&file, self.app_dark));
         let now = &self.applied;
+        let (page_before, page_now) = (self.on_page(&before.page_layout), self.on_page(&now.page_layout));
         let contrast_changed = !self.fixed && now.typography.contrast != before.typography.contrast;
         let moves = if self.fixed {
             let fixed_changed = !self.pdf_customized && now.fixed_view != before.fixed_view;
@@ -328,15 +338,15 @@ impl Session {
                 }
                 self.pdf = Some(next);
             }
-            fixed_changed || now.page_layout.moves_fixed(&before.page_layout)
+            fixed_changed || page_now.moves_fixed(&page_before)
         } else {
             let rest = Typography { contrast: before.typography.contrast, ..now.typography.clone() };
             let before_two = self.two_pages_for(&before.page_layout, &before.typography);
             let now_two = self.two_pages();
             rest != before.typography
                 || now.theme != before.theme
-                || now.page_layout.text_margins() != before.page_layout.text_margins()
-                || now.page_layout.moves_fixed(&before.page_layout)
+                || page_now.text_margins() != page_before.text_margins()
+                || page_now.moves_fixed(&page_before)
                 || now_two != before_two
         };
         let numbering_changed = before.page_numbers != now.page_numbers || before.page_chars != now.page_chars;
@@ -388,6 +398,12 @@ impl Session {
             log::warn!("the engine keeps {} dpi, not {}", self.thread.dpi(), screen.dpi);
         }
         if (screen.width, screen.height) == (self.screen.width, self.screen.height) {
+            // The size stays, but the header may move onto or off the page.
+            let before = self.effective_page_layout();
+            self.screen.header_outside = screen.header_outside;
+            if self.phase == Phase::Open && self.effective_page_layout() != before {
+                self.relayout();
+            }
             return;
         }
         self.screen = screen;

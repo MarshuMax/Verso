@@ -314,7 +314,7 @@ fn zoom_steps_reverse_rtl_rotation_and_double_tap() {
     assert_eq!((back_vp.pan_x, back_vp.pan_y), (1.0, 1.0));
 
     // Rotating the screen keeps the exact fractional edge (1.0, 1.0) in view.
-    session.resize(super::ReaderScreen { width: 800, height: 480, dpi: 160 }).unwrap();
+    session.resize(super::ReaderScreen { width: 800, height: 480, dpi: 160, header_outside: false }).unwrap();
     let (_, _) = laid_out(&session);
     let rotated_vp = wait_viewport(&session);
     assert_eq!((rotated_vp.pan_x, rotated_vp.pan_y), (1.0, 1.0));
@@ -462,7 +462,7 @@ fn continuous_keeps_its_place_and_goes_past_the_end_only_with_a_separate_pull() 
     assert_eq!(zoomed.page, scrolled.page);
     assert!(zoomed.zoom_id > scrolled.zoom_id && zoomed.travel_x > 0.0, "{zoomed:?}");
     assert!(show(&session, &zoomed));
-    session.resize(super::ReaderScreen { width: 800, height: 480, dpi: 160 }).unwrap();
+    session.resize(super::ReaderScreen { width: 800, height: 480, dpi: 160, header_outside: false }).unwrap();
     laid_out(&session);
     let (rotated, _) = drawn(&session);
     assert_eq!(rotated.page, zoomed.page);

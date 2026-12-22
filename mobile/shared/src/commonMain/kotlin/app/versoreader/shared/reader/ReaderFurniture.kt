@@ -2,11 +2,15 @@ package app.versoreader.shared.reader
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -48,6 +52,7 @@ import app.versoreader.shared.settings.footerRightField
 import app.versoreader.shared.settings.headerField
 import app.versoreader.shared.settings.progressBarStyle
 import app.versoreader.shared.settings.readerBarText
+import kotlin.math.sqrt
 
 /** Millimetres to density-independent pixels at the baseline 160 dp per inch. */
 internal const val MM_TO_DP = 160f / 25.4f
@@ -98,6 +103,55 @@ internal fun furniturePlacement(layout: PageLayoutSettings, fixed: Boolean): Fur
     )
 }
 
+/** Air between the camera and the header beside it. */
+private const val CAMERA_GAP_DP = 8f
+
+/** The least width worth moving the header beside the camera for: a clock or a few words of a title. */
+private const val MIN_BESIDE_DP = 72f
+
+/** The header's place in the strip above the page, in dp from the window's top left corner. */
+internal data class HeaderBeside(val left: Float, val width: Float, val height: Float, val alignRight: Boolean)
+
+/**
+ * Where the header goes beside the camera, or null when it stays in the page.
+ * It is on the side where the book's lines start ([linesRtl]), unless that side
+ * is much the narrower one. Whether it fits depends on the screen alone, never
+ * on [sideDp] or the book, since it decides the page's layout.
+ */
+internal fun headerBesideCamera(viewport: ReaderViewport, sideDp: Float, linesRtl: Boolean): HeaderBeside? {
+    val camera = viewport.camera ?: return null
+    val dp = 160f / viewport.screen.dpi.coerceAtLeast(1)
+    val height = viewport.top * dp
+    if (height < FURNITURE_TEXT_HALF_DP * 2f) return null
+    val window = (viewport.left + viewport.screen.width + viewport.right) * dp
+    // The corner is round: at the text's top it reaches in this far.
+    val corner = camera.corner * dp
+    val up = (corner - (height / 2f - FURNITURE_TEXT_HALF_DP)).coerceIn(0f, corner)
+    val edge = maxOf(corner - sqrt(corner * corner - up * up), BAR_PAD_MM * MM_TO_DP)
+    val leftEdge = viewport.left * dp + edge
+    val rightEdge = window - viewport.right * dp - edge
+    val leftRoom = camera.left * dp - CAMERA_GAP_DP - leftEdge
+    val rightRoom = rightEdge - camera.right * dp - CAMERA_GAP_DP
+    val widest = maxOf(leftRoom, rightRoom)
+    if (widest < MIN_BESIDE_DP) return null
+    val startRoom = if (linesRtl) rightRoom else leftRoom
+    val onStart = startRoom >= maxOf(widest / 2f, MIN_BESIDE_DP)
+    val onRight = linesRtl == onStart
+    val room = if (onRight) rightRoom else leftRoom
+    // In line with the text, as far as that leaves room.
+    val indent = (sideDp - edge).coerceIn(0f, room - MIN_BESIDE_DP)
+    return HeaderBeside(
+        left = if (onRight) rightEdge - room else leftEdge + indent,
+        width = room - indent,
+        height = height,
+        alignRight = onRight,
+    )
+}
+
+/** This viewport with its screen told whether the header goes beside the camera. */
+internal fun ReaderViewport.withHeaderPlace(): ReaderViewport =
+    copy(screen = screen.copy(headerOutside = headerBesideCamera(this, 0f, linesRtl = false) != null))
+
 /** What of the footer is under a touch. */
 internal enum class FooterTarget { Left, Right, Bar }
 
@@ -132,13 +186,20 @@ internal fun footerTargetAt(
     }
 }
 
+/** Whether a hold [yDp] below the page's top is on the header; above the page counts as 0. */
+internal fun headerHeldAt(settings: PhoneSettings, fixed: Boolean, headerOutside: Boolean, yDp: Float): Boolean {
+    if (settings.headerField == ReaderBarField.Nothing) return false
+    return yDp <= if (headerOutside) 0f else furniturePlacement(settings.pageLayout, fixed).headerCenter * 2f
+}
+
 /** Whether nothing temporary covers the page: the furniture shows, and its touches count. */
 internal fun pageIsBare(state: ReaderUiState, annotations: ReaderAnnotationUi): Boolean =
     !state.barsVisible && state.search == null && !coversPage(state, annotations)
 
 /**
  * The persistent header, footer fields and progress line of the phone reader.
- * It sits over the page in the margins the engine reserved and hides under any
+ * It sits over the page in the margins the engine reserved, or for a header
+ * with room beside the camera in the strip above the page, and hides under any
  * temporary overlay. It takes no touches itself: the page's own gestures ask
  * [footerTargetAt], so a swipe, a link or a selection near the edge still works.
  */
@@ -181,11 +242,29 @@ internal fun ReaderFurnitureOverlay(
     }
     val latestActions = rememberUpdatedState(actions)
 
+    val beside = headerBesideCamera(viewport, place.side, linesRtl = layout.autoRtl)
+    // The status bar's icons are in that strip while it shows.
+    val statusBarShown = WindowInsets.statusBars.getTop(density) > 0
+
     // The fields, cutout insets and touch areas are physical left and right,
     // whatever the interface's direction.
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+        if (beside != null && headerText.isNotEmpty() && !statusBarShown) {
+            HeaderBesideCamera(beside) {
+                Text(
+                    text = headerText,
+                    color = ink.copy(alpha = 0.75f),
+                    fontSize = textSize,
+                    lineHeight = lineHeight,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = if (beside.alignRight) TextAlign.Right else TextAlign.Left,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        }
         Box(Modifier.fillMaxSize().padding(start = start, top = top, end = end, bottom = bottom)) {
-            if (headerText.isNotEmpty()) {
+            if (beside == null && headerText.isNotEmpty()) {
                 Box(
                     modifier = Modifier
                         .align(Alignment.TopCenter)
@@ -267,6 +346,15 @@ internal fun ReaderFurnitureOverlay(
             }
         }
     }
+}
+
+/** The header's box at [place], in a left-to-right parent at the window's top left corner. */
+@Composable
+internal fun HeaderBesideCamera(place: HeaderBeside, content: @Composable () -> Unit) {
+    Box(
+        modifier = Modifier.offset(x = place.left.dp).size(place.width.dp, place.height.dp),
+        contentAlignment = Alignment.Center,
+    ) { content() }
 }
 
 @Composable

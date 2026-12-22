@@ -624,7 +624,8 @@ impl ReaderSession {
         self.with("ReaderSession::set_app_dark", |s| s.set_app_dark(dark))
     }
 
-    /// The page area has a new size (rotation, split screen).
+    /// The page area has a new size (rotation, split screen), or the header
+    /// moved onto or off the page.
     pub fn resize(&self, screen: ReaderScreen) -> Result<(), MobileError> {
         screen.check()?;
         self.with("ReaderSession::resize", |s| s.resize(screen))

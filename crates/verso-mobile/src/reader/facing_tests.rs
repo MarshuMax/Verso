@@ -10,9 +10,9 @@ use verso_core::stats::tracker::Moment;
 use super::tests::{Shelf, closed, endings, laid_out, present, wait};
 use super::*;
 
-const LANDSCAPE: ReaderScreen = ReaderScreen { width: 800, height: 400, dpi: 160 };
-const PORTRAIT: ReaderScreen = ReaderScreen { width: 400, height: 800, dpi: 160 };
-const NARROW_LANDSCAPE: ReaderScreen = ReaderScreen { width: 500, height: 400, dpi: 160 };
+const LANDSCAPE: ReaderScreen = ReaderScreen { width: 800, height: 400, dpi: 160, header_outside: false };
+const PORTRAIT: ReaderScreen = ReaderScreen { width: 400, height: 800, dpi: 160, header_outside: false };
+const NARROW_LANDSCAPE: ReaderScreen = ReaderScreen { width: 500, height: 400, dpi: 160, header_outside: false };
 
 fn enable_two_pages(shelf: &Shelf) {
     let mut settings = shelf.app.settings().unwrap();

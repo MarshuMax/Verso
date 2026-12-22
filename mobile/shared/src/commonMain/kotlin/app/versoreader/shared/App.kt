@@ -383,14 +383,14 @@ fun App(
                         }
                     }
                     val readerActions = remember(readerViewModel, dictionariesViewModel, settingsViewModel, notesViewModel) {
-                        // A held footer field opens Page layout with its row marked.
-                        val openFooterLayout: (Boolean) -> Unit = { left ->
+                        // A held header or footer field opens Page layout with its row marked.
+                        val openFieldLayout: (String) -> Unit = { row ->
                             val fixed = readerViewModel.state.value.layout?.fixed == true
                             readerViewModel.dismissSheet()
-                            settingsViewModel.openPageLayout(
-                                markRowId = if (left) SettingIds.LayoutFooterLeft else SettingIds.LayoutFooterRight,
-                                fixed = fixed,
-                            )
+                            settingsViewModel.openPageLayout(markRowId = row, fixed = fixed)
+                        }
+                        val openFooterLayout: (Boolean) -> Unit = { left ->
+                            openFieldLayout(if (left) SettingIds.LayoutFooterLeft else SettingIds.LayoutFooterRight)
                         }
                         ReaderActions(
                             onTap = readerViewModel::onTap,
@@ -470,7 +470,11 @@ fun App(
                                 when (readerViewModel.footerHoldTarget(x, y)) {
                                     FooterTarget.Left -> openFooterLayout(true)
                                     FooterTarget.Right -> openFooterLayout(false)
-                                    else -> readerViewModel.startSelection(x, y)
+                                    else -> if (readerViewModel.headerHeld(y)) {
+                                        openFieldLayout(SettingIds.LayoutHeader)
+                                    } else {
+                                        readerViewModel.startSelection(x, y)
+                                    }
                                 }
                             },
                             onSelectionDrag = readerViewModel::dragSelection,
@@ -1075,6 +1079,7 @@ fun App(
                                                                 title = layout.title,
                                                                 authors = layout.authors,
                                                                 rtl = layout.rtl,
+                                                                linesRtl = layout.autoRtl,
                                                                 fixed = layout.fixed,
                                                             )
                                                         }

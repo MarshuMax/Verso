@@ -8,7 +8,7 @@ use verso_core::document::thread::PageTextRequest;
 use super::tests::{Shelf, closed, laid_out, present, wait};
 use super::*;
 
-const LANDSCAPE: ReaderScreen = ReaderScreen { width: 800, height: 400, dpi: 160 };
+const LANDSCAPE: ReaderScreen = ReaderScreen { width: 800, height: 400, dpi: 160, header_outside: false };
 
 fn next_page_text(session: &ReaderSession) -> ReaderPageText {
     wait(session, |e| matches!(e, ReaderEvent::PageTextReady { .. }))

@@ -42,6 +42,9 @@ fun interface LinkOpener {
     fun open(url: String): Boolean
 }
 
+/** The camera in the strip above the page: its sides from the window's left edge, and the screen's corner radius. */
+data class TopCamera(val left: Int, val right: Int, val corner: Int = 0)
+
 /** The page area in device pixels with the cutout insets it sits inside. */
 data class ReaderViewport(
     val screen: ReaderScreen,
@@ -49,6 +52,8 @@ data class ReaderViewport(
     val top: Int = 0,
     val right: Int = 0,
     val bottom: Int = 0,
+    /** Null without a cutout at the top, or where the status bar may stay in that strip. */
+    val camera: TopCamera? = null,
 ) {
     // The cutout insets are physical; in a right-to-left interface the start is on the right.
     fun startInset(direction: LayoutDirection): Int = if (direction == LayoutDirection.Rtl) right else left

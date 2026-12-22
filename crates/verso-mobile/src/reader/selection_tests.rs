@@ -271,7 +271,7 @@ fn turning_relayout_resize_and_close_clear_the_selection() {
     // Resize clears an active selection too.
     let (_x, _y, _) = find_word(&session);
     assert!(session.selection().unwrap().is_some());
-    session.resize(ReaderScreen { width: 600, height: 400, dpi: 160 }).unwrap();
+    session.resize(ReaderScreen { width: 600, height: 400, dpi: 160, header_outside: false }).unwrap();
     let events = wait(&session, |event| matches!(event, ReaderEvent::Selection { selection: None }));
     assert!(events.iter().any(|e| matches!(e, ReaderEvent::Selection { selection: None })));
     assert_eq!(session.selection().unwrap(), None);

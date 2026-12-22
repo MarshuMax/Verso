@@ -314,8 +314,11 @@ interface ReaderSession {
     suspend fun exportAnnotations(): Boolean
 }
 
-/** The page area in pixels and its density. */
-data class ReaderScreen(val width: Int, val height: Int, val dpi: Int)
+/**
+ * The page area in pixels and its density. With [headerOutside] the header is drawn above
+ * the page area, beside the camera, and pages are laid out as if it were off.
+ */
+data class ReaderScreen(val width: Int, val height: Int, val dpi: Int, val headerOutside: Boolean = false)
 
 /** The result of [VersoCore.openReader]. */
 sealed interface OpenReaderResult {

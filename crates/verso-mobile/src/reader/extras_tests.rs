@@ -287,7 +287,7 @@ fn a_relayout_drops_the_search_and_its_open_hit_mark() {
     assert_eq!(session.return_history().unwrap().places, 1);
 
     // The relayout ends the search with a cleared snapshot and drops the mark.
-    session.resize(ReaderScreen { width: 600, height: 400, dpi: 160 }).unwrap();
+    session.resize(ReaderScreen { width: 600, height: 400, dpi: 160, header_outside: false }).unwrap();
     let cleared_events = session.drain().unwrap();
     let cleared = cleared_events
         .iter()
@@ -401,7 +401,7 @@ fn return_history_survives_recreation_and_relayout_and_ends_with_the_book() {
     assert!(session.can_go_back().unwrap());
 
     // A relayout renumbers the pages; the place is a text position.
-    session.resize(ReaderScreen { width: 600, height: 400, dpi: 160 }).unwrap();
+    session.resize(ReaderScreen { width: 600, height: 400, dpi: 160, header_outside: false }).unwrap();
     let (wide, first) = laid_out(&session);
     assert!(wide.generation > layout.generation);
     assert!(present(&session, &first));

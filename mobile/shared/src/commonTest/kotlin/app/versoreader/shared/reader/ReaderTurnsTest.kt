@@ -6,6 +6,7 @@ import app.versoreader.shared.core.TapZone
 import app.versoreader.shared.settings.ProgressBarStyle
 import app.versoreader.shared.settings.ReaderBarField
 import app.versoreader.shared.settings.withFooterField
+import app.versoreader.shared.settings.withHeaderField
 import app.versoreader.shared.settings.withProgressStyle
 import app.versoreader.shared.test.FakeVersoCore
 import kotlin.test.Test
@@ -116,6 +117,23 @@ class ReaderTurnsTest {
         assertNull(at(1f, of = settings.withProgressStyle(ProgressBarStyle.Off)))
         // An empty side belongs to the page.
         assertNull(at(place.footerCenter, of = settings.withFooterField(left = true, ReaderBarField.Nothing)))
+    }
+
+    @Test
+    fun aHoldOnTheHeaderIsAboveTheTextInThePageAndAboveThePageBesideTheCamera() {
+        val settings = FakeVersoCore().phoneSettings.withHeaderField(ReaderBarField.Title)
+        val room = furniturePlacement(settings.pageLayout, fixed = false).headerCenter * 2f
+        for ((outside, y, held) in listOf(
+            Triple(false, 0f, true),
+            Triple(false, room - 1f, true),
+            Triple(false, room + 1f, false),
+            Triple(true, 0f, true),
+            Triple(true, 1f, false),
+        )) {
+            assertEquals(held, headerHeldAt(settings, fixed = false, headerOutside = outside, yDp = y), "$outside $y")
+        }
+        val off = settings.withHeaderField(ReaderBarField.Nothing)
+        assertFalse(headerHeldAt(off, fixed = false, headerOutside = true, yDp = 0f))
     }
 
     @Test

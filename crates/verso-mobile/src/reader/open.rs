@@ -88,7 +88,7 @@ impl BookThread {
     pub(crate) fn start_fonts(paths: Arc<CorePaths>, waker: device::Waker) -> Self {
         let setup =
             move || -> (Paths, Box<dyn BackgroundLayout>) { (Paths::for_device(&paths), Box::new(NoPrelayout)) };
-        let screen = ReaderScreen { width: 1, height: 1, dpi: FONT_DPI };
+        let screen = ReaderScreen { width: 1, height: 1, dpi: FONT_DPI, header_outside: false };
         let worker = Worker::new(setup, screen.dpi, ColorMode::Color32, screen.page_bytes(), waker);
         Self::over(worker, screen)
     }

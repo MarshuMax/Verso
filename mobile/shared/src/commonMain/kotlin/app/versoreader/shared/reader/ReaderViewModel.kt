@@ -870,6 +870,16 @@ class ReaderViewModel(
         return footerTarget(x.toFloat() / screen.width, y.toFloat() / screen.height, hold = true)
     }
 
+    /** Whether a long press at page pixel row [y] holds the header, in the page or above it. */
+    internal fun headerHeld(y: Int): Boolean {
+        val state = _state.value
+        val settings = state.settings ?: return false
+        val layout = state.layout ?: return false
+        val screen = latestScreen ?: return false
+        if (screen.dpi <= 0 || !pageIsBare(state, annotationController.ui.value)) return false
+        return headerHeldAt(settings, layout.fixed, screen.headerOutside, y * 160f / screen.dpi)
+    }
+
     /** Whether a tap at page fractions [zoneX], [zoneY] falls in the top-right 48dp bookmark corner. */
     private fun inBookmarkCorner(zoneX: Float, zoneY: Float): Boolean {
         if (_state.value.settings?.bookmarkCorner == false) return false

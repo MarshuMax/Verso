@@ -364,7 +364,11 @@ private fun ReaderScreenBody(
     val twoPagesShown = (state.layout?.columns ?: 1) >= 2
     val spreadTopInsetPx = with(density) {
         val topRoom = state.settings?.let {
-            if (it.pageLayout.top.on) furniturePlacement(it.pageLayout, state.layout?.fixed == true).headerCenter + FURNITURE_TEXT_HALF_DP else 0f
+            if (it.pageLayout.top.on && !viewport.screen.headerOutside) {
+                furniturePlacement(it.pageLayout, state.layout?.fixed == true).headerCenter + FURNITURE_TEXT_HALF_DP
+            } else {
+                0f
+            }
         } ?: 0f
         (topRoom + 12f).dp.toPx()
     }

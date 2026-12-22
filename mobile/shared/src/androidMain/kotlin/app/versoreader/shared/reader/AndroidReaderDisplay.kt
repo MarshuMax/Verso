@@ -8,8 +8,10 @@ import android.text.format.DateFormat
 import android.os.Build
 import android.util.DisplayMetrics
 import android.view.KeyEvent
+import android.view.RoundedCorner
 import android.view.WindowInsets
 import android.view.WindowManager
+import androidx.annotation.RequiresApi
 import androidx.compose.foundation.layout.WindowInsets as ComposeWindowInsets
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.runtime.Composable
@@ -83,7 +85,8 @@ class AndroidReaderDisplay(private val activity: Activity) : ReaderDisplay {
                 top = cutout.top,
                 right = cutout.right,
                 bottom = cutout.bottom,
-            )
+                camera = topCamera(metrics.windowInsets),
+            ).withHeaderPlace()
         }
         val dm = DisplayMetrics()
         @Suppress("DEPRECATION")
@@ -92,9 +95,11 @@ class AndroidReaderDisplay(private val activity: Activity) : ReaderDisplay {
         var top = 0
         var right = 0
         var bottom = 0
+        var camera: TopCamera? = null
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             val cutout = activity.window.decorView.rootWindowInsets?.displayCutout
             if (cutout != null) {
+                camera = topCamera(activity.window.decorView.rootWindowInsets)
                 left = cutout.safeInsetLeft
                 top = cutout.safeInsetTop
                 right = cutout.safeInsetRight
@@ -111,7 +116,24 @@ class AndroidReaderDisplay(private val activity: Activity) : ReaderDisplay {
             top = top,
             right = right,
             bottom = bottom,
-        )
+            camera = camera,
+        ).withHeaderPlace()
+    }
+
+    /** The camera at the window's top; null in split screen, where the status bar may stay over that strip. */
+    @RequiresApi(Build.VERSION_CODES.P)
+    private fun topCamera(insets: WindowInsets?): TopCamera? {
+        val cutout = insets?.displayCutout ?: return null
+        if (activity.isInMultiWindowMode) return null
+        val rects = cutout.boundingRects.filter { it.top < cutout.safeInsetTop }
+        if (rects.isEmpty()) return null
+        val corner = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            listOf(RoundedCorner.POSITION_TOP_LEFT, RoundedCorner.POSITION_TOP_RIGHT)
+                .maxOf { insets.getRoundedCorner(it)?.radius ?: 0 }
+        } else {
+            0
+        }
+        return TopCamera(rects.minOf { it.left }, rects.maxOf { it.right }, corner)
     }
 
     @Composable
