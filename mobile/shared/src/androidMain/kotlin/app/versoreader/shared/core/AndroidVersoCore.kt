@@ -132,7 +132,7 @@ import uniffi.verso_mobile.Stats as RustStats
 import uniffi.verso_mobile.StatsBar as RustStatsBar
 import uniffi.verso_mobile.StatsBook as RustStatsBook
 import uniffi.verso_mobile.StatsBookDetail as RustStatsBookDetail
-import uniffi.verso_mobile.StatsBookFilter as RustStatsBookFilter
+import uniffi.verso_mobile.StatsBookStatus as RustStatsBookStatus
 import uniffi.verso_mobile.StatsCalendar as RustStatsCalendar
 import uniffi.verso_mobile.StatsCalendarDay as RustStatsCalendarDay
 import uniffi.verso_mobile.StatsCalendarKind as RustStatsCalendarKind
@@ -1196,9 +1196,9 @@ class AndroidVersoCore(
         }
     }
 
-    override suspend fun requestStatsBooks(filter: StatsBookFilter): Long? = onDispatcher {
+    override suspend fun requestStatsBooks(): Long? = onDispatcher {
         try {
-            statsObject()?.books(filter.toRust())?.toLong()
+            statsObject()?.books()?.toLong()
         } catch (e: MobileException) {
             VersoLog.e("VersoCore", "stats books failed: $e")
             null
@@ -2368,9 +2368,11 @@ private fun RustStatsSpan.toModel() = when (this) {
     RustStatsSpan.ALL_TIME -> StatsSpan.AllTime
 }
 
-private fun StatsBookFilter.toRust() = when (this) {
-    StatsBookFilter.All -> RustStatsBookFilter.ALL
-    StatsBookFilter.Finished -> RustStatsBookFilter.FINISHED
+private fun RustStatsBookStatus.toModel() = when (this) {
+    RustStatsBookStatus.READING -> StatsBookStatus.Reading
+    RustStatsBookStatus.FINISHED -> StatsBookStatus.Finished
+    RustStatsBookStatus.REREADING -> StatsBookStatus.Rereading
+    RustStatsBookStatus.DID_NOT_FINISH -> StatsBookStatus.DidNotFinish
 }
 
 private fun StatsGoalKind.toRust() = when (this) {
@@ -2424,6 +2426,7 @@ private fun RustStatsOverview.toModel() = StatsOverview(
     goal = goal.toModel(),
     goalMetToday = goalMetToday,
     empty = empty,
+    books = books.map { it.toModel() },
 )
 
 private fun RustStatsHome.toModel() = StatsHome(
@@ -2447,6 +2450,8 @@ private fun RustStatsBook.toModel() = StatsBook(
     lastReadDay = lastReadDay,
     finishedDays = finishedDays,
     finished = finished,
+    status = status.toModel(),
+    removed = removed,
 )
 
 private fun RustStatsHabits.toModel() = StatsHabits(
@@ -2475,6 +2480,7 @@ private fun RustStatsRead.toModel() = StatsRead(
     totals = totals.toModel(),
     sessions = sessions.toInt(),
     daysRead = daysRead.toInt(),
+    longestSessionSecs = longestSessionSecs.toLong(),
 )
 
 private fun RustStatsBookDetail.toModel() = StatsBookDetail(book = book.toModel(), reads = reads.map { it.toModel() })

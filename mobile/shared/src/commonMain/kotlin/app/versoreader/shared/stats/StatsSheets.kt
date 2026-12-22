@@ -2,11 +2,19 @@ package app.versoreader.shared.stats
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import app.versoreader.shared.core.MAX_GOAL_MINUTES
 import app.versoreader.shared.core.MAX_GOAL_PAGES
@@ -15,6 +23,7 @@ import app.versoreader.shared.core.StatsGoalKind
 import app.versoreader.shared.design.VersoButton
 import app.versoreader.shared.design.VersoChoices
 import app.versoreader.shared.design.VersoConfirmation
+import app.versoreader.shared.design.VersoIcons
 import app.versoreader.shared.design.VersoRow
 import app.versoreader.shared.design.VersoSheet
 import app.versoreader.shared.design.VersoStepper
@@ -44,12 +53,16 @@ fun StatsSheets(state: StatsUiState, actions: StatsActions) {
                 showArrow = false,
                 onClick = actions.onInfo,
             )
-            VersoRow(
-                title = tr("stats-menu-reset"),
-                showArrow = false,
-                enabled = !state.resetting,
-                onClick = actions.onAskReset,
-            )
+            // The whole history's reset belongs to the statistics screen, not
+            // to one book's page, as in the prototype.
+            if (state.bookPage == null) {
+                VersoRow(
+                    title = tr("stats-menu-reset"),
+                    showArrow = false,
+                    enabled = !state.resetting,
+                    onClick = actions.onAskReset,
+                )
+            }
         }
         StatsSheet.Info -> VersoSheet(
             title = tr("stats-info-title"),
@@ -75,9 +88,30 @@ fun StatsSheets(state: StatsUiState, actions: StatsActions) {
                 }
             }
         }
+        StatsSheet.Sort -> VersoSheet(
+            title = tr("stats-sort-title"),
+            closeLabel = tr("common-close"),
+            onDismiss = actions.onSheetDismiss,
+        ) {
+            Column(Modifier.selectableGroup()) {
+                StatsBookSort.entries.forEach { sort ->
+                    SortRow(tr(sort.labelId), sort == state.bookSort) { actions.onBookSort(sort) }
+                }
+            }
+        }
         null -> Unit
     }
-    state.daySheet?.let { day -> DaySheet(day, state.day?.takeIf { it.day == day }, state.loadFailed, state.dayGroup, actions) }
+    // A day sheet belongs to the screen under the book page; a book's own
+    // timeline opens its own, showing that book's sessions.
+    if (state.bookPage == null) {
+        state.daySheet?.let { day ->
+            DaySheet(day, state.day?.takeIf { it.day == day }, state.loadFailed, state.dayGroup, actions)
+        }
+    } else {
+        state.bookDaySheet?.let { day ->
+            BookDaySheet(day, state.bookDay?.takeIf { it.day == day }, state.loadFailed, actions.onBookTimelineDayDismiss)
+        }
+    }
     state.goalDraft?.let { GoalEditorSheet(it, actions) }
     if (state.confirmReset) {
         VersoConfirmation(
@@ -88,6 +122,30 @@ fun StatsSheets(state: StatsUiState, actions: StatsActions) {
             onDismiss = actions.onResetDismiss,
             onConfirm = actions.onResetConfirm,
         )
+    }
+    if (state.confirmBookReset) {
+        VersoConfirmation(
+            title = tr("stats-book-reset-title"),
+            message = tr("stats-book-reset-message"),
+            confirmLabel = tr("stats-reset-confirm"),
+            cancelLabel = tr("common-cancel"),
+            onDismiss = actions.onBookResetDismiss,
+            onConfirm = actions.onBookResetConfirm,
+        )
+    }
+}
+
+/** One sort order, with a check on the chosen one, as the Library's sort sheet rows. */
+@Composable
+private fun SortRow(label: String, selected: Boolean, onClick: () -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+            .selectable(selected, role = Role.RadioButton, onClick = onClick)
+            .padding(vertical = 7.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(label, modifier = Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+        if (selected) Icon(VersoIcons.Check, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
     }
 }
 
@@ -132,7 +190,7 @@ private fun DaySheet(day: String, detail: StatsDay?, failed: Boolean, group: Sta
                     minutes = session.totals.minutes,
                     pages = session.totals.pages,
                     inset = 0.dp,
-                ) { actions.onDayBook(session.bookId) }
+                ) { actions.onDayBook(session.bookId, session.title) }
             }
         } else {
             detail.books.forEach { book ->
@@ -147,7 +205,48 @@ private fun DaySheet(day: String, detail: StatsDay?, failed: Boolean, group: Sta
                     minutes = book.totals.minutes,
                     pages = book.totals.pages,
                     inset = 0.dp,
-                ) { actions.onDayBook(book.bookId) }
+                ) { actions.onDayBook(book.bookId, book.title) }
+            }
+        }
+    }
+}
+
+/**
+ * A day of one book's timeline: its totals and that book's sessions, which
+ * lead nowhere (the page behind them is the book's own).
+ */
+@Composable
+private fun BookDaySheet(day: String, detail: StatsDay?, failed: Boolean, onDismiss: () -> Unit) {
+    val strings = LocalStrings.current
+    VersoSheet(
+        title = strings.date(day),
+        closeLabel = tr("common-close"),
+        onDismiss = onDismiss,
+    ) {
+        if (detail == null) {
+            if (failed) Text(tr("stats-load-failed"), style = MaterialTheme.typography.bodyMedium)
+            return@VersoSheet
+        }
+        Text(
+            strings.daySummary(detail),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        if (detail.sessions.isEmpty()) {
+            Text(
+                tr("stats-day-empty"),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        } else {
+            detail.sessions.forEach { session ->
+                StatsReadingRow(
+                    title = session.title,
+                    sub = strings.sessionTimes(session.start, session.end),
+                    minutes = session.totals.minutes,
+                    pages = session.totals.pages,
+                    inset = 0.dp,
+                )
             }
         }
     }

@@ -346,8 +346,8 @@ interface VersoCore {
      */
     suspend fun requestStatsOverviewOf(span: StatsSpan, day: String): Long?
 
-    /** Starts loading the per-book list; returns the request id, or null when stats aren't available. */
-    suspend fun requestStatsBooks(filter: StatsBookFilter): Long?
+    /** Starts loading every book's statistics line; returns the request id, or null when stats aren't available. */
+    suspend fun requestStatsBooks(): Long?
 
     /** Starts loading one book's reading and its reads; returns the request id, or null when stats aren't available. */
     suspend fun requestStatsBook(bookId: String): Long?

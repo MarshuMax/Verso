@@ -132,6 +132,7 @@ import app.versoreader.shared.settings.TextPreviewData
 import app.versoreader.shared.settings.TypefacePage
 import app.versoreader.shared.settings.readingDirectionFromSettingValue
 import app.versoreader.shared.settings.PageLayoutPreviewData
+import app.versoreader.shared.stats.BookStatisticsScreen
 import app.versoreader.shared.stats.StatsActions
 import app.versoreader.shared.stats.StatsScreen
 import app.versoreader.shared.stats.StatsSheets
@@ -309,8 +310,22 @@ fun App(
                             onDayGroup = statsViewModel::setDayGroup,
                             onDayBook = statsViewModel::showBookById,
                             onBookFilter = statsViewModel::setBookFilter,
+                            onBookQuery = statsViewModel::setBookQuery,
+                            onBookSortSheet = statsViewModel::openSort,
+                            onBookSort = statsViewModel::setBookSort,
                             onBook = statsViewModel::showBook,
-                            onBookDismiss = statsViewModel::dismissBook,
+                            onSeeAllBooks = statsViewModel::seeAllBooks,
+                            onClearBookScope = statsViewModel::clearBookScope,
+                            onBookRead = statsViewModel::setBookRead,
+                            onBookTimelineDay = statsViewModel::openBookDay,
+                            onBookTimelineDayDismiss = statsViewModel::dismissBookDay,
+                            onBookCalendarKind = statsViewModel::setBookCalendarKind,
+                            onBookCalendarStep = statsViewModel::stepBookCalendar,
+                            onBookCalendarMonth = statsViewModel::openBookMonth,
+                            onBookCalendarTitle = statsViewModel::openYears,
+                            onBookReset = statsViewModel::askBookReset,
+                            onBookResetDismiss = statsViewModel::dismissBookReset,
+                            onBookResetConfirm = statsViewModel::confirmBookReset,
                             onMenu = statsViewModel::openMenu,
                             onEditGoal = statsViewModel::editGoal,
                             onInfo = statsViewModel::openInfo,
@@ -664,6 +679,7 @@ fun App(
                             notesBook = notesState.scoped != null,
                             notesBookOnTop = notesState.scoped?.onTop == true,
                             dictionariesGroup = dictionariesState.editingGroupId,
+                            bookStats = statsState.bookPage != null,
                         ),
                         settingsState.page,
                         settingsState.depth,
@@ -837,6 +853,7 @@ fun App(
                                         if (libraryViewModel.closeDetails()) tab = Tab.Home
                                     }
                                     Destination.Stats -> statsViewModel.back()
+                                    Destination.BookStats -> statsViewModel.back()
                                     Destination.NotesBook -> notesViewModel.closeScoped()
                                     Destination.Search -> {
                                         if (libraryState.selectionActive) libraryViewModel.cancelSelection()
@@ -909,6 +926,9 @@ fun App(
                                     }
                                     Destination.Stats -> {
                                         StatsScreen(state = statsState, actions = statsActions)
+                                    }
+                                    Destination.BookStats -> {
+                                        BookStatisticsScreen(state = statsState, actions = statsActions)
                                     }
                                     Destination.Details -> {
                                         requireNotNull(detailsBook)

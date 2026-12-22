@@ -6,8 +6,17 @@ enum class StatsSpan { Week, Month, Year, AllTime }
 /** What the daily goal counts. */
 enum class StatsGoalKind { Time, Pages }
 
-/** Which books the per-book list holds. */
-enum class StatsBookFilter { All, Finished }
+/** The Books tab's status chips; the whole list is loaded once and filtered in Kotlin. */
+enum class StatsBookFilter { All, Reading, Finished, Rereading }
+
+/** How a book is going, from its reading state; the row and page status line. */
+enum class StatsBookStatus {
+    /** Opened, not finished and not did-not-finish; or finished and read again. */
+    Reading,
+    Finished,
+    Rereading,
+    DidNotFinish,
+}
 
 /** The longest daily goal, as the core caps it: 8 hours, or 1000 pages. */
 const val MAX_GOAL_MINUTES = 8 * 60
@@ -92,6 +101,8 @@ data class StatsOverview(
     val goalMetToday: Boolean,
     /** Nothing read and nothing finished yet. */
     val empty: Boolean,
+    /** Books read in the period, most time first, as Most read and See all show them. */
+    val books: List<StatsBook>,
 )
 
 /** Reading for Home's weekly card: the current Monday-first week and today. */
@@ -123,6 +134,10 @@ data class StatsBook(
     /** Oldest first; empty when it was finished on a day nobody knows. */
     val finishedDays: List<String>,
     val finished: Boolean,
+    /** The reading state's status, or the finish record's when the state is gone. */
+    val status: StatsBookStatus,
+    /** No reading state on disk: the book was deleted from the library, its figures stay. */
+    val removed: Boolean,
 )
 
 /** One reading of a book: its sessions between finishes, or after the last one. */
@@ -139,6 +154,8 @@ data class StatsRead(
     val totals: StatsTotals,
     val sessions: Int,
     val daysRead: Int,
+    /** The longest single session in it; 0 with no sessions. */
+    val longestSessionSecs: Long,
 )
 
 /** One book's line and its reads, oldest first; the last read is the current one while it has sessions. */

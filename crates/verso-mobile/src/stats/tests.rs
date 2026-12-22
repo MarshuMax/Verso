@@ -68,6 +68,8 @@ fn the_home_week_runs_monday_to_sunday_and_keeps_its_goal() {
     fn session(date: &str, mins: u64) -> ReadingSession {
         ReadingSession { date: date.into(), secs: mins * 60, pages: mins, ..Default::default() }
     }
+    let (_dir, app) = test_app(TestWaker::new());
+    let states = BookStates::new(&app.store);
     let sessions = vec![session("2026-12-14", 20), session("2026-12-15", 15), session("2026-12-16", 30)];
     let goal = StatsGoal { kind: StatsGoalKind::Time, minutes: 30, pages: 0 };
     let wednesday = Day::parse("2026-12-16").unwrap();
@@ -92,7 +94,7 @@ fn the_home_week_runs_monday_to_sunday_and_keeps_its_goal() {
     assert!(!empty.has_reading && empty.week.minutes == 0 && empty.days_read == 0);
 
     // The overview takes the same weekly figures, so Home and it can't disagree.
-    let overview = overview(&history, StatsSpan::Week, 0, None, goal);
+    let overview = overview(&history, StatsSpan::Week, 0, None, goal, &states);
     assert_eq!(
         (overview.goal, overview.today, overview.week, overview.week_days_read),
         (home.goal, home.today, home.week, home.days_read)
@@ -108,20 +110,22 @@ fn history_sessions() -> Vec<ReadingSession> {
 
 #[test]
 fn an_anchored_overview_shows_the_period_holding_the_day_and_counts_its_sessions() {
+    let (_dir, app) = test_app(TestWaker::new());
+    let states = BookStates::new(&app.store);
     let goal = StatsGoal { kind: StatsGoalKind::Time, minutes: 30, pages: 0 };
     let wednesday = Day::parse("2026-12-16").unwrap();
     let history = History::new(history_sessions(), Books::default(), Some(wednesday));
 
     // A month with no reading at all, before the first session: shown, not
     // clamped to the earliest month that has one.
-    let november = overview(&history, StatsSpan::Month, 0, Some(Day::parse("2026-11-15").unwrap()), goal);
+    let november = overview(&history, StatsSpan::Month, 0, Some(Day::parse("2026-11-15").unwrap()), goal, &states);
     assert_eq!((november.first_day.as_str(), november.last_day.as_str()), ("2026-11-01", "2026-11-30"));
     assert_eq!(november.totals.secs, 0);
     assert!(november.bars.iter().all(|bar| bar.sessions == 0));
 
     // The week holding the day, its bars counted in sessions, and the day
     // itself for the running-period label and the future bars.
-    let week = overview(&history, StatsSpan::Week, 0, Some(wednesday), goal);
+    let week = overview(&history, StatsSpan::Week, 0, Some(wednesday), goal, &states);
     assert_eq!((week.first_day.as_str(), week.last_day.as_str()), ("2026-12-14", "2026-12-20"));
     assert_eq!(week.today_day, "2026-12-16");
     assert_eq!(week.bars.iter().map(|bar| bar.sessions).collect::<Vec<_>>(), vec![1, 1, 1, 0, 0, 0, 0]);
@@ -136,7 +140,7 @@ fn an_anchored_overview_shows_the_period_holding_the_day_and_counts_its_sessions
         .map(|date| ReadingSession { date: date.into(), secs: 600, pages: 2, ..Default::default() })
         .collect();
     let history = History::new(sessions, Books::default(), Some(Day::parse("2026-12-16").unwrap()));
-    let week = overview(&history, StatsSpan::Week, 0, Some(Day::parse("2026-12-16").unwrap()), goal);
+    let week = overview(&history, StatsSpan::Week, 0, Some(Day::parse("2026-12-16").unwrap()), goal, &states);
     assert_eq!(week.previous_sessions, 2, "the same point last week");
     assert!(week.previous_covered);
 }
@@ -195,7 +199,7 @@ fn the_queue_keeps_one_waiting_query_per_lane_and_answers_home_first() {
         day: None,
     };
     queue.push(overview(1, 1)).unwrap();
-    queue.push(Job::Books { request_id: 2, generation: 2, filter: StatsBookFilter::All }).unwrap();
+    queue.push(Job::Books { request_id: 2, generation: 2 }).unwrap();
     // The newer overview drops the waiting older one.
     queue.push(overview(3, 3)).unwrap();
     queue.push(Job::Home { request_id: 4, generation: 4 }).unwrap();
@@ -214,7 +218,7 @@ fn a_home_request_is_answered_first_and_superseded_work_is_skipped() {
     let old = stats.overview(StatsSpan::Week, 0).unwrap();
     let home = stats.home().unwrap();
     let newer = stats.overview(StatsSpan::Month, 0).unwrap();
-    let books = stats.books(StatsBookFilter::All).unwrap();
+    let books = stats.books().unwrap();
     gate.release();
     let events = wait_stats(&stats, |event| matches!(event, StatsEvent::Books { .. }));
     assert_eq!(answered(&events), [("home", home), ("overview", newer), ("books", books)]);
@@ -255,6 +259,11 @@ fn what_was_read_after_a_finish_joins_that_read_unless_the_book_is_reread() {
         let events = wait_stats(&stats, |event| matches!(event, StatsEvent::Book { .. }));
         let Some(StatsEvent::Book { book: Some(book), .. }) = events.into_iter().next() else { unreachable!() };
         assert_eq!(book.reads.last(), Some(&read), "rereading: {rereading}");
+        assert_eq!(
+            book.reads.last().map(|r| r.longest_session_secs),
+            Some(if rereading { 300 } else { 600 }),
+            "the read knows its longest session; rereading: {rereading}"
+        );
     }
 }
 
@@ -316,4 +325,126 @@ fn a_reset_clears_sessions_and_keeps_finishes_the_goal_and_other_books() {
     assert_eq!(read_books(&root).books["a"].finished_dates, ["2026-12-01"]);
     assert_eq!(stats.goal().unwrap(), goal);
     assert!(app.store.book("b").stats.is_none());
+}
+
+#[test]
+fn the_books_list_gives_each_book_its_reading_state_and_marks_deleted_ones() {
+    use verso_core::stats::store::{BookRecord, Books, Year};
+    use verso_core::store::{BookState, atomic};
+
+    let (_dir, app) = test_app(TestWaker::new());
+    let stats = app.stats().unwrap();
+    let root = app.store.root();
+    let stats_dir = verso_core::stats::store::dir(&root);
+    std::fs::create_dir_all(&stats_dir).unwrap();
+    let session = |book: &str, secs: u64| ReadingSession {
+        book_id: book.into(),
+        date: "2026-12-01".into(),
+        secs,
+        pages: 1,
+        ..Default::default()
+    };
+    atomic(
+        &stats_dir.join("2026.json"),
+        &Year {
+            version: 1,
+            sessions: vec![session("reading", 600), session("done", 300), session("again", 900), session("dnf", 300)],
+        },
+    )
+    .unwrap();
+    let record = |title: &str, finished: bool, dates: &[&str]| BookRecord {
+        title: title.into(),
+        finished,
+        finished_dates: dates.iter().map(|d| d.to_string()).collect(),
+        ..Default::default()
+    };
+    atomic(
+        &stats_dir.join("books.json"),
+        &Books {
+            version: 1,
+            books: [
+                ("done".into(), record("Done", true, &["2026-11-20"])),
+                ("again".into(), record("Again", true, &["2025-01-01"])),
+                ("gone".into(), record("Gone", true, &["2025-02-02"])),
+            ]
+            .into(),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    for (id, state) in [
+        ("reading", BookState::default()),
+        ("done", BookState { finished: true, status_at: 1, ..Default::default() }),
+        ("again", BookState { finished: true, rereading: true, ..Default::default() }),
+        ("dnf", BookState { did_not_finish: true, ..Default::default() }),
+    ] {
+        app.store.save_book(id, &state).unwrap();
+    }
+
+    let listed = || {
+        let id = stats.books().unwrap();
+        let events =
+            wait_stats(&stats, |event| matches!(event, StatsEvent::Books { request_id, .. } if *request_id == id));
+        events
+            .iter()
+            .find_map(|event| match event {
+                StatsEvent::Books { request_id, books } if *request_id == id => Some(books.clone()),
+                _ => None,
+            })
+            .expect("a books answer")
+    };
+    let by_id = |books: Vec<StatsBook>| -> Vec<(String, StatsBookStatus, bool)> {
+        books.into_iter().map(|b| (b.book_id, b.status, b.removed)).collect()
+    };
+
+    // Every book with reading or a finish, the deleted one included, with
+    // the status its reading state gives it.
+    let all = by_id(listed());
+    assert_eq!(
+        all.iter().find(|(id, ..)| id == "reading").map(|(_, s, r)| (*s, *r)),
+        Some((StatsBookStatus::Reading, false))
+    );
+    assert_eq!(
+        all.iter().find(|(id, ..)| id == "done").map(|(_, s, r)| (*s, *r)),
+        Some((StatsBookStatus::Finished, false))
+    );
+    assert_eq!(
+        all.iter().find(|(id, ..)| id == "again").map(|(_, s, r)| (*s, *r)),
+        Some((StatsBookStatus::Rereading, false))
+    );
+    assert_eq!(
+        all.iter().find(|(id, ..)| id == "dnf").map(|(_, s, r)| (*s, *r)),
+        Some((StatsBookStatus::DidNotFinish, false))
+    );
+    // No reading state left: deleted in Verso, its figures and name stay.
+    let gone = all.iter().find(|(id, ..)| id == "gone").expect("the deleted book is listed");
+    assert_eq!((gone.1, gone.2), (StatsBookStatus::Finished, true), "a deleted finished book");
+}
+
+#[test]
+fn the_overview_lists_the_periods_books_most_time_first() {
+    let (_dir, app) = test_app(TestWaker::new());
+    let states = BookStates::new(&app.store);
+    let goal = StatsGoal { kind: StatsGoalKind::Time, minutes: 30, pages: 0 };
+    let monday = Day::parse("2026-12-14").unwrap();
+    let session = |book: &str, date: &str, mins: u64| ReadingSession {
+        book_id: book.into(),
+        date: date.into(),
+        secs: mins * 60,
+        pages: mins,
+        ..Default::default()
+    };
+    let history = History::new(
+        vec![session("a", "2026-12-15", 10), session("b", "2026-12-16", 25), session("c", "2026-12-08", 40)],
+        Books::default(),
+        Some(monday),
+    );
+    let week = overview(&history, StatsSpan::Week, 0, None, goal, &states);
+    assert_eq!(
+        week.books.iter().map(|b| (b.book_id.as_str(), b.totals.minutes)).collect::<Vec<_>>(),
+        [("b", 25), ("a", 10)],
+        "the shown period's books, most time first"
+    );
+    assert_eq!(week.books[0].sessions, 1, "the period's sessions, not the whole history");
+    assert_eq!(week.books[0].first_read_day.as_deref(), Some("2026-12-16"), "the period's first day");
 }

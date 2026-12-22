@@ -367,6 +367,20 @@ internal class DebugScenarioSeeder(
                     """"chars":${minutes * 1500},"timed_secs":${minutes * 60L}}"""
             }
         }
+        // A book deleted from the library: its reading state is gone, its
+        // statistics stay, so the Books tab lists it marked Removed.
+        val gone = "gone-book"
+        for (back in listOf(35L, 21L, 7L)) {
+            val day = today.minusDays(back)
+            val start = day.toEpochDay() * 86_400L + 20 * 3_600L
+            val minutes = 20L + back
+            id += 1
+            sessionsByYear.getOrPut(day.year) { mutableListOf() } +=
+                """{"id":$id,"book_id":"$gone","date":"$day","start":$start,""" +
+                """"end":${start + minutes * 60L},"tz_offset_mins":0,""" +
+                """"secs":${minutes * 60L},"pages":${minutes * 2},""" +
+                """"chars":${minutes * 1500},"timed_secs":${minutes * 60L}}"""
+        }
         for ((year, sessions) in sessionsByYear) {
             File(dir, "$year.json").writeText("""{"version":1,"sessions":[${sessions.joinToString(",")}]}""")
         }
@@ -385,9 +399,17 @@ internal class DebugScenarioSeeder(
                 """"$secret":{"title":"The Secret Garden","authors":"Frances Hodgson Burnett",""" +
                 """"finished":false,"finished_dates":[]},""" +
                 """"$odyssey":{"title":"The Odyssey","authors":"Homer","finished":false,""" +
-                """"finished_dates":[]}""" +
+                """"finished_dates":[]},""" +
+                """"$gone":{"title":"The Vanished Volume","authors":"A. Nomad","finished":true,""" +
+                """"finished_dates":["${today.minusDays(7)}"]}""" +
                 """}}""",
         )
+        // Dune's reading state agrees with its finish record, so the Books
+        // tab shows it Finished; The Waves is read again and shows Rereading.
+        val duneState = File(filesDir, "verso/books/$dune.json")
+        if (duneState.isFile) {
+            duneState.writeText(duneState.readText().removeSuffix("}") + ""","finished":true}""")
+        }
     }
 
     /**

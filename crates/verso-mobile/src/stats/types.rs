@@ -194,6 +194,9 @@ pub struct StatsOverview {
     pub goal_met_today: bool,
     /// Nothing read and nothing finished yet.
     pub empty: bool,
+    /// Books read in the period, most time first, as Most read and See all
+    /// show them.
+    pub books: Vec<StatsBook>,
 }
 
 /// Reading for Home's weekly card: the current Monday-first week and today.
@@ -212,6 +215,18 @@ pub struct StatsHome {
     pub has_reading: bool,
 }
 
+/// How a book is going, from its reading state: the Books tab's filters and
+/// the status line its rows and page show. A book with no reading state left
+/// (deleted in Verso) has no status of its own; the screens say Removed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum StatsBookStatus {
+    /// Opened, not finished and not did-not-finish; or finished and read again.
+    Reading,
+    Finished,
+    Rereading,
+    DidNotFinish,
+}
+
 /// One book's reading, from the sessions on disk.
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
 pub struct StatsBook {
@@ -227,10 +242,18 @@ pub struct StatsBook {
     /// Oldest first; empty when it was finished on a day nobody knows.
     pub finished_days: Vec<String>,
     pub finished: bool,
+    /// The reading state's status, or the finish record's when the state is
+    /// gone; Reading for a book with neither.
+    pub status: StatsBookStatus,
+    /// No reading state on disk: the book was deleted from the library, and
+    /// its figures stay.
+    pub removed: bool,
 }
 
-impl From<&BookLine> for StatsBook {
-    fn from(line: &BookLine) -> Self {
+impl StatsBook {
+    /// The line as the screens see it; the status and removed flag come from
+    /// the book's reading state, which this module doesn't touch.
+    pub(crate) fn from_line(line: &BookLine, status: StatsBookStatus, removed: bool) -> Self {
         Self {
             book_id: line.id.clone(),
             title: line.title.clone(),
@@ -242,6 +265,8 @@ impl From<&BookLine> for StatsBook {
             last_read_day: line.last_read.map(|day| day.to_string()),
             finished_days: line.finished_dates.iter().map(ToString::to_string).collect(),
             finished: line.finished,
+            status,
+            removed,
         }
     }
 }
@@ -263,6 +288,8 @@ pub struct StatsRead {
     pub totals: StatsTotals,
     pub sessions: u32,
     pub days_read: u32,
+    /// The longest single session in it; 0 with no sessions.
+    pub longest_session_secs: u64,
 }
 
 impl From<&Read> for StatsRead {
@@ -276,6 +303,7 @@ impl From<&Read> for StatsRead {
             totals: read.totals.into(),
             sessions: read.sessions,
             days_read: read.days_read,
+            longest_session_secs: read.longest_session_secs,
         }
     }
 }
@@ -365,15 +393,6 @@ pub struct StatsDay {
     pub books: Vec<StatsDayBook>,
     /// The book this day is shown for, when it is one.
     pub book_id: Option<String>,
-}
-
-/// Which books the per-book list holds.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
-pub enum StatsBookFilter {
-    /// Books read or finished, most time first.
-    All,
-    /// Books finished, latest finish first.
-    Finished,
 }
 
 /// What `Stats::drain` returns.

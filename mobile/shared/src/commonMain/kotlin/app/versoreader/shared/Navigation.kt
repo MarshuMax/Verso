@@ -55,7 +55,7 @@ internal enum class Tab(val label: String) {
 // into one destination so covered screens can't keep focus or intercept Back.
 internal enum class Destination(val depth: Int) {
     Home(0), Library(0), Notes(0), NotesBook(1), Group(1), Search(2), HomeSearch(2),
-    Stats(3), Details(3), Reader(4), Dictionaries(6), DictionaryGroup(7), Settings(5);
+    Stats(3), Details(3), BookStats(4), Reader(4), Dictionaries(6), DictionaryGroup(7), Settings(5);
 
     val tab: Tab? get() = when (this) {
         Home, HomeSearch -> Tab.Home
@@ -127,10 +127,15 @@ internal fun destination(
     notesBookOnTop: Boolean = false,
     /** The dictionary group whose editor is pushed over the Dictionaries screen. */
     dictionariesGroup: String? = null,
+    /** A book's statistics page is open: over the statistics screen, Book details or the reader. */
+    bookStats: Boolean = false,
 ): Destination = when {
     dictionariesGroup != null -> Destination.DictionaryGroup
     dictionaries -> Destination.Dictionaries
     settings != null -> Destination.Settings
+    // Over whatever opened it: the statistics screen, Book details, or the
+    // reader's finish screen; Back closes it and that surface returns.
+    bookStats -> Destination.BookStats
     notesBook && notesBookOnTop -> Destination.NotesBook
     reader -> Destination.Reader
     // Open from Book details, or left underneath a reader that has left the screen.

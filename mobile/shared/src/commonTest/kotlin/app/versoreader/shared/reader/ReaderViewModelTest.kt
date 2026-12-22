@@ -2965,7 +2965,7 @@ class ReaderViewModelTest {
                 StatsRead(
                     index = 1, firstDay = "2026-12-22", lastDay = "2026-12-22", finishDay = "2026-12-22",
                     ended = true, totals = StatsTotals(secs = 120, minutes = 2, pages = 1, wordsPerMin = null),
-                    sessions = 1, daysRead = 1,
+                    sessions = 1, daysRead = 1, longestSessionSecs = 120,
                 ),
             ),
         )
@@ -3012,7 +3012,7 @@ class ReaderViewModelTest {
         val empty = StatsRead(
             index = 1, firstDay = null, lastDay = null, finishDay = null, ended = true,
             totals = StatsTotals(secs = 0, minutes = 0, pages = 0, wordsPerMin = null),
-            sessions = 0, daysRead = 0,
+            sessions = 0, daysRead = 0, longestSessionSecs = 0,
         )
         val bare = finishRead(empty)
         assertNull(bare.figures, "no sessions means no figures")
@@ -3056,7 +3056,7 @@ class ReaderViewModelTest {
         val read = StatsRead(
             index = 2, firstDay = "2026-12-21", lastDay = "2026-12-21", finishDay = "2026-12-21",
             ended = true, totals = StatsTotals(secs = 600, minutes = 10, pages = 4, wordsPerMin = null),
-            sessions = 1, daysRead = 1,
+            sessions = 1, daysRead = 1, longestSessionSecs = 600,
         )
         core.statsEvents.emit(StatsEvent.ThisRead(secondRequest, read))
         advanceUntilIdle()

@@ -31,22 +31,23 @@
 pub(crate) mod tests;
 mod types;
 
-use std::collections::VecDeque;
+use std::cell::RefCell;
+use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
 
 use verso_core::lock::MutexExt;
-use verso_core::stats::aggregate::{self, Filter, Goal, History, Period, Span};
+use verso_core::stats::aggregate::{self, BookLine, Goal, History, Period, Span};
 use verso_core::stats::{Day, Totals};
-use verso_core::store::Store;
+use verso_core::store::{BookStateIds, Store};
 
 use crate::bridge::{self, Bridge, Lane, Waker};
 use crate::error::MobileError;
 use crate::settings::{SavedSettings, settings_error};
 
 pub use types::{
-    StatsBar, StatsBook, StatsBookDetail, StatsBookFilter, StatsCalendar, StatsCalendarDay, StatsCalendarKind,
+    StatsBar, StatsBook, StatsBookDetail, StatsBookStatus, StatsCalendar, StatsCalendarDay, StatsCalendarKind,
     StatsDay, StatsDayBook, StatsEvent, StatsGoal, StatsGoalKind, StatsHabits, StatsHome, StatsOverview, StatsRead,
     StatsSession, StatsSpan, StatsTotals,
 };
@@ -69,7 +70,6 @@ enum Job {
     Books {
         request_id: u64,
         generation: u64,
-        filter: StatsBookFilter,
     },
     Book {
         request_id: u64,
@@ -335,6 +335,7 @@ impl Stats {
                         }
                         let today = Day::today();
                         let mut history = None;
+                        let mut states = None;
                         for job in batch {
                             // One load per burst, after it was taken: an
                             // answer can't be older than its request.
@@ -352,32 +353,33 @@ impl Stats {
                                 }
                                 Job::Overview { request_id, generation, span, periods_back, day } => {
                                     let history = history.get_or_insert_with(load);
-                                    let overview = overview(history, span, periods_back, day, saved_goal(&settings));
+                                    let states = states.get_or_insert_with(|| BookStates::new(&store));
+                                    let overview =
+                                        overview(history, span, periods_back, day, saved_goal(&settings), states);
                                     bridge.post(
                                         Lane::Query,
                                         generation,
                                         StatsEvent::Overview { request_id, overview: Box::new(overview) },
                                     );
                                 }
-                                Job::Books { request_id, generation, filter } => {
+                                Job::Books { request_id, generation } => {
                                     let history = history.get_or_insert_with(load);
-                                    let filter = match filter {
-                                        StatsBookFilter::All => Filter::All,
-                                        StatsBookFilter::Finished => Filter::Finished,
-                                    };
-                                    let books = history.books(filter).into_iter().map(Into::into).collect();
+                                    let states = states.get_or_insert_with(|| BookStates::new(&store));
+                                    let books = books(history, states);
                                     bridge.post(Lane::Snapshot, generation, StatsEvent::Books { request_id, books });
                                 }
                                 Job::Book { request_id, generation, book_id } => {
                                     let history = history.get_or_insert_with(load);
-                                    let done = store.book(&book_id).done();
-                                    let book = book_detail(history, &book_id, done);
+                                    let states = states.get_or_insert_with(|| BookStates::new(&store));
+                                    let done = states.state(&book_id).done();
+                                    let book = book_detail(history, &book_id, done, states);
                                     bridge.post(Lane::Details, generation, StatsEvent::Book { request_id, book });
                                 }
                                 Job::Calendar { request_id, generation, kind, day, book_id } => {
                                     let history = history.get_or_insert_with(load);
+                                    let states = states.get_or_insert_with(|| BookStates::new(&store));
                                     let goal = core_goal(saved_goal(&settings));
-                                    let calendar = calendar(history, kind, day, book_id.as_deref(), goal);
+                                    let calendar = calendar(history, kind, day, book_id.as_deref(), goal, states);
                                     bridge.post(
                                         Lane::Calendar,
                                         generation,
@@ -391,7 +393,8 @@ impl Stats {
                                 }
                                 Job::ThisRead { request_id, generation, book_id } => {
                                     let history = history.get_or_insert_with(load);
-                                    let done = store.book(&book_id).done();
+                                    let states = states.get_or_insert_with(|| BookStates::new(&store));
+                                    let done = states.state(&book_id).done();
                                     let read = history.this_read(&book_id, done).as_ref().map(Into::into);
                                     bridge.post(Lane::Read, generation, StatsEvent::ThisRead { request_id, read });
                                 }
@@ -497,12 +500,8 @@ impl Stats {
     }
 
     /// Starts loading the books with reading or a finish on record.
-    pub fn books(&self, filter: StatsBookFilter) -> Result<u64, MobileError> {
-        self.start("Stats::books", Lane::Snapshot, |request_id, generation| Job::Books {
-            request_id,
-            generation,
-            filter,
-        })
+    pub fn books(&self) -> Result<u64, MobileError> {
+        self.start("Stats::books", Lane::Snapshot, |request_id, generation| Job::Books { request_id, generation })
     }
 
     /// Starts loading one book's reading and its reads, oldest first.
@@ -583,6 +582,72 @@ impl Stats {
     }
 }
 
+/// The reading state behind the books a burst answers with: the status the
+/// Books tab filters on and whether the book is still in the library. A book
+/// deleted from Verso keeps its statistics but loses its state file, so no
+/// state means Removed; the state is read at most once per book per burst,
+/// and never from disk when the listing proved there is none.
+struct BookStates<'a> {
+    store: &'a Store,
+    saved: BookStateIds,
+    cache: RefCell<HashMap<String, verso_core::store::BookState>>,
+}
+
+impl<'a> BookStates<'a> {
+    fn new(store: &'a Store) -> Self {
+        Self { store, saved: store.saved_book_ids(), cache: RefCell::new(HashMap::new()) }
+    }
+
+    /// The book's saved state; a default one when its file is gone.
+    fn state(&self, id: &str) -> verso_core::store::BookState {
+        if let Some(found) = self.cache.borrow().get(id) {
+            return found.clone();
+        }
+        let state = self.saved.book(self.store, id);
+        self.cache.borrow_mut().insert(id.to_owned(), state.clone());
+        state
+    }
+
+    /// The book was deleted from the library: its reading state is gone.
+    fn removed(&self, id: &str) -> bool {
+        !self.saved.contains(id)
+    }
+
+    /// The status the Books tab and the book page show. A book with no state
+    /// left falls back to its finish record, as the Kindle's list does.
+    fn status(&self, line: &BookLine) -> StatsBookStatus {
+        if self.removed(&line.id) {
+            return if line.finished {
+                StatsBookStatus::Finished
+            } else if !line.finished_dates.is_empty() {
+                StatsBookStatus::Rereading
+            } else {
+                StatsBookStatus::Reading
+            };
+        }
+        let state = self.state(&line.id);
+        if state.did_not_finish {
+            StatsBookStatus::DidNotFinish
+        } else if state.done() {
+            StatsBookStatus::Finished
+        } else if state.rereading || !line.finished_dates.is_empty() {
+            StatsBookStatus::Rereading
+        } else {
+            StatsBookStatus::Reading
+        }
+    }
+}
+
+/// One line as the screens see it.
+fn stats_book(line: &BookLine, states: &BookStates<'_>) -> StatsBook {
+    StatsBook::from_line(line, states.status(line), states.removed(&line.id))
+}
+
+/// Every book with reading or a finish on record, in the history's order
+/// (most time first); the status comes from each book's reading state.
+fn books(history: &History, states: &BookStates<'_>) -> Vec<StatsBook> {
+    history.books(aggregate::Filter::All).into_iter().map(|line| stats_book(line, states)).collect()
+}
 fn saved_goal(settings: &SavedSettings) -> StatsGoal {
     let file = settings.get();
     StatsGoal {
@@ -610,7 +675,14 @@ fn home_summary(history: &History, goal: StatsGoal) -> StatsHome {
     }
 }
 
-fn overview(history: &History, span: StatsSpan, periods_back: u32, day: Option<Day>, goal: StatsGoal) -> StatsOverview {
+fn overview(
+    history: &History,
+    span: StatsSpan,
+    periods_back: u32,
+    day: Option<Day>,
+    goal: StatsGoal,
+    states: &BookStates<'_>,
+) -> StatsOverview {
     let period: Period = match day {
         Some(day) => history.around(span.into(), day),
         None => {
@@ -652,17 +724,28 @@ fn overview(history: &History, span: StatsSpan, periods_back: u32, day: Option<D
         goal,
         goal_met_today: weekly.goal_met_today,
         empty: history.is_empty(),
+        books: history.books_in(period).iter().map(|line| stats_book(line, states)).collect(),
     }
 }
 
 /// One book's line and its reads; `done`: finished and not being re-read.
-fn book_detail(history: &History, book_id: &str, done: bool) -> Option<StatsBookDetail> {
+fn book_detail(history: &History, book_id: &str, done: bool, states: &BookStates<'_>) -> Option<StatsBookDetail> {
     let book = history.book(book_id)?;
-    Some(StatsBookDetail { book: book.into(), reads: history.reads(book_id, done).iter().map(Into::into).collect() })
+    Some(StatsBookDetail {
+        book: stats_book(book, states),
+        reads: history.reads(book_id, done).iter().map(Into::into).collect(),
+    })
 }
 
 /// A month or a year as the calendar draws it, shaded by the goal.
-fn calendar(history: &History, kind: StatsCalendarKind, day: Day, book_id: Option<&str>, goal: Goal) -> StatsCalendar {
+fn calendar(
+    history: &History,
+    kind: StatsCalendarKind,
+    day: Day,
+    book_id: Option<&str>,
+    goal: Goal,
+    states: &BookStates<'_>,
+) -> StatsCalendar {
     let period = match kind {
         StatsCalendarKind::Month => history.around(Span::Month, day),
         StatsCalendarKind::Year => history.around(Span::Year, day),
@@ -686,7 +769,7 @@ fn calendar(history: &History, kind: StatsCalendarKind, day: Day, book_id: Optio
                 goal_met: goal.met(totals),
             })
             .collect(),
-        books: history.books_in(period).iter().map(Into::into).collect(),
+        books: history.books_in(period).iter().map(|line| stats_book(line, states)).collect(),
         book_id: book_id.map(str::to_owned),
     }
 }

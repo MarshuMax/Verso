@@ -1,11 +1,15 @@
 package app.versoreader.shared.stats
 
 import app.versoreader.shared.core.StatsBar
+import app.versoreader.shared.core.StatsBook
+import app.versoreader.shared.core.StatsBookFilter
+import app.versoreader.shared.core.StatsBookStatus
 import app.versoreader.shared.core.StatsCalendar
 import app.versoreader.shared.core.StatsCalendarDay
 import app.versoreader.shared.core.StatsCalendarKind
 import app.versoreader.shared.core.StatsDay
 import app.versoreader.shared.core.StatsOverview
+import app.versoreader.shared.core.StatsRead
 import app.versoreader.shared.core.StatsSpan
 import app.versoreader.shared.core.StatsTotals
 import app.versoreader.shared.core.Strings
@@ -127,10 +131,14 @@ internal fun Strings.shortDate(text: String): String {
 }
 
 /** The period's title: a week's days, a month, a year or the years of all time. */
-internal fun Strings.periodTitle(overview: StatsOverview): String {
-    val first = CivilDay.parse(overview.firstDay) ?: return overview.firstDay
-    val last = CivilDay.parse(overview.lastDay) ?: return overview.lastDay
-    return when (overview.span) {
+internal fun Strings.periodTitle(overview: StatsOverview): String =
+    periodTitle(overview.span, overview.firstDay, overview.lastDay)
+
+/** The same title for a span and its days, as the Books tab's scope chip shows it. */
+internal fun Strings.periodTitle(span: StatsSpan, firstDay: String, lastDay: String): String {
+    val first = CivilDay.parse(firstDay) ?: return firstDay
+    val last = CivilDay.parse(lastDay) ?: return lastDay
+    return when (span) {
         StatsSpan.Week -> fmt(
             "stats-period-week",
             mapOf(
@@ -282,3 +290,139 @@ internal fun CivilDay.nextPeriod(kind: StatsCalendarKind): CivilDay = when (kind
     StatsCalendarKind.Month -> if (month == 12) CivilDay(year + 1, 1, 1) else CivilDay(year, month + 1, 1)
     StatsCalendarKind.Year -> CivilDay(year + 1, 1, 1)
 }
+
+// ---- The Books tab ----
+
+/** The Books tab's sort orders, as the prototype's list; each sorts largest first. */
+enum class StatsBookSort(val labelId: String) {
+    TimeRead("stats-time-read"),
+    LastRead("stats-last-read"),
+    FirstRead("stats-first-read"),
+    DateFinished("stats-sort-date-finished"),
+    Pace("stats-pace"),
+}
+
+/** The Books tab's chips, in the prototype's order. */
+internal val bookFilters = listOf(
+    StatsBookFilter.All,
+    StatsBookFilter.Reading,
+    StatsBookFilter.Finished,
+    StatsBookFilter.Rereading,
+)
+
+/** A chip's label: it picks a status, so it says the status. */
+internal fun StatsBookFilter.labelId(): String = when (this) {
+    StatsBookFilter.All -> "stats-filter-all"
+    StatsBookFilter.Reading -> "book-status-reading"
+    StatsBookFilter.Finished -> "book-status-finished"
+    StatsBookFilter.Rereading -> "stats-status-rereading"
+}
+
+/** A book's status text, in its rows and on its page. */
+internal val StatsBookStatus.labelId: String
+    get() = when (this) {
+        StatsBookStatus.Reading -> "book-status-reading"
+        StatsBookStatus.Finished -> "book-status-finished"
+        StatsBookStatus.Rereading -> "stats-status-rereading"
+        StatsBookStatus.DidNotFinish -> "book-status-did-not-finish"
+    }
+
+/** Whether a book shows under [filter]. */
+internal fun StatsBook.matches(filter: StatsBookFilter): Boolean = when (filter) {
+    StatsBookFilter.All -> true
+    StatsBookFilter.Reading -> status == StatsBookStatus.Reading
+    StatsBookFilter.Finished -> status == StatsBookStatus.Finished
+    StatsBookFilter.Rereading -> status == StatsBookStatus.Rereading
+}
+
+/** The books [query] matches by title or author; a blank query keeps them all. */
+internal fun List<StatsBook>.matching(query: String): List<StatsBook> {
+    val text = query.trim()
+    if (text.isEmpty()) return this
+    return filter { (it.title + " " + it.authors).contains(text, ignoreCase = true) }
+}
+
+/**
+ * An empty Books list's message. With nothing scoped and nothing read at all,
+ * it says so; otherwise the chip or the search found no match.
+ */
+internal fun Strings.booksEmpty(scoped: Boolean, allEmpty: Boolean): String =
+    if (!scoped && allEmpty) t("stats-books-none") else t("stats-books-no-match")
+
+/** The books in [sort]'s order, largest first; ties keep the model's order. */
+internal fun List<StatsBook>.sorted(sort: StatsBookSort): List<StatsBook> = sortedWith(
+    when (sort) {
+        StatsBookSort.TimeRead -> compareByDescending<StatsBook> { it.totals.secs }
+        StatsBookSort.LastRead -> compareByDescending<StatsBook> { it.lastReadDay ?: "" }
+        StatsBookSort.FirstRead -> compareByDescending<StatsBook> { it.firstReadDay ?: "" }
+        StatsBookSort.DateFinished -> compareByDescending<StatsBook> { it.finishedDays.lastOrNull() ?: "" }
+        StatsBookSort.Pace -> compareByDescending<StatsBook> { it.totals.wordsPerMin ?: 0 }
+    },
+)
+
+/** What the chosen sort counts, shown after the status in a row. */
+internal fun Strings.bookDetail(book: StatsBook, sort: StatsBookSort): String = when (sort) {
+    StatsBookSort.TimeRead ->
+        if (book.sessions > 0) count("stats-days", book.daysRead.toLong()) else t("stats-book-no-time")
+    StatsBookSort.LastRead -> book.lastReadDay?.let(::shortDate) ?: "—"
+    StatsBookSort.FirstRead -> book.firstReadDay?.let(::shortDate) ?: "—"
+    StatsBookSort.DateFinished -> book.finishedDays.lastOrNull()?.let(::shortDate) ?: "—"
+    StatsBookSort.Pace -> book.totals.wordsPerMin?.let { fmt("stats-pace-wpm", mapOf("wpm" to it.toString())) } ?: "—"
+}
+
+/** A row's sub line: its status, the sort's detail, and Removed for a deleted book. */
+internal fun Strings.bookSub(book: StatsBook, sort: StatsBookSort): String = buildList {
+    add(t(book.status.labelId))
+    add(bookDetail(book, sort))
+    if (book.removed) add(t("stats-removed"))
+}.joinToString(" · ")
+
+/**
+ * The title block's status line: the status, or the removal note. A finished
+ * book's dates line below already says "Finished", so it is left out for it.
+ */
+internal fun Strings.bookStatusLine(book: StatsBook): String? = when {
+    book.removed -> t("stats-removed-from-library")
+    book.status == StatsBookStatus.Finished && book.finishedDays.isNotEmpty() -> null
+    else -> t(book.status.labelId)
+}
+
+// ---- A book's statistics page ----
+
+/**
+ * One read's or a whole book's figures. The book line's figures cover every
+ * read; a read's own cover it alone.
+ */
+internal data class BookFigures(
+    val totals: StatsTotals,
+    val sessions: Int,
+    val daysRead: Int,
+    val firstDay: String?,
+    val lastDay: String?,
+)
+
+internal fun StatsBook.figures(): BookFigures = BookFigures(totals, sessions, daysRead, firstReadDay, lastReadDay)
+
+internal fun StatsRead.figures(): BookFigures = BookFigures(totals, sessions, daysRead, firstDay, lastDay)
+
+/** The page's figure cells, in the prototype's order, with what the model gives. */
+internal fun Strings.bookFigureCells(figures: BookFigures, longestSessionSecs: Long?): List<Pair<String, String>> {
+    val cells = mutableListOf(
+        t("stats-time-read") to duration(figures.totals.minutes),
+        t("stats-pages-read") to figures.totals.pages.toString(),
+        t("stats-days-read") to figures.daysRead.toString(),
+        t("stats-sessions-label") to figures.sessions.toString(),
+    )
+    figures.firstDay?.let { cells += t("stats-first-read") to date(it) }
+    figures.lastDay?.let { cells += t("stats-last-read") to date(it) }
+    cells += t("stats-pace") to
+        (figures.totals.wordsPerMin?.let { fmt("stats-pace-wpm", mapOf("wpm" to it.toString())) } ?: "—")
+    cells += t("finish-average-session") to
+        if (figures.sessions > 0) duration((figures.totals.secs / figures.sessions + 30) / 60) else "—"
+    longestSessionSecs?.takeIf { it > 0 }?.let { cells += t("stats-longest-session") to duration((it + 30) / 60) }
+    return cells
+}
+
+/** A book page's finished line: "Finished · 3 Mar 2026 · 12 Apr 2026". */
+internal fun Strings.finishedDates(days: List<String>): String =
+    fmt("stats-book-finished", mapOf("dates" to days.joinToString(" · ") { date(it) }))

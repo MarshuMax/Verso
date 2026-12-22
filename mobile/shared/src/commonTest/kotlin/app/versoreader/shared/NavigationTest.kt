@@ -68,6 +68,36 @@ class NavigationTest {
     }
 
     @Test
+    fun aBookStatisticsPageSitsOverTheStatisticsScreenDetailsAndTheReader() {
+        // Opened from the statistics screen, Book details or the reader's
+        // finish screen, the page is what shows; Back pops it and the surface
+        // underneath returns.
+        val bookPage = { stats: Boolean, details: Boolean, reader: Boolean ->
+            destination(
+                tab = Tab.Home, group = false, search = false, stats = stats,
+                details = details, reader = reader, dictionaries = false, bookStats = true,
+            )
+        }
+        assertEquals(Destination.BookStats, bookPage(true, false, false))
+        assertEquals(Destination.BookStats, bookPage(false, true, false))
+        assertEquals(Destination.BookStats, bookPage(false, false, true))
+        assertEquals(
+            Destination.Stats,
+            destination(Tab.Home, false, false, stats = true, details = false, reader = false, dictionaries = false),
+        )
+        assertEquals(
+            Destination.Details,
+            destination(Tab.Home, false, false, stats = false, details = true, reader = false, dictionaries = false),
+        )
+
+        val stats = navTarget(Destination.Stats)
+        val page = navTarget(Destination.BookStats)
+        assertEquals(Motion.Push, stats.motionTo(page, reduced = false))
+        assertEquals(Motion.Pop, page.motionTo(stats, reduced = false))
+        assertEquals(Motion.None, stats.motionTo(page, reduced = true))
+    }
+
+    @Test
     fun homeSearchSitsOverHomeWhileLibrarySearchStaysOnLibrary() {
         assertEquals(
             Destination.HomeSearch,

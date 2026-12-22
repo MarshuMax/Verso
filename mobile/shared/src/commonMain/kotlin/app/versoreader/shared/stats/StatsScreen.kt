@@ -7,6 +7,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -40,6 +42,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -62,6 +65,7 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -79,8 +83,10 @@ import app.versoreader.shared.core.StatsCalendarDay
 import app.versoreader.shared.core.StatsCalendarKind
 import app.versoreader.shared.core.StatsGoalKind
 import app.versoreader.shared.core.StatsOverview
+import app.versoreader.shared.core.StatsRead
 import app.versoreader.shared.core.StatsSpan
 import app.versoreader.shared.core.Strings
+import app.versoreader.shared.design.Layout
 import app.versoreader.shared.design.VersoChoices
 import app.versoreader.shared.design.VersoFilterChip
 import app.versoreader.shared.design.VersoRow
@@ -112,10 +118,26 @@ class StatsActions(
     val onDay: (String) -> Unit,
     val onDayDismiss: () -> Unit,
     val onDayGroup: (StatsDayGroup) -> Unit,
-    val onDayBook: (String) -> Unit,
+    /** A day row: the book's id and the name its page shows while it loads. */
+    val onDayBook: (String, String) -> Unit,
     val onBookFilter: (StatsBookFilter) -> Unit,
+    val onBookQuery: (String) -> Unit,
+    val onBookSortSheet: () -> Unit,
+    val onBookSort: (StatsBookSort) -> Unit,
     val onBook: (StatsBook) -> Unit,
-    val onBookDismiss: () -> Unit,
+    val onSeeAllBooks: () -> Unit,
+    val onClearBookScope: () -> Unit,
+    // The open book's statistics page.
+    val onBookRead: (Int?) -> Unit,
+    val onBookTimelineDay: (String) -> Unit,
+    val onBookTimelineDayDismiss: () -> Unit,
+    val onBookCalendarKind: (StatsCalendarKind) -> Unit,
+    val onBookCalendarStep: (Boolean) -> Unit,
+    val onBookCalendarMonth: (String) -> Unit,
+    val onBookCalendarTitle: () -> Unit,
+    val onBookReset: () -> Unit,
+    val onBookResetDismiss: () -> Unit,
+    val onBookResetConfirm: () -> Unit,
     val onMenu: () -> Unit,
     val onEditGoal: () -> Unit,
     val onInfo: () -> Unit,
@@ -153,7 +175,6 @@ fun StatsScreen(state: StatsUiState, actions: StatsActions) {
             StatsTab.Books -> BooksTab(state, actions, booksList)
         }
     }
-    state.detail?.let { BookDialog(it, actions.onBookDismiss) }
 }
 
 /** The tabs, with one underline that slides to the chosen one; tap-only, as the prototype. */
@@ -242,6 +263,7 @@ private fun OverviewTab(state: StatsUiState, actions: StatsActions, listState: L
             item(key = "goal") { GoalArea(overview, actions.onEditGoal) }
             if (!overview.empty) {
                 if (overview.habits.sessions > 0) {
+                    item(key = "most-read") { MostRead(overview, actions) }
                     item(key = "habits") { Habits(overview, strings) }
                     item(key = "records") { Records(overview, strings) }
                 } else {
@@ -255,6 +277,34 @@ private fun OverviewTab(state: StatsUiState, actions: StatsActions, listState: L
                     }
                 }
             }
+        }
+    }
+}
+
+/** The period's most-read books, with the way into the whole list. */
+@Composable
+private fun MostRead(overview: StatsOverview, actions: StatsActions) {
+    val strings = LocalStrings.current
+    Column(Modifier.fillMaxWidth().padding(top = 8.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                tr("stats-most-read"),
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.weight(1f),
+            )
+            TextButton(onClick = actions.onSeeAllBooks) { Text(tr("stats-see-all")) }
+        }
+        overview.books.take(3).forEach { book ->
+            StatsReadingRow(
+                title = book.title,
+                sub = strings.count("stats-sessions", book.sessions.toLong()),
+                minutes = book.totals.minutes.takeIf { book.sessions > 0 },
+                pages = null,
+            ) { actions.onBook(book) }
         }
     }
 }
@@ -651,108 +701,133 @@ private fun Figure(label: String, value: String, modifier: Modifier = Modifier) 
 @Composable
 private fun BooksTab(state: StatsUiState, actions: StatsActions, listState: LazyListState) {
     val strings = LocalStrings.current
+    LaunchedEffect(state.bookScrollToken) {
+        if (state.bookScrollToken > 0) listState.scrollToItem(0)
+    }
+    // Most read's See all shows the period's books; otherwise the whole history's.
+    val source = if (state.bookScope != null) state.overview?.books else state.books
+    val books = source.orEmpty()
+        .filter { it.matches(state.bookFilter) }
+        .matching(state.bookQuery)
+        .sorted(state.bookSort)
     LazyColumn(
         state = listState,
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(bottom = 24.dp),
     ) {
+        state.bookScope?.let { scope ->
+            item(key = "scope") {
+                BookScopeChip(strings.periodTitle(scope.span, scope.firstDay, scope.lastDay), actions.onClearBookScope)
+            }
+        }
+        item(key = "search") {
+            OutlinedTextField(
+                value = state.bookQuery,
+                onValueChange = actions.onBookQuery,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                singleLine = true,
+                placeholder = { Text(tr("stats-books-search")) },
+                leadingIcon = { Icon(DesignIcons.Search, contentDescription = null) },
+                trailingIcon = {
+                    if (state.bookQuery.isNotEmpty()) {
+                        IconButton(onClick = { actions.onBookQuery("") }) {
+                            Icon(DesignIcons.Close, contentDescription = tr("library-search-clear"))
+                        }
+                    }
+                },
+            )
+        }
         item(key = "filters") {
             Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                VersoFilterChip(
-                    label = tr("stats-filter-all"),
-                    selected = state.bookFilter == StatsBookFilter.All,
-                    onClick = { actions.onBookFilter(StatsBookFilter.All) },
+                bookFilters.forEach { filter ->
+                    VersoFilterChip(
+                        label = tr(filter.labelId()),
+                        selected = state.bookFilter == filter,
+                        onClick = { actions.onBookFilter(filter) },
+                    )
+                }
+            }
+        }
+        item(key = "sort") {
+            Row(
+                modifier = Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = actions.onBookSortSheet)
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(
+                    DesignIcons.ArrowDownUp,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                VersoFilterChip(
-                    label = tr("stats-filter-finished"),
-                    selected = state.bookFilter == StatsBookFilter.Finished,
-                    onClick = { actions.onBookFilter(StatsBookFilter.Finished) },
+                Text(
+                    tr("stats-sort-by"),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(start = 8.dp),
+                )
+                Text(
+                    tr(state.bookSort.labelId),
+                    style = MaterialTheme.typography.titleSmall,
+                    modifier = Modifier.weight(1f).padding(start = 6.dp),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+                Icon(
+                    DesignIcons.Next,
+                    contentDescription = null,
+                    modifier = Modifier.graphicsLayer { scaleX = if (rtl) -1f else 1f },
+                    tint = MaterialTheme.colorScheme.primary,
                 )
             }
         }
-        val books = state.books
-        if (books != null && books.isEmpty()) {
-            item(key = "books-empty") {
+        if (source != null && books.isEmpty()) {
+            item(key = "empty") {
                 Text(
-                    tr(if (state.bookFilter == StatsBookFilter.All) "stats-books-empty-all" else "stats-books-empty-finished"),
+                    strings.booksEmpty(state.bookScope != null, source.isEmpty()),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
                 )
             }
         }
-        items(books.orEmpty(), key = { "book:" + it.bookId }) { book ->
-            BookRow(book, strings) { actions.onBook(book) }
+        items(books, key = { "book:" + it.bookId }) { book ->
+            StatsReadingRow(
+                title = book.title,
+                sub = strings.bookSub(book, state.bookSort),
+                minutes = book.totals.minutes.takeIf { book.sessions > 0 },
+                pages = null,
+            ) { actions.onBook(book) }
             HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
         }
     }
 }
 
+/** The Books tab's scope chip: the shown period, tapped to leave it. */
 @Composable
-private fun BookRow(book: StatsBook, strings: Strings, onClick: () -> Unit) {
-    Column(modifier = Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 10.dp)) {
-        Text(
-            book.title.ifBlank { tr("stats-untitled") },
-            style = MaterialTheme.typography.bodyLarge,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-        )
-        if (book.authors.isNotBlank()) {
-            Text(
-                book.authors,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-        Text(
-            strings.fmt(
-                "stats-book-line",
-                mapOf("duration" to strings.duration(book.totals.minutes), "pages" to strings.count("stats-pages", book.totals.pages)),
-            ) + (book.finishedDays.lastOrNull()?.let { " · " + tr("stats-filter-finished") + " " + strings.date(it) } ?: ""),
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-    }
-}
-
-/** One book's reading: totals, sessions, days and the dates it was finished. */
-@Composable
-private fun BookDialog(book: StatsBook, onDismiss: () -> Unit) {
-    val strings = LocalStrings.current
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(book.title.ifBlank { tr("stats-untitled") }) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                if (book.authors.isNotBlank()) {
-                    Text(book.authors, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                DetailLine(tr("stats-time-read"), strings.duration(book.totals.minutes))
-                DetailLine(tr("stats-pages-read"), book.totals.pages.toString())
-                DetailLine(tr("stats-sessions-label"), book.sessions.toString())
-                DetailLine(tr("stats-days-read"), book.daysRead.toString())
-                book.firstReadDay?.let { DetailLine(tr("stats-first-read"), strings.date(it)) }
-                book.lastReadDay?.let { DetailLine(tr("stats-last-read"), strings.date(it)) }
-                if (book.finished) {
-                    val finished = book.finishedDays.joinToString(", ") { strings.date(it) }
-                    DetailLine(tr("stats-finished"), finished.ifEmpty { tr("stats-finished-unknown") })
-                }
+private fun BookScopeChip(period: String, onClear: () -> Unit) {
+    val description = tr("stats-clear-scope", mapOf("period" to period))
+    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
+        Surface(
+            modifier = Modifier.clip(Layout.pill).clickable(role = Role.Button, onClick = onClear)
+                .semantics { contentDescription = description },
+            shape = MaterialTheme.shapes.large,
+            color = MaterialTheme.colorScheme.primaryContainer,
+            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+        ) {
+            Row(
+                modifier = Modifier.padding(start = 14.dp, end = 10.dp, top = 8.dp, bottom = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Text(period, style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                Icon(DesignIcons.Close, contentDescription = null, modifier = Modifier.size(16.dp))
             }
-        },
-        confirmButton = { TextButton(onClick = onDismiss) { Text(tr("common-done")) } },
-    )
-}
-
-@Composable
-private fun DetailLine(label: String, value: String) {
-    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-        Text(label, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        if (value.isNotEmpty()) Text(value, style = MaterialTheme.typography.bodyMedium)
+        }
     }
 }
 
@@ -770,18 +845,54 @@ private fun CalendarTab(state: StatsUiState, actions: StatsActions) {
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(bottom = 24.dp),
         ) {
-            item(key = "calendar") { CalendarSection(state, calendar, actions) }
+            item(key = "calendar") {
+                CalendarSection(
+                    calendar = calendar,
+                    kind = state.calendarKind,
+                    unit = state.calendarUnit,
+                    step = state.calendarStep,
+                    today = state.overview?.todayDay,
+                    goalTarget = (state.goal ?: state.overview?.goal)?.target ?: 0,
+                    showBooks = true,
+                    onKind = actions.onCalendarKind,
+                    onUnit = actions.onCalendarUnit,
+                    onStep = actions.onCalendarStep,
+                    onMonth = actions.onCalendarMonth,
+                    onTitle = actions.onCalendarTitle,
+                    onDay = actions.onDay,
+                    onBook = actions.onBook,
+                )
+            }
         }
     }
 }
 
+/**
+ * A calendar over one period: the Month/Year choice, its stepper, the grid or
+ * heatmap and its legend. The Calendar tab shows the month's books under it;
+ * a book's timeline doesn't (the book is the only one).
+ */
 @Composable
-private fun CalendarSection(state: StatsUiState, calendar: StatsCalendar, actions: StatsActions) {
+internal fun CalendarSection(
+    calendar: StatsCalendar,
+    kind: StatsCalendarKind,
+    unit: StatsCalendarUnit,
+    step: Int,
+    today: String?,
+    goalTarget: Int,
+    showBooks: Boolean,
+    onKind: (StatsCalendarKind) -> Unit,
+    onUnit: (StatsCalendarUnit) -> Unit,
+    onStep: (Boolean) -> Unit,
+    onMonth: (String) -> Unit,
+    onTitle: () -> Unit,
+    onDay: (String) -> Unit,
+    onBook: (StatsBook) -> Unit,
+) {
     val strings = LocalStrings.current
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
-    val goalTarget = (state.goal ?: state.overview?.goal)?.target ?: 0
     Column(
-        modifier = Modifier.fillMaxWidth().pointerInput(state.calendarKind, rtl) {
+        modifier = Modifier.fillMaxWidth().pointerInput(kind, rtl) {
             var travelled = 0f
             detectHorizontalDragGestures(
                 onDragStart = { travelled = 0f },
@@ -789,7 +900,7 @@ private fun CalendarSection(state: StatsUiState, calendar: StatsCalendar, action
                 onDragEnd = {
                     // A side swipe steps a period; a vertical drag never starts this gesture.
                     if (abs(travelled) >= 55.dp.toPx()) {
-                        actions.onCalendarStep(if (rtl) travelled > 0f else travelled < 0f)
+                        onStep(if (rtl) travelled > 0f else travelled < 0f)
                     }
                 },
             )
@@ -797,24 +908,22 @@ private fun CalendarSection(state: StatsUiState, calendar: StatsCalendar, action
     ) {
         Box(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
             val labels = calendarKinds.associateWith { tr(it.labelId) }
-            VersoChoices(calendarKinds, state.calendarKind, { labels.getValue(it) }, actions.onCalendarKind)
+            VersoChoices(calendarKinds, kind, { labels.getValue(it) }, onKind)
         }
         VersoSwap(
             target = calendar,
-            direction = state.calendarStep,
+            direction = step,
             contentKey = { it.kind to it.firstDay },
         ) { shown ->
             Column(Modifier.fillMaxWidth()) {
-                CalendarStepper(shown, strings, actions)
-                CalendarTotal(shown, state.calendarUnit, actions)
+                CalendarStepper(shown, strings, onStep, onTitle)
+                CalendarTotal(shown, unit, onUnit)
                 when (shown.kind) {
-                    StatsCalendarKind.Month ->
-                        MonthGrid(shown, state.overview?.todayDay, state.calendarUnit, actions.onDay)
-                    StatsCalendarKind.Year ->
-                        YearHeatmap(shown, state.overview?.todayDay, actions.onCalendarMonth)
+                    StatsCalendarKind.Month -> MonthGrid(shown, today, unit, onDay)
+                    StatsCalendarKind.Year -> YearHeatmap(shown, today, onMonth)
                 }
                 CalendarLegend(showGoal = shown.kind == StatsCalendarKind.Month && goalTarget > 0)
-                if (shown.kind == StatsCalendarKind.Month && shown.books.isNotEmpty()) {
+                if (showBooks && shown.kind == StatsCalendarKind.Month && shown.books.isNotEmpty()) {
                     Box(Modifier.padding(horizontal = 16.dp)) { SectionTitle(tr("stats-calendar-books")) }
                     shown.books.take(3).forEach { book ->
                         StatsReadingRow(
@@ -822,7 +931,7 @@ private fun CalendarSection(state: StatsUiState, calendar: StatsCalendar, action
                             sub = strings.count("stats-sessions", book.sessions.toLong()),
                             minutes = book.totals.minutes,
                             pages = null,
-                        ) { actions.onBook(book) }
+                        ) { onBook(book) }
                     }
                 }
             }
@@ -832,15 +941,20 @@ private fun CalendarSection(state: StatsUiState, calendar: StatsCalendar, action
 
 /** The shown period between Older and Newer; its title opens the jump-to-year sheet. */
 @Composable
-private fun CalendarStepper(calendar: StatsCalendar, strings: Strings, actions: StatsActions) {
+private fun CalendarStepper(
+    calendar: StatsCalendar,
+    strings: Strings,
+    onStep: (Boolean) -> Unit,
+    onTitle: () -> Unit,
+) {
     Row(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        IconButton(onClick = { actions.onCalendarStep(false) }, enabled = calendar.hasOlder) {
+        IconButton(onClick = { onStep(false) }, enabled = calendar.hasOlder) {
             StepIcon(LegacyIcons.ChevronLeft, tr("stats-older"))
         }
-        TextButton(onClick = actions.onCalendarTitle, modifier = Modifier.weight(1f)) {
+        TextButton(onClick = onTitle, modifier = Modifier.weight(1f)) {
             Text(
                 strings.calendarTitle(calendar),
                 style = MaterialTheme.typography.titleMedium,
@@ -854,7 +968,7 @@ private fun CalendarStepper(calendar: StatsCalendar, strings: Strings, actions: 
                 modifier = Modifier.padding(start = 4.dp).size(18.dp).rotate(90f),
             )
         }
-        IconButton(onClick = { actions.onCalendarStep(true) }, enabled = calendar.hasNewer) {
+        IconButton(onClick = { onStep(true) }, enabled = calendar.hasNewer) {
             StepIcon(LegacyIcons.ChevronRight, tr("stats-newer"))
         }
     }
@@ -862,7 +976,7 @@ private fun CalendarStepper(calendar: StatsCalendar, strings: Strings, actions: 
 
 /** The period's reading and the measure its figures are counted in. */
 @Composable
-private fun CalendarTotal(calendar: StatsCalendar, unit: StatsCalendarUnit, actions: StatsActions) {
+private fun CalendarTotal(calendar: StatsCalendar, unit: StatsCalendarUnit, onUnit: (StatsCalendarUnit) -> Unit) {
     val strings = LocalStrings.current
     Row(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
@@ -878,7 +992,7 @@ private fun CalendarTotal(calendar: StatsCalendar, unit: StatsCalendarUnit, acti
         // The chips keep their own width, so the total beside them keeps its room.
         Box(Modifier.widthIn(max = 200.dp)) {
             val labels = calendarUnits.associateWith { tr(it.labelId) }
-            VersoChoices(calendarUnits, unit, { labels.getValue(it) }, actions.onCalendarUnit)
+            VersoChoices(calendarUnits, unit, { labels.getValue(it) }, onUnit)
         }
     }
 }
@@ -1076,6 +1190,173 @@ private fun shadeColor(shade: Int): Color {
 }
 
 /**
+ * One book's statistics page: its name and status, the days it was finished,
+ * a choice of reads when there is more than one, its figures and its reading
+ * timeline, and its own reset. Back returns to whatever opened it, a day
+ * sheet included.
+ */
+@Composable
+fun BookStatisticsScreen(state: StatsUiState, actions: StatsActions) {
+    val strings = LocalStrings.current
+    val page = state.bookPage ?: return
+    val book = page.book
+    val read = page.read?.let { index -> page.reads?.firstOrNull { it.index == index } }
+    Column(Modifier.fillMaxSize().statusBarsPadding()) {
+        VersoScreenHeader(
+            title = tr("stats-book-title"),
+            backLabel = tr("library-back"),
+            onBack = actions.onBack,
+            actions = {
+                IconButton(onClick = actions.onMenu) {
+                    Icon(DesignIcons.More, contentDescription = tr("stats-menu"))
+                }
+            },
+        )
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(bottom = 24.dp),
+        ) {
+            item(key = "title") { BookTitleBlock(page) }
+            page.reads?.takeIf { it.size > 1 }?.let { reads ->
+                item(key = "reads") {
+                    val options: List<Int?> = listOf(null) + reads.map { it.index }
+                    val labels = options.associateWith { index ->
+                        if (index == null) tr("stats-all-reads") else tr("finish-read", mapOf("n" to index.toString()))
+                    }
+                    Box(Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
+                        VersoChoices(options, page.read, { labels.getValue(it) }, actions.onBookRead)
+                    }
+                }
+            }
+            item(key = "figures") { BookFiguresSection(page, read, strings) }
+            item(key = "timeline") { BookTimeline(state, actions) }
+            if (book.sessions > 0) {
+                item(key = "reset") { BookResetRow(enabled = !state.resettingBook, onClick = actions.onBookReset) }
+            }
+        }
+    }
+}
+
+/** The page's title block: the name, the author, the status and the finish dates. */
+@Composable
+private fun BookTitleBlock(page: StatsBookPage) {
+    val strings = LocalStrings.current
+    val book = page.book
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+        Text(
+            book.title.ifBlank { tr("stats-untitled") },
+            style = MaterialTheme.typography.titleLarge,
+            fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.semantics { heading() },
+        )
+        if (book.authors.isNotBlank()) {
+            Text(
+                book.authors,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        if (page.loaded) {
+            strings.bookStatusLine(book)?.let { line ->
+                Text(
+                    line,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 4.dp),
+                )
+            }
+        }
+        if (book.finishedDays.isNotEmpty()) {
+            Text(
+                strings.finishedDates(book.finishedDays),
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.padding(top = 4.dp),
+            )
+        }
+    }
+}
+
+/** The chosen read's or the whole book's figures; nothing read says so. */
+@Composable
+private fun BookFiguresSection(page: StatsBookPage, read: StatsRead?, strings: Strings) {
+    if (!page.loaded) return
+    val figures = read?.figures() ?: page.book.figures()
+    if (figures.sessions == 0) {
+        Text(
+            tr("stats-book-no-reading"),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+        )
+        return
+    }
+    // The book's longest session is the longest of its reads, once they load.
+    val longest = read?.longestSessionSecs ?: page.reads?.maxOfOrNull { it.longestSessionSecs }
+    val cells = strings.bookFigureCells(figures, longest)
+    Column(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        cells.chunked(2).forEach { row ->
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                row.forEach { (label, value) -> Figure(label, value, Modifier.weight(1f)) }
+                if (row.size == 1) Box(modifier = Modifier.weight(1f))
+            }
+        }
+    }
+}
+
+/** The book's reading timeline; with one read chosen it says it covers all of them. */
+@Composable
+private fun BookTimeline(state: StatsUiState, actions: StatsActions) {
+    val calendar = state.bookCalendar ?: return
+    Column(Modifier.fillMaxWidth().padding(top = 8.dp)) {
+        Box(Modifier.padding(horizontal = 16.dp)) { SectionTitle(tr("stats-book-timeline")) }
+        if (state.bookPage?.read != null) {
+            Text(
+                tr("stats-book-timeline-note"),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 16.dp),
+            )
+        }
+        CalendarSection(
+            calendar = calendar,
+            kind = state.bookCalendarKind,
+            unit = state.calendarUnit,
+            step = state.bookCalendarStep,
+            today = state.overview?.todayDay,
+            goalTarget = 0,
+            showBooks = false,
+            onKind = actions.onBookCalendarKind,
+            onUnit = actions.onCalendarUnit,
+            onStep = actions.onBookCalendarStep,
+            onMonth = actions.onBookCalendarMonth,
+            onTitle = actions.onBookCalendarTitle,
+            onDay = actions.onBookTimelineDay,
+            onBook = {},
+        )
+    }
+}
+
+/** The book page's reset row, in the danger colour; it asks before removing anything. */
+@Composable
+private fun BookResetRow(enabled: Boolean, onClick: () -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth()
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            tr("stats-book-reset"),
+            style = MaterialTheme.typography.titleMedium,
+            color = MaterialTheme.colorScheme.error,
+            modifier = Modifier.alpha(if (enabled) 1f else 0.5f),
+        )
+    }
+}
+/**
  * A statistics row: a title over a sub line, with its time over its pages at
  * the end. The calendar's books, a day's sessions and its by-book sums use it.
  */
@@ -1083,15 +1364,17 @@ private fun shadeColor(shade: Int): Color {
 internal fun StatsReadingRow(
     title: String,
     sub: String,
-    minutes: Long,
+    /** Null for a book with no time recorded: its figures show a dash. */
+    minutes: Long?,
     pages: Long?,
     inset: Dp = 16.dp,
-    onClick: () -> Unit,
+    /** Null where the row leads nowhere, as on a book's own day sheet. */
+    onClick: (() -> Unit)? = null,
 ) {
     val strings = LocalStrings.current
+    val click = if (onClick == null) Modifier else Modifier.clickable(role = Role.Button, onClick = onClick)
     Row(
-        modifier = Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onClick)
-            .padding(horizontal = inset, vertical = 10.dp),
+        modifier = Modifier.fillMaxWidth().then(click).padding(horizontal = inset, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f)) {
@@ -1112,7 +1395,11 @@ internal fun StatsReadingRow(
             }
         }
         Column(horizontalAlignment = Alignment.End) {
-            Text(strings.duration(minutes), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+            Text(
+                minutes?.let(strings::duration) ?: "—",
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.SemiBold,
+            )
             if (pages != null) {
                 Text(
                     strings.count("stats-pages", pages),

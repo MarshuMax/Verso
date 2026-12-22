@@ -384,6 +384,8 @@ pub struct Read {
     pub totals: Totals,
     pub sessions: u32,
     pub days_read: u32,
+    /// The longest single session in it, for the book page's figures.
+    pub longest_session_secs: u64,
 }
 impl Read {
     fn start(index: u32) -> Self {
@@ -396,12 +398,14 @@ impl Read {
             totals: Totals::default(),
             sessions: 0,
             days_read: 0,
+            longest_session_secs: 0,
         }
     }
     /// Adds a session; its day counts once, sessions coming oldest first.
     fn add(&mut self, day: Day, session: &ReadingSession) {
         self.totals = self.totals.plus(session.totals());
         self.sessions += 1;
+        self.longest_session_secs = self.longest_session_secs.max(session.secs);
         if self.last_day != Some(day) {
             self.days_read += 1;
         }
@@ -1308,6 +1312,8 @@ mod tests {
                 (4, Some("2026-11-26".into()), Some("2026-12-01".into()), None, false, 2, 2, 40,),
             ]
         );
+        // A read knows its longest session, for the book page's figures.
+        assert_eq!(reads.iter().map(|r| r.longest_session_secs / 60).collect::<Vec<_>>(), [0, 30, 20, 30]);
         // The current read is the last one; a day of it keeps the offset's clock.
         assert_eq!(h.this_read("a", false), Some(reads[3].clone()));
         // Finished and not being re-read: they belong to the read that ended.

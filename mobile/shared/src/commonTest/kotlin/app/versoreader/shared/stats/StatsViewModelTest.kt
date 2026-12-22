@@ -4,6 +4,8 @@ import androidx.lifecycle.viewModelScope
 import app.versoreader.shared.core.StatsBar
 import app.versoreader.shared.core.StatsBook
 import app.versoreader.shared.core.StatsBookDetail
+import app.versoreader.shared.core.StatsBookFilter
+import app.versoreader.shared.core.StatsBookStatus
 import app.versoreader.shared.core.StatsCalendar
 import app.versoreader.shared.core.StatsCalendarKind
 import app.versoreader.shared.core.StatsDay
@@ -12,6 +14,7 @@ import app.versoreader.shared.core.StatsGoal
 import app.versoreader.shared.core.StatsGoalKind
 import app.versoreader.shared.core.StatsHabits
 import app.versoreader.shared.core.StatsOverview
+import app.versoreader.shared.core.StatsRead
 import app.versoreader.shared.core.StatsSpan
 import app.versoreader.shared.core.StatsTotals
 import app.versoreader.shared.test.FakeReaderSession
@@ -28,6 +31,7 @@ import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -286,7 +290,7 @@ class StatsViewModelTest {
         assertEquals("stats-reset-done", viewModel.state.value.notice?.messageId)
         assertEquals(1L, viewModel.state.value.homeRefresh)
         assertEquals(2, core.overviewRequests.size, "Overview asks again")
-        assertEquals(2, core.bookRequests.size, "Books asks again")
+        assertEquals(2, core.bookRequests, "Books asks again")
 
         // A failed reset is told and leaves the figures alone.
         viewModel.noticeShown(viewModel.state.value.notice!!.id)
@@ -427,18 +431,18 @@ class StatsViewModelTest {
         assertEquals(0L, viewModel.state.value.day?.totals?.secs, "an empty day answers honestly")
         assertTrue(viewModel.state.value.day?.sessions?.isEmpty() == true)
 
-        // A row opens the book's details; Back leaves the day and its grouping as they were.
+        // A row opens the book's page; Back leaves the day and its grouping as they were.
         viewModel.setDayGroup(StatsDayGroup.Books)
         viewModel.showBookById("a")
         advanceUntilIdle()
         assertEquals(listOf("a"), core.bookDetailRequests)
         core.statsEvents.emit(StatsEvent.Book(4, StatsBookDetail(book = book("a"), reads = emptyList())))
         advanceUntilIdle()
-        assertEquals("a", viewModel.state.value.detail?.bookId)
+        assertEquals("a", viewModel.state.value.bookPage?.book?.bookId)
         viewModel.dismissBook()
         assertEquals("2026-12-15", viewModel.state.value.daySheet, "the day stays open")
         assertEquals(StatsDayGroup.Books, viewModel.state.value.dayGroup, "the grouping stays")
-        assertNull(viewModel.state.value.detail)
+        assertNull(viewModel.state.value.bookPage)
 
         viewModel.dismissDay()
         assertNull(viewModel.state.value.daySheet)
@@ -532,12 +536,236 @@ class StatsViewModelTest {
         viewModel.viewModelScope.cancel()
     }
 
+    @Test
+    fun aBookPageOpensFromARowLoadsItsReadsAndKeepsWhatIsBehindIt() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val viewModel = StatsViewModel(core)
+        viewModel.open()
+        advanceUntilIdle()
+        viewModel.openDay("2026-12-15")
+        advanceUntilIdle()
+
+        // A Books row: the page is up at once, named by the row's line; its
+        // figures and timeline wait for the model's own line.
+        viewModel.showBook(book("a"))
+        assertEquals("a", viewModel.state.value.bookPage?.book?.bookId)
+        assertTrue(viewModel.state.value.bookPage?.loaded == false)
+        assertTrue(core.calendarRequests.isEmpty())
+        advanceUntilIdle()
+        assertEquals(listOf("a"), core.bookDetailRequests)
+
+        // The model's line brings the figures, the reads and the timeline.
+        val reads = listOf(read(1, "2026-11-01", "2026-12-01"), read(2, "2026-12-10", "2026-12-15"))
+        core.statsEvents.emit(StatsEvent.Book(20, StatsBookDetail(book("a"), reads)))
+        core.statsEvents.emit(
+            StatsEvent.Calendar(
+                21,
+                calendar(StatsCalendarKind.Month, "2026-12-01", "2026-12-31", bookId = "a"),
+            ),
+        )
+        advanceUntilIdle()
+        assertTrue(viewModel.state.value.bookPage?.loaded == true)
+        assertEquals(2, viewModel.state.value.bookPage?.reads?.size)
+        assertEquals(
+            listOf<Triple<StatsCalendarKind, String, String?>>(Triple(StatsCalendarKind.Month, "2026-12-15", "a")),
+            core.calendarRequests,
+        )
+        assertEquals("a", viewModel.state.value.bookCalendar?.bookId)
+
+        // Choosing a read keeps the figures on it; the timeline's day opens scoped.
+        viewModel.setBookRead(2)
+        assertEquals(2, viewModel.state.value.bookPage?.read)
+        viewModel.openBookDay("2026-12-10")
+        advanceUntilIdle()
+        assertEquals(listOf("2026-12-15" to null, "2026-12-10" to "a"), core.dayRequests)
+        core.statsEvents.emit(StatsEvent.Day(22, emptyDay("2026-12-10").copy(bookId = "a")))
+        advanceUntilIdle()
+        assertEquals("a", viewModel.state.value.bookDay?.bookId)
+
+        // Back closes the page; the day sheet behind it was never touched.
+        viewModel.back()
+        assertNull(viewModel.state.value.bookPage)
+        assertEquals("2026-12-15", viewModel.state.value.daySheet)
+        assertTrue(viewModel.state.value.visible, "Back leaves the screen")
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun seeAllOpensTheShownPeriodsBooksAndLeavingTheScopeShowsTheWholeList() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val viewModel = StatsViewModel(core)
+        viewModel.open()
+        advanceUntilIdle()
+        core.statsEvents.emit(
+            StatsEvent.Overview(1, overview(StatsSpan.Week, "2026-12-14", "2026-12-20", todayDay = "2026-12-16")),
+        )
+        advanceUntilIdle()
+        val booksAsked = core.bookRequests
+
+        viewModel.seeAllBooks()
+        assertEquals(StatsTab.Books, viewModel.state.value.tab)
+        assertEquals(StatsScope(StatsSpan.Week, "2026-12-14", "2026-12-20"), viewModel.state.value.bookScope)
+
+        viewModel.clearBookScope()
+        advanceUntilIdle()
+        assertNull(viewModel.state.value.bookScope)
+        assertEquals(booksAsked, core.bookRequests, "the whole list is already loaded")
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun theStatusChipsFilterTheLoadedListWithoutAskingTheModel() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val viewModel = StatsViewModel(core)
+        viewModel.open()
+        advanceUntilIdle()
+        val booksAsked = core.bookRequests
+
+        viewModel.setBookFilter(StatsBookFilter.Finished)
+        assertEquals(StatsBookFilter.Finished, viewModel.state.value.bookFilter)
+        assertEquals(booksAsked, core.bookRequests, "the chip filters the loaded list; the model is not asked again")
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun aBookResetAsksThenResetsOnlyThatBookAndRefreshes() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val viewModel = StatsViewModel(core)
+        viewModel.open()
+        advanceUntilIdle()
+        viewModel.showBook(book("a"))
+        advanceUntilIdle()
+        core.statsEvents.emit(StatsEvent.Book(20, StatsBookDetail(book("a"), emptyList())))
+        advanceUntilIdle()
+        val overviewAsked = core.overviewRequests.size
+
+        viewModel.askBookReset()
+        assertTrue(viewModel.state.value.confirmBookReset)
+        viewModel.dismissBookReset()
+        assertFalse(viewModel.state.value.confirmBookReset)
+
+        viewModel.askBookReset()
+        viewModel.confirmBookReset()
+        advanceUntilIdle()
+        assertEquals(listOf<String?>("a"), core.resetRequests, "only this book's reading is reset")
+        assertTrue(viewModel.state.value.resettingBook)
+        assertFalse(viewModel.state.value.confirmBookReset)
+
+        // The answer tells, refreshes the figures and asks for the open page again.
+        core.statsEvents.emit(StatsEvent.Reset(30, "a", null))
+        advanceUntilIdle()
+        assertFalse(viewModel.state.value.resettingBook)
+        assertEquals("stats-reset-done", viewModel.state.value.notice?.messageId)
+        assertEquals(overviewAsked + 1, core.overviewRequests.size)
+        assertEquals(2, core.bookDetailRequests.size, "the open page asks again")
+
+        // A failure is told and changes nothing.
+        viewModel.askBookReset()
+        viewModel.confirmBookReset()
+        advanceUntilIdle()
+        core.statsEvents.emit(StatsEvent.Reset(31, "a", "the file is gone"))
+        advanceUntilIdle()
+        assertEquals("stats-reset-error", viewModel.state.value.notice?.messageId)
+        assertEquals(overviewAsked + 1, core.overviewRequests.size, "a failed reset refreshes nothing")
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun aBookResetAsksAgainForTheCalendarAndDayBehindItOnBack() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val viewModel = StatsViewModel(core)
+        viewModel.open()
+        advanceUntilIdle()
+        viewModel.setTab(StatsTab.Calendar)
+        core.statsEvents.emit(
+            StatsEvent.Overview(1, overview(StatsSpan.Week, "2026-12-14", "2026-12-20", todayDay = "2026-12-16")),
+        )
+        advanceUntilIdle()
+        core.answerCalendar(calendar(StatsCalendarKind.Month, "2026-12-01", "2026-12-31"))
+        advanceUntilIdle()
+        viewModel.openDay("2026-12-15")
+        advanceUntilIdle()
+        core.answerDay(emptyDay("2026-12-15"))
+        advanceUntilIdle()
+
+        // The day's book row opens the page; its timeline takes the calendar lane.
+        viewModel.showBookById("a", title = "Dune")
+        advanceUntilIdle()
+        core.statsEvents.emit(StatsEvent.Book(20, StatsBookDetail(book("a"), emptyList())))
+        advanceUntilIdle()
+        assertEquals(Triple(StatsCalendarKind.Month, "2026-12-15", "a"), core.calendarRequests.last())
+        core.answerCalendar(calendar(StatsCalendarKind.Month, "2026-12-01", "2026-12-31", bookId = "a"))
+        advanceUntilIdle()
+
+        // A reset refreshes the page's own calendar only; the tab's waits behind it.
+        val calendars = core.calendarRequests.size
+        val days = core.dayRequests.size
+        viewModel.askBookReset()
+        viewModel.confirmBookReset()
+        advanceUntilIdle()
+        core.statsEvents.emit(StatsEvent.Reset(30, "a", null))
+        advanceUntilIdle()
+        assertEquals(calendars + 1, core.calendarRequests.size, "only the page's calendar is asked while it is open")
+        assertEquals("a", core.calendarRequests.last().third)
+        assertEquals(days, core.dayRequests.size, "the tab's day sheet is not asked behind the page")
+
+        // Back asks again for the tab's calendar and its day sheet, and their
+        // answers (the newest on each lane) land.
+        viewModel.back()
+        advanceUntilIdle()
+        assertNull(viewModel.state.value.bookPage)
+        assertEquals(Triple(StatsCalendarKind.Month, "2026-12-16", null), core.calendarRequests.last())
+        assertEquals("2026-12-15" to null, core.dayRequests.last())
+        core.answerCalendar(calendar(StatsCalendarKind.Month, "2026-12-01", "2026-12-31", hasNewer = true))
+        core.answerDay(emptyDay("2026-12-15").copy(totals = totals(minutes = 20)))
+        advanceUntilIdle()
+        assertTrue(viewModel.state.value.calendar?.hasNewer == true, "the tab's calendar answer is taken")
+        assertEquals(20L, viewModel.state.value.day?.totals?.minutes, "the day sheet's answer is taken")
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun aBookWhoseReadingIsGoneSaysSoInsteadOfKeepingStaleFigures() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val viewModel = StatsViewModel(core)
+        viewModel.open()
+        advanceUntilIdle()
+        viewModel.showBook(book("a"))
+        core.statsEvents.emit(StatsEvent.Book(20, StatsBookDetail(book("a"), emptyList())))
+        advanceUntilIdle()
+        assertEquals(30L, viewModel.state.value.bookPage?.book?.totals?.minutes)
+
+        // The model has nothing left for it: the page keeps the name and drops the figures.
+        viewModel.showBookById("b", title = "Emma")
+        core.statsEvents.emit(StatsEvent.Book(21, null))
+        advanceUntilIdle()
+        val page = viewModel.state.value.bookPage
+        assertEquals("b", page?.book?.bookId)
+        assertEquals("Emma", page?.book?.title)
+        assertEquals(0L, page?.book?.totals?.minutes)
+        assertTrue(page?.reads?.isEmpty() == true)
+        assertEquals(true, page?.loaded)
+        viewModel.viewModelScope.cancel()
+    }
+
+    private fun read(index: Int, first: String, last: String) = StatsRead(
+        index = index,
+        firstDay = first,
+        lastDay = last,
+        finishDay = null,
+        ended = false,
+        totals = totals(minutes = 30),
+        sessions = 1,
+        daysRead = 1,
+        longestSessionSecs = 1800,
+    )
     private fun calendar(
         kind: StatsCalendarKind,
         firstDay: String,
         lastDay: String,
         hasOlder: Boolean = false,
         hasNewer: Boolean = false,
+        bookId: String? = null,
     ) = StatsCalendar(
         kind = kind,
         firstDay = firstDay,
@@ -547,7 +775,7 @@ class StatsViewModelTest {
         lead = 0,
         days = emptyList(),
         books = emptyList(),
-        bookId = null,
+        bookId = bookId,
     )
 
     private fun emptyDay(day: String) = StatsDay(
@@ -569,6 +797,8 @@ class StatsViewModelTest {
         lastReadDay = "2026-12-15",
         finishedDays = emptyList(),
         finished = false,
+        status = StatsBookStatus.Reading,
+        removed = false,
     )
 
     private fun totals(secs: Long = 0, minutes: Long = 0, pages: Long = 0) = StatsTotals(secs, minutes, pages, null)
@@ -622,5 +852,6 @@ class StatsViewModelTest {
         goal = StatsGoal(StatsGoalKind.Time, 30, 0),
         goalMetToday = false,
         empty = false,
+        books = emptyList(),
     )
 }

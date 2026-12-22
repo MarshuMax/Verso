@@ -16,8 +16,9 @@ import app.versoreader.shared.core.DictionaryLanguage
 import app.versoreader.shared.core.DictionaryManageError
 import app.versoreader.shared.core.SavedDeepLKey
 import app.versoreader.shared.core.PacksSnapshot
-import app.versoreader.shared.core.StatsBookFilter
+import app.versoreader.shared.core.StatsCalendar
 import app.versoreader.shared.core.StatsCalendarKind
+import app.versoreader.shared.core.StatsDay
 import app.versoreader.shared.core.StatsEvent
 import app.versoreader.shared.core.StatsGoal
 import app.versoreader.shared.core.StatsSpan
@@ -639,10 +640,15 @@ class FakeVersoCore : VersoCore {
     override val statsEvents = MutableSharedFlow<StatsEvent>(extraBufferCapacity = 16)
     val overviewRequests = mutableListOf<Pair<StatsSpan, Int>>()
     val overviewOfRequests = mutableListOf<Pair<StatsSpan, String>>()
-    val bookRequests = mutableListOf<StatsBookFilter>()
+    /** How many times the whole books list was asked for. */
+    var bookRequests = 0
     val bookDetailRequests = mutableListOf<String>()
     val calendarRequests = mutableListOf<Triple<StatsCalendarKind, String, String?>>()
+    /** The newest calendar request; a newer one supersedes an older answer, as the worker's lane does. */
+    var newestCalendarRequest = 0L
     val dayRequests = mutableListOf<Pair<String, String?>>()
+    /** The newest day request; a newer one supersedes an older answer, as the worker's lane does. */
+    var newestDayRequest = 0L
     val thisReadRequests = mutableListOf<String>()
     val thisReadRequestIds = mutableListOf<Long>()
     val resetRequests = mutableListOf<String?>()
@@ -660,8 +666,8 @@ class FakeVersoCore : VersoCore {
         return ++nextStatsRequest
     }
 
-    override suspend fun requestStatsBooks(filter: StatsBookFilter): Long {
-        bookRequests += filter
+    override suspend fun requestStatsBooks(): Long {
+        bookRequests++
         return ++nextStatsRequest
     }
 
@@ -672,12 +678,22 @@ class FakeVersoCore : VersoCore {
 
     override suspend fun requestStatsCalendar(kind: StatsCalendarKind, day: String, bookId: String?): Long {
         calendarRequests += Triple(kind, day, bookId)
-        return ++nextStatsRequest
+        return (++nextStatsRequest).also { newestCalendarRequest = it }
     }
 
     override suspend fun requestStatsDay(day: String, bookId: String?): Long {
         dayRequests += day to bookId
-        return ++nextStatsRequest
+        return (++nextStatsRequest).also { newestDayRequest = it }
+    }
+
+    /** Answers the newest calendar request, as the worker does; older ones were superseded. */
+    suspend fun answerCalendar(calendar: StatsCalendar) {
+        statsEvents.emit(StatsEvent.Calendar(newestCalendarRequest, calendar))
+    }
+
+    /** Answers the newest day request, as the worker does; older ones were superseded. */
+    suspend fun answerDay(day: StatsDay) {
+        statsEvents.emit(StatsEvent.Day(newestDayRequest, day))
     }
 
     override suspend fun requestStatsThisRead(bookId: String): Long {

@@ -1,5 +1,8 @@
 package app.versoreader.shared.stats
 
+import app.versoreader.shared.core.StatsBook
+import app.versoreader.shared.core.StatsBookFilter
+import app.versoreader.shared.core.StatsBookStatus
 import app.versoreader.shared.core.StatsCalendar
 import app.versoreader.shared.core.StatsCalendarDay
 import app.versoreader.shared.core.StatsCalendarKind
@@ -14,6 +17,8 @@ import app.versoreader.shared.core.StatsTotals
 import app.versoreader.shared.core.Strings
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 class StatsTextTest {
     private val strings = TestStrings()
@@ -199,6 +204,140 @@ class StatsTextTest {
             goalMet = met,
         )
 
+    @Test
+    fun booksFilterByStatusAndMatchTitleOrAuthor() {
+        val books = listOf(
+            book("a", title = "The Waves", authors = "Virginia Woolf", status = StatsBookStatus.Reading),
+            book("b", title = "Dune", authors = "Frank Herbert", status = StatsBookStatus.Finished),
+            book("c", title = "Dune Messiah", authors = "Frank Herbert", status = StatsBookStatus.Rereading),
+            book("d", title = "", authors = "Anonymous", status = StatsBookStatus.DidNotFinish),
+        )
+        assertEquals(listOf("a", "b", "c", "d"), books.filter { it.matches(StatsBookFilter.All) }.map { it.bookId })
+        assertEquals(listOf("a"), books.filter { it.matches(StatsBookFilter.Reading) }.map { it.bookId })
+        assertEquals(listOf("b"), books.filter { it.matches(StatsBookFilter.Finished) }.map { it.bookId })
+        assertEquals(listOf("c"), books.filter { it.matches(StatsBookFilter.Rereading) }.map { it.bookId })
+        assertEquals(listOf("b", "c"), books.matching("dune").map { it.bookId })
+        assertEquals(listOf("a"), books.matching("woolf").map { it.bookId })
+        assertTrue(books.matching("nothing here").isEmpty())
+        assertEquals(4, books.matching("  ").size, "a blank search keeps every book")
+    }
+
+    @Test
+    fun booksSortByTheChosenKeyLargestFirst() {
+        val books = listOf(
+            book("a", minutes = 30, last = "2026-12-01", first = "2026-11-01", finished = listOf("2026-12-01"), pace = 200),
+            book("b", minutes = 10, last = "2026-12-05", first = "2026-10-01", finished = listOf("2026-12-09"), pace = 260),
+            book("c", minutes = 50, last = "2026-11-20", first = "2026-12-02", finished = emptyList(), pace = null),
+        )
+        assertEquals(listOf("c", "a", "b"), books.sorted(StatsBookSort.TimeRead).map { it.bookId })
+        assertEquals(listOf("b", "a", "c"), books.sorted(StatsBookSort.LastRead).map { it.bookId })
+        assertEquals(listOf("c", "a", "b"), books.sorted(StatsBookSort.FirstRead).map { it.bookId })
+        assertEquals(listOf("b", "a", "c"), books.sorted(StatsBookSort.DateFinished).map { it.bookId })
+        assertEquals(listOf("b", "a", "c"), books.sorted(StatsBookSort.Pace).map { it.bookId })
+    }
+
+    @Test
+    fun aRowSaysItsStatusTheSortsDetailAndRemoved() {
+        val strings = TestStrings()
+        val finished = book(
+            "a",
+            status = StatsBookStatus.Finished,
+            daysRead = 3,
+            finished = listOf("2026-12-09"),
+            removed = true,
+        )
+        assertEquals("Finished · 3 days · Removed", strings.bookSub(finished, StatsBookSort.TimeRead))
+        assertEquals("Finished · 1 Dec · Removed", strings.bookSub(finished, StatsBookSort.LastRead))
+        assertEquals("Finished · 1 Nov · Removed", strings.bookSub(finished, StatsBookSort.FirstRead))
+        assertEquals("Finished · 9 Dec · Removed", strings.bookSub(finished, StatsBookSort.DateFinished))
+        assertEquals("Finished · 240 wpm · Removed", strings.bookSub(finished, StatsBookSort.Pace))
+        val noTime = book("b", status = StatsBookStatus.DidNotFinish, sessions = 0, minutes = 0)
+        assertEquals("Did not finish · No time logged", strings.bookSub(noTime, StatsBookSort.TimeRead))
+    }
+
+    @Test
+    fun theBookPagesFiguresFollowTheReadAndLeaveOutWhatIsNotKnown() {
+        val strings = TestStrings()
+        val figures = BookFigures(
+            totals = StatsTotals(secs = 3600, minutes = 60, pages = 12, wordsPerMin = 240),
+            sessions = 3,
+            daysRead = 2,
+            firstDay = "2026-12-01",
+            lastDay = "2026-12-03",
+        )
+        val cells = strings.bookFigureCells(figures, longestSessionSecs = 1800).toMap()
+        assertEquals("1 h", cells["Time read"])
+        assertEquals("12", cells["Pages read"])
+        assertEquals("2", cells["Days read"])
+        assertEquals("3", cells["Sessions"])
+        assertEquals("1 Dec 2026", cells["First read"])
+        assertEquals("3 Dec 2026", cells["Last read"])
+        assertEquals("240 wpm", cells["Reading pace"])
+        assertEquals("20 min", cells["Average session"])
+        assertEquals("30 min", cells["Longest session"])
+        // A read's longest session isn't known until its reads load: left out.
+        assertNull(strings.bookFigureCells(figures, longestSessionSecs = null).toMap()["Longest session"])
+        // A read with no sessions shows no average rather than a zero.
+        val empty = figures.copy(totals = StatsTotals(0, 0, 0, null), sessions = 0)
+        assertEquals("—", strings.bookFigureCells(empty, null).toMap()["Average session"])
+    }
+
+    @Test
+    fun finishedDatesListEveryFinishInOneLine() {
+        val strings = TestStrings()
+        assertEquals("Finished · 1 Dec 2026 · 3 Dec 2026", strings.finishedDates(listOf("2026-12-01", "2026-12-03")))
+    }
+
+    @Test
+    fun anEmptyBooksListSaysNothingReadYetOnlyWhenNothingIsScoped() {
+        val strings = TestStrings()
+        assertEquals("No books read yet.", strings.booksEmpty(scoped = false, allEmpty = true))
+        assertEquals("No matching books.", strings.booksEmpty(scoped = false, allEmpty = false))
+        assertEquals("No matching books.", strings.booksEmpty(scoped = true, allEmpty = true))
+    }
+
+    @Test
+    fun aFinishedBooksDatesLineReplacesItsStatusLine() {
+        val strings = TestStrings()
+        assertNull(
+            strings.bookStatusLine(book("a", status = StatsBookStatus.Finished, finished = listOf("2026-12-09"))),
+        )
+        assertEquals("Finished", strings.bookStatusLine(book("a", status = StatsBookStatus.Finished)))
+        assertEquals(
+            "Removed from library",
+            strings.bookStatusLine(
+                book("a", status = StatsBookStatus.Finished, finished = listOf("2026-12-09"), removed = true),
+            ),
+        )
+    }
+
+    private fun book(
+        id: String,
+        title: String = "Dune",
+        authors: String = "Frank Herbert",
+        status: StatsBookStatus = StatsBookStatus.Reading,
+        sessions: Int = 1,
+        minutes: Long = 30,
+        daysRead: Int = 1,
+        first: String = "2026-11-01",
+        last: String = "2026-12-01",
+        finished: List<String> = emptyList(),
+        pace: Int? = 240,
+        removed: Boolean = false,
+    ) = StatsBook(
+        bookId = id,
+        title = title,
+        authors = authors,
+        totals = StatsTotals(secs = minutes * 60, minutes = minutes, pages = minutes, wordsPerMin = pace),
+        sessions = sessions,
+        daysRead = daysRead,
+        firstReadDay = first,
+        lastReadDay = last,
+        finishedDays = finished,
+        finished = finished.isNotEmpty(),
+        status = status,
+        removed = removed,
+    )
     private fun totals(secs: Long = 0, minutes: Long = 0, pages: Long = 0) = StatsTotals(secs, minutes, pages, null)
 
     private fun overview(
@@ -249,6 +388,7 @@ class StatsTextTest {
         goal = StatsGoal(StatsGoalKind.Time, 30, 0),
         goalMetToday = false,
         empty = false,
+        books = emptyList(),
     )
 
     private class TestStrings : Strings {
@@ -272,6 +412,7 @@ class StatsTextTest {
             "stats-weekday-narrow-1" -> "M"
             "stats-period-month" -> "{month} {year}"
             "stats-date" -> "{day} {month} {year}"
+            "stats-date-short" -> "{day} {month}"
             "stats-calendar-total" -> "{time} · {days}"
             "stats-day-summary" -> "{duration} · {pages} · {sessions}"
             "stats-session-times" -> "{start} – {end}"
@@ -279,6 +420,27 @@ class StatsTextTest {
             "stats-duration-hours" -> "{hours} h"
             "stats-duration-hours-min" -> "{hours} h {minutes} min"
             "stats-goal-met" -> "Goal met"
+            "stats-month-short-11" -> "Nov"
+            "book-status-reading" -> "Reading"
+            "book-status-finished" -> "Finished"
+            "book-status-did-not-finish" -> "Did not finish"
+            "stats-status-rereading" -> "Rereading"
+            "stats-removed" -> "Removed"
+            "stats-removed-from-library" -> "Removed from library"
+            "stats-books-none" -> "No books read yet."
+            "stats-books-no-match" -> "No matching books."
+            "stats-book-no-time" -> "No time logged"
+            "stats-time-read" -> "Time read"
+            "stats-pages-read" -> "Pages read"
+            "stats-days-read" -> "Days read"
+            "stats-sessions-label" -> "Sessions"
+            "stats-first-read" -> "First read"
+            "stats-last-read" -> "Last read"
+            "stats-pace" -> "Reading pace"
+            "stats-pace-wpm" -> "{wpm} wpm"
+            "finish-average-session" -> "Average session"
+            "stats-longest-session" -> "Longest session"
+            "stats-book-finished" -> "Finished · {dates}"
             else -> id
         }
 

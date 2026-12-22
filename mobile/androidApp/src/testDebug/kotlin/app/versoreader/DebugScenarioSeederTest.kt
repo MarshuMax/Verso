@@ -138,6 +138,16 @@ class DebugScenarioSeederTest {
             assertTrue("the history spans at least a year", years.size >= 2)
             assertTrue("sessions are seeded", years.any { it.readText().contains("\"sessions\":[") })
             assertTrue("finish dates are seeded", File(statsDir, "books.json").readText().contains("\"finished_dates\""))
+            // A deleted book: its statistics stay, its reading state doesn't.
+            assertTrue(
+                "the removed book is named",
+                File(statsDir, "books.json").readText().contains("The Vanished Volume"),
+            )
+            assertFalse(File(statsRoot, "files/verso/books/gone-book.json").exists())
+            assertTrue(
+                "a finished book's state agrees with its record",
+                File(statsRoot, "files/verso/books/${statsIds[1]}.json").readText().contains("\"finished\":true"),
+            )
 
             // Folders: an empty folder, one, two and three books, and Plain
             // mixing two books without cover art with one that has it.

@@ -7,6 +7,7 @@ import app.versoreader.shared.core.MAX_GOAL_PAGES
 import app.versoreader.shared.core.StatsBar
 import app.versoreader.shared.core.StatsBook
 import app.versoreader.shared.core.StatsBookFilter
+import app.versoreader.shared.core.StatsBookStatus
 import app.versoreader.shared.core.StatsCalendar
 import app.versoreader.shared.core.StatsCalendarKind
 import app.versoreader.shared.core.StatsDay
@@ -14,7 +15,9 @@ import app.versoreader.shared.core.StatsEvent
 import app.versoreader.shared.core.StatsGoal
 import app.versoreader.shared.core.StatsGoalKind
 import app.versoreader.shared.core.StatsOverview
+import app.versoreader.shared.core.StatsRead
 import app.versoreader.shared.core.StatsSpan
+import app.versoreader.shared.core.StatsTotals
 import app.versoreader.shared.core.VersoCore
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -30,7 +33,7 @@ enum class StatsTab(val labelId: String) {
 }
 
 /** The options sheet, one at a time; the years one belongs to the calendar. */
-enum class StatsSheet { Menu, Info, Years }
+enum class StatsSheet { Menu, Info, Years, Sort }
 
 /** The goal editor's three chips, as the prototype has them. */
 enum class StatsGoalChoice(val labelId: String) {
@@ -131,6 +134,56 @@ data class StatsDrillLevel(
 /** Where to put the overview list back after Back, with a token so each spot applies once. */
 data class ScrollSpot(val index: Int, val offset: Int, val token: Long)
 
+/** A period whose books the Books tab shows, from Most read's See all. */
+data class StatsScope(val span: StatsSpan, val firstDay: String, val lastDay: String)
+
+/**
+ * The open book's statistics page. [book] is the model's line, or a
+ * name-only one from the row that opened the page while the answer is on
+ * its way; [reads] is null until it arrives, and empty when the book has no
+ * reading and no finish on record.
+ */
+data class StatsBookPage(
+    val book: StatsBook,
+    val reads: List<StatsRead>? = null,
+    /** The chosen read's index; null is All reads. */
+    val read: Int? = null,
+    /** The line came from the model; false for a name-only page. */
+    val loaded: Boolean = false,
+) {
+    /** The same book after its reading is gone: its name and status only. */
+    fun withoutReading(): StatsBookPage = copy(
+        book = book.copy(
+            totals = StatsTotals(0, 0, 0, null),
+            sessions = 0,
+            daysRead = 0,
+            firstReadDay = null,
+            lastReadDay = null,
+            finishedDays = emptyList(),
+            finished = false,
+        ),
+        reads = emptyList(),
+        read = null,
+        loaded = true,
+    )
+}
+
+/** A line with just the name, for a page opened before the model answers. */
+internal fun namedBook(bookId: String, title: String, authors: String) = StatsBook(
+    bookId = bookId,
+    title = title,
+    authors = authors,
+    totals = StatsTotals(0, 0, 0, null),
+    sessions = 0,
+    daysRead = 0,
+    firstReadDay = null,
+    lastReadDay = null,
+    finishedDays = emptyList(),
+    finished = false,
+    status = StatsBookStatus.Reading,
+    removed = false,
+)
+
 /** A message shown once, over whatever screen is up; the App hosts it. */
 data class StatsNotice(val id: Long, val messageId: String)
 
@@ -162,8 +215,25 @@ data class StatsUiState(
     val sheet: StatsSheet? = null,
     val bookFilter: StatsBookFilter = StatsBookFilter.All,
     val books: List<StatsBook>? = null,
-    /** The book whose reading the detail dialog shows. */
-    val detail: StatsBook? = null,
+    /** The Books tab's search text and sort order. */
+    val bookQuery: String = "",
+    val bookSort: StatsBookSort = StatsBookSort.TimeRead,
+    /** The period whose books the Books tab shows, from Most read's See all; null: every book. */
+    val bookScope: StatsScope? = null,
+    /** Scrolls the Books tab to the top: See all, or leaving the scope. */
+    val bookScrollToken: Long = 0,
+    /** The open book's statistics page; null when the Books list or anything else is up. */
+    val bookPage: StatsBookPage? = null,
+    /** The book page's reading timeline and the day sheet it opens. */
+    val bookCalendarKind: StatsCalendarKind = StatsCalendarKind.Month,
+    val bookCalendarDay: String? = null,
+    val bookCalendar: StatsCalendar? = null,
+    val bookCalendarStep: Int = 0,
+    val bookDaySheet: String? = null,
+    val bookDay: StatsDay? = null,
+    /** The book reset's confirmation and its wait. */
+    val confirmBookReset: Boolean = false,
+    val resettingBook: Boolean = false,
     /** The saved goal, as the settings row and the editor's seed. */
     val goal: StatsGoal? = null,
     val goalDraft: GoalDraft? = null,
@@ -245,23 +315,59 @@ class StatsViewModel(private val core: VersoCore) : ViewModel() {
                         latestBooks = event.requestId
                         _state.update { it.copy(books = event.books, loadFailed = false) }
                     }
-                    is StatsEvent.Reset -> if (event.bookId == null) onReset(event.error)
+                    is StatsEvent.Reset -> if (event.bookId == null) onReset(event.error) else onBookReset(event.error)
                     is StatsEvent.Home -> Unit
                     is StatsEvent.Calendar -> if (event.requestId >= latestCalendar) {
                         latestCalendar = event.requestId
-                        _state.update { it.copy(calendar = event.calendar, loadFailed = false) }
+                        // A book's timeline belongs to the open book page; the
+                        // tab's own answer has no book.
+                        val bookId = event.calendar.bookId
+                        _state.update { state ->
+                            if (bookId == null) {
+                                state.copy(calendar = event.calendar, loadFailed = false)
+                            } else if (state.bookPage?.book?.bookId == bookId) {
+                                state.copy(bookCalendar = event.calendar, loadFailed = false)
+                            } else {
+                                state
+                            }
+                        }
                     }
                     is StatsEvent.Day -> if (event.requestId >= latestDay) {
                         latestDay = event.requestId
-                        _state.update { it.copy(day = event.day, loadFailed = false) }
+                        val bookId = event.day.bookId
+                        _state.update { state ->
+                            if (bookId == null) {
+                                state.copy(day = event.day, loadFailed = false)
+                            } else if (state.bookPage?.book?.bookId == bookId) {
+                                state.copy(bookDay = event.day, loadFailed = false)
+                            } else {
+                                state
+                            }
+                        }
                     }
-                    // A book asked for by id, to open from a day's rows.
+                    // The open book's line and reads; a null answer means it has
+                    // no reading and no finish on record.
                     is StatsEvent.Book -> if (pendingBook != null && event.requestId >= latestBook) {
                         latestBook = event.requestId
                         val wanted = pendingBook
                         pendingBook = null
-                        val book = event.book?.book
-                        if (book != null && book.bookId == wanted) _state.update { it.copy(detail = book) }
+                        val detail = event.book
+                        _state.update { state ->
+                            val page = state.bookPage?.takeIf { it.book.bookId == wanted } ?: return@update state
+                            if (detail != null) {
+                                state.copy(
+                                    bookPage = page.copy(
+                                        book = detail.book,
+                                        reads = detail.reads,
+                                        read = page.read?.takeIf { index -> detail.reads.any { it.index == index } },
+                                        loaded = true,
+                                    ),
+                                )
+                            } else {
+                                state.copy(bookPage = page.withoutReading())
+                            }
+                        }
+                        ensureBookCalendar()
                     }
                     // The read the finish screen asks for belongs to its own screen.
                     is StatsEvent.ThisRead -> Unit
@@ -298,6 +404,16 @@ class StatsViewModel(private val core: VersoCore) : ViewModel() {
                 day = null,
                 dayGroup = StatsDayGroup.Sessions,
                 years = null,
+                // The Books tab starts unscoped and no book page stays open.
+                bookScope = null,
+                bookPage = null,
+                bookCalendar = null,
+                bookCalendarDay = null,
+                bookCalendarStep = 0,
+                bookDaySheet = null,
+                bookDay = null,
+                confirmBookReset = false,
+                resettingBook = false,
             )
         }
         refresh()
@@ -307,7 +423,14 @@ class StatsViewModel(private val core: VersoCore) : ViewModel() {
         _state.update {
             it.copy(
                 visible = false,
-                detail = null,
+                bookPage = null,
+                bookScope = null,
+                bookCalendar = null,
+                bookCalendarDay = null,
+                bookCalendarStep = 0,
+                bookDaySheet = null,
+                bookDay = null,
+                confirmBookReset = false,
                 goalDraft = null,
                 sheet = null,
                 confirmReset = false,
@@ -322,8 +445,9 @@ class StatsViewModel(private val core: VersoCore) : ViewModel() {
         }
     }
 
-    /** System Back and the header's arrow: leaves one drill level, then the screen. */
+    /** System Back and the header's arrow: leaves the book page, then one drill level, then the screen. */
     fun back() {
+        if (_state.value.bookPage != null) return dismissBook()
         val level = _state.value.drill.lastOrNull() ?: return close()
         _state.update {
             it.copy(
@@ -341,17 +465,28 @@ class StatsViewModel(private val core: VersoCore) : ViewModel() {
     fun refresh() {
         val state = _state.value
         requestOverview(state.span, state.anchor)
-        requestBooks(state.bookFilter)
+        requestBooks()
         _state.update { it.copy(years = null) }
         // Only what has been shown is asked again; nothing is fetched for a closed tab.
-        state.calendarDay?.let { requestCalendar(state.calendarKind, it) }
-        state.daySheet?.let { requestDay(it) }
+        // The tab's calendar and day sheet share a lane with the book page's in the
+        // worker, where a newer request supersedes an older one, so only one side is
+        // asked: the page's while it is open, the tab's otherwise.
+        if (state.bookPage != null) {
+            state.bookCalendarDay?.let { requestBookCalendar(state.bookCalendarKind, it) }
+            state.bookDaySheet?.let { requestBookDay(it) }
+        } else {
+            state.calendarDay?.let { requestCalendar(state.calendarKind, it) }
+            state.daySheet?.let { requestDay(it) }
+        }
+        // The open book page refreshes with everything else.
+        state.bookPage?.let { requestBookDetail(it.book.bookId) }
     }
 
     fun setTab(tab: StatsTab) {
         if (tab == _state.value.tab) return
         // A drill belongs to the tab it was made on; Back on Books leaves the screen.
-        _state.update { it.copy(tab = tab, drill = emptyList()) }
+        // A scope belongs to the period it was taken from, so a tab change drops it.
+        _state.update { it.copy(tab = tab, drill = emptyList(), bookScope = null) }
         ensureCalendar()
     }
 
@@ -472,6 +607,15 @@ class StatsViewModel(private val core: VersoCore) : ViewModel() {
     /** Jumps to a year keeping the shown month, as the prototype's year rows do. */
     fun jumpToYear(year: Int) {
         val state = _state.value
+        // The open book page's timeline has its own shown period.
+        if (state.bookPage != null) {
+            val day = state.bookCalendarDay?.let(CivilDay::parse) ?: return
+            val target = CivilDay(year, day.month, 1).toString().let { minOf(it, state.overview?.todayDay ?: it) }
+            val step = year.compareTo(day.year).coerceIn(-1, 1)
+            _state.update { it.copy(sheet = null, bookCalendarDay = target, bookCalendarStep = step) }
+            requestBookCalendar(state.bookCalendarKind, target)
+            return
+        }
         val day = state.calendarDay?.let(CivilDay::parse) ?: return
         // This year may not have reached the shown month yet.
         val target = CivilDay(year, day.month, 1).toString().let { minOf(it, state.overview?.todayDay ?: it) }
@@ -513,6 +657,17 @@ class StatsViewModel(private val core: VersoCore) : ViewModel() {
         _state.update { it.copy(daySheet = null) }
     }
 
+    /** Opens a day of the open book's timeline; the sheet shows that book's sessions. */
+    fun openBookDay(day: String) {
+        if (CivilDay.parse(day) == null) return
+        _state.update { it.copy(bookDaySheet = day, bookDay = it.bookDay?.takeIf { shown -> shown.day == day }) }
+        requestBookDay(day)
+    }
+
+    fun dismissBookDay() {
+        _state.update { it.copy(bookDaySheet = null) }
+    }
+
     fun setDayGroup(group: StatsDayGroup) {
         _state.update { it.copy(dayGroup = group) }
     }
@@ -528,32 +683,134 @@ class StatsViewModel(private val core: VersoCore) : ViewModel() {
         }
     }
 
+    private fun requestBookDay(day: String) {
+        val bookId = _state.value.bookPage?.book?.bookId ?: return
+        viewModelScope.launch {
+            val id = core.requestStatsDay(day, bookId)
+            if (id == null) {
+                _state.update { it.copy(loadFailed = true) }
+            } else {
+                latestDay = maxOf(latestDay, id)
+            }
+        }
+    }
+
     fun openMenu() = _state.update { it.copy(sheet = StatsSheet.Menu) }
 
     fun openInfo() = _state.update { it.copy(sheet = StatsSheet.Info) }
 
+    /** The Books tab's sort choices, in their sheet. */
+    fun openSort() = _state.update { it.copy(sheet = StatsSheet.Sort) }
+
     fun dismissSheet() = _state.update { it.copy(sheet = null) }
+
+    // ---- The Books tab ----
 
     fun setBookFilter(filter: StatsBookFilter) {
         if (filter == _state.value.bookFilter) return
+        // The chip filters the loaded list; the model is not asked again.
         _state.update { it.copy(bookFilter = filter) }
-        requestBooks(filter)
     }
 
+    fun setBookQuery(text: String) {
+        _state.update { it.copy(bookQuery = text) }
+    }
+
+    fun setBookSort(sort: StatsBookSort) {
+        _state.update { it.copy(bookSort = sort, sheet = null) }
+    }
+
+    /** Most read's See all: the shown period's books, on the Books tab. */
+    fun seeAllBooks() {
+        val overview = _state.value.overview ?: return
+        _state.update {
+            it.copy(
+                tab = StatsTab.Books,
+                drill = emptyList(),
+                bookScope = StatsScope(overview.span, overview.firstDay, overview.lastDay),
+                bookScrollToken = it.bookScrollToken + 1,
+            )
+        }
+    }
+
+    /** Leaves the period scope; the whole history's books show again. */
+    fun clearBookScope() {
+        if (_state.value.bookScope == null) return
+        _state.update { it.copy(bookScope = null, bookScrollToken = it.bookScrollToken + 1) }
+    }
+
+    // ---- A book's statistics page ----
+
     /**
-     * The one way from statistics into a book's details, for a row that
-     * carries the whole line; Phase 56 replaces the dialog it opens.
+     * Opens a book's statistics page from a row. The row's line names the
+     * book at once; the figures wait for the model's own line, which covers
+     * every read (a row's may cover only the shown period).
      */
     fun showBook(book: StatsBook) {
-        _state.update { it.copy(detail = book) }
+        if (_state.value.bookPage?.book?.bookId == book.bookId) return
+        openBookPage(book)
     }
 
     /**
-     * The same destination for a row that knows only the book's id (a day's
-     * sessions or its by-book list): its full line is loaded first.
+     * The same page for a row that knows only the book's id (a day's
+     * sessions or its by-book list); [title] names it while the line loads.
      */
-    fun showBookById(bookId: String) {
+    fun showBookById(bookId: String, title: String = "", authors: String = "") {
         if (bookId.isEmpty()) return
+        if (_state.value.bookPage?.book?.bookId == bookId) return
+        openBookPage(namedBook(bookId, title, authors))
+    }
+
+    private fun openBookPage(book: StatsBook) {
+        pendingBook = book.bookId
+        _state.update {
+            it.copy(
+                bookPage = StatsBookPage(book = book),
+                // The timeline starts over at this book's last reading.
+                bookCalendar = null,
+                bookCalendarDay = null,
+                bookCalendarKind = StatsCalendarKind.Month,
+                bookCalendarStep = 0,
+                bookDaySheet = null,
+                bookDay = null,
+                confirmBookReset = false,
+            )
+        }
+        requestBookDetail(book.bookId)
+        ensureBookCalendar()
+    }
+
+    /**
+     * Back from the page: the screen it came from is shown again, its
+     * calendar and day sheet asked for afresh. The page's own requests
+     * superseded theirs on the shared lanes, and its reset changed them.
+     */
+    fun dismissBook() {
+        pendingBook = null
+        val shown = _state.value
+        _state.update {
+            it.copy(
+                bookPage = null,
+                bookCalendar = null,
+                bookCalendarDay = null,
+                bookCalendarStep = 0,
+                bookDaySheet = null,
+                bookDay = null,
+                confirmBookReset = false,
+            )
+        }
+        shown.calendarDay?.let { requestCalendar(shown.calendarKind, it) }
+        shown.daySheet?.let { requestDay(it) }
+    }
+
+    /** Picks All reads (null) or one of the reads; the figures follow it. */
+    fun setBookRead(index: Int?) {
+        val page = _state.value.bookPage ?: return
+        if (page.read == index) return
+        _state.update { it.copy(bookPage = page.copy(read = index)) }
+    }
+
+    private fun requestBookDetail(bookId: String) {
         pendingBook = bookId
         viewModelScope.launch {
             val id = core.requestStatsBook(bookId)
@@ -566,8 +823,82 @@ class StatsViewModel(private val core: VersoCore) : ViewModel() {
         }
     }
 
-    fun dismissBook() {
-        _state.update { it.copy(detail = null) }
+    /** The book's timeline's first request waits for the model's line to name a day. */
+    private fun ensureBookCalendar() {
+        val state = _state.value
+        val page = state.bookPage ?: return
+        if (!page.loaded || state.bookCalendar != null || state.bookCalendarDay != null) return
+        val day = page.book.lastReadDay ?: page.book.finishedDays.lastOrNull() ?: return
+        _state.update { it.copy(bookCalendarDay = day) }
+        requestBookCalendar(state.bookCalendarKind, day)
+    }
+
+    private fun requestBookCalendar(kind: StatsCalendarKind, day: String) {
+        val bookId = _state.value.bookPage?.book?.bookId ?: return
+        viewModelScope.launch {
+            val id = core.requestStatsCalendar(kind, day, bookId)
+            if (id == null) {
+                _state.update { it.copy(loadFailed = true) }
+            } else {
+                latestCalendar = maxOf(latestCalendar, id)
+            }
+        }
+    }
+
+    /** The book timeline's Month/Year choice, redrawn around the same day. */
+    fun setBookCalendarKind(kind: StatsCalendarKind) {
+        val state = _state.value
+        if (kind == state.bookCalendarKind) return
+        _state.update { it.copy(bookCalendarKind = kind, bookCalendarStep = 0) }
+        state.bookCalendarDay?.let { requestBookCalendar(kind, it) }
+    }
+
+    /**
+     * Steps the book timeline one month or year; [forward] is newer. The
+     * answer's own edges stop it, as on the Calendar tab.
+     */
+    fun stepBookCalendar(forward: Boolean) {
+        val state = _state.value
+        val day = state.bookCalendarDay?.let(CivilDay::parse) ?: return
+        if (forward && state.bookCalendar?.hasNewer == false) return
+        if (!forward && state.bookCalendar?.hasOlder == false) return
+        val target =
+            (if (forward) day.nextPeriod(state.bookCalendarKind) else day.previousPeriod(state.bookCalendarKind))
+                .toString()
+        if (forward && state.overview?.todayDay?.let { target > it } == true) return
+        _state.update { it.copy(bookCalendarDay = target, bookCalendarStep = if (forward) 1 else -1) }
+        requestBookCalendar(state.bookCalendarKind, target)
+    }
+
+    /** Opens a month of the book timeline's year heatmap. */
+    fun openBookMonth(day: String) {
+        if (CivilDay.parse(day) == null) return
+        _state.update { it.copy(bookCalendarKind = StatsCalendarKind.Month, bookCalendarDay = day, bookCalendarStep = 0) }
+        requestBookCalendar(StatsCalendarKind.Month, day)
+    }
+
+    // ---- A book's reset ----
+
+    fun askBookReset() {
+        if (_state.value.resettingBook) return
+        _state.update { it.copy(confirmBookReset = true) }
+    }
+
+    fun dismissBookReset() = _state.update { it.copy(confirmBookReset = false) }
+
+    /** Resets the open book's reading; finished dates and the goal stay. */
+    fun confirmBookReset() {
+        val page = _state.value.bookPage ?: return
+        if (_state.value.resettingBook) return
+        _state.update { it.copy(confirmBookReset = false, resettingBook = true) }
+        viewModelScope.launch {
+            core.reader.value?.background()
+            val id = core.resetStats(page.book.bookId)
+            if (id == null) {
+                _state.update { it.copy(resettingBook = false) }
+                notice("stats-reset-error")
+            }
+        }
     }
 
     /** Opens the shared goal editor, seeded from the saved goal. */
@@ -674,6 +1005,21 @@ class StatsViewModel(private val core: VersoCore) : ViewModel() {
         }
     }
 
+    /**
+     * One book's reset finished. The page refreshes with everything else; a
+     * book with no finish left drops off the list and its page says so.
+     */
+    private fun onBookReset(error: String?) {
+        _state.update { it.copy(resettingBook = false) }
+        if (error != null) {
+            notice("stats-reset-error")
+        } else {
+            notice("stats-reset-done")
+            _state.update { it.copy(homeRefresh = it.homeRefresh + 1) }
+            refresh()
+        }
+    }
+
     private fun notice(messageId: String) {
         _state.update { it.copy(notice = StatsNotice(nextNotice++, messageId)) }
     }
@@ -689,9 +1035,9 @@ class StatsViewModel(private val core: VersoCore) : ViewModel() {
         }
     }
 
-    private fun requestBooks(filter: StatsBookFilter) {
+    private fun requestBooks() {
         viewModelScope.launch {
-            val id = core.requestStatsBooks(filter)
+            val id = core.requestStatsBooks()
             if (id == null) _state.update { it.copy(loadFailed = true) } else latestBooks = maxOf(latestBooks, id)
         }
     }
