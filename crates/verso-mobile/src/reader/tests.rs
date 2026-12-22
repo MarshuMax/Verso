@@ -878,3 +878,25 @@ fn a_thread_started_for_fonts_gets_the_real_screen_once() {
 fn a_thread_that_died_before_any_session_is_replaced() {
     assert!(BookThread::over(Worker::stub(), SCREEN).is_gone());
 }
+
+#[test]
+fn the_books_wikipedia_is_its_language_until_one_is_chosen() {
+    let shelf = Shelf::new(&["rtl.epub"]);
+    let session = shelf.open("rtl.epub");
+    laid_out(&session);
+    let languages = session.online_languages().unwrap().unwrap();
+    assert_eq!(Some(&languages.wikipedia), languages.book_wikipedia.as_ref(), "the language decides at first");
+    assert!(!session.set_wikipedia_language("x-unknown".into()).unwrap());
+    assert!(session.set_wikipedia_language("nb-NO".into()).unwrap());
+    assert!(!session.set_wikipedia_language("no".into()).unwrap(), "the same one changes nothing");
+    assert!(flushed(&session));
+    assert_eq!(shelf.saved(&session).unwrap().wikipedia_language.as_deref(), Some("no"));
+    session.close_book().unwrap();
+    closed(&session);
+    drop(session);
+    let session = shelf.open("rtl.epub");
+    laid_out(&session);
+    assert_eq!(session.online_languages().unwrap().unwrap().wikipedia, "no");
+    session.close_book().unwrap();
+    closed(&session);
+}

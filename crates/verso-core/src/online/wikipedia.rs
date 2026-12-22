@@ -30,6 +30,12 @@ pub struct Edition(&'static str);
 impl Edition {
     pub const ENGLISH: Edition = Edition("en");
 
+    /// The Wikipedia a book's words are looked up in: the one chosen for it,
+    /// else its language's, else the English one.
+    pub fn for_book(chosen: Option<&str>, language: &str) -> Self {
+        chosen.and_then(Self::for_language).or_else(|| Self::for_language(language)).unwrap_or(Self::ENGLISH)
+    }
+
     /// The Wikipedia in a language, given any tag for it.
     pub fn for_language(tag: &str) -> Option<Self> {
         let code = match normalize_language(tag).as_str() {
@@ -120,8 +126,10 @@ pub enum Found {
         /// The other search hits.
         others: Vec<Hit>,
     },
-    /// No clear best match; empty when nothing matched.
-    Hits(Vec<Hit>),
+    /// No clear best match; empty when nothing matched. With another spelling
+    /// to search for, if Wikipedia has one: the one the hits are for when it
+    /// searched it instead.
+    Hits(Vec<Hit>, Option<String>),
 }
 
 /// One edition's API.
@@ -140,11 +148,12 @@ impl Wikipedia<'_> {
         }
         let terms = search_terms(query);
         if terms.is_empty() {
-            return Ok(Found::Hits(Vec::new()));
+            return Ok(Found::Hits(Vec::new(), None));
         }
-        let (mut hits, rewritten) = self.search(&terms)?;
+        let Search { mut hits, rewritten, suggestion } = self.search(&terms)?;
         if !clear_match(&terms, rewritten.as_deref(), &hits) {
-            return Ok(Found::Hits(hits));
+            let other = rewritten.or(suggestion).filter(|other| words(other) != words(&terms));
+            return Ok(Found::Hits(hits, other));
         }
         if !current() {
             return Err(Error::Obsolete);
@@ -155,14 +164,14 @@ impl Wikipedia<'_> {
             // Deleted since it was indexed.
             Err(Error::NoArticle) => {
                 hits.remove(0);
-                return Ok(Found::Hits(hits));
+                return Ok(Found::Hits(hits, None));
             }
             Err(e) => return Err(e),
         };
         let others = hits.split_off(1);
         // A list of meanings is better than nothing.
         if article.blocks.is_empty() || article.disambiguation && !others.is_empty() {
-            return Ok(Found::Hits(others));
+            return Ok(Found::Hits(others, None));
         }
         // Searching follows redirects, so the article's reply doesn't say.
         if article.redirected_from.is_none() && words(&article.title) != words(&terms) {
@@ -171,15 +180,13 @@ impl Wikipedia<'_> {
         Ok(Found::Article { article, others })
     }
 
-    /// The hits, and the query Wikipedia searched for instead if the given one
-    /// found nothing.
-    fn search(&self, terms: &str) -> Result<(Vec<Hit>, Option<String>), Error> {
+    fn search(&self, terms: &str) -> Result<Search, Error> {
         let reply = self.query(&[
             ("list", "search"),
             ("srsearch", terms),
             ("srlimit", HITS),
             ("srprop", "redirecttitle|snippet"),
-            ("srinfo", "rewrittenquery"),
+            ("srinfo", "rewrittenquery|suggestion"),
             ("srenablerewrites", "1"),
         ])?;
         let hits = reply.search.ok_or(Error::Unreadable)?;
@@ -188,7 +195,8 @@ impl Wikipedia<'_> {
             redirect: h.redirecttitle,
             snippet: plain_text(&h.snippet),
         });
-        Ok((hits.collect(), reply.searchinfo.and_then(|i| i.rewrittenquery)))
+        let (rewritten, suggestion) = reply.searchinfo.map(|i| (i.rewrittenquery, i.suggestion)).unwrap_or_default();
+        Ok(Search { hits: hits.collect(), rewritten, suggestion })
     }
 
     /// The article with this title, as plain text.
@@ -252,6 +260,14 @@ struct QueryReply {
 #[derive(Deserialize)]
 struct SearchInfo {
     rewrittenquery: Option<String>,
+    suggestion: Option<String>,
+}
+
+struct Search {
+    hits: Vec<Hit>,
+    /// The query searched instead, when the given one found nothing.
+    rewritten: Option<String>,
+    suggestion: Option<String>,
 }
 
 #[derive(Deserialize)]

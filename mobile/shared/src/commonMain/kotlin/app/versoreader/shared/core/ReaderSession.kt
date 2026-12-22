@@ -42,6 +42,12 @@ interface ReaderSession {
     /** This book's dictionary group, or null while its language decides. */
     suspend fun dictionarySet(): String?
 
+    /** The book's languages for Wikipedia and translation; null before it is open. */
+    suspend fun onlineLanguages(): ReaderOnlineLanguages?
+
+    /** Chooses this book's Wikipedia and saves it. */
+    fun setWikipediaLanguage(code: String)
+
     /** Saves a per-book view override for this PDF or comic; a new layout follows. */
     fun setFixedView(view: FixedPageView) {}
 

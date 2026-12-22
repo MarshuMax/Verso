@@ -340,6 +340,9 @@ interface VersoCore {
     /** Removes the saved DeepL key; false when that failed and the key stays. */
     suspend fun removeDeepLKey(): Boolean
 
+    /** Wikipedia and translation. */
+    val online: OnlineLookups
+
     /** The one open reader session; null until a book opens and once it ended. */
     val reader: StateFlow<ReaderSession?>
 

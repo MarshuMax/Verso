@@ -16,6 +16,7 @@ mod jobs;
 mod library;
 mod logging;
 mod notes;
+mod online;
 mod reader;
 mod settings;
 #[cfg(test)]
@@ -45,12 +46,18 @@ pub use notes::{
     NoteEntry, Notes, NotesBook, NotesBookLine, NotesBookSort, NotesBooks, NotesCounts, NotesEditFailure, NotesEntries,
     NotesEvent, NotesExport, NotesExportFormat, NotesQuery, NotesScope, NotesShow, NotesSkipped, NotesSort,
 };
+pub use online::{
+    Online, OnlineError, OnlineEvent, OnlineLanguage, OnlineTool, OnlineTranslation, TranslationFallback,
+    TranslationProvider, TranslationResult, WikiArticle, WikiBlock, WikiHit, WikipediaResult, translation_languages,
+    wikipedia_editions,
+};
 pub use reader::{
     AnnotationItem, AnnotationKind, AnnotationsSnapshot, BookmarkToggle, ContentsEntry, ExclusionChange, FixedViewport,
     HighlightColor, HighlightStyle, PagePixels, ReaderChrome, ReaderContents, ReaderEvent, ReaderFailure,
-    ReaderFootnote, ReaderImage, ReaderJump, ReaderLayout, ReaderPage, ReaderPageText, ReaderPageWords, ReaderScreen,
-    ReaderSelection, ReaderSession, ReaderTap, ReadingDirection, ReturnHistory, SearchHitMark, SearchMatch,
-    SearchSnapshot, SelectionAdjust, SelectionHandle, SelectionHandleGeometry, SelectionRect, note_limit,
+    ReaderFootnote, ReaderImage, ReaderJump, ReaderLayout, ReaderOnlineLanguages, ReaderPage, ReaderPageText,
+    ReaderPageWords, ReaderScreen, ReaderSelection, ReaderSession, ReaderTap, ReadingDirection, ReturnHistory,
+    SearchHitMark, SearchMatch, SearchSnapshot, SelectionAdjust, SelectionHandle, SelectionHandleGeometry,
+    SelectionRect, note_limit,
 };
 pub use settings::{
     AppearanceMode, AppearancePalette, BarItem, BarSettings, CollectionPreviews, DefinitionPosition, FixedCrop,

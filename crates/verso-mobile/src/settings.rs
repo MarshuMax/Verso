@@ -19,7 +19,7 @@ use verso_core::config::{CoreConfig, SharedConfig};
 use verso_core::document::typography::{Steps, Typography};
 use verso_core::library::format::TextFiles;
 use verso_core::lock::MutexExt;
-use verso_core::online::translate::parse_deepl_key;
+use verso_core::online::translate::{self, Provider, parse_deepl_key};
 use verso_core::page_layout::{Bar, BarItem as CoreBarItem, Margins, PageLayout, ProgressLine};
 use verso_core::paths::CorePaths;
 use verso_core::stats::goal::GoalKind;
@@ -28,6 +28,7 @@ use verso_core::sync::config::Config as SyncConfig;
 
 use crate::credentials::{Secrets, SyncLogins};
 use crate::error::MobileError;
+use crate::online::TranslationProvider;
 
 /// The style and colour a new highlight saves with: the reader's highlight
 /// palette and Settings → Reading → Highlights share it.
@@ -704,6 +705,10 @@ pub struct PhoneSettings {
     pub definition_position: DefinitionPosition,
     /// Show definitions in larger text.
     pub large_definitions: bool,
+    /// The language to translate into; None until the reader chooses one.
+    pub translate_language: Option<String>,
+    /// The translation service chosen. Without a DeepL key Google answers.
+    pub translate_provider: TranslationProvider,
 }
 
 /// The reading settings a Reset covers: the Text settings, the reading paper
@@ -968,6 +973,10 @@ pub(crate) struct SettingsFile {
     pub highlight: Mark,
     pub definition_position: DefinitionPosition,
     pub large_definitions: bool,
+    /// The language to translate into, unset until the reader chooses one, and
+    /// the service to ask; the Kindle's key names.
+    pub translate_language: Option<String>,
+    pub translate_provider: Provider,
     #[serde(flatten)]
     pub extra: Map<String, Value>,
 }
@@ -1012,6 +1021,8 @@ impl Default for SettingsFile {
             highlight: Mark::default(),
             definition_position: DefinitionPosition::default(),
             large_definitions: false,
+            translate_language: None,
+            translate_provider: Provider::default(),
             extra: Map::new(),
         }
     }
@@ -1066,6 +1077,7 @@ impl SettingsFile {
         self.page_chars = self.page_chars.clamp(MIN_PAGE_CHARS, MAX_PAGE_CHARS);
         self.brightness = BRIGHTNESS.clamp(self.brightness as i32) as u32;
         self.fixed_view = self.fixed_view.normalize();
+        self.translate_language = self.translate_language.as_deref().and_then(translate::language).map(str::to_owned);
         self
     }
 }
@@ -1100,6 +1112,8 @@ impl From<&SettingsFile> for PhoneSettings {
             highlight: HighlightMark::from_core(settings.highlight),
             definition_position: settings.definition_position,
             large_definitions: settings.large_definitions,
+            translate_language: settings.translate_language.clone(),
+            translate_provider: settings.translate_provider.into(),
         }
     }
 }
@@ -1140,6 +1154,8 @@ impl SettingsFile {
         self.highlight = settings.highlight.to_core();
         self.definition_position = settings.definition_position;
         self.large_definitions = settings.large_definitions;
+        self.translate_language = settings.translate_language.clone();
+        self.translate_provider = settings.translate_provider.into();
     }
 }
 
@@ -1151,7 +1167,7 @@ const MAX_PAGE_CHARS: u32 = 5_000;
 const BRIGHTNESS: Steps = Steps::new(25, 100, 1);
 const MAX_BRIGHTNESS: u32 = BRIGHTNESS.max as u32;
 
-const KNOWN_KEYS: [&str; 32] = [
+const KNOWN_KEYS: [&str; 34] = [
     "typography",
     "page_layout",
     "brightness",
@@ -1184,6 +1200,8 @@ const KNOWN_KEYS: [&str; 32] = [
     "highlight",
     "definition_position",
     "large_definitions",
+    "translate_language",
+    "translate_provider",
 ];
 
 /// Reads settings field by field when the whole file doesn't parse, keeping
@@ -1277,6 +1295,12 @@ pub(crate) fn read_settings(path: &std::path::Path) -> anyhow::Result<SettingsFi
                     }
                     "large_definitions" => {
                         serde_json::from_value(value.clone()).map(|v| settings.large_definitions = v).is_ok()
+                    }
+                    "translate_language" => {
+                        serde_json::from_value(value.clone()).map(|v| settings.translate_language = v).is_ok()
+                    }
+                    "translate_provider" => {
+                        serde_json::from_value(value.clone()).map(|v| settings.translate_provider = v).is_ok()
                     }
                     _ => false,
                 };

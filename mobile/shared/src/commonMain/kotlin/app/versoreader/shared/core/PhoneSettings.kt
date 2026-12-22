@@ -259,4 +259,8 @@ data class PhoneSettings(
     val definitionPosition: DefinitionPosition = DefinitionPosition.Automatic,
     /** Show definitions in larger text. */
     val largeDefinitions: Boolean = false,
+    /** The language to translate into; null until the reader chooses one. */
+    val translateLanguage: String? = null,
+    /** The translation service chosen. Without a DeepL key Google answers. */
+    val translateProvider: TranslationProvider = TranslationProvider.Google,
 )

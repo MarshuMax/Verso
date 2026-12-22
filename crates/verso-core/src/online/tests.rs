@@ -148,7 +148,7 @@ fn without_wifi_nothing_is_sent() {
     // Nor for what can't be answered.
     b.link.store(2, Ordering::Relaxed);
     assert_eq!(b.ask(lookup(&"x".repeat(QUERY_LIMIT + 1))), Err(Error::QueryTooLong));
-    assert_eq!(b.ask(lookup("?")), Ok(Answer::Found(Found::Hits(Vec::new()))));
+    assert_eq!(b.ask(lookup("?")), Ok(Answer::Found(Found::Hits(Vec::new(), None))));
     let long = "x".repeat(translate::TEXT_LIMIT + 1);
     assert_eq!(b.ask(self::translate(&long, None, "de")), Err(Error::TextTooLong));
     assert_eq!(b.ask(self::translate("fox", Some("de"), "de")), Err(Error::SameLanguage));
@@ -216,7 +216,7 @@ fn in_automatic_mode_a_lookup_waits_for_wifi_and_holds_it_until_answered() {
     wait_until("Wi-Fi on", || network.holds() == 1);
     assert_eq!(server.paths().len(), 0, "nothing sent before the network joins");
     network.connect();
-    assert_eq!(receive(&worker).result, Ok(Answer::Found(Found::Hits(Vec::new()))));
+    assert_eq!(receive(&worker).result, Ok(Answer::Found(Found::Hits(Vec::new(), None))));
     wait_until("the hold is released", || network.holds() == 0);
     // No network in time: Retry.
     let network = FakeNetwork::new();
@@ -269,7 +269,7 @@ fn other_lookups_list_their_hits() {
         let Ok(Answer::Found(found)) = b.ask(lookup("mercury")) else { panic!() };
         (found, b.hits())
     };
-    let freddie = || Found::Hits(vec![hit("Freddie Mercury", None)]);
+    let freddie = || Found::Hits(vec![hit("Freddie Mercury", None)], None);
     assert_eq!(ask(&mercury, disambiguation()), (freddie(), 2), "its meanings aren't an article");
     assert_eq!(ask(&mercury, gone()), (freddie(), 2));
     assert_eq!(ask(&mercury, pages(page("Mercury", ""))), (freddie(), 2), "no text");
@@ -277,8 +277,24 @@ fn other_lookups_list_their_hits() {
     assert!(matches!(ask(&mercury[..1], disambiguation()).0, Found::Article { article, .. } if article.disambiguation));
     // No clear match, or none at all: one request.
     let unclear = [("Mercury Records", None), ("Freddie Mercury", None)];
-    assert!(matches!(ask(&unclear, pages(text())), (Found::Hits(hits), 1) if hits.len() == 2));
-    assert_eq!(ask(&[], pages(text())), (Found::Hits(Vec::new()), 1));
+    assert!(matches!(ask(&unclear, pages(text())), (Found::Hits(hits, _), 1) if hits.len() == 2));
+    assert_eq!(ask(&[], pages(text())), (Found::Hits(Vec::new(), None), 1));
+}
+
+#[test]
+fn unclear_lookups_offer_another_spelling() {
+    for (info, expected) in [
+        (json!({"suggestion": "fox hunt"}), Some("fox hunt")),
+        // What was searched instead is what the hits are for.
+        (json!({"rewrittenquery": "fox hole", "suggestion": "fox hunt"}), Some("fox hole")),
+        (json!({"suggestion": "Fox Hnt"}), None),
+        (json!({}), None),
+    ] {
+        let search = body(json!({"batchcomplete": true, "query": {"searchinfo": info, "search": []}}));
+        let b = bench(move |_| search.clone());
+        let expected = expected.map(str::to_string);
+        assert_eq!(b.ask(lookup("fox hnt")), Ok(Answer::Found(Found::Hits(Vec::new(), expected))), "{info}");
+    }
 }
 
 #[test]
@@ -461,7 +477,7 @@ fn obsolete_requests_are_dropped() {
     assert!(newer > slow);
     gate.open();
     let reply = receive(&worker);
-    assert_eq!((reply.id, reply.result), (newer, Ok(Answer::Found(Found::Hits(Vec::new())))));
+    assert_eq!((reply.id, reply.result), (newer, Ok(Answer::Found(Found::Hits(Vec::new(), None)))));
     b.settle();
     assert_eq!((worker.receive(), cancelled.receive()), (None, None));
     assert_eq!(b.woken.load(Ordering::Relaxed), 1);

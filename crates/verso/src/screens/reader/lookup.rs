@@ -47,11 +47,9 @@ impl Reader {
         use verso_core::online::{translate, wikipedia::Edition};
         let chosen = state.wikipedia_language.as_deref();
         let language = self.book_language();
-        let book = Edition::for_language(&language);
-        let wikipedia = chosen.and_then(Edition::for_language).or(book);
         Languages {
-            wikipedia: wikipedia.unwrap_or(Edition::ENGLISH),
-            book,
+            wikipedia: Edition::for_book(chosen, &language),
+            book: Edition::for_language(&language),
             source: None,
             target: settings.translate_language.as_deref().and_then(translate::language),
             written: translate::language(&language),

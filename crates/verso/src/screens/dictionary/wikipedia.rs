@@ -88,7 +88,7 @@ impl Wikipedia {
 
     fn found(&mut self, found: Found) {
         match found {
-            Found::Hits(hits) => self.matches = hits,
+            Found::Hits(hits, _) => self.matches = hits,
             Found::Article { article, others } => {
                 let start = article.blocks.iter().find_map(|b| match b {
                     Block::Paragraph(text) => Some(text.as_str()),

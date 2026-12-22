@@ -19,6 +19,7 @@ import app.versoreader.shared.core.ReaderPage
 import app.versoreader.shared.core.ReaderPageWords
 import app.versoreader.shared.core.ReaderScreen
 import app.versoreader.shared.core.ReaderSelection
+import app.versoreader.shared.core.ReaderOnlineLanguages
 import app.versoreader.shared.core.ReaderSession
 import app.versoreader.shared.core.ReaderTap
 import app.versoreader.shared.core.ReadingDirection
@@ -536,6 +537,14 @@ class FakeReaderSession(
     }
 
     override suspend fun dictionarySet(): String? = dictionarySetId
+
+    var languages: ReaderOnlineLanguages? = ReaderOnlineLanguages("en", "en", "en")
+
+    override suspend fun onlineLanguages() = languages
+
+    override fun setWikipediaLanguage(code: String) {
+        languages = languages?.copy(wikipedia = code)
+    }
 
     override fun setReadingDirection(direction: ReadingDirection) {
         directionCalls += direction

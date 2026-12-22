@@ -23,6 +23,7 @@ use crate::error::MobileError;
 use crate::fonts::BookFont;
 use crate::library::Library;
 use crate::notes::{Notes, OpenReader};
+use crate::online::Online;
 use crate::reader::{BookThread, OpenBook, ReaderScreen, ReaderSession};
 use crate::settings::{PhoneSettings, ReadingReset, SavedSettings, settings_error};
 use crate::source::{BookSource, Links};
@@ -191,6 +192,7 @@ pub struct App {
     dictionary: DictionarySlot,
     stats: Mutex<Option<Arc<Stats>>>,
     notes: Mutex<Option<Arc<Notes>>>,
+    online: Mutex<Option<Arc<Online>>>,
     /// The reader session last opened, for Notes' edits to its book.
     reader: OpenReader,
     /// The book thread, started with the first book and kept: crengine is
@@ -338,6 +340,20 @@ impl App {
         })
     }
 
+    /// The online lookups for this app: one per `App`, created lazily and
+    /// reopened only after a panic closed it. Making it sends nothing.
+    pub fn online(&self) -> Result<Arc<Online>, MobileError> {
+        self.guarded("App::online", || {
+            let mut slot = self.online.lock_unpoisoned();
+            if let Some(online) = slot.as_ref().filter(|online| !online.is_closed()) {
+                return Ok(online.clone());
+            }
+            let online = Online::open(self.store.online().clone(), self.secrets.clone(), self.waker.clone());
+            *slot = Some(online.clone());
+            Ok(online)
+        })
+    }
+
     /// The stats object for this app: one per `App`, created lazily and
     /// reopened only after a panic closed it.
     pub fn stats(&self) -> Result<Arc<Stats>, MobileError> {
@@ -425,6 +441,7 @@ impl App {
             dictionary: Arc::new(Mutex::new(None)),
             stats: Mutex::new(None),
             notes: Mutex::new(None),
+            online: Mutex::new(None),
             reader: Arc::default(),
             book_thread: Mutex::new(None),
             open_book: Arc::default(),

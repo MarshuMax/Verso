@@ -49,6 +49,7 @@ mod layout;
 #[cfg(test)]
 mod linked_tests;
 mod links;
+mod online;
 mod open;
 mod presented;
 mod preview;
@@ -92,6 +93,7 @@ use crate::jobs::JobWorker;
 use crate::settings::{SavedSettings, TypographySettings};
 pub(crate) use annotations::created_minute;
 use layout::TextSettings;
+pub use online::ReaderOnlineLanguages;
 pub(crate) use open::{BookThread, OpenBook};
 use open::{Job, Note};
 pub use types::{
@@ -140,6 +142,8 @@ struct Session {
     /// The app's lazy dictionary slot, if the app created a dictionary.
     dictionary: DictionarySlot,
     dictionary_set: Option<String>,
+    /// The Wikipedia chosen for this book.
+    wikipedia_language: Option<String>,
     /// What the dictionary was last prepared for: the book's set and language,
     /// and which `Dictionary` (a weak handle keeps its address unique, so one
     /// reopened after a panic is prepared again).

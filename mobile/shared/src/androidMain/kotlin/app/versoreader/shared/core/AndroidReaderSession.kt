@@ -72,6 +72,13 @@ internal class AndroidReaderSession(
 
     override suspend fun dictionarySet(): String? = ask("dictionary_set", null) { it.dictionarySet() }
 
+    override suspend fun onlineLanguages(): ReaderOnlineLanguages? = ask("online_languages", null) { session ->
+        session.onlineLanguages()?.let { ReaderOnlineLanguages(it.wikipedia, it.bookWikipedia, it.written) }
+    }
+
+    override fun setWikipediaLanguage(code: String) =
+        run("set_wikipedia_language") { it.setWikipediaLanguage(code) }
+
     override fun setFixedView(view: FixedPageView) =
         run("set_fixed_view") { it.setFixedView(view.toRust()) }
 

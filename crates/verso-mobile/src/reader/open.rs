@@ -410,6 +410,7 @@ impl ReaderSession {
             stop,
             dictionary,
             dictionary_set: None,
+            wikipedia_language: None,
             prepared_dictionary: None,
             phase: Phase::Loading,
             events: Vec::new(),
@@ -526,6 +527,7 @@ impl Session {
         self.anchor_progress = saved.raw_progress();
         self.anchor = saved.position;
         self.dictionary_set = saved.dictionary_set.clone();
+        self.wikipedia_language = saved.wikipedia_language.clone();
         self.language.detected = saved.language;
         self.hide_notes = saved.hide_notes;
         self.hidden_sections = saved.hidden_sections;

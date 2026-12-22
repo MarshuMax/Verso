@@ -308,6 +308,8 @@ class AndroidVersoCore(
     }
 
     private val dispatcher = BridgeDispatcher(::drain)
+    private val lookupsOnline = AndroidOnline(dispatcher) { app }
+    override val online: OnlineLookups get() = lookupsOnline
 
     init {
         dispatcher.post { open() }
@@ -1462,6 +1464,7 @@ class AndroidVersoCore(
                 stats?.close()
                 notes?.close()
                 credentials?.close()
+                lookupsOnline.close()
                 app?.close()
                 rustStrings?.close()
                 retiredStrings.forEach { it.close() }
@@ -1549,6 +1552,7 @@ class AndroidVersoCore(
             credentials?.close()
         } catch (_: Exception) {
         }
+        lookupsOnline.close()
         try {
             app?.close()
         } catch (_: Exception) {
@@ -1623,6 +1627,11 @@ class AndroidVersoCore(
             drainCredentials()
         } catch (t: Throwable) {
             VersoLog.e("VersoCore", "credentials drain failed: $t")
+        }
+        try {
+            lookupsOnline.drain()
+        } catch (t: Throwable) {
+            VersoLog.e("VersoCore", "online drain failed: $t")
         }
     }
 
@@ -2661,6 +2670,8 @@ private fun RustPhoneSettings.toModel() = PhoneSettings(
     highlight = highlight.toModel(),
     definitionPosition = definitionPosition.toModel(),
     largeDefinitions = largeDefinitions,
+    translateLanguage = translateLanguage,
+    translateProvider = translateProvider.toModel(),
 )
 
 private fun PhoneSettings.toRust() = RustPhoneSettings(
@@ -2691,6 +2702,8 @@ private fun PhoneSettings.toRust() = RustPhoneSettings(
     highlight = highlight.toRust(),
     definitionPosition = definitionPosition.toRust(),
     largeDefinitions = largeDefinitions,
+    translateLanguage = translateLanguage,
+    translateProvider = translateProvider.toRust(),
 )
 
 private fun RustTypographySettings.toModel() = TypographySettings(

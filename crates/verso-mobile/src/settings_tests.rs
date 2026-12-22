@@ -60,6 +60,8 @@ fn phone_settings_round_trip_and_unknown_key_survives() {
             file.language = "unknown-language".into();
             file.typography.size_pt = 15.0;
             file.progress_sync.readest.username = "me@example.test".into();
+            file.translate_language = Some("de-AT".into());
+            file.translate_provider = verso_core::online::translate::Provider::DeepL;
         })
         .unwrap();
     let updated = saved.get();
@@ -75,6 +77,8 @@ fn phone_settings_round_trip_and_unknown_key_survives() {
     assert_eq!(raw["progress_sync"]["on"], true);
     assert_eq!(raw["progress_sync"]["readest"]["username"], "me@example.test");
     assert_eq!(raw["theme"], "dark");
+    // The Kindle's keys and spellings.
+    assert_eq!((&raw["translate_language"], &raw["translate_provider"]), (&"de".into(), &"deepl".into()));
 
     let reloaded = SavedSettings::load(paths).get();
     assert_eq!(reloaded, updated, "round-trip keeps every field and unknown key");
