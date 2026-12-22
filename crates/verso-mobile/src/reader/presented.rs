@@ -1,6 +1,7 @@
 //! Saving as the reader goes and when it stops, as the Kindle's
 //! `Reader::after_present` and its sleep and close do. A page enters the
-//! position writer only through `presented`; a save owed again for the page
+//! position writer only through `presented`, or `presented_place` in
+//! Continuous; a save owed again for the page
 //! it took last (`save_pending`) goes out with the next flush.
 //!
 //! Dictionary preparation and progress sync's presented hook join here with
@@ -57,7 +58,13 @@ impl Drop for FlushAck {
 }
 
 impl Session {
+    /// The page reached the screen. In Continuous only a place counts
+    /// (`presented_place`).
     pub(super) fn presented(&mut self, generation: u64, number: usize, part: usize, at: Moment) -> bool {
+        !self.is_fixed_continuous() && self.page_presented(generation, number, part, at)
+    }
+
+    pub(super) fn page_presented(&mut self, generation: u64, number: usize, part: usize, at: Moment) -> bool {
         if self.phase != Phase::Open || generation != self.cache.generation {
             return false;
         }
@@ -66,12 +73,12 @@ impl Session {
         let mut moved_on = false;
         let again = self.shown.as_ref().is_some_and(|p| (p.generation, p.number, p.part) == (generation, number, part));
         if !again {
-            // Gone from the cache: newer turns have already passed it. In
-            // Continuous mode, leading pages rendered via `Command::FixedContinuous`
-            // live in `fixed_state.region` rather than `PageCache`.
-            let Some(page) = self.cache.get(number, part).or_else(|| {
-                (continuous && part == 0 && self.fixed_state.region_pixels(generation, number).is_some())
-                    .then(|| self.continuous_shown_page(generation, number))
+            // Gone from the cache: newer turns have already passed it. A
+            // Continuous page is drawn in an area, not kept there.
+            let Some(page) = (if continuous {
+                Some(self.continuous_shown_page(generation, number))
+            } else {
+                self.cache.get(number, part)
             }) else {
                 return false;
             };
@@ -107,19 +114,12 @@ impl Session {
             self.shown = Some(page);
             self.save_pending = true;
             self.history_presented(stepped);
+        } else if continuous {
+            self.save_pending |= self.fixed_state.offset_dirty(self.continuous.presented_offset());
         } else if let Some(page) = self.cache.get(number, part) {
             // The same page drawn again (contrast or annotations): keep the
             // latest pixels while still counting it as the same reading page.
             self.shown = Some(page);
-            if continuous && self.fixed_state.offset_dirty() {
-                self.save_pending = true;
-            }
-        } else if continuous
-            && part == 0
-            && self.fixed_state.region_pixels(generation, number).is_some()
-            && self.fixed_state.offset_dirty()
-        {
-            self.save_pending = true;
         }
         // The page shown before it counts too once the reader turned back to it.
         if !again || self.target.0 == number {
@@ -215,7 +215,7 @@ impl Session {
         let pruned = self.sections_pruned.then(|| self.hidden_sections.clone());
         let text = self.text.as_deref();
         let mut place = verso_core::reader::presented(page, &self.hidden, text, pruned, self.speed, at.unix);
-        let saved_offset = self.is_fixed_continuous().then(|| self.fixed_state.current_offset());
+        let saved_offset = self.is_fixed_continuous().then(|| self.continuous.presented_offset()).flatten();
         place.fixed_offset = saved_offset;
         match writer.save(place) {
             Ok(()) => {

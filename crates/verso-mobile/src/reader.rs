@@ -35,6 +35,7 @@ mod annotations_tests;
 mod chrome;
 #[cfg(test)]
 mod chrome_tests;
+mod continuous;
 #[cfg(test)]
 mod extras_tests;
 #[cfg(test)]
@@ -94,16 +95,17 @@ use crate::error::MobileError;
 use crate::jobs::JobWorker;
 use crate::settings::{SavedSettings, TypographySettings};
 pub(crate) use annotations::created_minute;
+pub use continuous::AreaPixels;
 use layout::TextSettings;
 pub use online::ReaderOnlineLanguages;
 pub(crate) use open::{BookThread, OpenBook};
 use open::{Job, Note};
 pub use types::{
     AnnotationItem, AnnotationKind, AnnotationsSnapshot, BookmarkToggle, ContentsEntry, ExclusionChange, FinishUndo,
-    FixedViewport, HighlightColor, HighlightStyle, PagePixels, ReaderChrome, ReaderContents, ReaderEvent,
-    ReaderFailure, ReaderFootnote, ReaderImage, ReaderJump, ReaderLayout, ReaderPage, ReaderPageText, ReaderPageWords,
-    ReaderScreen, ReaderSelection, ReaderTap, ReadingDirection, ReturnHistory, SearchHitMark, SearchMatch,
-    SearchSnapshot, SelectionAdjust, SelectionHandle, SelectionHandleGeometry, SelectionRect,
+    FixedArea, FixedAreaPage, FixedViewport, HighlightColor, HighlightStyle, PagePixels, ReaderChrome, ReaderContents,
+    ReaderEvent, ReaderFailure, ReaderFootnote, ReaderImage, ReaderJump, ReaderLayout, ReaderPage, ReaderPageText,
+    ReaderPageWords, ReaderScreen, ReaderSelection, ReaderTap, ReadingDirection, ReturnHistory, SearchHitMark,
+    SearchMatch, SearchSnapshot, SelectionAdjust, SelectionHandle, SelectionHandleGeometry, SelectionRect,
 };
 
 /// An open book. Dropping it without `close_book` still saves, but waits for it.
@@ -190,6 +192,9 @@ struct Session {
     pdf_customized: bool,
     /// Ephemeral zoom, pan and viewport-region state for fixed-page books.
     fixed_state: fixed::FixedState,
+    /// The drawn area, the place in it and what the screen showed of it, for
+    /// fixed-page books in Continuous mode.
+    continuous: continuous::ContinuousState,
     /// This book's reading direction override in `books/<id>.json`; None is Automatic.
     reading_direction: Option<PageProgression>,
     /// The book's own leave-notes-out-of-progress switch; `None` follows the phone default.
@@ -425,6 +430,23 @@ impl ReaderSession {
     /// Calling it again for the same page is harmless.
     pub fn presented(&self, generation: u64, page: u32, part: u32) -> Result<bool, MobileError> {
         self.with("ReaderSession::presented", |s| s.presented(generation, page as usize, part as usize, Moment::now()))
+    }
+
+    /// The screen showed this place of Continuous area `area` (`FixedArea::id`):
+    /// `page` leading, at `pan_x` of its horizontal travel and `pan_y` of its
+    /// slot. It is `presented` for Continuous pages, also while they move.
+    /// False, with nothing written, when part of what it shows isn't drawn.
+    pub fn presented_place(&self, area: u64, page: u32, pan_x: f32, pan_y: f32) -> Result<bool, MobileError> {
+        self.with("ReaderSession::presented_place", |s| {
+            s.presented_place(area, page as usize, (pan_x, pan_y), Moment::now())
+        })
+    }
+
+    /// Takes the pixels of the area `FixedArea` announced, once: free the
+    /// object as soon as they are copied, as the next area is drawn into the
+    /// same memory. None when a newer area is on its way instead.
+    pub fn area_pixels(&self, area: u64) -> Result<Option<Arc<AreaPixels>>, MobileError> {
+        self.with("ReaderSession::area_pixels", |s| s.area_pixels(area))
     }
 
     /// Bars, a sheet or a dialog cover the page: reading time stops.

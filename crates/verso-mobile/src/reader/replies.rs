@@ -212,6 +212,7 @@ impl Session {
                 self.cache.dropped(number, part);
                 // The region that changes the fit may be what failed.
                 self.fixed_state.end_resync();
+                self.continuous.request_failed();
                 log::error!("page {}: {message}", number + 1);
                 // A failed prefetch must not abandon a turn under way.
                 if number == self.target.0

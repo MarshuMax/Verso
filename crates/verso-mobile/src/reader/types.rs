@@ -611,6 +611,53 @@ pub struct FixedViewport {
     pub at_end: bool,
     /// True after settling at the end so a separate forward pull opens Finish.
     pub end_armed: bool,
+    /// The zoom this place belongs to: it can only be shown with a `FixedArea`
+    /// of the same one.
+    pub zoom_id: u64,
+}
+
+/// What is drawn of a Continuous fixed-page book: a stretch of its pages larger
+/// than the screen. To show a place (`FixedViewport::page`, `pan_x`, `pan_y`),
+/// the row `top + pan_y * slot_height` of its page goes to the viewport's top,
+/// so another place in it only moves it. Its pixels come from `area_pixels`.
+#[derive(Clone, Debug, PartialEq, uniffi::Record)]
+pub struct FixedArea {
+    /// Names it in `area_pixels` and `presented_place`; later ones are higher.
+    pub id: u64,
+    pub generation: u64,
+    pub zoom_id: u64,
+    pub width: u32,
+    pub height: u32,
+    /// The part of the screen the pages show in, between the bars.
+    pub view_left: i32,
+    pub view_top: i32,
+    pub view_width: i32,
+    pub view_height: i32,
+    /// ARGB: outside that part, and between and beside the pages in it.
+    pub margin_color: u32,
+    pub gap_color: u32,
+    /// The drawn pages in order, and one more at either end.
+    pub pages: Vec<FixedAreaPage>,
+}
+
+/// One page of a `FixedArea`, in its pixels.
+#[derive(Clone, Copy, Debug, PartialEq, uniffi::Record)]
+pub struct FixedAreaPage {
+    pub page: u32,
+    /// The page's top from the area's first row; negative above it.
+    pub top: f32,
+    /// From this page's top to the next one's.
+    pub slot_height: f32,
+    pub width: f32,
+    pub height: f32,
+    /// How far the page moves sideways: `pan_x` 1 shows its right edge.
+    pub travel_x: f32,
+    /// The drawn part starts at the area's left edge and this row, and this far
+    /// into the page's width. Its height is 0 when none of the page is drawn.
+    pub drawn_x: i32,
+    pub drawn_top: i32,
+    pub drawn_width: i32,
+    pub drawn_height: i32,
 }
 
 /// Events returned by `ReaderSession::drain`.
@@ -631,6 +678,11 @@ pub enum ReaderEvent {
     /// Updated zoom/pan/stop geometry for the displayed fixed page.
     FixedViewport {
         viewport: FixedViewport,
+    },
+    /// More of a Continuous fixed-page book is drawn. `area_pixels` gives its
+    /// pixels; the last `FixedViewport` says which place to show.
+    FixedArea {
+        area: FixedArea,
     },
     /// Feedback after stepping between overlapping views within one fixed page.
     FixedViewStep {

@@ -1,6 +1,7 @@
 package app.versoreader.shared.test
 
 import androidx.compose.ui.graphics.ImageBitmap
+import app.versoreader.shared.core.AreaPixels
 import app.versoreader.shared.core.PagePixels
 import app.versoreader.shared.core.ReaderImage
 import app.versoreader.shared.reader.PageBitmap
@@ -18,6 +19,15 @@ class FakePageDecoder : PageDecoder {
     override suspend fun decodeImage(image: ReaderImage): PageBitmap? {
         imageDecodes += 1
         return imageDecodeResult
+    }
+
+    /** The bitmaps areas were copied into, in order, and which of them were reused. */
+    val areaBitmaps = mutableListOf<ImageBitmap>()
+    var areaReuses = 0
+
+    override suspend fun loadArea(pixels: AreaPixels, reuse: ImageBitmap?): PageBitmap? {
+        if (reuse != null) areaReuses += 1
+        return PageBitmap((reuse ?: FakeImageBitmap()).also { areaBitmaps += it })
     }
 
     override fun releaseImage(bitmap: ImageBitmap?) {

@@ -6,6 +6,7 @@ import android.graphics.Bitmap
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import app.versoreader.shared.core.AreaPixels
 import app.versoreader.shared.core.PagePixels
 import app.versoreader.shared.core.ReaderImage
 import app.versoreader.shared.core.VersoLog
@@ -23,6 +24,25 @@ class AndroidPageDecoder(context: Context) : PageDecoder {
 
     override suspend fun decodeImage(image: ReaderImage): PageBitmap? =
         decode(image.width, image.height, image.rgba, "image")
+
+    override suspend fun loadArea(pixels: AreaPixels, reuse: ImageBitmap?): PageBitmap? =
+        withContext(Dispatchers.Default) {
+            try {
+                val old = reuse?.asAndroidBitmap()?.takeIf { it.allocationByteCount >= pixels.capacity }
+                // Big enough for every zoom's area, which are all about as many pixels.
+                val rows = ((pixels.capacity / 4 + pixels.width - 1) / pixels.width).coerceAtLeast(pixels.height)
+                val bitmap = old ?: Bitmap.createBitmap(pixels.width, rows, Bitmap.Config.ARGB_8888)
+                bitmap.reconfigure(pixels.width, pixels.height, Bitmap.Config.ARGB_8888)
+                val image = if (old != null) reuse else bitmap.asImageBitmap()
+                pixels.copyTo(image)
+                // Uploads it as a texture between frames rather than in the one that shows it.
+                bitmap.prepareToDraw()
+                PageBitmap(image)
+            } catch (t: Throwable) {
+                VersoLog.e("Reader", "copying an area failed: $t")
+                null
+            }
+        }
 
     private suspend fun decode(width: Int, height: Int, rgba: ByteArray, what: String): PageBitmap? =
         withContext(Dispatchers.Default) {

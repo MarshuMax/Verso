@@ -8,6 +8,8 @@ import app.versoreader.shared.core.ExclusionChange
 import app.versoreader.shared.core.FinishUndo
 import app.versoreader.shared.core.FixedFit
 import app.versoreader.shared.core.FixedPageView
+import androidx.compose.ui.graphics.ImageBitmap
+import app.versoreader.shared.core.AreaPixels
 import app.versoreader.shared.core.FixedViewport
 import app.versoreader.shared.core.HighlightColor
 import app.versoreader.shared.core.HighlightStyle
@@ -89,6 +91,9 @@ class FakeReaderSession(
     val fixedScrollCalls = mutableListOf<Pair<Float, Float>>()
     var fixedScrollSettleCalls = 0
     var currentFixedViewport: FixedViewport? = null
+    val areaRequests = mutableListOf<Long>()
+    var areasLent = 0
+    val presentedPlaces = mutableListOf<Triple<Long, Int, Float>>()
     val hideNotesCalls = mutableListOf<Boolean>()
     val sectionLeftOutCalls = mutableListOf<Triple<String, Int, Boolean>>()
     /** What [setHideNotes] and [setSectionLeftOut] answer. */
@@ -626,6 +631,25 @@ class FakeReaderSession(
 
     override fun settleFixedScroll() {
         fixedScrollSettleCalls++
+    }
+
+    override suspend fun areaPixels(area: Long): AreaPixels {
+        areaRequests += area
+        areasLent += 1
+        return object : AreaPixels {
+            override val width = 400
+            override val height = 1600
+            override val capacity = 400 * 1600 * 4
+            override fun copyTo(bitmap: ImageBitmap) = Unit
+            override fun close() {
+                areasLent -= 1
+            }
+        }
+    }
+
+    override suspend fun presentedPlace(area: Long, page: Int, panX: Float, panY: Float): Boolean {
+        presentedPlaces += Triple(area, page, panY)
+        return true
     }
 
     override suspend fun setHideNotes(on: Boolean): ExclusionChange {

@@ -1,5 +1,6 @@
 package app.versoreader.shared.core
 
+import androidx.compose.ui.graphics.ImageBitmap
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 
@@ -92,6 +93,19 @@ interface ReaderSession {
 
     /** Marks the end of a Continuous scroll gesture so a separate forward pull at the end can open Finish. */
     fun settleFixedScroll() {}
+
+    /**
+     * Takes the pixels of the drawn area [area], once; close them as soon as they are copied. Null
+     * when a newer area is on its way instead.
+     */
+    suspend fun areaPixels(area: Long): AreaPixels? = null
+
+    /**
+     * The screen showed this place of [area]: [page] leading, at ([panX], [panY]). In Continuous it
+     * takes the place of [presented], and only such a place is saved or counted. False when part of
+     * what it shows isn't drawn.
+     */
+    suspend fun presentedPlace(area: Long, page: Int, panX: Float, panY: Float): Boolean = false
 
     /**
      * Sets this book's leave-notes-out-of-progress switch, saving it with the
@@ -709,7 +723,62 @@ data class FixedViewport(
     val windowHi: Int = page,
     val atEnd: Boolean = false,
     val endArmed: Boolean = false,
+    /** The zoom this place belongs to; only a [FixedArea] of the same one can show it. */
+    val zoomId: Long = 0,
 )
+
+/**
+ * What is drawn of a Continuous fixed-page book: a stretch of its pages larger than the screen, in
+ * one bitmap. Another place inside it only moves the bitmap.
+ */
+data class FixedArea(
+    val id: Long,
+    val generation: Long,
+    val zoomId: Long,
+    val width: Int,
+    val height: Int,
+    /** The part of the screen the pages show in, between the bars. */
+    val viewLeft: Int,
+    val viewTop: Int,
+    val viewWidth: Int,
+    val viewHeight: Int,
+    /** ARGB: outside that part, and between and beside the pages in it. */
+    val marginColor: Long,
+    val gapColor: Long,
+    /** The drawn pages in order, and one more at either end. */
+    val pages: List<FixedAreaPage>,
+)
+
+/** One page of a [FixedArea], in its pixels; its drawn part starts at the bitmap's left edge. */
+data class FixedAreaPage(
+    val page: Int,
+    /** The page's top from the bitmap's first row; negative above it. */
+    val top: Float,
+    /** From this page's top to the next one's. */
+    val slotHeight: Float,
+    val width: Float,
+    val height: Float,
+    /** How far the page moves sideways. */
+    val travelX: Float,
+    /** How far into the page's width its drawn part starts. */
+    val drawnX: Int,
+    val drawnTop: Int,
+    val drawnWidth: Int,
+    /** 0 when none of the page is drawn. */
+    val drawnHeight: Int,
+)
+
+/** A drawn area's pixels, in memory the next area is drawn into once this is closed. */
+interface AreaPixels : AutoCloseable {
+    val width: Int
+    val height: Int
+
+    /** Bytes a bitmap for any area of this screen may need. */
+    val capacity: Int
+
+    /** Copies them into [bitmap], which has this size. */
+    fun copyTo(bitmap: ImageBitmap)
+}
 
 sealed interface ReaderEvent {
     /** The current page's reading furniture values changed. */
@@ -717,6 +786,9 @@ sealed interface ReaderEvent {
 
     /** Updated zoom/pan/stop geometry for the displayed fixed page. */
     data class FixedViewport(val viewport: app.versoreader.shared.core.FixedViewport) : ReaderEvent
+
+    /** More of a Continuous book is drawn; [ReaderSession.areaPixels] gives its pixels. */
+    data class FixedArea(val area: app.versoreader.shared.core.FixedArea) : ReaderEvent
 
     /** Feedback after stepping between overlapping views within one fixed page. */
     data class FixedViewStep(val page: Int, val view: Int, val views: Int) : ReaderEvent

@@ -439,6 +439,7 @@ impl ReaderSession {
             saved_pdf: None,
             pdf_customized: false,
             fixed_state: super::fixed::FixedState::default(),
+            continuous: super::continuous::ContinuousState::default(),
             reading_direction: None,
             hide_notes: None,
             hide_notes_default: false,

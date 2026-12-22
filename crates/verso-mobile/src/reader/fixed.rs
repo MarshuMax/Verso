@@ -1,29 +1,20 @@
-//! Fixed-page zoom, pan, overlapping-region stepping and Continuous scrolling
-//! (PDFs and comics).
+//! Fixed-page zoom, pan and overlapping-region stepping (PDFs and comics).
 //!
 //! Pan coordinates are stored as fractions of available travel (`0..=1`) so
 //! rotating the screen keeps the same edge in view. In Continuous mode, `pan.1`
 //! is the fractional vertical offset within the leading page's slot (`tall + gap`)
-//! and only a bounded window `[lo..=hi]` around the leading page is kept or
-//! rendered. Every stop grid spaces stops evenly edge to edge with at least 15%
-//! overlap (`pdf::fixed_stops`). No panel detection is run on mobile.
+//! and `continuous.rs` moves and draws it. Every stop grid spaces stops evenly
+//! edge to edge with at least 15% overlap (`pdf::fixed_stops`). No panel
+//! detection is run on mobile.
 
-use std::sync::Arc;
-
-use verso_core::document::pdf::{self, ContinuousFrame, FixedFrame, FixedPageMetrics, PdfView, View};
-use verso_core::document::thread::{Command, Page, PixelBuf};
-use verso_core::gfx::ColorMode;
-use verso_core::stats::tracker::Moment;
+use verso_core::document::pdf::{self, FixedFrame, FixedPageMetrics, PdfView, View};
+use verso_core::document::thread::{Command, PixelBuf};
 use verso_core::store::FixedOffset;
 use verso_core::store::position::Status;
 
 use super::types::{FixedViewport, ReaderEvent};
 use super::{Phase, Session};
-use crate::settings::{FixedFit, FixedLayout};
-
-/// Forward pull past the end of the last page (in dp) required after settling
-/// at the end to open Finish in Continuous mode.
-const END_PULL_DP: f32 = 80.0;
+use crate::settings::FixedFit;
 
 /// How the reader last moved forward in a fixed-page book.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -34,7 +25,7 @@ pub(super) enum Advance {
     Scroll,
 }
 
-/// Ephemeral zoom/pan/region/continuous state for the open fixed-page book.
+/// Ephemeral zoom, pan and region state for the open fixed-page book.
 #[derive(Default)]
 pub(super) struct FixedState {
     /// Fractional pan position across available travel (`0..=1`). In Continuous
@@ -48,7 +39,7 @@ pub(super) struct FixedState {
     /// Last offset written to `verso-position` (or restored on open), so
     /// scrolling within the same leading page triggers a position save.
     pub(super) saved_offset: Option<FixedOffset>,
-    /// Monotonic counter for `Command::FixedRegion` / `Command::FixedContinuous`.
+    /// Monotonic counter for `Command::FixedRegion`.
     next_request: u64,
     /// Latest in-flight request: `(generation, request_id, page, emit_page)`.
     active_request: Option<(u64, u64, usize, bool)>,
@@ -56,24 +47,8 @@ pub(super) struct FixedState {
     frame: Option<(u64, usize, FixedFrame)>,
     /// Latest crisp rendered viewport pixels: `(generation, page, pixels)`.
     region: Option<(u64, usize, PixelBuf)>,
-    /// Continuous mode bounded window bounds and metrics (`<= MAX_CONTINUOUS_WINDOW`).
-    window_lo: usize,
-    window_hi: usize,
-    window_metrics: Vec<FixedPageMetrics>,
-    viewport_h: i32,
-    slot_height: f32,
-    max_pan_y: f32,
-    /// True when the Continuous viewport has reached the end of the last page.
-    at_end: bool,
     /// The last move, if it was forward and hasn't finished the book yet.
     pub(super) advance: Option<Advance>,
-    /// True only after settling at `at_end`, so a separate forward pull opens Finish.
-    end_armed: bool,
-    /// Accumulated forward overscroll pixels during an armed pull at the end.
-    end_pull: f32,
-    /// Vertical scroll past the known window that `verso-book` hasn't resolved
-    /// yet. Every request carries all of it, as only the latest one is answered.
-    pub(super) pending_overflow_y: f32,
     /// The `FixedRegion` that moved `verso-book` to another fit or zoom: pages
     /// arriving before its reply were drawn at the old one.
     resync: Option<u64>,
@@ -93,15 +68,12 @@ impl FixedState {
         self.saved_offset = Some(o);
     }
 
-    pub(super) fn current_offset(&self) -> FixedOffset {
-        FixedOffset { x: self.pan.0, y: self.pan.1 }.clamped()
-    }
-
-    pub(super) fn offset_dirty(&self) -> bool {
-        let current = self.current_offset();
-        match self.saved_offset {
-            Some(saved) => (saved.x - current.x).abs() > 1e-4 || (saved.y - current.y).abs() > 1e-4,
-            None => true,
+    /// Whether `shown`, the offset on the screen, still has to be saved.
+    pub(super) fn offset_dirty(&self, shown: Option<FixedOffset>) -> bool {
+        match (self.saved_offset, shown) {
+            (Some(saved), Some(shown)) => (saved.x - shown.x).abs() > 1e-4 || (saved.y - shown.y).abs() > 1e-4,
+            (None, shown) => shown.is_some(),
+            (Some(_), None) => false,
         }
     }
 
@@ -123,14 +95,9 @@ impl FixedState {
     pub(super) fn clear_for_layout(&mut self, keep_pan: bool) {
         self.resync = None;
         self.outdated_page = None;
-        self.pending_overflow_y = 0.0;
         self.active_request = None;
         self.frame = None;
         self.region = None;
-        self.window_metrics.clear();
-        self.at_end = false;
-        self.end_armed = false;
-        self.end_pull = 0.0;
         if keep_pan {
             self.keep_pan_on_announce = self.pan_set;
         } else {
@@ -142,14 +109,9 @@ impl FixedState {
 
     /// Drops cached pixels for a page change while optionally keeping `pan`.
     pub(super) fn clear_for_page(&mut self, keep_pan: bool) {
-        self.pending_overflow_y = 0.0;
         self.active_request = None;
         self.frame = None;
         self.region = None;
-        self.window_metrics.clear();
-        self.at_end = false;
-        self.end_armed = false;
-        self.end_pull = 0.0;
         if keep_pan {
             self.keep_pan_on_announce = true;
         } else {
@@ -163,11 +125,6 @@ impl FixedState {
         self.active_request.is_none()
     }
 
-    #[cfg(test)]
-    pub(super) fn forget_window(&mut self) {
-        self.window_metrics.clear();
-    }
-
     pub(super) fn region_pixels(&self, generation: u64, page: usize) -> Option<&[u8]> {
         let (g, p, pixels) = self.region.as_ref()?;
         (*g == generation && *p == page).then_some(pixels.as_ref())
@@ -175,56 +132,7 @@ impl FixedState {
 }
 
 impl Session {
-    pub(super) fn is_fixed_continuous(&self) -> bool {
-        if !self.fixed {
-            return false;
-        }
-        match &self.pdf {
-            Some(v) => v.continuous,
-            None => self.applied.fixed_view.layout == FixedLayout::Continuous,
-        }
-    }
-
-    fn continuous_gap_px(&self) -> f32 {
-        (pdf::CONTINUOUS_GAP_DP * self.screen.dpi.max(1) as f32 / 160.0).round().max(1.0)
-    }
-
-    fn end_pull_threshold_px(&self) -> f32 {
-        (END_PULL_DP * self.screen.dpi.max(1) as f32 / 160.0).max(24.0)
-    }
-
-    /// Synthesizes page metadata for `presented` in Continuous mode when the
-    /// leading page was rendered via `Command::FixedContinuous` rather than
-    /// `Command::Page`. Holds an empty pixel buffer because pixels are served
-    /// from `fixed_state.region`.
-    pub(super) fn continuous_shown_page(&self, generation: u64, number: usize) -> Arc<Page> {
-        let number = number.min(self.pages.saturating_sub(1));
-        Arc::new(Page {
-            generation,
-            number,
-            part: 0,
-            parts: 1,
-            color: ColorMode::Color32,
-            pixels: Vec::new().into(),
-            position: pdf::position(number, 0),
-            progress: pdf::page_progress(number, self.pages),
-            offset: None,
-            images: false,
-            panels: false,
-            grid: false,
-            part_at: None,
-            annotation_revision: 0,
-            contrast: 0,
-            hinting: Default::default(),
-            dark: false,
-            annotations: Vec::new(),
-            painted: Vec::new(),
-            links: Vec::new(),
-            image_rects: Vec::new(),
-        })
-    }
-
-    fn active_fixed_mode(&self) -> (View, u16) {
+    pub(super) fn active_fixed_mode(&self) -> (View, u16) {
         match &self.pdf {
             Some(v) => (v.view, v.effective_zoom_percent()),
             None => {
@@ -240,6 +148,9 @@ impl Session {
     }
 
     fn current_fixed_frame(&self) -> Option<FixedFrame> {
+        if self.is_fixed_continuous() {
+            return self.continuous_frame();
+        }
         let (g, p, frame) = self.fixed_state.frame?;
         (g == self.cache.generation && p == self.target.0).then_some(frame)
     }
@@ -255,7 +166,7 @@ impl Session {
             self.fixed_state.pan_set = true;
         }
         if self.is_fixed_continuous() {
-            self.request_fixed_continuous(0.0, true);
+            self.show_continuous(true);
         } else {
             let (view, _) = self.active_fixed_mode();
             let emit_page = view != View::Page;
@@ -269,7 +180,7 @@ impl Session {
             return;
         }
         if self.is_fixed_continuous() {
-            return self.request_fixed_continuous(0.0, emit_page);
+            return self.show_continuous(emit_page);
         }
         let (view, zoom_percent) = self.active_fixed_mode();
         self.fixed_state.next_request += 1;
@@ -286,34 +197,6 @@ impl Session {
             zoom_percent,
             pan_x: pan_x.clamp(0.0, 1.0),
             pan_y: pan_y.clamp(0.0, 1.0),
-            dark: false,
-        });
-    }
-
-    /// Sends a coalesced Continuous viewport render request for the bounded
-    /// window around `self.target.0`.
-    fn request_fixed_continuous(&mut self, scroll_delta_y: f32, emit_page: bool) {
-        if !self.fixed || self.phase != Phase::Open || self.pages == 0 {
-            return;
-        }
-        let (view, zoom_percent) = self.active_fixed_mode();
-        self.fixed_state.next_request += 1;
-        let request_id = self.fixed_state.next_request;
-        let generation = self.cache.generation;
-        let leading = self.target.0.min(self.pages - 1);
-        let (pan_x, pan_y) = self.fixed_state.pan;
-        self.fixed_state.active_request = Some((generation, request_id, leading, emit_page));
-        self.fixed_state.pending_overflow_y = scroll_delta_y;
-        self.send(Command::FixedContinuous {
-            generation,
-            request_id,
-            leading,
-            view,
-            zoom_percent,
-            pan_x: pan_x.clamp(0.0, 1.0),
-            pan_y: pan_y.clamp(0.0, 1.0),
-            scroll_delta_y,
-            gap_px: self.continuous_gap_px(),
             dark: false,
         });
     }
@@ -371,59 +254,6 @@ impl Session {
         }
     }
 
-    /// Handles a `Reply::FixedContinuous`, adopting the resolved leading page,
-    /// offset and bounded window while rejecting stale generations or
-    /// superseded request IDs.
-    pub(super) fn receive_fixed_continuous(
-        &mut self,
-        generation: u64,
-        request_id: u64,
-        continuous: ContinuousFrame,
-        pixels: PixelBuf,
-    ) {
-        if !self.fixed || !self.is_fixed_continuous() || generation != self.cache.generation {
-            return;
-        }
-        let Some((req_g, req_id, _, emit_page)) = self.fixed_state.active_request else {
-            return;
-        };
-        if req_g != generation || req_id != request_id {
-            return;
-        }
-        self.fixed_state.active_request = None;
-        self.fixed_state.pending_overflow_y = 0.0;
-        let leading = continuous.leading.min(self.pages.saturating_sub(1));
-        self.announced = Some((generation, leading, 0));
-        self.target = (leading, 0);
-        self.target_share = pdf::page_progress(leading, self.pages);
-        self.anchor = pdf::position(leading, 0);
-        self.anchor_progress = self.target_share;
-        self.fixed_state.pan = (continuous.pan_x.clamp(0.0, 1.0), continuous.pan_y.clamp(0.0, 1.0));
-        self.fixed_state.pan_set = true;
-        self.fixed_state.frame = Some((generation, leading, continuous.frame));
-        self.fixed_state.region = Some((generation, leading, pixels));
-        self.fixed_state.window_lo = continuous.window_lo;
-        self.fixed_state.window_hi = continuous.window_hi;
-        self.fixed_state.window_metrics = continuous.window_metrics;
-        self.fixed_state.viewport_h = continuous.viewport_h;
-        self.fixed_state.slot_height = continuous.slot_height;
-        self.fixed_state.max_pan_y = continuous.max_pan_y;
-        self.fixed_state.at_end = continuous.at_end;
-        if !continuous.at_end {
-            self.fixed_state.end_armed = false;
-            self.fixed_state.end_pull = 0.0;
-        }
-        self.announce_fixed_viewport();
-        if emit_page {
-            self.next_revision += 1;
-            self.revisions.insert((generation, leading, 0), self.next_revision);
-            let page_meta = self.continuous_shown_page(generation, leading);
-            let page_desc = self.describe(&page_meta);
-            self.events.push(ReaderEvent::Page { page: page_desc });
-            self.emit_chrome_for(&page_meta);
-        }
-    }
-
     pub(super) fn fixed_viewport(&self) -> Option<FixedViewport> {
         if !self.fixed {
             return None;
@@ -436,6 +266,7 @@ impl Session {
             pdf::fixed_stop_index(frame.cols, frame.rows, self.fixed_state.pan, self.turns_rtl())
         };
         let (_, zoom) = self.active_fixed_mode();
+        let (window_lo, window_hi) = if continuous { self.continuous_window() } else { (self.target.0, self.target.0) };
         Some(FixedViewport {
             generation: self.cache.generation,
             page: self.target.0 as u32,
@@ -458,184 +289,43 @@ impl Session {
             draw_width: frame.src.w,
             draw_height: frame.src.h,
             continuous,
-            slot_height: if continuous { self.fixed_state.slot_height } else { frame.tall },
-            max_pan_y: if continuous { self.fixed_state.max_pan_y } else { 1.0 },
-            window_lo: if continuous { self.fixed_state.window_lo as u32 } else { self.target.0 as u32 },
-            window_hi: if continuous { self.fixed_state.window_hi as u32 } else { self.target.0 as u32 },
-            at_end: continuous && self.fixed_state.at_end,
-            end_armed: continuous && self.fixed_state.end_armed,
+            slot_height: if continuous { frame.dy } else { frame.tall },
+            max_pan_y: if continuous { self.continuous_max_pan(&frame) } else { 1.0 },
+            window_lo: window_lo as u32,
+            window_hi: window_hi as u32,
+            at_end: continuous && self.continuous.at_end,
+            end_armed: continuous && self.continuous.end_armed,
+            zoom_id: if continuous { self.continuous_zoom_id() } else { 0 },
         })
     }
 
     pub(super) fn announce_fixed_viewport(&mut self) {
         if let Some(viewport) = self.fixed_viewport() {
+            // Only the latest matters: a drag makes several a frame.
+            if matches!(self.events.last(), Some(ReaderEvent::FixedViewport { .. })) {
+                self.events.pop();
+            }
             self.events.push(ReaderEvent::FixedViewport { viewport });
         }
     }
 
-    /// Scrolls a Continuous fixed-page book by `(delta_x, delta_y)` viewport
-    /// pixels (positive `delta_y` scrolls down/forward). Uses cached bounded
-    /// window metrics for immediate exact stepping across mixed page sizes,
-    /// delegating any multi-page overflow beyond `[window_lo..=window_hi]` to
-    /// `verso-book`. Stops at the end; only a separate forward pull after
-    /// `settle_fixed_scroll` goes past it.
-    pub(super) fn scroll_fixed(&mut self, delta_x: f32, delta_y: f32, at: Moment) -> bool {
-        if !self.is_fixed_continuous() || !self.laid_out() {
-            return false;
-        }
-        let dx_px = if delta_x.is_finite() { delta_x } else { 0.0 };
-        let dy_px = if delta_y.is_finite() { delta_y } else { 0.0 };
-        // Goes on from where the request under way will land.
-        let dy_total = self.fixed_state.pending_overflow_y + dy_px;
-        let mut pan_x = self.fixed_state.pan.0.clamp(0.0, 1.0);
-        if let Some(frame) = self.current_fixed_frame()
-            && frame.dx > 0.5
-        {
-            pan_x = (pan_x + dx_px / frame.dx).clamp(0.0, 1.0);
-        }
-
-        let last = self.pages.saturating_sub(1);
-        let vh = if self.fixed_state.viewport_h > 0 {
-            self.fixed_state.viewport_h
-        } else {
-            self.screen.height.max(1) as i32
-        };
-        let window_lo = self.fixed_state.window_lo;
-        let window_hi = self.fixed_state.window_hi;
-        let metrics_for = |p: usize| -> Option<FixedPageMetrics> {
-            self.fixed_state.window_metrics.iter().find(|m| m.page == p).copied()
-        };
-
-        let mut leading = self.target.0.min(last);
-        let mut overflow_y = 0.0f32;
-        let mut pan_y = self.fixed_state.pan.1.clamp(0.0, 1.0);
-        let mut at_end = self.fixed_state.at_end;
-        let mut overscroll = 0.0f32;
-
-        if let Some(mut m) = metrics_for(leading) {
-            let mut y = pan_y * m.slot + dy_total;
-            while y >= m.slot && leading < last {
-                if leading + 1 > window_hi {
-                    overflow_y = y - m.slot;
-                    y = m.slot;
-                    break;
-                }
-                y -= m.slot;
-                leading += 1;
-                if let Some(next_m) = metrics_for(leading) {
-                    m = next_m;
-                } else {
-                    overflow_y = y;
-                    y = 0.0;
-                    break;
-                }
-            }
-            while y < 0.0 && leading > 0 {
-                if leading - 1 < window_lo {
-                    overflow_y = y;
-                    y = 0.0;
-                    break;
-                }
-                leading -= 1;
-                if let Some(prev_m) = metrics_for(leading) {
-                    m = prev_m;
-                    y += m.slot;
-                } else {
-                    overflow_y = y;
-                    y = 0.0;
-                    break;
-                }
-            }
-            if leading == 0 && y < 0.0 {
-                y = 0.0;
-            }
-            if overflow_y == 0.0 && leading == last {
-                let end = (m.tall - vh as f32).max(0.0);
-                if y >= end {
-                    overscroll = y - end;
-                    y = end;
-                    at_end = true;
-                } else {
-                    at_end = y >= end - 1.0;
-                }
-            } else if overflow_y == 0.0 {
-                at_end = false;
-            }
-            pan_y = if m.slot > 0.0 { (y / m.slot).clamp(0.0, 1.0) } else { 0.0 };
-        } else {
-            overflow_y = dy_total;
-        }
-
-        // Pulling at the end moves nothing, so it isn't reading onto it.
-        if dy_px < 0.0 {
-            self.fixed_state.advance = None;
-        } else if dy_px > 0.0 && !self.fixed_state.at_end {
-            self.fixed_state.advance = Some(Advance::Scroll);
-        }
-        self.target = (leading, 0);
-        self.fixed_state.pan = (pan_x, pan_y);
-        self.fixed_state.pan_set = true;
-        if !at_end || dy_px < 0.0 {
-            self.fixed_state.at_end = at_end;
-            self.fixed_state.end_armed = false;
-            self.fixed_state.end_pull = 0.0;
-        } else {
-            self.fixed_state.at_end = true;
-            if self.fixed_state.end_armed && overscroll > 0.0 {
-                self.fixed_state.end_pull += overscroll;
-                if self.fixed_state.end_pull >= self.end_pull_threshold_px() {
-                    self.finish_fixed_end(at);
-                    return true;
-                }
-            }
-        }
-
-        self.request_fixed_continuous(overflow_y, true);
-        true
-    }
-
-    /// Marks the end of a Continuous scroll gesture, arming the separate-pull
-    /// guard if and only if settled at the end of the last page.
-    pub(super) fn settle_fixed_scroll(&mut self) {
-        if !self.is_fixed_continuous() {
-            return;
-        }
-        self.fixed_state.end_pull = 0.0;
-        let armed = self.fixed_state.at_end && self.target.0 + 1 >= self.pages;
-        if self.fixed_state.end_armed != armed {
-            self.fixed_state.end_armed = armed;
-            self.announce_fixed_viewport();
-        }
-    }
-
-    /// A separate forward pull at the end of a Continuous fixed-page book went
-    /// past it.
-    fn finish_fixed_end(&mut self, at: Moment) {
-        self.fixed_state.end_armed = false;
-        self.fixed_state.end_pull = 0.0;
-        self.announce_fixed_viewport();
-        if self.ends_at(self.target.0) {
-            self.reach_end(at.unix);
-        }
-    }
-
     /// Whether the end of the last page is drawn: its last step, and in
-    /// Continuous its bottom (in the last column, when stepping).
+    /// Continuous its bottom, on the screen (in the last column, when stepping).
     pub(super) fn fixed_end_drawn(&self) -> bool {
         let state = &self.fixed_state;
         if self.is_fixed_continuous() {
-            return state.active_request.is_none()
-                && state.at_end
-                && (state.advance == Some(Advance::Scroll) || self.in_last_column());
+            return self.continuous_end_shown()
+                && (state.advance == Some(Advance::Scroll)
+                    || self.continuous_shown_pan().is_some_and(|pan| self.in_last_column(pan)));
         }
         // A whole page has one step, and its region brings no new `Page` event.
         self.active_fixed_mode().0 == View::Page
             || state.active_request.is_none() && self.current_fixed_frame().is_some() && !self.steps_within_page(true)
     }
 
-    fn in_last_column(&self) -> bool {
+    fn in_last_column(&self, pan: (f32, f32)) -> bool {
         self.current_fixed_frame().is_none_or(|frame| {
-            let (stop, _) = pdf::continuous_stop_index(frame.cols, frame.rows, self.fixed_state.pan, self.turns_rtl());
+            let (stop, _) = pdf::continuous_stop_index(frame.cols, frame.rows, pan, self.turns_rtl());
             (stop + 1).is_multiple_of(frame.cols.max(1))
         })
     }
@@ -669,13 +359,17 @@ impl Session {
         let advance = forward.then_some(Advance::Step);
         // Continuous stops at the last page's bottom, short of its last row of
         // stops: what is left there is the columns beside this one.
-        let bottom = forward && self.is_fixed_continuous() && self.fixed_state.at_end;
-        if bottom && self.in_last_column() {
+        let continuous = self.is_fixed_continuous();
+        let bottom = forward && continuous && self.continuous.at_end;
+        if bottom && self.in_last_column(self.fixed_state.pan) {
             return self.advance_past_end(now);
+        }
+        if continuous && !self.continuous_step_ready() {
+            // The zoom under way is drawn first; its page answers this turn.
+            return true;
         }
         let rtl = self.turns_rtl();
         let dir = if forward { 1 } else { -1 };
-        let continuous = self.is_fixed_continuous();
         let step_result = if let Some(frame) = self.current_fixed_frame() {
             if continuous {
                 pdf::continuous_step(frame.cols, frame.rows, self.fixed_state.pan, dir, rtl)
@@ -691,7 +385,9 @@ impl Session {
                 self.fixed_state.pan = (next_x, next_y);
                 self.fixed_state.pan_set = true;
                 self.fixed_state.advance = advance;
-                self.announce_fixed_viewport();
+                if !continuous {
+                    self.announce_fixed_viewport();
+                }
                 self.request_fixed_region(true);
                 if total > 1 {
                     self.events.push(ReaderEvent::FixedViewStep {
@@ -718,7 +414,7 @@ impl Session {
                     self.target = (next_page, 0);
                     self.anchor = pdf::position(next_page, 0);
                     self.fixed_state.advance = advance;
-                    self.request_fixed_continuous(0.0, true);
+                    self.show_continuous(true);
                     true
                 } else {
                     let moved = self.go_to(next_page, 0, true);
@@ -731,8 +427,8 @@ impl Session {
 
     /// Whether a turn from here stays on this page, at another region.
     pub(super) fn steps_within_page(&self, forward: bool) -> bool {
-        if forward && self.is_fixed_continuous() && self.fixed_state.at_end {
-            return !self.in_last_column();
+        if forward && self.is_fixed_continuous() && self.continuous.at_end {
+            return !self.in_last_column(self.fixed_state.pan);
         }
         self.current_fixed_frame().is_some_and(|frame| {
             let step = if self.is_fixed_continuous() { pdf::continuous_step } else { pdf::fixed_step };
@@ -790,8 +486,12 @@ impl Session {
         self.fixed_state.pan_set = true;
         self.not_forward();
         self.announce_layout();
+        if self.is_fixed_continuous() {
+            self.zoom_continuous();
+            return true;
+        }
         self.request_fixed_region(true);
-        if !self.is_fixed_continuous() && self.active_fixed_mode() != before {
+        if self.active_fixed_mode() != before {
             // The pages drawn ahead have the old fit.
             let shown = self.target.0;
             self.cache.evict(|page| page.number != shown);
@@ -849,7 +549,7 @@ impl Session {
                 wide: frame.wide,
                 tall: frame.tall,
                 dx: frame.dx,
-                slot: self.fixed_state.slot_height.max(1.0),
+                slot: frame.dy.max(1.0),
             };
             pdf::continuous_zoom_around(
                 metrics,

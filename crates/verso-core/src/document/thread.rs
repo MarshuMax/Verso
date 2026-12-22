@@ -234,10 +234,11 @@ pub enum Command {
         pan_y: f32,
         dark: bool,
     },
-    /// Renders a Continuous fixed-page viewport starting at `leading` and
-    /// fractional `(pan_x, pan_y)` (plus any overflow `scroll_delta_y`: all of
-    /// it since the last reply taken, as the latest command replaces the rest),
-    /// composing only visible pages in the bounded window into one pooled buffer.
+    /// Draws an area larger than the screen for Continuous fixed pages, around
+    /// `leading` and fractional `(pan_x, pan_y)` and ahead in the direction of
+    /// `travel` (`pdf::ContinuousArea`). `scroll_delta_y` is what the reader
+    /// couldn't place itself, past the pages it knows. The reader sends one at
+    /// a time, so at most two area buffers exist: one here, one it holds.
     FixedContinuous {
         generation: u64,
         request_id: u64,
@@ -247,6 +248,7 @@ pub enum Command {
         pan_x: f32,
         pan_y: f32,
         scroll_delta_y: f32,
+        travel: (f32, f32),
         gap_px: f32,
         dark: bool,
     },
@@ -393,7 +395,7 @@ pub enum Reply {
         frame: pdf::FixedFrame,
         pixels: pool::PixelBuf,
     },
-    /// One Continuous viewport drawn in answer to `Command::FixedContinuous`.
+    /// One Continuous area drawn in answer to `Command::FixedContinuous`.
     FixedContinuous {
         generation: u64,
         request_id: u64,
@@ -529,6 +531,7 @@ impl Worker {
                     page_budget,
                     doc: None,
                     pool: None,
+                    area_pool: None,
                     open_book: None,
                     fallback_language: String::new(),
                     generation: 0,
@@ -691,6 +694,8 @@ struct EngineLoop {
     page_budget: usize,
     doc: Option<Book>,
     pool: Option<Arc<PixelPool>>,
+    /// Buffers of `pdf::area_bytes` for Continuous pages, made on first use.
+    area_pool: Option<(usize, Arc<PixelPool>)>,
     /// The open book's file, page size and the language it was opened with
     /// (crengine's main language until it is opened again), for the
     /// pre-layout record.
@@ -771,9 +776,7 @@ impl EngineLoop {
                 self.out.send(Reply::Error { generation: self.generation, message: format!("{e:#}"), refused, jump });
             }
         }
-        if let Some(old) = self.pool.take() {
-            old.close();
-        }
+        self.close_pools();
         self.prelayout.shutdown();
     }
     /// The next command (from `pending`, then the channel), or None once the
@@ -1199,29 +1202,34 @@ impl EngineLoop {
                 pan_x,
                 pan_y,
                 scroll_delta_y,
+                travel,
                 gap_px,
                 dark: req_dark,
             } => {
                 let dark = self.dark.load(Ordering::Acquire);
                 if g == self.generation
                     && req_dark == dark
-                    && let (Some(Book::Pdf(d)), Some(p)) = (&mut self.doc, &self.pool)
+                    && let Some(Book::Pdf(d)) = &mut self.doc
                 {
                     let n = match self.color {
                         ColorMode::Gray8 => 1,
                         ColorMode::Color32 => 4,
                     };
-                    let stride = self.dimensions.0 as usize * n;
-                    let mut pixels = p.take();
+                    let bytes = pdf::area_bytes(self.dimensions, n);
+                    if self.area_pool.as_ref().is_none_or(|(size, _)| *size != bytes) {
+                        self.area_pool = Some((bytes, PixelPool::new(bytes, bytes)));
+                    }
+                    let Some((_, pool)) = &self.area_pool else { return Ok(()) };
+                    let mut pixels = pool.take();
                     match d.draw_fixed_continuous(
                         leading,
                         view,
                         zoom_percent,
                         (pan_x, pan_y),
                         scroll_delta_y,
+                        travel,
                         gap_px,
                         pixels.as_mut_slice(),
-                        stride,
                         n,
                         dark,
                     ) {
@@ -1306,11 +1314,16 @@ impl EngineLoop {
         }
         Ok(())
     }
+    /// Frees the page buffers; one still lent out goes when it is dropped.
+    fn close_pools(&mut self) {
+        let area = self.area_pool.take().map(|(_, pool)| pool);
+        for pool in self.pool.take().into_iter().chain(area) {
+            pool.close();
+        }
+    }
     /// Drops the open book and its page buffers.
     fn close_book(&mut self) {
-        if let Some(old) = self.pool.take() {
-            old.close();
-        }
+        self.close_pools();
         if self.doc.take().is_some() {
             release_freed_memory();
         }

@@ -109,7 +109,9 @@ impl Session {
         let share = share.min(10_000);
         if self.fixed && clamped != self.target.0 && !self.fixed_state.keep_pan_on_announce {
             self.fixed_state.clear_for_page(false);
+            self.fixed_state.pan = verso_core::document::pdf::fixed_entry_pan(true, self.turns_rtl());
         }
+        self.continuous.place_set();
         if self.two_pages() != self.layout_two_pages {
             if let Some(cached) = self.cache.get(clamped, part) {
                 self.anchor = cached.position.clone();

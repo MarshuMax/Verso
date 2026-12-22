@@ -117,6 +117,7 @@ data class ReaderActions(
     val onFixedPinchCommit: (Float, Float, Float, Float, Float) -> Unit = { _, _, _, _, _ -> },
     val onFixedScroll: (Float, Float) -> Unit = { _, _ -> },
     val onFixedScrollSettle: () -> Unit = {},
+    val onFixedFrame: (FixedPlaceImage) -> Unit = {},
     val onMore: () -> Unit,
     val onDirection: () -> Unit,
     val onPageText: () -> Unit = {},
@@ -214,6 +215,10 @@ internal val ReaderUiState.paper: Theme
         settings?.readingTheme(appDark) ?: if (appDark) Theme.Dark else Theme.Light
     }
 
+/** Changes once what is drawn has the latest fit and zoom, so a gesture's preview can go. */
+private val ReaderUiState.drawnRevision: Long?
+    get() = fixedPlace?.area?.zoomId ?: page?.page?.revision
+
 internal val Theme.isLight: Boolean
     get() = when (this) {
         Theme.Light, Theme.Sepia, Theme.SolarizedLight, Theme.GruvboxLight, Theme.NordLight,
@@ -296,7 +301,7 @@ private fun ReaderScreenBody(
     var lastFixedTapPos by remember { mutableStateOf(Offset.Zero) }
     var pendingFixedTapJob by remember { mutableStateOf<Job?>(null) }
     val scope = rememberCoroutineScope()
-    val shownRevision = state.page?.page?.revision
+    val shownRevision = state.drawnRevision
     LaunchedEffect(state.layout?.generation, state.page?.page?.page, shownRevision) {
         if (fixedPreviewRevision != null && shownRevision != fixedPreviewRevision) {
             fixedPreviewScale = 1f
@@ -313,6 +318,11 @@ private fun ReaderScreenBody(
             fixedPreviewPivot = Offset.Zero
             fixedPreviewRevision = null
         }
+    }
+    val fixedPlace = state.fixedPlace
+    LaunchedEffect(fixedPlace?.area?.id, fixedPlace?.page, fixedPlace?.panX, fixedPlace?.panY) {
+        // The next frame starts once the one with this place is drawn.
+        if (fixedPlace != null) withFrameNanos { latestActions.value.onFixedFrame(fixedPlace) }
     }
     val pageWidth = viewport.screen.width.toFloat().coerceAtLeast(1f)
     val pageHeight = viewport.screen.height.toFloat().coerceAtLeast(1f)
@@ -342,7 +352,8 @@ private fun ReaderScreenBody(
         } ?: 0f
         (bottomRoom + 12f).dp.toPx()
     }
-    val loading = state.page == null
+    val loading = state.page == null ||
+        state.layout?.continuous == true && state.fixedPlace == null && state.page.bitmap == null
     var showLoading by remember { mutableStateOf(false) }
     LaunchedEffect(loading) {
         if (!loading) {
@@ -628,7 +639,7 @@ private fun ReaderScreenBody(
                                     if (event.changes.none { it.pressed }) {
                                         val from = pagePoint(pinchStartCentroid, viewport)
                                         val to = pagePoint(pinchLastCentroid, viewport)
-                                        fixedPreviewRevision = latestState.value.page?.page?.revision ?: -1L
+                                        fixedPreviewRevision = latestState.value.drawnRevision ?: -1L
                                         latestActions.value.onFixedPinchCommit(
                                             from.first,
                                             from.second,
@@ -669,7 +680,7 @@ private fun ReaderScreenBody(
                                             } else {
                                                 vp.panY
                                             }
-                                            fixedPreviewRevision = latestState.value.page?.page?.revision ?: -1L
+                                            fixedPreviewRevision = latestState.value.drawnRevision ?: -1L
                                             latestActions.value.onFixedPan(nextX, nextY)
                                         } else {
                                             fixedPreviewOffset = Offset.Zero
@@ -698,7 +709,7 @@ private fun ReaderScreenBody(
                                                     pendingFixedTapJob?.cancel()
                                                     pendingFixedTapJob = null
                                                     lastFixedTapTime = 0L
-                                                    fixedPreviewRevision = st.page?.page?.revision ?: -1L
+                                                    fixedPreviewRevision = st.drawnRevision ?: -1L
                                                     latestActions.value.onFixedDoubleTap(p.first, p.second)
                                                 } else {
                                                     lastFixedTapTime = now
@@ -902,6 +913,13 @@ private fun ReaderScreenBody(
                     }
                 },
         ) {
+            val drawShownPage = { xOffset: Float ->
+                if (fixedPlace != null) {
+                    drawFixedPlace(fixedPlace, viewport, background, xOffset)
+                } else {
+                    drawPageFrame(state.page?.bitmap, viewport, xOffset, twoPagesShown, spreadRule, spreadTopInsetPx, spreadBottomInsetPx)
+                }
+            }
             if (shownSlide != null) {
                 val enterSign = if (shownSlide.forward != rtl) 1f else -1f
                 val fromX = -progress * pageWidth * enterSign
@@ -917,17 +935,17 @@ private fun ReaderScreenBody(
                     drawPageFrame(state.page?.bitmap, viewport, -fraction * pageWidth * enterSign, twoPagesShown, spreadRule, spreadTopInsetPx, spreadBottomInsetPx)
                     drawPageFrame(neighbour.bitmap, viewport, (1f - fraction) * pageWidth * enterSign, twoPagesShown, spreadRule, spreadTopInsetPx, spreadBottomInsetPx)
                 } else {
-                    drawPageFrame(state.page?.bitmap, viewport, drag, twoPagesShown, spreadRule, spreadTopInsetPx, spreadBottomInsetPx)
+                    drawShownPage(drag)
                 }
             } else if (state.layout?.fixed == true && (fixedPreviewScale != 1f || fixedPreviewOffset != Offset.Zero)) {
                 withTransform({
                     translate(fixedPreviewOffset.x, fixedPreviewOffset.y)
                     scale(fixedPreviewScale, fixedPreviewScale, pivot = fixedPreviewPivot)
                 }) {
-                    drawPageFrame(state.page?.bitmap, viewport, 0f, twoPagesShown, spreadRule, spreadTopInsetPx, spreadBottomInsetPx)
+                    drawShownPage(0f)
                 }
             } else {
-                drawPageFrame(state.page?.bitmap, viewport, 0f, twoPagesShown, spreadRule, spreadTopInsetPx, spreadBottomInsetPx)
+                drawShownPage(0f)
             }
             val selection = annotations.selection
             val shownPage = state.page?.page
@@ -985,7 +1003,7 @@ private fun ReaderScreenBody(
         if (dim > 0f) {
             Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = dim)))
         }
-        if (showLoading && state.page == null) {
+        if (showLoading && loading) {
             CircularProgressIndicator(
                 modifier = Modifier
                     .align(Alignment.Center)

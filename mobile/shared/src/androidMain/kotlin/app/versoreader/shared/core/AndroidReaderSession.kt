@@ -1,5 +1,8 @@
 package app.versoreader.shared.core
 
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asAndroidBitmap
+import com.sun.jna.Pointer
 import kotlin.coroutines.resume
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.channels.Channel
@@ -9,9 +12,11 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.suspendCancellableCoroutine
+import uniffi.verso_mobile.AreaPixels as RustAreaPixels
 import uniffi.verso_mobile.BookmarkToggle as RustBookmarkToggle
 import uniffi.verso_mobile.ExclusionChange as RustExclusionChange
 import uniffi.verso_mobile.FinishUndo as RustFinishUndo
+import uniffi.verso_mobile.FixedArea as RustFixedArea
 import uniffi.verso_mobile.FixedFit as RustFixedFit
 import uniffi.verso_mobile.FixedViewport as RustFixedViewport
 import uniffi.verso_mobile.HighlightColor as RustHighlightColor
@@ -123,6 +128,12 @@ internal class AndroidReaderSession(
 
     override fun settleFixedScroll() =
         run("settle_fixed_scroll") { it.settleFixedScroll() }
+
+    override suspend fun areaPixels(area: Long): AreaPixels? =
+        ask("area_pixels", null) { session -> session.areaPixels(area.toULong())?.let(::BridgeAreaPixels) }
+
+    override suspend fun presentedPlace(area: Long, page: Int, panX: Float, panY: Float): Boolean =
+        ask("presented_place", false) { it.presentedPlace(area.toULong(), page.toUInt(), panX, panY) }
 
     override suspend fun setHideNotes(on: Boolean): ExclusionChange =
         ask("set_hide_notes", ExclusionChange.Unavailable) { it.setHideNotes(on).toModel() }
@@ -300,6 +311,7 @@ internal class AndroidReaderSession(
                 is RustReaderEvent.Contents -> contentsFlow.value = event.contents.toModel()
                 is RustReaderEvent.Page -> pageFlow.value = event.page.toModel()
                 is RustReaderEvent.FixedViewport -> emit(ReaderEvent.FixedViewport(event.viewport.toModel()))
+                is RustReaderEvent.FixedArea -> emit(ReaderEvent.FixedArea(event.area.toModel()))
                 is RustReaderEvent.FixedViewStep ->
                     emit(ReaderEvent.FixedViewStep(event.page.toInt(), event.view.toInt(), event.views.toInt()))
                 is RustReaderEvent.Finished -> unseenFinishFlow.value = event.undo.toModel()
@@ -443,7 +455,50 @@ private fun RustFixedViewport.toModel() = FixedViewport(
     windowHi = windowHi.toInt(),
     atEnd = atEnd,
     endArmed = endArmed,
+    zoomId = zoomId.toLong(),
 )
+
+private fun RustFixedArea.toModel() = FixedArea(
+    id = id.toLong(),
+    generation = generation.toLong(),
+    zoomId = zoomId.toLong(),
+    width = width.toInt(),
+    height = height.toInt(),
+    viewLeft = viewLeft,
+    viewTop = viewTop,
+    viewWidth = viewWidth,
+    viewHeight = viewHeight,
+    marginColor = marginColor.toLong(),
+    gapColor = gapColor.toLong(),
+    pages = pages.map {
+        FixedAreaPage(
+            page = it.page.toInt(),
+            top = it.top,
+            slotHeight = it.slotHeight,
+            width = it.width,
+            height = it.height,
+            travelX = it.travelX,
+            drawnX = it.drawnX,
+            drawnTop = it.drawnTop,
+            drawnWidth = it.drawnWidth,
+            drawnHeight = it.drawnHeight,
+        )
+    },
+)
+
+/** Rust's own buffer, read in place: the only copy is the one into the bitmap. */
+private class BridgeAreaPixels(private val pixels: RustAreaPixels) : AreaPixels {
+    override val width = pixels.width().toInt()
+    override val height = pixels.height().toInt()
+    override val capacity = pixels.capacity().toInt()
+
+    override fun copyTo(bitmap: ImageBitmap) {
+        val rows = Pointer(pixels.address().toLong()).getByteBuffer(0, width.toLong() * height * 4)
+        bitmap.asAndroidBitmap().copyPixelsFromBuffer(rows)
+    }
+
+    override fun close() = pixels.close()
+}
 
 private fun RustReaderLayout.toModel() = ReaderLayout(
     generation = generation.toLong(),

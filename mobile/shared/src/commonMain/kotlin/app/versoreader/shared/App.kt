@@ -412,6 +412,7 @@ fun App(
                             onFixedPinchCommit = readerViewModel::commitFixedPinch,
                             onFixedScroll = readerViewModel::scrollFixed,
                             onFixedScrollSettle = readerViewModel::settleFixedScroll,
+                            onFixedFrame = readerViewModel::onFixedFrame,
                             onMore = readerViewModel::openMore,
                             onDirection = readerViewModel::openDirection,
                             onPageText = readerViewModel::openPageText,

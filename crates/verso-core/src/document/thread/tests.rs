@@ -184,6 +184,7 @@ fn layouts_coalesce_without_discarding_navigation() {
         pan_x: 0.0,
         pan_y: 1.0,
         scroll_delta_y,
+        travel: (0.0, 1.0),
         gap_px: 8.0,
         dark: false,
     };

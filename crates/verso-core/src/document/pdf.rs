@@ -120,6 +120,13 @@ const MAX_FIXED_STOPS: usize = 256;
 /// Maximum pages retained or composed in a Continuous fixed-page window, even
 /// for hostile PDFs with tiny 1pt pages.
 pub const MAX_CONTINUOUS_WINDOW: usize = 16;
+/// Screens of pixels one Continuous drawing may hold, and the bytes it may take
+/// on a big screen. The reader keeps a fixed number of them, so this is what
+/// bounds its memory whatever the zoom and page sizes.
+const AREA_SCREENS: usize = 2;
+const AREA_MAX_BYTES: usize = 24 << 20;
+/// The tallest Continuous drawing: more is slow or impossible as a texture.
+const AREA_MAX_HEIGHT: i32 = 8192;
 /// Vertical gap between consecutive pages in Continuous mode, in dp.
 pub const CONTINUOUS_GAP_DP: f32 = 12.0;
 
@@ -719,20 +726,232 @@ pub struct FixedPageMetrics {
     pub slot: f32,
 }
 
-/// Geometry and bounded window metadata for one rendered Continuous viewport.
+/// The buffer size of one Continuous drawing for a `w` by `h` screen at `n`
+/// bytes per pixel: the same for every zoom. Never less than a screen and a
+/// quarter, so there is always something ahead.
+pub fn area_bytes((w, h): (u32, u32), n: usize) -> usize {
+    let screen = w as usize * h as usize;
+    (screen * AREA_SCREENS).min(AREA_MAX_BYTES / n.max(1)).max(screen + screen / 4) * n
+}
+
+/// One page of a Continuous window, placed in a [`ContinuousArea`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct AreaPage {
+    pub page: usize,
+    /// Its top, in pixels from the area's first row; negative above it.
+    pub top: f32,
+    /// From this page's top to the next one's (`tall + gap`).
+    pub slot: f32,
+    /// Its size and stops; `dy` is `slot`, and `src` and `at` mean nothing.
+    pub frame: FixedFrame,
+    /// Where its drawn part lies in the area; empty when none of it does.
+    pub drawn: Rect,
+    /// How far into the page's width the drawn part starts, in pixels.
+    pub drawn_x: i32,
+}
+
+/// What one Continuous drawing holds: a stretch of consecutive pages, more
+/// than the screen shows, from one vertical origin. A *place* in it is a
+/// leading page and pan fractions (`x` of the page's horizontal travel, `y` of
+/// its slot), so showing another place only moves the drawing.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ContinuousArea {
+    pub width: i32,
+    pub height: i32,
+    /// Where on the screen the pages show.
+    pub viewport: Rect,
+    /// The drawn pages and one more at either end, in order.
+    pub pages: Vec<AreaPage>,
+    /// Nothing lies above it in the book.
+    pub starts: bool,
+    /// Nothing lies below it in the book.
+    pub ends: bool,
+    /// It holds as many pages as it may, though the book goes on.
+    pub capped: bool,
+}
+
+impl ContinuousArea {
+    pub fn page(&self, page: usize) -> Option<&AreaPage> {
+        self.pages.iter().find(|p| p.page == page)
+    }
+
+    /// The area's row at the top of the viewport for a place.
+    fn row(&self, page: usize, pan_y: f32) -> Option<f32> {
+        self.page(page).map(|p| (p.top + pan_y * p.slot).round())
+    }
+
+    /// The drawn pages showing with the viewport's top at `row`.
+    fn showing(&self, row: f32) -> impl Iterator<Item = &AreaPage> {
+        let bottom = row + self.viewport.h as f32;
+        self.pages.iter().filter(move |p| p.drawn.h > 0 && p.top < bottom && p.top + p.frame.tall > row)
+    }
+
+    /// Whether everything the viewport shows at this place is drawn.
+    pub fn covers(&self, page: usize, pan: (f32, f32)) -> bool {
+        let Some(row) = self.row(page, pan.1) else { return false };
+        let below = self.ends || self.capped || row + self.viewport.h as f32 <= self.height as f32 + 1.0;
+        row >= -1.0
+            && row <= self.height as f32
+            && below
+            && self.showing(row).filter(|p| p.frame.dx > 0.5).all(|p| {
+                let x = pan.0 * p.frame.dx;
+                x >= p.drawn_x as f32 - 1.0 && x + self.viewport.w as f32 <= (p.drawn_x + p.drawn.w) as f32 + 1.0
+            })
+    }
+
+    /// Whether to draw again for this place: it isn't covered, or less than
+    /// half of what an area has ahead is left in the direction of travel.
+    pub fn runs_out(&self, page: usize, pan: (f32, f32), travel: (f32, f32)) -> bool {
+        if !self.covers(page, pan) {
+            return true;
+        }
+        let Some(row) = self.row(page, pan.1) else { return true };
+        let (w, h) = (self.viewport.w as f32, self.viewport.h as f32);
+        let half = (self.height as f32 - h) / 2.0;
+        if travel.1 > 0.0 && !self.ends && self.height as f32 - (row + h) < half
+            || travel.1 < 0.0 && !self.starts && row < half
+        {
+            return true;
+        }
+        travel.0 != 0.0
+            && self.showing(row).filter(|p| p.frame.dx > 0.5).any(|p| {
+                let (x, half) = (pan.0 * p.frame.dx, (p.drawn.w as f32 - w) / 2.0);
+                let (left, right) = (p.drawn_x as f32, (p.drawn_x + p.drawn.w) as f32);
+                if travel.0 > 0.0 {
+                    right < p.frame.wide - 1.0 && right - (x + w) < half
+                } else {
+                    left > 1.0 && x - left < half
+                }
+            })
+    }
+}
+
+/// One Continuous drawing: the place it was drawn for, once scrolled and kept
+/// inside the book, and what it holds.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ContinuousFrame {
     pub leading: usize,
     pub pan_x: f32,
     pub pan_y: f32,
-    pub frame: FixedFrame,
-    pub viewport_h: i32,
-    pub slot_height: f32,
-    pub max_pan_y: f32,
-    pub window_lo: usize,
-    pub window_hi: usize,
-    pub window_metrics: Vec<FixedPageMetrics>,
-    pub at_end: bool,
+    pub area: ContinuousArea,
+    /// A page that couldn't be drawn, left blank, and why.
+    pub failed: Option<(usize, String)>,
+}
+
+/// How `extra` pixels split before and after the viewport: most of them ahead
+/// in the direction of `travel`, and forward when it hasn't moved yet.
+fn ahead(extra: f64, travel: f32) -> (f64, f64) {
+    let before = if travel > 0.0 {
+        extra / 8.0
+    } else if travel < 0.0 {
+        extra * 7.0 / 8.0
+    } else {
+        extra / 4.0
+    };
+    (before, extra - before)
+}
+
+/// Consecutive pages with their tops, and each one's frame and slot.
+type Placed = std::collections::VecDeque<(usize, f64, (FixedFrame, f32))>;
+
+/// Places the pages around a place in an area of at most `pixels` pixels:
+/// what the viewport shows, and more ahead in the direction of `travel`. Never
+/// more than [`MAX_CONTINUOUS_WINDOW`] pages, whatever their heights.
+/// `frame_for` gives a page's frame and slot.
+#[allow(clippy::too_many_arguments)]
+pub fn continuous_area(
+    leading: usize,
+    pan: (f32, f32),
+    travel: (f32, f32),
+    pages: usize,
+    viewport: Rect,
+    pixels: usize,
+    mut frame_for: impl FnMut(usize) -> (FixedFrame, f32),
+) -> ContinuousArea {
+    let (vw, vh) = (viewport.w.max(1), viewport.h.max(1));
+    let last = pages.max(1) - 1;
+    let leading = leading.min(last);
+    let first = frame_for(leading);
+    // Rows count from the leading page's top, until the area's own is known.
+    let view = f64::from((pan.1.clamp(0.0, 1.0) * first.1).round());
+    let view_end = view + f64::from(vh);
+    let mut window = Placed::from([(leading, 0.0, first)]);
+    // One more at either end is placed but not drawn.
+    let most = MAX_CONTINUOUS_WINDOW - 2;
+    let bottom = |w: &Placed| w.back().map_or(0.0, |(_, top, (_, slot))| top + f64::from(*slot));
+    let mut frames = |window: &mut Placed, forward: bool| {
+        if forward {
+            let (page, top) = (window.back().map_or(0, |(p, ..)| p + 1), bottom(window));
+            window.push_back((page, top, frame_for(page)));
+        } else {
+            let (page, top) = window.front().map_or((0, 0.0), |(p, top, _)| (p - 1, *top));
+            let frame = frame_for(page);
+            window.push_front((page, top - f64::from(frame.1), frame));
+        }
+    };
+    let after = |w: &Placed| w.back().is_some_and(|w| w.0 < last);
+    while after(&window) && window.len() < most && bottom(&window) < view_end {
+        frames(&mut window, true);
+    }
+    // Wider than the viewport only to have something beside it when zoomed.
+    let widest = window.iter().map(|(_, _, (f, _))| f.wide).fold(1.0, f32::max);
+    let width = if widest <= vw as f32 + 0.5 { vw } else { (widest.ceil() as i32).min(vw + vw / 4) };
+    let height = ((pixels / width as usize).min(AREA_MAX_HEIGHT as usize) as i32).max(vh);
+    let extra = f64::from(height - vh);
+    for forward in if travel.1 < 0.0 { [false, true] } else { [true, false] } {
+        while forward && after(&window) && window.len() < most && bottom(&window) < view_end + extra {
+            frames(&mut window, true);
+        }
+        while !forward && window[0].0 > 0 && window.len() < most && window[0].1 > view - extra {
+            frames(&mut window, false);
+        }
+    }
+    let highest = window[0].1.floor();
+    let (at_start, at_last) = (window[0].0 == 0, !after(&window));
+    let lowest = match window.back() {
+        Some((_, top, (frame, _))) if at_last => top + f64::from(frame.tall),
+        _ => bottom(&window),
+    }
+    .ceil();
+    let (above, _) = ahead(extra, travel.1);
+    // What one side has no pages for goes to the other.
+    let start = (view - above).floor().min(lowest - f64::from(height)).max(highest);
+    let end = (start + f64::from(height)).min(lowest);
+    let height = ((end - start) as i32).max(1);
+    if after(&window) {
+        frames(&mut window, true);
+    }
+    if window[0].0 > 0 {
+        frames(&mut window, false);
+    }
+    let place = |(page, top, (frame, slot)): (usize, f64, (FixedFrame, f32))| {
+        let top = (top - start) as f32;
+        let y = top.max(0.0).round() as i32;
+        let h = (top + frame.tall).min(height as f32).round() as i32 - y;
+        let (mut w, mut drawn_x) = ((frame.wide.round() as i32).clamp(1, width), 0);
+        if frame.dx > 0.5 {
+            w = (frame.wide.ceil() as i32).min(width.max(vw));
+            let (left, _) = ahead(f64::from(w - vw), travel.0);
+            let x = f64::from(pan.0.clamp(0.0, 1.0) * frame.dx) - left;
+            drawn_x = x.min(f64::from(frame.wide) - f64::from(w)).max(0.0).round() as i32;
+        }
+        let drawn = if h > 0 && y < height { Rect::new(0, y, w, h) } else { Rect::default() };
+        AreaPage { page, top, slot, frame, drawn, drawn_x }
+    };
+    ContinuousArea {
+        width,
+        height,
+        viewport,
+        starts: at_start && start <= highest,
+        ends: at_last && end >= lowest,
+        capped: !at_last && end >= lowest,
+        pages: window.into_iter().map(place).collect(),
+    }
+}
+
+/// The gray around Continuous pages: outside the viewport, and between pages.
+pub fn continuous_shades(invert: bool) -> (u8, u8) {
+    if invert { (0, 24) } else { (255, 236) }
 }
 
 /// Progress in basis points (`0..=10_000`) for 0-based `page` of `pages`.
@@ -856,48 +1075,6 @@ pub fn continuous_zoom_around(
     let next_x = if new_dx > 0.0 { ((content_x * scale_ratio - to.0) / new_dx).clamp(0.0, 1.0) } else { 0.0 };
     let next_y = ((content_y * scale_ratio - to.1) / new_slot).clamp(0.0, 1.0);
     (next_zoom, next_x, next_y)
-}
-
-/// Computes the bounded window `[lo..=hi]` and visible page slices `(page, top_y, metrics)`
-/// for a Continuous viewport starting at `leading` with fractional offset `pan_y`.
-/// Never exceeds [`MAX_CONTINUOUS_WINDOW`] pages regardless of book length or page heights.
-pub fn continuous_window_bounds(
-    leading: usize,
-    pan_y: f32,
-    pages: usize,
-    vh: i32,
-    mut metrics_for: impl FnMut(usize) -> FixedPageMetrics,
-) -> (usize, usize, Vec<(usize, f32, FixedPageMetrics)>) {
-    if pages == 0 || vh <= 0 {
-        return (0, 0, Vec::new());
-    }
-    let last = pages - 1;
-    let leading = leading.min(last);
-    let m0 = metrics_for(leading);
-    let clamped_y = if leading == last {
-        pan_y.clamp(0.0, continuous_max_pan_y(m0.tall, m0.slot, vh))
-    } else {
-        pan_y.clamp(0.0, 1.0)
-    };
-    let mut visible = Vec::new();
-    let mut y = -clamped_y * m0.slot;
-    let vh_f = vh as f32;
-    let max_visible = MAX_CONTINUOUS_WINDOW.saturating_sub(2).max(1);
-    let mut i = leading;
-    let mut current_metrics = Some(m0);
-    while i <= last && visible.len() < max_visible {
-        let m = current_metrics.take().unwrap_or_else(|| metrics_for(i));
-        if y >= vh_f && !visible.is_empty() {
-            break;
-        }
-        visible.push((i, y, m));
-        y += m.slot;
-        i += 1;
-    }
-    let last_visible = visible.last().map_or(leading, |v| v.0);
-    let lo = leading.saturating_sub(1);
-    let hi = (last_visible + 1).min(last).min(lo + MAX_CONTINUOUS_WINDOW - 1);
-    (lo, hi, visible)
 }
 
 /// Advances `(leading, pan_y)` vertically by `delta_y` pixels across variable
@@ -2110,10 +2287,11 @@ impl PdfDocument {
         Ok(frame)
     }
 
-    /// Renders a Continuous fixed-page viewport starting from `leading` at
-    /// fractional `(pan_x, pan_y)` (after applying any `scroll_delta_y`),
-    /// composing only the visible pages inside the bounded window `[lo..=hi]`
-    /// into `out` without mutating `self.page` or `self.part`.
+    /// Draws the pages around a place for Continuous mode, more than the
+    /// screen shows and ahead in the direction of `travel`, from the start of
+    /// `out` with rows of the area's width. The place is `leading` and `pan`
+    /// after any `scroll_delta_y`. Only the pages' own pixels are written: what
+    /// is around them is the reader's to fill. A page that fails is left blank.
     #[allow(clippy::too_many_arguments)]
     pub fn draw_fixed_continuous(
         &mut self,
@@ -2122,120 +2300,77 @@ impl PdfDocument {
         zoom_percent: u16,
         pan: (f32, f32),
         scroll_delta_y: f32,
+        travel: (f32, f32),
         gap_px: f32,
         out: &mut [u8],
-        stride: usize,
         n: usize,
         dark: bool,
     ) -> Result<ContinuousFrame> {
-        let (screen_w, screen_h) = (self.screen.0 as usize, self.screen.1 as usize);
-        ensure!(stride >= screen_w * n && out.len() >= stride * screen_h, "page buffer too small");
         let vp = (self.viewport.w, self.viewport.h);
         ensure!(vp.0 > 0 && vp.1 > 0, "empty viewport");
         let pan_x = if pan.0.is_finite() { pan.0.clamp(0.0, 1.0) } else { 0.0 };
-        let initial_pan_y = if pan.1.is_finite() { pan.1.clamp(0.0, 1.0) } else { 0.0 };
+        let pan_y = if pan.1.is_finite() { pan.1.clamp(0.0, 1.0) } else { 0.0 };
         let pages = self.pages;
-        let last = pages.saturating_sub(1);
-
+        let size_of = |doc: &mut Self, p: usize| (doc.size(p).unwrap_or((600.0, 840.0)), doc.crop(p));
         let metrics_of = |doc: &mut Self, p: usize| -> FixedPageMetrics {
-            let size = doc.size(p).unwrap_or((600.0, 840.0));
-            let crop = doc.crop(p);
+            let (size, crop) = size_of(doc, p);
             fixed_page_metrics(p, size, crop, view, zoom_percent, gap_px, vp)
         };
-
-        let (resolved_leading, resolved_pan_y, at_end) = if scroll_delta_y.is_finite() && scroll_delta_y.abs() > 0.0 {
-            let (p, py, end, _) =
-                scroll_continuous(leading, initial_pan_y, scroll_delta_y, pages, vp.1, |idx| metrics_of(self, idx));
-            (p, py, end)
-        } else {
-            let p = leading.min(last);
-            let m = metrics_of(self, p);
-            let max_y = if p == last { continuous_max_pan_y(m.tall, m.slot, vp.1) } else { 1.0 };
-            let py = initial_pan_y.clamp(0.0, max_y);
-            let end = p == last && py * m.slot >= (m.tall - vp.1 as f32).max(0.0) - 1.0;
-            (p, py, end)
-        };
-
-        let (lo, hi, visible) =
-            continuous_window_bounds(resolved_leading, resolved_pan_y, pages, vp.1, |idx| metrics_of(self, idx));
-
-        let mut window_metrics = Vec::with_capacity(hi.saturating_sub(lo) + 1);
-        for p in lo..=hi {
-            window_metrics.push(metrics_of(self, p));
-        }
-
-        // Fill screen background (outer bars in margin color, viewport in subtle gap tone).
-        let margin = if self.view.invert { 0u8 } else { 255u8 };
-        let gap_bg = if self.view.invert { 24u8 } else { 236u8 };
-        let fill_rect = |buf: &mut [u8], rx: usize, ry: usize, rw: usize, rh: usize, shade: u8| {
-            for row in buf[ry * stride..].chunks_mut(stride).take(rh) {
-                let slice = &mut row[rx * n..(rx + rw) * n];
-                if shade == 255 || n != 4 {
-                    slice.fill(shade);
-                } else {
-                    for px in slice.as_chunks_mut::<4>().0 {
-                        px[0] = shade;
-                        px[1] = shade;
-                        px[2] = shade;
-                        px[3] = 255;
-                    }
-                }
-            }
-        };
-        fill_rect(out, 0, 0, screen_w, screen_h, margin);
-        fill_rect(out, self.viewport.x as usize, self.viewport.y as usize, vp.0 as usize, vp.1 as usize, gap_bg);
+        // Also keeps a place past the last page's bottom inside the book.
+        let (leading, pan_y, ..) =
+            scroll_continuous(leading, pan_y, scroll_delta_y, pages, vp.1, |p| metrics_of(self, p));
+        let area = continuous_area(leading, (pan_x, pan_y), travel, pages, self.viewport, out.len() / n, |p| {
+            let slot = metrics_of(self, p).slot;
+            let (size, crop) = size_of(self, p);
+            let mut frame = fixed_frame(size, crop, view, zoom_percent, (0.0, 0.0), vp);
+            frame.dy = slot;
+            frame.rows = continuous_rows(slot, vp.1);
+            (frame, slot)
+        });
+        let stride = area.width as usize * n;
+        ensure!(out.len() >= stride * area.height as usize, "area buffer too small");
 
         let flip = if (dark && self.comic) ^ self.view.invert { 0xff } else { 0 };
         let clamp_i32 = |v: f64| v.round().clamp((i32::MIN / 2) as f64, (i32::MAX / 2) as f64) as i32;
-
-        for &(page_idx, top_y, m) in &visible {
-            let vis_top = top_y.max(0.0);
-            let vis_bot = (top_y + m.tall).min(vp.1 as f32);
-            if vis_bot <= vis_top {
-                continue;
-            }
-            let draw_h = (vis_bot - vis_top).round().clamp(1.0, vp.1 as f32) as i32;
-            let at_y = vis_top.round().clamp(0.0, (vp.1 - draw_h) as f32) as i32;
-            let draw_w = m.wide.round().clamp(1.0, vp.0 as f32) as i32;
-            let at_x =
-                ((vp.0 as f64 - f64::from(m.wide)) / 2.0).max(0.0).round().clamp(0.0, (vp.0 - draw_w) as f64) as i32;
-
-            let (pw, ph) = self.size(page_idx).unwrap_or((600.0, 840.0));
-            let b = self.crop(page_idx).filter(|b| b.valid()).unwrap_or(CropBox {
-                left: 0.0,
-                top: 0.0,
-                right: 1.0,
-                bottom: 1.0,
-            });
-            let (x0, y0) = (f64::from(b.left) * f64::from(pw), f64::from(b.top) * f64::from(ph));
-            let src_x = clamp_i32(x0 * f64::from(m.scale) + f64::from(pan_x) * f64::from(m.dx));
-            let src_y = clamp_i32(y0 * f64::from(m.scale) + f64::from(vis_top - top_y));
-            let src = Rect::new(src_x, src_y, draw_w, draw_h);
-
-            let x = self.viewport.x + at_x;
-            let y = self.viewport.y + at_y;
-            if x < 0
-                || y < 0
-                || x.saturating_add(draw_w) > self.screen.0 as i32
-                || y.saturating_add(draw_h) > self.screen.1 as i32
-            {
-                continue;
-            }
-            let offset = y as usize * stride + x as usize * n;
-            let images = self.pdf.render(page_idx, m.scale, src, n, out, offset, stride)?;
-            self.images.insert(page_idx, images);
+        let mut failed = None;
+        for part in area.pages.iter().filter(|p| p.drawn.h > 0) {
+            let (page, drawn, scale) = (part.page, part.drawn, part.frame.scale);
+            let ((pw, ph), crop) = size_of(self, page);
+            let (left, top) = crop.filter(|b| b.valid()).map_or((0.0, 0.0), |b| (b.left, b.top));
+            let src = Rect::new(
+                clamp_i32(f64::from(left) * f64::from(pw) * f64::from(scale)).saturating_add(part.drawn_x),
+                clamp_i32(f64::from(top) * f64::from(ph) * f64::from(scale) + f64::from(-part.top.min(0.0))),
+                drawn.w,
+                drawn.h,
+            );
+            let offset = drawn.y as usize * stride;
+            let images = self.pdf.render(page, scale, src, n, out, offset, stride);
+            let rows =
+                out[offset..].chunks_mut(stride).take(drawn.h as usize).map(|row| &mut row[..drawn.w as usize * n]);
+            let images = match images {
+                Ok(images) => images,
+                Err(e) => {
+                    rows.for_each(|line| line.fill(255));
+                    if flip != 0 && n == 4 {
+                        out[offset..].chunks_mut(stride).take(drawn.h as usize).for_each(|row| {
+                            flip_rgb(&mut row[..drawn.w as usize * n]);
+                        });
+                    }
+                    failed.get_or_insert((page, format!("{e:#}")));
+                    continue;
+                }
+            };
+            self.images.insert(page, images);
             let dither = images && n == 1;
             if self.gamma.is_none() && flip == 0 && !dither {
                 continue;
             }
-            let rows =
-                out[offset..].chunks_mut(stride).take(draw_h as usize).map(|row| &mut row[..draw_w as usize * n]);
             if dither {
                 for (row, line) in rows.enumerate() {
                     if let Some(gamma) = &self.gamma {
                         apply_table(line, 1, gamma);
                     }
-                    dither_row(line, x as usize, y as usize + row);
+                    dither_row(line, 0, drawn.y as usize + row);
                     if flip != 0 {
                         line.iter_mut().for_each(|v| *v ^= flip);
                     }
@@ -2247,30 +2382,7 @@ impl PdfDocument {
                 rows.for_each(|line| apply_table(line, n, &table));
             }
         }
-
-        let leading_metrics = metrics_of(self, resolved_leading);
-        let mut frame = self.fixed_geometry(resolved_leading, view, zoom_percent, (pan_x, resolved_pan_y))?;
-        frame.dy = leading_metrics.slot;
-        frame.rows = continuous_rows(leading_metrics.slot, vp.1);
-        let max_pan_y = if resolved_leading == last {
-            continuous_max_pan_y(leading_metrics.tall, leading_metrics.slot, vp.1)
-        } else {
-            1.0
-        };
-
-        Ok(ContinuousFrame {
-            leading: resolved_leading,
-            pan_x,
-            pan_y: resolved_pan_y,
-            frame,
-            viewport_h: vp.1,
-            slot_height: leading_metrics.slot,
-            max_pan_y,
-            window_lo: lo,
-            window_hi: hi,
-            window_metrics,
-            at_end,
-        })
+        Ok(ContinuousFrame { leading, pan_x, pan_y, area, failed })
     }
 
     fn draw_frame(
@@ -3562,25 +3674,59 @@ mod tests {
     }
 
     #[test]
-    fn continuous_window_bounds_mixed_sizes_and_serde_compat() {
+    fn an_area_holds_more_ahead_within_a_fixed_budget() {
+        let screen = (1080, 2400);
+        let viewport = Rect::new(0, 60, 1080, 2280);
+        let budget = area_bytes(screen, 4);
+        assert_eq!(budget, 1080 * 2400 * 2 * 4);
+        // A big screen's drawing is capped, but always larger than the screen.
+        assert_eq!(area_bytes((1440, 3120), 4), AREA_MAX_BYTES);
+        assert_eq!(area_bytes((3000, 2000), 4), 3000 * 2000 * 5);
+
+        let area = |sizes: &[(f32, f32)], view, zoom, page, pan, travel| {
+            continuous_area(page, pan, travel, 1000, viewport, budget / 4, |p| {
+                let size = sizes[p % sizes.len()];
+                let slot = fixed_page_metrics(p, size, None, view, zoom, 24.0, (viewport.w, viewport.h)).slot;
+                (fixed_frame(size, None, view, zoom, (0.0, 0.0), (viewport.w, viewport.h)), slot)
+            })
+        };
+        let mixed = [(600.0, 840.0), (1200.0, 400.0), (500.0, 1400.0), (600.0, 300.0)];
+        let (huge, tiny) = ([(14_400.0, 14_400.0)], [(600.0, 10.0)]);
+        let books = [&mixed[..], &huge[..], &tiny[..]];
+        for (sizes, zoom) in books.iter().flat_map(|sizes| [100, 180, 500].map(|zoom| (*sizes, zoom))) {
+            for travel in [(0.0, 0.0), (0.0, 1.0), (1.0, -1.0), (-1.0, 1.0)] {
+                for (page, pan) in [(0, (0.0, 0.0)), (500, (0.4, 0.3)), (999, (1.0, 0.0))] {
+                    let what = format!("{sizes:?} {zoom}% {travel:?} page {page}");
+                    let a = area(sizes, View::Zoom, zoom, page, pan, travel);
+                    assert!((a.width * a.height) as usize * 4 <= budget, "{what}");
+                    assert!(a.pages.len() <= MAX_CONTINUOUS_WINDOW, "{what}");
+                    assert!(a.covers(page, pan), "{what}: {a:?}");
+                    // One drawing is enough until the place moves.
+                    assert!(!a.runs_out(page, pan, travel) || a.capped, "{what}: {a:?}");
+                }
+            }
+        }
+
+        // Ahead of the travel, and again before that is used up.
+        let slot = |a: &ContinuousArea| a.page(500).unwrap().slot;
+        let down = area(&mixed, View::Width, 100, 500, (0.0, 0.0), (0.0, 1.0));
+        let up = area(&mixed, View::Width, 100, 500, (0.0, 0.0), (0.0, -1.0));
+        let extra = (down.height - viewport.h) as f32;
+        assert!((down.page(500).unwrap().top - extra / 8.0).abs() < 2.0, "{down:?}");
+        assert!((up.page(500).unwrap().top - extra * 7.0 / 8.0).abs() < 2.0, "{up:?}");
+        let at = |pixels: f32| (0.0, pixels / slot(&down));
+        assert!(!down.runs_out(500, at(extra * 0.3), (0.0, 1.0)));
+        assert!(down.runs_out(500, at(extra * 0.5), (0.0, 1.0)) && down.covers(500, at(extra * 0.5)));
+        assert!(!down.covers(500, at(extra)));
+    }
+
+    #[test]
+    fn continuous_scrolls_mixed_sizes_and_serde_compat() {
         let vp = (400, 800);
         let gap = 12.0;
         // Mixed sizes: portrait, landscape, very tall, short strip.
         let sizes = [(600.0, 840.0), (1200.0, 400.0), (500.0, 1400.0), (600.0, 300.0)];
         let metrics = |p: usize| fixed_page_metrics(p, sizes[p % sizes.len()], None, View::Width, 100, gap, vp);
-
-        // Window for a 1,000-page book stays strictly bounded (<= MAX_CONTINUOUS_WINDOW).
-        let (lo, hi, visible) = continuous_window_bounds(500, 0.25, 1000, vp.1, metrics);
-        assert_eq!(lo, 499);
-        assert!(hi >= 501 && hi - lo < MAX_CONTINUOUS_WINDOW);
-        assert!(!visible.is_empty());
-
-        // Hostile 1,000-page book of tiny 10pt-tall pages still respects MAX_CONTINUOUS_WINDOW.
-        let tiny = |p: usize| fixed_page_metrics(p, (600.0, 10.0), None, View::Width, 100, 1.0, vp);
-        let (t_lo, t_hi, t_vis) = continuous_window_bounds(100, 0.0, 1000, vp.1, tiny);
-        assert_eq!(t_lo, 99);
-        assert!(t_hi - t_lo < MAX_CONTINUOUS_WINDOW);
-        assert!(t_vis.len() <= MAX_CONTINUOUS_WINDOW);
 
         // Scrolling across mixed page sizes walks each page's own slot height and stops at end.
         let m0 = metrics(0);

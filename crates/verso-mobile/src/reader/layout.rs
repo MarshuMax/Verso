@@ -264,6 +264,7 @@ impl Session {
         self.not_forward();
         self.laying_out = true;
         self.fixed_state.clear_for_layout(true);
+        self.continuous.clear_for_layout();
         // A real layout drops previews: their replies belong to the old one.
         self.preview.clear();
         self.cache = PageCache::with_max_bytes(CACHED_PAGES * self.screen.page_bytes());
