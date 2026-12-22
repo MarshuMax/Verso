@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.DropdownMenu
@@ -52,6 +53,8 @@ private enum class AnnotationFilter { All, Highlights, Bookmarks }
 @Composable
 internal fun AnnotationsTabContent(
     ui: ReaderAnnotationUi,
+    /** The list's place, held by the sheet so picking the other tab doesn't drop it. */
+    listState: LazyListState,
     onSelect: (AnnotationItem) -> Unit,
     onEditNote: (AnnotationItem) -> Unit,
     onShare: (AnnotationItem) -> Unit,
@@ -146,6 +149,7 @@ internal fun AnnotationsTabContent(
             return@Column
         }
         LazyColumn(
+            state = listState,
             modifier = Modifier.fillMaxWidth().heightIn(max = 480.dp),
             verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {

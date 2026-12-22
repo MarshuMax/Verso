@@ -1,5 +1,7 @@
 package app.versoreader.shared.reader
 
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -19,6 +21,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyItemScope
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
@@ -48,7 +52,9 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -66,6 +72,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import app.versoreader.shared.LocalReducedMotion
+import app.versoreader.shared.SHORT_MS
+import app.versoreader.shared.STANDARD_MS
 import app.versoreader.shared.design.HighlightColorDots
 import app.versoreader.shared.design.Layout
 import app.versoreader.shared.core.AnnotationItem
@@ -86,7 +95,9 @@ import app.versoreader.shared.design.VersoIcons as DesignIcons
 import app.versoreader.shared.design.VersoControlLabel
 import app.versoreader.shared.design.VersoRange
 import app.versoreader.shared.design.VersoRow
+import app.versoreader.shared.design.VersoSwap
 import app.versoreader.shared.design.VersoToggle
+import app.versoreader.shared.design.motionMillis
 import app.versoreader.shared.design.VersoChoices
 import app.versoreader.shared.i18n.LocalStrings
 import app.versoreader.shared.i18n.tr
@@ -164,127 +175,154 @@ internal fun ReaderSheetsHost(
             }
         },
     ) {
-        when (sheet) {
-            ReaderSheet.Contents -> ContentsSheet(
-                contents = state.contents,
-                page = state.page?.page,
-                expanded = state.contentsExpanded,
-                exclusionError = state.exclusionError,
-                fixed = state.layout?.fixed == true,
-                annotations = annotations,
-                initialTab = ContentsTab.Contents,
-                onGoTo = onGoTo,
-                onEntry = onContentsEntry,
-                onGroup = onContentsGroup,
-                onLeftOut = onContentsLeftOut,
-                onHideNotes = onContentsHideNotes,
-                onAnnotationsExport = onAnnotationsExport,
-                onAnnotationSelect = onAnnotationSelect,
-                onAnnotationEditNote = onAnnotationEditNote,
-                onAnnotationShare = onAnnotationShare,
-                onAnnotationDelete = onAnnotationDelete,
-                onDismiss = onDismiss,
-            )
-            ReaderSheet.Annotations -> ContentsSheet(
-                contents = state.contents,
-                page = state.page?.page,
-                expanded = state.contentsExpanded,
-                exclusionError = state.exclusionError,
-                fixed = state.layout?.fixed == true,
-                annotations = annotations,
-                initialTab = ContentsTab.Annotations,
-                onGoTo = onGoTo,
-                onEntry = onContentsEntry,
-                onGroup = onContentsGroup,
-                onLeftOut = onContentsLeftOut,
-                onHideNotes = onContentsHideNotes,
-                onAnnotationsExport = onAnnotationsExport,
-                onAnnotationSelect = onAnnotationSelect,
-                onAnnotationEditNote = onAnnotationEditNote,
-                onAnnotationShare = onAnnotationShare,
-                onAnnotationDelete = onAnnotationDelete,
-                onDismiss = onDismiss,
-            )
-            ReaderSheet.GoTo -> GoToSheet(
-                layout = state.layout,
-                onGoToPage = onGoToPage,
-                onGoToPercent = onGoToPercent,
-                onDismiss = onDismiss,
-            )
-            ReaderSheet.Settings -> QuickSheet(
-                settings = state.settings,
-                appDark = state.appDark,
-                fixed = state.layout?.fixed == true,
-                limits = limits,
-                fonts = state.fonts,
-                publisherFonts = state.layout?.publisherFonts == true,
-                actions = quick,
-            )
-            ReaderSheet.View -> ViewSheet(
-                view = state.layout?.fixedView ?: state.settings?.fixedView ?: FixedPageView(),
-                customized = state.layout?.fixedCustomized == true,
-                settings = state.settings,
-                limits = limits,
-                onBrightnessChange = quick.onBrightnessChange,
-                onBrightnessPreview = quick.onBrightnessPreview,
-                onChange = onFixedViewChange,
-                onReset = onFixedViewReset,
-                onDismiss = onDismiss,
-            )
-            ReaderSheet.More -> MoreSheet(
-                layout = state.layout,
-                pageTextStatus = resolveAccessiblePageContent(
+        // A sheet's page opening from another (Go to, a reading setting) slides in
+        // from the end, the sheet's height following it instead of stepping; the
+        // same page again — state settling — never replays. Back takes the whole
+        // sheet away the other way, as it did.
+        val previous = remember { Previous(sheet) }
+        val direction = remember(sheet) { sheetPageStep(previous.value, sheet) }
+        SideEffect { previous.value = sheet }
+        VersoSwap(
+            target = sheet,
+            modifier = Modifier.fillMaxWidth(),
+            direction = direction,
+        ) { page ->
+            when (page) {
+                ReaderSheet.Contents -> ContentsSheet(
+                    contents = state.contents,
                     page = state.page?.page,
-                    pageText = state.pageText,
-                    fallbackRtl = state.layout?.rtl == true,
-                ).status,
-                onSelectText = onOpenSelectText,
-                onDirection = onOpenDirection,
-                onPageText = onOpenPageText,
-                onReadingSettings = onAllSettings,
-                onAppSettings = onAppSettings,
-                onDismiss = onDismiss,
-            )
-            ReaderSheet.Direction -> DirectionSheet(
-                layout = state.layout,
-                onChoose = onReadingDirection,
-                onDismiss = onDismiss,
-            )
-            ReaderSheet.PageText -> PageTextSheet(
-                content = resolveAccessiblePageContent(
+                    expanded = state.contentsExpanded,
+                    exclusionError = state.exclusionError,
+                    fixed = state.layout?.fixed == true,
+                    annotations = annotations,
+                    initialTab = ContentsTab.Contents,
+                    onGoTo = onGoTo,
+                    onEntry = onContentsEntry,
+                    onGroup = onContentsGroup,
+                    onLeftOut = onContentsLeftOut,
+                    onHideNotes = onContentsHideNotes,
+                    onAnnotationsExport = onAnnotationsExport,
+                    onAnnotationSelect = onAnnotationSelect,
+                    onAnnotationEditNote = onAnnotationEditNote,
+                    onAnnotationShare = onAnnotationShare,
+                    onAnnotationDelete = onAnnotationDelete,
+                    onDismiss = onDismiss,
+                )
+                ReaderSheet.Annotations -> ContentsSheet(
+                    contents = state.contents,
                     page = state.page?.page,
-                    pageText = state.pageText,
-                    fallbackRtl = state.layout?.rtl == true,
-                ),
-                pageLabel = state.page?.page?.label.orEmpty(),
-                onCopy = onCopyPageText,
-                onShare = onSharePageText,
-                onDismiss = onDismiss,
-            )
-            ReaderSheet.AdjustSelection -> AdjustSelectionSheet(
-                selection = annotations.selection,
-                pages = state.layout?.pages ?: 0,
-                onAdjust = onAdjustSelection,
-                onDismiss = onDismiss,
-            )
-            ReaderSheet.SelectText -> SelectTextSheet(
-                page = state.page?.page,
-                pageWords = state.pageWords,
-                rtl = state.layout?.rtl == true,
-                onSelectWord = onSelectPageWord,
-                onDismiss = onDismiss,
-            )
-            ReaderSheet.HighlightPalette -> HighlightPaletteSheet(
-                palette = annotations.palette,
-                canSave = annotations.selection?.canSave == true,
-                onStyle = onPaletteStyle,
-                onColor = onPaletteColor,
-                onSave = onPaletteSave,
-                onDismiss = onDismiss,
-            )
+                    expanded = state.contentsExpanded,
+                    exclusionError = state.exclusionError,
+                    fixed = state.layout?.fixed == true,
+                    annotations = annotations,
+                    initialTab = ContentsTab.Annotations,
+                    onGoTo = onGoTo,
+                    onEntry = onContentsEntry,
+                    onGroup = onContentsGroup,
+                    onLeftOut = onContentsLeftOut,
+                    onHideNotes = onContentsHideNotes,
+                    onAnnotationsExport = onAnnotationsExport,
+                    onAnnotationSelect = onAnnotationSelect,
+                    onAnnotationEditNote = onAnnotationEditNote,
+                    onAnnotationShare = onAnnotationShare,
+                    onAnnotationDelete = onAnnotationDelete,
+                    onDismiss = onDismiss,
+                )
+                ReaderSheet.GoTo -> GoToSheet(
+                    layout = state.layout,
+                    onGoToPage = onGoToPage,
+                    onGoToPercent = onGoToPercent,
+                    onDismiss = onDismiss,
+                )
+                ReaderSheet.Settings -> QuickSheet(
+                    settings = state.settings,
+                    appDark = state.appDark,
+                    fixed = state.layout?.fixed == true,
+                    limits = limits,
+                    fonts = state.fonts,
+                    publisherFonts = state.layout?.publisherFonts == true,
+                    actions = quick,
+                )
+                ReaderSheet.View -> ViewSheet(
+                    view = state.layout?.fixedView ?: state.settings?.fixedView ?: FixedPageView(),
+                    customized = state.layout?.fixedCustomized == true,
+                    settings = state.settings,
+                    limits = limits,
+                    onBrightnessChange = quick.onBrightnessChange,
+                    onBrightnessPreview = quick.onBrightnessPreview,
+                    onChange = onFixedViewChange,
+                    onReset = onFixedViewReset,
+                    onDismiss = onDismiss,
+                )
+                ReaderSheet.More -> MoreSheet(
+                    layout = state.layout,
+                    pageTextStatus = resolveAccessiblePageContent(
+                        page = state.page?.page,
+                        pageText = state.pageText,
+                        fallbackRtl = state.layout?.rtl == true,
+                    ).status,
+                    onSelectText = onOpenSelectText,
+                    onDirection = onOpenDirection,
+                    onPageText = onOpenPageText,
+                    onReadingSettings = onAllSettings,
+                    onAppSettings = onAppSettings,
+                    onDismiss = onDismiss,
+                )
+                ReaderSheet.Direction -> DirectionSheet(
+                    layout = state.layout,
+                    onChoose = onReadingDirection,
+                    onDismiss = onDismiss,
+                )
+                ReaderSheet.PageText -> PageTextSheet(
+                    content = resolveAccessiblePageContent(
+                        page = state.page?.page,
+                        pageText = state.pageText,
+                        fallbackRtl = state.layout?.rtl == true,
+                    ),
+                    pageLabel = state.page?.page?.label.orEmpty(),
+                    onCopy = onCopyPageText,
+                    onShare = onSharePageText,
+                    onDismiss = onDismiss,
+                )
+                ReaderSheet.AdjustSelection -> AdjustSelectionSheet(
+                    selection = annotations.selection,
+                    pages = state.layout?.pages ?: 0,
+                    onAdjust = onAdjustSelection,
+                    onDismiss = onDismiss,
+                )
+                ReaderSheet.SelectText -> SelectTextSheet(
+                    page = state.page?.page,
+                    pageWords = state.pageWords,
+                    rtl = state.layout?.rtl == true,
+                    onSelectWord = onSelectPageWord,
+                    onDismiss = onDismiss,
+                )
+                ReaderSheet.HighlightPalette -> HighlightPaletteSheet(
+                    palette = annotations.palette,
+                    canSave = annotations.selection?.canSave == true,
+                    onStyle = onPaletteStyle,
+                    onColor = onPaletteColor,
+                    onSave = onPaletteSave,
+                    onDismiss = onDismiss,
+                )
+            }
         }
     }
 }
+
+/** The sheet's page as it sits in the stack: a page opened from another is one deeper. */
+private fun sheetPageDepth(sheet: ReaderSheet): Int = when (sheet) {
+    ReaderSheet.GoTo, ReaderSheet.Direction, ReaderSheet.PageText,
+    ReaderSheet.SelectText, ReaderSheet.AdjustSelection -> 1
+    else -> 0
+}
+
+/** Which side a new page comes in from: +1 for a deeper page, -1 back, 0 for the same depth. */
+internal fun sheetPageStep(from: ReaderSheet, to: ReaderSheet): Int =
+    (sheetPageDepth(to) - sheetPageDepth(from)).coerceIn(-1, 1)
+
+/** The value a swap last showed, so a new one can come in from its own side. */
+private class Previous<T>(var value: T)
 
 /**
  * The highlight palette (a hold on Highlight): five colours and three
@@ -377,6 +415,24 @@ private fun ContentsSheet(
     onDismiss: () -> Unit,
 ) {
     var tab by remember(initialTab) { mutableStateOf(initialTab) }
+    // Each tab's list keeps its place across a pick; the sheet's height follows
+    // the swap below instead of stepping between the two pages.
+    // Keyed so a list that loads after the sheet opens still starts at the entry being read.
+    val contentsList = key(contents?.entries.isNullOrEmpty()) {
+        rememberLazyListState(
+            initialFirstVisibleItemIndex = contentsStartRow(
+                contents?.entries.orEmpty(),
+                expanded,
+                contentsCurrentIndex(contents, page),
+            ),
+        )
+    }
+    val annotationsList = rememberLazyListState()
+    // A picked tab comes in from its own side: the tab to the end slides in from
+    // the end, the one to the start from the start.
+    val previous = remember { Previous(tab) }
+    val direction = remember(tab) { (tab.ordinal - previous.value.ordinal).coerceIn(-1, 1) }
+    SideEffect { previous.value = tab }
     val canExport = annotations.annotations?.canExport == true && !annotations.exporting
     Column(
         modifier = Modifier
@@ -418,25 +474,33 @@ private fun ContentsSheet(
                 Icon(VersoIcons.Close, contentDescription = tr("common-close"))
             }
         }
-        when (tab) {
-            ContentsTab.Contents -> ContentsTabContent(
-                contents = contents,
-                page = page,
-                expanded = expanded,
-                exclusionError = exclusionError,
-                fixed = fixed,
-                onEntry = onEntry,
-                onGroup = onGroup,
-                onLeftOut = onLeftOut,
-                onHideNotes = onHideNotes,
-            )
-            ContentsTab.Annotations -> AnnotationsTabContent(
-                ui = annotations,
-                onSelect = onAnnotationSelect,
-                onEditNote = onAnnotationEditNote,
-                onShare = onAnnotationShare,
-                onDelete = onAnnotationDelete,
-            )
+        VersoSwap(
+            target = tab,
+            modifier = Modifier.fillMaxWidth(),
+            direction = direction,
+        ) { shown ->
+            when (shown) {
+                ContentsTab.Contents -> ContentsTabContent(
+                    contents = contents,
+                    page = page,
+                    expanded = expanded,
+                    exclusionError = exclusionError,
+                    fixed = fixed,
+                    listState = contentsList,
+                    onEntry = onEntry,
+                    onGroup = onGroup,
+                    onLeftOut = onLeftOut,
+                    onHideNotes = onHideNotes,
+                )
+                ContentsTab.Annotations -> AnnotationsTabContent(
+                    ui = annotations,
+                    listState = annotationsList,
+                    onSelect = onAnnotationSelect,
+                    onEditNote = onAnnotationEditNote,
+                    onShare = onAnnotationShare,
+                    onDelete = onAnnotationDelete,
+                )
+            }
         }
     }
 }
@@ -448,19 +512,22 @@ private fun ContentsTabContent(
     expanded: Set<Int>,
     exclusionError: ReaderExclusionError?,
     fixed: Boolean,
+    /** The list's place, held by the sheet so picking the other tab doesn't drop it. */
+    listState: LazyListState,
     onEntry: (ContentsEntry) -> Unit,
     onGroup: (Int) -> Unit,
     onLeftOut: (ContentsEntry, Boolean) -> Unit,
     onHideNotes: (Boolean) -> Unit,
 ) {
     val entries = contents?.entries.orEmpty()
-    val currentIndex = remember(contents, page) {
-        if (contents == null || page == null || contents.generation != page.generation) {
-            null
-        } else {
-            contents.entries.indexOfLast { it.page <= page.page }.takeIf { it >= 0 }
-        }
-    }
+    val currentIndex = remember(contents, page) { contentsCurrentIndex(contents, page) }
+    // A fold or unfold fades the rows it adds or drops and shifts the ones below.
+    // Reduced motion leaves them off entirely: a zero-length spec still keeps the
+    // dropped row drawn while its fade runs.
+    val reducedMotion = LocalReducedMotion.current
+    val rowMotion = motionMillis(reducedMotion, STANDARD_MS) > 0
+    val fadeMs = motionMillis(reducedMotion, SHORT_MS)
+    val shiftMs = motionMillis(reducedMotion, STANDARD_MS)
     val pending = contents == null || contents.pending
     if (exclusionError != null) {
         val spec = readerExclusionSpec(exclusionError)
@@ -490,49 +557,64 @@ private fun ContentsTabContent(
             )
         }
     } else {
-        val listState = rememberLazyListState(
-            initialFirstVisibleItemIndex = contentsStartRow(entries, expanded, currentIndex),
-        )
+        // Every row takes it, or the ones without would jump ahead of the rest.
+        fun LazyItemScope.moving(): Modifier = if (rowMotion) {
+            Modifier.animateItem(
+                fadeInSpec = tween(fadeMs),
+                placementSpec = tween(shiftMs),
+                fadeOutSpec = tween(fadeMs),
+            )
+        } else {
+            Modifier
+        }
         LazyColumn(
             state = listState,
-            modifier = Modifier.fillMaxWidth().heightIn(max = 480.dp),
+            // The sheet's height follows a fold, and the leaving rows are clipped
+            // to it rather than drawn over the note below.
+            modifier = Modifier.fillMaxWidth()
+                .then(if (rowMotion) Modifier.animateContentSize(tween(shiftMs)) else Modifier)
+                .heightIn(max = 480.dp),
             verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
             items(visibleContentsRows(entries, expanded), key = { it }) { index ->
                 val entry = entries[index]
-                if (entry.parent == null) {
-                    HorizontalDivider(
-                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
+                Column(modifier = moving()) {
+                    if (entry.parent == null) {
+                        HorizontalDivider(
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
+                        )
+                    }
+                    ContentsEntryRow(
+                        entry = entry,
+                        depth = contentsDepth(entries, index),
+                        open = index in expanded,
+                        current = index == currentIndex,
+                        currentInside = currentIndex != null && contentsInside(entries, index, currentIndex),
+                        muted = !contentsRowCounted(entries, index),
+                        canExclude = contentsOffersExclusions(contents, fixed),
+                        onEntry = onEntry,
+                        onGroup = { onGroup(index) },
+                        onLeftOut = onLeftOut,
                     )
                 }
-                ContentsEntryRow(
-                    entry = entry,
-                    depth = contentsDepth(entries, index),
-                    open = index in expanded,
-                    current = index == currentIndex,
-                    currentInside = currentIndex != null && contentsInside(entries, index, currentIndex),
-                    muted = !contentsRowCounted(entries, index),
-                    canExclude = contentsOffersExclusions(contents, fixed),
-                    onEntry = onEntry,
-                    onGroup = { onGroup(index) },
-                    onLeftOut = onLeftOut,
-                )
             }
             if (contentsShowsNotesSwitch(contents, fixed)) {
-                item {
-                    ContentsNotesSwitch(
-                        checked = contents?.hideNotes == true,
-                        onCheckedChange = onHideNotes,
-                    )
+                item(key = "notes-switch") {
+                    Box(moving()) {
+                        ContentsNotesSwitch(
+                            checked = contents?.hideNotes == true,
+                            onCheckedChange = onHideNotes,
+                        )
+                    }
                 }
             }
             if (!fixed) {
-                item {
+                item(key = "counted") {
                     Text(
                         text = tr("reader-contents-counted", (contents?.mainPages ?: 0).toLong()),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(start = 8.dp, end = 8.dp, top = 10.dp, bottom = 6.dp),
+                        modifier = moving().padding(start = 8.dp, end = 8.dp, top = 10.dp, bottom = 6.dp),
                     )
                 }
             }
@@ -564,6 +646,12 @@ internal fun visibleContentsRows(entries: List<ContentsEntry>, expanded: Set<Int
         if (visible) shown += index
     }
     return shown
+}
+
+/** The entry being read in [contents], or null when they don't match [page]'s layout. */
+internal fun contentsCurrentIndex(contents: ReaderContents?, page: ReaderPage?): Int? {
+    if (contents == null || page == null || contents.generation != page.generation) return null
+    return contents.entries.indexOfLast { it.page <= page.page }.takeIf { it >= 0 }
 }
 
 /** The row the list opens at: the entry being read, with two rows above it for context. */
