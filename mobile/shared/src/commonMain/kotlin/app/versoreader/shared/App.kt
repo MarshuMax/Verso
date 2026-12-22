@@ -329,6 +329,7 @@ fun App(
                     val availableFonts by settingsViewModel.fonts.collectAsState()
                     val textLimits by settingsViewModel.limits.collectAsState()
                     val textDraft by settingsViewModel.textDraft.collectAsState()
+                    val marginDraft by settingsViewModel.marginDraft.collectAsState()
                     val readerLimits by readerViewModel.limits.collectAsState()
                     LaunchedEffect(settingsNotice?.id) {
                         val notice = settingsNotice ?: return@LaunchedEffect
@@ -1058,6 +1059,7 @@ fun App(
                                                                 title = layout.title,
                                                                 authors = layout.authors,
                                                                 rtl = layout.rtl,
+                                                                fixed = layout.fixed,
                                                             )
                                                         }
                                                     } else {
@@ -1067,6 +1069,7 @@ fun App(
                                                     appDark = dark,
                                                     limits = textLimits,
                                                     textDraft = textDraft,
+                                                    marginDraft = marginDraft,
                                                     textPreview = readerState.layout?.let { layout ->
                                                         if (
                                                             settingsOrigin.fromReader &&

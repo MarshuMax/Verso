@@ -945,6 +945,32 @@ class SettingsViewModelTest {
     }
 
     @Test
+    fun aMarginSliderMoveSavesOnceSoTheBookIsLaidOutOnce() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val settings = SettingsViewModel(core)
+        settings.openPage(SettingsPage.PageLayout)
+        advanceUntilIdle()
+        val sides = core.phoneSettings.pageLayout.marginsSides
+        val saves = core.settingsUpdates.size
+        listOf(8, 12, 15).forEach { settings.previewTextRange(SettingIds.MarginSides, it) }
+        advanceUntilIdle()
+        assertEquals(saves, core.settingsUpdates.size, "a moving slider saves nothing, so nothing is laid out")
+        assertEquals(15, settings.marginDraft.value?.marginsSides)
+        assertEquals(sides, core.phoneSettings.pageLayout.marginsSides)
+
+        settings.onRange(SettingIds.MarginSides, 15)
+        advanceUntilIdle()
+        assertEquals(saves + 1, core.settingsUpdates.size)
+        assertEquals(15, core.phoneSettings.pageLayout.marginsSides)
+        assertNull(settings.marginDraft.value)
+
+        settings.previewTextRange(SettingIds.MarginTop, 9)
+        settings.close()
+        assertNull(settings.marginDraft.value, "leaving drops a drag")
+        settings.viewModelScope.cancel()
+    }
+
+    @Test
     fun resetReadingSettingsOffersUndoAndTheLiveReaderFollows() = runTest(dispatcher) {
         val core = FakeVersoCore()
         val settings = SettingsViewModel(core)

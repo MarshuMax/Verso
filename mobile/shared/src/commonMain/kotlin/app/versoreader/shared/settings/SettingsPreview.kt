@@ -52,6 +52,27 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.wrapContentHeight
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.TextUnit
+import app.versoreader.shared.core.PageLayoutSettings
+import app.versoreader.shared.core.ProgressLineMode
+import app.versoreader.shared.reader.FURNITURE_TEXT_HALF_DP
+import app.versoreader.shared.reader.furniturePlacement
+import app.versoreader.shared.reader.MM_TO_DP
+import app.versoreader.shared.reader.BAR_MM
+import app.versoreader.shared.reader.BAR_PAD_MM
+import kotlin.math.roundToInt
 import app.versoreader.shared.core.BookFont
 import app.versoreader.shared.core.HighlightStyle
 import app.versoreader.shared.core.ParagraphsMode
@@ -76,6 +97,8 @@ data class PageLayoutPreviewData(
     val title: String,
     val authors: String,
     val rtl: Boolean = false,
+    /** A PDF or comic, which the text margins don't move. */
+    val fixed: Boolean = false,
 )
 
 /**
@@ -95,6 +118,7 @@ private fun PreviewCard(
     minHeight: androidx.compose.ui.unit.Dp,
     /** The reading brightness's black layer over the card. */
     dim: Float = 0f,
+    padding: androidx.compose.ui.unit.Dp = 6.dp,
     content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit,
 ) {
     Column(
@@ -108,30 +132,52 @@ private fun PreviewCard(
             }
             .background(background)
             .border(1.dp, border, RoundedCornerShape(18.dp))
-            .padding(vertical = 6.dp),
+            .padding(vertical = padding),
         verticalArrangement = Arrangement.spacedBy(4.dp),
         content = content,
     )
 }
 
+/** The last page the Page layout preview drew, and the layout it was laid out with. */
+private class DrawnPage {
+    var bitmap: ImageBitmap? = null
+    var layout: PageLayoutSettings? = null
+}
+
+/** The margins the engine lays text out with: a side with a bar or line keeps room for it (core `text_margins`). */
+private fun PageLayoutSettings.textMargins(): Triple<Int, Int, Int> {
+    val topTaken = top.on || progress == ProgressLineMode.Top
+    val bottomTaken = bottom.on || progress == ProgressLineMode.Bottom
+    return Triple(
+        marginsSides,
+        if (topTaken) maxOf(marginsTop, BAR_PAD_MM) else marginsTop,
+        if (bottomTaken) maxOf(marginsBottom, BAR_PAD_MM) else marginsBottom,
+    )
+}
+
 /**
- * The single live Page layout preview. It shows the open book's current page
- * and real values when [preview] is present, or a paper-coloured placeholder
- * with line bars and the selected fields' names otherwise.
+ * The Page layout page's pinned preview: the top of the open page, or the
+ * sample text without a book, at near its real size, with the header over it
+ * and the bottom margin, footer and bar under it. While a margin slider moves
+ * ([draft]), the page already drawn is only shifted and cropped; its new
+ * layout comes when the slider is let go.
  */
 @Composable
 internal fun PageLayoutPreview(
     settings: PhoneSettings,
+    draft: PageLayoutSettings?,
     preview: PageLayoutPreviewData?,
+    fonts: List<BookFont>,
     appDark: Boolean,
     clockText: String,
     batteryPercent: Int?,
     modifier: Modifier = Modifier,
 ) {
     val strings = LocalStrings.current
+    val layout = draft ?: settings.pageLayout
+    val shown = settings.copy(pageLayout = layout)
     val paper = preview?.paper ?: settings.readingTheme(appDark)
     val colors = paperPreviewColors(paper)
-    val background = colors.background
     val ink = colors.text
     val chrome = preview?.chrome
     val fieldText = { field: ReaderBarField ->
@@ -148,113 +194,186 @@ internal fun PageLayoutPreview(
             )
         }
     }
-    val rtl = preview?.rtl ?: false
-    val marginShare = settings.pageLayout.marginsSides / 100f
+    // A relayout leaves the preview without a page for a moment: keep the old one, moved.
+    val drawn = remember { DrawnPage() }
+    preview?.bitmap?.let {
+        if (it !== drawn.bitmap) {
+            drawn.bitmap = it
+            drawn.layout = settings.pageLayout
+        }
+    }
+    val bitmap = drawn.bitmap.takeIf { preview != null }
+    val fixed = preview?.fixed == true
+    val window = LocalWindowInfo.current.containerDpSize
+    val height = (window.height * 0.3f).coerceIn(140.dp, 260.dp)
     BoxWithConstraints(modifier.fillMaxWidth().padding(top = 4.dp, bottom = 4.dp)) {
-        val marginPad = maxWidth * marginShare
-        val headerPad = maxWidth * 0.06f
-        val wide = maxWidth >= 560.dp
-        PreviewCard(background, ink.copy(alpha = 0.16f), 136.dp) {
-            val header = settings.headerField
-            val headerText = fieldText(header)
-            if (headerText.isNotEmpty()) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = headerPad)
-                        .heightIn(min = 24.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = headerText,
-                        color = ink,
-                        fontSize = 12.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
-            }
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = marginPad)
-                    .height(66.dp),
-                contentAlignment = Alignment.Center,
+        val density = LocalDensity.current
+        val pageWidth = bitmap?.let { with(density) { it.width.toDp() } } ?: window.width
+        val scale = (maxWidth / pageWidth).coerceAtMost(1f)
+        PreviewCard(colors.background, ink.copy(alpha = 0.16f), 0.dp, dimAlpha(settings.brightness), padding = 0.dp) {
+            // Everything inside is sized as on the reader's page, then scaled with it.
+            CompositionLocalProvider(
+                LocalDensity provides Density(density.density * scale, density.fontScale),
+                LocalLayoutDirection provides LayoutDirection.Ltr,
             ) {
-                if (preview?.bitmap != null) {
-                    Image(
-                        bitmap = preview.bitmap,
-                        contentDescription = null,
-                        contentScale = ContentScale.Fit,
-                        modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(4.dp)),
-                    )
-                } else {
-                    PlaceholderLines(
-                        color = ink.copy(alpha = 0.16f),
-                        twoColumns = settings.pageLayout.twoPages && wide,
-                    )
-                }
-            }
-            val leftText = fieldText(settings.footerLeftField)
-            val rightText = fieldText(settings.footerRightField)
-            if (leftText.isNotEmpty() || rightText.isNotEmpty()) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = marginPad)
-                        .heightIn(min = 24.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = leftText,
-                        color = ink,
-                        fontSize = 12.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
-                    )
-                    Text(
-                        text = rightText,
-                        color = ink,
-                        fontSize = 12.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        textAlign = androidx.compose.ui.text.style.TextAlign.End,
-                        modifier = Modifier.weight(1f),
-                    )
-                }
-            }
-            val style = settings.progressBarStyle
-            if (style != ProgressBarStyle.Off) {
-                val book = settings.progressScope == ProgressScope.Book
-                val fraction = if (chrome != null) {
-                    (if (book) chrome.bookProgress else chrome.chapterProgress) / 10_000f
-                } else {
-                    (if (book) PREVIEW_BOOK_PROGRESS else PREVIEW_CHAPTER_PROGRESS) / 10_000f
-                }.coerceIn(0f, 1f)
-                val ticks = if (chrome != null) chrome.ticks else PREVIEW_TICKS
-                val showTicks = book && style == ProgressBarStyle.Chapters
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = marginPad)
-                        .height(24.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    ProgressTrack(
-                        fraction = fraction,
-                        ticks = if (showTicks) ticks else emptyList(),
-                        trackColor = ink.copy(alpha = 0.18f),
-                        fillColor = ink.copy(alpha = 0.78f),
-                        rtl = rtl,
-                    )
+                val pageDensity = LocalDensity.current
+                val place = furniturePlacement(layout, fixed)
+                val textSize = (12f * pageDensity.fontScale.coerceAtMost(1.3f) / pageDensity.fontScale).sp
+                val lineHeight = with(pageDensity) { (FURNITURE_TEXT_HALF_DP * 2f).dp.toSp() }
+                val total = height / scale
+                Column(Modifier.fillMaxWidth().height(total)) {
+                    Box(Modifier.fillMaxWidth().weight(1f).clipToBounds()) {
+                        PreviewPage(shown, preview, bitmap, drawn.layout, fonts, ink, colors.background)
+                        val headerText = fieldText(shown.headerField)
+                        if (headerText.isNotEmpty()) {
+                            Box(
+                                Modifier
+                                    .align(Alignment.TopCenter)
+                                    .fillMaxWidth()
+                                    .padding(horizontal = place.side.dp)
+                                    .height((place.headerCenter * 2f).dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                FurnitureText(headerText, ink, textSize, lineHeight, TextAlign.Center, Modifier.fillMaxWidth())
+                            }
+                        }
+                    }
+                    Box(Modifier.fillMaxWidth().height(minOf(place.footerRoom.dp, total * 0.6f))) {
+                        val style = shown.progressBarStyle
+                        if (style != ProgressBarStyle.Off) {
+                            val book = settings.progressScope == ProgressScope.Book
+                            val fraction = if (chrome != null) {
+                                if (book) chrome.bookProgress else chrome.chapterProgress
+                            } else {
+                                if (book) PREVIEW_BOOK_PROGRESS else PREVIEW_CHAPTER_PROGRESS
+                            }
+                            val ticks = chrome?.ticks ?: PREVIEW_TICKS
+                            Box(
+                                Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .fillMaxWidth()
+                                    .padding(horizontal = place.side.dp)
+                                    .height((place.lineCenter * 2f).dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                ProgressTrack(
+                                    fraction = fraction / 10_000f,
+                                    ticks = if (book && style == ProgressBarStyle.Chapters) ticks else emptyList(),
+                                    trackColor = ink.copy(alpha = 0.18f),
+                                    fillColor = ink.copy(alpha = 0.80f),
+                                    rtl = preview?.rtl ?: false,
+                                )
+                            }
+                        }
+                        val leftText = fieldText(shown.footerLeftField)
+                        val rightText = fieldText(shown.footerRightField)
+                        if (leftText.isNotEmpty() || rightText.isNotEmpty()) {
+                            Row(
+                                Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .fillMaxWidth()
+                                    .padding(
+                                        start = place.side.dp,
+                                        end = place.side.dp,
+                                        bottom = (place.footerCenter - FURNITURE_TEXT_HALF_DP).coerceAtLeast(0f).dp,
+                                    )
+                                    .height((FURNITURE_TEXT_HALF_DP * 2f).dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                FurnitureText(leftText, ink, textSize, lineHeight, TextAlign.Start, Modifier.weight(1f))
+                                FurnitureText(rightText, ink, textSize, lineHeight, TextAlign.End, Modifier.weight(1f))
+                            }
+                        }
+                    }
                 }
             }
         }
     }
+}
+
+@Composable
+private fun FurnitureText(
+    text: String,
+    ink: Color,
+    size: TextUnit,
+    lineHeight: TextUnit,
+    align: TextAlign,
+    modifier: Modifier,
+) {
+    Text(
+        text = text,
+        color = ink.copy(alpha = 0.75f),
+        fontSize = size,
+        lineHeight = lineHeight,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        textAlign = align,
+        modifier = modifier,
+    )
+}
+
+/** The page itself, above the footer's room: the open book's, moved by a margin change, or the sample. */
+@Composable
+private fun BoxScope.PreviewPage(
+    settings: PhoneSettings,
+    preview: PageLayoutPreviewData?,
+    bitmap: ImageBitmap?,
+    drawnLayout: PageLayoutSettings?,
+    fonts: List<BookFont>,
+    ink: Color,
+    background: Color,
+) {
+    val (sides, top, _) = settings.pageLayout.textMargins()
+    // The sample has no engine to keep the header's room under the margin.
+    val headerRoom = if (settings.pageLayout.top.on) BAR_MM else 0f
+    val margins = PaddingValues(
+        start = (sides * MM_TO_DP).dp,
+        end = (sides * MM_TO_DP).dp,
+        top = ((top + headerRoom) * MM_TO_DP).dp,
+    )
+    when {
+        bitmap != null -> {
+            // PDFs and comics ignore the text margins.
+            val drawnMargins = drawnLayout?.textMargins()?.takeIf { preview?.fixed != true }
+            Canvas(Modifier.fillMaxSize()) {
+                val mm = MM_TO_DP.dp.toPx()
+                val pageSize = IntSize(size.width.roundToInt(), (bitmap.height * size.width / bitmap.width).roundToInt())
+                val dx = drawnMargins?.let { (sides - it.first) * mm } ?: 0f
+                val dy = drawnMargins?.let { (top - it.second) * mm } ?: 0f
+                if (dx == 0f && dy == 0f) {
+                    drawImage(bitmap, dstSize = pageSize)
+                } else {
+                    clipRect(left = sides * mm, top = top * mm, right = size.width - sides * mm) {
+                        translate(dx, dy) { drawImage(bitmap, dstSize = pageSize) }
+                    }
+                }
+            }
+        }
+        preview != null -> PlaceholderLines(ink.copy(alpha = 0.16f))
+        else -> {
+            val columns = if (settings.pageLayout.twoPages && LocalWindowInfo.current.containerDpSize.let {
+                    it.width > it.height && it.width >= 560.dp
+                }
+            ) {
+                2
+            } else {
+                1
+            }
+            Row(Modifier.fillMaxSize()) {
+                repeat(columns) {
+                    TextSample(settings.typography, ink, fonts, Modifier.weight(1f).fillMaxHeight(), margins, scrolls = false)
+                }
+            }
+        }
+    }
+    // The page is cut here: fade it out rather than slice a line in half.
+    Box(
+        Modifier
+            .align(Alignment.BottomCenter)
+            .fillMaxWidth()
+            .height(16.dp)
+            .background(Brush.verticalGradient(listOf(background.copy(alpha = 0f), background))),
+    )
 }
 
 /**
@@ -318,6 +437,8 @@ private fun TextSample(
     ink: Color,
     fonts: List<BookFont>,
     modifier: Modifier = Modifier,
+    padding: PaddingValues = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+    scrolls: Boolean = true,
 ) {
     val strings = LocalStrings.current
     val family = rememberBookFontFamily(fonts.firstOrNull { it.name == effectiveTypeface(typography.font, false) })
@@ -339,8 +460,14 @@ private fun TextSample(
     val gap = if (spaced) sizeDp * (typography.paragraphSpacing / 100f) else 0.dp
     Column(
         modifier = modifier
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 14.dp, vertical = 10.dp),
+            .then(
+                if (scrolls) {
+                    Modifier.verticalScroll(rememberScrollState())
+                } else {
+                    Modifier.wrapContentHeight(Alignment.Top, unbounded = true)
+                },
+            )
+            .padding(padding),
         verticalArrangement = Arrangement.spacedBy(gap),
     ) {
         Text(

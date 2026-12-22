@@ -50,15 +50,15 @@ import app.versoreader.shared.settings.progressBarStyle
 import app.versoreader.shared.settings.readerBarText
 
 /** Millimetres to density-independent pixels at the baseline 160 dp per inch. */
-private const val MM_TO_DP = 160f / 25.4f
+internal const val MM_TO_DP = 160f / 25.4f
 
 /** Millimetres the engine keeps for a bar and for a progress line without and with chapter marks (core `page_layout`). */
-private const val BAR_MM = 3f
+internal const val BAR_MM = 3f
 private const val LINE_MM = 0.5f
 private const val TICK_MM = 1.2f
 
 /** The least margin the engine keeps around a bar or progress line (core `BAR_PAD_MM`), and all PDFs and comics get. */
-private const val BAR_PAD_MM = 2
+internal const val BAR_PAD_MM = 2
 
 /** The side margin the furniture has on PDFs and comics, instead of the reader's. */
 private const val FIXED_SIDE_MM = 3

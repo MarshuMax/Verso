@@ -16,6 +16,7 @@ import app.versoreader.shared.core.FixedPageView
 import app.versoreader.shared.core.HighlightColor
 import app.versoreader.shared.core.HighlightStyle
 import app.versoreader.shared.core.LanguagePlatform
+import app.versoreader.shared.core.PageLayoutSettings
 import app.versoreader.shared.core.PageNumberSource
 import app.versoreader.shared.core.ParagraphsMode
 import app.versoreader.shared.core.PhoneSettings
@@ -93,6 +94,10 @@ class SettingsViewModel(
     /** The unsaved text settings while a Text range is dragged; null otherwise. */
     private val _textDraft = MutableStateFlow<TextDraft?>(null)
     val textDraft: StateFlow<TextDraft?> = _textDraft.asStateFlow()
+
+    private val _marginDraft = MutableStateFlow<PageLayoutSettings?>(null)
+    /** The page layout a margin slider is being dragged to, not yet saved. */
+    val marginDraft: StateFlow<PageLayoutSettings?> = _marginDraft.asStateFlow()
 
     /** The last reset, for the Undo notice over Settings; null once it was shown. */
     private val _notice = MutableStateFlow<SettingsNotice?>(null)
@@ -250,6 +255,7 @@ class SettingsViewModel(
 
     fun close() {
         endTextPreview()
+        _marginDraft.value = null
         stack.clear()
         origin = SettingsOrigin()
         _state.value = SettingsUiState()
@@ -377,12 +383,20 @@ class SettingsViewModel(
 
     /**
      * A range drag on the Text page: the pinned preview shows the passage with
-     * [value] without saving. The value is saved when the drag ends.
+     * [value] without saving. A margin drag on Page layout only moves that
+     * page's preview. The value is saved when the drag ends.
      */
     fun previewTextRange(rowId: String, value: Int) {
         // A drag step can still arrive while the page is closing.
-        if (_state.value.page != SettingsPage.Text) return
+        val page = _state.value.page
+        if (page != SettingsPage.Text && page != SettingsPage.PageLayout) return
         val current = store.settings.value ?: return
+        if (page == SettingsPage.PageLayout) {
+            // Only the margin sliders preview here; the fixed-page ones don't.
+            val moved = current.withMargin(rowId, value)
+            _marginDraft.value = moved.pageLayout.takeIf { moved != current }
+            return
+        }
         val updated = current.withTextRange(rowId, value) ?: return
         _textDraft.value = TextDraft(updated.typography, updated.brightness)
         // Brightness isn't typography: the preview image stays as it is.
@@ -405,8 +419,15 @@ class SettingsViewModel(
             SettingIds.FixedTrimTop -> return setFixedView { it.copy(cropTop = value.coerceIn(0, 24)) }.let {}
             SettingIds.FixedTrimBottom -> return setFixedView { it.copy(cropBottom = value.coerceIn(0, 24)) }.let {}
             SettingIds.FixedContrast -> return setFixedView { it.copy(contrast = value.coerceIn(60, 180)) }.let {}
-            SettingIds.MarginSides, SettingIds.MarginTop, SettingIds.MarginBottom ->
-                return edit { it.withMargin(rowId, value) }
+            SettingIds.MarginSides, SettingIds.MarginTop, SettingIds.MarginBottom -> {
+                val dragged = _marginDraft.value
+                viewModelScope.launch {
+                    store.edit { it.withMargin(rowId, value) }
+                    // A drag begun meanwhile keeps its draft.
+                    if (_marginDraft.value === dragged) _marginDraft.value = null
+                }
+                return
+            }
         }
         val draft = _textDraft.value
         viewModelScope.launch {
@@ -489,6 +510,7 @@ class SettingsViewModel(
     ) {
         // Leaving the Text page: the reader must not stay in its preview.
         if (lastPage == SettingsPage.Text && page != SettingsPage.Text) endTextPreview()
+        if (page != SettingsPage.PageLayout) _marginDraft.value = null
         lastPage = page
         _state.value = SettingsUiState(
             path = stack.toList(),

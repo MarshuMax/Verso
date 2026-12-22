@@ -64,6 +64,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
+import app.versoreader.shared.core.PageLayoutSettings
 import app.versoreader.shared.LocalReducedMotion
 import app.versoreader.shared.core.AppLanguageState
 import app.versoreader.shared.core.AppearancePalette
@@ -144,6 +145,7 @@ fun SettingsScreen(
     limits: TextSettingsLimits? = null,
     textDraft: TextDraft? = null,
     textPreview: TextPreviewData? = null,
+    marginDraft: PageLayoutSettings? = null,
 ) {
     val strings = LocalStrings.current
     val data = remember(page, settings, fonts, origin, language, version, strings, discovery, limits) {
@@ -278,7 +280,9 @@ fun SettingsScreen(
                                         } else {
                                             PageLayoutPreview(
                                                 settings = settings,
+                                                draft = marginDraft,
                                                 preview = preview,
+                                                fonts = fonts,
                                                 appDark = appDark,
                                                 clockText = if (ReaderBarField.Clock in fields) display?.clockText().orEmpty() else "",
                                                 batteryPercent = if (ReaderBarField.Battery in fields) display?.batteryPercent() else null,
