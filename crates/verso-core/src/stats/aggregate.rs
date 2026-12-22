@@ -363,8 +363,8 @@ impl BookLine {
     }
 }
 
-/// One reading of a book: its sessions between finishes, or after the last
-/// one. Built by [`History::reads`].
+/// One reading of a book: its sessions up to a finish, or after the last one
+/// while it is being read again. Built by [`History::reads`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Read {
     /// 1-based, oldest first.
@@ -784,10 +784,13 @@ impl History {
 
     /// A book's reads, oldest first: its sessions split at the days it was
     /// finished, one read for each finish (even one with no sessions), and
-    /// the sessions after the last finish as the current, unfinished read.
+    /// the sessions after the last finish as the current, unfinished read. A
+    /// book that is `done` (finished, not being re-read) has no current one:
+    /// what was read after its last finish, such as its notes, belongs to the
+    /// read that finish ended.
     /// A book finished on a day nobody recorded has one read that ended
     /// then. Empty for a book with no reading and no finish.
-    pub fn reads(&self, book_id: &str) -> Vec<Read> {
+    pub fn reads(&self, book_id: &str, done: bool) -> Vec<Read> {
         let dates = self.books.get(book_id).map(|record| record.dates.as_slice()).unwrap_or_default();
         let sessions: Vec<(Day, &ReadingSession)> =
             self.sessions.iter().filter(|(_, s)| s.book_id == book_id).map(|(day, s)| (*day, s)).collect();
@@ -817,7 +820,13 @@ impl History {
             rest = &rest[split..];
         }
         if !rest.is_empty() {
-            let mut read = Read::start(reads.len() as u32 + 1);
+            let mut read = match reads.pop() {
+                Some(last) if done => last,
+                last => {
+                    reads.extend(last);
+                    Read::start(reads.len() as u32 + 1)
+                }
+            };
             for (day, session) in rest {
                 read.add(*day, session);
             }
@@ -826,17 +835,10 @@ impl History {
         reads
     }
 
-    /// The read the finish screen shows: the current one while it has
-    /// sessions, else the last one finished. A book that is `done` (finished,
-    /// not being re-read) has no current one: what was read after its finish,
-    /// such as its notes, isn't a read of its own here. None when the book
-    /// has no reading and no finish on record.
+    /// The read the finish screen shows: the last of `reads`. None when the
+    /// book has no reading and no finish on record.
     pub fn this_read(&self, book_id: &str, done: bool) -> Option<Read> {
-        let mut reads = self.reads(book_id);
-        match reads.iter().rposition(|read| read.ended) {
-            Some(last) if done => Some(reads.swap_remove(last)),
-            _ => reads.pop(),
-        }
+        self.reads(book_id, done).pop()
     }
 
     /// The books read in `period`, most time first; their totals cover it.
@@ -1261,7 +1263,7 @@ mod tests {
             &[("a", record("Emma", true, &["2015-03-01", "2025-03-01", "2026-11-24"]))],
             "2026-12-05",
         );
-        let reads = h.reads("a");
+        let reads = h.reads("a", false);
         let lines: Vec<_> = reads
             .iter()
             .map(|r| {
@@ -1288,6 +1290,12 @@ mod tests {
         );
         // The current read is the last one; a day of it keeps the offset's clock.
         assert_eq!(h.this_read("a", false), Some(reads[3].clone()));
+        // Finished and not being re-read: they belong to the read that ended.
+        let done = h.reads("a", true);
+        assert_eq!((done.len(), done[..2] == reads[..2]), (3, true));
+        let last = &done[2];
+        assert_eq!((last.ended, last.finish_day, last.last_day), (true, reads[2].finish_day, reads[3].last_day));
+        assert_eq!((last.sessions, last.days_read, last.totals.secs / 60), (4, 3, 80));
         let day = h.book_day("a", day("2026-11-26"));
         assert_eq!((day.totals.secs / 60, day.sessions.len()), (30, 1));
         let (start, end) = day.sessions[0].times();
@@ -1301,21 +1309,21 @@ mod tests {
             &[("unknown", record("Kim", true, &[]))],
             "2026-11-25",
         );
-        let open = h.reads("open");
+        let open = h.reads("open", false);
         assert_eq!((open.len(), open[0].ended, open[0].finish_day, open[0].totals.secs / 60), (1, false, None, 25));
         assert_eq!(h.this_read("open", false), Some(open[0].clone()));
         // Finished on a day nobody recorded: one read, ended, no finish day.
-        let unknown = h.reads("unknown");
+        let unknown = h.reads("unknown", false);
         assert_eq!((unknown.len(), unknown[0].ended, unknown[0].finish_day), (1, true, None));
         assert_eq!(unknown[0].totals.secs / 60, 40);
         // A finish with no sessions is still a read.
         let h = history(vec![], &[("gone", record("Dune", true, &["2024-07-03"]))], "2026-11-25");
-        let gone = h.reads("gone");
+        let gone = h.reads("gone", false);
         assert_eq!(
             (gone.len(), gone[0].sessions, gone[0].finish_day.unwrap().to_string()),
             (1, 0, "2024-07-03".into())
         );
-        assert_eq!(h.reads("missing"), Vec::new());
+        assert_eq!(h.reads("missing", false), Vec::new());
     }
 
     #[test]

@@ -171,7 +171,7 @@ fn a_home_request_is_answered_first_and_superseded_work_is_skipped() {
 }
 
 #[test]
-fn a_finished_books_read_leaves_out_what_was_read_after_the_finish() {
+fn what_was_read_after_a_finish_joins_that_read_unless_the_book_is_reread() {
     use verso_core::stats::store::{BookRecord, Year};
     use verso_core::store::{BookState, atomic};
 
@@ -189,12 +189,17 @@ fn a_finished_books_read_leaves_out_what_was_read_after_the_finish() {
     atomic(&stats_dir.join("books.json"), &books).unwrap();
 
     // A re-read, on the other hand, is the read those sessions belong to.
-    for (rereading, expected) in [(false, (1, true, 600)), (true, (2, false, 300))] {
+    for (rereading, expected) in [(false, (1, true, 900)), (true, (2, false, 300))] {
         app.store.save_book("a", &BookState { finished: true, rereading, ..Default::default() }).unwrap();
         stats.this_read("a".into()).unwrap();
         let events = wait_stats(&stats, |event| matches!(event, StatsEvent::ThisRead { .. }));
         let Some(StatsEvent::ThisRead { read: Some(read), .. }) = events.into_iter().next() else { unreachable!() };
         assert_eq!((read.index, read.ended, read.totals.secs), expected, "rereading: {rereading}");
+        // The book's history tells the same.
+        stats.book("a".into()).unwrap();
+        let events = wait_stats(&stats, |event| matches!(event, StatsEvent::Book { .. }));
+        let Some(StatsEvent::Book { book: Some(book), .. }) = events.into_iter().next() else { unreachable!() };
+        assert_eq!(book.reads.last(), Some(&read), "rereading: {rereading}");
     }
 }
 

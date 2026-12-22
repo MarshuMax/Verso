@@ -364,7 +364,8 @@ impl Stats {
                                 }
                                 Job::Book { request_id, generation, book_id } => {
                                     let history = history.get_or_insert_with(load);
-                                    let book = book_detail(history, &book_id);
+                                    let done = store.book(&book_id).done();
+                                    let book = book_detail(history, &book_id, done);
                                     bridge.post(Lane::Details, generation, StatsEvent::Book { request_id, book });
                                 }
                                 Job::Calendar { request_id, generation, kind, day, book_id } => {
@@ -625,10 +626,10 @@ fn overview(history: &History, span: StatsSpan, periods_back: u32, goal: StatsGo
     }
 }
 
-/// One book's line and its reads.
-fn book_detail(history: &History, book_id: &str) -> Option<StatsBookDetail> {
+/// One book's line and its reads; `done`: finished and not being re-read.
+fn book_detail(history: &History, book_id: &str, done: bool) -> Option<StatsBookDetail> {
     let book = history.book(book_id)?;
-    Some(StatsBookDetail { book: book.into(), reads: history.reads(book_id).iter().map(Into::into).collect() })
+    Some(StatsBookDetail { book: book.into(), reads: history.reads(book_id, done).iter().map(Into::into).collect() })
 }
 
 /// A month or a year as the calendar draws it, shaded by the goal.
