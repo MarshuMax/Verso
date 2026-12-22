@@ -281,6 +281,20 @@ pub struct UiFont {
     pub name: String,
     pub file: PathBuf,
 }
+impl Settings {
+    /// What a device with no settings file starts with. [`Default`] keeps the
+    /// older values, which missing keys, invalid ones and a file that can't be
+    /// read give, so an update never moves the pages of a book someone is
+    /// reading.
+    pub(crate) fn new_install() -> Self {
+        let mut settings = Self::default();
+        settings.typography.book_margins = false;
+        settings.page_numbers = Some(PageNumbers::Book);
+        settings.page_layout.bottom.slots[1] = Some(BarItem::BookPage);
+        settings
+    }
+}
+
 impl Default for Settings {
     fn default() -> Self {
         Self {
@@ -654,12 +668,18 @@ pub(super) fn normalize_settings(mut s: Settings) -> Settings {
 
 /// Reads settings field by field when the whole file doesn't parse, so one
 /// invalid value (a typo in a hand-edited enum) resets only that setting.
-/// A missing file is the defaults, and so is one that isn't a JSON object,
-/// set aside as `settings.json.bad`. One that can't be read is an error, so
-/// the next save doesn't write the defaults over it (`read_to_edit`).
+/// Only a device that never had a settings file gets
+/// [`Settings::new_install`]. One that isn't a JSON object is set aside as
+/// `settings.json.bad` and reads as the older defaults. One that can't be read
+/// is an error, so the next save doesn't write the defaults over it
+/// (`read_to_edit`).
 pub(super) fn read_settings(path: &Path) -> anyhow::Result<Settings> {
     let Some(mut fields) = read_to_edit::<serde_json::Map<String, serde_json::Value>>(path)? else {
-        return Ok(Settings::default());
+        // Still there (a frozen data folder) or set aside by an earlier read.
+        let mut bad = path.as_os_str().to_owned();
+        bad.push(".bad");
+        let had_file = path.try_exists()? || Path::new(&bad).try_exists()?;
+        return Ok(if had_file { Settings::default() } else { Settings::new_install() });
     };
     let legacy = LegacyDarkVariant::find(&fields);
     let mut settings = match serde_json::from_value::<Settings>(serde_json::Value::Object(fields.clone())) {
@@ -1418,6 +1438,44 @@ mod tests {
         assert_eq!(full.text_shaping, TextShaping::Full);
         Ok(())
     }
+    /// An update never moves the pages of a book someone is reading: whatever a
+    /// saved file lacks, and one that can't be read, gives the older values.
+    /// Only no file is a new install.
+    #[test]
+    fn only_a_device_without_a_settings_file_gets_the_new_pages() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("settings.json");
+        let bad = dir.path().join("settings.json.bad");
+        let pages = || {
+            let s = crate::app_store::Store::at(dir.path().to_path_buf()).settings();
+            (s.typography.book_margins, s.page_numbers(), s.page_layout.bottom.slots[1])
+        };
+        let new = (false, PageNumbers::Book, Some(BarItem::BookPage));
+        let old = (true, PageNumbers::Screen, Some(BarItem::PageTotal));
+        assert_eq!(pages(), new, "no file");
+
+        for file in [
+            "{}",
+            r#"{"typography":{"font":"Literata"}}"#,
+            r#"{"page_layout":{"two_pages":true}}"#,
+            r#"{"typography":null,"page_layout":5,"page_numbers":"roman"}"#,
+            r#"{"typography":{"book_margins":"no"}}"#,
+            // Not a JSON object, so set aside.
+            "{oops",
+            "[1]",
+        ] {
+            let _ = std::fs::remove_file(&bad);
+            std::fs::write(&path, file)?;
+            assert_eq!(pages(), old, "{file}");
+        }
+        assert!(bad.exists() && !path.exists());
+        assert_eq!(pages(), old, "set aside and never rewritten");
+
+        std::fs::remove_file(&bad)?;
+        std::fs::create_dir(&path)?;
+        assert_eq!(pages(), old, "can't be read");
+        Ok(())
+    }
     #[test]
     fn page_numbers_migrates_from_bars_and_round_trips() -> Result<()> {
         let load = |json: &str| -> Result<Settings> {
@@ -1425,7 +1483,7 @@ mod tests {
             s.normalize();
             Ok(s)
         };
-        // Fresh default is Screen.
+        // Without bars saying otherwise it is Screen.
         let mut fresh = Settings::default();
         fresh.normalize();
         assert_eq!(fresh.page_numbers(), PageNumbers::Screen);

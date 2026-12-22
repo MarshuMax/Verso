@@ -12,7 +12,7 @@
     "alignment": "book",
     "hyphenate": true,
     "book_styles": true,
-    "book_margins": true
+    "book_margins": false
   },
   "page_layout": {
     "top": {
@@ -27,7 +27,7 @@
       "on": true,
       "slots": [
         "chapter_title",
-        "page_total",
+        "book_page",
         "percent"
       ]
     },
@@ -41,7 +41,7 @@
     },
     "standalone_line": true
   },
-  "page_numbers": "screen",
+  "page_numbers": "book",
   "page_chars": null,
   "library_folders": null,
   "page_flash": 0,

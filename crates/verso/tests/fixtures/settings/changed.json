@@ -41,7 +41,7 @@
     },
     "standalone_line": true
   },
-  "page_numbers": "book",
+  "page_numbers": "screen",
   "page_chars": 2000,
   "library_folders": [
     "/mnt/us/documents",

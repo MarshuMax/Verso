@@ -515,6 +515,7 @@ fn settings_saved_over_the_book_apply_without_reopening_it() -> anyhow::Result<(
             verso_core::document::PageMapEntry { page: 20, label: "340".into() },
         ],
     };
+    r.settings.page_numbers = Some(verso_core::page_layout::PageNumbers::Screen);
     r.open_contents(&theme);
     let Overlay::Contents(contents) = &r.overlay else { unreachable!() };
     assert_eq!(contents.position(), "p. 8 / 25");

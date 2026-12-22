@@ -755,10 +755,10 @@ books reopen instantly.
     between paragraphs for *Spaced* and *Both*, from 20 to 200% of the text
     size. The default is 60%. It is grayed out for the other Paragraphs
     choices.
-  - **Book margins** (on the Format tab, on by default): many books add page
-    margins of their own on top of Verso's. Turn this off to remove them, so
-    that only the margins you set in **Layout** apply. Margins the book puts on
-    individual parts, such as quotations, stay.
+  - **Book margins** (on the Format tab, off by default): many books add page
+    margins of their own on top of Verso's. While this is off, only the margins
+    you set in **Layout** apply. Turn it on to add the book's margins. Margins
+    the book puts on individual parts, such as quotations, stay either way.
 - **Page view**, for PDFs and comics: open it from the Reader Menu. Verso
   remembers it for each book.
   - **View:** *Page* fits the whole page on the screen. *Width* fills the
@@ -798,7 +798,7 @@ books reopen instantly.
   also hold the bottom bar to open it. When the bottom bar is off, holding the
   progress line at the bottom works too.
   - **Top bar** (off by default) and **Bottom bar** (on by default, showing the
-    chapter title, page / total and percent) each have three slots: left,
+    chapter title, book page and percent) each have three slots: left,
     centre and right. Tap any slot to choose what goes there (such as chapter
     or book title, pages or time left, percent, clock or battery) or *Nothing*.
     The chapter title is the title of the deepest Contents entry you're in.
@@ -839,7 +839,7 @@ books reopen instantly.
     rotate the Kindle or switch this off, so it may sit beside other text.
 - **Page numbers** (**Settings → Reading → Pages**) chooses whether
   Contents, the Reader Menu, the Notes list, Search results and the Back pill
-  show *Screen pages* (default) or *Book pages*. *Book pages* uses the
+  show *Screen pages* or *Book pages* (default). *Book pages* uses the
   publisher's page numbers when the book has them. A book without them gets
   generated pages instead: one generated page per **Characters per page**
   characters of the book's text, so the numbers stay the same when you
