@@ -4,9 +4,11 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -20,6 +22,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -106,6 +109,16 @@ internal fun shouldFadeCover(dataSource: DataSource, reducedMotion: Boolean): Bo
 /** The letter drawn when a book has no cover art or its cover can't be read. */
 internal fun coverPlaceholderInitial(title: String): String = title.trim().take(1).uppercase().ifEmpty { "?" }
 
+/**
+ * A drawn title cover's card and its ink, which draws the letter and the
+ * outline around the card. The card is the theme's inverse surface, so it
+ * stands out from the group tile a stack or mosaic draws behind it; the
+ * outline keeps the cover apart from a reading page the card blends into,
+ * when the app's mode and the reading theme differ.
+ */
+internal fun titleCoverColors(colors: ColorScheme): Pair<Color, Color> =
+    colors.inverseSurface to colors.inverseOnSurface
+
 /** A book cover, or the shared placeholder when the art is absent or broken. */
 @Composable
 fun BookCover(
@@ -177,20 +190,23 @@ private fun CoverArtwork(coverKey: String, title: String, imageLoader: ImageLoad
 @Composable
 private fun CoverPlaceholder(title: String, accessible: Boolean = true) {
     val description = tr("book-cover", mapOf("title" to title))
+    val (card, ink) = titleCoverColors(MaterialTheme.colorScheme)
     Box(
-        Modifier.fillMaxSize().then(
-            if (accessible) {
-                Modifier.semantics { contentDescription = description }
-            } else {
-                Modifier.clearAndSetSemantics {}
-            },
-        ),
+        Modifier.fillMaxSize().background(card)
+            .border(1.dp, ink, CoverShape)
+            .then(
+                if (accessible) {
+                    Modifier.semantics { contentDescription = description }
+                } else {
+                    Modifier.clearAndSetSemantics {}
+                },
+            ),
         contentAlignment = Alignment.Center,
     ) {
         Text(
             text = coverPlaceholderInitial(title),
             style = MaterialTheme.typography.headlineMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            color = ink,
         )
     }
 }

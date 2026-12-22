@@ -2,7 +2,10 @@ package app.versoreader.shared.design
 
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
+import app.versoreader.shared.core.CollectionPreviews
 import app.versoreader.shared.core.Theme
+import app.versoreader.shared.covers.titleCoverColors
+import app.versoreader.shared.library.groupTileColors
 import app.versoreader.shared.reader.barAlpha
 import app.versoreader.shared.reader.readerColorScheme
 import kotlin.math.max
@@ -64,6 +67,34 @@ class ThemeContrastTest {
         val modern = interfaceScheme(Palette.Modern, InterfaceMode.Light, systemDark = false)
         assertTrue(barAlpha(modern) < 1f, "a theme with contrast to spare is see-through")
         assertEquals(1f, barAlpha(modern.copy(onSurfaceVariant = Color(0xFF747474))), "one without stays opaque")
+    }
+
+    /**
+     * The drawn title cover sits on the tile behind it, so both must separate in
+     * every theme; on a reading page the card or its outline must, whichever
+     * holds when the app's mode and the reading theme differ.
+     */
+    @Test
+    fun drawnTitleCoversStandOutFromEveryGroupTile() {
+        for (palette in Palette.entries) {
+            for (mode in listOf(InterfaceMode.Light, InterfaceMode.Dark, InterfaceMode.Black)) {
+                val scheme = interfaceScheme(palette, mode, systemDark = false)
+                val (card, ink) = titleCoverColors(scheme)
+                assertContrast(ink, card, 4.5, "$palette $mode title cover letter")
+                for (previews in CollectionPreviews.entries) {
+                    for (tile in groupTileColors(previews, scheme)) {
+                        assertContrast(card, tile, 4.5, "$palette $mode title cover against a $previews tile")
+                    }
+                }
+                // Black and white are the worst a page can put behind the cover.
+                for (page in listOf(Color.Black, Color.White)) {
+                    assertTrue(
+                        contrast(card, page) >= 4.5 || contrast(ink, page) >= 4.5,
+                        "$palette $mode title cover neither card nor outline separates from $page",
+                    )
+                }
+            }
+        }
     }
 
     @Test

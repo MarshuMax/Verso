@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import io
 import math
+import sys
 from pathlib import Path
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
@@ -128,6 +129,50 @@ SCENARIO_BOOKS = [
         "lines": ["CHILDREN", "OF DUNE"],
         "sans_title": True,
         "art": "dune",
+    },
+]
+
+
+# The Folders scenario's own books: two without a cover image, so the previews
+# show the drawn title cover, and one with art, so a tile's cover-first pick
+# can be seen.
+PREVIEW_BOOKS = [
+    {
+        "slug": "field-notes",
+        "title": "Field Notes",
+        "author": "Unknown author",
+        "folder": "Plain",
+        "series": "",
+        "series_index": None,
+        "genres": ["Essays"],
+        "synopsis": "Short entries kept beside a window over one winter: the weather, the birds at the feeder and the light on the far hill.",
+        "cover": False,
+    },
+    {
+        "slug": "pocket-almanac",
+        "title": "Pocket Almanac",
+        "author": "Edith Marlow",
+        "folder": "Plain",
+        "series": "",
+        "series_index": None,
+        "genres": ["Nature"],
+        "synopsis": "A year of tides, first frosts and the small changes in a garden, written to be read a page at a time.",
+        "cover": False,
+    },
+    {
+        "slug": "winter-ledger",
+        "title": "Winter Ledger",
+        "author": "Ada Reed",
+        "folder": "Plain",
+        "series": "",
+        "series_index": None,
+        "genres": ["Essays"],
+        "synopsis": "A month of short entries from a house above the harbour, with the accounts of small repairs and the boats that came in.",
+        "bg": "#274a6d",
+        "ink": "#f2e6c9",
+        "lines": ["Winter", "Ledger"],
+        "sans_title": False,
+        "art": "none",
     },
 ]
 
@@ -254,7 +299,8 @@ def xml_escape(text: str) -> str:
 
 
 def build_epub(book: dict, index: int) -> bytes:
-    cover_png = render_cover_png(book)
+    with_cover = book.get("cover", True)
+    cover_png = render_cover_png(book) if with_cover else None
     title = xml_escape(book["title"])
     author = xml_escape(book["author"])
     synopsis = xml_escape(book["synopsis"])
@@ -273,6 +319,8 @@ def build_epub(book: dict, index: int) -> bytes:
                 f'<meta name="calibre:series_index" content="{book["series_index"]}"/>'
             )
 
+    cover_meta = '<meta name="cover" content="cover-image"/>' if with_cover else ""
+    cover_item = '<item id="cover-image" href="cover.png" media-type="image/png" properties="cover-image"/>' if with_cover else ""
     opf = f"""<?xml version="1.0" encoding="UTF-8"?>
 <package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="uid">
   <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
@@ -282,12 +330,12 @@ def build_epub(book: dict, index: int) -> bytes:
     <dc:language>en</dc:language>
     <dc:description>{synopsis}</dc:description>
     {subjects}
-    <meta name="cover" content="cover-image"/>
+    {cover_meta}
     {series_meta}
   </metadata>
   <manifest>
     <item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>
-    <item id="cover-image" href="cover.png" media-type="image/png" properties="cover-image"/>
+    {cover_item}
     <item id="ch1" href="ch1.xhtml" media-type="application/xhtml+xml"/>
     <item id="ch2" href="ch2.xhtml" media-type="application/xhtml+xml"/>
   </manifest>
@@ -341,10 +389,11 @@ def build_epub(book: dict, index: int) -> bytes:
         ),
         ("OPS/book.opf", opf.encode("utf-8"), ZIP_DEFLATED),
         ("OPS/nav.xhtml", nav.encode("utf-8"), ZIP_DEFLATED),
-        ("OPS/cover.png", cover_png, ZIP_DEFLATED),
         ("OPS/ch1.xhtml", chapter_xhtml(1), ZIP_DEFLATED),
         ("OPS/ch2.xhtml", chapter_xhtml(2), ZIP_DEFLATED),
     ]
+    if cover_png is not None:
+        entries.insert(4, ("OPS/cover.png", cover_png, ZIP_DEFLATED))
 
     buf = io.BytesIO()
     with ZipFile(buf, "w") as archive:
@@ -357,7 +406,11 @@ def build_epub(book: dict, index: int) -> bytes:
 
 def main() -> None:
     OUT_DIR.mkdir(parents=True, exist_ok=True)
-    for idx, book in enumerate(HOME_BOOKS + SCENARIO_BOOKS):
+    # With slugs, only those books are written; indexes still follow the full list.
+    wanted = set(sys.argv[1:])
+    for idx, book in enumerate(HOME_BOOKS + SCENARIO_BOOKS + PREVIEW_BOOKS):
+        if wanted and book["slug"] not in wanted:
+            continue
         target = OUT_DIR / f"{book['slug']}.epub"
         data = build_epub(book, idx)
         target.write_bytes(data)

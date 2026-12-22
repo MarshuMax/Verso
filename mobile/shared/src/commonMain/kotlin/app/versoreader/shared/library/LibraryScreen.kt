@@ -47,6 +47,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -70,9 +71,13 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -112,6 +117,10 @@ import app.versoreader.shared.imports.ImportStatus
 import app.versoreader.shared.imports.ImportStatusLine
 import app.versoreader.shared.ui.VersoIcons as UiIcons
 import coil3.ImageLoader
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.sin
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -1038,6 +1047,24 @@ private fun SelectionTick(selected: Boolean) {
     }
 }
 
+/** The tile behind a group's covers: the prototype's stack and mosaic gradients. */
+internal fun groupTileColors(previews: CollectionPreviews, colors: ColorScheme): List<Color> = when (previews) {
+    CollectionPreviews.Stacks -> listOf(lerp(colors.surface, colors.primaryContainer, 0.45f), colors.primaryContainer)
+    CollectionPreviews.Mosaics -> listOf(colors.primaryContainer, lerp(colors.primaryContainer, colors.primary, 0.12f))
+}
+
+/** A linear gradient at a CSS angle (0 up, 90 right), over the drawing's own size. */
+private fun tileGradient(angle: Float, colors: List<Color>, size: Size): Brush {
+    val radians = angle * PI.toFloat() / 180f
+    val (dx, dy) = sin(radians) to -cos(radians)
+    val length = abs(size.width * dx) + abs(size.height * dy)
+    return Brush.linearGradient(
+        colors = colors,
+        start = Offset(size.width / 2 - dx * length / 2, size.height / 2 - dy * length / 2),
+        end = Offset(size.width / 2 + dx * length / 2, size.height / 2 + dy * length / 2),
+    )
+}
+
 @Composable
 private fun GroupCoverArt(
     covers: List<LibraryGroupCover>,
@@ -1047,17 +1074,20 @@ private fun GroupCoverArt(
 ) {
     val shape = RoundedCornerShape(16.dp)
     val colors = MaterialTheme.colorScheme
-    val brush = Brush.linearGradient(listOf(colors.primaryContainer, colors.surfaceVariant))
     Box(
-        modifier = Modifier.fillMaxSize().clip(shape).background(brush),
+        modifier = Modifier.fillMaxSize().clip(shape).drawWithCache {
+            val angle = if (previews == CollectionPreviews.Stacks) 155f else 135f
+            val brush = tileGradient(angle, groupTileColors(previews, colors), size)
+            onDrawBehind { drawRect(brush) }
+        },
         contentAlignment = Alignment.Center,
     ) {
         if (covers.isEmpty()) {
             Icon(
                 imageVector = if (browse == LibraryBrowse.Folders) DesignIcons.Folder else UiIcons.Library,
                 contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(36.dp),
+                tint = colors.onSurfaceVariant,
+                modifier = Modifier.fillMaxHeight(0.42f).aspectRatio(1f),
             )
         } else if (previews == CollectionPreviews.Stacks) {
             CoverStack(covers.take(3), imageLoader)
@@ -1069,44 +1099,47 @@ private fun GroupCoverArt(
 
 @Composable
 private fun CoverMosaic(covers: List<LibraryGroupCover>, imageLoader: ImageLoader) {
-    val gap = 4.dp
-    val padding = 7.dp
-    BoxWithConstraints(modifier = Modifier.fillMaxSize().padding(padding)) {
-        when (covers.size) {
-            1 -> Box(modifier = Modifier.align(Alignment.Center).fillMaxHeight().width(maxWidth * 0.54f)) {
-                GroupCoverTile(covers[0], imageLoader)
-            }
-            2 -> Row(
-                modifier = Modifier.fillMaxSize(),
-                horizontalArrangement = Arrangement.spacedBy(gap),
-            ) {
-                covers.forEach { cover -> Box(modifier = Modifier.weight(1f).fillMaxHeight()) { GroupCoverTile(cover, imageLoader) } }
-            }
-            3 -> Row(
-                modifier = Modifier.fillMaxSize(),
-                horizontalArrangement = Arrangement.spacedBy(gap),
-            ) {
-                Box(modifier = Modifier.weight(0.56f).fillMaxHeight()) { GroupCoverTile(covers[0], imageLoader) }
-                Column(
-                    modifier = Modifier.weight(0.41f).fillMaxHeight(),
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val gap = maxWidth * 0.03f
+        val padding = maxWidth * 0.04f
+        val inner = maxWidth - padding * 2
+        Box(modifier = Modifier.fillMaxSize().padding(padding)) {
+            when (covers.size) {
+                1 -> Box(modifier = Modifier.align(Alignment.Center).fillMaxHeight().width(inner * 0.54f)) {
+                    GroupCoverTile(covers[0], imageLoader)
+                }
+                2 -> Row(
+                    modifier = Modifier.fillMaxSize(),
+                    horizontalArrangement = Arrangement.spacedBy(gap),
+                ) {
+                    covers.forEach { cover -> Box(modifier = Modifier.weight(1f).fillMaxHeight()) { GroupCoverTile(cover, imageLoader) } }
+                }
+                3 -> Row(
+                    modifier = Modifier.fillMaxSize(),
+                    horizontalArrangement = Arrangement.spacedBy(gap),
+                ) {
+                    Box(modifier = Modifier.weight(0.56f).fillMaxHeight()) { GroupCoverTile(covers[0], imageLoader) }
+                    Column(
+                        modifier = Modifier.weight(0.41f).fillMaxHeight(),
+                        verticalArrangement = Arrangement.spacedBy(gap),
+                    ) {
+                        Box(modifier = Modifier.weight(1f).fillMaxWidth()) { GroupCoverTile(covers[1], imageLoader) }
+                        Box(modifier = Modifier.weight(1f).fillMaxWidth()) { GroupCoverTile(covers[2], imageLoader) }
+                    }
+                }
+                else -> Column(
+                    modifier = Modifier.fillMaxSize(),
                     verticalArrangement = Arrangement.spacedBy(gap),
                 ) {
-                    Box(modifier = Modifier.weight(1f).fillMaxWidth()) { GroupCoverTile(covers[1], imageLoader) }
-                    Box(modifier = Modifier.weight(1f).fillMaxWidth()) { GroupCoverTile(covers[2], imageLoader) }
-                }
-            }
-            else -> Column(
-                modifier = Modifier.fillMaxSize(),
-                verticalArrangement = Arrangement.spacedBy(gap),
-            ) {
-                for (row in 0 until 2) {
-                    Row(
-                        modifier = Modifier.weight(1f).fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(gap),
-                    ) {
-                        for (column in 0 until 2) {
-                            Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
-                                GroupCoverTile(covers[row * 2 + column], imageLoader)
+                    for (row in 0 until 2) {
+                        Row(
+                            modifier = Modifier.weight(1f).fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(gap),
+                        ) {
+                            for (column in 0 until 2) {
+                                Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
+                                    GroupCoverTile(covers[row * 2 + column], imageLoader)
+                                }
                             }
                         }
                     }
@@ -1128,36 +1161,42 @@ private fun GroupCoverTile(cover: LibraryGroupCover, imageLoader: ImageLoader) {
     )
 }
 
+/** A stacked cover's place, in fractions of the tile, and its lean in degrees. */
+private class StackPlace(val center: Float, val height: Float, val rotation: Float = 0f)
+
+/**
+ * Where a stack's covers go, the front one first: one nearly fills the height,
+ * of two the second shows by about half, and three reach the tile's sides,
+ * which trim the outer ones a little.
+ */
+private fun stackPlaces(count: Int): List<StackPlace> = when (count) {
+    1 -> ONE_COVER
+    2 -> TWO_COVERS
+    else -> THREE_COVERS
+}
+
+private val ONE_COVER = listOf(StackPlace(0.5f, 0.92f))
+private val TWO_COVERS = listOf(StackPlace(0.36f, 0.86f, -4f), StackPlace(0.67f, 0.8f, 8f))
+private val THREE_COVERS = listOf(StackPlace(0.5f, 0.86f), StackPlace(0.79f, 0.8f, 9f), StackPlace(0.21f, 0.8f, -9f))
+
 @Composable
 private fun CoverStack(covers: List<LibraryGroupCover>, imageLoader: ImageLoader) {
-    BoxWithConstraints(modifier = Modifier.fillMaxSize().padding(10.dp)) {
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val containerWidth = constraints.maxWidth.toFloat()
         val jackets = covers.reversed()
         jackets.forEachIndexed { index, cover ->
-            val front = index == jackets.lastIndex
-            val fraction = if (front) 0.71f else 0.64f
-            val center = when {
-                front -> 0.5f
-                jackets.size == 2 -> 0.39f
-                index == 0 -> 0.30f
-                else -> 0.70f
-            }
-            val rotation = when {
-                front -> 0f
-                jackets.size == 2 -> -5f
-                index == 0 -> -11f
-                else -> 11f
-            }
+            // The first book is the last one drawn, on top.
+            val place = stackPlaces(jackets.size)[jackets.lastIndex - index]
             BookCover(
                 coverKey = cover.coverKey,
                 title = cover.title,
                 imageLoader = imageLoader,
                 modifier = Modifier.align(Alignment.Center)
-                    .height(maxHeight * fraction)
+                    .height(maxHeight * place.height)
                     .aspectRatio(2f / 3f)
                     .graphicsLayer {
-                        rotationZ = rotation
-                        translationX = (center - 0.5f) * containerWidth
+                        rotationZ = place.rotation
+                        translationX = (place.center - 0.5f) * containerWidth
                     },
                 small = true,
                 elevation = 2.dp,

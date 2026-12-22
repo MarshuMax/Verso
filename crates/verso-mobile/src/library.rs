@@ -219,7 +219,8 @@ pub struct LibraryGroup {
     /// Empty for Unknown author and Standalones, which the UI words.
     pub name: String,
     pub book_count: u32,
-    /// Up to four sample books in group order, for mosaic and stack previews.
+    /// Up to four sample books for mosaic and stack previews, those whose
+    /// file has cover art first.
     pub covers: Vec<LibraryGroupCover>,
     /// Folders: true for an original folder in a chosen folder; false for a copy or other group.
     pub linked: bool,

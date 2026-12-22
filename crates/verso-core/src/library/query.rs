@@ -78,7 +78,8 @@ pub struct GroupSummary {
     /// screen words those.
     pub name: String,
     pub book_count: usize,
-    /// Up to four sample books in group order, for mosaic and stack previews.
+    /// Up to four sample books for mosaic and stack previews, those whose
+    /// file has cover art first.
     pub covers: Vec<GroupCover>,
 }
 
@@ -177,10 +178,29 @@ fn recent_info(
     (count, added, read)
 }
 
+/// How many sample books a group's preview draws; the screen uses three for
+/// stacks and four for mosaics.
+const PREVIEW_COVERS: usize = 4;
+
+/// A group's preview books: those whose file has cover art first, then the
+/// rest, each part in group order. The pick reads only the book's metadata,
+/// so a cover still being read, or one that fails later, never moves a jacket
+/// the tile already shows.
 fn sample_covers(books: &[super::Book], indices: impl Iterator<Item = usize>) -> Vec<GroupCover> {
-    indices
-        .filter_map(|i| books.get(i).filter(|book| book.available))
-        .take(4)
+    let (mut art, mut plain) = (Vec::new(), Vec::new());
+    for book in indices.filter_map(|i| books.get(i)).filter(|book| book.available) {
+        if book.metadata.cover.is_some() {
+            art.push(book);
+            if art.len() == PREVIEW_COVERS {
+                break;
+            }
+        } else if plain.len() < PREVIEW_COVERS {
+            plain.push(book);
+        }
+    }
+    art.into_iter()
+        .chain(plain)
+        .take(PREVIEW_COVERS)
         .map(|book| GroupCover {
             cover_key: match &book.cover {
                 super::Cover::Ready(key) => Some(key.clone()),
@@ -1169,6 +1189,7 @@ mod tests {
                 &[],
                 10 + i as u64,
             );
+            item.metadata.cover = Some(format!("images/{i}.jpg"));
             item.cover = if i == 1 {
                 crate::library::Cover::Pending
             } else {
@@ -1196,6 +1217,57 @@ mod tests {
             run(&index, &[], &ranks, &statuses, Tab::Authors, None, None, None, "", Sort::Title, GroupSort::Name);
         assert_eq!(authors.groups[0].covers.len(), 4);
         assert_eq!(authors.groups[0].covers[0].title, "Book 0");
+    }
+
+    #[test]
+    fn preview_covers_pick_books_with_cover_art_first_in_group_order() {
+        // Each case: whether each book, in group order, has cover art in its
+        // file, and the books a tile picks from that group.
+        let cases: &[(&[bool], &[&str])] = &[
+            (&[false, true], &["Book 1", "Book 0"]),
+            (&[true; 6], &["Book 0", "Book 1", "Book 2", "Book 3"]),
+            (&[false, true, false, true, false], &["Book 1", "Book 3", "Book 0", "Book 2"]),
+            (&[false, false, false, false], &["Book 0", "Book 1", "Book 2", "Book 3"]),
+        ];
+        for (art, picked) in cases {
+            let mut books = Vec::new();
+            for (i, has_art) in art.iter().enumerate() {
+                let mut item = book(
+                    i,
+                    &format!("/books/Fiction/{i}.epub"),
+                    &format!("Book {i}"),
+                    "Ann Leckie",
+                    "",
+                    "",
+                    &[],
+                    10 + i as u64,
+                );
+                item.cover = crate::library::Cover::Unavailable(format!("cover-{i}-2"));
+                if *has_art {
+                    item.metadata.cover = Some(format!("images/{i}.jpg"));
+                    // Still being read or failed: the pick doesn't move.
+                    item.cover = match i % 3 {
+                        0 => crate::library::Cover::Pending,
+                        1 => crate::library::Cover::Unavailable(format!("cover-{i}-2")),
+                        _ => crate::library::Cover::Ready(format!("cover-{i}")),
+                    };
+                }
+                books.push(item);
+            }
+            let index = LibraryIndex { books, ..Default::default() };
+            let ranks = Ranks::new();
+            let statuses: [ReadingStatus; 0] = [];
+            let folders =
+                run(&index, &[], &ranks, &statuses, Tab::Folders, None, None, None, "", Sort::Title, GroupSort::Name);
+            let covers = &folders.groups[0].covers;
+            let titles: Vec<&str> = covers.iter().map(|c| c.title.as_str()).collect();
+            assert_eq!(titles.as_slice(), *picked, "art {art:?}");
+            for cover in covers {
+                let i: usize = cover.title.strip_prefix("Book ").unwrap().parse().unwrap();
+                let ready = matches!(&index.books[i].cover, crate::library::Cover::Ready(_));
+                assert_eq!(cover.cover_key.is_some(), ready, "{}", cover.title);
+            }
+        }
     }
 
     #[test]

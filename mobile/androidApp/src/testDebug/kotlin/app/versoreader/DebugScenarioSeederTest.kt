@@ -75,6 +75,7 @@ class DebugScenarioSeederTest {
         assertEquals(DebugScenario.Notes, parseScenario("notes"))
         assertEquals(DebugScenario.LastPages, parseScenario("last-pages"))
         assertEquals(DebugScenario.LastPages, parseScenario("finish"))
+        assertEquals(DebugScenario.Folders, parseScenario("folders"))
         assertNull(parseScenario("unknown"))
         assertTrue(DebugHarness.isScenarioControlAvailable)
 
@@ -122,6 +123,22 @@ class DebugScenarioSeederTest {
             val reading = File(lastPagesRoot, "files/verso/stats/2026.json")
             assertTrue(reading.isFile)
             assertTrue("the read's first sitting is seeded", reading.readText().contains("\"secs\":2760"))
+
+            // Folders: an empty folder, one, two and three books, and Plain
+            // mixing two books without cover art with one that has it.
+            val foldersRoot = File(tempRoot, "folders")
+            val foldersIds = DebugScenarioSeeder(
+                assetOpener = { asset -> File(fixturesDir, asset).inputStream() },
+                scenarioRoot = foldersRoot,
+            ).seed(DebugScenario.Folders)
+            assertEquals(9, foldersIds.size)
+            assertEquals(9, foldersIds.toSet().size)
+            assertTrue(File(foldersRoot, "files/books/Empty").isDirectory)
+            assertEquals(0, File(foldersRoot, "files/books/Empty").listFiles()!!.size)
+            assertEquals(1, File(foldersRoot, "files/books/One").listFiles()!!.size)
+            assertEquals(2, File(foldersRoot, "files/books/Two").listFiles()!!.size)
+            assertEquals(3, File(foldersRoot, "files/books/Many").listFiles()!!.size)
+            assertTrue(File(foldersRoot, "files/books/Plain/Field Notes.epub").isFile)
         } finally {
             tempRoot.deleteRecursively()
         }

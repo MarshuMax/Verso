@@ -149,10 +149,11 @@ fun HomeScreen(
             val gridCoverMaxHeight = when {
                 !heroCover -> null
                 wide && screenHeight < 550.dp -> screenHeight * 0.29f
-                compactHeight -> screenHeight * 0.18f
+                // A larger cover would push its title off a short screen.
+                compactHeight && (wide || screenHeight < 700.dp) -> screenHeight * 0.18f
                 else -> null
             }
-            val gridCentered = heroCover && compactHeight
+            val gridCentered = gridCoverMaxHeight != null
             val emptySceneHeight = (screenHeight * 0.24f).coerceIn(96.dp, 260.dp)
             val headerHeight = (screenHeight * 0.09f).coerceIn(60.dp, 80.dp)
             val heroMinHeight = if (fontScale > 1f) 220.dp * fontScale else 0.dp

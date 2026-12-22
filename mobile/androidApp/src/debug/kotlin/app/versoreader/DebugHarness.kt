@@ -203,6 +203,9 @@ internal enum class DebugScenario(val canonicalName: String) {
 
     /** Dune on its last pages with its next volume unread, as the mockup's finish scenario. */
     LastPages("last-pages"),
+
+    /** Folders with none, one, two and three books, and one mixing covered and plain books. */
+    Folders("folders"),
 }
 
 internal fun parseScenario(raw: String): DebugScenario? = when (raw.trim().lowercase(Locale.ROOT)) {
@@ -212,6 +215,7 @@ internal fun parseScenario(raw: String): DebugScenario? = when (raw.trim().lower
     "first-launch" -> DebugScenario.FirstLaunch
     "notes" -> DebugScenario.Notes
     "last-pages", "finish" -> DebugScenario.LastPages
+    "folders", "covers" -> DebugScenario.Folders
     else -> null
 }
 
@@ -283,6 +287,12 @@ internal class DebugScenarioSeeder(
 
         if (scenario != DebugScenario.FirstLaunch) {
             File(filesDir, "verso/settings.json").writeText(seededSettings)
+        }
+        if (scenario == DebugScenario.Folders) {
+            // An empty folder, so the Folders tab shows its larger drawing.
+            check(File(booksDir, "Empty").mkdirs() || File(booksDir, "Empty").isDirectory) {
+                "cannot create the empty folder"
+            }
         }
         val specs = specsFor(scenario)
         val ids = mutableListOf<String>()
@@ -562,6 +572,19 @@ internal class DebugScenarioSeeder(
                     progressBp = 4200,
                     lastOpenedEpochSec = 1_797_638_400L,
                 ),
+            )
+            // Folder previews: one book each in One and Two, three in Many, and
+            // Plain mixing two books without cover art with one that has it.
+            DebugScenario.Folders -> listOf(
+                SeedBookSpec("the-waves.epub", "One/The Waves.epub", progressBp = 4200, lastOpenedEpochSec = 1_797_638_400L),
+                SeedBookSpec("dune.epub", "Two/Dune.epub", progressBp = 6800, lastOpenedEpochSec = 1_797_552_000L),
+                SeedBookSpec("the-secret-garden.epub", "Two/The Secret Garden.epub", progressBp = 2100, lastOpenedEpochSec = 1_797_465_600L),
+                SeedBookSpec("the-odyssey.epub", "Many/Odyssey.epub", progressBp = 1300, lastOpenedEpochSec = 1_797_379_200L),
+                SeedBookSpec("dune-messiah.epub", "Many/Messiah.epub", progressBp = 0, lastOpenedEpochSec = 0),
+                SeedBookSpec("children-of-dune.epub", "Many/Children.epub", progressBp = 0, lastOpenedEpochSec = 0),
+                SeedBookSpec("field-notes.epub", "Plain/Field Notes.epub", progressBp = 0, lastOpenedEpochSec = 0),
+                SeedBookSpec("pocket-almanac.epub", "Plain/Pocket Almanac.epub", progressBp = 0, lastOpenedEpochSec = 0),
+                SeedBookSpec("winter-ledger.epub", "Plain/Winter Ledger.epub", progressBp = 0, lastOpenedEpochSec = 0),
             )
             DebugScenario.Notes, DebugScenario.Home -> listOf(
                 SeedBookSpec(
