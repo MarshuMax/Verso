@@ -72,7 +72,7 @@ internal fun <T> VersoSwap(
  * A surface the swap is leaving stops taking input, focus and TalkBack at
  * once, like a pager page that is no longer the one in view.
  */
-private fun Modifier.swapSurface(active: Boolean): Modifier =
+internal fun Modifier.swapSurface(active: Boolean): Modifier =
     if (active) {
         this
     } else {

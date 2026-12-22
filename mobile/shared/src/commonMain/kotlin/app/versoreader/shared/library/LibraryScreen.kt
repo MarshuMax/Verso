@@ -1,6 +1,5 @@
 package app.versoreader.shared.library
 
-import androidx.compose.animation.Crossfade
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -28,7 +27,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -38,6 +36,7 @@ import androidx.compose.foundation.lazy.items as listItems
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerDefaults
+import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.animation.core.snap
@@ -95,7 +94,6 @@ import app.versoreader.shared.LibrarySwipeHandover
 import app.versoreader.shared.LocalReducedMotion
 import app.versoreader.shared.PagerCoordinator
 import app.versoreader.shared.STANDARD_MS
-import app.versoreader.shared.blockHorizontalScrollConnection
 import app.versoreader.shared.isPagerIndexActive
 import app.versoreader.shared.librarySwipeHandoverConnection
 import app.versoreader.shared.pagerPageActive
@@ -111,6 +109,7 @@ import app.versoreader.shared.core.LibrarySort
 import app.versoreader.shared.covers.BookCover
 import app.versoreader.shared.design.Layout
 import app.versoreader.shared.design.VersoChip
+import app.versoreader.shared.design.VersoSwap
 import app.versoreader.shared.design.VersoIcons as DesignIcons
 import app.versoreader.shared.i18n.tr
 import app.versoreader.shared.imports.ImportStatus
@@ -125,7 +124,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
-/** Duration of sort placement, layout crossfade and scroll-back motion; reduced motion snaps. */
+/** Duration of sort placement, grid-to-list and scroll-back motion; reduced motion snaps. */
 internal fun libraryMotionMillis(reducedMotion: Boolean): Int = if (reducedMotion) 0 else STANDARD_MS
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -180,69 +179,96 @@ fun LibraryScreen(
             val gutter = Layout.gutter(maxWidth)
             val wide = maxWidth >= 600.dp
             Column(modifier = Modifier.fillMaxSize()) {
-                if (state.selectionActive) {
-                    LibrarySelectionBar(
-                        count = state.selectedCount,
-                        gutter = gutter,
-                        onCancel = onCancelSelection,
-                        onSelectAll = onSelectAll,
-                        onActions = onSelectionActions,
-                    )
-                } else {
-                    LibraryTitleBar(
-                        state = state,
-                        onCloseSearch = onCloseSearch,
-                        onCloseGroup = onCloseGroup,
-                        onOpenSearch = onOpenSearch,
-                        onOpenSettings = onOpenSettings,
-                        onOpenCurrentGroupActions = onOpenCurrentGroupActions,
-                        onViewModeChange = onViewModeChange,
-                        onSortChange = onSortChange,
-                        onGroupSortChange = onGroupSortChange,
-                        onStartSelection = onStartSelection,
-                        onImport = onImport,
-                        onNewCollection = onNewCollection,
-                        onNewFolder = onNewFolder,
-                    )
+                // A swap's leaving copy keeps what it showed, or it would redraw as the new surface.
+                val titleKind = when {
+                    state.selectionActive -> TitleKind.Selection
+                    state.searchActive -> TitleKind.Search
+                    else -> TitleKind.Browse
                 }
-                if (state.searchActive) {
-                    OutlinedTextField(
-                        value = state.query,
-                        onValueChange = onQueryChange,
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = gutter, vertical = 8.dp),
-                        singleLine = true,
-                        placeholder = { Text(tr("library-search-placeholder")) },
-                        leadingIcon = { Icon(UiIcons.Search, contentDescription = null) },
-                        trailingIcon = {
-                            if (state.query.isNotEmpty()) {
-                                IconButton(onClick = { onQueryChange("") }) {
-                                    Icon(UiIcons.Close, contentDescription = tr("library-search-clear"))
-                                }
-                            }
-                        },
-                    )
-                    if (state.path.isNotEmpty() || state.browse != LibraryBrowse.AllBooks) {
-                        SearchScopeRow(
-                            browse = state.browse,
-                            path = state.path,
-                            all = state.searchAll,
+                VersoSwap(target = titleKind) { kind ->
+                    val shown = keptWhileLeaving(kind == titleKind, state)
+                    if (kind == TitleKind.Selection) {
+                        LibrarySelectionBar(
+                            count = shown.selectedCount,
                             gutter = gutter,
-                            onAllChange = onSearchAllChange,
+                            onCancel = onCancelSelection,
+                            onSelectAll = onSelectAll,
+                            onActions = onSelectionActions,
+                        )
+                    } else {
+                        LibraryTitleBar(
+                            state = shown,
+                            onCloseSearch = onCloseSearch,
+                            onCloseGroup = onCloseGroup,
+                            onOpenSearch = onOpenSearch,
+                            onOpenSettings = onOpenSettings,
+                            onOpenCurrentGroupActions = onOpenCurrentGroupActions,
+                            onViewModeChange = onViewModeChange,
+                            onSortChange = onSortChange,
+                            onGroupSortChange = onGroupSortChange,
+                            onStartSelection = onStartSelection,
+                            onImport = onImport,
+                            onNewCollection = onNewCollection,
+                            onNewFolder = onNewFolder,
                         )
                     }
-                } else if (state.path.isNotEmpty()) {
-                    LibraryBreadcrumbs(
-                        browse = state.browse,
-                        path = state.path,
-                        gutter = gutter,
-                        onGoToPath = onGoToPath,
-                    )
+                }
+                val inPager = !state.searchActive && state.path.isEmpty()
+                val currentPagerState = if (inPager) {
+                    rememberPagerState(initialPage = state.browse.ordinal) { LibraryBrowse.entries.size }
                 } else {
-                    LibraryTabs(
-                        selected = state.browse,
-                        gutter = gutter,
-                        onBrowseChange = onBrowseChange,
-                    )
+                    null
+                }
+                // Held for the copies still on screen while the pager is swapped out.
+                val pagerHolder = remember { arrayOfNulls<PagerState>(1) }
+                if (currentPagerState != null) pagerHolder[0] = currentPagerState
+                VersoSwap(target = state.searchActive) { searching ->
+                    val shown = keptWhileLeaving(searching == state.searchActive, state)
+                    if (searching) {
+                        Column {
+                            OutlinedTextField(
+                                value = shown.query,
+                                onValueChange = onQueryChange,
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = gutter, vertical = 8.dp),
+                                singleLine = true,
+                                placeholder = { Text(tr("library-search-placeholder")) },
+                                leadingIcon = { Icon(UiIcons.Search, contentDescription = null) },
+                                trailingIcon = {
+                                    if (shown.query.isNotEmpty()) {
+                                        IconButton(onClick = { onQueryChange("") }) {
+                                            Icon(UiIcons.Close, contentDescription = tr("library-search-clear"))
+                                        }
+                                    }
+                                },
+                            )
+                            if (shown.path.isNotEmpty() || shown.browse != LibraryBrowse.AllBooks) {
+                                SearchScopeRow(
+                                    browse = shown.browse,
+                                    path = shown.path,
+                                    all = shown.searchAll,
+                                    gutter = gutter,
+                                    onAllChange = onSearchAllChange,
+                                )
+                            }
+                        }
+                    } else if (shown.path.isNotEmpty()) {
+                        LibraryBreadcrumbs(
+                            browse = shown.browse,
+                            path = shown.path,
+                            gutter = gutter,
+                            onGoToPath = onGoToPath,
+                        )
+                    } else {
+                        pagerHolder[0]?.let { pagerState ->
+                            LibraryTabs(
+                                selected = shown.browse,
+                                pagerState = pagerState,
+                                gutter = gutter,
+                                label = { tr(browseLabelId(it)) },
+                                onBrowseChange = onBrowseChange,
+                            )
+                        }
+                    }
                 }
                 ImportStatusLine(
                     status = importStatus,
@@ -250,9 +276,10 @@ fun LibraryScreen(
                     onDismissUnreadable = onDismissUnreadable,
                     modifier = Modifier.padding(horizontal = gutter),
                 )
-                val pageContent: @Composable (LibraryUiState) -> Unit = { pageState ->
+                val pageContent: @Composable (LibraryUiState, Boolean) -> Unit = { pageState, onScreen ->
                     LibraryContent(
                         state = pageState,
+                        onScreen = onScreen,
                         imageLoader = imageLoader,
                         gutter = gutter,
                         wide = wide,
@@ -270,18 +297,23 @@ fun LibraryScreen(
                         onImport = onImport,
                     )
                 }
-                if (!state.searchActive && state.path.isEmpty()) {
-                    LibraryTabPager(
-                        browse = state.browse,
-                        userScrollEnabled = canSwipe && !state.selectionActive,
-                        onBrowseSettled = onBrowseSwipe,
-                        modifier = Modifier.weight(1f),
-                    ) { pageBrowse ->
-                        pageContent(state.pageState(pageBrowse))
-                    }
-                } else {
-                    Box(modifier = Modifier.weight(1f)) {
-                        pageContent(state)
+                val surface = librarySurface(state)
+                VersoSwap(target = surface, modifier = Modifier.weight(1f).fillMaxWidth()) { target ->
+                    val shown = keptWhileLeaving(target == surface, state)
+                    val pagerState = pagerHolder[0]
+                    Box(Modifier.fillMaxSize()) {
+                        if (!shown.searchActive && shown.path.isEmpty() && pagerState != null) {
+                            LibraryTabPager(
+                                state = pagerState,
+                                browse = shown.browse,
+                                userScrollEnabled = canSwipe && !shown.selectionActive,
+                                onBrowseSettled = onBrowseSwipe,
+                            ) { pageBrowse ->
+                                pageContent(shown.pageState(pageBrowse), pageBrowse == shown.browse)
+                            }
+                        } else {
+                            pageContent(shown, true)
+                        }
                     }
                 }
             }
@@ -289,18 +321,27 @@ fun LibraryScreen(
     }
 }
 
+private enum class TitleKind { Browse, Search, Selection }
+
+/** [value] while this surface is the current one, and then the last it had. */
+@Composable
+private fun <T> keptWhileLeaving(current: Boolean, value: T): T {
+    val kept = remember { mutableListOf(value) }
+    if (current) kept[0] = value
+    return kept[0]
+}
+
 @Composable
 private fun LibraryTabPager(
+    state: PagerState,
     browse: LibraryBrowse,
     userScrollEnabled: Boolean,
     onBrowseSettled: (LibraryBrowse) -> Unit,
-    modifier: Modifier = Modifier,
     pageContent: @Composable (LibraryBrowse) -> Unit,
 ) {
     val reduced = LocalReducedMotion.current
     val focusManager = LocalFocusManager.current
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
-    val state = rememberPagerState(initialPage = browse.ordinal) { LibraryBrowse.entries.size }
     val coordinator = remember(state) {
         PagerCoordinator(browse.ordinal, LibraryBrowse.entries.size).also {
             it.onModelIndex(browse.ordinal, state.settledPage)
@@ -386,7 +427,7 @@ private fun LibraryTabPager(
 
     HorizontalPager(
         state = state,
-        modifier = modifier.fillMaxSize().nestedScroll(handoverConnection),
+        modifier = Modifier.fillMaxSize().nestedScroll(handoverConnection),
         userScrollEnabled = userScrollEnabled,
         beyondViewportPageCount = 1,
         flingBehavior = flingBehavior,
@@ -434,57 +475,6 @@ private fun SearchScopeRow(
             label = scopeLabel,
             selected = !all,
             onClick = { onAllChange(false) },
-        )
-    }
-}
-
-@Composable
-private fun LibraryTabs(
-    selected: LibraryBrowse,
-    gutter: Dp,
-    onBrowseChange: (LibraryBrowse) -> Unit,
-) {
-    val listState = rememberLazyListState()
-    val reduced = LocalReducedMotion.current
-    val scrollBlocker = remember { blockHorizontalScrollConnection() }
-    LaunchedEffect(selected, reduced) {
-        val index = LibraryBrowse.entries.indexOf(selected)
-        if (index >= 0) {
-            if (reduced) listState.scrollToItem(index) else listState.animateScrollToItem(index)
-        }
-    }
-    LazyRow(
-        state = listState,
-        modifier = Modifier.fillMaxWidth().nestedScroll(scrollBlocker),
-        contentPadding = PaddingValues(horizontal = gutter),
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        listItems(LibraryBrowse.entries, key = { it.name }) { browse ->
-            VersoTabChip(
-                label = tr(browseLabelId(browse)),
-                selected = selected == browse,
-                onClick = { onBrowseChange(browse) },
-            )
-        }
-    }
-}
-
-@Composable
-private fun VersoTabChip(label: String, selected: Boolean, onClick: () -> Unit) {
-    val colors = MaterialTheme.colorScheme
-    Box(
-        modifier = Modifier.heightIn(min = Layout.touchTarget).clip(Layout.pill)
-            .background(if (selected) colors.primary else colors.surface)
-            .selectable(selected = selected, role = Role.Tab, onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 10.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            text = label,
-            color = if (selected) colors.onPrimary else colors.onSurfaceVariant,
-            style = MaterialTheme.typography.labelLarge,
-            fontWeight = FontWeight.SemiBold,
-            maxLines = 1,
         )
     }
 }
@@ -557,6 +547,8 @@ private fun CrumbButton(label: String, onClick: () -> Unit) {
 @Composable
 private fun LibraryContent(
     state: LibraryUiState,
+    /** False for a pager page beside the one in view. */
+    onScreen: Boolean,
     imageLoader: ImageLoader,
     gutter: Dp,
     wide: Boolean,
@@ -589,10 +581,19 @@ private fun LibraryContent(
             val reducedMotion = LocalReducedMotion.current
             val motionMs = libraryMotionMillis(reducedMotion)
             val animateMotion = motionMs > 0
-            Crossfade(
-                targetState = state.viewMode,
-                animationSpec = tween(motionMs),
-            ) { mode ->
+            // A new listing is a new switch: only the reader's choice of layout moves covers.
+            key(state.browse, state.path, state.searchActive) {
+            // Each layout's first item that is more than half in view.
+            val topItems = remember { arrayOfNulls<() -> Int?>(LibraryViewMode.entries.size) }
+            LibraryLayoutSwitch(
+                mode = state.viewMode,
+                animate = onScreen,
+                onSwitch = { from, to ->
+                    // What the reader sees first stays on screen.
+                    val index = topItems[from.ordinal]?.invoke() ?: savedPosition(state.viewKey(from)).index
+                    onPositionChange(state.viewKey(to), LibraryPosition(index))
+                },
+            ) { mode, current ->
             val viewKey = state.viewKey(mode)
             key(viewKey) {
                 val initial = savedPosition(viewKey)
@@ -606,6 +607,12 @@ private fun LibraryContent(
                         initialFirstVisibleItemIndex = initial.index.coerceAtMost(maxIndex),
                         initialFirstVisibleItemScrollOffset = initial.offset,
                     )
+                    SideEffect {
+                        if (current) topItems[mode.ordinal] = {
+                            gridState.layoutInfo.visibleItemsInfo
+                                .firstOrNull { it.offset.y + it.size.height / 2 > 0 }?.index
+                        }
+                    }
                     LaunchedEffect(gridState, viewKey) {
                         snapshotFlow {
                             LibraryPosition(gridState.firstVisibleItemIndex, gridState.firstVisibleItemScrollOffset)
@@ -682,6 +689,11 @@ private fun LibraryContent(
                     initialFirstVisibleItemIndex = initial.index.coerceAtMost(maxIndex),
                     initialFirstVisibleItemScrollOffset = initial.offset,
                 )
+                SideEffect {
+                    if (current) topItems[mode.ordinal] = {
+                        listState.layoutInfo.visibleItemsInfo.firstOrNull { it.offset + it.size / 2 > 0 }?.index
+                    }
+                }
                 LaunchedEffect(listState, viewKey) {
                     snapshotFlow {
                         LibraryPosition(listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset)
@@ -748,6 +760,7 @@ private fun LibraryContent(
                     }
                 }
                 }
+            }
             }
             }
         }
@@ -900,7 +913,7 @@ private fun GroupGridItem(
                 },
             ),
     ) {
-        Box(modifier = Modifier.fillMaxWidth().aspectRatio(1.2f)) {
+        Box(modifier = Modifier.movingCover("group:${group.key}").fillMaxWidth().aspectRatio(1.2f)) {
             GroupCoverArt(
                 covers = group.covers,
                 browse = browse,
@@ -982,7 +995,7 @@ private fun GroupRow(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            Box(modifier = Modifier.width(84.dp).aspectRatio(1.2f)) {
+            Box(modifier = Modifier.movingCover("group:${group.key}").width(84.dp).aspectRatio(1.2f)) {
                 GroupCoverArt(
                     covers = group.covers,
                     browse = browse,
@@ -1240,7 +1253,7 @@ private fun BookGridItem(
                 coverKey = book.coverKey,
                 title = book.title,
                 imageLoader = imageLoader,
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier.movingCover("book:${book.id}").fillMaxSize(),
             )
             if (selectionActive) {
                 Box(modifier = Modifier.align(Alignment.TopEnd).padding(6.dp)) {
@@ -1384,7 +1397,7 @@ internal fun BookRow(
                 coverKey = book.coverKey,
                 title = book.title,
                 imageLoader = imageLoader,
-                modifier = Modifier.width(54.dp).aspectRatio(2f / 3f),
+                modifier = Modifier.movingCover("book:${book.id}").width(54.dp).aspectRatio(2f / 3f),
                 small = true,
             )
             Spacer(Modifier.width(15.dp))
