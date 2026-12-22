@@ -35,7 +35,7 @@ class SettingsPagesTest {
     fun themeAndPaletteChoicesListEveryVariantAndIgnoreUnknownValues() {
         val core = FakeVersoCore()
         val settings = core.phoneSettings
-        val text = settingsPage(SettingsPage.Text, settings, limits = core.textLimits)
+        val text = settingsPage(SettingsPage.ReadingTheme, settings)
         val paper = text.rows.filterIsInstance<SettingChoice>().first { it.id == SettingIds.Paper }
         assertEquals(Theme.entries.map { it.settingValue() }, paper.options.map { it.value })
         assertEquals(Theme.entries.map { it.nameKey() }, paper.options.map { (it.name as SettingText.Key).id })
@@ -136,6 +136,7 @@ class SettingsPagesTest {
         assertEquals(
             listOf(
                 SettingsPage.Text.id,
+                SettingsPage.ReadingTheme.id,
                 SettingsPage.PageLayout.id,
                 SettingsPage.Turns.id,
                 SettingsPage.Highlights.id,
@@ -419,8 +420,7 @@ class SettingsPagesTest {
         // The pinned preview is first, then Page, Letters, Lines, Paragraphs and book formatting.
         assertEquals(
             listOf(
-                SettingIds.TextPreview, SettingIds.TextSectionPage, SettingIds.TextSize, SettingIds.Paper,
-                SettingIds.PaperDark, SettingIds.Brightness, SettingIds.TextSectionLetters, SettingIds.Typeface,
+                SettingIds.TextPreview, SettingIds.TextSectionPage, SettingIds.TextSize, SettingIds.Brightness, SettingIds.TextSectionLetters, SettingIds.Typeface,
                 SettingIds.Weight, SettingIds.TextSectionLines, SettingIds.Alignment, SettingIds.LineSpacing,
                 SettingIds.WordSpacing, SettingIds.Hyphenation, SettingIds.TextSectionParagraphs,
                 SettingIds.ParagraphStyle, SettingIds.ParagraphSpacing, SettingIds.TextSectionBookFormatting,

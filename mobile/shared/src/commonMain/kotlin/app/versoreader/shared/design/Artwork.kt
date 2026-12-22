@@ -149,6 +149,22 @@ internal fun sceneColors(palette: AppearancePalette, tone: HomeTone = HomeTone.S
         sea = Color(0xFF89B4FA),
         deep = Color(0xFF1E1E2E),
     )
+    AppearancePalette.GitHub -> SceneColors(
+        sky = Color(0xFFDDF4FF),
+        sun = Color(0xFFD29922),
+        far = Color(0xFF1F883D),
+        mid = Color(0xFF8250DF),
+        sea = Color(0xFF0969DA),
+        deep = Color(0xFF0D1117),
+    )
+    AppearancePalette.TokyoNight -> SceneColors(
+        sky = Color(0xFFE6E7ED),
+        sun = Color(0xFFE0AF68),
+        far = Color(0xFFBB9AF7),
+        mid = Color(0xFF7AA2F7),
+        sea = Color(0xFF3D59A1),
+        deep = Color(0xFF1A1B26),
+    )
     AppearancePalette.Modern -> when (tone) {
         HomeTone.Sea -> SceneColors(
             sky = Color(0xFF9CE4DE),

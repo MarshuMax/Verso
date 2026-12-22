@@ -79,6 +79,8 @@ texts are in `mobile/androidApp/src/main/assets/licenses/`.
 | Nord | https://github.com/nordtheme/nord | MIT |
 | Dracula | https://github.com/dracula/dracula-theme | MIT |
 | Catppuccin | https://github.com/catppuccin/catppuccin | MIT |
+| GitHub | https://github.com/primer/github-vscode-theme (colors from `@primer/primitives`) | MIT |
+| Tokyo Night | https://github.com/tokyo-night/tokyo-night-vscode-theme | MIT |
 
 ## Data
 

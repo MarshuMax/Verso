@@ -236,7 +236,7 @@ internal fun settingsSearchEntries(
         val childPath = parentPath + data.title.resolve(strings)
         for (row in data.rows) {
             when (row) {
-                is SettingPageRow -> when (val target = row.target) {
+                is SettingPageRow -> if (!row.shortcut) when (val target = row.target) {
                     is SettingsTarget.Page -> addPage(target.page, childPath, groupIcon, row)
                     SettingsTarget.Dictionaries -> pageEntry(target, row.name, row, childPath, groupIcon)
                 }

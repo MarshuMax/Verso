@@ -137,7 +137,10 @@ class SettingsSearchTest {
             "settings-words-dictionaries" to
                 "lookup, dictionary, dictionaries, definitions, language, " +
                 "translation, target language, google, deepl, api key",
-            "settings-words-text" to "font, size, paper, spacing, theme, typography, book styles",
+            "settings-words-text" to "font, size, spacing, typography, book styles",
+            "settings-reading-theme" to "Reading theme",
+            "settings-app-theme" to "App theme",
+            "settings-words-reading-theme" to "paper, background, colors, theme, dark, night",
             "settings-words-layout" to "margins, header, footer, page layout, spacing",
             "settings-words-page-turns" to "page turns, tap, swipe, gestures, touch, direction",
             "settings-words-tap-zones" to "standard, touch, turn pages, left-handed, halves, swipe, gestures",
@@ -323,10 +326,11 @@ class SettingsSearchTest {
         )
         assertEquals(
             listOf(
-                "reading|", "text|", "text|text-size", "text|paper", "text|paper-dark", "text|brightness",
+                "reading|", "text|", "text|text-size", "text|brightness",
                 "typeface|", "text|weight", "text|alignment", "text|line-spacing", "text|word-spacing",
                 "text|hyphenation", "text|paragraph-style", "text|paragraph-spacing", "text|book-styles",
-                "text|book-margins", "layout|",
+                "text|book-margins",
+                "reading-theme|", "reading-theme|paper", "reading-theme|paper-dark", "layout|",
                 "layout|field-header", "layout|field-left", "layout|field-right",
                 "layout|progress-bar", "layout|progress-scope", "layout|notes-progress", "layout|skip-hidden",
                 "layout|page-numbers",
@@ -354,12 +358,12 @@ class SettingsSearchTest {
         assertEquals("Text size", size.name)
         assertEquals("10 pt", size.value)
         assertEquals("Reading › Text · 10 pt", size.subtitle)
-        val paper = entries.first { it.key == "text|paper" }
+        val paper = entries.first { it.key == "reading-theme|paper" }
         assertEquals("Paper in light mode", paper.name)
         assertEquals("Light", paper.value)
         assertTrue(paper.keywords.contains("Dark"), "choice names are searchable")
         assertTrue(paper.keywords.any { it.contains("night") }, "the words message is resolved")
-        val paperDark = entries.first { it.key == "text|paper-dark" }
+        val paperDark = entries.first { it.key == "reading-theme|paper-dark" }
         assertEquals("Paper in dark mode", paperDark.name)
         assertEquals("Dark", paperDark.value)
         assertEquals("Literata · 10", entries.first { it.key == "text|" }.value)
@@ -513,13 +517,14 @@ class SettingsSearchTest {
         assertTrue("reading|" in text, "a keyword match comes after name matches")
 
         assertEquals(listOf("typeface|"), searchSettings(entries, "typ").take(1).map { it.key })
-        assertEquals("text|paper", searchSettings(entries, "night").first().key)
+        assertTrue(searchSettings(entries, "night").any { it.key == "reading-theme|paper" })
         assertEquals(
-            setOf("text|paper-dark", "appearance|mode"),
+            setOf("reading-theme|paper-dark", "appearance|mode"),
             searchSettings(entries, "dark").take(2).map { it.key }.toSet(),
             "name matches rank before keywords",
         )
-        assertEquals("text|paper", searchSettings(entries, "night").first().key)
+        assertEquals("reading-theme|", searchSettings(entries, "reading theme").first().key)
+        assertTrue(searchSettings(entries, "paper").any { it.key == "reading-theme|" })
         assertEquals("typeface|", searchSettings(entries, "noto").first().key)
         assertEquals("appearance|theme", searchSettings(entries, "warm").first().key)
         val lang = searchSettings(entries, "Spanish").map { it.key }
@@ -604,12 +609,12 @@ class SettingsSearchTest {
             return searchSettings(entries, query).first { it.key == key }.value
         }
         assertEquals("10 pt", valueOf("size", "text|text-size"))
-        assertEquals("Light", valueOf("paper", "text|paper"))
+        assertEquals("Light", valueOf("paper", "reading-theme|paper"))
 
         viewModel.onRange(SettingIds.TextSize, 14)
         viewModel.onChoice(SettingIds.Paper, "dark")
         advanceUntilIdle()
         assertEquals("14 pt", valueOf("size", "text|text-size"))
-        assertEquals("Dark", valueOf("paper", "text|paper"))
+        assertEquals("Dark", valueOf("paper", "reading-theme|paper"))
     }
 }

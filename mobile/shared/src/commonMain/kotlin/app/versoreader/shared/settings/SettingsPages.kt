@@ -37,6 +37,7 @@ enum class SettingsPage(val id: String) {
     Root("settings"),
     Reading("reading"),
     Text("text"),
+    ReadingTheme("reading-theme"),
     Typeface("typeface"),
     PageLayout("layout"),
     Turns("turns"),
@@ -118,6 +119,8 @@ data class SettingPageRow(
     val value: SettingText? = null,
     override val hint: SettingText? = null,
     override val words: String? = null,
+    /** A shortcut to a page that lives elsewhere, which search doesn't file under this one. */
+    val shortcut: Boolean = false,
 ) : SettingRow {
     override val kind: SettingKind = SettingKind.Page
 }
@@ -421,6 +424,10 @@ internal fun Theme.settingValue(): String = when (this) {
     Theme.Dracula -> "dracula"
     Theme.CatppuccinLatte -> "catppuccin_latte"
     Theme.CatppuccinMocha -> "catppuccin_mocha"
+    Theme.GitHubLight -> "github_light"
+    Theme.GitHubDark -> "github_dark"
+    Theme.TokyoNightLight -> "tokyo_night_light"
+    Theme.TokyoNight -> "tokyo_night"
 }
 
 internal fun themeFromSettingValue(value: String): Theme? = when (value) {
@@ -438,6 +445,10 @@ internal fun themeFromSettingValue(value: String): Theme? = when (value) {
     "dracula" -> Theme.Dracula
     "catppuccin_latte" -> Theme.CatppuccinLatte
     "catppuccin_mocha" -> Theme.CatppuccinMocha
+    "github_light" -> Theme.GitHubLight
+    "github_dark" -> Theme.GitHubDark
+    "tokyo_night_light" -> Theme.TokyoNightLight
+    "tokyo_night" -> Theme.TokyoNight
     else -> null
 }
 
@@ -449,6 +460,8 @@ internal fun AppearancePalette.settingValue(): String = when (this) {
     AppearancePalette.Nord -> "nord"
     AppearancePalette.Dracula -> "dracula"
     AppearancePalette.Catppuccin -> "catppuccin"
+    AppearancePalette.GitHub -> "github"
+    AppearancePalette.TokyoNight -> "tokyo_night"
 }
 
 internal fun appPaletteFromSettingValue(value: String): AppearancePalette? = when (value) {
@@ -459,6 +472,8 @@ internal fun appPaletteFromSettingValue(value: String): AppearancePalette? = whe
     "nord" -> AppearancePalette.Nord
     "dracula" -> AppearancePalette.Dracula
     "catppuccin" -> AppearancePalette.Catppuccin
+    "github" -> AppearancePalette.GitHub
+    "tokyo_night" -> AppearancePalette.TokyoNight
     else -> null
 }
 
@@ -496,6 +511,8 @@ private fun AppearancePalette.nameKey(): String = when (this) {
     AppearancePalette.Nord -> "settings-theme-nord"
     AppearancePalette.Dracula -> "settings-theme-dracula"
     AppearancePalette.Catppuccin -> "settings-theme-catppuccin"
+    AppearancePalette.GitHub -> "settings-theme-github"
+    AppearancePalette.TokyoNight -> "settings-theme-tokyo-night"
 }
 
 internal fun Theme.nameKey(): String = when (this) {
@@ -513,6 +530,10 @@ internal fun Theme.nameKey(): String = when (this) {
     Theme.Dracula -> "reader-theme-dracula"
     Theme.CatppuccinLatte -> "reader-theme-catppuccin-latte"
     Theme.CatppuccinMocha -> "reader-theme-catppuccin-mocha"
+    Theme.GitHubLight -> "reader-theme-github-light"
+    Theme.GitHubDark -> "reader-theme-github-dark"
+    Theme.TokyoNightLight -> "reader-theme-tokyo-night-light"
+    Theme.TokyoNight -> "reader-theme-tokyo-night"
 }
 
 private fun AppearanceMode.nameKey(): String = when (this) {
@@ -859,6 +880,9 @@ fun settingsPage(
             key("settings-text"),
             if (settings != null && limits != null) textRows(settings, limits, origin) else emptyList(),
         )
+        SettingsPage.ReadingTheme -> SettingsPageData(
+            page, key("settings-reading-theme"), settings?.let { readingThemeRows(it, origin) }.orEmpty(),
+        )
         SettingsPage.Typeface -> SettingsPageData(page, key("reader-settings-font"), emptyList())
         SettingsPage.PageLayout -> SettingsPageData(
             page, key("settings-page-layout"), settings?.let { layoutRows(it, origin) }.orEmpty(),
@@ -1118,6 +1142,7 @@ private fun readingRows(
                 target = SettingsTarget.Page(SettingsPage.Text),
             ),
         )
+        add(readingThemeLink(settings))
         add(
             SettingPageRow(
                 id = SettingsPage.PageLayout.id,
@@ -1407,8 +1432,50 @@ private fun appearanceRows(settings: PhoneSettings, language: AppLanguageState):
             words = "settings-words-mode",
         ),
         SettingNote(SettingIds.AppearanceNote, key("settings-appearance-note")),
+        readingThemeLink(settings, shortcut = true),
     )
 }
+
+private fun readingThemeLink(settings: PhoneSettings, shortcut: Boolean = false) = SettingPageRow(
+    id = SettingsPage.ReadingTheme.id,
+    name = key("settings-reading-theme"),
+    value = SettingText.Combine(listOf(key(settings.theme.nameKey()), key(settings.themeDark.nameKey()))),
+    icon = SettingIcon.Sun,
+    words = "settings-words-reading-theme",
+    target = SettingsTarget.Page(SettingsPage.ReadingTheme),
+    shortcut = shortcut,
+)
+
+/** Reading theme: the paper for light and dark, and the way to the app's own theme. */
+private fun readingThemeRows(settings: PhoneSettings, origin: SettingsOrigin): List<SettingRow> = buildList {
+    // PDFs and comics keep their own look.
+    if (origin.fixedPage) {
+        add(SettingNote(SettingIds.TextNote, key("reader-settings-fixed")))
+    } else {
+        add(paperChoice(SettingIds.Paper, "settings-paper-light", settings.theme))
+        add(paperChoice(SettingIds.PaperDark, "settings-paper-dark", settings.themeDark))
+    }
+    add(
+        SettingPageRow(
+            id = SettingsPage.Appearance.id,
+            name = key("settings-app-theme"),
+            value = SettingText.Combine(listOf(key(settings.appPalette.nameKey()), key(settings.appMode.nameKey()))),
+            icon = SettingIcon.Palette,
+            words = "settings-words-theme",
+            target = SettingsTarget.Page(SettingsPage.Appearance),
+            shortcut = true,
+        ),
+    )
+}
+
+private fun paperChoice(id: String, nameKey: String, selected: Theme) = SettingChoice(
+    id = id,
+    name = key(nameKey),
+    options = themeOptions(),
+    selected = selected.settingValue(),
+    look = ChoiceLook.PaperPreviews,
+    words = "settings-words-paper",
+)
 
 private fun languageRows(language: AppLanguageState): List<SettingRow> {
     val followHint = if (language.phoneUnsupported) {
@@ -1495,7 +1562,7 @@ private fun licenseRows(): List<SettingRow> = listOf(
     sourceLink(),
     SettingParagraph("license-fonts", key("settings-license-fonts")),
     SettingParagraph("license-icons", key("settings-license-icons")),
-    SettingParagraph("license-themes", key("settings-license-themes")),
+    SettingParagraph("license-themes", key("settings-license-palettes")),
     SettingParagraph("license-engines", key("settings-license-engines")),
     SettingParagraph("license-libraries", key("settings-license-libraries")),
     SettingParagraph("license-data", key("settings-license-data")),
@@ -1507,6 +1574,7 @@ private fun creditsRows(): List<SettingRow> = listOf(
     SettingParagraph("credits-fonts", key("settings-credits-fonts")),
     SettingParagraph("credits-icons", key("settings-credits-icons")),
     SettingParagraph("credits-wordforms", key("settings-credits-wordforms")),
+    SettingParagraph("credits-themes", key("settings-credits-palettes")),
     SettingParagraph("credits-source", key("settings-credits-source")),
     sourceLink(),
 )
@@ -1551,26 +1619,6 @@ private fun textRows(
                 valueKey = "reader-settings-size-value",
                 valueArg = "size",
                 words = "settings-words-size",
-            ),
-        )
-        add(
-            SettingChoice(
-                id = SettingIds.Paper,
-                name = key("settings-paper-light"),
-                options = themeOptions(),
-                selected = settings.theme.settingValue(),
-                look = ChoiceLook.PaperPreviews,
-                words = "settings-words-paper",
-            ),
-        )
-        add(
-            SettingChoice(
-                id = SettingIds.PaperDark,
-                name = key("settings-paper-dark"),
-                options = themeOptions(),
-                selected = settings.themeDark.settingValue(),
-                look = ChoiceLook.PaperPreviews,
-                words = "settings-words-paper",
             ),
         )
         add(brightness)

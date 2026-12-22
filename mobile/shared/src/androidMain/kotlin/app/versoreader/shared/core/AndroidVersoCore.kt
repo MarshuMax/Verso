@@ -3186,6 +3186,10 @@ private fun RustTheme.toModel(): Theme = when (this) {
     RustTheme.DRACULA -> Theme.Dracula
     RustTheme.CATPPUCCIN_LATTE -> Theme.CatppuccinLatte
     RustTheme.CATPPUCCIN_MOCHA -> Theme.CatppuccinMocha
+    RustTheme.GITHUB_LIGHT -> Theme.GitHubLight
+    RustTheme.GITHUB_DARK -> Theme.GitHubDark
+    RustTheme.TOKYO_NIGHT_LIGHT -> Theme.TokyoNightLight
+    RustTheme.TOKYO_NIGHT -> Theme.TokyoNight
 }
 
 private fun Theme.toRust(): RustTheme = when (this) {
@@ -3203,6 +3207,10 @@ private fun Theme.toRust(): RustTheme = when (this) {
     Theme.Dracula -> RustTheme.DRACULA
     Theme.CatppuccinLatte -> RustTheme.CATPPUCCIN_LATTE
     Theme.CatppuccinMocha -> RustTheme.CATPPUCCIN_MOCHA
+    Theme.GitHubLight -> RustTheme.GITHUB_LIGHT
+    Theme.GitHubDark -> RustTheme.GITHUB_DARK
+    Theme.TokyoNightLight -> RustTheme.TOKYO_NIGHT_LIGHT
+    Theme.TokyoNight -> RustTheme.TOKYO_NIGHT
 }
 
 private fun RustLanguageResolution.toModel() = LanguageResolution(code, name, matched)
@@ -3217,6 +3225,8 @@ private fun RustAppearancePalette.toModel(): AppearancePalette = when (this) {
     RustAppearancePalette.NORD -> AppearancePalette.Nord
     RustAppearancePalette.DRACULA -> AppearancePalette.Dracula
     RustAppearancePalette.CATPPUCCIN -> AppearancePalette.Catppuccin
+    RustAppearancePalette.GITHUB -> AppearancePalette.GitHub
+    RustAppearancePalette.TOKYO_NIGHT -> AppearancePalette.TokyoNight
 }
 
 private fun AppearancePalette.toRust(): RustAppearancePalette = when (this) {
@@ -3227,6 +3237,8 @@ private fun AppearancePalette.toRust(): RustAppearancePalette = when (this) {
     AppearancePalette.Nord -> RustAppearancePalette.NORD
     AppearancePalette.Dracula -> RustAppearancePalette.DRACULA
     AppearancePalette.Catppuccin -> RustAppearancePalette.CATPPUCCIN
+    AppearancePalette.GitHub -> RustAppearancePalette.GITHUB
+    AppearancePalette.TokyoNight -> RustAppearancePalette.TOKYO_NIGHT
 }
 
 private fun RustDefinitionPosition.toModel(): DefinitionPosition = when (this) {

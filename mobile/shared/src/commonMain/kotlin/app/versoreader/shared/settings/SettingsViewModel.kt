@@ -180,6 +180,10 @@ class SettingsViewModel(
         publish(SettingsPage.PageLayout, query = "", focusToken = 0L, mark = mark)
     }
 
+    /** Opens Reading theme directly, for a link from the reader. */
+    fun openReadingTheme(fixed: Boolean = false) =
+        show(SettingsPage.ReadingTheme, SettingsOrigin(fromReader = true, fixedPage = fixed))
+
     /** Opens the typeface page directly, used by the reader's quick sheet. */
     fun openTypeface(fixed: Boolean = false) =
         show(SettingsPage.Typeface, SettingsOrigin(fromReader = true, fixedPage = fixed))
@@ -196,8 +200,10 @@ class SettingsViewModel(
         if (page == SettingsPage.Root) return openRoot()
         if (page == SettingsPage.Search) return
         if (_state.value.page == null) return show(page, origin)
-        if (stack.lastOrNull() == page) return
-        stack += page
+        // Reading theme and Appearance link to each other: going to one that is
+        // already open goes back to it instead of piling up pages.
+        val open = stack.lastIndexOf(page)
+        if (open >= 0) stack.subList(open + 1, stack.size).clear() else stack += page
         publish(page)
     }
 

@@ -151,6 +151,10 @@ fn new_theme_and_palette_variants_round_trip_with_snake_case_names() {
         (Theme::Dracula, "dracula"),
         (Theme::CatppuccinLatte, "catppuccin_latte"),
         (Theme::CatppuccinMocha, "catppuccin_mocha"),
+        (Theme::GithubLight, "github_light"),
+        (Theme::GithubDark, "github_dark"),
+        (Theme::TokyoNightLight, "tokyo_night_light"),
+        (Theme::TokyoNight, "tokyo_night"),
     ] {
         saved
             .update(|file| {
@@ -172,6 +176,8 @@ fn new_theme_and_palette_variants_round_trip_with_snake_case_names() {
         (AppearancePalette::Nord, "nord"),
         (AppearancePalette::Dracula, "dracula"),
         (AppearancePalette::Catppuccin, "catppuccin"),
+        (AppearancePalette::Github, "github"),
+        (AppearancePalette::TokyoNight, "tokyo_night"),
     ] {
         saved.update(|file| file.app_palette = palette).unwrap();
         let raw: serde_json::Value =

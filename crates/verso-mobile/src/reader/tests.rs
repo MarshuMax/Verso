@@ -836,6 +836,10 @@ fn themes_colour_the_page_and_override_book_colours_only_when_set() {
         Theme::Dracula,
         Theme::CatppuccinLatte,
         Theme::CatppuccinMocha,
+        Theme::GithubLight,
+        Theme::GithubDark,
+        Theme::TokyoNightLight,
+        Theme::TokyoNight,
     ] {
         let colors = theme_colors(theme).expect("theme has theme colours");
         assert!(colors.override_book, "{theme:?} overrides book colours");
@@ -876,6 +880,10 @@ fn every_reading_theme_keeps_readable_contrast_and_polarity() {
         (Theme::Dracula, true),
         (Theme::CatppuccinLatte, false),
         (Theme::CatppuccinMocha, true),
+        (Theme::GithubLight, false),
+        (Theme::GithubDark, true),
+        (Theme::TokyoNightLight, false),
+        (Theme::TokyoNight, true),
     ] {
         assert_eq!(theme.is_dark(), dark, "{theme:?} dark page");
         let colors = theme_colors(theme).unwrap_or(plain);

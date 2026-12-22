@@ -20,7 +20,7 @@ import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import app.versoreader.shared.core.AppearancePalette
 
-enum class Palette { Modern, Warm, Solarized, Gruvbox, Nord, Dracula, Catppuccin }
+enum class Palette { Modern, Warm, Solarized, Gruvbox, Nord, Dracula, Catppuccin, GitHub, TokyoNight }
 enum class InterfaceMode { System, Light, Dark, Black }
 
 object Layout {
@@ -64,6 +64,11 @@ private val dracula = Colors(Color(0xFFFFFBEB), Color(0xFF1F1F1F), Color(0xFFA31
 private val draculaDark = Colors(Color(0xFF282A36), Color(0xFFF8F8F2), Color(0xFF8BE9FD), Color(0xFF44475A), Color(0xFFBCC2D3))
 private val catppuccin = Colors(Color(0xFFEFF1F5), Color(0xFF4C4F69), Color(0xFF2C5FCB), Color(0xFFE6E9EF), Color(0xFF5C5F77))
 private val catppuccinDark = Colors(Color(0xFF1E1E2E), Color(0xFFCDD6F4), Color(0xFF89B4FA), Color(0xFF313244), Color(0xFFA6ADC8))
+private val github = Colors(Color(0xFFFFFFFF), Color(0xFF1F2328), Color(0xFF0969DA), Color(0xFFF6F8FA), Color(0xFF59636E))
+private val githubDark = Colors(Color(0xFF0D1117), Color(0xFFF0F6FC), Color(0xFF4493F8), Color(0xFF151B23), Color(0xFF9198A1))
+// Tokyo Night Light's muted #707280 is under 4.5:1 on its own paper; this is it darkened.
+private val tokyoNight = Colors(Color(0xFFE6E7ED), Color(0xFF343B59), Color(0xFF2959AA), Color(0xFFD6D8DF), Color(0xFF5A5B66))
+private val tokyoNightDark = Colors(Color(0xFF1A1B26), Color(0xFFA9B1D6), Color(0xFF7AA2F7), Color(0xFF1E202E), Color(0xFF9699A8))
 
 internal fun AppearancePalette.toPalette(): Palette = when (this) {
     AppearancePalette.Modern -> Palette.Modern
@@ -73,6 +78,8 @@ internal fun AppearancePalette.toPalette(): Palette = when (this) {
     AppearancePalette.Nord -> Palette.Nord
     AppearancePalette.Dracula -> Palette.Dracula
     AppearancePalette.Catppuccin -> Palette.Catppuccin
+    AppearancePalette.GitHub -> Palette.GitHub
+    AppearancePalette.TokyoNight -> Palette.TokyoNight
 }
 
 internal fun Palette.toAppearancePalette(): AppearancePalette = when (this) {
@@ -83,6 +90,8 @@ internal fun Palette.toAppearancePalette(): AppearancePalette = when (this) {
     Palette.Nord -> AppearancePalette.Nord
     Palette.Dracula -> AppearancePalette.Dracula
     Palette.Catppuccin -> AppearancePalette.Catppuccin
+    Palette.GitHub -> AppearancePalette.GitHub
+    Palette.TokyoNight -> AppearancePalette.TokyoNight
 }
 
 internal fun interfaceScheme(palette: Palette, mode: InterfaceMode, systemDark: Boolean): ColorScheme {
@@ -99,6 +108,8 @@ internal fun interfaceScheme(palette: Palette, mode: InterfaceMode, systemDark: 
         Palette.Nord -> if (dark) nordDark else nord
         Palette.Dracula -> if (dark) draculaDark else dracula
         Palette.Catppuccin -> if (dark) catppuccinDark else catppuccin
+        Palette.GitHub -> if (dark) githubDark else github
+        Palette.TokyoNight -> if (dark) tokyoNightDark else tokyoNight
     }
     val base = if (mode == InterfaceMode.Black) Color.Black else colors.base
     val scheme = if (dark) darkColorScheme() else lightColorScheme()

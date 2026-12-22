@@ -66,6 +66,10 @@ pub enum Theme {
     Dracula,
     CatppuccinLatte,
     CatppuccinMocha,
+    GithubLight,
+    GithubDark,
+    TokyoNightLight,
+    TokyoNight,
 }
 
 impl Theme {
@@ -77,14 +81,18 @@ impl Theme {
             | Self::GruvboxLight
             | Self::NordLight
             | Self::DraculaAlucard
-            | Self::CatppuccinLatte => false,
+            | Self::CatppuccinLatte
+            | Self::GithubLight
+            | Self::TokyoNightLight => false,
             Self::Dark
             | Self::Black
             | Self::SolarizedDark
             | Self::GruvboxDark
             | Self::Nord
             | Self::Dracula
-            | Self::CatppuccinMocha => true,
+            | Self::CatppuccinMocha
+            | Self::GithubDark
+            | Self::TokyoNight => true,
         }
     }
 }
@@ -101,6 +109,8 @@ pub enum AppearancePalette {
     Nord,
     Dracula,
     Catppuccin,
+    Github,
+    TokyoNight,
 }
 
 /// How group previews draw their sample covers.

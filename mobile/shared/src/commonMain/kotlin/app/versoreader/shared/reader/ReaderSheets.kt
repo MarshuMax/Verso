@@ -1375,6 +1375,10 @@ private fun SettingsControls(
         Theme.Dracula to tr("reader-theme-dracula"),
         Theme.CatppuccinLatte to tr("reader-theme-catppuccin-latte"),
         Theme.CatppuccinMocha to tr("reader-theme-catppuccin-mocha"),
+        Theme.GitHubLight to tr("reader-theme-github-light"),
+        Theme.GitHubDark to tr("reader-theme-github-dark"),
+        Theme.TokyoNightLight to tr("reader-theme-tokyo-night-light"),
+        Theme.TokyoNight to tr("reader-theme-tokyo-night"),
     )
     VersoControlLabel(tr(if (appDark) "settings-paper-dark" else "settings-paper-light"))
     PaperPreviewChoices(

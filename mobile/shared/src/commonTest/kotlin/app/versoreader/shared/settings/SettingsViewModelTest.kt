@@ -81,8 +81,9 @@ class SettingsViewModelTest {
         advanceUntilIdle()
         assertEquals(Theme.Dark, settings.settings.value?.theme)
         assertEquals(Theme.Dark, reader.state.value.settings?.theme)
+        val theme = settingsPage(SettingsPage.ReadingTheme, settings.settings.value)
         val text = settingsPage(SettingsPage.Text, settings.settings.value, settings.fonts.value, limits = core.textLimits)
-        val paper = text.rows.filterIsInstance<SettingChoice>().first { it.id == SettingIds.Paper }
+        val paper = theme.rows.filterIsInstance<SettingChoice>().first { it.id == SettingIds.Paper }
         assertEquals("dark", paper.selected)
         val size = text.rows.filterIsInstance<SettingStepper>().first { it.id == SettingIds.TextSize }
         assertEquals(SettingKind.Stepper, size.kind)
@@ -481,14 +482,14 @@ class SettingsViewModelTest {
         assertEquals("night", settings.state.value.searchQuery)
 
         // Opening a result pushes its page, keeping Search and its scroll key beneath it.
-        settings.openResult(SettingsTarget.Page(SettingsPage.Text), SettingIds.Paper)
+        settings.openResult(SettingsTarget.Page(SettingsPage.ReadingTheme), SettingIds.Paper)
         assertEquals(
-            listOf(SettingsPage.Root, SettingsPage.Search, SettingsPage.Text),
+            listOf(SettingsPage.Root, SettingsPage.Search, SettingsPage.ReadingTheme),
             settings.state.value.path,
         )
         assertEquals("night", settings.state.value.searchQuery, "the query stays while a result is open")
         val mark = assertNotNull(settings.state.value.mark)
-        assertEquals(SettingsMark(SettingsPage.Text, 3, SettingIds.Paper, mark.token), mark)
+        assertEquals(SettingsMark(SettingsPage.ReadingTheme, 3, SettingIds.Paper, mark.token), mark)
         val resultKeys = settings.state.value.path.mapIndexed { index, page -> settingsScrollKey(page, index + 1) }
         assertTrue(searchKey in resultKeys, "Search keeps its saved scroll under the result page")
 
@@ -499,7 +500,7 @@ class SettingsViewModelTest {
         assertNull(settings.state.value.mark, "the tint doesn't replay on Back")
 
         // Searching again from a result goes back to the same search instead of stacking another.
-        settings.openResult(SettingsTarget.Page(SettingsPage.Text), SettingIds.Paper)
+        settings.openResult(SettingsTarget.Page(SettingsPage.ReadingTheme), SettingIds.Paper)
         settings.openSearch()
         assertEquals(listOf(SettingsPage.Root, SettingsPage.Search), settings.state.value.path)
         assertEquals("night", settings.state.value.searchQuery)
@@ -634,7 +635,11 @@ class SettingsViewModelTest {
         val platform = FakeLanguagePlatform(storesChoice = false, phoneTags = listOf("en"))
         val settings = SettingsViewModel(core, platform)
         settings.openRoot()
+        // Appearance and Reading theme link to each other without piling up.
         settings.openPage(SettingsPage.Appearance)
+        settings.openPage(SettingsPage.ReadingTheme)
+        settings.openPage(SettingsPage.Appearance)
+        assertEquals(listOf(SettingsPage.Root, SettingsPage.Appearance), settings.state.value.path)
         settings.openPage(SettingsPage.Language)
         advanceUntilIdle()
         val path = settings.state.value.path

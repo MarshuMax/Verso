@@ -476,6 +476,10 @@ fun paperPreviewColors(theme: Theme): PaperPreviewColors = when (theme) {
     Theme.Dracula -> PaperPreviewColors(background = Color(0xFF282A36), text = Color(0xFFF8F8F2), link = Color(0xFFBD93F9))
     Theme.CatppuccinLatte -> PaperPreviewColors(background = Color(0xFFEFF1F5), text = Color(0xFF4C4F69), link = Color(0xFF2C5FCB))
     Theme.CatppuccinMocha -> PaperPreviewColors(background = Color(0xFF1E1E2E), text = Color(0xFFCDD6F4), link = Color(0xFF89B4FA))
+    Theme.GitHubLight -> PaperPreviewColors(background = Color(0xFFFFFFFF), text = Color(0xFF1F2328), link = Color(0xFF0969DA))
+    Theme.GitHubDark -> PaperPreviewColors(background = Color(0xFF0D1117), text = Color(0xFFF0F6FC), link = Color(0xFF4493F8))
+    Theme.TokyoNightLight -> PaperPreviewColors(background = Color(0xFFE6E7ED), text = Color(0xFF343B59), link = Color(0xFF2959AA))
+    Theme.TokyoNight -> PaperPreviewColors(background = Color(0xFF1A1B26), text = Color(0xFFA9B1D6), link = Color(0xFF6184BC))
 }
 
 /** The four tap-zone layouts drawn as small pages, with the back zone shaded. */
