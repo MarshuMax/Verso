@@ -38,7 +38,7 @@ data class TranslationAsked(
 data class TranslationUi(
     /** The text in the field. */
     val text: String,
-    /** The text selected on the page. */
+    /** What the card opened on: the selected text or the phrase matched around it. */
     val selected: String,
     /** Grows when the tool, not the reader, replaces [text]. */
     val replaced: Int = 0,

@@ -157,7 +157,7 @@ fun NotesScreen(
     onPositionChange: (String, NotesPosition) -> Unit = { _, _ -> },
 ) {
     LaunchedEffect(state.tab) { actions.onShown() }
-    Scaffold(contentWindowInsets = WindowInsets(0, 0, 0, 0)) { padding ->
+    Scaffold(modifier = Modifier.imePadding(), contentWindowInsets = WindowInsets(0, 0, 0, 0)) { padding ->
         BoxWithConstraints(modifier = Modifier.fillMaxSize().padding(padding).statusBarsPadding()) {
             val gutter = Layout.gutter(maxWidth)
             Column(modifier = Modifier.fillMaxSize()) {
@@ -228,7 +228,7 @@ fun ScopedNotesScreen(
     onPositionChange: (String, NotesPosition) -> Unit = { _, _ -> },
 ) {
     LaunchedEffect(scoped.scope) { actions.onScopedShown() }
-    Scaffold(contentWindowInsets = WindowInsets(0, 0, 0, 0)) { padding ->
+    Scaffold(modifier = Modifier.imePadding(), contentWindowInsets = WindowInsets(0, 0, 0, 0)) { padding ->
         BoxWithConstraints(modifier = Modifier.fillMaxSize().padding(padding).statusBarsPadding()) {
             val gutter = Layout.gutter(maxWidth)
             Column(modifier = Modifier.fillMaxSize()) {

@@ -294,6 +294,41 @@ class ReaderSelectionTest {
     }
 
     @Test
+    fun theCardKeepsItsTextWhenANewLayoutDropsTheSelection() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val sharing = FakeSharing()
+        val viewModel = ReaderViewModel(core, FakePageDecoder(), sharing)
+        val session = openReader(core, viewModel)
+        advanceUntilIdle()
+
+        fun rotateUnderTheCard() {
+            session.showSelection(selection("“A gull”.").copy(generation = session.layout.value!!.generation))
+            advanceUntilIdle()
+            viewModel.lookupSelection()
+            val next = session.layout.value!!.generation + 1
+            session.layout.value = session.layout.value!!.copy(generation = next)
+            session.page.value = session.pageAt(0)
+            advanceUntilIdle()
+            assertNotNull(viewModel.state.value.lookup)
+            assertNull(viewModel.annotations.value.selection)
+        }
+
+        rotateUnderTheCard()
+        viewModel.copySelection()
+        assertEquals(listOf("“A gull”."), sharing.copied)
+        assertNull(viewModel.state.value.lookup)
+        rotateUnderTheCard()
+        viewModel.shareSelection()
+        assertEquals(listOf("“A gull”."), sharing.shared)
+        rotateUnderTheCard()
+        viewModel.searchSelection()
+        advanceUntilIdle()
+        assertEquals(listOf("A gull"), session.searchQueries)
+        assertNull(viewModel.state.value.lookup)
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
     fun edgeContinuationRespectsRtlHandlesAndPageBounds() {
         val viewport = ReaderViewport(
             left = 0,

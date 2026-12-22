@@ -116,7 +116,7 @@ data class LookupVisit(
 }
 
 /**
- * The definition card over the page. [visits] starts with the selected text;
+ * The definition card over the page. [visits] starts with the held word;
  * following an entry or typing another word adds to it and never changes the
  * selection, which Highlight and Note act on.
  */
@@ -130,15 +130,27 @@ data class ReaderLookupUi(
     val groupId: String? = null,
     /** The language to translate this selection from, when chosen by hand. */
     val translationSource: String? = null,
+    /** The text selected when the card opened, kept because a new layout drops the selection. */
+    val selectedText: String = visits.first().query,
 ) {
     val current: LookupVisit get() = visits.last()
 
-    /** The text shown now, which every tool on the card starts from. */
-    val query: String get() = current.query
+    /**
+     * What the card opened on: the held word, or once the answer is in, the text
+     * that matched around it (*gave up* for a held *gave*).
+     */
+    val opening: String get() = visits.first().let { matchedQuery(it.query, it.result) }
+
+    /**
+     * The text shown now, which every tool on the card starts from: [opening]
+     * on the first visit, later what was typed or followed. A lookup is still
+     * asked with the visit's own query.
+     */
+    val query: String get() = if (visits.size == 1) opening else current.query
     val result: LookupResult? get() = current.result
 
-    /** Whether the card moved on from the selected text. */
-    val changed: Boolean get() = query != visits.first().query
+    /** Whether the card moved on from what it opened on. */
+    val changed: Boolean get() = visits.size > 1 && current.query != opening
 
     /** With [text] looked up next; blank text and the word already shown only close the field. */
     fun visit(text: String): ReaderLookupUi {
@@ -168,11 +180,16 @@ internal const val MAX_LOOKUP_VISITS = 30
 internal fun lookupQuery(text: String): String =
     text.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }.joinToString(" ")
 
+/** The text the shown dictionary matched, which can be a phrase around [query]; [query] until then. */
+private fun matchedQuery(query: String, result: LookupResult?): String {
+    val shown = result?.dictionary?.id ?: return query
+    return result.matches.firstOrNull { it.dictionaryId == shown }?.query?.ifBlank { null } ?: query
+}
+
 /** The entry's headword, and the text looked up when it is another form: "go" for "went". */
 internal fun lookupTitle(query: String, result: LookupResult?): Pair<String, String?> {
     val dictionary = result?.dictionary ?: return query to null
-    // A phrase around the held word may have matched instead of the word.
-    val asked = result.matches.firstOrNull { it.dictionaryId == dictionary.id }?.query?.ifBlank { null } ?: query
+    val asked = matchedQuery(query, result)
     val word = dictionary.entries.firstOrNull()?.headword.orEmpty()
     if (word.isBlank() || dictionary.baseForms?.parts == true) return asked to null
     return word to asked.takeUnless { it.equals(word, ignoreCase = true) }
@@ -514,7 +531,7 @@ private fun LookupAction(
 /** A fresh scroll position for each entry shown. */
 @Composable
 internal fun lookupListState(lookup: ReaderLookupUi): LazyListState =
-    remember(lookup.visits.size, lookup.query, lookup.result?.dictionary?.id) { LazyListState() }
+    remember(lookup.visits.size, lookup.current.query, lookup.result?.dictionary?.id) { LazyListState() }
 
 /** Definitions follow their own text's direction, whatever the interface's is. */
 internal fun definitionStyle(base: TextStyle, large: Boolean): TextStyle = base.copy(

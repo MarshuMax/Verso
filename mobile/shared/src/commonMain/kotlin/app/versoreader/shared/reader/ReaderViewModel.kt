@@ -871,9 +871,22 @@ class ReaderViewModel(
     /** Opens the note editor for the noted bookmark the removal confirmation names. */
     fun editBookmarkConfirmNote() = annotationController.editBookmarkConfirmNote()
 
-    fun copySelection() = annotationController.copySelection()
+    fun copySelection() {
+        val kept = droppedSelectionText() ?: return annotationController.copySelection()
+        sharing.copyText(kept)
+        showNotice(ReaderMessage.Copied)
+        dismissLookup()
+    }
 
-    fun shareSelection() = annotationController.shareSelection()
+    fun shareSelection() {
+        val kept = droppedSelectionText() ?: return annotationController.shareSelection()
+        sharing.shareText(kept)
+        dismissLookup()
+    }
+
+    /** The card's selected text, when a new layout has dropped the selection under it. */
+    private fun droppedSelectionText(): String? =
+        _state.value.lookup?.selectedText?.takeIf { annotationController.ui.value.selection == null }
 
     fun openSelectionNote() = annotationController.openSelectionNote()
 
@@ -960,7 +973,8 @@ class ReaderViewModel(
         if (query.isEmpty() || leaving) return
         val session = bound ?: return
         _state.update {
-            it.copy(lookup = ReaderLookupUi(listOf(LookupVisit(query))), footnote = null, barsVisible = false)
+            val lookup = ReaderLookupUi(listOf(LookupVisit(query)), selectedText = selection.text)
+            it.copy(lookup = lookup, footnote = null, barsVisible = false)
         }
         updateCovered()
         runLookup()
@@ -1051,7 +1065,7 @@ class ReaderViewModel(
     /** Asks for the card's current entry, keeping a definition it already has until the answer is in. */
     private fun runLookup() {
         val lookup = _state.value.lookup ?: return
-        val query = lookup.query
+        val query = lookup.current.query
         val token = ++lookupToken
         lookupId = null
         earlyLookup = null
@@ -1163,7 +1177,7 @@ class ReaderViewModel(
         setLookup(lookup.copy(editing = false))
         translationController.open(
             text = lookup.query,
-            selected = lookup.visits.first().query,
+            selected = lookup.opening,
             source = lookup.translationSource,
             session = session,
             appLanguage = appLanguage,
@@ -1172,9 +1186,11 @@ class ReaderViewModel(
 
     /** Back to the definition, which takes over a text changed in Translate. */
     fun closeTranslation() {
+        // The answer may have named a phrase since the tool opened; its own start counts.
+        val opened = translation.value?.selected ?: return
         val text = translationController.close() ?: return
         val lookup = _state.value.lookup ?: return
-        if (lookupQuery(text) != lookup.visits.first().query) {
+        if (lookupQuery(text) != lookupQuery(opened)) {
             lookupText(text)
         } else if (lookup.changed) {
             restoreLookup()
@@ -1722,8 +1738,8 @@ class ReaderViewModel(
     /** Opens in-book search with the selected text as the query, as the selection's Search in book does. */
     fun searchSelection() {
         if (leaving) return
-        val selection = annotationController.ui.value.selection ?: return
-        val query = searchQueryForSelection(selection.text)
+        val text = annotationController.ui.value.selection?.text ?: droppedSelectionText() ?: return
+        val query = searchQueryForSelection(text)
         // Start search before clearing selection so two-page fallback stays on
         // one page instead of relayouting 1 -> 2 -> 1.
         openSearch(dismissSelection = false)

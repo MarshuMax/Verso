@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
@@ -51,7 +52,7 @@ fun HomeSearchScreen(
 ) {
     val screenHeight = LocalWindowInfo.current.containerDpSize.height
     val headerHeight = (screenHeight * 0.09f).coerceIn(60.dp, 80.dp)
-    Scaffold(contentWindowInsets = WindowInsets(0, 0, 0, 0)) { padding ->
+    Scaffold(modifier = Modifier.imePadding(), contentWindowInsets = WindowInsets(0, 0, 0, 0)) { padding ->
         BoxWithConstraints(
             modifier = Modifier.fillMaxSize().padding(padding).statusBarsPadding(),
         ) {

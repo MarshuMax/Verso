@@ -2,6 +2,7 @@ package app.versoreader.shared
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.pager.rememberPagerState
@@ -1054,7 +1055,8 @@ fun App(
                                                 )
                                             },
                                         ) { padding ->
-                                            Box(Modifier.fillMaxSize().padding(padding).then(pageMotion)) {
+                                            // Consumed, so a page's imePadding doesn't add the tab bar's height again.
+                                            Box(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding).then(pageMotion)) {
                                                 if (target.destination == Destination.HomeSearch) {
                                                     pages.SaveableStateProvider(Destination.HomeSearch.name) {
                                                         HomeSearchScreen(

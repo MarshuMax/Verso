@@ -1,5 +1,10 @@
 package app.versoreader.shared.reader
 
+import app.versoreader.shared.core.LookupDictionary
+import app.versoreader.shared.core.LookupEntry
+import app.versoreader.shared.core.LookupMatch
+import app.versoreader.shared.core.LookupResult
+import app.versoreader.shared.core.LookupState
 import app.versoreader.shared.core.OnlineError
 import app.versoreader.shared.core.OnlineEvent
 import app.versoreader.shared.core.OnlineTool
@@ -17,6 +22,7 @@ import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -113,6 +119,50 @@ class ReaderTranslationTest {
         assertEquals(emptyList(), online.translations)
         viewModel.viewModelScope.cancel()
     }
+
+    @Test
+    fun theToolsStartFromTheMatchedPhraseWhichIsNoEdit() = runTest(dispatcher) {
+        openCard("gave")
+        core.lookupResults.emit(matched(requestId = 1, query = "gave up"))
+        advanceUntilIdle()
+        val card = { viewModel.state.value.lookup!! }
+        assertEquals("gave up", card().query)
+        assertFalse(card().changed)
+
+        viewModel.openWikipedia()
+        advanceUntilIdle()
+        assertEquals(listOf("gave up" to "en"), online.searches)
+        viewModel.closeWikipedia()
+        openTranslation()
+        assertEquals("gave up", tool.text)
+        translate()
+        assertEquals("gave up", online.translations.single().text)
+        viewModel.editTranslation("give")
+        viewModel.restoreTranslationText()
+        assertEquals("gave up", tool.text)
+        viewModel.closeTranslation()
+        advanceUntilIdle()
+        assertEquals(listOf("gave"), core.lookups, "nothing was edited")
+
+        viewModel.lookupText("water")
+        viewModel.restoreLookup()
+        assertEquals("gave up", card().query)
+        viewModel.noteLookup()
+        val target = viewModel.annotations.value.noteEditor?.target as ReaderNoteTarget.NewHighlight
+        assertEquals("gave", target.quotation, "Highlight and Note stay on the held word")
+        viewModel.viewModelScope.cancel()
+    }
+
+    private fun matched(requestId: Long, query: String) = LookupResult(
+        requestId = requestId,
+        query = "gave",
+        state = LookupState.Found,
+        complete = true,
+        preparing = null,
+        dictionary = LookupDictionary("Alpha", "Alpha", null, listOf(LookupEntry("give up", emptyList()))),
+        matches = listOf(LookupMatch("Alpha", "Alpha", query, listOf("give up"))),
+        error = null,
+    )
 
     @Test
     fun theTargetIsSavedAndTheSourceHoldsForThisSelectionOnly() = runTest(dispatcher) {
