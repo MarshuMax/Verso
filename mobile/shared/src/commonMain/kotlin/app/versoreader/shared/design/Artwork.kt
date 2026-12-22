@@ -9,6 +9,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.unit.Dp
 import app.versoreader.shared.core.AppearancePalette
 
 /** The three scene palettes Modern Home picks from for a book. */
@@ -40,12 +41,18 @@ internal fun VersoScene(
     modifier: Modifier = Modifier,
     tone: HomeTone = HomeTone.Sea,
     sun: Boolean = true,
+    /** Keeps the sun round at this size in a scene much wider than it is tall; null stretches it with the scene. */
+    sunRadius: Dp? = null,
 ) {
     val colors = sceneColors(palette, tone)
     Canvas(modifier) {
         scale(size.width / 360f, size.height / 270f, pivot = Offset.Zero) {
             drawRect(colors.sky, size = Size(360f, 270f))
-            if (sun) drawCircle(colors.sun, radius = 48f, center = Offset(268f, 89f))
+            if (sun) {
+                val rx = sunRadius?.let { it.toPx() * 360f / size.width } ?: 48f
+                val ry = sunRadius?.let { it.toPx() * 270f / size.height } ?: 48f
+                drawOval(colors.sun, topLeft = Offset(268f - rx, 89f - ry), size = Size(rx * 2, ry * 2))
+            }
             val farPath = Path().apply {
                 moveTo(0f, 56f)
                 quadraticTo(54f, 62f, 124f, 130f)
