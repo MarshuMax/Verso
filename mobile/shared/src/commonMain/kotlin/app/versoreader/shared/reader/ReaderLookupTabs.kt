@@ -43,6 +43,8 @@ data class LookupCarry(
     val text: String? = null,
     /** The tabs that haven't taken [text] yet. */
     val behind: Set<LookupTool> = emptySet(),
+    /** Whether [entered] came from another tab. */
+    val brought: Boolean = false,
 ) {
     /**
      * Leaves [tab], which is on [mark] and hands on [text], the same unless a
@@ -62,7 +64,12 @@ data class LookupCarry(
     fun forTab(tab: LookupTool): String? = text.takeIf { tab in behind }
 
     /** [tab] is shown, on [mark] now. */
-    fun enter(tab: LookupTool, mark: String): LookupCarry = copy(entered = mark, behind = behind - tab)
+    fun enter(tab: LookupTool, mark: String): LookupCarry =
+        copy(entered = mark, behind = behind - tab, brought = tab in behind)
+
+    /** Back went from [mark] to [previous]. Leaving a text another tab brought isn't typing: that tab keeps it. */
+    fun back(mark: String, previous: String): LookupCarry =
+        if (brought && mark == entered && previous != mark) copy(entered = previous, brought = false) else this
 }
 
 /** The card's tabs, with its height and close buttons. */

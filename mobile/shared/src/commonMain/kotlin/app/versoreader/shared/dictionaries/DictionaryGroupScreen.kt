@@ -360,7 +360,6 @@ private fun GroupDictionaryRow(
             val hint = when {
                 dictionary.installed == null -> tr("dictionaries-group-not-downloaded")
                 !dictionary.installed || dictionary.unreadable -> tr("dictionaries-unreadable")
-                mainEntry?.enabled == false -> tr("dictionaries-group-turned-off")
                 mainEntry?.wordCount != null -> tr("dictionaries-words", mainEntry.wordCount.toLong())
                 else -> null
             }

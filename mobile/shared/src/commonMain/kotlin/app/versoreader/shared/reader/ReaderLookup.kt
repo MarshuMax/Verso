@@ -292,7 +292,9 @@ private fun LookupDefinition(lookup: ReaderLookupUi, list: LazyListState, large:
     Column {
         if (lookup.editing) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                LookupField(lookup.query, actions.onLookup, actions.onDraft, Modifier.weight(1f), focused = true)
+                // An answer still on its way can turn the word into a phrase; what is being typed stays.
+                val opened = rememberSaveable { lookup.query }
+                LookupField(opened, actions.onLookup, actions.onDraft, Modifier.weight(1f), focused = true)
                 IconButton(onClick = { actions.onEdit(false) }) {
                     Icon(VersoIcons.Close, contentDescription = tr("common-cancel"))
                 }
@@ -394,7 +396,11 @@ private fun CloseWithKeyboard(onClose: () -> Unit) {
     val inFront = LocalWindowInfo.current.isWindowFocused
     var shown by remember { mutableStateOf(false) }
     LaunchedEffect(keyboard, inFront) {
-        if (keyboard) shown = true else if (shown && inFront) onClose()
+        when {
+            !inFront -> shown = false
+            keyboard -> shown = true
+            shown -> onClose()
+        }
     }
 }
 

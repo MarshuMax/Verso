@@ -94,6 +94,21 @@ class ReaderTranslationTest {
     private fun failed(error: OnlineError) = TranslationResult.Failed(error, retryable = false)
 
     @Test
+    fun backFromATextAnotherTabBroughtDoesNotReplaceIt() = runTest(dispatcher) {
+        openCard("boats")
+        openTranslation()
+        viewModel.editTranslation("The boats left at dawn")
+        show(LookupTool.Dictionary)
+        assertEquals("The boats left at dawn", viewModel.state.value.lookup?.query)
+        viewModel.onSystemBack()
+        advanceUntilIdle()
+        assertEquals("boats", viewModel.state.value.lookup?.query)
+        openTranslation()
+        assertEquals("The boats left at dawn", tool.text)
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
     fun nothingIsSentOnOpeningAndAChangedTextGoesThroughTheTabs() = runTest(dispatcher) {
         openCard("boats")
         viewModel.lookupText("boat")

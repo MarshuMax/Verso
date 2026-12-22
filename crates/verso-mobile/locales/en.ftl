@@ -971,7 +971,6 @@ dictionaries-group-delete = Delete group
 dictionaries-group-delete-title = Delete this group?
 dictionaries-group-delete-body = “{ $name }” will be deleted. Your dictionaries and their order stay.
 dictionaries-group-not-downloaded = Not downloaded
-dictionaries-group-turned-off = Turned off
 dictionaries-reorder = Reorder { $name }
 dictionaries-move-up = Move up
 dictionaries-move-down = Move down

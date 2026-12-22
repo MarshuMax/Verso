@@ -1165,10 +1165,13 @@ class ReaderViewModel(
     /** Back on the card: the field, the shown tab's history, the normal height and then the card itself. */
     fun lookupBack() {
         val lookup = _state.value.lookup ?: return
-        if (lookup.tab == LookupTool.Wikipedia && onWikipedia { back() }) return
-        val previous = lookup.back() ?: return dismissLookup()
-        setLookup(previous)
-        if (previous.visits !== lookup.visits) runLookup()
+        val mark = lookupMark(lookup.tab)
+        if (lookup.tab != LookupTool.Wikipedia || !onWikipedia { back() }) {
+            val previous = lookup.back() ?: return dismissLookup()
+            setLookup(previous)
+            if (previous.visits !== lookup.visits) runLookup()
+        }
+        _state.value.lookup?.let { setLookup(it.copy(carry = it.carry.back(mark, lookupMark(it.tab)))) }
     }
 
     /** Opens or closes the field over the card's word. */
