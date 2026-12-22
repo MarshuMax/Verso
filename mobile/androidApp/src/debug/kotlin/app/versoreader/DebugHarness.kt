@@ -6,6 +6,7 @@ import android.content.res.Configuration
 import android.os.LocaleList
 import java.io.File
 import java.io.InputStream
+import java.time.LocalDate
 import java.util.Locale
 import java.util.Properties
 
@@ -199,6 +200,9 @@ internal enum class DebugScenario(val canonicalName: String) {
     Single("single"),
     FirstLaunch("first-launch"),
     Notes("notes"),
+
+    /** Dune on its last pages with its next volume unread, as the mockup's finish scenario. */
+    LastPages("last-pages"),
 }
 
 internal fun parseScenario(raw: String): DebugScenario? = when (raw.trim().lowercase(Locale.ROOT)) {
@@ -207,6 +211,7 @@ internal fun parseScenario(raw: String): DebugScenario? = when (raw.trim().lower
     "single" -> DebugScenario.Single
     "first-launch" -> DebugScenario.FirstLaunch
     "notes" -> DebugScenario.Notes
+    "last-pages", "finish" -> DebugScenario.LastPages
     else -> null
 }
 
@@ -279,8 +284,36 @@ internal class DebugScenarioSeeder(
         if (scenario == DebugScenario.Notes) {
             seedAnnotations(filesDir, idsByPath)
         }
+        if (scenario == DebugScenario.LastPages) {
+            idsByPath["Fiction/Science fiction/Dune/dune.epub"]?.let { seedReading(filesDir, it) }
+        }
         return ids
     }
+
+    /**
+     * The last-pages scenario's reading history: two sittings of Dune before it
+     * is finished, so the finish page's figures and dates come from sessions
+     * the stats model really reads. Dune Messiah stays unread.
+     */
+    private fun seedReading(filesDir: File, bookId: String) {
+        val dir = File(filesDir, "verso/stats")
+        check(dir.mkdirs() || dir.isDirectory) { "cannot create $dir" }
+        val sessions = lastPagesSittings.mapIndexed { index, sitting ->
+            val start = LocalDate.parse(sitting.day).toEpochDay() * 86_400L +
+                sitting.hour * 3_600L + sitting.minute * 60L
+            """{"id":${index + 1},"book_id":"$bookId","date":"${sitting.day}","start":$start,""" +
+                """"end":${start + sitting.minutes * 60L},"tz_offset_mins":0,""" +
+                """"secs":${sitting.minutes * 60L},"pages":${sitting.pages},"chars":0,"timed_secs":0}"""
+        }
+        File(dir, "2026.json").writeText("""{"version":1,"sessions":[${sessions.joinToString(",")}]}""")
+    }
+
+    private data class SeedSitting(val day: String, val hour: Int, val minute: Int, val minutes: Int, val pages: Int)
+
+    private val lastPagesSittings = listOf(
+        SeedSitting(day = "2026-12-19", hour = 21, minute = 5, minutes = 46, pages = 57),
+        SeedSitting(day = "2026-12-21", hour = 20, minute = 40, minutes = 38, pages = 44),
+    )
 
     /**
      * The Notes scenario's saved passages: the mockup's entries for the four
@@ -479,6 +512,26 @@ internal class DebugScenarioSeeder(
         // Matches notes/mockups/android/explorations/data.js Home books.
         fun specsFor(scenario: DebugScenario): List<SeedBookSpec> = when (scenario) {
             DebugScenario.Empty, DebugScenario.FirstLaunch -> emptyList()
+            DebugScenario.LastPages -> listOf(
+                SeedBookSpec(
+                    assetName = "dune.epub",
+                    relativePath = "Fiction/Science fiction/Dune/dune.epub",
+                    progressBp = 9700,
+                    lastOpenedEpochSec = 1_797_638_400L,
+                ),
+                SeedBookSpec(
+                    assetName = "dune-messiah.epub",
+                    relativePath = "Fiction/Science fiction/Dune/dune-messiah.epub",
+                    progressBp = 0,
+                    lastOpenedEpochSec = 0,
+                ),
+                SeedBookSpec(
+                    assetName = "children-of-dune.epub",
+                    relativePath = "Fiction/Science fiction/Dune/children-of-dune.epub",
+                    progressBp = 0,
+                    lastOpenedEpochSec = 0,
+                ),
+            )
             DebugScenario.Single -> listOf(
                 SeedBookSpec(
                     assetName = "the-waves.epub",

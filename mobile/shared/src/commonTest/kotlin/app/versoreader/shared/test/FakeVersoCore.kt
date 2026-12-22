@@ -631,6 +631,7 @@ class FakeVersoCore : VersoCore {
     val calendarRequests = mutableListOf<Triple<StatsCalendarKind, String, String?>>()
     val dayRequests = mutableListOf<Pair<String, String?>>()
     val thisReadRequests = mutableListOf<String>()
+    val thisReadRequestIds = mutableListOf<Long>()
     val resetRequests = mutableListOf<String?>()
     val homeRequests = mutableListOf<Long>()
     val savedGoals = mutableListOf<StatsGoal>()
@@ -663,7 +664,7 @@ class FakeVersoCore : VersoCore {
 
     override suspend fun requestStatsThisRead(bookId: String): Long {
         thisReadRequests += bookId
-        return ++nextStatsRequest
+        return (++nextStatsRequest).also { thisReadRequestIds += it }
     }
 
     override suspend fun resetStats(bookId: String?): Long {

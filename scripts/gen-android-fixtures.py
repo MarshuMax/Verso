@@ -95,6 +95,43 @@ HOME_BOOKS = [
 ]
 
 
+# Extra titles seeded by scenarios, like the mockup loads extra titles for one.
+# Dune Messiah is the next volume of Dune's series, for the finish screen;
+# Children of Dune is its long-titled last volume, still unread.
+SCENARIO_BOOKS = [
+    {
+        "slug": "dune-messiah",
+        "title": "Dune Messiah",
+        "author": "Frank Herbert",
+        "folder": "Fiction/Science fiction/Dune",
+        "series": "Dune",
+        "series_index": 2,
+        "genres": ["Science fiction"],
+        "synopsis": "Twelve years into his rule, Paul sees where his legend is leading and looks for a way to end it.",
+        "bg": "#3b2a55",
+        "ink": "#f3e3c3",
+        "lines": ["DUNE", "MESSIAH"],
+        "sans_title": True,
+        "art": "dune",
+    },
+    {
+        "slug": "children-of-dune",
+        "title": "Children of Dune: The Second Book of the Dune Chronicles",
+        "author": "Frank Herbert",
+        "folder": "Fiction/Science fiction/Dune",
+        "series": "Dune",
+        "series_index": 3,
+        "genres": ["Science fiction"],
+        "synopsis": "Paul\u2019s twin children inherit an empire, a changing desert and memories that are not their own.",
+        "bg": "#1f4d46",
+        "ink": "#f6e7c1",
+        "lines": ["CHILDREN", "OF DUNE"],
+        "sans_title": True,
+        "art": "dune",
+    },
+]
+
+
 def load_font(size: int, bold: bool = False) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
     candidates = [
         FONTS_DIR / ("Literata-Bold.ttf" if bold else "Literata-Regular.ttf"),
@@ -320,7 +357,7 @@ def build_epub(book: dict, index: int) -> bytes:
 
 def main() -> None:
     OUT_DIR.mkdir(parents=True, exist_ok=True)
-    for idx, book in enumerate(HOME_BOOKS):
+    for idx, book in enumerate(HOME_BOOKS + SCENARIO_BOOKS):
         target = OUT_DIR / f"{book['slug']}.epub"
         data = build_epub(book, idx)
         target.write_bytes(data)

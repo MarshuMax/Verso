@@ -864,6 +864,21 @@ reader-external-link-copy = Copy link
 reader-image-close = Close picture
 reader-image-loading = Loading picture
 
+# The finish page over the reader, and its notice.
+finish-announce = { $title }, finished
+finish-read = Read { $n }
+finish-screen-pages = Screen pages
+finish-average-session = Average session
+finish-dates = { $first } – { $last }
+finish-next-series = Next in the series
+finish-next-folder = Also in this folder
+finish-next-series-number = Book { $n } of { $series }
+finish-series-ended = That was the last { $series } book in your library.
+finish-continue-notes = Continue to notes
+finish-marked-finished = { $title } marked finished
+finish-marked-finished-unknown = A book was marked finished
+reader-finish-undone = Back in Continue reading
+
 dictionaries-page-title = Dictionaries and translation
 dictionaries-title = Dictionaries
 dictionaries-installed = Installed
@@ -1014,6 +1029,7 @@ stats-duration-min = { $minutes } min
 stats-duration-hours = { $hours } h
 stats-duration-hours-min = { $hours } h { $minutes } min
 stats-date = { $day } { $month } { $year }
+stats-date-short = { $day } { $month }
 stats-period-week = { $d1 } { $m1 } – { $d2 } { $m2 } { $year }
 stats-period-month = { $month } { $year }
 stats-period-range = { $y1 } – { $y2 }

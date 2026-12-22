@@ -30,6 +30,7 @@ import app.versoreader.shared.core.SelectionHandle
 import app.versoreader.shared.core.SelectionHandleGeometry
 import app.versoreader.shared.core.SelectionRect
 import app.versoreader.shared.core.TypographySettings
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.receiveAsFlow
@@ -702,7 +703,11 @@ class FakeReaderSession(
         this.covered += covered
     }
 
+    /** While set, [background] waits for it before answering, as the finish page's flush does. */
+    var backgroundGate: CompletableDeferred<Unit>? = null
+
     override suspend fun background(): Boolean {
+        backgroundGate?.await()
         inBackground = true
         return true
     }

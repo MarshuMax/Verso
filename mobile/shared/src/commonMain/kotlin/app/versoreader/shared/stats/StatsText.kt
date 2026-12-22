@@ -52,6 +52,15 @@ internal fun Strings.date(text: String): String {
     )
 }
 
+/** A day as "12 Mar", without the year, for a range that already states it once. */
+internal fun Strings.shortDate(text: String): String {
+    val day = CivilDay.parse(text) ?: return text
+    return fmt(
+        "stats-date-short",
+        mapOf("day" to day.day.toString(), "month" to t("stats-month-short-${day.month}")),
+    )
+}
+
 /** The period's title: a week's days, a month, a year or the years of all time. */
 internal fun Strings.periodTitle(overview: StatsOverview): String {
     val first = CivilDay.parse(overview.firstDay) ?: return overview.firstDay

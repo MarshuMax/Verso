@@ -28,9 +28,11 @@ import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
@@ -62,6 +64,7 @@ import app.versoreader.shared.core.Sharing
 import app.versoreader.shared.core.VersoCore
 import app.versoreader.shared.design.InterfaceMode
 import app.versoreader.shared.design.Palette
+import app.versoreader.shared.design.toAppearancePalette
 import app.versoreader.shared.design.toPalette
 import app.versoreader.shared.design.VersoNoticeHost
 import app.versoreader.shared.design.VersoTheme
@@ -110,6 +113,8 @@ import app.versoreader.shared.reader.WikipediaActions
 import app.versoreader.shared.reader.PageDecoder
 import app.versoreader.shared.reader.ReaderActions
 import app.versoreader.shared.reader.ReaderDisplay
+import app.versoreader.shared.reader.ReaderFinishActions
+import app.versoreader.shared.reader.ReaderFinishHost
 import app.versoreader.shared.reader.ReaderScreen
 import app.versoreader.shared.reader.ReaderViewModel
 import app.versoreader.shared.reader.isLight
@@ -131,6 +136,7 @@ import app.versoreader.shared.stats.StatsActions
 import app.versoreader.shared.stats.StatsScreen
 import app.versoreader.shared.stats.StatsViewModel
 import coil3.ImageLoader
+import kotlinx.coroutines.flow.first
 
 /** Whether system or debug reduced-motion mode is active. */
 val LocalReducedMotion = staticCompositionLocalOf { false }
@@ -564,6 +570,23 @@ fun App(
                         }
                         tab = next
                     }
+                    val finishNotice by readerViewModel.finishNotice.collectAsState()
+                    LaunchedEffect(finishNotice?.bookId) {
+                        val undo = finishNotice ?: return@LaunchedEffect
+                        // The notice belongs to Home or Library: it waits for one of them, then shows once.
+                        snapshotFlow { readerState.visible to tab }
+                            .first { (visible, front) -> !visible && (front == Tab.Home || front == Tab.Library) }
+                        val title = core.librarySnapshot.value?.books?.firstOrNull { it.id == undo.bookId }?.title
+                        val message = if (title.isNullOrBlank()) {
+                            currentStrings.t("finish-marked-finished-unknown")
+                        } else {
+                            currentStrings.fmt("finish-marked-finished", mapOf("title" to isolateBidi(title)))
+                        }
+                        if (actionSnackbar.showUndo(message, currentStrings.t("common-undo"))) {
+                            readerViewModel.undoFinishNotice(undo)
+                        }
+                        readerViewModel.dismissFinishNotice()
+                    }
                     LaunchedEffect(homeState.search.active) {
                         if (!homeState.search.active) pages.removeState(Destination.HomeSearch.name)
                     }
@@ -596,7 +619,8 @@ fun App(
                     readerDisplay.systemBarAppearance(
                         when {
                             firstLaunchShow == true && !importing -> true
-                            target.destination == Destination.Reader -> readerState.paper.isLight
+                            target.destination == Destination.Reader ->
+                                if (readerState.finish != null) !dark else readerState.paper.isLight
                             else -> !dark
                         },
                     )
@@ -874,16 +898,46 @@ fun App(
                                         )
                                     }
                                     Destination.Reader -> {
-                                        ReaderScreen(
-                                            state = readerState,
-                                            annotations = annotationState,
-                                            viewport = viewport,
-                                            actions = readerActions,
-                                            display = readerDisplay,
-                                            limits = readerLimits,
-                                            wikipedia = wikipediaState,
-                                            translation = translationState,
-                                        )
+                                        Box(Modifier.fillMaxSize()) {
+                                            // Screen readers would otherwise reach the book under the finish page.
+                                            Box(if (readerState.finish != null) Modifier.clearAndSetSemantics {} else Modifier) {
+                                                ReaderScreen(
+                                                    state = readerState,
+                                                    annotations = annotationState,
+                                                    viewport = viewport,
+                                                    actions = readerActions,
+                                                    display = readerDisplay,
+                                                    limits = readerLimits,
+                                                    wikipedia = wikipediaState,
+                                                    translation = translationState,
+                                                )
+                                            }
+                                            val finishActions = remember(readerViewModel, selectTab, viewport, dark) {
+                                                ReaderFinishActions(
+                                                    onBack = readerViewModel::closeFinish,
+                                                    onUndo = readerViewModel::undoFinish,
+                                                    onContinueToNotes = readerViewModel::continueToNotes,
+                                                    onNext = { id -> readerViewModel.open(id, viewport.screen, dark) },
+                                                    onHome = {
+                                                        readerViewModel.leave()
+                                                        selectTab(Tab.Home)
+                                                    },
+                                                    onOpenLibrary = {
+                                                        readerViewModel.leave()
+                                                        selectTab(Tab.Library)
+                                                    },
+                                                )
+                                            }
+                                            ReaderFinishHost(
+                                                finish = readerState.finish,
+                                                title = readerState.layout?.title.orEmpty(),
+                                                authors = readerState.layout?.authors.orEmpty(),
+                                                appearance = palette.toAppearancePalette(),
+                                                dark = dark,
+                                                imageLoader = imageLoader,
+                                                actions = finishActions,
+                                            )
+                                        }
                                     }
                                     Destination.Dictionaries ->
                                         DictionariesScreen(

@@ -15,6 +15,7 @@ import app.versoreader.shared.core.HighlightStyle
 import app.versoreader.shared.core.LookupError
 import app.versoreader.shared.core.LookupResult
 import app.versoreader.shared.core.LookupState
+import app.versoreader.shared.core.NextBook
 import app.versoreader.shared.core.OpenReaderResult
 import app.versoreader.shared.core.PagePixels
 import app.versoreader.shared.core.PhoneSettings
@@ -40,6 +41,8 @@ import app.versoreader.shared.core.SearchSnapshot
 import app.versoreader.shared.core.SelectionAdjust
 import app.versoreader.shared.core.SelectionHandle
 import app.versoreader.shared.core.Sharing
+import app.versoreader.shared.core.StatsEvent
+import app.versoreader.shared.core.StatsRead
 import app.versoreader.shared.core.TapZone
 import app.versoreader.shared.core.TextSettingsLimits
 import app.versoreader.shared.core.Theme
@@ -56,6 +59,7 @@ import app.versoreader.shared.settings.withReadingTheme
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.coroutines.coroutineContext
 import kotlin.math.roundToInt
+import kotlin.math.roundToLong
 import kotlin.time.TimeSource
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
@@ -106,6 +110,8 @@ enum class ReaderMessage {
     BookmarkFailed, BookmarkAdded, BookmarkRemoved, HighlightNotSaved, HighlightUpdated,
     HighlightNotAdjusted, NoteNotSaved, StyleNotSaved, ExportFailed,
     ImageFailed, ExternalLinkFailed, ReturnClosed, FixedViewStep, Copied,
+    /** Mark unfinished took the finish back; the book is in Continue reading again. */
+    FinishUndone,
 }
 
 /** What the action button on a reader notice does. */
@@ -154,7 +160,61 @@ sealed interface ReaderImageViewer {
 data class ReaderFinish(
     /** Pages left out of progress follow, for [ReaderViewModel.continueToNotes]. */
     val notesFollow: Boolean,
+    /** The finished book's cover key from the library, when it is known. */
+    val coverKey: String? = null,
+    /** This read's figures and days once the stats answer came; null while loading or with none to show. */
+    val read: ReaderFinishRead? = null,
+    /** The stats request settled (answered or failed): the figures slot is no longer held open. */
+    val readLoaded: Boolean = false,
+    /** The next book to offer once the library answered; null while loading or when the request failed. */
+    val next: NextBook? = null,
+    /** The next-book request settled (answered or failed). */
+    val nextLoaded: Boolean = false,
 )
+
+/** What the finish page shows about one read, from its statistics answer. */
+data class ReaderFinishRead(
+    /** 1-based, oldest first; "Read N" is shown from the second read on. */
+    val number: Int,
+    /** This read's figures; null when it recorded no sessions. */
+    val figures: ReaderFinishFigures?,
+    /** The days it covers, oldest first: one day, or the first and last; empty when none are known. */
+    val days: List<String>,
+)
+
+/** One read's figures, in the units the statistics screens show. */
+data class ReaderFinishFigures(
+    val minutes: Long,
+    val daysRead: Int,
+    val pages: Long,
+    val averageMinutes: Long,
+)
+
+/**
+ * Derives what the finish page shows about [read]. Only what the read
+ * recorded is kept: no time read means no figures, and days nobody recorded
+ * are left out rather than shown as zero.
+ */
+internal fun finishRead(read: StatsRead): ReaderFinishRead {
+    val last = read.finishDay ?: read.lastDay
+    val days = when {
+        read.firstDay == null -> listOfNotNull(last)
+        last == null || last == read.firstDay -> listOf(read.firstDay)
+        else -> listOf(read.firstDay, last)
+    }
+    // Under half a minute says nothing worth a row of zeros.
+    val figures = if (read.sessions == 0 || read.totals.minutes == 0L) {
+        null
+    } else {
+        ReaderFinishFigures(
+            minutes = read.totals.minutes,
+            daysRead = read.daysRead,
+            pages = read.totals.pages,
+            averageMinutes = (read.totals.secs.toDouble() / read.sessions / 60.0).roundToLong(),
+        )
+    }
+    return ReaderFinishRead(number = read.index, figures = figures, days = days)
+}
 
 data class ReaderUiState(
     /** The reader screen should cover the library. */
@@ -235,6 +295,15 @@ class ReaderViewModel(
      * can say it was marked and offer [undoFinish]. Set once the finish is on disk.
      */
     val finishNotice: StateFlow<FinishUndo?> = _finishNotice.asStateFlow()
+
+    /** Bumped by each finish load, so an older one never writes the page's state. */
+    private var finishLoadToken = 0L
+    /** The stats request whose answer belongs to the open finish page; null while it goes out. */
+    private var finishReadRequest: Long? = null
+    /** An answer that arrived before its request id was known, kept for the request under way. */
+    private var earlyFinishRead: StatsEvent.ThisRead? = null
+    /** The session left in the background for the finish page's flush; foregrounded when it closes. */
+    private var finishBackgrounded: ReaderSession? = null
 
     /** The engine's ranges, steps and defaults, for the quick sheet's size stepper. */
     private val _limits = MutableStateFlow<TextSettingsLimits?>(null)
@@ -439,6 +508,18 @@ class ReaderViewModel(
             core.lookupResults.collect(::onLookupResult)
         }
         viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
+            core.statsEvents.collect { event ->
+                when (event) {
+                    is StatsEvent.ThisRead -> onFinishRead(event)
+                    // The stats thread died: no answer is coming, so the figures are left out.
+                    StatsEvent.WorkerGone -> if (_state.value.finish?.readLoaded == false) {
+                        setFinishRead(null, loaded = true)
+                    }
+                    else -> Unit
+                }
+            }
+        }
+        viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
             // A dictionary that finished downloading or was turned on may have the word.
             core.packs.map { packs -> packs?.dictionaries?.map { it.id to it.enabled } }
                 .distinctUntilChanged()
@@ -466,6 +547,8 @@ class ReaderViewModel(
         latestScreen = screen
         latestAppDark = appDark
         if (_finishNotice.value?.bookId == bookId) _finishNotice.value = null
+        // Another book takes the finished one's place, so the finish page closes with it.
+        if (_state.value.finish != null && bound?.bookId != bookId) closeFinish()
         val request = OpenRequest(bookId, screen, startPosition?.takeIf { it.isNotEmpty() })
         pendingOpen = request
         if (bound != null && bound?.bookId != bookId) teardownSession()
@@ -1449,6 +1532,7 @@ class ReaderViewModel(
         val annotations = annotationController.ui.value
         val inReturnWindow = current.returnHistory.places > 0 && current.returnHistory.turns <= RETURN_ON_PAGE_TURNS
         when {
+            current.finish != null -> closeFinish()
             current.viewer != null -> closeViewer()
             current.externalLink != null -> dismissExternalLink()
             current.lookup != null -> lookupBack()
@@ -1525,7 +1609,7 @@ class ReaderViewModel(
         val current = _state.value
         val next = current.barsVisible || current.sheet != null || current.search != null ||
             current.footnote != null || current.lookup != null || current.externalLink != null ||
-            current.viewer != null || noteEditorCovered || appScreenCovered
+            current.viewer != null || current.finish != null || noteEditorCovered || appScreenCovered
         if (next == covered) return
         covered = next
         session.setCovered(next)
@@ -2180,7 +2264,81 @@ class ReaderViewModel(
 
     /** Leaves the finish screen for the page it was opened from. */
     fun closeFinish() {
-        if (_state.value.finish != null) _state.update { it.copy(finish = null) }
+        if (_state.value.finish == null) return
+        endFinish()
+        _state.update { it.copy(finish = null) }
+        updateCovered()
+    }
+
+    /**
+     * Opens the finish page for a forward move past the end. The flush and the
+     * two reads wait for it: the finish and its sessions are still in the
+     * reader's writers, and the stats files and the library both read them.
+     */
+    private fun openFinish(session: ReaderSession, notesFollow: Boolean) {
+        val coverKey = core.librarySnapshot.value?.books?.firstOrNull { it.id == session.bookId }?.coverKey
+        _state.update { it.copy(finish = ReaderFinish(notesFollow, coverKey = coverKey)) }
+        updateCovered()
+        finishLoadToken++
+        val token = finishLoadToken
+        finishReadRequest = null
+        earlyFinishRead = null
+        viewModelScope.launch {
+            session.background()
+            if (bound !== session || token != finishLoadToken || _state.value.finish == null) {
+                // The page closed while the flush wrote: reading goes on.
+                session.foreground()
+                return@launch
+            }
+            finishBackgrounded = session
+            val request = core.requestStatsThisRead(session.bookId)
+            if (bound !== session || token != finishLoadToken) return@launch
+            finishReadRequest = request
+            val early = earlyFinishRead
+            earlyFinishRead = null
+            when {
+                request == null -> setFinishRead(null, loaded = true)
+                early != null && early.requestId == request -> {
+                    finishReadRequest = null
+                    setFinishRead(early.read, loaded = true)
+                }
+            }
+            val next = core.nextBook(session.bookId)
+            if (bound !== session || token != finishLoadToken) return@launch
+            _state.update { state ->
+                val finish = state.finish ?: return@update state
+                state.copy(finish = finish.copy(next = next, nextLoaded = true))
+            }
+        }
+    }
+
+    /** The stats answer for the open finish page; an answer for another book is ignored. */
+    private fun onFinishRead(event: StatsEvent.ThisRead) {
+        val request = finishReadRequest
+        if (request == null) {
+            // The request id isn't known yet: keep the answer for it to match.
+            earlyFinishRead = event
+            return
+        }
+        if (event.requestId != request) return
+        finishReadRequest = null
+        setFinishRead(event.read, loaded = true)
+    }
+
+    private fun setFinishRead(read: StatsRead?, loaded: Boolean) {
+        _state.update { state ->
+            val finish = state.finish ?: return@update state
+            state.copy(finish = finish.copy(read = read?.let(::finishRead), readLoaded = loaded))
+        }
+    }
+
+    /** The finish page is closing: reading goes on, and its pending load stops writing. */
+    private fun endFinish() {
+        finishLoadToken++
+        finishReadRequest = null
+        earlyFinishRead = null
+        finishBackgrounded?.let { it.foreground() }
+        finishBackgrounded = null
     }
 
     /** Reads on from the finish screen into the pages left out of progress. */
@@ -2192,17 +2350,24 @@ class ReaderViewModel(
 
     /**
      * Takes back the book's latest finish: the open book's, and after it closed the one in
-     * [finishNotice].
+     * [finishNotice]. The open book goes back to its last page.
      */
     fun undoFinish() {
         val session = bound
         if (session != null) {
             closeFinish()
             viewModelScope.launch { session.undoFinish() }
+            showNotice(ReaderMessage.FinishUndone)
             return
         }
         val undo = _finishNotice.value ?: return
         _finishNotice.value = null
+        viewModelScope.launch { core.undoFinish(undo) }
+    }
+
+    /** Takes back the finish a closed book was left with, as Home's notice offered it. */
+    fun undoFinishNotice(undo: FinishUndo) {
+        if (_finishNotice.value == undo) _finishNotice.value = null
         viewModelScope.launch { core.undoFinish(undo) }
     }
 
@@ -2373,6 +2538,7 @@ class ReaderViewModel(
     }
 
     private fun teardownSession() {
+        endFinish()
         bound = null
         activeSearchId = null
         highestSearchId = 0
@@ -2512,7 +2678,7 @@ class ReaderViewModel(
                     ),
                 )
             }
-            is ReaderEvent.EndReached -> _state.update { it.copy(finish = ReaderFinish(event.notesFollow)) }
+            is ReaderEvent.EndReached -> openFinish(session, event.notesFollow)
             is ReaderEvent.Failed -> {
                 platform.logDebug("Reader", "reader failed: ${event.detail}")
                 chapterStep = null

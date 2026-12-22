@@ -69,10 +69,10 @@ internal fun chapterTarget(entries: List<ContentsEntry>, page: Int, forward: Boo
     }
 }
 
-/** Whether a sheet, popup, picture, note editor or selection sits over the page. */
+/** Whether a sheet, popup, picture, finish page, note editor or selection sits over the page. */
 internal fun coversPage(state: ReaderUiState, annotations: ReaderAnnotationUi): Boolean =
     state.sheet != null || state.footnote != null || state.lookup != null || state.externalLink != null ||
-        state.viewer != null || annotations.selection != null || annotations.selectionMenu ||
+        state.viewer != null || state.finish != null || annotations.selection != null || annotations.selectionMenu ||
         annotations.highlightMenu != null || annotations.noteEditor != null || annotations.bookmarkConfirm ||
         annotations.discardConfirm
 

@@ -30,18 +30,22 @@ internal fun homeToneFor(bookId: String): HomeTone {
     }
 }
 
-/** The original scene shared by the appearance preview, the first-launch fan and Home. */
+/**
+ * The original scene shared by the appearance preview, the first-launch fan, Home
+ * and the finish page. The finish page draws its own check where the sun would be.
+ */
 @Composable
 internal fun VersoScene(
     palette: AppearancePalette,
     modifier: Modifier = Modifier,
     tone: HomeTone = HomeTone.Sea,
+    sun: Boolean = true,
 ) {
     val colors = sceneColors(palette, tone)
     Canvas(modifier) {
         scale(size.width / 360f, size.height / 270f, pivot = Offset.Zero) {
             drawRect(colors.sky, size = Size(360f, 270f))
-            drawCircle(colors.sun, radius = 48f, center = Offset(268f, 89f))
+            if (sun) drawCircle(colors.sun, radius = 48f, center = Offset(268f, 89f))
             val farPath = Path().apply {
                 moveTo(0f, 56f)
                 quadraticTo(54f, 62f, 124f, 130f)

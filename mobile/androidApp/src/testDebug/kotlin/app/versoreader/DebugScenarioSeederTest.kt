@@ -73,6 +73,8 @@ class DebugScenarioSeederTest {
         assertEquals(DebugScenario.Single, parseScenario("single"))
         assertEquals(DebugScenario.FirstLaunch, parseScenario("first-launch"))
         assertEquals(DebugScenario.Notes, parseScenario("notes"))
+        assertEquals(DebugScenario.LastPages, parseScenario("last-pages"))
+        assertEquals(DebugScenario.LastPages, parseScenario("finish"))
         assertNull(parseScenario("unknown"))
         assertTrue(DebugHarness.isScenarioControlAvailable)
 
@@ -103,6 +105,23 @@ class DebugScenarioSeederTest {
             assertTrue(File(annotations, "book-${notesIds.first()}.json").isFile)
             assertTrue(File(annotations, "waves-2.json").isFile)
             assertTrue(File(annotations, "book-persuasion-removed.json").isFile)
+
+            // Last pages: Dune near its end, and its later volumes unread beside it.
+            val lastPagesRoot = File(tempRoot, "last-pages")
+            val lastPagesIds = DebugScenarioSeeder(
+                assetOpener = { asset -> File(fixturesDir, asset).inputStream() },
+                scenarioRoot = lastPagesRoot,
+            ).seed(DebugScenario.LastPages)
+            assertEquals(3, lastPagesIds.size)
+            assertTrue(
+                File(lastPagesRoot, "files/verso/books/${lastPagesIds.first()}.json")
+                    .readText().contains("\"progress\":9700"),
+            )
+            assertFalse(File(lastPagesRoot, "files/verso/books/${lastPagesIds[1]}.json").exists())
+            assertFalse(File(lastPagesRoot, "files/verso/books/${lastPagesIds.last()}.json").exists())
+            val reading = File(lastPagesRoot, "files/verso/stats/2026.json")
+            assertTrue(reading.isFile)
+            assertTrue("the read's first sitting is seeded", reading.readText().contains("\"secs\":2760"))
         } finally {
             tempRoot.deleteRecursively()
         }

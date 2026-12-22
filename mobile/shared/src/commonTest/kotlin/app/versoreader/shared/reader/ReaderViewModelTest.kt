@@ -35,6 +35,9 @@ import app.versoreader.shared.core.SearchSnapshot
 import app.versoreader.shared.core.SelectionHandle
 import app.versoreader.shared.core.SelectionHandleGeometry
 import app.versoreader.shared.core.SelectionRect
+import app.versoreader.shared.core.StatsEvent
+import app.versoreader.shared.core.StatsRead
+import app.versoreader.shared.core.StatsTotals
 import app.versoreader.shared.core.TapZone
 import app.versoreader.shared.core.Theme
 import app.versoreader.shared.settings.SettingsStore
@@ -2928,7 +2931,22 @@ class ReaderViewModelTest {
         val session = open(core, viewModel)
         session.emit(ReaderEvent.EndReached(notesFollow = true))
         advanceUntilIdle()
-        assertEquals(ReaderFinish(notesFollow = true), viewModel.state.value.finish)
+        val request = assertNotNull(core.thisReadRequestIds.singleOrNull())
+        core.statsEvents.emit(
+            StatsEvent.ThisRead(
+                request,
+                StatsRead(
+                    index = 1, firstDay = "2026-12-22", lastDay = "2026-12-22", finishDay = "2026-12-22",
+                    ended = true, totals = StatsTotals(secs = 120, minutes = 2, pages = 1, wordsPerMin = null),
+                    sessions = 1, daysRead = 1,
+                ),
+            ),
+        )
+        advanceUntilIdle()
+        val finish = assertNotNull(viewModel.state.value.finish)
+        assertTrue(finish.notesFollow)
+        assertTrue(finish.readLoaded, "the figures request settled")
+        assertTrue(finish.nextLoaded, "the next-book request settled")
         viewModel.continueToNotes()
         assertNull(viewModel.state.value.finish)
         assertEquals(1, session.notesContinued)
@@ -2937,6 +2955,166 @@ class ReaderViewModelTest {
         advanceUntilIdle()
         viewModel.turn(forward = false)
         assertNull(viewModel.state.value.finish)
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun theFinishPagesReadsWaitForTheReadersFlush() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val viewModel = ReaderViewModel(core, FakePageDecoder(), FakeSharing())
+        val session = open(core, viewModel)
+        val gate = CompletableDeferred<Unit>()
+        session.backgroundGate = gate
+        session.emit(ReaderEvent.EndReached(notesFollow = false))
+        advanceUntilIdle()
+        assertNotNull(viewModel.state.value.finish)
+        assertTrue(core.thisReadRequests.isEmpty(), "the figures wait for the flush")
+        assertTrue(core.nextBookIds.isEmpty(), "the next book waits for the flush")
+
+        gate.complete(Unit)
+        advanceUntilIdle()
+        assertTrue(session.inBackground, "the page flushed the reader")
+        assertEquals(listOf("book"), core.thisReadRequests)
+        assertEquals(listOf("book"), core.nextBookIds)
+        assertTrue(viewModel.state.value.finish?.nextLoaded == true)
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun aReadWithoutSessionsHasNoFiguresAndOnlyKnownDays() {
+        val empty = StatsRead(
+            index = 1, firstDay = null, lastDay = null, finishDay = null, ended = true,
+            totals = StatsTotals(secs = 0, minutes = 0, pages = 0, wordsPerMin = null),
+            sessions = 0, daysRead = 0,
+        )
+        val bare = finishRead(empty)
+        assertNull(bare.figures, "no sessions means no figures")
+        assertTrue(bare.days.isEmpty(), "no known day means no dates")
+        val glance = empty.copy(totals = StatsTotals(secs = 20, minutes = 0, pages = 1, wordsPerMin = null), sessions = 1)
+        assertNull(finishRead(glance).figures, "a read that shows as 0 minutes has none either")
+
+        assertEquals(listOf("2026-12-22"), finishRead(empty.copy(finishDay = "2026-12-22")).days)
+
+        val read = finishRead(
+            empty.copy(
+                index = 2,
+                firstDay = "2026-12-20",
+                lastDay = "2026-12-22",
+                finishDay = "2026-12-22",
+                totals = StatsTotals(secs = 3_600, minutes = 60, pages = 42, wordsPerMin = null),
+                sessions = 2,
+                daysRead = 2,
+            ),
+        )
+        assertEquals(2, read.number)
+        assertEquals(listOf("2026-12-20", "2026-12-22"), read.days)
+        assertEquals(ReaderFinishFigures(minutes = 60, daysRead = 2, pages = 42, averageMinutes = 30), read.figures)
+    }
+
+    @Test
+    fun aFinishAnswerForAnotherBookIsIgnored() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val viewModel = ReaderViewModel(core, FakePageDecoder(), FakeSharing())
+        val first = open(core, viewModel, bookId = "dune")
+        first.emit(ReaderEvent.EndReached(notesFollow = false))
+        advanceUntilIdle()
+        val firstRequest = assertNotNull(core.thisReadRequestIds.singleOrNull())
+
+        viewModel.open("messiah", screen)
+        advanceUntilIdle()
+        val second = core.reader.value as FakeReaderSession
+        second.emit(ReaderEvent.EndReached(notesFollow = false))
+        advanceUntilIdle()
+        val secondRequest = assertNotNull(core.thisReadRequestIds.getOrNull(1))
+        val read = StatsRead(
+            index = 2, firstDay = "2026-12-21", lastDay = "2026-12-21", finishDay = "2026-12-21",
+            ended = true, totals = StatsTotals(secs = 600, minutes = 10, pages = 4, wordsPerMin = null),
+            sessions = 1, daysRead = 1,
+        )
+        core.statsEvents.emit(StatsEvent.ThisRead(secondRequest, read))
+        advanceUntilIdle()
+        assertEquals(listOf("2026-12-21"), viewModel.state.value.finish?.read?.days)
+
+        // The first book's answer arrives late: it must not land on this book's page.
+        core.statsEvents.emit(
+            StatsEvent.ThisRead(firstRequest, read.copy(firstDay = "2026-12-20", finishDay = "2026-12-20")),
+        )
+        advanceUntilIdle()
+        assertEquals(listOf("2026-12-21"), viewModel.state.value.finish?.read?.days)
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun markUnfinishedTakesTheFinishBackAndSaysSo() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val viewModel = ReaderViewModel(core, FakePageDecoder(), FakeSharing())
+        val session = open(core, viewModel)
+        session.emit(ReaderEvent.EndReached(notesFollow = false))
+        advanceUntilIdle()
+        assertNotNull(viewModel.state.value.finish)
+
+        viewModel.undoFinish()
+        advanceUntilIdle()
+        assertNull(viewModel.state.value.finish, "the last page is back")
+        assertEquals(1, session.finishUndos)
+        assertEquals(ReaderMessage.FinishUndone, viewModel.state.value.notice?.message)
+        assertFalse(session.inBackground, "reading goes on at the last page")
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun backFromTheFinishPageReturnsToTheLastPageWithoutUndoing() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val viewModel = ReaderViewModel(core, FakePageDecoder(), FakeSharing())
+        val session = open(core, viewModel)
+        session.emit(ReaderEvent.EndReached(notesFollow = false))
+        advanceUntilIdle()
+        assertNotNull(viewModel.state.value.finish)
+
+        viewModel.onSystemBack()
+        advanceUntilIdle()
+        assertNull(viewModel.state.value.finish, "the last page is back")
+        assertTrue(viewModel.state.value.visible, "the reader never left")
+        assertEquals(0, session.finishUndos, "Back alone doesn't take the finish back")
+        assertFalse(session.inBackground, "reading goes on at the last page")
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun openingTheNextBookReplacesTheSessionWithoutLeavingTheReader() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val viewModel = ReaderViewModel(core, FakePageDecoder(), FakeSharing())
+        val first = open(core, viewModel, bookId = "dune")
+        first.emit(ReaderEvent.EndReached(notesFollow = false))
+        advanceUntilIdle()
+        assertNotNull(viewModel.state.value.finish)
+
+        viewModel.open("messiah", screen)
+        advanceUntilIdle()
+        assertTrue(first.closed, "the finished book closed")
+        assertTrue(viewModel.state.value.visible, "the reader never left, so Back leads to the first book's origin")
+        assertEquals("messiah", viewModel.openBookId)
+        assertNull(viewModel.state.value.finish)
+        viewModel.leave()
+        advanceUntilIdle()
+        assertFalse(viewModel.state.value.visible)
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun openingTheBookAgainDropsItsFinishNotice() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val viewModel = ReaderViewModel(core, FakePageDecoder(), FakeSharing())
+        val undo = FinishUndo("book", finishedAt = 200, rereadSince = 100)
+        val session = open(core, viewModel)
+        session.unseenFinish.value = undo
+        viewModel.leave()
+        advanceUntilIdle()
+        assertEquals(undo, viewModel.finishNotice.value)
+
+        open(core, viewModel)
+        advanceUntilIdle()
+        assertNull(viewModel.finishNotice.value)
         viewModel.viewModelScope.cancel()
     }
 

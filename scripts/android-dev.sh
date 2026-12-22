@@ -11,7 +11,7 @@
 #   --optimized                use the optimized build type (release code, debug key)
 #
 # Deterministic comparison options (for `run` and `capture`):
-#   --scenario <name>          debug scenario: home (default), empty, single, first-launch, normal
+#   --scenario <name>          debug scenario: home (default), empty, single, first-launch, last-pages, normal
 #                              (refused when the installed app isn't a debug build)
 #   --no-reset                 keep existing scenario state instead of resetting it
 #   --locale <tag>             app locale tag (e.g. en, es, ru, system)
