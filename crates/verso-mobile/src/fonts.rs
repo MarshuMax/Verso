@@ -17,9 +17,9 @@ pub struct BookFont {
     pub index: u32,
 }
 
-/// The families Android's two CJK collections register. The phone's CJK
-/// families are listed only for a book in their script; ordinary, bundled
-/// and user fonts live outside this folder and are always listed.
+/// The families Android's own font files register. They are listed only for a
+/// book in their script; ordinary, bundled and user fonts live outside this
+/// folder and are always listed.
 const ANDROID_FONTS: &[(&str, Listed)] = &[
     ("Noto Sans CJK JP", Listed::Script(Script::Hiragana)),
     ("Noto Serif CJK JP", Listed::Script(Script::Hiragana)),
@@ -31,6 +31,8 @@ const ANDROID_FONTS: &[(&str, Listed)] = &[
     ("Noto Serif CJK TC", Listed::Traditional),
     ("Noto Sans CJK HK", Listed::Traditional),
     ("Noto Serif CJK HK", Listed::Traditional),
+    ("Noto Naskh Arabic", Listed::Script(Script::Arabic)),
+    ("Noto Sans Hebrew", Listed::Script(Script::Hebrew)),
 ];
 
 impl From<FontFace> for BookFont {
@@ -59,7 +61,7 @@ mod tests {
     }
 
     #[test]
-    fn android_lists_cjk_families_only_for_their_script_and_the_chosen_font() {
+    fn android_lists_its_own_families_only_for_their_script_and_the_chosen_font() {
         let fonts = [
             face("Noto Sans CJK JP", "/system/fonts/NotoSansCJK-Regular.ttc", 0),
             face("Noto Serif CJK JP", "/system/fonts/NotoSerifCJK-Regular.ttc", 0),
@@ -71,6 +73,7 @@ mod tests {
             face("Noto Serif CJK TC", "/system/fonts/NotoSerifCJK-Regular.ttc", 3),
             face("Noto Sans CJK HK", "/system/fonts/NotoSansCJK-Regular.ttc", 4),
             face("Noto Serif CJK HK", "/system/fonts/NotoSerifCJK-Regular.ttc", 4),
+            face("Noto Naskh Arabic", "/system/fonts/NotoNaskhArabic-Regular.ttf", 0),
             face("Literata", "/data/user/0/app/files/verso/fonts/Literata-Regular.ttf", 0),
             face("My Font", "/data/user/0/app/files/fonts/MyFont.ttf", 0),
         ];
@@ -87,6 +90,7 @@ mod tests {
         );
         assert_eq!(listed("ja", "Literata"), ["Literata", "My Font", "Noto Sans CJK JP", "Noto Serif CJK JP"]);
         assert_eq!(listed("ko", "Literata"), ["Literata", "My Font", "Noto Sans CJK KR", "Noto Serif CJK KR"]);
+        assert_eq!(listed("ar", "Literata"), ["Literata", "My Font", "Noto Naskh Arabic"]);
         assert_eq!(listed("", "Noto Sans CJK JP"), ["Literata", "My Font", "Noto Sans CJK JP"]);
         assert_eq!(listed("ja", "My Font"), ["Literata", "My Font", "Noto Sans CJK JP", "Noto Serif CJK JP"]);
 

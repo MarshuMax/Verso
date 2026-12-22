@@ -101,11 +101,18 @@ impl Network for PhoneNetwork {
     }
 }
 
-/// Android's CJK fonts, added only by these exact file names when present:
-/// scanning /system/fonts would let an OS update add or remove fonts and
-/// change crengine's font hash, invalidating every cached book layout.
-const ANDROID_CJK_FONTS: [&str; 2] =
-    ["/system/fonts/NotoSansCJK-Regular.ttc", "/system/fonts/NotoSerifCJK-Regular.ttc"];
+/// Android's fonts for scripts the bundled ones lack, added only by these exact
+/// file names when present: scanning /system/fonts would let an OS update add
+/// or remove fonts and change crengine's font hash, invalidating every cached
+/// book layout.
+const ANDROID_FONT_FILES: [&str; 6] = [
+    "/system/fonts/NotoSansCJK-Regular.ttc",
+    "/system/fonts/NotoSerifCJK-Regular.ttc",
+    "/system/fonts/NotoNaskhArabic-Regular.ttf",
+    "/system/fonts/NotoNaskhArabic-Bold.ttf",
+    "/system/fonts/NotoSansHebrew-Regular.ttf",
+    "/system/fonts/NotoSansHebrew-Bold.ttf",
+];
 
 /// The app's folder layout per §5: data in `files/verso`, books in
 /// `files/books` as the only library root, dictionaries in
@@ -123,7 +130,7 @@ pub(crate) fn phone_paths(config: &AppConfig) -> Result<Arc<CorePaths>, MobileEr
     let dictionaries = normalize(&files.join("dictionaries"));
     let fonts = normalize(&data.join("fonts"));
     let user_fonts = normalize(&files.join("fonts"));
-    let font_files = ANDROID_CJK_FONTS.iter().map(PathBuf::from).filter(|path| path.is_file()).collect();
+    let font_files = ANDROID_FONT_FILES.iter().map(PathBuf::from).filter(|path| path.is_file()).collect();
     Ok(Arc::new(CorePaths {
         storage: None,
         storage_alias: None,
