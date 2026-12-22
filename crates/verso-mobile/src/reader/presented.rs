@@ -356,6 +356,7 @@ impl Session {
         // The pages go before the book thread trims the heap.
         self.shown = None;
         self.cache.reset(self.cache.generation);
+        self.continuous.clear_for_layout();
         let annotations_changed =
             std::mem::take(&mut self.annotations.changed) | std::mem::take(&mut self.annotations.saved);
         let job = Job::Close {

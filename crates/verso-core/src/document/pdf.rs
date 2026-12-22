@@ -768,6 +768,8 @@ pub struct ContinuousArea {
     pub ends: bool,
     /// It holds as many pages as it may, though the book goes on.
     pub capped: bool,
+    /// The page, pan and travel it was drawn for.
+    drawn_for: (usize, (f32, f32), (f32, f32)),
 }
 
 impl ContinuousArea {
@@ -801,7 +803,15 @@ impl ContinuousArea {
 
     /// Whether to draw again for this place: it isn't covered, or less than
     /// half of what an area has ahead is left in the direction of travel.
+    /// Never for what it was drawn for, as the same would come again: a
+    /// `capped` one can be short of that from the start.
     pub fn runs_out(&self, page: usize, pan: (f32, f32), travel: (f32, f32)) -> bool {
+        let (drawn_page, drawn_pan, drawn_travel) = self.drawn_for;
+        // Scrolling by nothing may still round the pan.
+        let near = |a: f32, b: f32| (a - b).abs() < 1e-6;
+        if page == drawn_page && near(pan.0, drawn_pan.0) && near(pan.1, drawn_pan.1) && travel == drawn_travel {
+            return false;
+        }
         if !self.covers(page, pan) {
             return true;
         }
@@ -945,6 +955,7 @@ pub fn continuous_area(
         starts: at_start && start <= highest,
         ends: at_last && end >= lowest,
         capped: !at_last && end >= lowest,
+        drawn_for: (leading, pan, travel),
         pages: window.into_iter().map(place).collect(),
     }
 }
@@ -3702,7 +3713,7 @@ mod tests {
                     assert!(a.pages.len() <= MAX_CONTINUOUS_WINDOW, "{what}");
                     assert!(a.covers(page, pan), "{what}: {a:?}");
                     // One drawing is enough until the place moves.
-                    assert!(!a.runs_out(page, pan, travel) || a.capped, "{what}: {a:?}");
+                    assert!(!a.runs_out(page, pan, travel), "{what}: {a:?}");
                 }
             }
         }

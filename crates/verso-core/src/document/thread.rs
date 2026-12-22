@@ -1521,6 +1521,11 @@ impl EngineLoop {
             if let Book::Pdf(d) = d
                 && let Some(view) = pdf
             {
+                if !view.continuous
+                    && let Some((_, pool)) = self.area_pool.take()
+                {
+                    pool.close();
+                }
                 d.set_view(view);
             }
             // Before the opening page reached the reader, its anchor is

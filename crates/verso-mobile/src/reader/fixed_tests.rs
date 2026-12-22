@@ -578,9 +578,26 @@ fn one_area_is_drawn_at_a_time_and_for_the_latest_place() {
     let (last, bytes) =
         (areas.last().unwrap(), pdf::area_bytes((super::tests::SCREEN.width, super::tests::SCREEN.height), 4));
     assert!(last.height as i32 > last.view_height, "more is drawn than the screen shows");
+    // A jump or a zoom made while one is drawn isn't moved by its reply.
+    let drag = || {
+        for _ in 0..30 {
+            assert!(session.scroll_fixed(0.0, 60.0).unwrap());
+        }
+        assert!(session.state.lock_unpoisoned().continuous.drawing());
+    };
+    drag();
+    assert!(session.go_to_page(1).unwrap());
+    settle(&session, "the jump", |s| s.announced.is_some_and(|(_, page, _)| page == 1));
+    let (jumped, _) = drawn(&session);
+    assert_eq!((jumped.page, jumped.pan_y), (1, 0.0));
+    drag();
+    let page = session.fixed_viewport().unwrap().unwrap().page;
     // Zoomed in as far as it goes, an area takes the same memory.
     assert!(session.set_fixed_zoom_pan(FixedFit::Zoom, 500, 0.5, 0.2).unwrap());
     settle(&session, "the zoomed area", |s| !s.continuous.drawing());
+    let zoomed = session.fixed_viewport().unwrap().unwrap();
+    assert_eq!((zoomed.page, zoomed.zoom), (page, 500));
+    assert!((zoomed.pan_x - 0.5).abs() < 1e-3 && (zoomed.pan_y - 0.2).abs() < 1e-3, "{zoomed:?}");
     let id = session.state.lock_unpoisoned().continuous.area_id().unwrap();
     let pixels = session.area_pixels(id).unwrap().expect("its pixels");
     assert_eq!(pixels.capacity(), bytes as u64);
