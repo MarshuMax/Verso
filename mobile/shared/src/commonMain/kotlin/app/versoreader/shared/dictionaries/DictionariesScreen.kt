@@ -47,14 +47,20 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import app.versoreader.shared.core.DeepLKeyResult
+import app.versoreader.shared.core.DeepLTier
 import app.versoreader.shared.core.DefinitionPosition
+import app.versoreader.shared.core.OnlineLanguage
 import app.versoreader.shared.core.PackCategory
 import app.versoreader.shared.core.PackError
 import app.versoreader.shared.core.PackInfo
 import app.versoreader.shared.core.PackKind
 import app.versoreader.shared.core.PackStep
+import app.versoreader.shared.core.TranslationProvider
 import app.versoreader.shared.design.Layout
 import app.versoreader.shared.design.VersoButton
 import app.versoreader.shared.design.VersoChoices
@@ -98,10 +104,29 @@ class DictionariesActions(
     val onResetGroupOrder: (String) -> Unit,
     val onDefinitionPosition: (DefinitionPosition) -> Unit,
     val onLargeDefinitions: (Boolean) -> Unit,
+    /** The language translation goes into; the core validates it on the way to the service. */
+    val onTranslateLanguage: (String) -> Unit,
+    val onTranslateProvider: (TranslationProvider) -> Unit,
+    val onAddKey: () -> Unit,
+    val onSaveKey: (String) -> Unit,
+    val onCloseKeySheet: () -> Unit,
+    val onAskRemoveKey: () -> Unit,
+    val onConfirmRemoveKey: () -> Unit,
+    val onDismissRemoveKey: () -> Unit,
+    val onKeyRemoveFailedShown: () -> Unit,
 )
 
 /** How the reader's definition card looks, a phone setting. */
 data class DefinitionOptions(val position: DefinitionPosition, val large: Boolean)
+
+/** The translation choices the page shows, and the app's own language for the default target. */
+data class TranslationOptions(
+    /** The saved target language; null while the reader hasn't chosen one. */
+    val language: String?,
+    val provider: TranslationProvider,
+    /** The app's interface language, used only to show a default target. */
+    val appLanguage: String,
+)
 
 /** A group the open book can look up in; [hint] names its dictionaries. */
 internal data class BookGroupOption(val id: String, val name: String, val hint: String = "")
@@ -115,7 +140,12 @@ internal const val MAIN_DICTIONARY_SET = "default"
  * downloads, searchable and grouped by what they explain.
  */
 @Composable
-fun DictionariesScreen(state: DictionariesUiState, definitions: DefinitionOptions, actions: DictionariesActions) {
+fun DictionariesScreen(
+    state: DictionariesUiState,
+    definitions: DefinitionOptions,
+    translation: TranslationOptions,
+    actions: DictionariesActions,
+) {
     val strings = LocalStrings.current
     val snackbar = rememberDictionariesSnackbar(state, actions)
     LaunchedEffect(state.removed?.id) {
@@ -127,6 +157,11 @@ fun DictionariesScreen(state: DictionariesUiState, definitions: DefinitionOption
             actions.onUndoDismissed()
         }
     }
+    LaunchedEffect(state.keyRemoveFailed) {
+        if (!state.keyRemoveFailed) return@LaunchedEffect
+        snackbar.showSnackbar(strings.t("dictionaries-translation-remove-failed"))
+        actions.onKeyRemoveFailedShown()
+    }
     var creatingGroup by rememberSaveable { mutableStateOf(false) }
     var choosingBookGroup by rememberSaveable { mutableStateOf(false) }
     Scaffold(
@@ -137,7 +172,7 @@ fun DictionariesScreen(state: DictionariesUiState, definitions: DefinitionOption
             val gutter = Layout.gutter(maxWidth)
             Column(Modifier.fillMaxSize()) {
                 VersoScreenHeader(
-                    title = tr("dictionaries-title"),
+                    title = tr("dictionaries-page-title"),
                     backLabel = tr("library-back"),
                     onBack = actions.onBack,
                 )
@@ -182,6 +217,8 @@ fun DictionariesScreen(state: DictionariesUiState, definitions: DefinitionOption
                     }
                     item(key = "definitions-header") { VersoSection(tr("dictionaries-definitions")) }
                     item(key = "definitions") { DefinitionSettings(definitions, actions) }
+                    item(key = "translation-header") { VersoSection(tr("dictionaries-translation")) }
+                    item(key = "translation") { TranslationSettings(state, translation, actions) }
                     item(key = "downloads-header") { VersoSection(tr("dictionaries-available")) }
                     item(key = "downloads-search") {
                         DownloadSearchField(state.downloadQuery, actions.onSearchDownloads)
@@ -205,6 +242,24 @@ fun DictionariesScreen(state: DictionariesUiState, definitions: DefinitionOption
             cancelLabel = tr("common-cancel"),
             onDismiss = actions.onDismissRemove,
             onConfirm = actions.onConfirmRemove,
+        )
+    }
+    if (state.confirmRemoveKey) {
+        VersoConfirmation(
+            title = tr("dictionaries-translation-remove-title"),
+            message = tr("dictionaries-translation-remove-body"),
+            confirmLabel = tr("dictionaries-translation-remove"),
+            cancelLabel = tr("common-cancel"),
+            onDismiss = actions.onDismissRemoveKey,
+            onConfirm = actions.onConfirmRemoveKey,
+        )
+    }
+    if (state.keySheetOpen) {
+        DeepLKeySheet(
+            replacing = state.deepL?.tier != null,
+            error = state.keyError,
+            onSave = actions.onSaveKey,
+            onDismiss = actions.onCloseKeySheet,
         )
     }
     if (choosingBookGroup) {
@@ -562,6 +617,179 @@ private fun DefinitionSettings(options: DefinitionOptions, actions: Dictionaries
         )
     }
 }
+
+/**
+ * Where translation goes and which service answers it. The DeepL rows appear
+ * only once the saved secrets are read, so a key is never offered over one that
+ * is still loading.
+ */
+@Composable
+private fun TranslationSettings(
+    state: DictionariesUiState,
+    options: TranslationOptions,
+    actions: DictionariesActions,
+) {
+    var picking by remember { mutableStateOf(false) }
+    val languages = state.translationLanguages
+    val target = translationTarget(options.language, languages, options.appLanguage)
+    val providerLabels = TranslationProvider.entries.associateWith {
+        tr(if (it == TranslationProvider.DeepL) "dictionaries-translation-deepl" else "dictionaries-translation-google")
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        VersoRow(
+            title = tr("dictionaries-translation-into"),
+            hint = languages.firstOrNull { it.code == target }?.name,
+            showArrow = true,
+        ) { picking = true }
+        val deepL = state.deepL
+        when {
+            // Still loading: treat it as no DeepL and don't offer Add yet.
+            deepL == null -> Unit
+            deepL.tier == null -> VersoRow(
+                title = tr("dictionaries-translation-add"),
+                icon = VersoIcons.Languages,
+                showArrow = false,
+            ) { actions.onAddKey() }
+            else -> {
+                VersoControlLabel(tr("dictionaries-translation-service"), Modifier.padding(top = 8.dp))
+                VersoChoices(
+                    options = TranslationProvider.entries,
+                    selected = options.provider,
+                    label = { providerLabels.getValue(it) },
+                    onSelect = actions.onTranslateProvider,
+                )
+                Note(
+                    tr(
+                        if (deepL.tier == DeepLTier.Free) "dictionaries-translation-plan-free"
+                        else "dictionaries-translation-plan-pro",
+                    ),
+                )
+                VersoRow(
+                    title = tr("dictionaries-translation-replace"),
+                    icon = VersoIcons.Refresh,
+                    showArrow = false,
+                ) { actions.onAddKey() }
+                VersoRow(
+                    title = tr("dictionaries-translation-remove"),
+                    icon = VersoIcons.Trash,
+                    showArrow = false,
+                ) { actions.onAskRemoveKey() }
+            }
+        }
+    }
+    if (picking) {
+        LanguagePickerSheet(
+            languages = languages,
+            selected = target,
+            onSelect = {
+                picking = false
+                actions.onTranslateLanguage(it)
+            },
+            onDismiss = { picking = false },
+        )
+    }
+}
+
+/** The language to translate into, as a scrollable list so a long catalog stays usable. */
+@Composable
+private fun LanguagePickerSheet(
+    languages: List<OnlineLanguage>,
+    selected: String?,
+    onSelect: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    VersoSheet(
+        title = tr("dictionaries-translation-into"),
+        closeLabel = tr("common-close"),
+        onDismiss = onDismiss,
+        scrolls = false,
+    ) {
+        LazyColumn(Modifier.fillMaxWidth()) {
+            items(languages, key = { it.code }) { language ->
+                val chosen = language.code == selected
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = Layout.touchTarget)
+                        .selectable(selected = chosen, onClick = { onSelect(language.code) }),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    RadioButton(selected = chosen, onClick = { onSelect(language.code) })
+                    Text(
+                        language.name,
+                        style = MaterialTheme.typography.titleMedium,
+                        modifier = Modifier.padding(start = 8.dp, top = 10.dp, bottom = 10.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * The masked field for a first or replacement DeepL key. The typed text lives
+ * only here, in plain state, so it never reaches the view model or saved state.
+ */
+@Composable
+private fun DeepLKeySheet(
+    replacing: Boolean,
+    error: DeepLKeyResult?,
+    onSave: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var key by remember { mutableStateOf("") }
+    val submit = { if (key.isNotBlank()) onSave(key) }
+    VersoSheet(
+        title = tr(if (replacing) "dictionaries-translation-replace" else "dictionaries-translation-add"),
+        closeLabel = tr("common-close"),
+        onDismiss = onDismiss,
+    ) {
+        OutlinedTextField(
+            value = key,
+            onValueChange = { key = it },
+            modifier = Modifier.fillMaxWidth(),
+            singleLine = true,
+            placeholder = { Text(tr("dictionaries-translation-key")) },
+            visualTransformation = PasswordVisualTransformation(),
+            keyboardOptions = KeyboardOptions(
+                keyboardType = KeyboardType.Password,
+                autoCorrectEnabled = false,
+                imeAction = ImeAction.Done,
+            ),
+            keyboardActions = KeyboardActions(onDone = { submit() }),
+            isError = error != null,
+            supportingText = error?.let { refused -> { Text(deepLKeyErrorText(refused)) } },
+        )
+        Text(
+            text = tr("dictionaries-translation-privacy"),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        if (error != null && replacing) {
+            Text(
+                text = tr("dictionaries-translation-error-keeps-old"),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        VersoButton(
+            label = tr("dictionaries-translation-save"),
+            enabled = key.isNotBlank(),
+            onClick = { submit() },
+        )
+    }
+}
+
+/** Why a typed DeepL key wasn't taken, in plain words. */
+@Composable
+private fun deepLKeyErrorText(error: DeepLKeyResult): String = tr(
+    when (error) {
+        DeepLKeyResult.Empty -> "dictionaries-translation-error-empty"
+        DeepLKeyResult.TooLong -> "dictionaries-translation-error-too-long"
+        DeepLKeyResult.Invalid -> "dictionaries-translation-error-invalid"
+        DeepLKeyResult.Saved, DeepLKeyResult.Failed -> "dictionaries-translation-error-failed"
+    },
+)
 
 @Composable
 private fun CategoryHeading(category: PackCategory) {

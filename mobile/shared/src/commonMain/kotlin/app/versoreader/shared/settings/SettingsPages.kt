@@ -911,7 +911,7 @@ private fun rootRows(
     ),
     SettingPageRow(
         id = SettingIds.Dictionaries,
-        name = key("dictionaries-title"),
+        name = key("dictionaries-page-title"),
         hint = key("settings-dictionaries-hint"),
         icon = SettingIcon.BookA,
         words = "settings-words-dictionaries",

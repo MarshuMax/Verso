@@ -432,7 +432,7 @@ private fun HomeMenu(onOpenStats: () -> Unit, onOpenDictionaries: () -> Unit) {
                 },
             )
             DropdownMenuItem(
-                text = { Text(tr("dictionaries-title")) },
+                text = { Text(tr("dictionaries-page-title")) },
                 onClick = {
                     open = false
                     onOpenDictionaries()

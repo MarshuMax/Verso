@@ -45,6 +45,7 @@ import app.versoreader.shared.core.BookAction
 import app.versoreader.shared.core.BookItem
 import app.versoreader.shared.core.CollectionPreviews
 import app.versoreader.shared.core.DefinitionPosition
+import app.versoreader.shared.core.TranslationProvider
 import app.versoreader.shared.core.EnglishLanguagePlatform
 import app.versoreader.shared.core.FileSaver
 import app.versoreader.shared.core.LanguagePlatform
@@ -69,6 +70,7 @@ import app.versoreader.shared.dictionaries.DictionariesActions
 import app.versoreader.shared.dictionaries.DictionariesScreen
 import app.versoreader.shared.dictionaries.DictionariesViewModel
 import app.versoreader.shared.dictionaries.DictionaryGroupScreen
+import app.versoreader.shared.dictionaries.TranslationOptions
 import app.versoreader.shared.discovery.DiscoveryNotice
 import app.versoreader.shared.discovery.DiscoveryViewModel
 import app.versoreader.shared.design.VersoConfirmation
@@ -259,7 +261,9 @@ fun App(
                     }
                     val dictionariesViewModel: DictionariesViewModel = viewModel(
                         key = "dictionaries:$coreKey",
-                        factory = viewModelFactory { initializer { DictionariesViewModel(core, battery) } },
+                        factory = viewModelFactory {
+                            initializer { DictionariesViewModel(core, settingsViewModel.store, battery) }
+                        },
                     )
                     val statsViewModel: StatsViewModel = viewModel(
                         key = "stats:$coreKey",
@@ -760,6 +764,15 @@ fun App(
                                         onResetGroupOrder = dictionariesViewModel::resetGroupOrder,
                                         onDefinitionPosition = settingsViewModel::setDefinitionPosition,
                                         onLargeDefinitions = settingsViewModel::setLargeDefinitions,
+                                        onTranslateLanguage = settingsViewModel::setTranslateLanguage,
+                                        onTranslateProvider = settingsViewModel::setTranslateProvider,
+                                        onAddKey = dictionariesViewModel::addKey,
+                                        onSaveKey = dictionariesViewModel::saveKey,
+                                        onCloseKeySheet = dictionariesViewModel::closeKeySheet,
+                                        onAskRemoveKey = dictionariesViewModel::askRemoveKey,
+                                        onConfirmRemoveKey = dictionariesViewModel::confirmRemoveKey,
+                                        onDismissRemoveKey = dictionariesViewModel::dismissRemoveKey,
+                                        onKeyRemoveFailedShown = dictionariesViewModel::keyRemoveFailedShown,
                                     )
                                 }
                                 when (target.destination) {
@@ -858,6 +871,12 @@ fun App(
                                             definitions = DefinitionOptions(
                                                 phoneSettings?.definitionPosition ?: DefinitionPosition.Automatic,
                                                 phoneSettings?.largeDefinitions == true,
+                                            ),
+                                            translation = TranslationOptions(
+                                                language = phoneSettings?.translateLanguage,
+                                                provider = phoneSettings?.translateProvider
+                                                    ?: TranslationProvider.Google,
+                                                appLanguage = language.effective,
                                             ),
                                             actions = dictionariesActions,
                                         )

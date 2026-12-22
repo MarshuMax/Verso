@@ -26,6 +26,7 @@ import app.versoreader.shared.core.TapZone
 import app.versoreader.shared.core.TextAlignment
 import app.versoreader.shared.core.TextSettingsLimits
 import app.versoreader.shared.core.Theme
+import app.versoreader.shared.core.TranslationProvider
 import app.versoreader.shared.core.TypographySettings
 import app.versoreader.shared.core.VersoCore
 import app.versoreader.shared.core.next
@@ -451,6 +452,10 @@ class SettingsViewModel(
     fun setDefinitionPosition(value: DefinitionPosition) = edit { it.copy(definitionPosition = value) }
 
     fun setLargeDefinitions(value: Boolean) = edit { it.copy(largeDefinitions = value) }
+
+    fun setTranslateLanguage(value: String) = edit { it.copy(translateLanguage = value) }
+
+    fun setTranslateProvider(value: TranslationProvider) = edit { it.copy(translateProvider = value) }
 
     fun setSeriesBadges(value: Boolean) = edit { it.copy(seriesBadges = value) }
 

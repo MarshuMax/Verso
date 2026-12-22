@@ -3,15 +3,20 @@ package app.versoreader.shared.dictionaries
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import app.versoreader.shared.core.BatteryMonitor
+import app.versoreader.shared.core.DeepLKeyResult
 import app.versoreader.shared.core.DictionaryManageError
 import app.versoreader.shared.core.DictionarySet
 import app.versoreader.shared.core.InstalledDictionary
+import app.versoreader.shared.core.OnlineLanguage
 import app.versoreader.shared.core.PackCategory
 import app.versoreader.shared.core.PackError
 import app.versoreader.shared.core.PackInfo
 import app.versoreader.shared.core.PackStep
 import app.versoreader.shared.core.PacksSnapshot
+import app.versoreader.shared.core.SavedDeepLKey
+import app.versoreader.shared.core.TranslationProvider
 import app.versoreader.shared.core.VersoCore
+import app.versoreader.shared.settings.SettingsStore
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -97,10 +102,23 @@ data class DictionariesUiState(
     val removed: RemovedPack? = null,
     /** A failed change of a dictionary's setting, shown once. */
     val notice: DictionaryManageError? = null,
+    /** The languages translation can go into, sorted by name; empty until they load. */
+    val translationLanguages: List<OnlineLanguage> = emptyList(),
+    /** The saved DeepL key's plan; null until the saved secrets were read. */
+    val deepL: SavedDeepLKey? = null,
+    /** The DeepL key sheet is open. */
+    val keySheetOpen: Boolean = false,
+    /** Why the last typed DeepL key wasn't taken; shown under the field. */
+    val keyError: DeepLKeyResult? = null,
+    /** The saved key's removal is waiting for the user to confirm it. */
+    val confirmRemoveKey: Boolean = false,
+    /** Removing the key failed; shown once. */
+    val keyRemoveFailed: Boolean = false,
 )
 
 class DictionariesViewModel(
     private val core: VersoCore,
+    private val settings: SettingsStore = SettingsStore(core),
     private val battery: BatteryMonitor,
 ) : ViewModel() {
     private val _state = MutableStateFlow(DictionariesUiState())
@@ -114,6 +132,9 @@ class DictionariesViewModel(
         }
         viewModelScope.launch {
             core.dictionaryFailures.collect { error -> _state.update { it.copy(notice = error) } }
+        }
+        viewModelScope.launch {
+            core.deepLKey.collect { key -> _state.update { it.copy(deepL = key) } }
         }
     }
 
@@ -133,6 +154,10 @@ class DictionariesViewModel(
             _state.update { it.copy(bookId = session?.bookId, bookSetId = session?.dictionarySet()) }
             core.refreshPacks()
         }
+        viewModelScope.launch {
+            val languages = core.online.translationLanguages()
+            _state.update { it.copy(translationLanguages = languages) }
+        }
     }
 
     fun close() {
@@ -143,6 +168,10 @@ class DictionariesViewModel(
                 confirmRemove = null,
                 removed = null,
                 notice = null,
+                keySheetOpen = false,
+                keyError = null,
+                confirmRemoveKey = false,
+                keyRemoveFailed = false,
             )
         }
     }
@@ -258,6 +287,56 @@ class DictionariesViewModel(
         _state.update { it.copy(notice = null) }
     }
 
+    /** Opens the DeepL key sheet for a first or replacement key. */
+    fun addKey() {
+        _state.update { it.copy(keySheetOpen = true, keyError = null) }
+    }
+
+    fun closeKeySheet() {
+        _state.update { it.copy(keySheetOpen = false, keyError = null) }
+    }
+
+    /**
+     * Checks and saves [key]. A refused key leaves the old one in place and shows
+     * its reason; a saved one switches the translation service to DeepL. The
+     * typed key never enters the state.
+     */
+    fun saveKey(key: String) {
+        viewModelScope.launch {
+            when (val result = core.setDeepLKey(key)) {
+                DeepLKeyResult.Saved -> {
+                    settings.edit { it.copy(translateProvider = TranslationProvider.DeepL) }
+                    _state.update { it.copy(keySheetOpen = false, keyError = null) }
+                }
+                else -> _state.update { it.copy(keyError = result) }
+            }
+        }
+    }
+
+    fun askRemoveKey() {
+        _state.update { it.copy(confirmRemoveKey = true) }
+    }
+
+    fun dismissRemoveKey() {
+        _state.update { it.copy(confirmRemoveKey = false) }
+    }
+
+    /** Removes the saved key and returns the service to Google; a failure keeps the key. */
+    fun confirmRemoveKey() {
+        _state.update { it.copy(confirmRemoveKey = false) }
+        viewModelScope.launch {
+            if (core.removeDeepLKey()) {
+                settings.edit { it.copy(translateProvider = TranslationProvider.Google) }
+            } else {
+                _state.update { it.copy(keyRemoveFailed = true) }
+            }
+        }
+    }
+
+    fun keyRemoveFailedShown() {
+        _state.update { it.copy(keyRemoveFailed = false) }
+    }
+
     private fun PacksSnapshot?.toState(previous: DictionariesUiState): DictionariesUiState {
         if (this == null) {
             return previous.copy(
@@ -367,6 +446,21 @@ private val CATEGORY_ORDER = listOf(
     PackCategory.Thesaurus,
     PackCategory.Monolingual,
 )
+
+/**
+ * The language the translation picker shows: the saved one, else the app's own
+ * language when the service takes it, else English. A default is never saved.
+ */
+internal fun translationTarget(
+    saved: String?,
+    languages: List<OnlineLanguage>,
+    appLanguage: String,
+): String? {
+    if (saved != null) return saved
+    if (languages.isEmpty()) return null
+    return languages.firstOrNull { it.code == appLanguage }?.code
+        ?: languages.firstOrNull { it.code == "en" }?.code
+}
 
 /** A missing dictionary's name from its id, as a saved preference holds it. */
 private fun fallbackName(id: String): String {

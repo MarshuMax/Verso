@@ -119,7 +119,7 @@ class SettingsSearchTest {
             "settings-section-margins" to "Margins",
             "settings-text-note" to "These settings apply to every book except PDFs and comics.",
             "settings-layout-note" to "PDFs and comics have their own margins.",
-            "dictionaries-title" to "Dictionaries",
+            "dictionaries-page-title" to "Dictionaries and translation",
             "reader-settings-size" to "Text size",
             "reader-settings-size-value" to "{ \$size } pt",
             "reader-settings-theme" to "Paper",
@@ -134,7 +134,9 @@ class SettingsSearchTest {
             "reader-settings-line-spacing-value" to "{ \$percent }%",
             "reader-settings-publisher-font" to "Publisher font",
             "settings-words-reading" to "book, text, layout, font, paper, spacing, reading, screen, rotation, orientation, volume, buttons, wake, sleep",
-            "settings-words-dictionaries" to "lookup, dictionary, dictionaries, definitions, language",
+            "settings-words-dictionaries" to
+                "lookup, dictionary, dictionaries, definitions, language, " +
+                "translation, target language, google, deepl, api key",
             "settings-words-text" to "font, size, paper, spacing, theme, typography, book styles",
             "settings-words-layout" to "margins, header, footer, page layout, spacing",
             "settings-words-page-turns" to "page turns, tap, swipe, gestures, touch, direction",
@@ -375,6 +377,7 @@ class SettingsSearchTest {
         )
         assertTrue("layout|skip-hidden" in searchSettings(entries, "skip").map { it.key })
         assertEquals(SettingsTarget.Dictionaries, entries.first { it.key == "dictionaries|" }.target)
+        assertEquals("Dictionaries and translation", entries.first { it.key == "dictionaries|" }.name)
         assertEquals(SettingIcon.BookOpen, entries.first { it.key == "text|text-size" }.icon)
         assertEquals(SettingIcon.BookA, entries.first { it.key == "dictionaries|" }.icon)
         assertEquals(SettingIcon.Palette, entries.first { it.key == "appearance|" }.icon)
@@ -522,6 +525,13 @@ class SettingsSearchTest {
         assertTrue("about|version" in searchSettings(entries, "version").map { it.key })
         assertTrue("license|source" in searchSettings(entries, "github").map { it.key })
         assertTrue("credits|" in searchSettings(entries, "credits").map { it.key })
+        assertTrue(
+            "dictionaries|" in searchSettings(entries, "translation").map { it.key },
+            "the dictionaries page is found by its translation words",
+        )
+        assertTrue("dictionaries|" in searchSettings(entries, "target language").map { it.key })
+        assertTrue("dictionaries|" in searchSettings(entries, "deepl").map { it.key })
+        assertTrue("dictionaries|" in searchSettings(entries, "api key").map { it.key })
 
         val custom = listOf(
             SettingsSearchEntry(
