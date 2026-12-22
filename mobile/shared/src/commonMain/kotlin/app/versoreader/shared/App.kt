@@ -134,6 +134,7 @@ import app.versoreader.shared.settings.readingDirectionFromSettingValue
 import app.versoreader.shared.settings.PageLayoutPreviewData
 import app.versoreader.shared.stats.StatsActions
 import app.versoreader.shared.stats.StatsScreen
+import app.versoreader.shared.stats.StatsSheets
 import app.versoreader.shared.stats.StatsViewModel
 import coil3.ImageLoader
 import kotlinx.coroutines.flow.first
@@ -285,6 +286,35 @@ fun App(
                     )
                     val homeState by homeViewModel.state.collectAsState()
                     val statsState by statsViewModel.state.collectAsState()
+                    // The statistics sheets and notices are hosted at the App, so the goal
+                    // editor opens from Settings as well as from the stats screen itself.
+                    val statsActions = remember(statsViewModel) {
+                        StatsActions(
+                            onBack = statsViewModel::back,
+                            onRetry = statsViewModel::refresh,
+                            onTab = statsViewModel::setTab,
+                            onSpan = statsViewModel::setSpan,
+                            onOlder = statsViewModel::older,
+                            onNewer = statsViewModel::newer,
+                            onMetric = statsViewModel::setMetric,
+                            onDrill = statsViewModel::drill,
+                            onBookFilter = statsViewModel::setBookFilter,
+                            onBook = statsViewModel::showBook,
+                            onBookDismiss = statsViewModel::dismissBook,
+                            onMenu = statsViewModel::openMenu,
+                            onEditGoal = statsViewModel::editGoal,
+                            onInfo = statsViewModel::openInfo,
+                            onAskReset = statsViewModel::askReset,
+                            onResetDismiss = statsViewModel::dismissReset,
+                            onResetConfirm = statsViewModel::confirmReset,
+                            onGoalChoice = statsViewModel::setGoalChoice,
+                            onGoalStep = statsViewModel::stepGoal,
+                            onGoalDone = statsViewModel::dismissGoal,
+                            onGoalDismiss = statsViewModel::dismissGoal,
+                            onSheetDismiss = statsViewModel::dismissSheet,
+                            onNoticeShown = statsViewModel::noticeShown,
+                        )
+                    }
                     val notesState by notesViewModel.state.collectAsState()
                     val dictionariesState by dictionariesViewModel.state.collectAsState()
                     val libraryState by libraryViewModel.state.collectAsState()
@@ -364,6 +394,16 @@ fun App(
                             actionSnackbar.showSnackbar(message, duration = SnackbarDuration.Short)
                         }
                         notesViewModel.noticeShown(notice.id)
+                    }
+                    LaunchedEffect(statsState.notice?.id) {
+                        val notice = statsState.notice ?: return@LaunchedEffect
+                        actionSnackbar.currentSnackbarData?.dismiss()
+                        actionSnackbar.showSnackbar(currentStrings.t(notice.messageId), duration = SnackbarDuration.Short)
+                        statsViewModel.noticeShown(notice.id)
+                    }
+                    // A saved goal or a reset shows on Home at once, without reopening the screen.
+                    LaunchedEffect(statsState.homeRefresh) {
+                        if (statsState.homeRefresh > 0) homeViewModel.refreshReading()
                     }
                     LaunchedEffect(importer) {
                         importer.lateFolders.collect { pick ->
@@ -787,7 +827,7 @@ fun App(
                                     Destination.Details -> {
                                         if (libraryViewModel.closeDetails()) tab = Tab.Home
                                     }
-                                    Destination.Stats -> statsViewModel.close()
+                                    Destination.Stats -> statsViewModel.back()
                                     Destination.NotesBook -> notesViewModel.closeScoped()
                                     Destination.Search -> {
                                         if (libraryState.selectionActive) libraryViewModel.cancelSelection()
@@ -859,24 +899,6 @@ fun App(
                                         }
                                     }
                                     Destination.Stats -> {
-                                        val statsActions = remember(statsViewModel) {
-                                            StatsActions(
-                                                onBack = statsViewModel::close,
-                                                onRetry = statsViewModel::refresh,
-                                                onSpan = statsViewModel::setSpan,
-                                                onOlder = statsViewModel::older,
-                                                onNewer = statsViewModel::newer,
-                                                onBookFilter = statsViewModel::setBookFilter,
-                                                onBook = statsViewModel::showBook,
-                                                onBookDismiss = statsViewModel::dismissBook,
-                                                onEditGoal = statsViewModel::editGoal,
-                                                onGoalKind = statsViewModel::setGoalKind,
-                                                onGoalValue = statsViewModel::setGoalValue,
-                                                onGoalSave = statsViewModel::saveGoal,
-                                                onGoalDismiss = statsViewModel::dismissGoal,
-                                                onGoalSaveFailedShown = statsViewModel::goalSaveFailedShown,
-                                            )
-                                        }
                                         StatsScreen(state = statsState, actions = statsActions)
                                     }
                                     Destination.Details -> {
@@ -995,7 +1017,7 @@ fun App(
                                         )
                                         val settingsActions = remember(
                                             settingsViewModel, dictionariesViewModel, discoveryViewModel,
-                                            readerViewModel,
+                                            readerViewModel, statsViewModel,
                                         ) {
                                             SettingsActions(
                                                 onBack = settingsViewModel::back,
@@ -1031,6 +1053,7 @@ fun App(
                                                         SettingIds.DiscoveryAddFolder -> discoveryViewModel.addFolder()
                                                         SettingIds.DiscoveryRescan -> discoveryViewModel.rescan()
                                                         SettingIds.DiscoveryStop -> discoveryViewModel.stop()
+                                                        SettingIds.DailyGoal -> statsViewModel.editGoal()
                                                         SettingIds.ResetReading -> settingsViewModel.resetReading()
                                                         SettingIds.FixedReset -> settingsViewModel.resetFixedDefaults()
                                                     }
@@ -1052,6 +1075,7 @@ fun App(
                                                     version = appVersion,
                                                     discovery = discoveryState.settings,
                                                     limits = textLimits,
+                                                    goal = statsState.goal,
                                                 )
                                                 SettingsPage.Typeface -> TypefacePage(
                                                     fonts = availableFonts,
@@ -1098,6 +1122,7 @@ fun App(
                                                     limits = textLimits,
                                                     textDraft = textDraft,
                                                     marginDraft = marginDraft,
+                                                    goal = statsState.goal,
                                                     textPreview = readerState.layout?.let { layout ->
                                                         if (
                                                             settingsOrigin.fromReader &&
@@ -1276,6 +1301,7 @@ fun App(
                             },
                         )
                     }
+                    StatsSheets(state = statsState, actions = statsActions)
                     BookActionsSheets(
                         state = bookActionsState,
                         imageLoader = imageLoader,

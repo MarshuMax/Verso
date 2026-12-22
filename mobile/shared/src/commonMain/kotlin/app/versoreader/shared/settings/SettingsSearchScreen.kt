@@ -61,6 +61,7 @@ import androidx.compose.ui.unit.dp
 import app.versoreader.shared.core.AppLanguageState
 import app.versoreader.shared.core.BookFont
 import app.versoreader.shared.core.PhoneSettings
+import app.versoreader.shared.core.StatsGoal
 import app.versoreader.shared.core.TextSettingsLimits
 import app.versoreader.shared.design.AccessibilityAnnouncement
 import app.versoreader.shared.design.Layout
@@ -117,10 +118,11 @@ internal fun SettingsSearchScreen(
     version: String = "",
     discovery: DiscoverySettings = DiscoverySettings(),
     limits: TextSettingsLimits? = null,
+    goal: StatsGoal? = null,
 ) {
     val strings = LocalStrings.current
-    val entries = remember(strings, settings, fonts, origin, language, version, discovery, limits) {
-        settingsSearchEntries(strings, settings, fonts, origin, language, version, discovery, limits)
+    val entries = remember(strings, settings, fonts, origin, language, version, discovery, limits, goal) {
+        settingsSearchEntries(strings, settings, fonts, origin, language, version, discovery, limits, goal)
     }
     val results = remember(entries, query) { searchSettings(entries, query) }
     val popular = remember(entries) { popularSettings(entries) }

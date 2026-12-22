@@ -160,6 +160,8 @@ pub struct Compared {
     /// many days as that has run.
     pub previous: Period,
     pub totals: Totals,
+    /// Sessions in the previous period, as clipped.
+    pub sessions: u32,
     /// The previous period starts within recorded history, so comparing
     /// whole periods says something.
     pub covered: bool,
@@ -198,6 +200,8 @@ pub struct Bar {
     pub first: Day,
     pub last: Day,
     pub totals: Totals,
+    /// Sessions in the bar, for a chart counted in sessions.
+    pub sessions: u32,
 }
 
 /// A month (or any period) as a Monday-first calendar grid.
@@ -543,6 +547,13 @@ impl History {
         self.days.range(first..=last).fold(Totals::default(), |total, (_, t)| total.plus(*t))
     }
 
+    /// Sessions read on the days `first..=last`.
+    fn sessions_between(&self, first: Day, last: Day) -> u32 {
+        let from = self.sessions.partition_point(|(day, _)| *day < first);
+        let to = self.sessions.partition_point(|(day, _)| *day <= last);
+        (to - from) as u32
+    }
+
     pub fn summary(&self, period: Period) -> Summary {
         let mut summary = Summary::default();
         for (_, total) in self.days.range(period.first..=period.last) {
@@ -594,6 +605,7 @@ impl History {
         Some(Compared {
             previous: Period { span: period.span, first: before.first, last },
             totals: self.totals(before.first, last),
+            sessions: self.sessions_between(before.first, last),
             // Not `earliest`: a finish can be from years before statistics.
             covered: self.sessions.first().is_some_and(|(day, _)| before.first >= *day),
         })
@@ -627,7 +639,15 @@ impl History {
                 }
             }
         }
-        ranges.into_iter().map(|(first, last)| Bar { first, last, totals: self.totals(first, last) }).collect()
+        ranges
+            .into_iter()
+            .map(|(first, last)| Bar {
+                first,
+                last,
+                totals: self.totals(first, last),
+                sessions: self.sessions_between(first, last),
+            })
+            .collect()
     }
 
     /// The period's days as a Monday-first grid.

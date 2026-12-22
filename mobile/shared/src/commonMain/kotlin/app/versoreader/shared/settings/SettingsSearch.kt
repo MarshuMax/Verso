@@ -3,6 +3,7 @@ package app.versoreader.shared.settings
 import app.versoreader.shared.core.AppLanguageState
 import app.versoreader.shared.core.BookFont
 import app.versoreader.shared.core.PhoneSettings
+import app.versoreader.shared.core.StatsGoal
 import app.versoreader.shared.core.Strings
 import app.versoreader.shared.core.TextSettingsLimits
 import app.versoreader.shared.i18n.stripAccents
@@ -180,6 +181,7 @@ internal fun settingsSearchEntries(
     version: String = "",
     discovery: DiscoverySettings = DiscoverySettings(),
     limits: TextSettingsLimits? = null,
+    goal: StatsGoal? = null,
 ): List<SettingsSearchEntry> {
     val entries = mutableListOf<SettingsSearchEntry>()
     val seen = mutableSetOf(SettingsPage.Root.id)
@@ -226,7 +228,7 @@ internal fun settingsSearchEntries(
 
     fun addPage(page: SettingsPage, parentPath: List<String>, groupIcon: SettingIcon?, linkRow: SettingPageRow) {
         if (!seen.add(page.id)) return
-        val data = settingsPage(page, settings, fonts, origin, language, version, discovery, limits)
+        val data = settingsPage(page, settings, fonts, origin, language, version, discovery, limits, goal)
         val extraKeywords = if (page == SettingsPage.Typeface) {
             typefaceChoices(fonts, settings?.typography?.font.orEmpty()).map { it.name }
         } else {

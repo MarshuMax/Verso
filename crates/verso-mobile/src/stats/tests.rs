@@ -92,7 +92,7 @@ fn the_home_week_runs_monday_to_sunday_and_keeps_its_goal() {
     assert!(!empty.has_reading && empty.week.minutes == 0 && empty.days_read == 0);
 
     // The overview takes the same weekly figures, so Home and it can't disagree.
-    let overview = overview(&history, StatsSpan::Week, 0, goal);
+    let overview = overview(&history, StatsSpan::Week, 0, None, goal);
     assert_eq!(
         (overview.goal, overview.today, overview.week, overview.week_days_read),
         (home.goal, home.today, home.week, home.days_read)
@@ -104,6 +104,56 @@ fn history_sessions() -> Vec<ReadingSession> {
         .into_iter()
         .map(|(date, mins)| ReadingSession { date: date.into(), secs: mins * 60, pages: mins, ..Default::default() })
         .collect()
+}
+
+#[test]
+fn an_anchored_overview_shows_the_period_holding_the_day_and_counts_its_sessions() {
+    let goal = StatsGoal { kind: StatsGoalKind::Time, minutes: 30, pages: 0 };
+    let wednesday = Day::parse("2026-12-16").unwrap();
+    let history = History::new(history_sessions(), Books::default(), Some(wednesday));
+
+    // A month with no reading at all, before the first session: shown, not
+    // clamped to the earliest month that has one.
+    let november = overview(&history, StatsSpan::Month, 0, Some(Day::parse("2026-11-15").unwrap()), goal);
+    assert_eq!((november.first_day.as_str(), november.last_day.as_str()), ("2026-11-01", "2026-11-30"));
+    assert_eq!(november.totals.secs, 0);
+    assert!(november.bars.iter().all(|bar| bar.sessions == 0));
+
+    // The week holding the day, its bars counted in sessions, and the day
+    // itself for the running-period label and the future bars.
+    let week = overview(&history, StatsSpan::Week, 0, Some(wednesday), goal);
+    assert_eq!((week.first_day.as_str(), week.last_day.as_str()), ("2026-12-14", "2026-12-20"));
+    assert_eq!(week.today_day, "2026-12-16");
+    assert_eq!(week.bars.iter().map(|bar| bar.sessions).collect::<Vec<_>>(), vec![1, 1, 1, 0, 0, 0, 0]);
+    assert_eq!(week.bars.iter().map(|bar| bar.totals.minutes).collect::<Vec<_>>(), vec![20, 15, 30, 0, 0, 0, 0]);
+    assert_eq!(week.previous_sessions, 0);
+    assert!(!week.previous_covered, "the week before the first session isn't covered");
+
+    // A week inside a longer history compares its sessions with the week
+    // before, clipped at the same point.
+    let sessions: Vec<ReadingSession> = ["2026-12-07", "2026-12-08", "2026-12-14", "2026-12-15"]
+        .into_iter()
+        .map(|date| ReadingSession { date: date.into(), secs: 600, pages: 2, ..Default::default() })
+        .collect();
+    let history = History::new(sessions, Books::default(), Some(Day::parse("2026-12-16").unwrap()));
+    let week = overview(&history, StatsSpan::Week, 0, Some(Day::parse("2026-12-16").unwrap()), goal);
+    assert_eq!(week.previous_sessions, 2, "the same point last week");
+    assert!(week.previous_covered);
+}
+
+#[test]
+fn the_anchored_overview_request_shows_any_period_and_refuses_a_bad_day() {
+    let (_dir, app) = test_app(TestWaker::new());
+    let stats = app.stats().unwrap();
+    assert!(matches!(stats.overview_of(StatsSpan::Month, "yesterday".into()), Err(MobileError::InvalidInput { .. })));
+    let id = stats.overview_of(StatsSpan::Month, "2025-01-15".into()).unwrap();
+    let events = wait_stats(&stats, |event| matches!(event, StatsEvent::Overview { .. }));
+    let Some(StatsEvent::Overview { request_id, overview }) = events.into_iter().next() else { unreachable!() };
+    assert_eq!(request_id, id);
+    assert_eq!((overview.first_day.as_str(), overview.last_day.as_str()), ("2025-01-01", "2025-01-31"));
+    assert_eq!(overview.bars.len(), 5, "January 2025 runs over five calendar rows");
+    assert!(overview.empty);
+    assert_eq!(overview.today_day.len(), 10, "a YYYY-MM-DD local day");
 }
 
 #[test]
@@ -137,8 +187,13 @@ fn answered(events: &[StatsEvent]) -> Vec<(&'static str, u64)> {
 #[test]
 fn the_queue_keeps_one_waiting_query_per_lane_and_answers_home_first() {
     let queue = Queue::new();
-    let overview =
-        |request_id, generation| Job::Overview { request_id, generation, span: StatsSpan::Week, periods_back: 0 };
+    let overview = |request_id, generation| Job::Overview {
+        request_id,
+        generation,
+        span: StatsSpan::Week,
+        periods_back: 0,
+        day: None,
+    };
     queue.push(overview(1, 1)).unwrap();
     queue.push(Job::Books { request_id: 2, generation: 2, filter: StatsBookFilter::All }).unwrap();
     // The newer overview drops the waiting older one.

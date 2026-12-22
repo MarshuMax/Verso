@@ -9,6 +9,8 @@ import app.versoreader.shared.core.LinkedProblem
 import app.versoreader.shared.core.LinkedScan
 import app.versoreader.shared.core.LinkedStep
 import app.versoreader.shared.core.ReadingDirection
+import app.versoreader.shared.core.StatsGoal
+import app.versoreader.shared.core.StatsGoalKind
 import app.versoreader.shared.core.Strings
 import app.versoreader.shared.test.FakeVersoCore
 import kotlinx.coroutines.Dispatchers
@@ -292,6 +294,12 @@ class SettingsSearchTest {
             "discovery-unlink-failed" to "Couldn't unlink that folder. Try again.",
             "home-discovery-error" to "Couldn't finish discovery",
             "discovery-unnamed-file" to "Unnamed file",
+            "stats-daily-goal" to "Daily goal",
+            "settings-words-daily-goal" to "target, streak, time, pages, minutes, reading, goal",
+            "stats-goal-off" to "Off",
+            "stats-duration-min" to "{ \$minutes } min",
+            "stats-duration-hours" to "{ \$hours } h",
+            "stats-duration-hours-min" to "{ \$hours } h { \$minutes } min",
         )
 
         override val code: String = "en"
@@ -309,6 +317,7 @@ class SettingsSearchTest {
             val plural = when (id) {
                 "discovery-books" -> "1 book" to "{ \$count } books"
                 "discovery-skipped-count" -> "One file" to "{ \$count } files"
+                "stats-pages" -> "1 page" to "{ \$count } pages"
                 else -> return t(id).replace("\$count", count.toString())
             }
             val text = if (count == 1L) plural.first else plural.second
@@ -344,7 +353,8 @@ class SettingsSearchTest {
                 "fixed-defaults|fixed-contrast", "fixed-defaults|fixed-invert", "fixed-defaults|fixed-reset",
                 "reading|reset-reading",
                 "appearance|", "language|", "language|app-language", "appearance|theme", "appearance|mode",
-                "home-library|", "home-library|show-reading-stats", "home-library|collection-previews",
+                "home-library|", "home-library|show-reading-stats", "home-library|daily-goal",
+                "home-library|collection-previews",
                 "home-library|series-badges", "home-library|format-badges", "storage|",
                 "storage|discovery-add-folder",
                 "storage|discovery-originals", "storage|discovery-copies",
@@ -405,6 +415,7 @@ class SettingsSearchTest {
         assertEquals(
             listOf(
                 "reading|", "appearance|", "home-library|", "home-library|show-reading-stats",
+                "home-library|daily-goal",
                 "home-library|collection-previews", "home-library|series-badges", "home-library|format-badges",
                 "storage|", "storage|discovery-add-folder", "storage|discovery-originals",
                 "storage|discovery-copies",
@@ -566,7 +577,7 @@ class SettingsSearchTest {
         val core = FakeVersoCore()
         val entries = settingsSearchEntries(TestStrings(), core.phoneSettings, limits = core.textLimits)
         assertEquals(
-            listOf("text|text-size", "appearance|mode", "turns|tap-zones"),
+            listOf("text|text-size", "appearance|mode", "turns|tap-zones", "home-library|daily-goal"),
             popularSettings(entries).map { it.key },
         )
         assertTrue(searchSettings(entries, "").isEmpty())
@@ -599,12 +610,13 @@ class SettingsSearchTest {
         val viewModel = SettingsViewModel(core)
         viewModel.openRoot()
         advanceUntilIdle()
-        fun valueOf(query: String, key: String): String {
+        fun valueOf(query: String, key: String, goal: StatsGoal? = null): String {
             val entries = settingsSearchEntries(
                 TestStrings(),
                 viewModel.settings.value,
                 viewModel.fonts.value,
                 limits = core.textLimits,
+                goal = goal,
             )
             return searchSettings(entries, query).first { it.key == key }.value
         }
@@ -616,5 +628,20 @@ class SettingsSearchTest {
         advanceUntilIdle()
         assertEquals("14 pt", valueOf("size", "text|text-size"))
         assertEquals("Dark", valueOf("paper", "reading-theme|paper"))
+
+        // The Daily goal row shows the saved goal as it stands, with no reopen.
+        assertEquals("Off", valueOf("goal", "home-library|daily-goal", goal = StatsGoal(StatsGoalKind.Time, 0, 0)))
+        assertEquals(
+            "30 min",
+            valueOf("goal", "home-library|daily-goal", goal = StatsGoal(StatsGoalKind.Time, 30, 0)),
+        )
+        assertEquals(
+            "1 h 30 min",
+            valueOf("goal", "home-library|daily-goal", goal = StatsGoal(StatsGoalKind.Time, 90, 0)),
+        )
+        assertEquals(
+            "50 pages",
+            valueOf("goal", "home-library|daily-goal", goal = StatsGoal(StatsGoalKind.Pages, 30, 50)),
+        )
     }
 }

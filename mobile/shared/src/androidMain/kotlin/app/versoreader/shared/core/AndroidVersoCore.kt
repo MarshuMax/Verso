@@ -1187,6 +1187,15 @@ class AndroidVersoCore(
         }
     }
 
+    override suspend fun requestStatsOverviewOf(span: StatsSpan, day: String): Long? = onDispatcher {
+        try {
+            statsObject()?.overviewOf(span.toRust(), day)?.toLong()
+        } catch (e: MobileException) {
+            VersoLog.e("VersoCore", "stats overview_of failed: $e")
+            null
+        }
+    }
+
     override suspend fun requestStatsBooks(filter: StatsBookFilter): Long? = onDispatcher {
         try {
             statsObject()?.books(filter.toRust())?.toLong()
@@ -1247,6 +1256,15 @@ class AndroidVersoCore(
             statsObject()?.home()?.toLong()
         } catch (e: MobileException) {
             VersoLog.e("VersoCore", "stats home failed: $e")
+            null
+        }
+    }
+
+    override suspend fun statsGoal(): StatsGoal? = onDispatcher {
+        try {
+            statsObject()?.goal()?.toModel()
+        } catch (e: MobileException) {
+            VersoLog.e("VersoCore", "stats goal failed: $e")
             null
         }
     }
@@ -2380,7 +2398,7 @@ private fun RustStatsTotals.toModel() = StatsTotals(
     wordsPerMin = wordsPerMin?.toInt(),
 )
 
-private fun RustStatsBar.toModel() = StatsBar(firstDay, lastDay, totals.toModel())
+private fun RustStatsBar.toModel() = StatsBar(firstDay, lastDay, totals.toModel(), sessions.toInt())
 
 private fun RustStatsOverview.toModel() = StatsOverview(
     span = span.toModel(),
@@ -2394,6 +2412,7 @@ private fun RustStatsOverview.toModel() = StatsOverview(
     secsPerReadingDay = secsPerReadingDay.toLong(),
     bars = bars.map { it.toModel() },
     previous = previous.toModel(),
+    previousSessions = previousSessions.toInt(),
     previousCovered = previousCovered,
     habits = habits.toModel(),
     currentStreak = currentStreak.toInt(),
@@ -2401,6 +2420,7 @@ private fun RustStatsOverview.toModel() = StatsOverview(
     week = week.toModel(),
     weekDaysRead = weekDaysRead.toInt(),
     today = today.toModel(),
+    todayDay = todayDay,
     goal = goal.toModel(),
     goalMetToday = goalMetToday,
     empty = empty,

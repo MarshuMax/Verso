@@ -340,6 +340,12 @@ interface VersoCore {
      */
     suspend fun requestStatsOverview(span: StatsSpan, periodsBack: Int): Long?
 
+    /**
+     * Starts loading the overview of the period of [span] holding [day] ("YYYY-MM-DD"),
+     * for stepping and for drilling into a chart bar. Returns the request id, or null.
+     */
+    suspend fun requestStatsOverviewOf(span: StatsSpan, day: String): Long?
+
     /** Starts loading the per-book list; returns the request id, or null when stats aren't available. */
     suspend fun requestStatsBooks(filter: StatsBookFilter): Long?
 
@@ -366,6 +372,9 @@ interface VersoCore {
 
     /** Starts loading Home's weekly statistics card; returns the request id, or null when stats aren't available. */
     suspend fun requestStatsHome(): Long?
+
+    /** The saved daily goal; null when reading it failed. */
+    suspend fun statsGoal(): StatsGoal?
 
     /** Saves the daily goal (the core caps it) and returns it as saved; null when saving failed. */
     suspend fun setStatsGoal(goal: StatsGoal): StatsGoal?

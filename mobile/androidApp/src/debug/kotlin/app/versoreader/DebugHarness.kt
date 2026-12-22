@@ -206,6 +206,9 @@ internal enum class DebugScenario(val canonicalName: String) {
 
     /** Folders with none, one, two and three books, and one mixing covered and plain books. */
     Folders("folders"),
+
+    /** A year of reading across the Home books, for the statistics screens. */
+    Stats("stats"),
 }
 
 internal fun parseScenario(raw: String): DebugScenario? = when (raw.trim().lowercase(Locale.ROOT)) {
@@ -216,6 +219,7 @@ internal fun parseScenario(raw: String): DebugScenario? = when (raw.trim().lower
     "notes" -> DebugScenario.Notes
     "last-pages", "finish" -> DebugScenario.LastPages
     "folders", "covers" -> DebugScenario.Folders
+    "stats", "statistics" -> DebugScenario.Stats
     else -> null
 }
 
@@ -320,7 +324,63 @@ internal class DebugScenarioSeeder(
         if (scenario == DebugScenario.LastPages) {
             idsByPath["Fiction/Science fiction/Dune/dune.epub"]?.let { seedReading(filesDir, it) }
         }
+        if (scenario == DebugScenario.Stats) {
+            seedStatsHistory(filesDir, idsByPath)
+        }
         return ids
+    }
+
+    /**
+     * The stats scenario's reading history: sessions over the last year or
+     * so, relative to today, so the Overview has a week, months, a previous
+     * period to compare with, habits and records to show.
+     */
+    private fun seedStatsHistory(filesDir: File, idsByPath: Map<String, String>) {
+        val dir = File(filesDir, "verso/stats")
+        check(dir.mkdirs() || dir.isDirectory) { "cannot create $dir" }
+        val today = LocalDate.now()
+        val books = listOf(
+            "Fiction/the-waves.epub",
+            "Fiction/Science fiction/Dune/dune.epub",
+            "Classics/the-secret-garden.epub",
+            "Classics/the-odyssey.epub",
+        ).mapNotNull { idsByPath[it] }
+        check(books.size == 4) { "the stats scenario needs its four books" }
+        val sessionsByYear = sortedMapOf<Int, MutableList<String>>()
+        var id = 0L
+        for (back in 400 downTo 0) {
+            val day = today.minusDays(back.toLong())
+            // Rest days keep streaks and the calendar honest.
+            if (back % 7 == 3 || back % 11 == 5) continue
+            val count = if (back % 9 == 0) 2 else 1
+            for (n in 0 until count) {
+                val book = books[(back + n) % books.size]
+                val startHour = 7 + (back * 3 + n * 5) % 15
+                val startMinute = (back * 13 + n * 25) % 60
+                val minutes = 12L + (back * 7 + n * 17) % 45
+                val start = day.toEpochDay() * 86_400L + startHour * 3_600L + startMinute * 60L
+                id += 1
+                sessionsByYear.getOrPut(day.year) { mutableListOf() } +=
+                    """{"id":$id,"book_id":"$book","date":"$day","start":$start,""" +
+                    """"end":${start + minutes * 60L},"tz_offset_mins":0,""" +
+                    """"secs":${minutes * 60L},"pages":${minutes * 2},""" +
+                    """"chars":${minutes * 1500},"timed_secs":${minutes * 60L}}"""
+            }
+        }
+        for ((year, sessions) in sessionsByYear) {
+            File(dir, "$year.json").writeText("""{"version":1,"sessions":[${sessions.joinToString(",")}]}""")
+        }
+        // One book finished once and another twice, so finishes and rereads show.
+        val waves = idsByPath.getValue("Fiction/the-waves.epub")
+        val dune = idsByPath.getValue("Fiction/Science fiction/Dune/dune.epub")
+        File(dir, "books.json").writeText(
+            """{"version":1,"books":{""" +
+                """"$waves":{"title":"The Waves","authors":"Virginia Woolf","finished":true,""" +
+                """"finished_dates":["${today.minusDays(40)}"]},""" +
+                """"$dune":{"title":"Dune","authors":"Frank Herbert","finished":true,""" +
+                """"finished_dates":["${today.minusDays(200)}","${today.minusDays(60)}"]}""" +
+                """}}""",
+        )
     }
 
     /**
@@ -586,7 +646,7 @@ internal class DebugScenarioSeeder(
                 SeedBookSpec("pocket-almanac.epub", "Plain/Pocket Almanac.epub", progressBp = 0, lastOpenedEpochSec = 0),
                 SeedBookSpec("winter-ledger.epub", "Plain/Winter Ledger.epub", progressBp = 0, lastOpenedEpochSec = 0),
             )
-            DebugScenario.Notes, DebugScenario.Home -> listOf(
+            DebugScenario.Notes, DebugScenario.Home, DebugScenario.Stats -> listOf(
                 SeedBookSpec(
                     assetName = "the-waves.epub",
                     relativePath = "Fiction/the-waves.epub",

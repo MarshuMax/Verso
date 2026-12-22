@@ -88,11 +88,18 @@ pub struct StatsBar {
     pub first_day: String,
     pub last_day: String,
     pub totals: StatsTotals,
+    /// Sessions in the bar, for a chart counted in sessions.
+    pub sessions: u32,
 }
 
 impl From<&Bar> for StatsBar {
     fn from(bar: &Bar) -> Self {
-        Self { first_day: bar.first.to_string(), last_day: bar.last.to_string(), totals: bar.totals.into() }
+        Self {
+            first_day: bar.first.to_string(),
+            last_day: bar.last.to_string(),
+            totals: bar.totals.into(),
+            sessions: bar.sessions,
+        }
     }
 }
 
@@ -166,6 +173,8 @@ pub struct StatsOverview {
     /// The previous period's totals, clipped while the shown one is running to
     /// as many days as that has run; zero for All-time or before any reading.
     pub previous: StatsTotals,
+    /// Sessions in the previous period, as clipped; 0 for All-time.
+    pub previous_sessions: u32,
     /// The previous period lies fully inside recorded history, so a
     /// comparison is like for like.
     pub previous_covered: bool,
@@ -177,6 +186,9 @@ pub struct StatsOverview {
     /// Days read in the current week.
     pub week_days_read: u32,
     pub today: StatsTotals,
+    /// Today as a local day, so the screen can tell a running period from a
+    /// finished one and leave future bars out.
+    pub today_day: String,
     pub goal: StatsGoal,
     /// Today reached the goal in its measure; false with no goal.
     pub goal_met_today: bool,
@@ -369,7 +381,7 @@ pub enum StatsBookFilter {
 pub enum StatsEvent {
     Overview {
         request_id: u64,
-        overview: StatsOverview,
+        overview: Box<StatsOverview>,
     },
     Books {
         request_id: u64,

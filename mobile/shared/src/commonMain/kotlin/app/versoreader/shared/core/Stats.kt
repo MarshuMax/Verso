@@ -30,7 +30,7 @@ data class StatsTotals(
 )
 
 /** One bar of the chart: a day, a calendar week, a month or a year. Days are `YYYY-MM-DD`. */
-data class StatsBar(val firstDay: String, val lastDay: String, val totals: StatsTotals)
+data class StatsBar(val firstDay: String, val lastDay: String, val totals: StatsTotals, val sessions: Int)
 
 /** Reading habits over a period and the records of the whole history. */
 data class StatsHabits(
@@ -74,6 +74,8 @@ data class StatsOverview(
     val bars: List<StatsBar>,
     /** The previous period's totals, clipped while the shown one is running to as many days as that has run. */
     val previous: StatsTotals,
+    /** Sessions in the previous period, as clipped. */
+    val previousSessions: Int,
     /** The previous period lies fully inside recorded history, so a comparison is like for like. */
     val previousCovered: Boolean,
     val habits: StatsHabits,
@@ -84,6 +86,8 @@ data class StatsOverview(
     /** Days read in the current week. */
     val weekDaysRead: Int,
     val today: StatsTotals,
+    /** Today as a local day; a period whose last day is after it is still running. */
+    val todayDay: String,
     val goal: StatsGoal,
     val goalMetToday: Boolean,
     /** Nothing read and nothing finished yet. */

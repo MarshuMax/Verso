@@ -21,6 +21,8 @@ import app.versoreader.shared.core.ParagraphsMode
 import app.versoreader.shared.core.PhoneSettings
 import app.versoreader.shared.core.ReadingDirection
 import app.versoreader.shared.core.Rotation
+import app.versoreader.shared.core.StatsGoal
+import app.versoreader.shared.core.StatsGoalKind
 import app.versoreader.shared.core.Strings
 import app.versoreader.shared.core.TapZone
 import app.versoreader.shared.core.TextAlignment
@@ -65,7 +67,7 @@ enum class ChoiceLook { Chips, List, ThemeCards, PaperPreviews, TapZones, Highli
 enum class SettingIcon {
     BookOpen, Typeface, BookText, BookA, Palette, Languages, HelpCircle, Info, ScrollText, Heart,
     Sun, Moon, Smartphone, Monitor, ExternalLink, Library, Folder, File, Refresh, Trash, Close, Chart,
-    ArrowRight, ArrowDownUp, Highlighter,
+    ArrowRight, ArrowDownUp, Highlighter, Goal,
 }
 
 /** A localized message, or a proper name such as a font family that is not translated. */
@@ -330,6 +332,7 @@ internal object SettingIds {
     const val ParagraphSpacing = "paragraph-spacing"
     const val BookStyles = "book-styles"
     const val BookMargins = "book-margins"
+    const val DailyGoal = "daily-goal"
     const val ResetReading = "reset-reading"
     const val TapZones = "tap-zones"
     const val TurnsNote = "turns-note"
@@ -842,11 +845,13 @@ fun settingsPage(
     version: String = "",
     discovery: DiscoverySettings = DiscoverySettings(),
     limits: TextSettingsLimits? = null,
+    /** The saved daily goal, for the Home and Library page's row; null while it isn't read yet. */
+    goal: StatsGoal? = null,
 ): SettingsPageData =
     when (page) {
         SettingsPage.Root -> SettingsPageData(page, key("settings-title"), rootRows(settings, language, discovery))
         SettingsPage.HomeAndLibrary -> SettingsPageData(
-            page, key("settings-home-library"), homeAndLibraryRows(settings, discovery),
+            page, key("settings-home-library"), homeAndLibraryRows(settings, discovery, goal),
         )
         SettingsPage.FilesAndDiscovery -> SettingsPageData(
             page, key("discovery-title"), filesAndDiscoveryRows(discovery),
@@ -955,7 +960,11 @@ private fun rootRows(
 
 private fun countText(id: String, count: Int): SettingText = SettingText.Count(id, count)
 
-private fun homeAndLibraryRows(settings: PhoneSettings?, discovery: DiscoverySettings): List<SettingRow> = listOf(
+private fun homeAndLibraryRows(
+    settings: PhoneSettings?,
+    discovery: DiscoverySettings,
+    goal: StatsGoal?,
+): List<SettingRow> = listOf(
     SettingHeading("home-library-statistics-heading", key("settings-home-statistics")),
     SettingSwitch(
         id = SettingIds.ShowReadingStats,
@@ -964,6 +973,13 @@ private fun homeAndLibraryRows(settings: PhoneSettings?, discovery: DiscoverySet
         hint = key("settings-show-reading-stats-hint"),
         words = "settings-words-show-reading-stats",
         icon = SettingIcon.Chart,
+    ),
+    SettingAction(
+        id = SettingIds.DailyGoal,
+        name = key("stats-daily-goal"),
+        value = goalValue(goal),
+        icon = SettingIcon.Goal,
+        words = "settings-words-daily-goal",
     ),
     SettingChoice(
         id = SettingIds.CollectionPreviews,
@@ -1002,6 +1018,22 @@ private fun homeAndLibraryRows(settings: PhoneSettings?, discovery: DiscoverySet
         target = SettingsTarget.Page(SettingsPage.FilesAndDiscovery),
     ),
 )
+
+/** The daily goal as the row's value: Off, "30 min", "1 h" or "50 pages". */
+private fun goalValue(goal: StatsGoal?): SettingText? = when {
+    goal == null -> null
+    goal.target == 0 -> key("stats-goal-off")
+    goal.kind == StatsGoalKind.Time -> when {
+        goal.minutes < 60 -> key("stats-duration-min", "minutes" to goal.minutes.toString())
+        goal.minutes % 60 == 0 -> key("stats-duration-hours", "hours" to (goal.minutes / 60).toString())
+        else -> key(
+            "stats-duration-hours-min",
+            "hours" to (goal.minutes / 60).toString(),
+            "minutes" to (goal.minutes % 60).toString(),
+        )
+    }
+    else -> SettingText.Count("stats-pages", goal.pages)
+}
 
 private fun folderName(folder: LinkedFolder): SettingText {
     val safe = safeDisplayName(folder.label)

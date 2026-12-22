@@ -74,6 +74,7 @@ import app.versoreader.shared.core.HighlightColor
 import app.versoreader.shared.core.LinkedFailure
 import app.versoreader.shared.core.LinkedFolder
 import app.versoreader.shared.core.PhoneSettings
+import app.versoreader.shared.core.StatsGoal
 import app.versoreader.shared.core.Strings
 import app.versoreader.shared.core.TapZone
 import app.versoreader.shared.core.TextSettingsLimits
@@ -149,10 +150,11 @@ fun SettingsScreen(
     textDraft: TextDraft? = null,
     textPreview: TextPreviewData? = null,
     marginDraft: PageLayoutSettings? = null,
+    goal: StatsGoal? = null,
 ) {
     val strings = LocalStrings.current
-    val data = remember(page, settings, fonts, origin, language, version, strings, discovery, limits) {
-        settingsPage(page, settings, fonts, origin, language, version, discovery, limits)
+    val data = remember(page, settings, fonts, origin, language, version, strings, discovery, limits, goal) {
+        settingsPage(page, settings, fonts, origin, language, version, discovery, limits, goal)
     }
     val listState = rememberLazyListState()
     val reducedMotion = LocalReducedMotion.current
@@ -763,4 +765,5 @@ internal fun SettingIcon.vector(): ImageVector = when (this) {
     SettingIcon.ArrowRight -> VersoIcons.ArrowRight
     SettingIcon.ArrowDownUp -> VersoIcons.ArrowDownUp
     SettingIcon.Highlighter -> VersoIcons.Highlighter
+    SettingIcon.Goal -> VersoIcons.Goal
 }

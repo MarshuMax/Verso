@@ -700,7 +700,8 @@ fn the_chart_and_calendar_follow_a_page_goal_and_stay_in_time_without_one() {
     use verso_core::stats::Totals;
     use verso_core::stats::aggregate::{Bar, Goal, Measure, Span};
     let totals = |secs: u64, pages: u64| Totals { secs, pages, ..Default::default() };
-    let bar = |d: &str, secs: u64, pages: u64| Bar { first: day(d), last: day(d), totals: totals(secs, pages) };
+    let bar =
+        |d: &str, secs: u64, pages: u64| Bar { first: day(d), last: day(d), totals: totals(secs, pages), sessions: 0 };
     let chart = |goal: Goal, bars: Vec<Bar>| super::overview::Chart {
         bars,
         span: Span::Week,

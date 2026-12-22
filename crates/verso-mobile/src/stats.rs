@@ -63,6 +63,8 @@ enum Job {
         generation: u64,
         span: StatsSpan,
         periods_back: u32,
+        /// The period holding this day instead of stepping back from today.
+        day: Option<Day>,
     },
     Books {
         request_id: u64,
@@ -348,10 +350,14 @@ impl Stats {
                                     let error = store.reset_stats(book_id.as_deref()).err().map(|e| format!("{e:#}"));
                                     bridge.post_always(StatsEvent::Reset { request_id, book_id, error });
                                 }
-                                Job::Overview { request_id, generation, span, periods_back } => {
+                                Job::Overview { request_id, generation, span, periods_back, day } => {
                                     let history = history.get_or_insert_with(load);
-                                    let overview = overview(history, span, periods_back, saved_goal(&settings));
-                                    bridge.post(Lane::Query, generation, StatsEvent::Overview { request_id, overview });
+                                    let overview = overview(history, span, periods_back, day, saved_goal(&settings));
+                                    bridge.post(
+                                        Lane::Query,
+                                        generation,
+                                        StatsEvent::Overview { request_id, overview: Box::new(overview) },
+                                    );
                                 }
                                 Job::Books { request_id, generation, filter } => {
                                     let history = history.get_or_insert_with(load);
@@ -467,6 +473,21 @@ impl Stats {
             generation,
             span,
             periods_back,
+            day: None,
+        })
+    }
+
+    /// Starts loading the overview of the period of `span` holding `day`
+    /// ("YYYY-MM-DD"), for stepping and for drilling into a chart bar. Unlike
+    /// `periods_back`, any period is reachable, even one with no reading.
+    pub fn overview_of(&self, span: StatsSpan, day: String) -> Result<u64, MobileError> {
+        let day = Day::parse(&day).ok_or(MobileError::InvalidInput { message: format!("not a local day: {day}") })?;
+        self.start("Stats::overview_of", Lane::Query, |request_id, generation| Job::Overview {
+            request_id,
+            generation,
+            span,
+            periods_back: 0,
+            day: Some(day),
         })
     }
 
@@ -589,14 +610,20 @@ fn home_summary(history: &History, goal: StatsGoal) -> StatsHome {
     }
 }
 
-fn overview(history: &History, span: StatsSpan, periods_back: u32, goal: StatsGoal) -> StatsOverview {
-    let mut period: Period = history.period(span.into());
-    for _ in 0..periods_back {
-        match history.step(period, false) {
-            Some(older) => period = older,
-            None => break,
+fn overview(history: &History, span: StatsSpan, periods_back: u32, day: Option<Day>, goal: StatsGoal) -> StatsOverview {
+    let period: Period = match day {
+        Some(day) => history.around(span.into(), day),
+        None => {
+            let mut period = history.period(span.into());
+            for _ in 0..periods_back {
+                match history.step(period, false) {
+                    Some(older) => period = older,
+                    None => break,
+                }
+            }
+            period
         }
-    }
+    };
     let summary = history.summary(period);
     let compared = history.compared(period);
     let weekly = history.weekly(core_goal(goal));
@@ -613,6 +640,7 @@ fn overview(history: &History, span: StatsSpan, periods_back: u32, goal: StatsGo
         secs_per_reading_day: summary.secs_per_reading_day(),
         bars: history.bars(period).iter().map(Into::into).collect(),
         previous: compared.map_or_else(|| Totals::default().into(), |compared| compared.totals.into()),
+        previous_sessions: compared.map_or(0, |compared| compared.sessions),
         previous_covered: compared.is_some_and(|compared| compared.covered),
         habits: (&history.habits(period)).into(),
         current_streak: streaks.current,
@@ -620,6 +648,7 @@ fn overview(history: &History, span: StatsSpan, periods_back: u32, goal: StatsGo
         week: weekly.week.into(),
         week_days_read: weekly.days_read,
         today: weekly.today.into(),
+        today_day: history.today().to_string(),
         goal,
         goal_met_today: weekly.goal_met_today,
         empty: history.is_empty(),

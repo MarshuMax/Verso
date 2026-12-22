@@ -76,6 +76,7 @@ class DebugScenarioSeederTest {
         assertEquals(DebugScenario.LastPages, parseScenario("last-pages"))
         assertEquals(DebugScenario.LastPages, parseScenario("finish"))
         assertEquals(DebugScenario.Folders, parseScenario("folders"))
+        assertEquals(DebugScenario.Stats, parseScenario("stats"))
         assertNull(parseScenario("unknown"))
         assertTrue(DebugHarness.isScenarioControlAvailable)
 
@@ -123,6 +124,20 @@ class DebugScenarioSeederTest {
             val reading = File(lastPagesRoot, "files/verso/stats/2026.json")
             assertTrue(reading.isFile)
             assertTrue("the read's first sitting is seeded", reading.readText().contains("\"secs\":2760"))
+
+            // Stats: the Home books with a year of sessions and finish dates
+            // the statistics model really reads.
+            val statsRoot = File(tempRoot, "stats")
+            val statsIds = DebugScenarioSeeder(
+                assetOpener = { asset -> File(fixturesDir, asset).inputStream() },
+                scenarioRoot = statsRoot,
+            ).seed(DebugScenario.Stats)
+            assertEquals(4, statsIds.size)
+            val statsDir = File(statsRoot, "files/verso/stats")
+            val years = statsDir.listFiles().orEmpty().filter { it.name.endsWith(".json") && it.name != "books.json" }
+            assertTrue("the history spans at least a year", years.size >= 2)
+            assertTrue("sessions are seeded", years.any { it.readText().contains("\"sessions\":[") })
+            assertTrue("finish dates are seeded", File(statsDir, "books.json").readText().contains("\"finished_dates\""))
 
             // Folders: an empty folder, one, two and three books, and Plain
             // mixing two books without cover art with one that has it.

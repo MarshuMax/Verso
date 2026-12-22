@@ -638,6 +638,7 @@ class FakeVersoCore : VersoCore {
 
     override val statsEvents = MutableSharedFlow<StatsEvent>(extraBufferCapacity = 16)
     val overviewRequests = mutableListOf<Pair<StatsSpan, Int>>()
+    val overviewOfRequests = mutableListOf<Pair<StatsSpan, String>>()
     val bookRequests = mutableListOf<StatsBookFilter>()
     val bookDetailRequests = mutableListOf<String>()
     val calendarRequests = mutableListOf<Triple<StatsCalendarKind, String, String?>>()
@@ -651,6 +652,11 @@ class FakeVersoCore : VersoCore {
 
     override suspend fun requestStatsOverview(span: StatsSpan, periodsBack: Int): Long {
         overviewRequests += span to periodsBack
+        return ++nextStatsRequest
+    }
+
+    override suspend fun requestStatsOverviewOf(span: StatsSpan, day: String): Long {
+        overviewOfRequests += span to day
         return ++nextStatsRequest
     }
 
@@ -690,8 +696,18 @@ class FakeVersoCore : VersoCore {
         return id
     }
 
-    override suspend fun setStatsGoal(goal: StatsGoal): StatsGoal {
+    /** The goal [statsGoal] answers; [setStatsGoal] replaces it. */
+    var savedStatsGoal: StatsGoal? = null
+
+    /** True makes [setStatsGoal] fail, as a write the core refused. */
+    var goalSaveFails = false
+
+    override suspend fun statsGoal(): StatsGoal? = savedStatsGoal
+
+    override suspend fun setStatsGoal(goal: StatsGoal): StatsGoal? {
         savedGoals += goal
+        if (goalSaveFails) return null
+        savedStatsGoal = goal
         return goal
     }
 
