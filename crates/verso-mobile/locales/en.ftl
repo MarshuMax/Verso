@@ -481,6 +481,7 @@ wikipedia-error-status = Wikipedia answered with an error ({ $code }).
 wikipedia-error-too-large = This article is too large to show.
 wikipedia-error-no-article = That article isn’t there any more.
 wikipedia-error-empty = Type something to search for.
+wikipedia-error-busy = Wikipedia is too busy to answer. Try again in a moment.
 wikipedia-error-unreadable = Couldn’t read Wikipedia’s answer.
 lookup-edit = Look up another word than “{ $query }”
 lookup-search = Look up

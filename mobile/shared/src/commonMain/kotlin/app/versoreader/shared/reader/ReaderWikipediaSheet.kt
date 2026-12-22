@@ -366,6 +366,8 @@ private fun wikipediaError(error: OnlineError): String = when (error) {
     OnlineError.Unreachable -> tr("wikipedia-error-unreachable")
     OnlineError.Tls -> tr("wikipedia-error-secure")
     is OnlineError.ServerStatus -> tr("wikipedia-error-status", mapOf("code" to error.code.toString()))
+    // Mostly its search being too busy.
+    is OnlineError.ServerRefused -> tr("wikipedia-error-busy")
     OnlineError.TooLarge -> tr("wikipedia-error-too-large")
     OnlineError.NoArticle -> tr("wikipedia-error-no-article")
     OnlineError.Empty -> tr("wikipedia-error-empty")
