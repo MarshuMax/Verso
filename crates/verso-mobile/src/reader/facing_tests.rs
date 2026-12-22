@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use verso_core::stats::tracker::Moment;
 
-use super::tests::{Shelf, closed, laid_out, present, wait};
+use super::tests::{Shelf, closed, endings, laid_out, present, wait};
 use super::*;
 
 const LANDSCAPE: ReaderScreen = ReaderScreen { width: 800, height: 400, dpi: 160 };
@@ -84,9 +84,12 @@ fn facing_pages_advance_by_spread_bound_cache_and_finish_on_last_spread() {
         let mut s = session.state.lock_unpoisoned();
         assert!(s.presented(current.generation, current.page as usize, current.part as usize, moment(t)));
         t += 20;
+        assert_eq!(endings(&s.events).0.len(), usize::from(current.at_end), "marked once, by the final spread");
     }
     assert_eq!(current.page + 1, layout.pages, "stopped on the final spread");
     assert!(!session.turn(true).unwrap(), "cannot turn past the final spread");
+    let (finishes, advances) = endings(&session.drain().unwrap());
+    assert_eq!((finishes.len(), advances), (1, vec![false, false]), "one for each turn past it");
 
     session.close_book().unwrap();
     closed(&session);

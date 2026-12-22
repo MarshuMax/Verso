@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use verso_core::lock::MutexExt;
 use verso_core::store::BookState;
 
-use super::tests::{Shelf, closed, flushed, present, wait};
+use super::tests::{Shelf, closed, endings, flushed, present, wait};
 use super::types::{ExclusionChange, ReaderContents, ReaderEvent, ReaderLayout, ReaderPage};
 use super::{Phase, ReaderSession};
 
@@ -289,6 +289,25 @@ fn ending_the_story_early_finishes_at_the_last_counted_page() {
     assert!(flushed(&session));
     let state = saved(&shelf, &session);
     assert!(state.finished && state.status_at > 0);
+    session.foreground().unwrap();
+
+    // Going on opens Finish, and only the finish screen leads into the rest,
+    // where turns neither finish the book again nor open Finish.
+    session.drain().unwrap();
+    assert!(end.at_end);
+    assert_eq!(session.neighbour(true).unwrap(), None);
+    assert!(!session.turn(true).unwrap());
+    assert_eq!(endings(&session.drain().unwrap()), (vec![], vec![true]));
+    assert!(session.continue_to_notes().unwrap());
+    let notes = shown_page(&session, 44);
+    assert!(notes.excluded && !notes.at_end);
+    assert!(present(&session, &notes));
+    assert!(session.turn(true).unwrap());
+    assert!(present(&session, &shown_page(&session, 45)));
+    assert_eq!(endings(&session.drain().unwrap()), (vec![], vec![]));
+    assert!(flushed(&session));
+    let read_on = saved(&shelf, &session);
+    assert_eq!((read_on.finished, read_on.status_at, read_on.page), (true, state.status_at, 45));
 }
 
 #[test]

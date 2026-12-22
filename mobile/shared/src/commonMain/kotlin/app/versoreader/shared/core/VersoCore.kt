@@ -127,6 +127,12 @@ interface VersoCore {
     /** Undoes the action request, doing nothing if a newer action is latest; returns the request id. */
     suspend fun undoBookAction(actionRequestId: Long): Long?
 
+    /**
+     * Takes back a finish made in the reader, once its book is closed ([ReaderSession.undoFinish]
+     * while it is open). Does nothing if the book's status changed since; returns the request id.
+     */
+    suspend fun undoFinish(undo: FinishUndo): Long?
+
     /** Lists user collections with current available counts and ready cover keys, or why it failed. */
     suspend fun collections(): CollectionResult<List<CollectionSummary>>
 

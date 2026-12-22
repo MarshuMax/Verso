@@ -29,15 +29,23 @@ impl Session {
         }
     }
 
-    pub(super) fn turn(&mut self, forward: bool) -> bool {
+    pub(super) fn turn(&mut self, forward: bool, now: u64) -> bool {
         if !self.laid_out() {
             return false;
         }
         if self.fixed {
-            return self.step_fixed(forward);
+            return self.step_fixed(forward, now);
+        }
+        if forward && self.ends_at(self.target.0) {
+            return self.advance_past_end(now);
         }
         match self.cache.neighbour(self.target, forward, &self.turning()) {
-            Some((page, part)) => self.go_to(page, part, true),
+            Some((page, part)) => {
+                let moved = self.go_to(page, part, true);
+                // A turn that had to lay the book out again lands as a jump.
+                self.forward = forward && moved && !self.laying_out;
+                moved
+            }
             None => false,
         }
     }
@@ -49,6 +57,13 @@ impl Session {
         let progress = progress.min(10_000);
         let (index, _) = page_by_progress(f64::from(progress) / 10_000.0, self.hidden.main_total(self.pages));
         self.go_to_with_share(self.hidden.main_page(index, self.pages), 0, false, progress)
+    }
+
+    /// What is shown next didn't come by reading forward, so it can't finish
+    /// the book.
+    pub(super) fn not_forward(&mut self) {
+        self.forward = false;
+        self.fixed_state.advance = None;
     }
 
     /// Moves the target; `stepping`: by a turn rather than a jump.
@@ -109,6 +124,7 @@ impl Session {
         self.target = (clamped, part);
         self.target_share = share;
         self.stepping = stepping;
+        self.not_forward();
         match self.cache.get(self.target.0, self.target.1) {
             Some(page) => self.announce(&page),
             None => self.request_target(),
@@ -137,6 +153,7 @@ impl Session {
             return;
         }
         self.stepping = false;
+        self.not_forward();
         self.next_jump += 1;
         self.jump = self.next_jump;
         self.jump_destination = Some(position.clone());
@@ -155,6 +172,7 @@ impl Session {
         self.cancel_search_hit();
         self.pending_page = None;
         self.stepping = false;
+        self.not_forward();
         self.next_jump += 1;
         self.jump = self.next_jump;
         self.jump_destination = None;
@@ -242,6 +260,7 @@ impl Session {
     /// The target goes back to the page announced last.
     pub(super) fn target_announced(&mut self) {
         self.stepping = false;
+        self.not_forward();
         if let Some((_, page, part)) = self.announced.filter(|(generation, ..)| *generation == self.cache.generation) {
             self.target = (page, part);
         }
@@ -295,7 +314,7 @@ impl Session {
         if !self.laid_out() {
             return None;
         }
-        if self.fixed && self.steps_within_page(forward) {
+        if self.fixed && self.steps_within_page(forward) || forward && self.ends_at(self.target.0) {
             return None;
         }
         let (number, part) = self.cache.neighbour(self.target, forward, &self.turning())?;
@@ -346,6 +365,7 @@ impl Session {
             percent: book_percent(page.number, self.hidden.last_main_page(self.pages), progress),
             label,
             excluded: matches!(self.hidden.page_number(page.number), PageNumber::Hidden { .. }),
+            at_end: self.ends_at(page.number),
         }
     }
 }

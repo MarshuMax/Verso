@@ -131,6 +131,16 @@ pub struct StatusFields {
     pub hidden_from_continue: bool,
     pub pinned_at: u64,
 }
+/// One finish made in the reader, enough to take back just that one. It lives
+/// in memory only: once it is gone, undoing a finish leaves the book unfinished
+/// rather than being re-read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FinishUndo {
+    /// When the book was marked (Unix seconds), as in `BookState::status_at`.
+    pub finished_at: u64,
+    /// The earlier finish of the re-read this one ended; None for a first read.
+    pub reread_since: Option<u64>,
+}
 /// A menu edit to one book's status or Home visibility, applied in one durable
 /// batch by [`Store::edit_books`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -146,6 +156,8 @@ pub enum BookEdit {
     /// Undo an action: restore only the fields the action changed whose
     /// current value still equals `after`, keeping newer changes.
     Restore { before: StatusFields, after: StatusFields },
+    /// Takes back one finish made in the reader, if it is still the latest change.
+    TakeBackFinish { finish: FinishUndo, at: u64 },
 }
 /// One book a menu action edits, with the library metadata Home needs to add
 /// or update its entry without touching the slot used by an opening book.
@@ -175,6 +187,7 @@ fn apply_edit(state: &mut BookState, edit: &BookEdit) -> bool {
         BookEdit::Hidden(true) => state.hide_from_home(),
         BookEdit::Hidden(false) => state.show_on_home(),
         BookEdit::Restore { before, after } => state.restore_after_action(*before, *after),
+        BookEdit::TakeBackFinish { finish, at } => state.take_back_finish(finish, *at),
     }
 }
 /// Which side margin holds a temporary reading mark.
@@ -1268,6 +1281,22 @@ impl BookState {
         self.status_at = now;
         self.rereading = false;
         true
+    }
+    /// Takes back `finish` alone: the book is unfinished at `now`, or goes on
+    /// being re-read since its earlier finish. False, changing nothing, when
+    /// the status changed after that finish.
+    pub fn take_back_finish(&mut self, finish: &FinishUndo, now: u64) -> bool {
+        if !self.done() || self.status_at != finish.finished_at {
+            return false;
+        }
+        match finish.reread_since {
+            Some(since) => {
+                self.rereading = true;
+                self.status_at = since;
+                true
+            }
+            None => self.mark_finished(false, now),
+        }
     }
     /// Marks the book did not finish (or clears it) at `now`. Mutually
     /// exclusive with `finished`, and clears any Home pin. False when nothing changed.

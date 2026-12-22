@@ -5,6 +5,7 @@ import app.versoreader.shared.core.AnnotationItem
 import app.versoreader.shared.core.AnnotationKind
 import app.versoreader.shared.core.AnnotationsSnapshot
 import app.versoreader.shared.core.ContentsEntry
+import app.versoreader.shared.core.FinishUndo
 import app.versoreader.shared.core.FixedCrop
 import app.versoreader.shared.core.FixedFit
 import app.versoreader.shared.core.FixedPageView
@@ -2917,6 +2918,55 @@ class ReaderViewModelTest {
         assertEquals(listOf(listOf(100f, 200f, 110f, 210f, 1.5f)), session.fixedPinchCalls)
         assertEquals(listOf(12f to 240f), session.fixedScrollCalls)
         assertEquals(1, session.fixedScrollSettleCalls)
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun goingPastTheEndAsksForFinishUntilTheReaderMovesOn() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val viewModel = ReaderViewModel(core, FakePageDecoder(), FakeSharing())
+        val session = open(core, viewModel)
+        session.emit(ReaderEvent.EndReached(notesFollow = true))
+        advanceUntilIdle()
+        assertEquals(ReaderFinish(notesFollow = true), viewModel.state.value.finish)
+        viewModel.continueToNotes()
+        assertNull(viewModel.state.value.finish)
+        assertEquals(1, session.notesContinued)
+
+        session.emit(ReaderEvent.EndReached(notesFollow = false))
+        advanceUntilIdle()
+        viewModel.turn(forward = false)
+        assertNull(viewModel.state.value.finish)
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun aFinishLeftWithoutItsScreenIsOfferedOnceTheBookClosed() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val viewModel = ReaderViewModel(core, FakePageDecoder(), FakeSharing())
+        val undo = FinishUndo("book", finishedAt = 200, rereadSince = 100)
+        val session = open(core, viewModel)
+        session.unseenFinish.value = undo
+        advanceUntilIdle()
+        assertNull(viewModel.finishNotice.value, "the book is still open")
+        viewModel.leave()
+        advanceUntilIdle()
+        assertEquals(undo, viewModel.finishNotice.value)
+        viewModel.undoFinish()
+        advanceUntilIdle()
+        assertEquals(listOf(undo), core.finishUndos)
+        assertNull(viewModel.finishNotice.value)
+
+        // While the book is open its session takes the finish back, and nothing is left to offer.
+        val again = open(core, viewModel)
+        again.unseenFinish.value = undo
+        viewModel.undoFinish()
+        advanceUntilIdle()
+        viewModel.leave()
+        advanceUntilIdle()
+        assertEquals(1, again.finishUndos)
+        assertEquals(1, core.finishUndos.size)
+        assertNull(viewModel.finishNotice.value)
         viewModel.viewModelScope.cancel()
     }
 }

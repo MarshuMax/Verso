@@ -21,10 +21,11 @@
 //! Children: `types` (what crosses the bridge), `open` (the book thread, one
 //! book at a time, opening), `layout`, `replies` (the book thread's),
 //! `turns` (target, jumps, prefetch), `presented` (saving, statistics,
-//! background, close), `annotations` (highlights, notes, bookmarks, export),
-//! `selection` (temporary selection with handles and highlight hit-test),
-//! `search`, `links` (links, footnotes and the way back), `history` (the
-//! return history) and `images`.
+//! background, close), `finish` (the end of the book and Undo),
+//! `annotations` (highlights, notes, bookmarks, export), `selection`
+//! (temporary selection with handles and highlight hit-test), `search`,
+//! `links` (links, footnotes and the way back), `history` (the return
+//! history) and `images`.
 
 #[cfg(test)]
 mod accessibility_tests;
@@ -38,6 +39,7 @@ mod chrome_tests;
 mod extras_tests;
 #[cfg(test)]
 mod facing_tests;
+mod finish;
 mod fixed;
 #[cfg(test)]
 mod fixed_tests;
@@ -97,11 +99,11 @@ pub use online::ReaderOnlineLanguages;
 pub(crate) use open::{BookThread, OpenBook};
 use open::{Job, Note};
 pub use types::{
-    AnnotationItem, AnnotationKind, AnnotationsSnapshot, BookmarkToggle, ContentsEntry, ExclusionChange, FixedViewport,
-    HighlightColor, HighlightStyle, PagePixels, ReaderChrome, ReaderContents, ReaderEvent, ReaderFailure,
-    ReaderFootnote, ReaderImage, ReaderJump, ReaderLayout, ReaderPage, ReaderPageText, ReaderPageWords, ReaderScreen,
-    ReaderSelection, ReaderTap, ReadingDirection, ReturnHistory, SearchHitMark, SearchMatch, SearchSnapshot,
-    SelectionAdjust, SelectionHandle, SelectionHandleGeometry, SelectionRect,
+    AnnotationItem, AnnotationKind, AnnotationsSnapshot, BookmarkToggle, ContentsEntry, ExclusionChange, FinishUndo,
+    FixedViewport, HighlightColor, HighlightStyle, PagePixels, ReaderChrome, ReaderContents, ReaderEvent,
+    ReaderFailure, ReaderFootnote, ReaderImage, ReaderJump, ReaderLayout, ReaderPage, ReaderPageText, ReaderPageWords,
+    ReaderScreen, ReaderSelection, ReaderTap, ReadingDirection, ReturnHistory, SearchHitMark, SearchMatch,
+    SearchSnapshot, SelectionAdjust, SelectionHandle, SelectionHandleGeometry, SelectionRect,
 };
 
 /// An open book. Dropping it without `close_book` still saves, but waits for it.
@@ -234,6 +236,9 @@ struct Session {
     anchor_progress: u32,
     /// The target moved by a turn, not a jump.
     stepping: bool,
+    /// It was a forward turn, and its page hasn't been presented yet. Not for
+    /// fixed pages, which have `FixedState::advance`.
+    forward: bool,
     /// A `Command::Position` whose reply decides the target; 0 = none.
     jump: u64,
     next_jump: u64,
@@ -320,9 +325,22 @@ impl ReaderSession {
     }
 
     /// Turns one page, or one part of a PDF page. False at either end of the
-    /// book and while it is laid out.
+    /// book and while it is laid out; forward from the end brings `EndReached`.
     pub fn turn(&self, forward: bool) -> Result<bool, MobileError> {
-        self.with("ReaderSession::turn", |s| s.turn(forward))
+        self.with("ReaderSession::turn", |s| s.turn(forward, Moment::now().unix))
+    }
+
+    /// Reads on into the pages after the last counted one, from the finish
+    /// screen. False when there are none (`EndReached::notes_follow`).
+    pub fn continue_to_notes(&self) -> Result<bool, MobileError> {
+        self.with("ReaderSession::continue_to_notes", |s| s.continue_to_notes())
+    }
+
+    /// Takes back the book's latest finish and its date; earlier reads, the
+    /// pin, sessions and the place stay, and a re-read goes on as one. False
+    /// when the book isn't finished or is closed (`Library::undo_finish`).
+    pub fn undo_finish(&self) -> Result<bool, MobileError> {
+        self.with("ReaderSession::undo_finish", |s| s.undo_finish(Moment::now().unix))
     }
 
     /// The page a turn from the target would land on, once it is drawn.
@@ -528,7 +546,7 @@ impl ReaderSession {
     }
 
     /// Marks the end of a Continuous scroll gesture (finger lift / wheel idle),
-    /// arming the separate-forward-pull finish guard only when settled at the end.
+    /// arming the separate-forward-pull guard only when settled at the end.
     pub fn settle_fixed_scroll(&self) -> Result<(), MobileError> {
         self.with("ReaderSession::settle_fixed_scroll", |s| s.settle_fixed_scroll())
     }

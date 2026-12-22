@@ -196,6 +196,20 @@ pub(super) fn closed(session: &ReaderSession) -> Vec<ReaderEvent> {
     wait(session, |event| matches!(event, ReaderEvent::Closed { .. }))
 }
 
+/// What `events` say of the end of the book: the finishes marked, and for each
+/// advance past the end whether notes follow.
+pub(super) fn endings(events: &[ReaderEvent]) -> (Vec<FinishUndo>, Vec<bool>) {
+    let (mut finishes, mut advances) = (Vec::new(), Vec::new());
+    for event in events {
+        match event {
+            ReaderEvent::Finished { undo } => finishes.push(undo.clone()),
+            ReaderEvent::EndReached { notes_follow } => advances.push(*notes_follow),
+            _ => {}
+        }
+    }
+    (finishes, advances)
+}
+
 #[test]
 fn a_theme_colours_the_page_and_only_its_layout_saves_a_place() {
     let shelf = Shelf::new(&["reader.epub"]);
@@ -427,6 +441,114 @@ fn turns_follow_the_pages_and_a_new_size_keeps_the_place() {
     session.go_to_position(place.0).unwrap();
     laid_out(&session);
     assert!(page_shown(&session, layout.pages - 1).percent == 100);
+}
+
+#[test]
+fn going_forward_from_the_end_marks_the_book_and_asks_for_finish_each_time() {
+    let shelf = Shelf::new(&["reader.epub"]);
+    let session = shelf.open("reader.epub");
+    let (layout, first) = laid_out(&session);
+    assert!(present(&session, &first));
+    let last = layout.pages - 1;
+    assert!(session.go_to_page(last).unwrap());
+    let end = page_shown(&session, last);
+    assert!(end.at_end && !first.at_end);
+    assert_eq!(session.neighbour(true).unwrap(), None);
+    // Before the page is on the screen, going forward only lets it show.
+    assert!(!session.turn(true).unwrap());
+    assert!(present(&session, &end));
+    assert_eq!(endings(&session.drain().unwrap()), (vec![], vec![]));
+    // The jump marked nothing, so the first advance does.
+    assert!(!session.turn(true).unwrap());
+    let (finishes, advances) = endings(&session.drain().unwrap());
+    assert_eq!((finishes.len(), advances), (1, vec![false]));
+    assert!(!session.turn(true).unwrap());
+    assert_eq!(endings(&session.drain().unwrap()), (vec![], vec![false]));
+
+    // Taken back, a turn marks it again, even when quick turns skipped the
+    // pages before the last; a jump from the page before doesn't.
+    assert!(session.undo_finish().unwrap());
+    assert!(!session.undo_finish().unwrap(), "nothing left to take back");
+    assert!(session.go_to_page(last - 1).unwrap());
+    assert!(present(&session, &page_shown(&session, last - 1)));
+    assert!(session.go_to_page(last).unwrap());
+    assert!(present(&session, &page_shown(&session, last)));
+    assert!(session.go_to_page(last - 2).unwrap());
+    assert!(present(&session, &page_shown(&session, last - 2)));
+    assert_eq!(endings(&session.drain().unwrap()), (vec![], vec![]));
+    assert!(session.turn(true).unwrap() && session.turn(true).unwrap());
+    assert!(present(&session, &page_shown(&session, last)));
+    let (finishes, advances) = endings(&session.drain().unwrap());
+    assert_eq!((finishes.len(), advances), (1, vec![]));
+}
+
+#[test]
+fn undoing_a_rereads_finish_keeps_everything_before_it() {
+    use verso_core::stats::store::{Finish, read_books};
+    let shelf = Shelf::new(&["reader.epub"]);
+    let id = shelf.id("reader.epub");
+    let earlier = verso_core::clock::unix_now() - 30 * 86_400;
+    let mut state = verso_core::store::BookState { pinned_at: 5, ..Default::default() };
+    let unread = state.clone();
+    assert!(state.mark_finished(true, earlier));
+    shelf.app.store.save_book(&id, &state).unwrap();
+    let finish = Finish::between(&id, &unread, &state, verso_core::clock::utc_offset).unwrap();
+    shelf.app.store.record_finished(&[(finish, None)]);
+    let dates = || read_books(&shelf.app.store.paths().data).books[&id].finished_dates.clone();
+    let first_read = dates();
+    assert_eq!(first_read.len(), 1);
+
+    let session = shelf.open("reader.epub");
+    let (layout, first) = laid_out(&session);
+    let start = Moment::now();
+    let show = |page: &ReaderPage, secs: u64| {
+        let at = Moment { mono: start.mono + Duration::from_secs(secs), unix: start.unix + secs };
+        assert!(session.state.lock_unpoisoned().presented(page.generation, page.page as usize, 0, at));
+    };
+    show(&first, 0);
+    assert!(session.turn(true).unwrap());
+    show(&page_shown(&session, 1), 30);
+    let last = layout.pages - 1;
+    assert!(session.go_to_page(last - 1).unwrap());
+    show(&page_shown(&session, last - 1), 60);
+    assert!(session.turn(true).unwrap());
+    let end = page_shown(&session, last);
+    show(&end, 90);
+    let (finishes, _) = endings(&session.drain().unwrap());
+    assert_eq!(finishes[0].reread_since, Some(earlier));
+    assert!(flushed(&session));
+    session.foreground().unwrap();
+    assert_eq!(dates().len(), 2, "the second read has its own date");
+    let finished = shelf.saved(&session).unwrap();
+    assert!(finished.done());
+
+    // As before the finish, whichever way it is taken back.
+    let taken_back = |how: &str| {
+        let state = shelf.app.store.book(&id);
+        assert!(state.finished && state.rereading && state.status_at == earlier, "{how}");
+        assert_eq!((state.pinned_at, state.page, &state.position), (5, finished.page, &finished.position), "{how}");
+        assert!(state.stats.unwrap().read_secs >= finished.stats.as_ref().unwrap().read_secs, "{how}");
+        assert_eq!(dates(), first_read, "{how}");
+    };
+    assert!(session.undo_finish().unwrap());
+    assert!(present(&session, &end), "the same page again");
+    assert!(flushed(&session));
+    taken_back("while open");
+
+    session.foreground().unwrap();
+    assert!(!session.turn(true).unwrap());
+    let (finishes, _) = endings(&session.drain().unwrap());
+    session.close_book().unwrap();
+    closed(&session);
+    assert!(shelf.app.store.book(&id).done());
+    assert!(!session.undo_finish().unwrap(), "the book is closed");
+    let library = shelf.app.library().unwrap();
+    for changed in [vec![id.clone()], vec![]] {
+        let request = library.undo_finish(finishes[0].clone()).unwrap();
+        let undone = LibraryEvent::Undo { request_id: request, changed, error: None };
+        wait_event(&library, |event| *event == undone);
+        taken_back("once closed");
+    }
 }
 
 #[test]

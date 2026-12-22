@@ -462,6 +462,7 @@ impl ReaderSession {
             anchor: Default::default(),
             anchor_progress: 0,
             stepping: false,
+            forward: false,
             jump: 0,
             next_jump: 0,
             jump_destination: None,

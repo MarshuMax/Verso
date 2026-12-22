@@ -693,6 +693,15 @@ class AndroidVersoCore(
         }
     }
 
+    override suspend fun undoFinish(undo: FinishUndo): Long? = onDispatcher {
+        try {
+            library?.undoFinish(undo.toRust())?.toLong()
+        } catch (e: MobileException) {
+            VersoLog.e("VersoCore", "undo_finish failed: $e")
+            null
+        }
+    }
+
     override suspend fun collections(): CollectionResult<List<CollectionSummary>> =
         suspendCancellableCoroutine { continuation ->
             val posted = dispatcher.post {

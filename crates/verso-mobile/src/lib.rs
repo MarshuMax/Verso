@@ -52,12 +52,12 @@ pub use online::{
     wikipedia_editions,
 };
 pub use reader::{
-    AnnotationItem, AnnotationKind, AnnotationsSnapshot, BookmarkToggle, ContentsEntry, ExclusionChange, FixedViewport,
-    HighlightColor, HighlightStyle, PagePixels, ReaderChrome, ReaderContents, ReaderEvent, ReaderFailure,
-    ReaderFootnote, ReaderImage, ReaderJump, ReaderLayout, ReaderOnlineLanguages, ReaderPage, ReaderPageText,
-    ReaderPageWords, ReaderScreen, ReaderSelection, ReaderSession, ReaderTap, ReadingDirection, ReturnHistory,
-    SearchHitMark, SearchMatch, SearchSnapshot, SelectionAdjust, SelectionHandle, SelectionHandleGeometry,
-    SelectionRect, note_limit,
+    AnnotationItem, AnnotationKind, AnnotationsSnapshot, BookmarkToggle, ContentsEntry, ExclusionChange, FinishUndo,
+    FixedViewport, HighlightColor, HighlightStyle, PagePixels, ReaderChrome, ReaderContents, ReaderEvent,
+    ReaderFailure, ReaderFootnote, ReaderImage, ReaderJump, ReaderLayout, ReaderOnlineLanguages, ReaderPage,
+    ReaderPageText, ReaderPageWords, ReaderScreen, ReaderSelection, ReaderSession, ReaderTap, ReadingDirection,
+    ReturnHistory, SearchHitMark, SearchMatch, SearchSnapshot, SelectionAdjust, SelectionHandle,
+    SelectionHandleGeometry, SelectionRect, note_limit,
 };
 pub use settings::{
     AppearanceMode, AppearancePalette, BarItem, BarSettings, CollectionPreviews, DefinitionPosition, FixedCrop,

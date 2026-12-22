@@ -12,8 +12,8 @@
 //! goes to the position writer.
 use crate::document::thread::Page;
 use crate::guide;
-use crate::store::BookState;
 use crate::store::position::Status;
+use crate::store::{BookState, FinishUndo};
 
 /// A status change waiting for the screen.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -29,6 +29,10 @@ pub struct ReadStatus {
     finished: bool,
     rereading: bool,
     did_not_finish: bool,
+    /// When the status last changed: for a re-read, when the book was finished.
+    since: u64,
+    /// This session's latest finish, for `take_back`.
+    finish: Option<FinishUndo>,
     /// A forward turn was shown this session.
     turned_forward: bool,
     waiting: Option<Waiting>,
@@ -40,6 +44,7 @@ impl ReadStatus {
             finished: saved.finished,
             rereading: saved.finished && saved.rereading,
             did_not_finish: saved.did_not_finish && !saved.finished,
+            since: saved.status_at,
             ..Self::default()
         }
     }
@@ -100,6 +105,8 @@ impl ReadStatus {
         if self.finished && !self.rereading || guide::is(id) {
             return None;
         }
+        self.finish = Some(FinishUndo { finished_at: now, reread_since: self.rereading.then_some(self.since) });
+        self.since = now;
         self.finished = true;
         self.rereading = false;
         self.did_not_finish = false;
@@ -109,6 +116,24 @@ impl ReadStatus {
     pub fn undo(&mut self, now: u64) -> Status {
         *self = Self { turned_forward: self.turned_forward, ..Self::default() };
         Status::Unfinished(now)
+    }
+    /// This session's latest finish, until it is taken back.
+    pub fn finish(&self) -> Option<FinishUndo> {
+        self.finish
+    }
+    /// Takes back the latest finish alone (the phone's *Mark unfinished*): a
+    /// re-read this session finished goes on as one, unlike after `undo`. A
+    /// finish from an earlier session is simply undone. None when the book
+    /// isn't finished.
+    pub fn take_back(&mut self, now: u64) -> Option<Status> {
+        if !self.finished || self.rereading {
+            return None;
+        }
+        let Some(finish) = self.finish.take() else { return Some(self.undo(now)) };
+        self.finished = finish.reread_since.is_some();
+        self.rereading = self.finished;
+        self.since = finish.reread_since.unwrap_or(now);
+        Some(Status::Undone(finish, now))
     }
     /// Sleep drops the end sheet, so its change goes too; a forward turn's
     /// stays and is sent when its page shows after wake.
@@ -133,6 +158,25 @@ mod tests {
         assert!(!status.finished());
         assert_eq!(status.turned_forward_onto(4, true, 4, "book", 7), Some(Status::Finished(7)));
         assert!(status.finished());
+    }
+
+    #[test]
+    fn taking_back_a_finish_leaves_an_earlier_one_and_its_reread() {
+        let saved = BookState { finished: true, status_at: 100, ..Default::default() };
+        let mut status = ReadStatus::opened(&saved);
+        assert_eq!(status.turned_forward_onto(3, true, 4, "book", 200), Some(Status::Rereading));
+        assert_eq!(status.take_back(250), None, "a re-read isn't finished yet");
+        assert_eq!(status.turned_forward_onto(4, true, 4, "book", 300), Some(Status::Finished(300)));
+        let finish = FinishUndo { finished_at: 300, reread_since: Some(100) };
+        assert_eq!(status.take_back(400), Some(Status::Undone(finish, 400)));
+        assert!(status.finished() && status.rereading());
+        // Finished again, it can be taken back again, to the same re-read.
+        assert_eq!(status.turned_forward_onto(4, true, 4, "book", 500), Some(Status::Finished(500)));
+        assert_eq!(status.finish(), Some(FinishUndo { finished_at: 500, reread_since: Some(100) }));
+        // One finished before this session has nothing to go back to.
+        let mut earlier = ReadStatus::opened(&saved);
+        assert_eq!(earlier.take_back(400), Some(Status::Unfinished(400)));
+        assert!(!earlier.finished());
     }
 
     #[test]

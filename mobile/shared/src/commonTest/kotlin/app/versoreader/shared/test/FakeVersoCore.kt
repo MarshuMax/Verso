@@ -23,6 +23,7 @@ import app.versoreader.shared.core.BookStatus
 import app.versoreader.shared.core.CollectionError
 import app.versoreader.shared.core.CollectionResult
 import app.versoreader.shared.core.CollectionSummary
+import app.versoreader.shared.core.FinishUndo
 import app.versoreader.shared.core.FixedPageLimits
 import app.versoreader.shared.core.FixedPageView
 import app.versoreader.shared.core.HomeSnapshot
@@ -105,6 +106,7 @@ class FakeVersoCore : VersoCore {
     val finishedMarks = mutableListOf<Pair<List<String>, Boolean>>()
     val bookActions = mutableListOf<Pair<BookAction, List<String>>>()
     val undoRequests = mutableListOf<Long>()
+    val finishUndos = mutableListOf<FinishUndo>()
     var collectionList: List<CollectionSummary> = emptyList()
     var collectionError: CollectionError? = null
     var collectionsHoldingResult: List<String> = emptyList()
@@ -441,6 +443,11 @@ class FakeVersoCore : VersoCore {
         val request = ++nextRequest
         lastUndoRequest = request
         return request
+    }
+
+    override suspend fun undoFinish(undo: FinishUndo): Long? {
+        finishUndos += undo
+        return ++nextRequest
     }
 
     override suspend fun collections(): CollectionResult<List<CollectionSummary>> =

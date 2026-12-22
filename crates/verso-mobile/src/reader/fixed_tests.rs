@@ -4,7 +4,7 @@
 
 use verso_core::lock::MutexExt;
 
-use super::tests::{Shelf, closed, flushed, laid_out, present};
+use super::tests::{Shelf, closed, endings, flushed, laid_out, present};
 use crate::settings::{FixedCrop, FixedFit, FixedPageView, fixed_page_limits};
 
 #[test]
@@ -390,7 +390,7 @@ fn continuous_fixed_scrolling_bounds_preservation_and_end_pull_guard() {
                 match ev {
                     super::ReaderEvent::FixedViewport { viewport } => vp = Some(viewport),
                     super::ReaderEvent::Page { page: p } => page = Some(p),
-                    super::ReaderEvent::FixedEndReached => ended = true,
+                    super::ReaderEvent::EndReached { .. } => ended = true,
                     _ => {}
                 }
             }
@@ -463,8 +463,24 @@ fn continuous_fixed_scrolling_bounds_preservation_and_end_pull_guard() {
         assert!(present(&reopened, p));
     }
 
+    // Part of the last page showing doesn't mark the book.
+    assert!(reopened.go_to_page(re_layout.pages - 2).unwrap());
+    settle(&reopened, "the page before the last", |s| s.fixed_state.drawn() && s.target.0 + 2 == s.pages);
+    let mut shown = None;
+    while shown != Some(re_layout.pages - 1) {
+        assert!(reopened.scroll_fixed(0.0, 60.0).unwrap());
+        settle(&reopened, "a small scroll", |s| s.fixed_state.drawn());
+        let vp = reopened.fixed_viewport().unwrap().unwrap();
+        assert!(reopened.presented(vp.generation, vp.page, 0).unwrap());
+        assert!(!vp.at_end);
+        shown = Some(vp.page);
+    }
+    assert!(flushed(&reopened));
+    assert!(!shelf.saved(&reopened).unwrap().finished, "a partial reveal must not finish");
+    reopened.foreground().unwrap();
+
     // Scrolling to the end in one gesture (even with huge overscroll) stops at the end
-    // and does NOT finish on partial reveal or before a separate forward pull.
+    // and marks the book there, without going past it.
     assert!(reopened.scroll_fixed(0.0, 50_000.0).unwrap());
     let (vp_end, p_end, ended_early) = wait_continuous(&reopened);
     assert!(!ended_early, "single gesture reaching end must not finish");
@@ -475,7 +491,14 @@ fn continuous_fixed_scrolling_bounds_preservation_and_end_pull_guard() {
         assert!(present(&reopened, p));
     }
     assert!(flushed(&reopened));
-    assert!(!shelf.saved(&reopened).unwrap().finished, "reaching end without separate pull must not finish");
+    assert!(shelf.saved(&reopened).unwrap().finished, "reading to the end marks the book");
+    // Taken back, only another way to the end or the pull marks it again.
+    assert!(reopened.undo_finish().unwrap());
+    if let Some(p) = &p_end {
+        assert!(present(&reopened, p));
+    }
+    assert!(flushed(&reopened));
+    assert!(!shelf.saved(&reopened).unwrap().finished);
 
     // Settle arms the end guard; scrolling backward disarms it.
     reopened.settle_fixed_scroll().unwrap();
@@ -496,9 +519,29 @@ fn continuous_fixed_scrolling_bounds_preservation_and_end_pull_guard() {
 
     assert!(reopened.scroll_fixed(0.0, 200.0).unwrap());
     let (_, _, finished_event) = wait_continuous(&reopened);
-    assert!(finished_event, "separate forward pull after settling at end triggers FixedEndReached");
+    assert!(finished_event, "separate forward pull after settling at end goes past it");
     assert!(flushed(&reopened));
     assert!(shelf.saved(&reopened).unwrap().finished, "book marked finished after separate forward pull");
+
+    // Turns stop at the same end: they mark it there, and the next goes past it.
+    reopened.foreground().unwrap();
+    assert!(reopened.undo_finish().unwrap());
+    assert!(reopened.go_to_page(re_layout.pages - 2).unwrap());
+    let show = || {
+        settle(&reopened, "a drawn step", |s| s.fixed_state.drawn());
+        let vp = reopened.fixed_viewport().unwrap().unwrap();
+        assert!(reopened.presented(vp.generation, vp.page, 0).unwrap());
+        // Zoomed in, the last page's bottom has columns to step through.
+        let read = vp.at_end && (vp.cols == 1 || vp.pan_x == 1.0);
+        assert_eq!(reopened.state.lock_unpoisoned().status.finished(), read, "{vp:?}");
+    };
+    show();
+    reopened.drain().unwrap();
+    while reopened.turn(true).unwrap() {
+        show();
+    }
+    let (finishes, advances) = endings(&reopened.drain().unwrap());
+    assert_eq!((finishes.len(), advances), (1, vec![false]));
 
     reopened.close_book().unwrap();
     closed(&reopened);
@@ -515,6 +558,59 @@ fn settle(session: &super::ReaderSession, what: &str, mut done: impl FnMut(&supe
         assert!(std::time::Instant::now() < deadline, "timed out: {what}");
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
+}
+
+#[test]
+fn a_zoomed_last_page_finishes_at_its_last_step() {
+    let shelf = Shelf::new(&["text.pdf"]);
+    let session = shelf.open("text.pdf");
+    let (layout, first) = laid_out(&session);
+    assert!(present(&session, &first));
+    assert!(session.set_fixed_zoom_pan(FixedFit::Zoom, 220, 0.0, 0.0).unwrap());
+    // Shows what is drawn now; what that says of the end of the book.
+    let show = |what: &str| {
+        let mut events = Vec::new();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            events.extend(session.drain().unwrap());
+            let s = session.state.lock_unpoisoned();
+            if s.fixed_state.drawn() && s.cache.get(s.target.0, 0).is_some() {
+                break;
+            }
+            drop(s);
+            assert!(std::time::Instant::now() < deadline, "timed out: {what}");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let vp = session.fixed_viewport().unwrap().unwrap();
+        assert!(session.presented(vp.generation, vp.page, 0).unwrap());
+        events.extend(session.drain().unwrap());
+        let (finishes, advances) = endings(&events);
+        (vp, finishes.len(), advances.len())
+    };
+    let last = layout.pages - 1;
+    // A jump there and panning to its far corner aren't reading.
+    assert!(session.go_to_page(last).unwrap());
+    show("the last page");
+    assert!(session.set_fixed_pan(1.0, 1.0).unwrap());
+    assert_eq!(show("its far corner").1, 0);
+
+    assert!(session.go_to_page(last - 1).unwrap());
+    show("the page before");
+    assert!(session.set_fixed_pan(1.0, 1.0).unwrap());
+    show("its far corner");
+    assert!(session.turn(true).unwrap());
+    let (vp, finishes, _) = show("the last page's first step");
+    assert_eq!((vp.page, vp.view_index, finishes), (last, 0, 0));
+    for step in 1..vp.view_count {
+        assert!(session.turn(true).unwrap());
+        let (vp, finishes, advances) = show("a step");
+        assert_eq!((vp.view_index, finishes, advances), (step, usize::from(step + 1 == vp.view_count), 0));
+    }
+    assert!(!session.turn(true).unwrap());
+    let (_, finishes, advances) = show("past the end");
+    assert_eq!((finishes, advances), (0, 1));
+    session.close_book().unwrap();
+    closed(&session);
 }
 
 #[test]

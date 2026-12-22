@@ -5,6 +5,7 @@ import app.versoreader.shared.core.AnnotationKind
 import app.versoreader.shared.core.AnnotationsSnapshot
 import app.versoreader.shared.core.BookmarkToggle
 import app.versoreader.shared.core.ExclusionChange
+import app.versoreader.shared.core.FinishUndo
 import app.versoreader.shared.core.FixedFit
 import app.versoreader.shared.core.FixedPageView
 import app.versoreader.shared.core.FixedViewport
@@ -64,6 +65,9 @@ class FakeReaderSession(
     override val page = MutableStateFlow<ReaderPage?>(pageAt(0))
     private val eventChannel = Channel<ReaderEvent>(Channel.UNLIMITED)
     override val events = eventChannel.receiveAsFlow()
+    override val unseenFinish = MutableStateFlow<FinishUndo?>(null)
+    var notesContinued = 0
+    var finishUndos = 0
 
     val presented = mutableListOf<ReaderPage>()
     val positions = mutableListOf<String>()
@@ -517,6 +521,16 @@ class FakeReaderSession(
             percent = progress / 100,
             label = "${number + 1} / ${layout.pages}",
         )
+    }
+
+    override fun continueToNotes() {
+        notesContinued++
+    }
+
+    override suspend fun undoFinish(): Boolean {
+        finishUndos++
+        unseenFinish.value = null
+        return true
     }
 
     override suspend fun turn(forward: Boolean): Boolean {

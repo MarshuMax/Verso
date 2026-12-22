@@ -777,16 +777,19 @@ private fun ReaderScreenBody(
                                             (vp?.travelX ?: 0f) <= 0.5f &&
                                             abs(totalDx) > fixedSwipeThresholdPx &&
                                             abs(totalDx) > abs(totalDy)
+                                        // No page comes in past the end, but going on opens Finish.
+                                        val pastEnd = !isFixed && forward &&
+                                            latestState.value.page?.page?.atEnd == true
                                         val commit = if (isFixed) {
                                             fixedWideSwipe
                                         } else {
-                                            neighbour != null &&
+                                            (neighbour != null || pastEnd) &&
                                                 (fraction > 0.25f || abs(velocity) > pageWidth * 0.8f)
                                         }
                                         if (commit) {
                                             latestOnTurn.value(forward, fraction.coerceAtLeast(0.01f))
                                             dragAnimation = scope.launch {
-                                                delay(600)
+                                                if (!pastEnd) delay(600)
                                                 if (latestState.value.slide == null && dragOffset != 0f) {
                                                     val from = dragOffset
                                                     animate(

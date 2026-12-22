@@ -1,0 +1,86 @@
+//! The end of the book: going forward from it, reading on into notes left out
+//! of progress, and taking a finish back.
+//!
+//! The rules of what finishes a book are `verso_core::reader::status`'s. Here:
+//!
+//! - **Marking.** Reading forward onto the last counted page marks the book
+//!   once that page is presented; on a fixed page that is its last step, and in
+//!   Continuous the end of the last page, not a part of it showing. The move
+//!   that brought the page decides (`Session::forward`, `FixedState::advance`),
+//!   not its number: jumps, Return and panning never mark.
+//! - **Advancing.** Going forward from there marks the book if that didn't, and
+//!   sends one `EndReached`. An advance before the last page is on the screen
+//!   only lets it show.
+
+use verso_core::store::position::Status;
+
+use super::types::{FinishUndo, ReaderEvent};
+use super::{Phase, Session};
+
+impl Session {
+    /// Whether `page` is the last counted one or the book's last. The user
+    /// guide is never finished, so it has no end.
+    pub(super) fn ends_at(&self, page: usize) -> bool {
+        !verso_core::guide::is(&self.book.id)
+            && (page == self.hidden.last_main_page(self.pages) || page + 1 >= self.pages)
+    }
+
+    /// A forward turn from the end. Always false, as no page follows.
+    pub(super) fn advance_past_end(&mut self, now: u64) -> bool {
+        let shown = self
+            .shown
+            .as_ref()
+            .is_some_and(|page| page.generation == self.cache.generation && (page.number, page.part) == self.target);
+        if shown && self.ends_at(self.target.0) && (!self.fixed || self.fixed_end_drawn()) {
+            self.reach_end(now);
+        }
+        false
+    }
+
+    /// Marks the book unless it is already, and asks for the finish screen.
+    pub(super) fn reach_end(&mut self, now: u64) {
+        self.status.end_opened();
+        let last = self.hidden.last_main_page(self.pages);
+        let status = self.status.presented(self.shown.as_deref(), last, &self.book.id, now);
+        self.change_status(status);
+        let notes_follow = self.target.0 <= last && self.notes_follow();
+        self.events.push(ReaderEvent::EndReached { notes_follow });
+    }
+
+    /// Hands a status change to the position writer, and tells Kotlin of a finish.
+    pub(super) fn change_status(&mut self, status: Option<Status>) {
+        let (Some(status), Some(writer)) = (status, &self.writer) else { return };
+        writer.status(status);
+        if matches!(status, Status::Finished(_))
+            && let Some(finish) = self.status.finish()
+        {
+            let undo = FinishUndo {
+                book_id: self.book.id.clone(),
+                finished_at: finish.finished_at,
+                reread_since: finish.reread_since,
+            };
+            self.events.push(ReaderEvent::Finished { undo });
+        }
+    }
+
+    /// Whether pages left out of progress follow the last counted one.
+    fn notes_follow(&self) -> bool {
+        !self.fixed && self.hidden.last_main_page(self.pages) + 1 < self.pages
+    }
+
+    /// Goes to the first page after the counted end. A jump rather than a
+    /// turn, so that it can't finish the book again.
+    pub(super) fn continue_to_notes(&mut self) -> bool {
+        self.laid_out() && self.notes_follow() && self.go_to(self.hidden.last_main_page(self.pages) + 1, 0, false)
+    }
+
+    /// Takes back the latest finish alone, in order with the pending saves.
+    pub(super) fn undo_finish(&mut self, now: u64) -> bool {
+        if self.phase != Phase::Open || self.writer.is_none() {
+            return false;
+        }
+        let status = self.status.take_back(now);
+        self.change_status(status);
+        status.is_some()
+    }
+}

@@ -3,7 +3,7 @@
 //! Reading statistics ride the same FIFO, best effort: a failed write is
 //! logged and retried at the next barrier, never reported. Their derived
 //! files wait until the queue is idle, after the barrier's acknowledgement.
-use super::{BookState, BookWrite, FixedOffset, HiddenSection, ReadingMark, Store};
+use super::{BookState, BookWrite, FinishUndo, FixedOffset, HiddenSection, ReadingMark, Store};
 use crate::stats::{Sitting, Title, store::Finish, store::Recorder};
 use crate::{device::Waker, reader::speed::ReadingSpeed};
 use crate::{
@@ -46,6 +46,9 @@ pub enum Status {
     Finished(u64),
     /// *Undo* on the end-of-book sheet: unfinished at this time.
     Unfinished(u64),
+    /// That finish alone taken back at this time: the re-read it ended goes on
+    /// (`BookState::take_back_finish`).
+    Undone(FinishUndo, u64),
     /// Reading a finished book again.
     Rereading,
     /// Resumed reading a "did not finish" book on a forward page turn.
@@ -284,6 +287,7 @@ impl Backend for StoreBackend {
         let changed = match status {
             Status::Finished(at) => state.mark_finished(true, at),
             Status::Unfinished(at) => state.mark_finished(false, at),
+            Status::Undone(finish, at) => state.take_back_finish(&finish, at),
             Status::Rereading => {
                 let start = state.finished && !state.rereading;
                 state.rereading |= start;
@@ -1003,6 +1007,15 @@ mod tests {
         writer.flush()?;
         let state = store.book(&book.id);
         assert!(!state.finished && !state.rereading && state.status_at == 700 && state.page == 9);
+        // Taking back one finish goes on with the re-read it ended.
+        writer.status(Status::Finished(800));
+        writer.status(Status::Rereading);
+        writer.status(Status::Finished(900));
+        writer.status(Status::Undone(FinishUndo { finished_at: 900, reread_since: Some(800) }, 950));
+        writer.save(presented(8))?;
+        writer.flush()?;
+        let state = store.book(&book.id);
+        assert!(state.finished && state.rereading && state.status_at == 800 && state.page == 8);
         Ok(())
     }
     #[test]

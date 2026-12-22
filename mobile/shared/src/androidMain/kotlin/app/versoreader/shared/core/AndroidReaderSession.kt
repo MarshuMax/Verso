@@ -11,6 +11,7 @@ import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.suspendCancellableCoroutine
 import uniffi.verso_mobile.BookmarkToggle as RustBookmarkToggle
 import uniffi.verso_mobile.ExclusionChange as RustExclusionChange
+import uniffi.verso_mobile.FinishUndo as RustFinishUndo
 import uniffi.verso_mobile.FixedFit as RustFixedFit
 import uniffi.verso_mobile.FixedViewport as RustFixedViewport
 import uniffi.verso_mobile.HighlightColor as RustHighlightColor
@@ -53,6 +54,7 @@ internal class AndroidReaderSession(
     private val pageFlow = MutableStateFlow<ReaderPage?>(null)
     // Events carry no pixels, so a slow collector costs little.
     private val eventChannel = Channel<ReaderEvent>(Channel.UNLIMITED)
+    private val unseenFinishFlow = MutableStateFlow<FinishUndo?>(null)
     private val pendingFlushes = mutableMapOf<ULong, CompletableDeferred<Boolean>>()
     private val ended = CompletableDeferred<Boolean>()
 
@@ -61,8 +63,17 @@ internal class AndroidReaderSession(
     override val contents: StateFlow<ReaderContents?> = contentsFlow.asStateFlow()
     override val page: StateFlow<ReaderPage?> = pageFlow.asStateFlow()
     override val events: Flow<ReaderEvent> = eventChannel.receiveAsFlow()
+    override val unseenFinish: StateFlow<FinishUndo?> = unseenFinishFlow.asStateFlow()
 
     override suspend fun turn(forward: Boolean): Boolean = ask("turn", false) { it.turn(forward) }
+
+    override fun continueToNotes() = run("continue_to_notes") { it.continueToNotes() }
+
+    override suspend fun undoFinish(): Boolean = ask("undo_finish", false) { session ->
+        // A finish still on its way would otherwise show up after it was taken back.
+        drain()
+        session.undoFinish().also { undone -> if (undone) unseenFinishFlow.value = null }
+    }
 
     override fun setReadingDirection(direction: ReadingDirection) =
         run("set_reading_direction") { it.setReadingDirection(direction.toRust()) }
@@ -291,7 +302,11 @@ internal class AndroidReaderSession(
                 is RustReaderEvent.FixedViewport -> emit(ReaderEvent.FixedViewport(event.viewport.toModel()))
                 is RustReaderEvent.FixedViewStep ->
                     emit(ReaderEvent.FixedViewStep(event.page.toInt(), event.view.toInt(), event.views.toInt()))
-                RustReaderEvent.FixedEndReached -> emit(ReaderEvent.FixedEndReached)
+                is RustReaderEvent.Finished -> unseenFinishFlow.value = event.undo.toModel()
+                is RustReaderEvent.EndReached -> {
+                    unseenFinishFlow.value = null
+                    emit(ReaderEvent.EndReached(event.notesFollow))
+                }
                 is RustReaderEvent.Preview ->
                     emit(ReaderEvent.Preview(event.requestId.toLong(), event.pixels.toModel()))
                 is RustReaderEvent.Chrome -> emit(ReaderEvent.Chrome(event.chrome.toModel()))
@@ -514,6 +529,19 @@ private fun RustReaderPage.toModel() = ReaderPage(
     percent = percent.toInt(),
     label = label,
     excluded = excluded,
+    atEnd = atEnd,
+)
+
+private fun RustFinishUndo.toModel() = FinishUndo(
+    bookId = bookId,
+    finishedAt = finishedAt.toLong(),
+    rereadSince = rereadSince?.toLong(),
+)
+
+internal fun FinishUndo.toRust() = RustFinishUndo(
+    bookId = bookId,
+    finishedAt = finishedAt.toULong(),
+    rereadSince = rereadSince?.toULong(),
 )
 
 private fun RustPagePixels.toModel() = PagePixels(width = width.toInt(), height = height.toInt(), rgba = rgba)

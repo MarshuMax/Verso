@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import app.versoreader.shared.core.AnnotationItem
 import app.versoreader.shared.core.ContentsEntry
 import app.versoreader.shared.core.ExclusionChange
+import app.versoreader.shared.core.FinishUndo
 import app.versoreader.shared.core.FixedPageView
 import app.versoreader.shared.core.FixedViewport
 import app.versoreader.shared.core.HighlightColor
@@ -149,6 +150,12 @@ sealed interface ReaderImageViewer {
     data class Shown(val bitmap: ImageBitmap?) : ReaderImageViewer
 }
 
+/** The reader went on from the end of the book and wants its finish screen. */
+data class ReaderFinish(
+    /** Pages left out of progress follow, for [ReaderViewModel.continueToNotes]. */
+    val notesFollow: Boolean,
+)
+
 data class ReaderUiState(
     /** The reader screen should cover the library. */
     val visible: Boolean = false,
@@ -186,6 +193,8 @@ data class ReaderUiState(
     val externalLink: String? = null,
     /** A picture in the full-screen viewer. */
     val viewer: ReaderImageViewer? = null,
+    /** Set by going forward from the end, until the reader moves on or [ReaderViewModel.closeFinish]. */
+    val finish: ReaderFinish? = null,
     /** The bound book's latest table of contents. */
     val contents: ReaderContents? = null,
     /** Contents rows with children the sheet has unfolded; the sheet sets it when it opens. */
@@ -218,6 +227,14 @@ class ReaderViewModel(
 ) : ViewModel() {
     private val _state = MutableStateFlow(ReaderUiState())
     val state: StateFlow<ReaderUiState> = _state.asStateFlow()
+
+    private val _finishNotice = MutableStateFlow<FinishUndo?>(null)
+
+    /**
+     * A finish the closed book was left with before its finish screen was asked for, so that Home
+     * can say it was marked and offer [undoFinish]. Set once the finish is on disk.
+     */
+    val finishNotice: StateFlow<FinishUndo?> = _finishNotice.asStateFlow()
 
     /** The engine's ranges, steps and defaults, for the quick sheet's size stepper. */
     private val _limits = MutableStateFlow<TextSettingsLimits?>(null)
@@ -448,6 +465,7 @@ class ReaderViewModel(
     ) {
         latestScreen = screen
         latestAppDark = appDark
+        if (_finishNotice.value?.bookId == bookId) _finishNotice.value = null
         val request = OpenRequest(bookId, screen, startPosition?.takeIf { it.isNotEmpty() })
         pendingOpen = request
         if (bound != null && bound?.bookId != bookId) teardownSession()
@@ -557,6 +575,7 @@ class ReaderViewModel(
             session.requestClose()
             throw e
         }
+        session.unseenFinish.value?.let { _finishNotice.value = it }
         if (bound === session) teardownSession()
     }
 
@@ -2008,6 +2027,7 @@ class ReaderViewModel(
         if (_state.value.search?.view == ReaderSearchView.Bar) closeSearch()
         annotationController.onTurnStarted()
         pendingLinkTap = null
+        closeFinish()
         val current = _state.value
         if (current.barsVisible || current.footnote != null) {
             _state.update { it.copy(barsVisible = false, footnote = null) }
@@ -2158,9 +2178,43 @@ class ReaderViewModel(
         }
     }
 
+    /** Leaves the finish screen for the page it was opened from. */
+    fun closeFinish() {
+        if (_state.value.finish != null) _state.update { it.copy(finish = null) }
+    }
+
+    /** Reads on from the finish screen into the pages left out of progress. */
+    fun continueToNotes() {
+        val session = prepareJump() ?: return
+        session.continueToNotes()
+        finishJump()
+    }
+
+    /**
+     * Takes back the book's latest finish: the open book's, and after it closed the one in
+     * [finishNotice].
+     */
+    fun undoFinish() {
+        val session = bound
+        if (session != null) {
+            closeFinish()
+            viewModelScope.launch { session.undoFinish() }
+            return
+        }
+        val undo = _finishNotice.value ?: return
+        _finishNotice.value = null
+        viewModelScope.launch { core.undoFinish(undo) }
+    }
+
+    /** Home's notice about [finishNotice] was shown and is gone. */
+    fun dismissFinishNotice() {
+        _finishNotice.value = null
+    }
+
     private fun prepareJump(): ReaderSession? {
         val session = bound ?: return null
         if (leaving) return null
+        closeFinish()
         cancelTurnWork()
         chapterStep = null
         pendingLongPress = null
@@ -2380,6 +2434,7 @@ class ReaderViewModel(
                 lookup = null,
                 externalLink = null,
                 viewer = null,
+                finish = null,
                 contents = null,
                 notice = null,
                 textPreview = null,
@@ -2457,7 +2512,7 @@ class ReaderViewModel(
                     ),
                 )
             }
-            ReaderEvent.FixedEndReached -> Unit
+            is ReaderEvent.EndReached -> _state.update { it.copy(finish = ReaderFinish(event.notesFollow)) }
             is ReaderEvent.Failed -> {
                 platform.logDebug("Reader", "reader failed: ${event.detail}")
                 chapterStep = null

@@ -29,12 +29,13 @@ use verso_core::store::collections::{
     Collection as StoredCollection, CollectionChange as CoreCollectionChange, CollectionError as CoreCollectionError,
     CollectionUndo,
 };
-use verso_core::store::{BookEdit, BookEditRequest, BookState, StatusFields, Store};
+use verso_core::store::{BookEdit, BookEditRequest, BookState, FinishUndo as CoreFinishUndo, StatusFields, Store};
 
 use crate::bridge::{self, Bridge, Lane, Waker};
 use crate::error::{ImportError, MobileError};
 use crate::import;
 use crate::jobs::JobWorker;
+use crate::reader::FinishUndo;
 use crate::source::{
     Discovery, FileAction, LinkFailure, LinkedFileChange, LinkedFileError, LinkedFileTarget, LinkedFolder,
     LinkedListing, Links,
@@ -667,7 +668,7 @@ pub enum LibraryEvent {
         changed: Vec<String>,
         error: Option<BookActionError>,
     },
-    /// The last book action was undone.
+    /// The last book action, or a finish made in the reader, was undone.
     Undo {
         request_id: u64,
         changed: Vec<String>,
@@ -908,6 +909,11 @@ enum LibraryJob {
         action_request_id: u64,
         since: u64,
     },
+    UndoFinish {
+        request_id: u64,
+        undo: FinishUndo,
+        since: u64,
+    },
     Listing {
         request_id: u64,
         lane: Lane,
@@ -1075,6 +1081,13 @@ impl Library {
                         }
                     };
                     if attempted {
+                        post_home_update(&store, &worker, &bridge, &ready_home);
+                    }
+                    bridge.post_always(LibraryEvent::Undo { request_id, changed, error });
+                }
+                LibraryJob::UndoFinish { request_id, undo, since } => {
+                    let (changed, error) = run_finish_undo(&store, &worker.current(), &undo, since);
+                    if !changed.is_empty() {
                         post_home_update(&store, &worker, &bridge, &ready_home);
                     }
                     bridge.post_always(LibraryEvent::Undo { request_id, changed, error });
@@ -1955,6 +1968,20 @@ impl Library {
         })
     }
 
+    /// Takes back a finish made in the reader, with its date, once the book is
+    /// closed (`Closed` came, so the finish is on disk); `Undo` follows. Nothing
+    /// changes when the book's status changed since. For the open book, use
+    /// `ReaderSession::undo_finish`.
+    pub fn undo_finish(&self, undo: FinishUndo) -> Result<u64, MobileError> {
+        self.guarded("Library::undo_finish", || {
+            let since = self.store.book_saves();
+            self.validate_book_ids(std::slice::from_ref(&undo.book_id))?;
+            let request_id = self.next_request();
+            self.jobs.send(LibraryJob::UndoFinish { request_id, undo, since })?;
+            Ok(request_id)
+        })
+    }
+
     /// Lists user collections (id, name, available count, a few cover keys)
     /// on the job thread. The file is never read on the bridge dispatcher.
     pub fn request_collections(&self) -> Result<u64, MobileError> {
@@ -2222,6 +2249,21 @@ fn run_undo(
     let changed = outcomes.into_iter().map(|outcome| outcome.id).collect();
     let error = error.map(|error| BookActionError::Failed { message: format!("{error:#}") });
     (changed, error)
+}
+
+fn run_finish_undo(
+    store: &Store,
+    index: &LibraryIndex,
+    undo: &FinishUndo,
+    since: u64,
+) -> (Vec<String>, Option<BookActionError>) {
+    let finish = CoreFinishUndo { finished_at: undo.finished_at, reread_since: undo.reread_since };
+    let book = index.books.iter().find(|book| book.id == undo.book_id);
+    let edit = BookEdit::TakeBackFinish { finish, at: verso_core::clock::unix_now() };
+    let request = BookEditRequest { id: &undo.book_id, edit, book };
+    let (outcomes, error) = store.edit_books_since(&[request], since, &|_| book.map(Title::of));
+    let error = error.map(|error| BookActionError::Failed { message: format!("{error:#}") });
+    (outcomes.into_iter().map(|outcome| outcome.id).collect(), error)
 }
 
 fn run_collection_op(

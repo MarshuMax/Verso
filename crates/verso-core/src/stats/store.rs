@@ -253,22 +253,29 @@ pub struct Finish {
     pub id: String,
     pub finished: bool,
     /// The day finished, or of the finish undone; None when that day is
-    /// unknown or no finish is undone.
+    /// unknown or no date changes.
     pub day: Option<Day>,
+    /// `day` is taken away rather than added. Not `!finished`: undoing a
+    /// re-read's finish leaves the book finished.
+    pub undone: bool,
 }
 impl Finish {
     /// What going from `old` to `new` does to the finished dates: finishing
-    /// (again) adds a day; unfinishing undoes the finish it was in. A re-read
-    /// left unfinished keeps the finishes before it.
+    /// (again) adds a day; unfinishing, or going back to the re-read a finish
+    /// ended, undoes that finish. A re-read keeps the finishes before it,
+    /// left unfinished or taken up again.
     pub fn between(id: &str, old: &BookState, new: &BookState, zone: Zone) -> Option<Self> {
-        let day = if new.finished && (!old.finished || new.status_at != old.status_at) {
-            Day::finished_at(new.status_at, zone)
-        } else if !new.finished && old.finished {
-            Day::finished_at(old.status_at, zone).filter(|_| !old.rereading)
+        let dated_anew = !old.finished || new.status_at != old.status_at;
+        let (day, undone) = if old.done() && (!new.finished || new.rereading && dated_anew) {
+            (Day::finished_at(old.status_at, zone), true)
+        } else if new.done() && dated_anew {
+            (Day::finished_at(new.status_at, zone), false)
+        } else if new.finished != old.finished {
+            (None, false)
         } else {
             return None;
         };
-        Some(Self { id: id.to_owned(), finished: new.finished, day })
+        Some(Self { id: id.to_owned(), finished: new.finished, day, undone })
     }
 }
 
@@ -282,7 +289,7 @@ pub fn record_finished(root: &Path, changes: &[(Finish, Option<Title>)]) -> Resu
             }
             record.finished = change.finished;
             let Some(day) = change.day.map(|d| d.to_string()) else { continue };
-            if change.finished {
+            if !change.undone {
                 record.finished_dates.push(day);
                 record.finished_dates.sort();
             } else if let Some(i) = undone(&record.finished_dates, &day) {
@@ -645,7 +652,7 @@ mod tests {
         let mut r = recorder(root);
         r.set_title(Title { title: "Emma".into(), authors: String::new() });
         assert!(r.write_sessions(&[sitting(0, "2026-11-25", 100, 160, 60)]).is_err());
-        let finish = Finish { id: "book".into(), finished: true, day: None };
+        let finish = Finish { id: "book".into(), finished: true, day: None, undone: false };
         assert!(record_finished(root, &[(finish, None)]).is_err());
         r.derived_due = true;
         assert!(r.write_derived().is_err());
@@ -771,7 +778,7 @@ mod tests {
         let mut other = recorder(root);
         other.book_id = "other".into();
         other.write_sessions(&[sitting(0, "2026-11-25", 3000, 3100, 100)]).unwrap();
-        let finish = Finish { id: "book".into(), finished: true, day: Day::parse("2026-11-25") };
+        let finish = Finish { id: "book".into(), finished: true, day: Day::parse("2026-11-25"), undone: false };
         record_finished(root, &[(finish, None)]).unwrap();
         let today = Day::parse("2026-11-25");
         reset_sessions(root, Some("book"), today).unwrap();
@@ -813,7 +820,7 @@ mod tests {
         // Finished again since the update: its record already knows both days.
         store.save_book("4", &finished(at("2026-11-24"))).unwrap();
         let again = ["2025-03-01", "2026-11-24"]
-            .map(|day| (Finish { id: "4".into(), finished: true, day: Day::parse(day) }, None));
+            .map(|day| (Finish { id: "4".into(), finished: true, day: Day::parse(day), undone: false }, None));
         record_finished(root, &again).unwrap();
         // Opened and read before the pass: its record only names it.
         store.save_book("5", &finished(at("2025-06-01"))).unwrap();
@@ -890,6 +897,18 @@ mod tests {
         old.rereading = true;
         let kept = finish(&mut old, false, at("2026-11-30"), utc).1;
         assert_eq!(kept, ["2015-03-01", "2026-11-24", "2026-11-25"]);
+        // Taking back only the finish that ended a re-read goes on with it.
+        finish(&mut old, true, at("2026-12-01"), utc);
+        old.rereading = true;
+        finish(&mut old, true, at("2026-12-05"), utc);
+        let mut back = old.clone();
+        let undo = crate::store::FinishUndo { finished_at: at("2026-12-05"), reread_since: Some(at("2026-12-01")) };
+        assert!(back.take_back_finish(&undo, at("2026-12-06")) && back.rereading);
+        record_finished(root, &[(Finish::between("b", &old, &back, utc).unwrap(), None)]).unwrap();
+        let record = &read_books(root).books["b"];
+        assert!(record.finished);
+        assert_eq!(record.finished_dates, ["2015-03-01", "2026-11-24", "2026-11-25", "2026-12-01"]);
+        assert!(!back.take_back_finish(&undo, at("2026-12-06")), "only the finish it names");
         assert_eq!(read_books(root).books["b"].title, "Emma");
         // Nothing changes without a change of state.
         assert_eq!(Finish::between("b", &old, &old, utc), None);

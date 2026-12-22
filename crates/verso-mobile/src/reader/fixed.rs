@@ -15,14 +15,24 @@ use verso_core::document::thread::{Command, Page, PixelBuf};
 use verso_core::gfx::ColorMode;
 use verso_core::stats::tracker::Moment;
 use verso_core::store::FixedOffset;
+use verso_core::store::position::Status;
 
 use super::types::{FixedViewport, ReaderEvent};
 use super::{Phase, Session};
 use crate::settings::{FixedFit, FixedLayout};
 
 /// Forward pull past the end of the last page (in dp) required after settling
-/// at the end to trigger forward-finish completion in Continuous mode.
+/// at the end to open Finish in Continuous mode.
 const END_PULL_DP: f32 = 80.0;
+
+/// How the reader last moved forward in a fixed-page book.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Advance {
+    /// By a turn, a step at a time.
+    Step,
+    /// By scrolling, which ends at the page's bottom whatever its width.
+    Scroll,
+}
 
 /// Ephemeral zoom/pan/region/continuous state for the open fixed-page book.
 #[derive(Default)]
@@ -55,7 +65,9 @@ pub(super) struct FixedState {
     max_pan_y: f32,
     /// True when the Continuous viewport has reached the end of the last page.
     at_end: bool,
-    /// True only after settling at `at_end`, so a separate forward pull finishes.
+    /// The last move, if it was forward and hasn't finished the book yet.
+    pub(super) advance: Option<Advance>,
+    /// True only after settling at `at_end`, so a separate forward pull opens Finish.
     end_armed: bool,
     /// Accumulated forward overscroll pixels during an armed pull at the end.
     end_pull: f32,
@@ -144,6 +156,11 @@ impl FixedState {
             self.pan_set = false;
             self.keep_pan_on_announce = false;
         }
+    }
+
+    #[cfg(test)]
+    pub(super) fn drawn(&self) -> bool {
+        self.active_request.is_none()
     }
 
     #[cfg(test)]
@@ -461,7 +478,7 @@ impl Session {
     /// window metrics for immediate exact stepping across mixed page sizes,
     /// delegating any multi-page overflow beyond `[window_lo..=window_hi]` to
     /// `verso-book`. Stops at the end; only a separate forward pull after
-    /// `settle_fixed_scroll` finishes the book.
+    /// `settle_fixed_scroll` goes past it.
     pub(super) fn scroll_fixed(&mut self, delta_x: f32, delta_y: f32, at: Moment) -> bool {
         if !self.is_fixed_continuous() || !self.laid_out() {
             return false;
@@ -549,6 +566,12 @@ impl Session {
             overflow_y = dy_total;
         }
 
+        // Pulling at the end moves nothing, so it isn't reading onto it.
+        if dy_px < 0.0 {
+            self.fixed_state.advance = None;
+        } else if dy_px > 0.0 && !self.fixed_state.at_end {
+            self.fixed_state.advance = Some(Advance::Scroll);
+        }
         self.target = (leading, 0);
         self.fixed_state.pan = (pan_x, pan_y);
         self.fixed_state.pan_set = true;
@@ -572,7 +595,7 @@ impl Session {
     }
 
     /// Marks the end of a Continuous scroll gesture, arming the separate-pull
-    /// finish guard if and only if settled at the end of the last page.
+    /// guard if and only if settled at the end of the last page.
     pub(super) fn settle_fixed_scroll(&mut self) {
         if !self.is_fixed_continuous() {
             return;
@@ -585,28 +608,70 @@ impl Session {
         }
     }
 
-    /// Triggers forward-finish completion after a separate forward pull at the
-    /// end of a Continuous fixed-page book.
+    /// A separate forward pull at the end of a Continuous fixed-page book went
+    /// past it.
     fn finish_fixed_end(&mut self, at: Moment) {
         self.fixed_state.end_armed = false;
         self.fixed_state.end_pull = 0.0;
-        let last = self.hidden.last_main_page(self.pages);
-        self.status.end_opened();
-        if let Some(status) = self.status.presented(self.shown.as_deref(), last, &self.book.id, at.unix)
-            && let Some(writer) = &self.writer
-        {
-            writer.status(status);
-        }
         self.announce_fixed_viewport();
-        self.events.push(ReaderEvent::FixedEndReached);
+        if self.ends_at(self.target.0) {
+            self.reach_end(at.unix);
+        }
+    }
+
+    /// Whether the end of the last page is drawn: its last step, and in
+    /// Continuous its bottom (in the last column, when stepping).
+    pub(super) fn fixed_end_drawn(&self) -> bool {
+        let state = &self.fixed_state;
+        if self.is_fixed_continuous() {
+            return state.active_request.is_none()
+                && state.at_end
+                && (state.advance == Some(Advance::Scroll) || self.in_last_column());
+        }
+        // A whole page has one step, and its region brings no new `Page` event.
+        self.active_fixed_mode().0 == View::Page
+            || state.active_request.is_none() && self.current_fixed_frame().is_some() && !self.steps_within_page(true)
+    }
+
+    fn in_last_column(&self) -> bool {
+        self.current_fixed_frame().is_none_or(|frame| {
+            let (stop, _) = pdf::continuous_stop_index(frame.cols, frame.rows, self.fixed_state.pan, self.turns_rtl());
+            (stop + 1).is_multiple_of(frame.cols.max(1))
+        })
+    }
+
+    /// The status change for the page or step just presented; `moved_on`: it
+    /// is a later page than the one before. A step whose region isn't drawn yet
+    /// waits for its own presentation.
+    pub(super) fn fixed_presented(&mut self, moved_on: bool, last: usize, now: u64) -> Option<Status> {
+        self.fixed_state.advance?;
+        let number = self.shown.as_ref()?.number;
+        let at_end = number >= last;
+        if at_end {
+            if self.target.0 != number || !self.fixed_end_drawn() {
+                return None;
+            }
+            // Judged once: the same page drawn again, after Undo say, isn't reading.
+            self.fixed_state.advance = None;
+        } else if !moved_on {
+            return None;
+        }
+        self.status.turned_forward_onto(number, at_end, last, &self.book.id, now)
     }
 
     /// Steps to the previous or next overlapping region in reading order
     /// (respecting RTL), turning to the adjacent page entering at its far edge
     /// when crossing past the first or last stop.
-    pub(super) fn step_fixed(&mut self, forward: bool) -> bool {
+    pub(super) fn step_fixed(&mut self, forward: bool, now: u64) -> bool {
         if !self.fixed || !self.laid_out() {
             return false;
+        }
+        let advance = forward.then_some(Advance::Step);
+        // Continuous stops at the last page's bottom, short of its last row of
+        // stops: what is left there is the columns beside this one.
+        let bottom = forward && self.is_fixed_continuous() && self.fixed_state.at_end;
+        if bottom && self.in_last_column() {
+            return self.advance_past_end(now);
         }
         let rtl = self.turns_rtl();
         let dir = if forward { 1 } else { -1 };
@@ -622,8 +687,10 @@ impl Session {
         };
         match step_result {
             Ok((next_x, next_y, index, total)) => {
+                let next_y = if bottom { self.fixed_state.pan.1 } else { next_y };
                 self.fixed_state.pan = (next_x, next_y);
                 self.fixed_state.pan_set = true;
+                self.fixed_state.advance = advance;
                 self.announce_fixed_viewport();
                 self.request_fixed_region(true);
                 if total > 1 {
@@ -642,7 +709,7 @@ impl Session {
                     self.target.0.checked_sub(1)
                 };
                 let Some(next_page) = next_page else {
-                    return false;
+                    return forward && self.advance_past_end(now);
                 };
                 self.fixed_state.pan = enter_pan;
                 self.fixed_state.clear_for_page(true);
@@ -650,10 +717,13 @@ impl Session {
                 if continuous {
                     self.target = (next_page, 0);
                     self.anchor = pdf::position(next_page, 0);
+                    self.fixed_state.advance = advance;
                     self.request_fixed_continuous(0.0, true);
                     true
                 } else {
-                    self.go_to(next_page, 0, true)
+                    let moved = self.go_to(next_page, 0, true);
+                    self.fixed_state.advance = advance.filter(|_| moved);
+                    moved
                 }
             }
         }
@@ -661,6 +731,9 @@ impl Session {
 
     /// Whether a turn from here stays on this page, at another region.
     pub(super) fn steps_within_page(&self, forward: bool) -> bool {
+        if forward && self.is_fixed_continuous() && self.fixed_state.at_end {
+            return !self.in_last_column();
+        }
         self.current_fixed_frame().is_some_and(|frame| {
             let step = if self.is_fixed_continuous() { pdf::continuous_step } else { pdf::fixed_step };
             step(frame.cols, frame.rows, self.fixed_state.pan, if forward { 1 } else { -1 }, self.turns_rtl()).is_ok()
@@ -679,6 +752,7 @@ impl Session {
         );
         self.fixed_state.pan = next;
         self.fixed_state.pan_set = true;
+        self.not_forward();
         self.announce_fixed_viewport();
         self.request_fixed_region(true);
         true
@@ -714,6 +788,7 @@ impl Session {
         );
         self.fixed_state.pan = pan;
         self.fixed_state.pan_set = true;
+        self.not_forward();
         self.announce_layout();
         self.request_fixed_region(true);
         if !self.is_fixed_continuous() && self.active_fixed_mode() != before {

@@ -261,6 +261,7 @@ impl Session {
             self.pending_page = Some(self.target_share);
         }
         self.stepping = false;
+        self.not_forward();
         self.laying_out = true;
         self.fixed_state.clear_for_layout(true);
         // A real layout drops previews: their replies belong to the old one.

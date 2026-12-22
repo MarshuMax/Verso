@@ -200,6 +200,21 @@ pub struct ReaderPage {
     pub label: String,
     /// True when this page is left out of progress (marked notes or a left-out section).
     pub excluded: bool,
+    /// The last page that counts, or the book's last: a forward turn from here
+    /// (on a fixed page, from its last step) brings `EndReached`, not a page.
+    pub at_end: bool,
+}
+
+/// One finish made in this reading session, for taking back just that one:
+/// with `ReaderSession::undo_finish` while the book is open, and with
+/// `Library::undo_finish` once `Closed` came.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct FinishUndo {
+    pub book_id: String,
+    /// When the book was marked finished (Unix seconds).
+    pub finished_at: u64,
+    /// The earlier finish of the re-read this one ended; None for a first read.
+    pub reread_since: Option<u64>,
 }
 
 /// Extractable text of the displayed page in logical reading order, for
@@ -593,7 +608,7 @@ pub struct FixedViewport {
     pub window_hi: u32,
     /// True when the viewport has reached the end of the last page.
     pub at_end: bool,
-    /// True after settling at the end so a separate forward pull finishes.
+    /// True after settling at the end so a separate forward pull opens Finish.
     pub end_armed: bool,
 }
 
@@ -622,9 +637,19 @@ pub enum ReaderEvent {
         view: u32,
         views: u32,
     },
-    /// A separate forward pull after settling at the end of a Continuous
-    /// fixed-page book triggered forward-finish completion.
-    FixedEndReached,
+    /// This session marked the book finished: the reader read onto its last
+    /// counted page, or went forward from it.
+    Finished {
+        undo: FinishUndo,
+    },
+    /// The reader went forward from the end, so the finish screen should open:
+    /// a turn from the last page or its last step, or a separate pull after
+    /// settling at the end in Continuous. Once for each such advance, after
+    /// `Finished` if it marked the book. `notes_follow`: `continue_to_notes`
+    /// has pages to show.
+    EndReached {
+        notes_follow: bool,
+    },
     /// The current passage laid out with unsaved text settings, in answer to
     /// `preview_typography` and carrying its `request_id`. A preview is never
     /// presented, cached or saved: it changes nothing of the reader.

@@ -27,8 +27,26 @@ interface ReaderSession {
     /** Everything else, kept in order for one collector; ends after [ReaderEvent.Closed]. */
     val events: Flow<ReaderEvent>
 
-    /** Turns one page, or one part of a PDF page; false at either end of the book or while it is laid out. */
+    /**
+     * The finish this session marked while the finish screen hasn't been asked
+     * for since; null otherwise. Still there once the book is closed.
+     */
+    val unseenFinish: StateFlow<FinishUndo?>
+
+    /**
+     * Turns one page, or one part of a PDF page; false at either end of the book or while it is
+     * laid out. Forward from the end brings [ReaderEvent.EndReached].
+     */
     suspend fun turn(forward: Boolean): Boolean
+
+    /** Reads on into the pages after the last counted one; does nothing when there are none. */
+    fun continueToNotes()
+
+    /**
+     * Takes back the book's latest finish, keeping earlier reads, sessions, the pin and the place.
+     * False when it isn't finished or the book is closed ([VersoCore.undoFinish] then).
+     */
+    suspend fun undoFinish(): Boolean
 
     /** Chooses this book's reading direction and saves it; a new layout follows. */
     fun setReadingDirection(direction: ReadingDirection)
@@ -72,7 +90,7 @@ interface ReaderSession {
     /** Scrolls a Continuous fixed-page book by ([deltaX], [deltaY]) viewport pixels (positive deltaY scrolls forward). */
     fun scrollFixed(deltaX: Float, deltaY: Float) {}
 
-    /** Marks the end of a Continuous scroll gesture so a separate forward pull at the end can finish. */
+    /** Marks the end of a Continuous scroll gesture so a separate forward pull at the end can open Finish. */
     fun settleFixedScroll() {}
 
     /**
@@ -423,6 +441,17 @@ data class ReaderPage(
     val label: String = "",
     /** True when this page is left out of progress. */
     val excluded: Boolean = false,
+    /** The last page that counts, or the book's last: a forward turn brings [ReaderEvent.EndReached], not a page. */
+    val atEnd: Boolean = false,
+)
+
+/** One finish made while reading, enough to take back just that one. */
+data class FinishUndo(
+    val bookId: String,
+    /** When the book was marked finished (Unix seconds). */
+    val finishedAt: Long,
+    /** The earlier finish of the re-read this one ended; null for a first read. */
+    val rereadSince: Long? = null,
 )
 
 /** Extractable text of the displayed page in logical reading order, for screen readers. */
@@ -692,8 +721,11 @@ sealed interface ReaderEvent {
     /** Feedback after stepping between overlapping views within one fixed page. */
     data class FixedViewStep(val page: Int, val view: Int, val views: Int) : ReaderEvent
 
-    /** A separate forward pull after settling at the end of a Continuous fixed-page book finished it. */
-    data object FixedEndReached : ReaderEvent
+    /**
+     * The reader went forward from the end of the book, so the finish screen should open; once for
+     * each such turn or pull. [notesFollow]: [ReaderSession.continueToNotes] has pages to show.
+     */
+    data class EndReached(val notesFollow: Boolean) : ReaderEvent
 
     /**
      * The current passage laid out with unsaved text settings, in answer to

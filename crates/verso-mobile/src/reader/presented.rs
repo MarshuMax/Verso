@@ -63,6 +63,7 @@ impl Session {
         }
         let continuous = self.is_fixed_continuous();
         let last = self.hidden.last_main_page(self.pages);
+        let mut moved_on = false;
         let again = self.shown.as_ref().is_some_and(|p| (p.generation, p.number, p.part) == (generation, number, part));
         if !again {
             // Gone from the cache: newer turns have already passed it. In
@@ -89,11 +90,10 @@ impl Session {
                 self.stepping = false;
             }
             self.stats_turn = turn;
-            // In Continuous mode, scrolling onto (or partially revealing) the
-            // last page must not mark the book finished; only a separate forward
-            // pull after settling at the end finishes it.
-            let forward_status = turn == Turn::Forward && (!continuous || page.number < last);
-            self.status.turned(forward_status);
+            // A page the target has left by now isn't the one turned to.
+            let forward = self.target == (page.number, page.part) && std::mem::take(&mut self.forward);
+            self.status.turned(forward && !self.fixed);
+            moved_on = self.shown.as_ref().is_some_and(|from| from.number < page.number);
             if let Some(sample) = self.sampler.shown(at.mono, page.offset, turn) {
                 self.speed.add(sample);
                 self.global_speed.add(sample);
@@ -128,11 +128,12 @@ impl Session {
         self.seed_pending_adjustment();
         self.finish_pending_selection_turn();
         self.save(at);
-        if let Some(status) = self.status.presented(self.shown.as_deref(), last, &self.book.id, at.unix)
-            && let Some(writer) = &self.writer
-        {
-            writer.status(status);
-        }
+        let status = if self.fixed {
+            self.fixed_presented(moved_on, last, at.unix)
+        } else {
+            self.status.presented(self.shown.as_deref(), last, &self.book.id, at.unix)
+        };
+        self.change_status(status);
         self.track(at);
         self.prepare_dictionary();
         self.request_page_text();
