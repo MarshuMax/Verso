@@ -128,6 +128,8 @@ data class ReaderLookupUi(
     val details: Boolean = false,
     /** The group chosen for this book; null while its language decides. */
     val groupId: String? = null,
+    /** The language to translate this selection from, when chosen by hand. */
+    val translationSource: String? = null,
 ) {
     val current: LookupVisit get() = visits.last()
 
@@ -206,6 +208,7 @@ internal fun lookupPlace(
 internal enum class LookupTool(val label: String) {
     Dictionary("lookup-title"),
     Wikipedia("wikipedia-title"),
+    Translate("translate-title"),
 }
 
 /** What the card, its details and its online tools ask of the reader. */
@@ -221,6 +224,8 @@ class LookupActions(
     val onClose: () -> Unit,
     val onWikipedia: () -> Unit,
     val wikipedia: WikipediaActions,
+    val onTranslate: () -> Unit,
+    val translation: TranslationActions,
 )
 
 /** The definition beside the selection, with the actions on the selected text under it. */
@@ -408,7 +413,13 @@ private fun LookupTools(selected: LookupTool, actions: LookupActions) {
                 val chosen = tool == selected
                 LookupAction(
                     label = tr(tool.label),
-                    onClick = { if (tool == LookupTool.Wikipedia) actions.onWikipedia() },
+                    onClick = {
+                        when (tool) {
+                            LookupTool.Dictionary -> Unit
+                            LookupTool.Wikipedia -> actions.onWikipedia()
+                            LookupTool.Translate -> actions.onTranslate()
+                        }
+                    },
                     modifier = share.semantics { this.selected = chosen },
                     filled = chosen,
                     color = MaterialTheme.colorScheme.run { if (chosen) primary else onSurface },

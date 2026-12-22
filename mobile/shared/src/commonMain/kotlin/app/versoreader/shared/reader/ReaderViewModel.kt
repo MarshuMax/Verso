@@ -43,6 +43,7 @@ import app.versoreader.shared.core.TapZone
 import app.versoreader.shared.core.TextSettingsLimits
 import app.versoreader.shared.core.Theme
 import app.versoreader.shared.core.TypographySettings
+import app.versoreader.shared.core.TranslationProvider
 import app.versoreader.shared.core.VersoCore
 import app.versoreader.shared.core.next
 import app.versoreader.shared.settings.SettingsStore
@@ -242,6 +243,13 @@ class ReaderViewModel(
 
     /** Wikipedia over the lookup card; null while that tool isn't open. */
     val wikipedia: StateFlow<WikipediaUi?> = wikipediaController.ui
+
+    private val translationController = ReaderTranslationController(core, viewModelScope, settingsStore) {
+        platform.logDebug("Reader", it)
+    }
+
+    /** Translate over the lookup card; null while that tool isn't open. */
+    val translation: StateFlow<TranslationUi?> = translationController.ui
 
     /** Selection, annotations and their menus over the page. */
     val annotations: StateFlow<ReaderAnnotationUi> = annotationController.ui
@@ -998,6 +1006,7 @@ class ReaderViewModel(
             if (!wikipediaController.back()) closeWikipedia()
             return
         }
+        if (translation.value != null) return closeTranslation()
         val previous = lookup.back() ?: return dismissLookup()
         setLookup(previous)
         if (previous.visits !== lookup.visits) runLookup()
@@ -1147,6 +1156,51 @@ class ReaderViewModel(
         updateCovered()
     }
 
+    /** Opens Translate with the text on the card; nothing is sent until asked. */
+    fun openTranslation(appLanguage: String) {
+        val lookup = _state.value.lookup ?: return
+        val session = bound ?: return
+        setLookup(lookup.copy(editing = false))
+        translationController.open(
+            text = lookup.query,
+            selected = lookup.visits.first().query,
+            source = lookup.translationSource,
+            session = session,
+            appLanguage = appLanguage,
+        )
+    }
+
+    /** Back to the definition, which takes over a text changed in Translate. */
+    fun closeTranslation() {
+        val text = translationController.close() ?: return
+        val lookup = _state.value.lookup ?: return
+        if (lookupQuery(text) != lookup.visits.first().query) {
+            lookupText(text)
+        } else if (lookup.changed) {
+            restoreLookup()
+        }
+    }
+
+    fun editTranslation(text: String) = translationController.edit(text)
+
+    fun translate() = translationController.translate()
+
+    fun translateShortened() = translationController.translateShortened()
+
+    fun retryTranslation() = translationController.retry()
+
+    fun restoreTranslationText() = translationController.restore()
+
+    fun chooseTranslationSource(code: String?) {
+        if (translation.value == null) return
+        _state.value.lookup?.let { setLookup(it.copy(translationSource = code)) }
+        translationController.chooseSource(code)
+    }
+
+    fun chooseTranslationTarget(code: String) = translationController.chooseTarget(code)
+
+    fun chooseTranslationProvider(provider: TranslationProvider) = translationController.chooseProvider(provider)
+
     /** Closes the lookup card, forgets its word and clears the selection it was opened for. */
     fun dismissLookup() {
         if (_state.value.lookup == null) return
@@ -1163,6 +1217,7 @@ class ReaderViewModel(
 
     private fun resetLookup() {
         wikipediaController.close()
+        translationController.close()
         managingDictionaries = false
         lookupToken++
         val hadLookup = lookupJob != null || lookupId != null

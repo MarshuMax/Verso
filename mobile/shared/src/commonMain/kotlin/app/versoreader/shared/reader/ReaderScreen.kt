@@ -270,6 +270,7 @@ fun ReaderScreen(
     display: ReaderDisplay? = null,
     limits: TextSettingsLimits? = null,
     wikipedia: WikipediaUi? = null,
+    translation: TranslationUi? = null,
 ) {
     val theme = state.paper
     val density = LocalDensity.current
@@ -281,7 +282,7 @@ fun ReaderScreen(
     }
     display?.excludeSystemGestures(gestureRects)
     ReadingPaper(theme) {
-        ReaderScreenBody(state, annotations, viewport, actions, display, limits, wikipedia)
+        ReaderScreenBody(state, annotations, viewport, actions, display, limits, wikipedia, translation)
     }
 }
 
@@ -294,6 +295,7 @@ private fun ReaderScreenBody(
     display: ReaderDisplay?,
     limits: TextSettingsLimits?,
     wikipedia: WikipediaUi?,
+    translation: TranslationUi?,
 ) {
     val onSlideFrame = actions.onSlideFrame
     val onSlideFinished = actions.onSlideFinished
@@ -1088,7 +1090,11 @@ private fun ReaderScreenBody(
                 highlightColor = state.settings?.highlight?.color ?: HighlightColor.Yellow,
                 lookupActions = actions.lookup,
                 actions = actions,
-                tool = if (wikipedia == null) LookupTool.Dictionary else LookupTool.Wikipedia,
+                tool = when {
+                    wikipedia != null -> LookupTool.Wikipedia
+                    translation != null -> LookupTool.Translate
+                    else -> LookupTool.Dictionary
+                },
             )
             if (lookup.details) ReaderLookupSheet(lookup, large, actions.lookup)
             if (wikipedia != null) {
@@ -1096,6 +1102,14 @@ private fun ReaderScreenBody(
                     wikipedia = wikipedia,
                     large = large,
                     actions = actions.lookup.wikipedia,
+                    onAdjustSelection = actions.onSelectionAdjustMenu.takeIf { annotations.selection != null },
+                )
+            }
+            if (translation != null) {
+                ReaderTranslationSheet(
+                    translation = translation,
+                    large = large,
+                    actions = actions.lookup.translation,
                     onAdjustSelection = actions.onSelectionAdjustMenu.takeIf { annotations.selection != null },
                 )
             }

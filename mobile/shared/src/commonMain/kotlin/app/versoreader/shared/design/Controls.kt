@@ -255,13 +255,15 @@ fun VersoScreenHeader(
     backLabel: String? = null,
     onBack: (() -> Unit)? = null,
     titleStyle: TextStyle = MaterialTheme.typography.displaySmall,
+    /** A page whose name matters in full wraps and grows instead of cutting it. */
+    titleLines: Int = 1,
     actions: @Composable RowScope.() -> Unit = {},
 ) {
     val screenHeight = LocalWindowInfo.current.containerDpSize.height
     val height = (screenHeight * 0.09f).coerceIn(60.dp, 80.dp)
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         Row(
-            modifier = Modifier.fillMaxWidth().height(height)
+            modifier = Modifier.fillMaxWidth().heightIn(min = height)
                 .padding(horizontal = (Layout.gutter(maxWidth) - 10.dp).coerceAtLeast(0.dp)),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -274,7 +276,7 @@ fun VersoScreenHeader(
                     .padding(start = if (onBack == null) 10.dp else 0.dp)
                     .semantics { heading() },
                 style = titleStyle,
-                maxLines = 1,
+                maxLines = titleLines,
                 overflow = TextOverflow.Ellipsis,
             )
             actions()

@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
@@ -18,7 +17,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
@@ -36,10 +34,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.backhandler.BackHandler
-import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -132,16 +128,9 @@ internal fun ReaderWikipediaSheet(
             val result = visit.result
             val isArticle = visit.page is WikipediaPage.Article
             when {
-                visit.unavailable -> item { WikipediaProblem(tr("wikipedia-unavailable"), actions.onRetry) }
+                visit.unavailable -> item { OnlineProblem(tr("wikipedia-unavailable"), actions.onRetry) }
                 result == null -> item {
-                    Row(
-                        Modifier.padding(vertical = 16.dp).semantics { liveRegion = LiveRegionMode.Polite },
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
-                        Text(tr(if (isArticle) "wikipedia-loading" else "wikipedia-searching"))
-                    }
+                    OnlineProgress(tr(if (isArticle) "wikipedia-loading" else "wikipedia-searching"))
                 }
                 result is WikipediaResult.Article -> {
                     articleItems(
@@ -166,21 +155,30 @@ internal fun ReaderWikipediaSheet(
                 }
                 result is WikipediaResult.NoResult -> {
                     item {
-                        WikipediaMessage(tr("wikipedia-none", mapOf("query" to isolateBidi(wikipedia.query))))
+                        OnlineMessage(tr("wikipedia-none", mapOf("query" to isolateBidi(wikipedia.query))))
                     }
                     suggestionItem(result.suggestion, actions.onSearch)
                 }
                 result is WikipediaResult.Failed -> item {
                     val error = result.error
                     if (error is OnlineError.TooLong) {
-                        WikipediaTooLong(error, visit.shortened, actions.onSearchShortened, onAdjustSelection?.let {
-                            {
-                                actions.onClose()
-                                it()
-                            }
-                        })
+                        OnlineTooLong(
+                            message = tr(
+                                "wikipedia-too-long",
+                                mapOf("length" to error.length.toString(), "limit" to error.limit.toString()),
+                            ),
+                            shortened = visit.shortened,
+                            useLabel = tr("wikipedia-search-shortened"),
+                            onUseShortened = actions.onSearchShortened,
+                            onAdjustSelection = onAdjustSelection?.let {
+                                {
+                                    actions.onClose()
+                                    it()
+                                }
+                            },
+                        )
                     } else {
-                        WikipediaProblem(wikipediaError(error), actions.onRetry.takeIf { result.retryable })
+                        OnlineProblem(wikipediaError(error), actions.onRetry.takeIf { result.retryable })
                     }
                 }
             }
@@ -315,56 +313,9 @@ private fun WikipediaNote(text: String) {
 }
 
 @Composable
-private fun WikipediaMessage(text: String) {
-    Text(
-        text,
-        style = MaterialTheme.typography.bodyLarge,
-        modifier = Modifier.padding(vertical = 12.dp).semantics { liveRegion = LiveRegionMode.Polite },
-    )
-}
-
-@Composable
-private fun WikipediaProblem(text: String, onRetry: (() -> Unit)?) {
-    Column {
-        WikipediaMessage(text)
-        if (onRetry != null) FilledTonalButton(onClick = onRetry) { Text(tr("wikipedia-retry")) }
-    }
-}
-
-/** Nothing was sent: the reader picks the shortened text or selects less. */
-@Composable
-private fun WikipediaTooLong(
-    error: OnlineError.TooLong,
-    shortened: String?,
-    onSearchShortened: () -> Unit,
-    onAdjustSelection: (() -> Unit)?,
-) {
-    Column {
-        WikipediaMessage(
-            tr("wikipedia-too-long", mapOf("length" to error.length.toString(), "limit" to error.limit.toString())),
-        )
-        if (shortened != null) {
-            Text(
-                shortened,
-                style = MaterialTheme.typography.bodyMedium.copy(textDirection = TextDirection.Content),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
-            )
-            FilledTonalButton(onClick = onSearchShortened) { Text(tr("wikipedia-search-shortened")) }
-        }
-        if (onAdjustSelection != null) {
-            TextButton(onClick = onAdjustSelection) { Text(tr("wikipedia-adjust")) }
-        }
-    }
-}
-
-@Composable
-private fun wikipediaError(error: OnlineError): String = when (error) {
-    OnlineError.Offline -> tr("wikipedia-error-offline")
-    OnlineError.Connecting -> tr("wikipedia-error-connecting")
+private fun wikipediaError(error: OnlineError): String = connectionError(error) ?: when (error) {
     OnlineError.Timeout -> tr("wikipedia-error-timeout")
     OnlineError.Unreachable -> tr("wikipedia-error-unreachable")
-    OnlineError.Tls -> tr("wikipedia-error-secure")
     is OnlineError.ServerStatus -> tr("wikipedia-error-status", mapOf("code" to error.code.toString()))
     // Mostly its search being too busy.
     is OnlineError.ServerRefused -> tr("wikipedia-error-busy")

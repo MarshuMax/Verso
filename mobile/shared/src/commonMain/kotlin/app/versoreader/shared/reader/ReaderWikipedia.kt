@@ -7,10 +7,8 @@ import app.versoreader.shared.core.OnlineTool
 import app.versoreader.shared.core.ReaderSession
 import app.versoreader.shared.core.VersoCore
 import app.versoreader.shared.core.WikipediaResult
-import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -79,20 +77,11 @@ internal class ReaderWikipediaController(
 
     private var session: ReaderSession? = null
     private var nextVisit = 0L
-
-    /** Bumped by each request and by cancelling, so an older call's reply is dropped. */
-    private var token = 0L
-    private var job: Job? = null
-
-    /** The core's id of the request on its way; null while the call is going out. */
-    private var requestId: Long? = null
-
-    /** An answer that arrived before its call returned the id. */
-    private var early: OnlineEvent.Wikipedia? = null
+    private val requests = ReaderOnlineRequests<WikipediaResult>(core, scope, OnlineTool.Wikipedia, logDebug)
 
     init {
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
-            core.online.events.collect { if (it is OnlineEvent.Wikipedia) onAnswer(it) }
+            core.online.events.collect { if (it is OnlineEvent.Wikipedia) requests.answer(it.requestId, it.result) }
         }
     }
 
@@ -146,7 +135,7 @@ internal class ReaderWikipediaController(
     fun back(): Boolean {
         val ui = _ui.value ?: return false
         if (ui.visits.size == 1) return false
-        stop()
+        requests.stop()
         _ui.value = ui.copy(visits = ui.visits.dropLast(1))
         return true
     }
@@ -154,7 +143,7 @@ internal class ReaderWikipediaController(
     /** Leaves the tool and returns the text the reader wrote there, if any. */
     fun close(): String? {
         val ui = _ui.value ?: return null
-        stop()
+        requests.stop()
         _ui.value = null
         session = null
         return ui.typed
@@ -172,50 +161,30 @@ internal class ReaderWikipediaController(
 
     /** Asks for the current page. */
     private fun send() {
-        job?.cancel()
-        val mine = ++token
-        requestId = null
-        early = null
         val asking = session
-        job = scope.launch {
-            val id = attempt("asking Wikipedia") {
-                var ui = _ui.value ?: return@launch
+        requests.send(
+            ask = ask@{ current ->
+                var ui = _ui.value ?: return@ask null
                 if (ui.edition == null) {
                     val languages = asking?.onlineLanguages()
                     val editions = core.online.wikipediaEditions()
-                    if (mine != token) return@launch
+                    if (!current()) return@ask null
                     ui = _ui.value?.copy(
                         edition = languages?.wikipedia,
                         bookEdition = languages?.bookWikipedia,
                         editions = editions,
-                    ) ?: return@launch
+                    ) ?: return@ask null
                     _ui.value = ui
                 }
-                val edition = ui.edition ?: return@attempt null
+                val edition = ui.edition ?: return@ask null
                 when (val page = ui.current.page) {
                     is WikipediaPage.Search -> core.online.wikipedia(page.query, edition)
                     is WikipediaPage.Article -> core.online.article(page.title, edition)
                 }
-            }
-            if (mine != token) return@launch
-            if (id == null) {
-                updateCurrent { it.copy(unavailable = true) }
-                return@launch
-            }
-            requestId = id
-            early?.takeIf { it.requestId == id }?.let { show(it.result) }
-            early = null
-        }
-    }
-
-    private fun onAnswer(event: OnlineEvent.Wikipedia) {
-        if (_ui.value == null) return
-        val id = requestId
-        if (id == null) {
-            if (event.requestId >= (early?.requestId ?: 0)) early = event
-        } else if (event.requestId == id) {
-            show(event.result)
-        }
+            },
+            unavailable = { updateCurrent { it.copy(unavailable = true) } },
+            answered = ::show,
+        )
     }
 
     private fun show(result: WikipediaResult) {
@@ -225,7 +194,7 @@ internal class ReaderWikipediaController(
         val visit = ui.current
         val page = visit.page as? WikipediaPage.Search ?: return
         scope.launch {
-            val shortened = attempt("shortening ${error.length} characters") {
+            val shortened = requests.attempt("shortening ${error.length} characters") {
                 core.online.shorten(page.query, OnlineTool.Wikipedia)
             } ?: return@launch
             _ui.update { now ->
@@ -237,24 +206,5 @@ internal class ReaderWikipediaController(
 
     private fun updateCurrent(change: (WikipediaVisit) -> WikipediaVisit) {
         _ui.update { ui -> ui?.copy(visits = ui.visits.dropLast(1) + change(ui.current)) }
-    }
-
-    /** Drops the request on its way; its answer never shows. */
-    private fun stop() {
-        token++
-        job?.cancel()
-        job = null
-        requestId = null
-        early = null
-        scope.launch { attempt("cancelling Wikipedia") { core.online.cancel(OnlineTool.Wikipedia) } }
-    }
-
-    private inline fun <T> attempt(what: String, block: () -> T): T? = try {
-        block()
-    } catch (e: CancellationException) {
-        throw e
-    } catch (e: Throwable) {
-        logDebug("$what failed: $e")
-        null
     }
 }

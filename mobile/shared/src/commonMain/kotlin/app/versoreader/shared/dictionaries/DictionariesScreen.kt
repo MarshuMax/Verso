@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -46,6 +47,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -175,6 +177,7 @@ fun DictionariesScreen(
                     title = tr("dictionaries-page-title"),
                     backLabel = tr("library-back"),
                     onBack = actions.onBack,
+                    titleLines = 2,
                 )
                 LazyColumn(
                     modifier = Modifier.fillMaxWidth().weight(1f),
@@ -679,44 +682,47 @@ private fun TranslationSettings(
     }
     if (picking) {
         LanguagePickerSheet(
-            languages = languages,
+            title = tr("dictionaries-translation-into"),
+            languages = languages.map { it.code to it.name },
             selected = target,
             onSelect = {
                 picking = false
-                actions.onTranslateLanguage(it)
+                it?.let(actions.onTranslateLanguage)
             },
             onDismiss = { picking = false },
         )
     }
 }
 
-/** The language to translate into, as a scrollable list so a long catalog stays usable. */
+/** A language to pick, as a scrollable list so a long catalog stays usable. A null code is automatic. */
 @Composable
-private fun LanguagePickerSheet(
-    languages: List<OnlineLanguage>,
+internal fun LanguagePickerSheet(
+    title: String,
+    languages: List<Pair<String?, String>>,
     selected: String?,
-    onSelect: (String) -> Unit,
+    onSelect: (String?) -> Unit,
     onDismiss: () -> Unit,
 ) {
     VersoSheet(
-        title = tr("dictionaries-translation-into"),
+        title = title,
         closeLabel = tr("common-close"),
         onDismiss = onDismiss,
         scrolls = false,
     ) {
-        LazyColumn(Modifier.fillMaxWidth()) {
-            items(languages, key = { it.code }) { language ->
-                val chosen = language.code == selected
+        val chosenAt = languages.indexOfFirst { it.first == selected }
+        LazyColumn(Modifier.fillMaxWidth(), state = rememberLazyListState((chosenAt - 2).coerceAtLeast(0))) {
+            items(languages) { (code, name) ->
+                val chosen = code == selected
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(min = Layout.touchTarget)
-                        .selectable(selected = chosen, onClick = { onSelect(language.code) }),
+                        .selectable(selected = chosen, role = Role.RadioButton, onClick = { onSelect(code) }),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    RadioButton(selected = chosen, onClick = { onSelect(language.code) })
+                    RadioButton(selected = chosen, onClick = null)
                     Text(
-                        language.name,
+                        name,
                         style = MaterialTheme.typography.titleMedium,
                         modifier = Modifier.padding(start = 8.dp, top = 10.dp, bottom = 10.dp),
                     )
@@ -738,7 +744,15 @@ private fun DeepLKeySheet(
     onDismiss: () -> Unit,
 ) {
     var key by remember { mutableStateOf("") }
-    val submit = { if (key.isNotBlank()) onSave(key) }
+    // The reason was about the text as it was saved, not what is typed since.
+    var edited by remember { mutableStateOf(false) }
+    val shown = error.takeUnless { edited }
+    val submit = {
+        if (key.isNotBlank()) {
+            edited = false
+            onSave(key)
+        }
+    }
     VersoSheet(
         title = tr(if (replacing) "dictionaries-translation-replace" else "dictionaries-translation-add"),
         closeLabel = tr("common-close"),
@@ -746,7 +760,10 @@ private fun DeepLKeySheet(
     ) {
         OutlinedTextField(
             value = key,
-            onValueChange = { key = it },
+            onValueChange = {
+                edited = edited || it != key
+                key = it
+            },
             modifier = Modifier.fillMaxWidth(),
             singleLine = true,
             placeholder = { Text(tr("dictionaries-translation-key")) },
@@ -757,15 +774,15 @@ private fun DeepLKeySheet(
                 imeAction = ImeAction.Done,
             ),
             keyboardActions = KeyboardActions(onDone = { submit() }),
-            isError = error != null,
-            supportingText = error?.let { refused -> { Text(deepLKeyErrorText(refused)) } },
+            isError = shown != null,
+            supportingText = shown?.let { refused -> { Text(deepLKeyErrorText(refused)) } },
         )
         Text(
             text = tr("dictionaries-translation-privacy"),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        if (error != null && replacing) {
+        if (shown != null && replacing) {
             Text(
                 text = tr("dictionaries-translation-error-keeps-old"),
                 style = MaterialTheme.typography.bodySmall,

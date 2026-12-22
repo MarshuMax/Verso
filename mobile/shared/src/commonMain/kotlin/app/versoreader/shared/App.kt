@@ -104,6 +104,7 @@ import app.versoreader.shared.notes.ScopedNotesScreen
 import app.versoreader.shared.reader.FooterTarget
 import app.versoreader.shared.reader.LinkOpener
 import app.versoreader.shared.reader.LookupActions
+import app.versoreader.shared.reader.TranslationActions
 import app.versoreader.shared.reader.WikipediaActions
 import app.versoreader.shared.reader.PageDecoder
 import app.versoreader.shared.reader.ReaderActions
@@ -314,6 +315,7 @@ fun App(
                     val readerState by readerViewModel.state.collectAsState()
                     val annotationState by readerViewModel.annotations.collectAsState()
                     val wikipediaState by readerViewModel.wikipedia.collectAsState()
+                    val translationState by readerViewModel.translation.collectAsState()
                     val settingsState by settingsViewModel.state.collectAsState()
                     val settingsNotice by settingsViewModel.notice.collectAsState()
                     val phoneSettings by settingsViewModel.settings.collectAsState()
@@ -520,6 +522,22 @@ fun App(
                                     onOpenInBrowser = readerViewModel::openWikipediaInBrowser,
                                     onBack = readerViewModel::lookupBack,
                                     onClose = readerViewModel::closeWikipedia,
+                                ),
+                                onTranslate = { readerViewModel.openTranslation(language.effective) },
+                                translation = TranslationActions(
+                                    onText = readerViewModel::editTranslation,
+                                    onTranslate = readerViewModel::translate,
+                                    onTranslateShortened = readerViewModel::translateShortened,
+                                    onRetry = readerViewModel::retryTranslation,
+                                    onRestore = readerViewModel::restoreTranslationText,
+                                    onSource = readerViewModel::chooseTranslationSource,
+                                    onTarget = readerViewModel::chooseTranslationTarget,
+                                    onProvider = readerViewModel::chooseTranslationProvider,
+                                    onSettings = {
+                                        readerViewModel.manageDictionaries()
+                                        dictionariesViewModel.open()
+                                    },
+                                    onClose = readerViewModel::closeTranslation,
                                 ),
                             ),
                             onLookupHighlight = readerViewModel::highlightLookup,
@@ -863,6 +881,7 @@ fun App(
                                             display = readerDisplay,
                                             limits = readerLimits,
                                             wikipedia = wikipediaState,
+                                            translation = translationState,
                                         )
                                     }
                                     Destination.Dictionaries ->
