@@ -529,93 +529,96 @@ private fun ContentsTabContent(
     val fadeMs = motionMillis(reducedMotion, SHORT_MS)
     val shiftMs = motionMillis(reducedMotion, STANDARD_MS)
     val pending = contents == null || contents.pending
-    if (exclusionError != null) {
-        val spec = readerExclusionSpec(exclusionError)
-        Text(
-            text = if (spec.args.isEmpty()) tr(spec.id) else tr(spec.id, spec.args),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.error,
-            modifier = Modifier.padding(bottom = 8.dp),
-        )
-    }
-    if (pending) {
-        Text(
-            text = tr("reader-contents-loading"),
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(bottom = 8.dp),
-        )
-        LinearProgressIndicator(modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp))
-    }
-    if (entries.isEmpty()) {
-        if (!pending) {
+    // One root: the swap stacks what it is given, and a notice would cover the rows.
+    Column(modifier = Modifier.fillMaxWidth()) {
+        if (exclusionError != null) {
+            val spec = readerExclusionSpec(exclusionError)
             Text(
-                text = tr("reader-contents-empty"),
-                style = MaterialTheme.typography.bodyLarge,
+                text = if (spec.args.isEmpty()) tr(spec.id) else tr(spec.id, spec.args),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
+                modifier = Modifier.padding(bottom = 8.dp),
+            )
+        }
+        if (pending) {
+            Text(
+                text = tr("reader-contents-loading"),
+                style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(vertical = 24.dp),
+                modifier = Modifier.padding(bottom = 8.dp),
             )
+            LinearProgressIndicator(modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp))
         }
-    } else {
-        // Every row takes it, or the ones without would jump ahead of the rest.
-        fun LazyItemScope.moving(): Modifier = if (rowMotion) {
-            Modifier.animateItem(
-                fadeInSpec = tween(fadeMs),
-                placementSpec = tween(shiftMs),
-                fadeOutSpec = tween(fadeMs),
-            )
+        if (entries.isEmpty()) {
+            if (!pending) {
+                Text(
+                    text = tr("reader-contents-empty"),
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(vertical = 24.dp),
+                )
+            }
         } else {
-            Modifier
-        }
-        LazyColumn(
-            state = listState,
-            // The sheet's height follows a fold, and the leaving rows are clipped
-            // to it rather than drawn over the note below.
-            modifier = Modifier.fillMaxWidth()
-                .then(if (rowMotion) Modifier.animateContentSize(tween(shiftMs)) else Modifier)
-                .heightIn(max = 480.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-            items(visibleContentsRows(entries, expanded), key = { it }) { index ->
-                val entry = entries[index]
-                Column(modifier = moving()) {
-                    if (entry.parent == null) {
-                        HorizontalDivider(
-                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
+            // Every row takes it, or the ones without would jump ahead of the rest.
+            fun LazyItemScope.moving(): Modifier = if (rowMotion) {
+                Modifier.animateItem(
+                    fadeInSpec = tween(fadeMs),
+                    placementSpec = tween(shiftMs),
+                    fadeOutSpec = tween(fadeMs),
+                )
+            } else {
+                Modifier
+            }
+            LazyColumn(
+                state = listState,
+                // The sheet's height follows a fold, and the leaving rows are clipped
+                // to it rather than drawn over the note below.
+                modifier = Modifier.fillMaxWidth()
+                    .then(if (rowMotion) Modifier.animateContentSize(tween(shiftMs)) else Modifier)
+                    .heightIn(max = 480.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                items(visibleContentsRows(entries, expanded), key = { it }) { index ->
+                    val entry = entries[index]
+                    Column(modifier = moving()) {
+                        if (entry.parent == null) {
+                            HorizontalDivider(
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
+                            )
+                        }
+                        ContentsEntryRow(
+                            entry = entry,
+                            depth = contentsDepth(entries, index),
+                            open = index in expanded,
+                            current = index == currentIndex,
+                            currentInside = currentIndex != null && contentsInside(entries, index, currentIndex),
+                            muted = !contentsRowCounted(entries, index),
+                            canExclude = contentsOffersExclusions(contents, fixed),
+                            onEntry = onEntry,
+                            onGroup = { onGroup(index) },
+                            onLeftOut = onLeftOut,
                         )
                     }
-                    ContentsEntryRow(
-                        entry = entry,
-                        depth = contentsDepth(entries, index),
-                        open = index in expanded,
-                        current = index == currentIndex,
-                        currentInside = currentIndex != null && contentsInside(entries, index, currentIndex),
-                        muted = !contentsRowCounted(entries, index),
-                        canExclude = contentsOffersExclusions(contents, fixed),
-                        onEntry = onEntry,
-                        onGroup = { onGroup(index) },
-                        onLeftOut = onLeftOut,
-                    )
                 }
-            }
-            if (contentsShowsNotesSwitch(contents, fixed)) {
-                item(key = "notes-switch") {
-                    Box(moving()) {
-                        ContentsNotesSwitch(
-                            checked = contents?.hideNotes == true,
-                            onCheckedChange = onHideNotes,
-                        )
+                if (contentsShowsNotesSwitch(contents, fixed)) {
+                    item(key = "notes-switch") {
+                        Box(moving()) {
+                            ContentsNotesSwitch(
+                                checked = contents?.hideNotes == true,
+                                onCheckedChange = onHideNotes,
+                            )
+                        }
                     }
                 }
-            }
-            if (!fixed) {
-                item(key = "counted") {
-                    Text(
-                        text = tr("reader-contents-counted", (contents?.mainPages ?: 0).toLong()),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = moving().padding(start = 8.dp, end = 8.dp, top = 10.dp, bottom = 6.dp),
-                    )
+                if (!fixed) {
+                    item(key = "counted") {
+                        Text(
+                            text = tr("reader-contents-counted", (contents?.mainPages ?: 0).toLong()),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = moving().padding(start = 8.dp, end = 8.dp, top = 10.dp, bottom = 6.dp),
+                        )
+                    }
                 }
             }
         }

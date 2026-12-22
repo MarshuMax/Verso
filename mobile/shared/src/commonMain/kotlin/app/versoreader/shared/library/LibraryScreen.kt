@@ -307,7 +307,8 @@ fun LibraryScreen(
                                 state = pagerState,
                                 browse = shown.browse,
                                 userScrollEnabled = canSwipe && !shown.selectionActive,
-                                onBrowseSettled = onBrowseSwipe,
+                                // A swipe still settling when search opens would switch tabs and close it.
+                                onBrowseSettled = { if (target == surface) onBrowseSwipe(it) },
                             ) { pageBrowse ->
                                 pageContent(shown.pageState(pageBrowse), pageBrowse == shown.browse)
                             }

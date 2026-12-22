@@ -293,7 +293,7 @@ class LinkedFolderProbe {
         val library = app.library()
         until("library") { library.drain().firstOrNull { it is LibraryEvent.Snapshot } }
         val before = bytesIn(root)
-        val screen = ReaderScreen(1080u, 2200u, 440u)
+        val screen = ReaderScreen(1080u, 2200u, 440u, headerOutside = false)
         val names = entries.keys.filter { !it.endsWith(".png") }
         val read = StringBuilder()
         for (path in names) {
@@ -353,7 +353,7 @@ class LinkedFolderProbe {
         until("library") { library.drain().firstOrNull { it is LibraryEvent.Snapshot && !it.snapshot.partial } }
         for (line in File(root, "read.tsv").readLines()) {
             val (name, id, page) = line.split('\t')
-            val session = app.openReader(id, ReaderScreen(1080u, 2200u, 440u), false)
+            val session = app.openReader(id, ReaderScreen(1080u, 2200u, 440u, headerOutside = false), false)
             if (name == args.getString("changed")) {
                 val failed = until("refusal") { session.drain().firstNotNullOfOrNull { it as? ReaderEvent.OpenFailed } }
                 check(failed.reason == ReaderFailure.LINKED_CHANGED) { "$name: $failed" }
