@@ -7,7 +7,8 @@
 //!
 //! Otherwise the finished book's own folder (never its subfolders) offers an
 //! unread book in Series order, from just after the finished book round the
-//! end. Finished and did-not-finish books are left out, and a numbered book's
+//! end. Finished and did-not-finish books are left out, as are other copies of
+//! the finished book (its title and an author of it), and a numbered book's
 //! earlier volumes must never read as something new.
 //!
 //! A book is offered only when it can be read: available, without an error and
@@ -117,6 +118,16 @@ pub fn next_book<'a>(index: &'a LibraryIndex, finished: &Book, state_of: impl Fn
             book.id != finished.id && same_series(book) && number_of(book).is_some_and(|other| other > number.unwrap())
         });
 
+    // The same book as another file, such as a PDF beside the EPUB. Without an
+    // author a title alone is too little to tell.
+    let title = super::squash(&super::search::fold(finished.metadata.title.trim()));
+    let copy = |book: &Book| -> bool {
+        !title.is_empty()
+            && !authors.is_empty()
+            && super::squash(&super::search::fold(book.metadata.title.trim())) == title
+            && same_author(book)
+    };
+
     // Else an unread book in the same folder, from just after this one round.
     let Some(folder) = folder_of(&finished.path) else {
         return Offer { book: None, kind: None, ended };
@@ -127,6 +138,7 @@ pub fn next_book<'a>(index: &'a LibraryIndex, finished: &Book, state_of: impl Fn
             || folder_of(&book.path).as_deref() != Some(folder.as_path())
             || !offerable(book)
             || (number.is_some() && same_series(book))
+            || copy(book)
         {
             continue;
         }
@@ -375,6 +387,25 @@ mod tests {
             &[],
             0,
             (Some(2), Some(Kind::Folder), true),
+        );
+
+        // Nor is another copy of it; the same title by someone else, or with no
+        // author to compare, is another book.
+        check(
+            vec![
+                book(0, "a", "Emma", "Jane Austen", "", ""),
+                book(1, "a", "EMMA", "Jane Austen", "", ""),
+                book(2, "a", "Emma", "B", "", ""),
+            ],
+            &[],
+            0,
+            (Some(2), Some(Kind::Folder), false),
+        );
+        check(
+            vec![book(0, "a", "Untitled", "", "", ""), book(1, "a", "Untitled", "", "", "")],
+            &[],
+            0,
+            (Some(1), Some(Kind::Folder), false),
         );
 
         // The finished book itself is never offered.
