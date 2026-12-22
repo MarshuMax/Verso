@@ -2422,10 +2422,10 @@ class ReaderViewModelTest {
         viewModel.showLookupDictionary("Beta")
         core.lookupResults.emit(lookupResult(1, "boats", "Beta"))
         advanceUntilIdle()
-        viewModel.showLookupDetails(true)
+        viewModel.setLookupFull(true)
         viewModel.lookupText("water")
         advanceUntilIdle()
-        viewModel.editLookup()
+        viewModel.editLookup(true)
         viewModel.lookupText("  salt   water ")
         advanceUntilIdle()
         val lookup = { viewModel.state.value.lookup }
@@ -2434,6 +2434,10 @@ class ReaderViewModelTest {
         assertEquals(listOf("boats"), core.selectedLookups, "only the held word brings its phrase")
         assertEquals("boats", viewModel.annotations.value.selection?.text)
 
+        viewModel.editLookup(true)
+        viewModel.onSystemBack()
+        assertFalse(lookup()!!.editing)
+        assertEquals("salt water", lookup()?.query, "the keyboard goes first")
         viewModel.onSystemBack()
         assertEquals("water", lookup()?.query)
         viewModel.onSystemBack()
@@ -2445,9 +2449,9 @@ class ReaderViewModelTest {
         advanceUntilIdle()
         assertEquals(listOf("Beta"), core.shownDictionaries, "and the dictionary picked for it opens again")
         assertEquals("Beta", lookup()?.result?.dictionary?.id)
-        assertTrue(lookup()!!.details)
+        assertTrue(lookup()!!.full, "following, typing and going back keep the height")
         viewModel.onSystemBack()
-        assertFalse(lookup()!!.details, "the details close before the card")
+        assertFalse(lookup()!!.full, "the full height goes before the card")
 
         viewModel.lookupText("boat")
         viewModel.lookupText("ship")
@@ -2459,6 +2463,18 @@ class ReaderViewModelTest {
         viewModel.noteLookup()
         val target = viewModel.annotations.value.noteEditor?.target as ReaderNoteTarget.NewHighlight
         assertEquals("boats", target.quotation, "Note keeps the selected text")
+
+        viewModel.cancelNote()
+        session.showSelection(selection("gull"))
+        advanceUntilIdle()
+        viewModel.lookupSelection()
+        viewModel.setLookupFull(true)
+        session.showSelection(selection("tern"))
+        advanceUntilIdle()
+        viewModel.lookupSelection()
+        assertFalse(lookup()!!.full, "a new word starts at the normal height")
+        viewModel.onSystemBack()
+        assertNull(lookup())
         viewModel.viewModelScope.cancel()
     }
 

@@ -512,7 +512,7 @@ fun App(
                                 onEdit = readerViewModel::editLookup,
                                 onRestore = readerViewModel::restoreLookup,
                                 onBack = readerViewModel::lookupBack,
-                                onDetails = readerViewModel::showLookupDetails,
+                                onFull = readerViewModel::setLookupFull,
                                 onGroup = readerViewModel::chooseLookupGroup,
                                 onOpenDictionaries = {
                                     readerViewModel.manageDictionaries()

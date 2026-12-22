@@ -1099,7 +1099,6 @@ private fun ReaderScreenBody(
                     else -> LookupTool.Dictionary
                 },
             )
-            if (lookup.details) ReaderLookupSheet(lookup, large, actions.lookup)
             if (wikipedia != null) {
                 ReaderWikipediaSheet(
                     wikipedia = wikipedia,

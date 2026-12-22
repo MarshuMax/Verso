@@ -515,7 +515,8 @@ translate-error-unreadable = Couldn’t read the translation.
 lookup-edit = Look up another word than “{ $query }”
 lookup-search = Look up
 lookup-restore = Restore selected text
-lookup-details = Details
+lookup-height-full = Full height
+lookup-height-normal = Normal height
 lookup-details-count =
     { $count ->
         [one] { $count } dictionary

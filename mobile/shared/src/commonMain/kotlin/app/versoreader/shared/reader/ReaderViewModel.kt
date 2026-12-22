@@ -1115,7 +1115,7 @@ class ReaderViewModel(
         runLookup()
     }
 
-    /** Back on the card: the field, the entry before, the details and then the card itself. */
+    /** Back on the card: the field, the entry before, the normal height and then the card itself. */
     fun lookupBack() {
         val lookup = _state.value.lookup ?: return
         if (wikipedia.value != null) {
@@ -1128,13 +1128,14 @@ class ReaderViewModel(
         if (previous.visits !== lookup.visits) runLookup()
     }
 
-    fun editLookup() {
-        _state.value.lookup?.let { setLookup(it.copy(editing = true)) }
+    /** Opens or closes the field over the card's word. */
+    fun editLookup(open: Boolean) {
+        _state.value.lookup?.let { setLookup(it.copy(editing = open)) }
     }
 
-    /** Opens or closes the full entry over the card. */
-    fun showLookupDetails(open: Boolean) {
-        _state.value.lookup?.let { setLookup(it.copy(details = open, editing = false)) }
+    /** The reader gave the card its full or its normal height. */
+    fun setLookupFull(full: Boolean) {
+        _state.value.lookup?.let { setLookup(it.copy(full = full)) }
     }
 
     /** Chooses the group this book looks up in, null for its language's, and looks the word up in it. */

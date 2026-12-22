@@ -11,6 +11,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import kotlinx.coroutines.test.runTest
 
 class ReaderLookupTest {
     private fun found(
@@ -55,6 +56,36 @@ class ReaderLookupTest {
         assertEquals(LookupPlace(above = true, maxHeight = 300), place(DefinitionPosition.Above, 300, 340))
         assertEquals(LookupPlace(above = false, maxHeight = 600), place(DefinitionPosition.Above, 100, 140), "no room above")
         assertEquals(LookupPlace(above = false, maxHeight = 250), place(automatic, 0, 1000), "a whole page selected")
+    }
+
+    @Test
+    fun aDragAndAFollowedEntryKeepTheHeightOnEitherSide() = runTest {
+        for (above in listOf(true, false)) {
+            val top = if (above) 700 else 100
+            val place = lookupPlace(DefinitionPosition.Automatic, top, top + 40, 1000, 250)
+            assertEquals(above, place.above)
+            val height = LookupHeight(full = false)
+            fun range() = height.range(place.maxHeight, 1000)
+            assertEquals(0..600, range())
+            height.measured(300)
+
+            height.drag(100f)
+            assertEquals(400..600, range(), "the edge follows the finger")
+            assertFalse(height.endsFull(velocity = 0f, fling = 1000f))
+            assertTrue(height.endsFull(velocity = 1000f, fling = 1000f))
+            height.drag(450f)
+            assertEquals(850..850, range())
+            assertTrue(height.endsFull(velocity = 0f, fling = 1000f))
+            height.settle(full = true, durationMs = 0)
+            assertEquals(1000..1000, range())
+            height.measured(1000)
+
+            val followed = ReaderLookupUi(listOf(LookupVisit("cat")), full = true).visit("dog")
+            assertTrue(followed.full)
+            assertEquals(1000..1000, range(), "a shorter entry changes nothing")
+            height.settle(full = false, durationMs = 0)
+            assertEquals(0..600, range())
+        }
     }
 
     @Test

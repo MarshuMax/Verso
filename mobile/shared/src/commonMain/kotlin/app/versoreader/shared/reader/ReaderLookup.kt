@@ -3,6 +3,7 @@ package app.versoreader.shared.reader
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -10,18 +11,20 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -33,7 +36,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -53,12 +55,11 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
-import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
@@ -87,12 +88,16 @@ import app.versoreader.shared.core.LookupDictionary
 import app.versoreader.shared.core.LookupError
 import app.versoreader.shared.core.LookupResult
 import app.versoreader.shared.core.LookupState
+import app.versoreader.shared.design.VersoFilterChip
+import app.versoreader.shared.design.VersoRow
 import app.versoreader.shared.design.highlightSwatch
 import app.versoreader.shared.design.readingFont
+import app.versoreader.shared.dictionaries.BookGroupDialog
+import app.versoreader.shared.dictionaries.BookGroupOption
 import app.versoreader.shared.i18n.isolateBidi
 import app.versoreader.shared.i18n.tr
-import app.versoreader.shared.design.VersoIcons as DesignIcons
 import app.versoreader.shared.ui.VersoIcons
+import app.versoreader.shared.design.VersoIcons as DesignIcons
 
 /** One entry of the card's history: the text looked up, the dictionary picked for it and its answer. */
 data class LookupVisit(
@@ -124,8 +129,8 @@ data class ReaderLookupUi(
     val visits: List<LookupVisit>,
     /** The word is being typed over on the card. */
     val editing: Boolean = false,
-    /** The full entry is open over the card. */
-    val details: Boolean = false,
+    /** The card has its full height, which shows the full entry. */
+    val full: Boolean = false,
     /** The group chosen for this book; null while its language decides. */
     val groupId: String? = null,
     /** The language to translate this selection from, when chosen by hand. */
@@ -162,11 +167,11 @@ data class ReaderLookupUi(
 
     fun restored(): ReaderLookupUi = copy(visits = visits.take(1), editing = false)
 
-    /** One Back: out of the field, to the entry before, out of the details; null closes the card. */
+    /** One Back: out of the field, to the entry before, to the normal height; null closes the card. */
     fun back(): ReaderLookupUi? = when {
         editing -> copy(editing = false)
         visits.size > 1 -> copy(visits = visits.dropLast(1))
-        details -> copy(details = false)
+        full -> copy(full = false)
         else -> null
     }
 
@@ -195,47 +200,14 @@ internal fun lookupTitle(query: String, result: LookupResult?): Pair<String, Str
     return word to asked.takeUnless { it.equals(word, ignoreCase = true) }
 }
 
-/** The page edge the card sits at, and the most height it takes there. */
-internal data class LookupPlace(val above: Boolean, val maxHeight: Int)
-
-/**
- * Places the card in a page [height] tall whose selection covers [top] to
- * [bottom]. A chosen side with less room than [minHeight], which a card needs
- * to be of use, gives way to the roomier one, so the card covers the selection
- * only when neither side has that much.
- */
-internal fun lookupPlace(
-    position: DefinitionPosition,
-    top: Int,
-    bottom: Int,
-    height: Int,
-    minHeight: Int,
-): LookupPlace {
-    val below = height - bottom
-    val above = when (position) {
-        DefinitionPosition.Above if top >= minHeight -> true
-        DefinitionPosition.Below if below >= minHeight -> false
-        else -> top > below
-    }
-    val room = if (above) top else below
-    return LookupPlace(above, room.coerceAtMost(height * 3 / 5).coerceAtLeast(minHeight).coerceAtMost(height))
-}
-
-/** The tools the card offers for its word. */
-internal enum class LookupTool(val label: String) {
-    Dictionary("lookup-title"),
-    Wikipedia("wikipedia-title"),
-    Translate("translate-title"),
-}
-
-/** What the card, its details and its online tools ask of the reader. */
+/** What the card and its online tools ask of the reader. */
 class LookupActions(
     val onDictionary: (String) -> Unit,
     val onLookup: (String) -> Unit,
-    val onEdit: () -> Unit,
+    val onEdit: (Boolean) -> Unit,
     val onRestore: () -> Unit,
     val onBack: () -> Unit,
-    val onDetails: (Boolean) -> Unit,
+    val onFull: (Boolean) -> Unit,
     val onGroup: (String?) -> Unit,
     val onOpenDictionaries: () -> Unit,
     val onClose: () -> Unit,
@@ -246,7 +218,6 @@ class LookupActions(
 )
 
 /** The definition beside the selection, with the actions on the selected text under it. */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun ReaderLookupCard(
     lookup: ReaderLookupUi,
@@ -262,7 +233,6 @@ internal fun ReaderLookupCard(
 ) {
     val density = LocalDensity.current
     val height = viewport.top + viewport.screen.height + viewport.bottom
-    val canSave = annotations.selection?.canSave == true
     // A new layout drops the selection; the card stays where it was.
     var span by remember { mutableStateOf(viewport.top to viewport.top) }
     annotations.selection?.rects?.takeIf { it.isNotEmpty() }?.let { rects ->
@@ -274,98 +244,194 @@ internal fun ReaderLookupCard(
         val least = (300 * density.fontScale.coerceIn(1f, 1.5f)).dp.roundToPx()
         lookupPlace(position, span.first - handles, span.second + handles, height, least)
     }
-    val pane = tr("lookup-title")
-    Box(Modifier.fillMaxSize().imePadding()) {
-        Surface(
+    val definition = lookupListState(lookup)
+    LookupSurface(
+        place = place,
+        viewport = viewport,
+        full = lookup.full,
+        onFull = lookupActions.onFull,
+        top = {
+            LookupTabs(
+                selected = tool,
+                full = lookup.full,
+                above = place.above,
+                onTab = {
+                    when (it) {
+                        LookupTool.Dictionary -> Unit
+                        LookupTool.Wikipedia -> lookupActions.onWikipedia()
+                        LookupTool.Translate -> lookupActions.onTranslate()
+                    }
+                },
+                actions = lookupActions,
+            )
+        },
+        body = { LookupDefinition(lookup, definition, large, lookupActions) },
+        bottom = { SelectionActions(annotations, highlightColor, actions) },
+    )
+}
+
+/** The entry: its word, and at the full height every dictionary that has it, the book's group and Manage. */
+@Composable
+private fun LookupDefinition(lookup: ReaderLookupUi, list: LazyListState, large: Boolean, actions: LookupActions) {
+    var choosingGroup by rememberSaveable { mutableStateOf(false) }
+    val sets = lookup.result?.sets.orEmpty()
+    val style = definitionStyle(MaterialTheme.typography.bodyMedium, large)
+    Column {
+        if (lookup.editing) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                LookupField(lookup.query, actions.onLookup, Modifier.weight(1f), focused = true)
+                IconButton(onClick = { actions.onEdit(false) }) {
+                    Icon(VersoIcons.Close, contentDescription = tr("common-cancel"))
+                }
+            }
+            CloseWithKeyboard { actions.onEdit(false) }
+        } else {
+            LookupHeader(lookup, actions)
+        }
+        if (lookup.full) {
+            if (lookup.visits.size > 1) {
+                TextButton(onClick = actions.onBack) {
+                    Icon(DesignIcons.Back, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Text(tr("lookup-previous"), Modifier.padding(start = 8.dp))
+                }
+            }
+            LookupDictionaries(lookup, actions.onDictionary)
+        }
+        LazyColumn(
+            state = list,
             modifier = Modifier
-                .align(if (place.above) Alignment.TopCenter else Alignment.BottomCenter)
-                .widthIn(max = 640.dp)
                 .fillMaxWidth()
-                .heightIn(max = with(density) { place.maxHeight.toDp() })
-                .semantics { paneTitle = pane }
-                .blockPointerInput(),
-            shape = if (place.above) {
-                RoundedCornerShape(bottomStart = 22.dp, bottomEnd = 22.dp)
-            } else {
-                RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp)
-            },
-            color = MaterialTheme.colorScheme.surface,
-            shadowElevation = 12.dp,
+                .weight(1f, fill = false)
+                .padding(vertical = 4.dp)
+                .semantics { liveRegion = LiveRegionMode.Polite },
         ) {
-            val direction = LocalLayoutDirection.current
-            Column(
-                Modifier.padding(
-                    start = with(density) { viewport.startInset(direction).toDp() } + 16.dp,
-                    end = with(density) { viewport.endInset(direction).toDp() } + 16.dp,
-                    top = (if (place.above) with(density) { viewport.top.toDp() } else 0.dp) + 8.dp,
-                    bottom = (if (place.above) 0.dp else with(density) { viewport.bottom.toDp() }) + 6.dp,
-                ),
-            ) {
-                LookupTools(tool, lookupActions)
-                if (lookup.editing) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        LookupField(lookup.query, lookupActions.onLookup, Modifier.weight(1f), focused = true)
-                        IconButton(onClick = lookupActions.onBack) {
-                            Icon(VersoIcons.Close, contentDescription = tr("common-cancel"))
-                        }
-                    }
-                } else {
-                    LookupHeader(lookup, lookupActions)
-                }
-                val bodyStyle = definitionStyle(MaterialTheme.typography.bodyMedium, large)
-                LazyColumn(
-                    state = lookupListState(lookup),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f, fill = false)
-                        .padding(vertical = 4.dp)
-                        .semantics { liveRegion = LiveRegionMode.Polite },
-                ) {
-                    lookupItems(lookup, bodyStyle, lookupActions.onLookup, lookupActions.onOpenDictionaries)
-                }
-                HorizontalDivider(Modifier.padding(vertical = 8.dp), color = MaterialTheme.colorScheme.outlineVariant)
-                FlowRow(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    // Sharing the width would cut large text off, so there each takes its own.
-                    val share = if (density.fontScale > 1.3f) Modifier else Modifier.weight(1f)
-                    LookupAction(
-                        label = tr("reader-selection-highlight"),
-                        enabled = canSave,
-                        onClick = actions.onLookupHighlight,
-                        onLongClick = actions.onSelectionHighlightHold,
-                        onLongClickLabel = tr("reader-selection-highlight-hold"),
-                        modifier = share,
-                        filled = true,
-                    ) {
-                        Box(Modifier.size(16.dp).background(highlightSwatch(highlightColor), CircleShape))
-                    }
-                    LookupAction(
-                        label = tr("reader-selection-note"),
-                        enabled = canSave,
-                        onClick = actions.onLookupNote,
-                        modifier = share,
-                        filled = true,
-                    ) {
-                        Icon(DesignIcons.Pencil, contentDescription = null, modifier = Modifier.size(18.dp))
-                    }
-                    IconButton(onClick = actions.onSelectionAdjustMenu, enabled = annotations.selection != null) {
-                        Icon(DesignIcons.More, contentDescription = tr("reader-selection-adjust"))
+            lookupItems(
+                lookup,
+                style,
+                actions.onLookup,
+                // At the full height the row below opens them.
+                actions.onOpenDictionaries.takeUnless { lookup.full },
+            )
+            if (lookup.full) {
+                // With only the main list there is nothing to choose.
+                if (sets.size > 1) {
+                    item(key = "group") {
+                        VersoRow(
+                            title = tr("dictionaries-book-group"),
+                            hint = sets.firstOrNull { it.id == lookup.groupId }?.name
+                                ?: tr("dictionaries-book-group-auto"),
+                        ) { choosingGroup = true }
                     }
                 }
-                FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceAround) {
-                    LookupAction(tr("reader-action-copy"), actions.onSelectionCopy)
-                    LookupAction(tr("reader-selection-search"), actions.onSelectionSearch)
-                    LookupAction(tr("reader-action-share"), actions.onSelectionShare)
+                item(key = "manage") {
+                    VersoRow(
+                        title = tr("lookup-manage-dictionaries"),
+                        icon = DesignIcons.Settings,
+                        onClick = actions.onOpenDictionaries,
+                    )
                 }
             }
         }
     }
+    if (choosingGroup) {
+        BookGroupDialog(
+            groups = sets.map { BookGroupOption(it.id, it.name) },
+            chosen = lookup.groupId,
+            onChoose = {
+                choosingGroup = false
+                actions.onGroup(it)
+            },
+            onDismiss = { choosingGroup = false },
+        )
+    }
 }
 
-/** The word, which opens for typing, the way back to the selected text, and the full entry. */
+/** Android's Back hides the keyboard itself, so the field it was for closes with it. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun CloseWithKeyboard(onClose: () -> Unit) {
+    val keyboard = WindowInsets.isImeVisible
+    // Leaving the app hides it too, and the reader comes back to the field.
+    val inFront = LocalWindowInfo.current.isWindowFocused
+    var shown by remember { mutableStateOf(false) }
+    LaunchedEffect(keyboard, inFront) {
+        if (keyboard) shown = true else if (shown && inFront) onClose()
+    }
+}
+
+/** A chip for each dictionary that has the word. */
+@Composable
+private fun LookupDictionaries(lookup: ReaderLookupUi, onDictionary: (String) -> Unit) {
+    val matches = lookup.result?.matches.orEmpty()
+    if (matches.size < 2) return
+    val shown = lookup.result?.dictionary?.id ?: lookup.current.dictionaryId
+    Row(
+        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(vertical = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        matches.forEach { match ->
+            val selected = match.dictionaryId == shown
+            val reveal = remember { BringIntoViewRequester() }
+            LaunchedEffect(selected) { if (selected) reveal.bringIntoView() }
+            VersoFilterChip(
+                label = match.dictionaryName,
+                selected = selected,
+                modifier = Modifier.bringIntoViewRequester(reveal),
+            ) { onDictionary(match.dictionaryId) }
+        }
+    }
+}
+
+/** What can be done with the text selected on the page, under every tool. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SelectionActions(annotations: ReaderAnnotationUi, highlightColor: HighlightColor, actions: ReaderActions) {
+    val canSave = annotations.selection?.canSave == true
+    HorizontalDivider(Modifier.padding(vertical = 8.dp), color = MaterialTheme.colorScheme.outlineVariant)
+    FlowRow(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        // Sharing the width would cut large text off, so there each takes its own.
+        val share = if (LocalDensity.current.fontScale > 1.3f) Modifier else Modifier.weight(1f)
+        LookupAction(
+            label = tr("reader-selection-highlight"),
+            enabled = canSave,
+            onClick = actions.onLookupHighlight,
+            onLongClick = actions.onSelectionHighlightHold,
+            onLongClickLabel = tr("reader-selection-highlight-hold"),
+            modifier = share,
+            filled = true,
+        ) {
+            Box(Modifier.size(16.dp).background(highlightSwatch(highlightColor), CircleShape))
+        }
+        LookupAction(
+            label = tr("reader-selection-note"),
+            enabled = canSave,
+            onClick = actions.onLookupNote,
+            modifier = share,
+            filled = true,
+        ) {
+            Icon(DesignIcons.Pencil, contentDescription = null, modifier = Modifier.size(18.dp))
+        }
+        IconButton(onClick = actions.onSelectionAdjustMenu, enabled = annotations.selection != null) {
+            Icon(DesignIcons.More, contentDescription = tr("reader-selection-adjust"))
+        }
+    }
+    // Large text scrolls sideways instead of taking another line from the body.
+    val large = LocalDensity.current.fontScale > 1.3f
+    Row(
+        if (large) Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()) else Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceAround,
+    ) {
+        LookupAction(tr("reader-action-copy"), actions.onSelectionCopy)
+        LookupAction(tr("reader-selection-search"), actions.onSelectionSearch)
+        LookupAction(tr("reader-action-share"), actions.onSelectionShare)
+    }
+}
+
+/** The word, which opens for typing, the way back to the selected text, and how many dictionaries have it. */
 @Composable
 private fun LookupHeader(lookup: ReaderLookupUi, actions: LookupActions) {
     val (word, asked) = lookupTitle(lookup.query, lookup.result)
@@ -377,7 +443,7 @@ private fun LookupHeader(lookup: ReaderLookupUi, actions: LookupActions) {
                     .weight(1f, fill = false)
                     .heightIn(min = 48.dp)
                     .clip(RoundedCornerShape(8.dp))
-                    .clickable(onClickLabel = label, role = Role.Button, onClick = actions.onEdit),
+                    .clickable(onClickLabel = label, role = Role.Button) { actions.onEdit(true) },
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
@@ -390,7 +456,7 @@ private fun LookupHeader(lookup: ReaderLookupUi, actions: LookupActions) {
                         letterSpacing = 0.sp,
                         textDirection = TextDirection.Content,
                     ),
-                    maxLines = 1,
+                    maxLines = if (lookup.full) 4 else 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f, fill = false),
                 )
@@ -412,39 +478,9 @@ private fun LookupHeader(lookup: ReaderLookupUi, actions: LookupActions) {
             }
         }
         val matches = lookup.result?.matches?.size ?: 0
-        TextButton(onClick = { actions.onDetails(true) }) {
-            Text(if (matches > 1) tr("lookup-details-count", matches.toLong()) else tr("lookup-details"))
-        }
-    }
-}
-
-/** The tool chips and the card's close button. */
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun LookupTools(selected: LookupTool, actions: LookupActions) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        // Large text wraps onto a second line instead of being cut off.
-        FlowRow(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            val share = if (LocalDensity.current.fontScale > 1.3f) Modifier else Modifier.weight(1f)
-            LookupTool.entries.forEach { tool ->
-                val chosen = tool == selected
-                LookupAction(
-                    label = tr(tool.label),
-                    onClick = {
-                        when (tool) {
-                            LookupTool.Dictionary -> Unit
-                            LookupTool.Wikipedia -> actions.onWikipedia()
-                            LookupTool.Translate -> actions.onTranslate()
-                        }
-                    },
-                    modifier = share.semantics { this.selected = chosen },
-                    filled = chosen,
-                    color = MaterialTheme.colorScheme.run { if (chosen) primary else onSurface },
-                )
-            }
-        }
-        IconButton(onClick = actions.onClose) {
-            Icon(VersoIcons.Close, contentDescription = tr("common-close"))
+        // Large text needs the room for the word; the height button does the same.
+        if (matches > 1 && !lookup.full && LocalDensity.current.fontScale <= 1.3f) {
+            TextButton(onClick = { actions.onFull(true) }) { Text(tr("lookup-details-count", matches.toLong())) }
         }
     }
 }
