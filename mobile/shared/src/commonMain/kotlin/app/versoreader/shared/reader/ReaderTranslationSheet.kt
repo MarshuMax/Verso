@@ -335,6 +335,7 @@ private fun translationError(translation: TranslationUi, error: OnlineError): St
         is OnlineError.ServerRefused -> tr("translate-error-busy")
         OnlineError.TooLarge -> tr("translate-error-too-large")
         OnlineError.KeyRejected -> tr("translate-error-key")
+        OnlineError.KeyUnreadable -> tr("translate-error-key-unreadable")
         OnlineError.QuotaExceeded -> tr("translate-error-quota")
         OnlineError.SameLanguage -> tr("translate-same")
         is OnlineError.UnsupportedLanguage -> tr(

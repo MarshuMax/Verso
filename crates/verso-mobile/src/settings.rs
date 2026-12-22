@@ -979,10 +979,29 @@ pub(crate) struct SettingsFile {
     pub translate_provider: Provider,
     #[serde(flatten)]
     pub extra: Map<String, Value>,
+    /// The file as read has old secrets, among them any that don't parse.
+    #[serde(skip)]
+    has_secrets: bool,
 }
 
 /// The Kindle's name for its DeepL key; the phone never had a field for it.
 const DEEPL_KEY: &str = "deepl_api_key";
+
+/// Whether the raw fields hold a secret, valid or not.
+fn holds_secrets(fields: &Map<String, Value>) -> bool {
+    fn is_set(value: &Value) -> bool {
+        match value {
+            Value::Null => false,
+            Value::String(text) => !text.is_empty(),
+            Value::Array(values) => values.iter().any(is_set),
+            Value::Object(fields) => fields.values().any(is_set),
+            Value::Bool(_) | Value::Number(_) => true,
+        }
+    }
+    let sync = fields.get("progress_sync");
+    let logins = ["username", "key", "readest"].into_iter().filter_map(|name| sync?.get(name));
+    fields.get(DEEPL_KEY).into_iter().chain(logins).any(is_set)
+}
 
 pub(crate) const DEFAULT_BOOK_FONT: &str = "Lora";
 
@@ -1024,6 +1043,7 @@ impl Default for SettingsFile {
             translate_language: None,
             translate_provider: Provider::default(),
             extra: Map::new(),
+            has_secrets: false,
         }
     }
 }
@@ -1046,6 +1066,7 @@ impl SettingsFile {
     /// Moves every secret out of the settings, with the usernames that belong
     /// to them.
     fn take_secrets(&mut self) -> Secrets {
+        self.has_secrets = false;
         let deepl_key = self.extra.remove(DEEPL_KEY);
         let deepl_key = deepl_key.as_ref().and_then(Value::as_str);
         let sync = &mut self.progress_sync;
@@ -1210,6 +1231,7 @@ pub(crate) fn read_settings(path: &std::path::Path) -> anyhow::Result<SettingsFi
     let Some(fields) = read_to_edit::<Map<String, Value>>(path)? else {
         return Ok(SettingsFile::default());
     };
+    let has_secrets = holds_secrets(&fields);
     let has_theme = fields.contains_key("theme");
     let has_theme_dark = fields.contains_key("theme_dark");
     match serde_json::from_value::<SettingsFile>(Value::Object(fields.clone())) {
@@ -1218,6 +1240,7 @@ pub(crate) fn read_settings(path: &std::path::Path) -> anyhow::Result<SettingsFi
             if !has_theme_dark && has_theme {
                 settings.theme_dark = settings.theme;
             }
+            settings.has_secrets = has_secrets;
             Ok(settings)
         }
         Err(e) => {
@@ -1316,6 +1339,7 @@ pub(crate) fn read_settings(path: &std::path::Path) -> anyhow::Result<SettingsFi
                 settings.theme_dark = settings.theme;
             }
             settings.extra = extra;
+            settings.has_secrets = has_secrets;
             Ok(settings)
         }
     }
@@ -1377,7 +1401,11 @@ impl SavedSettings {
     /// settings file, now or, when that fails, with the next save.
     pub(crate) fn forget_secrets(&self) {
         self.secrets_moved.store(true, Ordering::SeqCst);
-        if let Err(e) = self.update_if(|file| !file.take_secrets().is_empty()) {
+        let removed = self.update_if(|file| {
+            let had_secrets = file.has_secrets;
+            !file.take_secrets().is_empty() || had_secrets
+        });
+        if let Err(e) = removed {
             log::error!("removing old logins from the phone settings: {e:#}");
         }
     }

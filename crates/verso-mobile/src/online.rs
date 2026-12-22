@@ -4,7 +4,9 @@
 //!
 //! Each tool has its own core [`Worker`], whose latest-reply mailbox drops the
 //! answer to a replaced or cancelled request before `drain` can see it. The
-//! DeepL key is read from the saved secrets here and never leaves Rust.
+//! DeepL key is read from the saved secrets here and never leaves Rust. While
+//! they can't be read, a text for DeepL waits for another try on a thread of
+//! its own (the Keystore may block) and isn't sent to Google instead.
 //!
 //! Children: `types` (flat records and enums), `shorten`.
 
@@ -13,8 +15,8 @@ mod shorten;
 mod tests;
 mod types;
 
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, Weak};
 
 use verso_core::lock::MutexExt;
 use verso_core::online::translate::{self, Provider, deepl_fallback, same_language};
@@ -62,17 +64,46 @@ struct Asked {
     fallback: Option<TranslationFallback>,
 }
 
+/// A checked text to translate.
+struct Text {
+    text: String,
+    source: Option<String>,
+    target: String,
+}
+
+impl Text {
+    fn request(self, provider: Provider, api_key: Option<String>) -> (Request, Asked) {
+        let Self { text, source, target } = self;
+        let fallback = (provider == Provider::DeepL)
+            .then(|| deepl_fallback(api_key.as_deref(), source.as_deref(), &target))
+            .flatten()
+            .map(TranslationFallback::from);
+        let asked = Asked { source: source.clone(), target: target.clone(), fallback };
+        (Request::Translate { text, source, target, provider, api_key }, asked)
+    }
+}
+
+/// Counts for the whole process, so an answer to a request of an object that
+/// a panic closed can't be taken for one of the object after it.
+fn next_request() -> u64 {
+    static LAST: AtomicU64 = AtomicU64::new(0);
+    LAST.fetch_add(1, Ordering::Relaxed) + 1
+}
+
 #[derive(Default)]
 struct State {
-    next_request: u64,
     wikipedia: Slot<WikipediaResult>,
     translation: Slot<TranslationResult>,
     asked: Asked,
+    /// The newest request for DeepL that waits for the key; Some exactly while
+    /// a thread reads it. By then the request may have been replaced.
+    waiting: Option<(u64, Text)>,
 }
 
 /// The online lookups of one [`App`](crate::App).
 #[derive(uniffi::Object)]
 pub struct Online {
+    this: Weak<Self>,
     waker: Arc<dyn Waker>,
     secrets: Arc<OnceLock<Arc<SecretStore>>>,
     wikipedia: Worker,
@@ -107,7 +138,8 @@ impl Online {
         waker: Arc<dyn Waker>,
     ) -> Arc<Self> {
         let core_waker = bridge::core_waker(waker.clone());
-        Arc::new(Self {
+        Arc::new_cyclic(|this| Self {
+            this: this.clone(),
             secrets,
             wikipedia: Worker::new(service.clone(), core_waker.clone()),
             translation: Worker::new(service, core_waker),
@@ -135,8 +167,7 @@ impl Online {
     /// Replaces the Wikipedia request with `request`, or with why it isn't sent.
     fn ask_wikipedia(&self, request: Result<Request, OnlineError>) -> u64 {
         let mut state = self.state.lock_unpoisoned();
-        state.next_request += 1;
-        let request_id = state.next_request;
+        let request_id = next_request();
         let (core_id, refused) = match request {
             Ok(request) => (Some(self.wikipedia.request(request)), None),
             Err(error) => {
@@ -155,9 +186,17 @@ impl Online {
 
     /// The same for translation.
     fn ask_translation(&self, request: Result<(Request, Asked), OnlineError>) -> u64 {
-        let mut state = self.state.lock_unpoisoned();
-        state.next_request += 1;
-        let request_id = state.next_request;
+        let request_id = next_request();
+        self.set_translation(self.state.lock_unpoisoned(), request_id, request);
+        request_id
+    }
+
+    fn set_translation(
+        &self,
+        mut state: MutexGuard<'_, State>,
+        request_id: u64,
+        request: Result<(Request, Asked), OnlineError>,
+    ) {
         let (core_id, refused) = match request {
             Ok((request, asked)) => {
                 state.asked = asked;
@@ -165,7 +204,8 @@ impl Online {
             }
             Err(error) => {
                 self.translation.cancel();
-                (None, Some(TranslationResult::Failed { error, retryable: false }))
+                let retryable = error == OnlineError::KeyUnreadable;
+                (None, Some(TranslationResult::Failed { error, retryable }))
             }
         };
         let wake = refused.is_some();
@@ -174,7 +214,52 @@ impl Online {
         if wake {
             self.waker.wake();
         }
+    }
+
+    /// The saved DeepL key; the outer None while it can't be read.
+    fn deepl_key(&self) -> Option<Option<String>> {
+        self.secrets.get().and_then(|secrets| secrets.deepl_key())
+    }
+
+    /// Keeps `text` until a thread has tried to read the key again. One thread
+    /// at a time: a newer request takes the older one's place.
+    fn wait_for_key(&self, text: Text) -> u64 {
+        let request_id = next_request();
+        let mut state = self.state.lock_unpoisoned();
+        self.translation.cancel();
+        state.translation = Slot { request_id, core_id: None, refused: None };
+        let reading = state.waiting.replace((request_id, text)).is_some();
+        drop(state);
+        if !reading {
+            let (this, secrets) = (self.this.clone(), self.secrets.clone());
+            let spawned = std::thread::Builder::new().name("verso-mobile-deepl-key".into()).spawn(move || {
+                let _ = bridge::call("reading the DeepL key", || {
+                    if let Some(secrets) = secrets.get() {
+                        secrets.load_and_tell();
+                    }
+                    Ok(())
+                });
+                if let Some(online) = this.upgrade() {
+                    online.key_was_read();
+                }
+            });
+            if let Err(e) = spawned {
+                log::error!("starting the DeepL key thread: {e}");
+                self.key_was_read();
+            }
+        }
         request_id
+    }
+
+    /// Sends the text that waited for the key, or says it can't be read.
+    fn key_was_read(&self) {
+        let mut state = self.state.lock_unpoisoned();
+        let Some((request_id, text)) = state.waiting.take() else { return };
+        if state.translation.request_id != request_id {
+            return;
+        }
+        let key = self.deepl_key().ok_or(OnlineError::KeyUnreadable);
+        self.set_translation(state, request_id, key.map(|key| text.request(Provider::DeepL, key)));
     }
 }
 
@@ -213,7 +298,8 @@ impl Online {
 
     /// Translates `text` into `target`, from `source` or else whatever language
     /// it turns out to be in. DeepL needs a saved key and both languages;
-    /// Google answers otherwise, and the result says why.
+    /// Google answers otherwise, and the result says why. While the key can't
+    /// be read nothing is sent, and the answer is `KeyUnreadable`.
     pub fn translate(
         &self,
         text: String,
@@ -230,15 +316,15 @@ impl Online {
             if let Some(error) = refused {
                 return Ok(self.ask_translation(Err(error)));
             }
-            let provider = Provider::from(provider);
-            let api_key = self.secrets.get().and_then(|secrets| secrets.get().deepl_key);
-            let fallback = (provider == Provider::DeepL)
-                .then(|| deepl_fallback(api_key.as_deref(), source.as_deref(), &target))
-                .flatten()
-                .map(TranslationFallback::from);
-            let asked = Asked { source: source.clone(), target: target.clone(), fallback };
-            let request = Request::Translate { text: text.into(), source, target, provider, api_key };
-            Ok(self.ask_translation(Ok((request, asked))))
+            let text = Text { text: text.into(), source, target };
+            let api_key = match provider {
+                TranslationProvider::Google => None,
+                TranslationProvider::DeepL => match self.deepl_key() {
+                    Some(key) => key,
+                    None => return Ok(self.wait_for_key(text)),
+                },
+            };
+            Ok(self.ask_translation(Ok(text.request(provider.into(), api_key))))
         })
     }
 

@@ -82,7 +82,10 @@ kotlin {
             }
         }
         minSdk = 26
-        withHostTestBuilder {}.configure {}
+        withHostTestBuilder {}.configure {
+            // VersoLog also writes to logcat.
+            isReturnDefaultValues = true
+        }
         compilerOptions {
             jvmTarget.set(JvmTarget.JVM_11)
         }

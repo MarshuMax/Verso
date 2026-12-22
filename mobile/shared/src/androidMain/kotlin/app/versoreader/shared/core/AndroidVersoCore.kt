@@ -1510,6 +1510,7 @@ class AndroidVersoCore(
                 credentialsObject()
             } catch (e: MobileException) {
                 VersoLog.e("VersoCore", "open_credentials failed: $e")
+                savedDeepLKey.value = SavedDeepLKey(DeepLTier.Unknown)
             }
             val strings = app.strings()
             rustStrings?.close()
@@ -1690,7 +1691,7 @@ class AndroidVersoCore(
                         credentials.close()
                     } catch (_: Exception) {
                     }
-                    if (savedDeepLKey.value == null) savedDeepLKey.value = SavedDeepLKey(null)
+                    if (savedDeepLKey.value == null) savedDeepLKey.value = SavedDeepLKey(DeepLTier.Unknown)
                     failDeepLKeys()
                 }
             }
@@ -2198,6 +2199,7 @@ private fun RustDictionaryManageError.toModel(): DictionaryManageError = when (t
 private fun RustDeepLTier.toModel() = when (this) {
     RustDeepLTier.FREE -> DeepLTier.Free
     RustDeepLTier.PRO -> DeepLTier.Pro
+    RustDeepLTier.UNKNOWN -> DeepLTier.Unknown
 }
 
 private fun DeepLKeyException.toModel() = when (this) {

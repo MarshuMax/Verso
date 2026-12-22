@@ -91,6 +91,9 @@ sealed interface OnlineError {
     data object SameLanguage : OnlineError
     data class UnsupportedLanguage(val language: String) : OnlineError
     data object KeyRejected : OnlineError
+
+    /** The saved DeepL key couldn't be read for now, so nothing was sent. */
+    data object KeyUnreadable : OnlineError
     data object QuotaExceeded : OnlineError
 
     /** Nothing to send. */

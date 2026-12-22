@@ -27,7 +27,7 @@ mod strings;
 
 pub use app::{App, AppConfig, NetworkLink};
 pub use bridge::Waker;
-pub use credentials::{Credentials, CredentialsEvent, DeepLKeyError, DeepLTier, SecretCipher};
+pub use credentials::{Credentials, CredentialsEvent, DeepLKeyError, DeepLTier, SecretCipher, Unsealed};
 pub use dictionary::{
     BatteryReading, Dictionary, DictionaryEvent, DictionaryManageError, DictionarySet, DictionaryWarning,
     InstalledDictionary, LookupBaseForms, LookupBlock, LookupBlockKind, LookupDictionary, LookupEntry, LookupError,

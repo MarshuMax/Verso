@@ -1,48 +1,59 @@
 package app.versoreader.shared.core
 
 import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyPermanentlyInvalidatedException
 import android.security.keystore.KeyProperties
-import java.security.InvalidKeyException
 import java.security.KeyStore
-import java.security.UnrecoverableKeyException
+import javax.crypto.AEADBadTagException
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 import uniffi.verso_mobile.SecretCipher
+import uniffi.verso_mobile.Unsealed
 
 /**
  * Seals the secrets file with an AES-GCM key that never leaves the Android Keystore. The Keystore
  * is slow, and Rust calls this only from its worker threads. The key isn't in any backup, so a
  * file from another phone or an earlier install can't be opened.
+ *
+ * A key is gone only when the Keystore has none by its name or says it is permanently
+ * invalidated. Every other error may pass, also an UnrecoverableKeyException, which is what a
+ * Keystore that didn't answer gives.
  */
 class KeystoreCipher(private val alias: String = "verso-secrets") : SecretCipher {
-    override fun encrypt(plain: ByteArray): ByteArray? = attempt("encrypting") {
-        try {
-            seal(key() ?: newKey(), plain)
-        } catch (e: InvalidKeyException) {
-            replaceKey(e, plain)
-        } catch (e: UnrecoverableKeyException) {
-            replaceKey(e, plain)
+    override fun encrypt(plain: ByteArray, mayReplaceKey: Boolean): ByteArray? {
+        val sealed = attempt("encrypting") {
+            try {
+                seal(key() ?: newKey(), plain)
+            } catch (_: KeyPermanentlyInvalidatedException) {
+                seal(newKey(), plain)
+            }
         }
+        if (sealed != null || !mayReplaceKey) return sealed
+        return attempt("replacing the key") { seal(newKey(), plain) }
     }
 
-    override fun decrypt(sealed: ByteArray): ByteArray? = attempt("decrypting") {
+    override fun decrypt(sealed: ByteArray): Unsealed = attempt("decrypting") {
         val key = key()
         if (key == null || sealed.size <= IV_BYTES) {
-            VersoLog.w("KeystoreCipher", if (key == null) "the key is gone" else "the file is too short")
-            null
+            lost(if (key == null) "the key is gone" else "the file is too short")
         } else {
-            val cipher = Cipher.getInstance(TRANSFORMATION)
-            cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(TAG_BITS, sealed, 0, IV_BYTES))
-            cipher.doFinal(sealed, IV_BYTES, sealed.size - IV_BYTES)
+            try {
+                val cipher = Cipher.getInstance(TRANSFORMATION)
+                cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(TAG_BITS, sealed, 0, IV_BYTES))
+                Unsealed.Opened(cipher.doFinal(sealed, IV_BYTES, sealed.size - IV_BYTES))
+            } catch (_: KeyPermanentlyInvalidatedException) {
+                lost("the key was invalidated")
+            } catch (_: AEADBadTagException) {
+                lost("the file is damaged or another key's")
+            }
         }
-    }
+    } ?: Unsealed.FailedForNow
 
-    /** What the old key sealed can't be read with it any more either, so nothing is lost. */
-    private fun replaceKey(why: Exception, plain: ByteArray): ByteArray {
-        VersoLog.w("KeystoreCipher", "replacing an unusable key: ${why.javaClass.simpleName}")
-        return seal(newKey(), plain)
+    private fun lost(why: String): Unsealed {
+        VersoLog.w("KeystoreCipher", why)
+        return Unsealed.Lost
     }
 
     /** The Keystore picks a fresh IV each time; it goes in front of the sealed bytes. */
@@ -54,7 +65,16 @@ class KeystoreCipher(private val alias: String = "verso-secrets") : SecretCipher
         return iv + cipher.doFinal(plain)
     }
 
-    private fun key(): SecretKey? =
+    /**
+     * Null when there is none. Before Android 12 a Keystore that didn't answer reads as none too,
+     * so that is asked twice.
+     */
+    private fun key(): SecretKey? = findKey() ?: run {
+        Thread.sleep(RETRY_MS)
+        findKey()
+    }
+
+    private fun findKey(): SecretKey? =
         KeyStore.getInstance(KEYSTORE).apply { load(null) }.getKey(alias, null) as SecretKey?
 
     private fun newKey(): SecretKey {
@@ -66,12 +86,20 @@ class KeystoreCipher(private val alias: String = "verso-secrets") : SecretCipher
         return KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, KEYSTORE).apply { init(spec) }.generateKey()
     }
 
-    /** Vendor Keystores throw all sorts, and an exception must not cross into Rust. */
-    private fun attempt(what: String, block: () -> ByteArray?): ByteArray? = try {
-        block()
-    } catch (e: Exception) {
-        VersoLog.w("KeystoreCipher", "$what failed: ${e.javaClass.simpleName}")
-        null
+    /**
+     * [block]'s value, or null when it failed twice. Vendor Keystores throw all sorts, and an
+     * exception must not cross into Rust.
+     */
+    private fun <T : Any> attempt(what: String, block: () -> T): T? {
+        repeat(2) { failures ->
+            try {
+                if (failures > 0) Thread.sleep(RETRY_MS)
+                return block()
+            } catch (e: Exception) {
+                VersoLog.w("KeystoreCipher", "$what failed: ${e.javaClass.simpleName}")
+            }
+        }
+        return null
     }
 
     private companion object {
@@ -80,5 +108,6 @@ class KeystoreCipher(private val alias: String = "verso-secrets") : SecretCipher
         const val KEY_BITS = 256
         const val IV_BYTES = 12
         const val TAG_BITS = 128
+        const val RETRY_MS = 100L
     }
 }

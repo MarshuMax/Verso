@@ -181,6 +181,8 @@ pub enum OnlineError {
         language: String,
     },
     KeyRejected,
+    /// The saved DeepL key couldn't be read for now, so nothing was sent.
+    KeyUnreadable,
     QuotaExceeded,
     /// Nothing to send.
     Empty,

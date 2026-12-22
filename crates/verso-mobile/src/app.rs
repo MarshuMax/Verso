@@ -284,7 +284,7 @@ impl App {
     /// The saved secrets, kept in `dir` (Android's `noBackupFilesDir`) and
     /// sealed by `cipher`. Call it once after opening the app, and again only
     /// after `WorkerGone`, which keeps the first `dir` and `cipher`. Until
-    /// the secrets have loaded, sync and DeepL read as signed out.
+    /// the secrets have loaded, sync reads as signed out.
     pub fn open_credentials(
         &self,
         dir: String,

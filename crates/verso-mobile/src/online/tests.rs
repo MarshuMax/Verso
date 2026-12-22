@@ -9,7 +9,8 @@ use verso_core::net::test_server::{Gate, Reply as Serve, Request as Served, Serv
 use verso_core::network::Link;
 
 use super::*;
-use crate::credentials::SecretCipher;
+use crate::credentials::tests::{FakeCipher, next_event};
+use crate::credentials::{Credentials, CredentialsEvent, DeepLTier};
 use crate::library::tests::{TestWaker, test_app};
 use crate::settings::SavedSettings;
 
@@ -58,7 +59,7 @@ impl Bench {
     /// Waits for every request to end, then takes what arrived.
     fn drain(&self) -> Vec<OnlineEvent> {
         let deadline = Instant::now() + Duration::from_secs(5);
-        while self.service.threads() > 0 {
+        while self.service.threads() > 0 || self.online.state.lock_unpoisoned().waiting.is_some() {
             assert!(Instant::now() < deadline, "requests still running");
             std::thread::sleep(Duration::from_millis(2));
         }
@@ -186,15 +187,11 @@ fn a_replaced_or_cancelled_request_never_answers() {
     assert!(matches!(&b.drain()[..], [OnlineEvent::Wikipedia { request_id, .. }] if *request_id == refused));
 }
 
-struct PlainCipher;
-
-impl SecretCipher for PlainCipher {
-    fn encrypt(&self, plain: Vec<u8>) -> Option<Vec<u8>> {
-        Some(plain)
-    }
-    fn decrypt(&self, sealed: Vec<u8>) -> Option<Vec<u8>> {
-        Some(sealed)
-    }
+/// A store in a new data folder.
+fn new_store(cipher: Arc<FakeCipher>) -> (tempfile::TempDir, Arc<SecretStore>) {
+    let (dir, app) = test_app(TestWaker::new());
+    let settings = Arc::new(SavedSettings::load(app.paths.clone()));
+    (dir, Arc::new(SecretStore::new(app.paths.data.clone(), cipher, settings)))
 }
 
 #[test]
@@ -208,20 +205,54 @@ fn deepl_answers_only_with_a_saved_key_and_its_languages() {
         }
     };
     let google = |why| (TranslationProvider::Google, Some(why));
+    let (_dir, store) = new_store(FakeCipher::new());
+    b.secrets.set(store.clone()).ok().unwrap();
+    // The secrets weren't loaded yet: the request waits for them.
     assert_eq!(answer(None, "de"), google(TranslationFallback::NoKey));
 
-    let (_dir, app) = test_app(TestWaker::new());
-    let settings = Arc::new(SavedSettings::load(app.paths.clone()));
-    let store = Arc::new(SecretStore::new(app.paths.data.clone(), Arc::new(PlainCipher), settings));
-    store.load();
     store.update(|secrets| secrets.deepl_key = Some("test-key:fx".into())).unwrap();
-    b.secrets.set(store.clone()).ok().unwrap();
     assert_eq!(answer(None, "de"), (TranslationProvider::DeepL, None));
     assert_eq!(answer(None, "ka"), google(TranslationFallback::Into { language: "ka".into() }));
     assert_eq!(answer(Some("la"), "de"), google(TranslationFallback::From { language: "la".into() }));
 
     store.update(|secrets| secrets.deepl_key = None).unwrap();
     assert_eq!(answer(None, "de"), google(TranslationFallback::NoKey));
+}
+
+#[test]
+fn nothing_is_sent_while_the_deepl_key_cant_be_read() {
+    let b = bench(answers);
+    let cipher = FakeCipher::new();
+    let (_dir, app) = test_app(TestWaker::new());
+    let settings = Arc::new(SavedSettings::load(app.paths.clone()));
+    let reopen = || Arc::new(SecretStore::new(app.paths.data.clone(), cipher.clone(), settings.clone()));
+    reopen().update(|secrets| secrets.deepl_key = Some("test-key:fx".into())).unwrap();
+
+    cipher.set_down(true);
+    let store = reopen();
+    let credentials = Credentials::open(store.clone(), TestWaker::new()).unwrap();
+    assert_eq!(next_event(&credentials), CredentialsEvent::Loaded { deepl: Some(DeepLTier::Unknown) });
+    b.secrets.set(store).ok().unwrap();
+    b.translate("fox", None, "de", TranslationProvider::DeepL);
+    assert_eq!(b.translation(), TranslationResult::Failed { error: OnlineError::KeyUnreadable, retryable: true });
+    assert_eq!(b.sent(), 0);
+    assert_eq!(next_event(&credentials), CredentialsEvent::Loaded { deepl: Some(DeepLTier::Unknown) });
+
+    // Google needs no key, and a cancelled request stays unsent.
+    b.translate("fox", None, "de", TranslationProvider::Google);
+    assert!(matches!(b.translation(), TranslationResult::Done { .. }));
+    b.translate("fox", None, "de", TranslationProvider::DeepL);
+    b.online.cancel(OnlineTool::Translation).unwrap();
+    assert!(b.drain().is_empty());
+    assert_eq!(b.sent(), 1);
+    next_event(&credentials);
+
+    // The retry sends it once the key opens, and the UI hears of the key.
+    cipher.set_down(false);
+    b.translate("fox", None, "de", TranslationProvider::DeepL);
+    assert!(matches!(b.translation(), TranslationResult::Done { translation }
+        if translation.provider == TranslationProvider::DeepL));
+    assert_eq!(next_event(&credentials), CredentialsEvent::Loaded { deepl: Some(DeepLTier::Free) });
 }
 
 #[test]

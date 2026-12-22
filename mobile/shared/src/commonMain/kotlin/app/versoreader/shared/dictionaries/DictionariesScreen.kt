@@ -260,6 +260,7 @@ fun DictionariesScreen(
     if (state.keySheetOpen) {
         DeepLKeySheet(
             replacing = state.deepL?.tier != null,
+            oldWorks = state.deepL?.tier != DeepLTier.Unknown,
             error = state.keyError,
             onSave = actions.onSaveKey,
             onDismiss = actions.onCloseKeySheet,
@@ -663,8 +664,11 @@ private fun TranslationSettings(
                 )
                 Note(
                     tr(
-                        if (deepL.tier == DeepLTier.Free) "dictionaries-translation-plan-free"
-                        else "dictionaries-translation-plan-pro",
+                        when (deepL.tier) {
+                            DeepLTier.Free -> "dictionaries-translation-plan-free"
+                            DeepLTier.Pro -> "dictionaries-translation-plan-pro"
+                            DeepLTier.Unknown -> "dictionaries-translation-plan-unknown"
+                        },
                     ),
                 )
                 VersoRow(
@@ -739,6 +743,7 @@ internal fun LanguagePickerSheet(
 @Composable
 private fun DeepLKeySheet(
     replacing: Boolean,
+    oldWorks: Boolean,
     error: DeepLKeyResult?,
     onSave: (String) -> Unit,
     onDismiss: () -> Unit,
@@ -782,7 +787,7 @@ private fun DeepLKeySheet(
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        if (shown != null && replacing) {
+        if (shown != null && replacing && oldWorks) {
             Text(
                 text = tr("dictionaries-translation-error-keeps-old"),
                 style = MaterialTheme.typography.bodySmall,

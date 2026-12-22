@@ -1,7 +1,7 @@
 package app.versoreader.shared.core
 
-/** Which DeepL plan a key is for. */
-enum class DeepLTier { Free, Pro }
+/** Which DeepL plan a key is for. [Unknown] when the saved keys couldn't be read for now: there may be one. */
+enum class DeepLTier { Free, Pro, Unknown }
 
 /** The saved DeepL key as the UI may know it: only its plan, null without a key. */
 data class SavedDeepLKey(val tier: DeepLTier?)

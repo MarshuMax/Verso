@@ -6,6 +6,7 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.suspendCancellableCoroutine
 import uniffi.verso_mobile.App
+import uniffi.verso_mobile.MobileException
 import uniffi.verso_mobile.Online as RustOnline
 import uniffi.verso_mobile.OnlineError as RustOnlineError
 import uniffi.verso_mobile.OnlineEvent as RustOnlineEvent
@@ -22,31 +23,38 @@ import uniffi.verso_mobile.WikipediaResult as RustWikipediaResult
 /**
  * [OnlineLookups] over the UniFFI object, which is made on first use and only
  * touched on the bridge dispatcher. [AndroidVersoCore] drains and closes it.
+ * A panic in Rust closes the object for good, so the next call makes a new one.
  */
 internal class AndroidOnline(
     private val dispatcher: BridgeDispatcher,
     private val app: () -> App?,
 ) : OnlineLookups {
     private var handle: RustOnline? = null
+
+    /** Each tool's request that hasn't been answered; on the dispatcher. */
+    private val waiting = mutableMapOf<OnlineTool, Long>()
     private val flow = MutableSharedFlow<OnlineEvent>(extraBufferCapacity = 16)
     override val events: SharedFlow<OnlineEvent> = flow.asSharedFlow()
 
     override suspend fun wikipedia(query: String, edition: String): Long? =
-        ask { it.wikipedia(query, edition).toLong() }
+        request(OnlineTool.Wikipedia) { it.wikipedia(query, edition) }
 
     override suspend fun article(title: String, edition: String): Long? =
-        ask { it.article(title, edition).toLong() }
+        request(OnlineTool.Wikipedia) { it.article(title, edition) }
 
     override suspend fun translate(
         text: String,
         source: String?,
         target: String,
         provider: TranslationProvider,
-    ): Long? = ask { it.translate(text, source, target, provider.toRust()).toLong() }
+    ): Long? = request(OnlineTool.Translation) { it.translate(text, source, target, provider.toRust()) }
 
     override suspend fun cancel(tool: OnlineTool) {
         // Only an existing object has something to cancel.
-        onDispatcher { handle?.cancel(tool.toRust()) }
+        onDispatcher {
+            waiting.remove(tool)
+            handle?.let { online -> use(online) { it.cancel(tool.toRust()) } }
+        }
     }
 
     override suspend fun shorten(text: String, tool: OnlineTool): String? =
@@ -60,15 +68,23 @@ internal class AndroidOnline(
 
     /** Publishes the answers that are ready; on the dispatcher. */
     fun drain() {
-        for (event in handle?.drain().orEmpty()) {
-            val model = when (event) {
-                is RustOnlineEvent.Wikipedia ->
-                    OnlineEvent.Wikipedia(event.requestId.toLong(), event.result.toModel())
-                is RustOnlineEvent.Translation ->
-                    OnlineEvent.Translation(event.requestId.toLong(), event.result.toModel())
+        val online = handle ?: return
+        for (event in use(online) { it.drain() }) {
+            when (event) {
+                is RustOnlineEvent.Wikipedia -> {
+                    waiting.remove(OnlineTool.Wikipedia, event.requestId.toLong())
+                    publish(OnlineEvent.Wikipedia(event.requestId.toLong(), event.result.toModel()))
+                }
+                is RustOnlineEvent.Translation -> {
+                    waiting.remove(OnlineTool.Translation, event.requestId.toLong())
+                    publish(OnlineEvent.Translation(event.requestId.toLong(), event.result.toModel()))
+                }
             }
-            if (!flow.tryEmit(model)) VersoLog.w("Online", "answer dropped: a collector is behind")
         }
+    }
+
+    private fun publish(event: OnlineEvent) {
+        if (!flow.tryEmit(event)) VersoLog.w("Online", "answer dropped: a collector is behind")
     }
 
     /** Lets go of the object; on the dispatcher. */
@@ -78,11 +94,36 @@ internal class AndroidOnline(
         } catch (_: Exception) {
         }
         handle = null
+        waiting.clear()
     }
+
+    private suspend fun request(tool: OnlineTool, block: (RustOnline) -> ULong): Long? =
+        ask { online -> block(online).toLong().also { waiting[tool] = it } }
 
     private suspend fun <T> ask(block: (RustOnline) -> T): T? = onDispatcher {
         val online = handle ?: app()?.online()?.also { handle = it }
-        online?.let(block)
+        online?.let { use(it, block) }
+    }
+
+    /** Calls [block], and drops an object that a panic closed: its requests never answer. */
+    private fun <T> use(online: RustOnline, block: (RustOnline) -> T): T = try {
+        block(online)
+    } catch (e: MobileException) {
+        if (e is MobileException.Panicked || e is MobileException.Closed) {
+            val unanswered = waiting.toMap()
+            close()
+            for ((tool, id) in unanswered) {
+                publish(
+                    when (tool) {
+                        OnlineTool.Wikipedia ->
+                            OnlineEvent.Wikipedia(id, WikipediaResult.Failed(OnlineError.Unreadable, retryable = true))
+                        OnlineTool.Translation ->
+                            OnlineEvent.Translation(id, TranslationResult.Failed(OnlineError.Unreadable, retryable = true))
+                    },
+                )
+            }
+        }
+        throw e
     }
 
     private suspend fun <T> onDispatcher(block: () -> T): T? = suspendCancellableCoroutine { continuation ->
@@ -176,6 +217,7 @@ private fun RustOnlineError.toModel(): OnlineError = when (this) {
     RustOnlineError.SameLanguage -> OnlineError.SameLanguage
     is RustOnlineError.UnsupportedLanguage -> OnlineError.UnsupportedLanguage(language)
     RustOnlineError.KeyRejected -> OnlineError.KeyRejected
+    RustOnlineError.KeyUnreadable -> OnlineError.KeyUnreadable
     RustOnlineError.QuotaExceeded -> OnlineError.QuotaExceeded
     RustOnlineError.Empty -> OnlineError.Empty
 }
