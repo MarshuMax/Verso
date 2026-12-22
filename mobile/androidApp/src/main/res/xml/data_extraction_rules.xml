@@ -7,6 +7,7 @@
         <include domain="file" path="verso/" />
         <exclude domain="file" path="verso/cre/" />
         <exclude domain="file" path="verso/fonts/" />
+        <exclude domain="file" path="verso/wordforms/" />
         <exclude domain="file" path="verso/engine.version" />
         <exclude domain="file" path="verso/verso.log" />
         <exclude domain="file" path="verso/verso.log.old" />
@@ -20,6 +21,7 @@
         <include domain="file" path="verso/" />
         <exclude domain="file" path="verso/cre/" />
         <exclude domain="file" path="verso/fonts/" />
+        <exclude domain="file" path="verso/wordforms/" />
         <exclude domain="file" path="verso/engine.version" />
         <exclude domain="file" path="verso/verso.log" />
         <exclude domain="file" path="verso/verso.log.old" />

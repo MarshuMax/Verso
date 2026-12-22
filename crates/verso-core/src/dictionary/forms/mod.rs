@@ -330,7 +330,9 @@ impl WordForms {
     fn table(&mut self, language: &str) -> Option<&Table> {
         let dir = self.dir.clone();
         let (_, slot) = self.tables().iter_mut().find(|(l, _)| l == language)?;
-        if let Slot::Unopened = slot {
+        // A missing pack is tried again: the phone extracts its bundled one
+        // while the app already runs.
+        if let Slot::Unopened | Slot::Missing = slot {
             let started = std::time::Instant::now();
             *slot = match Table::open(&dir.join(format!("{language}.vwf")), language) {
                 Ok(table) => {

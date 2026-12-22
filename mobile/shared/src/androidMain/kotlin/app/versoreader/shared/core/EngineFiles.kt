@@ -2,13 +2,15 @@ package app.versoreader.shared.core
 
 import android.content.res.AssetManager
 import java.io.File
+import java.io.FileOutputStream
 import java.io.IOException
 
 /**
  * Extracts the engine files shipped as APK assets (crengine's CSS and
  * hyphenation patterns and Verso's book fonts) into `<data>/cre` and
  * `<data>/fonts` on first run, whenever the app version changes, and when a
- * required file is missing.
+ * required file is missing. The word-form packs extract separately
+ * ([extractWordForms]), as nothing needs them to open.
  */
 class EngineFiles(
     private val assets: AssetManager,
@@ -53,6 +55,38 @@ class EngineFiles(
         return true
     }
 
+    /**
+     * Puts the bundled word-form packs in `<data>/wordforms`, where the core
+     * looks: replaced when the app version changes, restored when missing.
+     * Other packs in the folder stay. Returns whether a pack was written.
+     * Call it off the UI and bridge threads; a pack appears whole or not at all.
+     */
+    fun extractWordForms(): Boolean = synchronized(wordFormsLock) {
+        val dir = File(dataDir, "wordforms")
+        if (!dir.mkdirs() && !dir.isDirectory) throw IOException("cannot create $dir")
+        val wanted = version.trim()
+        var extracted = false
+        for (name in assets.list("engine/wordforms").orEmpty()) {
+            val pack = File(dir, name)
+            val marker = File(dir, "$name.version")
+            if (pack.isFile && marker.isFile && marker.readText().trim() == wanted) continue
+            val temp = File(dir, "$name.tmp")
+            assets.open("engine/wordforms/$name").use { input ->
+                FileOutputStream(temp).use { output ->
+                    input.copyTo(output)
+                    output.fd.sync()
+                }
+            }
+            if (!temp.renameTo(pack)) {
+                temp.delete()
+                throw IOException("cannot write $pack")
+            }
+            marker.writeText("$wanted\n")
+            extracted = true
+        }
+        extracted
+    }
+
     private fun copyTree(assetPath: String, dest: File) {
         val children = assets.list(assetPath)
         if (children.isNullOrEmpty()) {
@@ -74,5 +108,8 @@ class EngineFiles(
 
     private companion object {
         const val VERSION_FILE = "engine.version"
+
+        /** A reopened core may start extracting while the last one still is. */
+        val wordFormsLock = Any()
     }
 }

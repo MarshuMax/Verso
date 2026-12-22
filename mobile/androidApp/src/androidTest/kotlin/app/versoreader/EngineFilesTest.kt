@@ -60,4 +60,31 @@ class EngineFilesTest {
             root.deleteRecursively()
         }
     }
+
+    @Test
+    fun wordFormsAreRestoredBesideOtherPacks() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val root = File(context.cacheDir, "wordforms-test-${System.nanoTime()}")
+        val data = File(root, "verso")
+        try {
+            val first = EngineFiles(context.assets, data, "1.0")
+            assertTrue("first run extracts", first.extractWordForms())
+            val pack = File(data, "wordforms/ru.vwf")
+            val bytes = pack.length()
+            assertTrue(bytes > 1_000_000)
+            assertFalse("same version skips extraction", first.extractWordForms())
+
+            val other = File(data, "wordforms/de.vwf")
+            other.writeText("kept")
+            assertTrue("delete test file", pack.delete())
+            assertTrue("a missing pack is restored", first.extractWordForms())
+            assertEquals(bytes, pack.length())
+            pack.writeText("old")
+            assertTrue("a new version replaces the pack", EngineFiles(context.assets, data, "2.0").extractWordForms())
+            assertEquals(bytes, pack.length())
+            assertEquals("kept", other.readText())
+        } finally {
+            root.deleteRecursively()
+        }
+    }
 }

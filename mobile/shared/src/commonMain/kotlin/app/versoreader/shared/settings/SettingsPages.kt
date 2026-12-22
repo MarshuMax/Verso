@@ -1499,12 +1499,14 @@ private fun licenseRows(): List<SettingRow> = listOf(
     SettingParagraph("license-engines", key("settings-license-engines")),
     SettingParagraph("license-libraries", key("settings-license-libraries")),
     SettingParagraph("license-data", key("settings-license-data")),
+    SettingParagraph("license-wordforms", key("settings-license-wordforms")),
     SettingParagraph("license-deps", key("settings-license-deps")),
 )
 
 private fun creditsRows(): List<SettingRow> = listOf(
     SettingParagraph("credits-fonts", key("settings-credits-fonts")),
     SettingParagraph("credits-icons", key("settings-credits-icons")),
+    SettingParagraph("credits-wordforms", key("settings-credits-wordforms")),
     SettingParagraph("credits-source", key("settings-credits-source")),
     sourceLink(),
 )

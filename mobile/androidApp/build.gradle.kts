@@ -14,9 +14,25 @@ val engineAssetsDir = layout.buildDirectory.dir("generated/engineAssets")
 val appVersion = Regex("(?m)^version\\s*=\\s*\"([^\"]+)\"")
     .find(repoRoot.resolve("Cargo.toml").readText())?.groupValues?.get(1) ?: "0"
 
+// The source is committed, so this needs no network beyond what cargo already does.
+val buildWordForms = tasks.register<Exec>("buildWordForms") {
+    group = "build"
+    description = "Builds the bundled Russian word forms (ru.vwf) with scripts/build-wordforms.sh"
+    workingDir = repoRoot
+    commandLine("scripts/build-wordforms.sh")
+    inputs.file(repoRoot.resolve("scripts/build-wordforms.sh"))
+    inputs.file(repoRoot.resolve("assets/wordforms/opencorpora/dict.opcorpora.xml.bz2"))
+    inputs.file(repoRoot.resolve("assets/wordforms/ru-check.tsv"))
+    inputs.dir(repoRoot.resolve("crates/verso-wordforms/src"))
+    outputs.file(repoRoot.resolve("target/wordforms/ru.vwf"))
+}
+
 val stageEngineAssets = tasks.register<Sync>("stageEngineAssets") {
     group = "build"
-    description = "Stages crengine's CSS and hyphenation patterns, Verso's book fonts and bundled license texts as APK assets"
+    description = "Stages crengine's CSS and hyphenation patterns, Verso's book fonts, word forms and bundled license texts as APK assets"
+    from(buildWordForms) {
+        into("engine/wordforms")
+    }
     from(repoRoot.resolve("third_party/crengine/cr3gui/data")) {
         include("epub.css", "html5.css", "fb2.css", "hyph/**")
         into("engine/cre")
@@ -53,6 +69,8 @@ val stageEngineAssets = tasks.register<Sync>("stageEngineAssets") {
         "third_party/hunspell/license.hunspell" to "Hunspell-license.txt",
         "third_party/hunspell/license.myspell" to "MySpell-license.txt",
         "assets/wordforms/WordNet-LICENSE.txt" to "WordNet-LICENSE.txt",
+        "assets/wordforms/opencorpora/ATTRIBUTION.txt" to "OpenCorpora-ATTRIBUTION.txt",
+        "assets/wordforms/opencorpora/LICENSE-CC-BY-SA-3.0.txt" to "OpenCorpora-LICENSE.txt",
         "crates/crengine-sys/lunasvg/LICENSE" to "LunaSVG-LICENSE.txt",
         "crates/crengine-sys/lunasvg/3rdparty/plutovg/FTL.TXT" to "plutovg-FTL.txt",
     )

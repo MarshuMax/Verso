@@ -114,6 +114,15 @@ fn status_lists_english_bundled_and_found_packs() {
 }
 
 #[test]
+fn a_pack_that_arrives_later_is_found_without_a_rescan() {
+    let dir = Dir::new();
+    let mut forms = dir.forms();
+    assert_eq!(lemmas(&mut forms, &["ru"], "кошки"), None);
+    dir.pack("ru", RUSSIAN);
+    assert_eq!(lemmas(&mut forms, &["ru"], "кошки").unwrap(), ["кошка"]);
+}
+
+#[test]
 fn broken_packs_report_errors_and_reset_retries_them() {
     let dir = Dir::new();
     let path = dir.0.join("ru.vwf");

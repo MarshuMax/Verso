@@ -3,6 +3,7 @@ package app.versoreader.shared.core
 import android.content.res.AssetManager
 import android.os.ParcelFileDescriptor
 import java.io.File
+import java.io.IOException
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -20,6 +21,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.concurrent.thread
 import kotlin.coroutines.resume
 import uniffi.verso_mobile.App
 import uniffi.verso_mobile.AppConfig
@@ -1587,8 +1589,21 @@ class AndroidVersoCore(
         dispatcher.shutdown()
     }
 
+    /** Off the bridge thread: only a lookup needs the word forms, and it retries a missing pack. */
+    private fun extractWordForms() = thread(name = "verso-wordforms") {
+        try {
+            val started = System.nanoTime()
+            if (engineFiles.extractWordForms()) {
+                VersoLog.i("EngineFiles", "extracted word forms in ${(System.nanoTime() - started) / 1_000_000}ms")
+            }
+        } catch (e: IOException) {
+            VersoLog.e("EngineFiles", "word forms failed: $e")
+        }
+    }
+
     private fun open() {
         VersoLog.init(filesDir)
+        extractWordForms()
         try {
             val started = System.nanoTime()
             val extracted = engineFiles.extractIfNeeded()

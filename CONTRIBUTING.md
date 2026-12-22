@@ -91,7 +91,7 @@ package manager) and make sure `zig` is on `PATH`.
 | `cargo clippy --all-targets -- -D warnings` | Lint the desktop build (also check `--no-default-features --features kindle` for Kindle code). |
 | `cargo fmt --check` | Check formatting against `rustfmt.toml`. |
 | `scripts/test-launcher.sh` | Power-loss and rollback test suite for `verso.sh` using fake Kindle commands. |
-| `scripts/build-wordforms.sh` | Build `target/wordforms/ru.vwf` from OpenCorpora and run its quality check. |
+| `scripts/build-wordforms.sh` | Build `target/wordforms/ru.vwf` from OpenCorpora and run its quality check. The Android build runs it and bundles the pack. |
 | `scripts/build-ssh.sh` | Build static ARM `dropbear` and `sftp-server` for the Kindle. |
 | `scripts/deploy.sh [--no-run]` | Build, stage, copy to a Kindle reachable as `ssh kindle` and run via `verso.sh`. |
 | `scripts/gen-fbink-bindings.sh` | Regenerate `crates/fbink-sys/src/bindings.rs` after updating FBInk. |
