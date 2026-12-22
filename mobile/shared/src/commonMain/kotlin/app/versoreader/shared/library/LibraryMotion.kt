@@ -8,6 +8,7 @@ import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.animation.SharedTransitionScope
+import androidx.compose.animation.core.Transition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.updateTransition
 import androidx.compose.animation.fadeIn
@@ -44,7 +45,7 @@ private enum class LayoutMotion {
     Fade,
 }
 
-private val LAYOUT_MOTION = LayoutMotion.Covers
+private val LAYOUT_MOTION = LayoutMotion.Fade
 
 /** What a cover needs to move between the two layouts; absent while nothing moves. */
 @OptIn(ExperimentalSharedTransitionApi::class)
@@ -133,27 +134,46 @@ internal fun LibraryLayoutSwitch(
         else -> motionMillis(reducedMotion = false)
     }
     // The covers draw in this layout's overlay, which must not spill over the header.
-    SharedTransitionLayout(Modifier.fillMaxSize().clipToBounds()) {
-        transition.AnimatedContent(
-            transitionSpec = {
-                val enter = fadeIn(tween(millis))
-                if (LAYOUT_MOTION == LayoutMotion.Fade) {
-                    (enter + scaleIn(tween(millis), initialScale = 0.96f)) togetherWith fadeOut(tween(millis))
-                } else {
-                    // The old titles leave early, so the two sets of text barely overlap.
-                    enter togetherWith fadeOut(tween(millis / 2))
-                }.using(null)
-            },
-        ) { layout ->
-            val cover = if (moving && LAYOUT_MOTION == LayoutMotion.Covers) {
-                remember(millis) { CoverMotion(this@SharedTransitionLayout, this, millis) }
+    // The shared-transition container measures its content twice, so it is only there
+    // while covers move; scrolling a layout has none of it.
+    if (moving && LAYOUT_MOTION == LayoutMotion.Covers) {
+        SharedTransitionLayout(Modifier.fillMaxSize().clipToBounds()) {
+            LayoutSwitchContent(transition, shown, moving, millis, this, content)
+        }
+    } else {
+        LayoutSwitchContent(transition, shown, moving, millis, null, content)
+    }
+}
+
+@OptIn(ExperimentalSharedTransitionApi::class)
+@Composable
+private fun LayoutSwitchContent(
+    transition: Transition<ShownLayout>,
+    shown: ShownLayout,
+    moving: Boolean,
+    millis: Int,
+    shared: SharedTransitionScope?,
+    content: @Composable (mode: LibraryViewMode, current: Boolean) -> Unit,
+) {
+    transition.AnimatedContent(
+        transitionSpec = {
+            val enter = fadeIn(tween(millis))
+            if (LAYOUT_MOTION == LayoutMotion.Fade) {
+                (enter + scaleIn(tween(millis), initialScale = 0.96f)) togetherWith fadeOut(tween(millis))
             } else {
-                null
-            }
-            CompositionLocalProvider(LocalCoverMotion provides cover) {
-                Box(Modifier.fillMaxSize().swapSurface(active = layout == shown)) {
-                    content(layout.mode, layout == shown)
-                }
+                // The old titles leave early, so the two sets of text barely overlap.
+                enter togetherWith fadeOut(tween(millis / 2))
+            }.using(null)
+        },
+    ) { layout ->
+        val cover = if (moving && LAYOUT_MOTION == LayoutMotion.Covers && shared != null) {
+            remember(millis) { CoverMotion(shared, this, millis) }
+        } else {
+            null
+        }
+        CompositionLocalProvider(LocalCoverMotion provides cover) {
+            Box(Modifier.fillMaxSize().swapSurface(active = layout == shown)) {
+                content(layout.mode, layout == shown)
             }
         }
     }

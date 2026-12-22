@@ -1049,6 +1049,11 @@ pub struct Library {
 }
 
 impl Library {
+    /// Covers are made again with `stretch`, in the background.
+    pub(crate) fn set_stretch_covers(&self, stretch: bool) {
+        self.worker.set_stretch_covers(stretch);
+    }
+
     pub(crate) fn open(
         store: Store,
         paths: Arc<CorePaths>,

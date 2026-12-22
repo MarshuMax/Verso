@@ -850,11 +850,12 @@ pub enum ReaderJump {
 pub struct ReturnHistory {
     /// Places remembered, at most 50.
     pub places: u32,
-    /// The newest place's page in the current layout; `None` when there is
-    /// no place or it was taken in an earlier layout.
+    /// The newest place's page in the current layout; `None` when there is no
+    /// place, or for the moment after a relayout until it is found again.
     pub page: Option<u32>,
-    /// The newest place's page label in the active numbering, when known
-    /// (generated book pages survive a relayout via their text offset).
+    /// The newest place's page label in the active numbering; `None` only when
+    /// there is no place or a relayout is still finding its page. A `Back`
+    /// event follows once it is known.
     pub label: Option<String>,
     /// Pages turned since the last jump or return.
     pub turns: u32,

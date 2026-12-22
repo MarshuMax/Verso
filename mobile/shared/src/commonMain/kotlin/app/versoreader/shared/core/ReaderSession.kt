@@ -151,11 +151,8 @@ interface ReaderSession {
     /** The return history for the Return button: places, newest page and label, and turns since jumping. */
     suspend fun returnHistory(): ReturnHistory
 
-    /** Clears the return history, keeping it for Undo ([restoreReturnHistory]). */
+    /** Clears the return history. */
     suspend fun clearReturnHistory(): Boolean
-
-    /** Restores the return history cleared by [clearReturnHistory]. */
-    suspend fun restoreReturnHistory(): Boolean
 
     /**
      * [page] reached the screen and settled there. Only this saves the
@@ -424,7 +421,10 @@ data class ReaderContents(
 /** Why the reader jumps to a position, deciding what the return history keeps of the place it leaves. */
 enum class ReaderJump { Seek, Link, Reference, Passage, Sync }
 
-/** The return history of the open book, for the Return button. */
+/**
+ * The return history of the open book, for the Return button. [label] names the newest place's page; it is
+ * null only with no places or while a new layout is finding the page again.
+ */
 data class ReturnHistory(
     val places: Int = 0,
     val page: Int? = null,

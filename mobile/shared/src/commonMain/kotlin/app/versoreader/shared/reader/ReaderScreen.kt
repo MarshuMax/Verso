@@ -121,7 +121,6 @@ data class ReaderActions(
     val onBack: () -> Unit,
     val onGoBack: () -> Unit,
     val onClearReturn: () -> Unit,
-    val onUndoClearReturn: () -> Unit,
     val onProgress: (Int) -> Unit,
     val onNoticeShown: (Long) -> Unit,
     val onContents: () -> Unit,
@@ -408,10 +407,6 @@ private fun ReaderScreenBody(
         if (notice != null && noticeText != null) {
             when (val action = notice.action) {
                 null -> snackbarHostState.showSnackbar(noticeText, duration = SnackbarDuration.Short)
-                ReaderNoticeAction.UndoClearReturn ->
-                    if (snackbarHostState.showUndo(noticeText, undoLabel)) {
-                        latestActions.value.onUndoClearReturn()
-                    }
                 ReaderNoticeAction.UndoBookmarkRemoval ->
                     if (snackbarHostState.showUndo(noticeText, undoLabel)) {
                         latestActions.value.onUndoBookmarkRemoval()
@@ -1093,15 +1088,14 @@ private fun ReaderScreenBody(
                 onToolsHeight = { toolsHeight = it },
             )
         }
+        val returnPage = state.returnHistory.label
         val showReturnOnPage = !controlsVisible &&
-            state.returnHistory.places > 0 &&
             state.returnHistory.turns <= RETURN_ON_PAGE_TURNS &&
             state.search == null &&
             !coversPage(state, annotations)
-        if (showReturnOnPage) {
+        if (returnPage != null && showReturnOnPage) {
             ReaderReturnPill(
-                history = state.returnHistory,
-                labelVisible = state.returnLabelVisible,
+                page = returnPage,
                 onReturn = actions.onGoBack,
                 onClose = actions.onClearReturn,
                 modifier = Modifier

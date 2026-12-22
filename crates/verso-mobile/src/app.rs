@@ -230,7 +230,11 @@ impl App {
     pub fn update_settings(&self, settings: PhoneSettings) -> Result<PhoneSettings, MobileError> {
         self.guarded("App::update_settings", || {
             self.settings.update(|file| file.apply(&settings)).map_err(settings_error)?;
-            Ok(PhoneSettings::from(&self.settings.get()))
+            let saved = self.settings.get();
+            if let Some(library) = self.library.lock_unpoisoned().as_ref() {
+                library.set_stretch_covers(saved.stretch_covers);
+            }
+            Ok(PhoneSettings::from(&saved))
         })
     }
 

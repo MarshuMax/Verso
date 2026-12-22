@@ -3,6 +3,7 @@ package app.versoreader.shared.home
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
@@ -24,7 +25,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.DropdownMenu
@@ -47,7 +47,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
@@ -58,6 +57,8 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
@@ -71,6 +72,7 @@ import app.versoreader.shared.core.BookItem
 import app.versoreader.shared.core.HomeBook
 import app.versoreader.shared.core.StatsHome
 import app.versoreader.shared.covers.BookCover
+import app.versoreader.shared.covers.CoverShape
 import app.versoreader.shared.design.Layout
 import app.versoreader.shared.design.Palette
 import app.versoreader.shared.design.toAppearancePalette
@@ -137,13 +139,10 @@ fun HomeScreen(
             val gutter = Layout.gutter(maxWidth)
             val gridGap = maxWidth * 0.04f
             val rowGap = if (wideShort) 5.dp else 14.dp
-            val fontScale = LocalDensity.current.fontScale
             val heroHeight = when {
-                wide && screenHeight < 550.dp -> 235.dp
-                wide -> (screenHeight * 0.48f).coerceIn(280.dp, 386.dp)
-                    .let { if (screenHeight > 580.dp) it.coerceAtLeast(350.dp) else it }
-                compactHeight -> (screenHeight * 0.35f).coerceIn(235.dp, 275.dp)
-                else -> (screenHeight * 0.37f).coerceIn(280.dp, 390.dp)
+                wideShort -> 235.dp
+                wide -> 290.dp
+                else -> (screenHeight * 0.33f).coerceIn(232.dp, 290.dp)
             }
             val heroCover = state.current != null
             val gridCoverMaxHeight = when {
@@ -156,7 +155,6 @@ fun HomeScreen(
             val gridCentered = gridCoverMaxHeight != null
             val emptySceneHeight = (screenHeight * 0.24f).coerceIn(96.dp, 260.dp)
             val headerHeight = (screenHeight * 0.09f).coerceIn(60.dp, 80.dp)
-            val heroMinHeight = if (fontScale > 1f) 220.dp * fontScale else 0.dp
             val statsMargin = if (compactHeight) 8.dp else 14.dp
             val fullWidth = maxWidth
 
@@ -206,7 +204,7 @@ fun HomeScreen(
                                 HomeHero(
                                     entry = state.current,
                                     appearance = appearance,
-                                    height = maxOf(heroHeight, heroMinHeight),
+                                    height = heroHeight,
                                     imageLoader = imageLoader,
                                     onClick = { onOpenBook(state.current.book) },
                                     onLongClick = { onShowDetails(state.current.book) },
@@ -269,7 +267,7 @@ fun HomeScreen(
                         HomeHero(
                             entry = state.current,
                             appearance = appearance,
-                            height = maxOf(heroHeight, heroMinHeight),
+                            height = heroHeight,
                             imageLoader = imageLoader,
                             onClick = { onOpenBook(state.current.book) },
                             onLongClick = { onShowDetails(state.current.book) },
@@ -442,6 +440,32 @@ private fun HomeMenu(onOpenStats: () -> Unit, onOpenDictionaries: () -> Unit) {
     }
 }
 
+/** Where the hero's cover goes, its size, and how many lines its title may take. */
+internal data class HeroLayout(val beside: Boolean, val coverHeight: Dp, val sceneHeight: Dp, val titleLines: Int)
+
+private val HeroPadding = 16.dp
+private val HeroGap = 18.dp
+
+/**
+ * Fits the hero to a card [width] wide and about [height] tall. The text sits
+ * beside the cover and grows upwards, so its title loses a line rather than
+ * reach the scene's pale sky. Text too large for that goes under the cover.
+ */
+internal fun heroLayout(width: Dp, height: Dp, fontScale: Float): HeroLayout {
+    val scale = fontScale.coerceAtLeast(1f)
+    val roomForCover = width - HeroPadding * 2 - HeroGap - 120.dp * scale
+    val coverHeight = minOf(height - HeroPadding * 2, roomForCover * 1.5f)
+    val cardHeight = coverHeight + HeroPadding * 2
+    val sceneHeight = cardHeight * 0.48f
+    // The hills start about halfway down the scene. The text is a label, the title, the author and progress.
+    val roomForText = cardHeight - HeroPadding - sceneHeight * 0.55f
+    fun textHeight(titleLines: Int) = (49.dp + 26.5.dp * titleLines) * scale + 23.dp
+    val lines = (3 downTo 2).firstOrNull { textHeight(it) <= roomForText }
+    if (lines != null) return HeroLayout(true, coverHeight, sceneHeight, lines)
+    val stacked = minOf(height - HeroPadding * 2, 190.dp)
+    return HeroLayout(false, stacked, stacked + HeroPadding, 3)
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun HomeHero(
@@ -454,12 +478,9 @@ private fun HomeHero(
 ) {
     val tone = remember(entry.book.id) { homeToneFor(entry.book.id) }
     val colors = remember(appearance, tone) { sceneColors(appearance, tone) }
-    val percent = ((entry.progress + 50) / 100).coerceIn(0, 100)
-    val fraction = (entry.progress / 10_000f).coerceIn(0f, 1f)
-    val label = tr(if (entry.started) "continue-reading" else "home-start-reading")
     val fontScale = LocalDensity.current.fontScale
-    Box(
-        Modifier.fillMaxWidth().height(height).clip(Layout.hero).background(colors.deep)
+    BoxWithConstraints(
+        Modifier.fillMaxWidth().clip(Layout.hero).background(colors.deep)
             .combinedClickable(
                 onClick = onClick,
                 onLongClick = onLongClick,
@@ -468,102 +489,132 @@ private fun HomeHero(
             )
             .semantics(mergeDescendants = true) {},
     ) {
-        VersoScene(appearance, Modifier.fillMaxWidth().fillMaxHeight(0.8f), tone)
-        BoxWithConstraints(Modifier.fillMaxSize()) {
-            // Leave room for the text below at large font scales: 133 dp is the text block at scale 1.
-            val textReserve = 133.dp + 82.dp * (fontScale - 1f).coerceAtLeast(0f)
-            val coverHeight = (maxHeight * 0.93f - textReserve).coerceAtLeast(0.dp)
-            val coverWidth = coverHeight * (2f / 3f)
+        val layout = heroLayout(maxWidth, height, fontScale)
+        VersoScene(appearance, Modifier.fillMaxWidth().height(layout.sceneHeight), tone, sunRadius = 28.dp)
+        val cover: @Composable (Modifier) -> Unit = { modifier ->
             BookCover(
                 coverKey = entry.book.coverKey,
                 title = entry.book.title,
                 imageLoader = imageLoader,
-                modifier = Modifier.align(Alignment.TopCenter).padding(top = maxHeight * 0.07f)
-                    .width(coverWidth).height(coverHeight).graphicsLayer { rotationZ = -8f },
-                elevation = 7.dp,
+                // The light edge keeps a dark cover apart from the dark scene.
+                modifier = modifier.height(layout.coverHeight).width(layout.coverHeight * (2f / 3f))
+                    .border(1.dp, Color.White.copy(alpha = 0.28f), CoverShape),
+                elevation = 10.dp,
             )
-            Column(
-                Modifier.align(Alignment.BottomStart).fillMaxWidth()
-                    .padding(horizontal = 21.dp, vertical = 17.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+        }
+        if (layout.beside) {
+            Row(
+                Modifier.fillMaxWidth().padding(HeroPadding),
+                horizontalArrangement = Arrangement.spacedBy(HeroGap),
+                verticalAlignment = Alignment.Bottom,
             ) {
-                Box(Modifier.fillMaxWidth()) {
-                    Column(Modifier.fillMaxWidth().padding(end = 57.dp)) {
-                        Row(
-                            Modifier.heightIn(min = 13.dp).fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            if (entry.pinned) {
-                                Icon(
-                                    DesignIcons.Pin,
-                                    contentDescription = tr("home-pinned"),
-                                    tint = colors.sky,
-                                    modifier = Modifier.size(12.dp),
-                                )
-                                Spacer(Modifier.width(3.dp))
-                            }
-                            Text(
-                                text = label.uppercase(),
-                                style = MaterialTheme.typography.labelSmall.copy(
-                                    fontSize = 10.sp, lineHeight = 13.sp, fontWeight = FontWeight.Bold,
-                                    letterSpacing = 0.15.em,
-                                ),
-                                color = colors.sky,
-                                // Spaced capitals need a second line at large text.
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                        Text(
-                            text = entry.book.title,
-                            style = MaterialTheme.typography.titleLarge.copy(
-                                fontSize = 27.sp, lineHeight = 33.sp, fontWeight = FontWeight.Bold,
-                                letterSpacing = (-0.045).em,
-                            ),
-                            color = Color.White,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        if (entry.book.authors.isNotBlank()) {
-                            Text(
-                                text = entry.book.authors,
-                                style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 20.sp),
-                                color = Color.White,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                    }
-                    Box(
-                        Modifier.align(Alignment.TopEnd).padding(top = 10.dp).size(48.dp)
-                            .clip(CircleShape).background(colors.sky),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(DesignIcons.BookOpen, null, tint = colors.deep, modifier = Modifier.size(22.dp))
-                    }
-                }
-                Row(
-                    Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Box(
-                        Modifier.weight(1f).height(5.dp).clip(RoundedCornerShape(4.dp))
-                            .background(Color.White.copy(alpha = 0.27f)),
-                    ) {
-                        Box(Modifier.fillMaxWidth(fraction).fillMaxHeight().background(colors.sky))
-                    }
-                    Text(
-                        text = tr("reading-progress", mapOf("percent" to percent.toString())),
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontSize = 12.sp, lineHeight = 16.sp, fontWeight = FontWeight.Bold,
-                        ),
-                        color = Color.White,
-                        maxLines = 1,
-                    )
-                }
+                cover(Modifier.align(Alignment.Top))
+                HeroText(entry, colors.sky, layout.titleLines, Modifier.weight(1f))
+            }
+        } else {
+            Column(
+                Modifier.fillMaxWidth().padding(HeroPadding),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                cover(Modifier.align(Alignment.CenterHorizontally))
+                HeroText(entry, colors.sky, layout.titleLines, Modifier.fillMaxWidth())
             }
         }
+    }
+}
+
+/** The hero's label, title, author and progress. */
+@Composable
+private fun HeroText(entry: HomeBook, accent: Color, titleLines: Int, modifier: Modifier) {
+    val percent = ((entry.progress + 50) / 100).coerceIn(0, 100)
+    val fraction = (entry.progress / 10_000f).coerceIn(0f, 1f)
+    val label = tr(if (entry.started) "continue-reading" else "home-start-reading")
+    Column(modifier) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            if (entry.pinned) {
+                Icon(
+                    DesignIcons.Pin,
+                    contentDescription = tr("home-pinned"),
+                    tint = accent,
+                    modifier = Modifier.size(12.dp),
+                )
+                Spacer(Modifier.width(3.dp))
+            }
+            Text(
+                text = label.uppercase(),
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontSize = 10.sp, lineHeight = 13.sp, fontWeight = FontWeight.Bold,
+                    letterSpacing = 0.15.em,
+                ),
+                color = accent,
+                // Spaced capitals need a second line at large text.
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Spacer(Modifier.height(4.dp))
+        HeroTitle(entry.book.title, titleLines)
+        if (entry.book.authors.isNotBlank()) {
+            Spacer(Modifier.height(5.dp))
+            Text(
+                text = entry.book.authors,
+                style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 20.sp),
+                color = Color.White,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Spacer(Modifier.height(12.dp))
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                Modifier.weight(1f).height(5.dp).clip(RoundedCornerShape(4.dp))
+                    .background(Color.White.copy(alpha = 0.27f)),
+            ) {
+                Box(Modifier.fillMaxWidth(fraction).fillMaxHeight().background(accent))
+            }
+            Text(
+                text = tr("reading-progress", mapOf("percent" to percent.toString())),
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontSize = 12.sp, lineHeight = 16.sp, fontWeight = FontWeight.Bold,
+                ),
+                color = Color.White,
+                maxLines = 1,
+            )
+        }
+    }
+}
+
+private val HeroTitleSizes = listOf(1f, 0.93f, 0.86f, 0.79f, 0.72f)
+
+/** The hero's title, a little smaller when its longest word would otherwise break across lines. */
+@Composable
+private fun HeroTitle(title: String, maxLines: Int) {
+    val style = MaterialTheme.typography.titleLarge.copy(
+        fontSize = 23.sp, lineHeight = 26.5.sp, fontWeight = FontWeight.Bold,
+        letterSpacing = (-0.035).em, lineBreak = LineBreak.Heading,
+    )
+    val measurer = rememberTextMeasurer()
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val room = constraints.maxWidth
+        val fit = remember(title, style, measurer, room) {
+            val words = title.split(' ')
+            // Measured at each size: Android's font scale isn't linear, so a computed size can be too wide.
+            HeroTitleSizes.firstOrNull { size ->
+                val sized = style.copy(fontSize = style.fontSize * size)
+                words.all { measurer.measure(it, sized, softWrap = false, maxLines = 1).size.width <= room }
+            } ?: HeroTitleSizes.last()
+        }
+        Text(
+            text = title,
+            style = style.copy(fontSize = style.fontSize * fit, lineHeight = style.lineHeight * fit),
+            color = Color.White,
+            maxLines = maxLines,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 

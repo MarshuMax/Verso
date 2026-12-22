@@ -405,9 +405,20 @@ fn return_history_survives_recreation_and_relayout_and_ends_with_the_book() {
     let (wide, first) = laid_out(&session);
     assert!(wide.generation > layout.generation);
     assert!(present(&session, &first));
-    assert_eq!(session.return_history().unwrap(), ReturnHistory { places: 1, page: None, label: None, turns: 0 });
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    let found = loop {
+        let history = session.return_history().unwrap();
+        if history.page.is_some() {
+            break history;
+        }
+        assert!(std::time::Instant::now() < deadline, "the place's page was never found: {history:?}");
+        session.drain().unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    };
     assert!(session.go_back().unwrap());
     let back = current_page(&session);
+    let label = Some((back.page + 1).to_string());
+    assert_eq!(found, ReturnHistory { places: 1, page: Some(back.page), label, turns: 0 }, "named in the new layout");
     assert!(present(&session, &back));
     assert!(!session.can_go_back().unwrap(), "returning took the only place");
     // The page the old anchor lands on in this layout; a jump to the page
@@ -439,7 +450,7 @@ fn a_jump_that_fails_leaves_no_way_back() {
 }
 
 #[test]
-fn clear_and_restore_return_history_and_closing_search_settles_origin() {
+fn clearing_return_history_and_closing_search_settles_origin() {
     let shelf = Shelf::new(&["reader.epub"]);
     let session = shelf.open("reader.epub");
     let (_, page) = laid_out(&session);
@@ -452,14 +463,13 @@ fn clear_and_restore_return_history_and_closing_search_settles_origin() {
     assert!(session.clear_return_history().unwrap());
     assert_eq!(session.return_history().unwrap().places, 0);
     assert!(!session.can_go_back().unwrap());
-    assert!(session.restore_return_history().unwrap());
-    assert_eq!(session.return_history().unwrap().places, 1);
-    assert!(session.can_go_back().unwrap());
+    assert!(!session.clear_return_history().unwrap(), "nothing left to clear");
 
     // A search trip keeps its origin even when a hit sits on it; closing settles it.
-    assert!(session.go_back().unwrap());
+    assert!(session.go_to_page(0).unwrap());
     let origin = current_page(&session);
     assert!(present(&session, &origin));
+    assert!(session.clear_return_history().unwrap());
     let search_id = {
         let mut s = session.state.lock_unpoisoned();
         assert!(s.search("chapter".into()));

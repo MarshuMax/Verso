@@ -42,7 +42,6 @@ internal fun readerMessageSpec(message: ReaderMessage): MessageSpec = when (mess
     ReaderMessage.ExportFailed -> MessageSpec("reader-error-export-failed")
     ReaderMessage.ImageFailed -> MessageSpec("reader-error-image-failed")
     ReaderMessage.ExternalLinkFailed -> MessageSpec("reader-error-external-link-failed")
-    ReaderMessage.ReturnClosed -> MessageSpec("reader-return-closed")
     ReaderMessage.FixedViewStep -> MessageSpec("reader-fixed-view-step")
     ReaderMessage.Copied -> MessageSpec("reader-selection-copied")
     ReaderMessage.FinishUndone -> MessageSpec("reader-finish-undone")

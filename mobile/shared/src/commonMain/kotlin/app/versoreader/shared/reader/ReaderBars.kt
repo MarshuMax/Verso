@@ -1,12 +1,9 @@
 package app.versoreader.shared.reader
 
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
@@ -79,7 +76,6 @@ import androidx.compose.ui.unit.sp
 import app.versoreader.shared.LocalReducedMotion
 import app.versoreader.shared.SHORT_MS
 import app.versoreader.shared.STANDARD_MS
-import app.versoreader.shared.core.ReturnHistory
 import app.versoreader.shared.design.VersoIcons
 import app.versoreader.shared.i18n.LocalStrings
 import app.versoreader.shared.i18n.tr
@@ -354,10 +350,9 @@ internal fun ReaderBars(
                 modifier = Modifier.fillMaxWidth().onSizeChanged { onToolsHeight(it.height) },
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                if (state.returnHistory.places > 0) {
+                state.returnHistory.label?.let { page ->
                     ReaderReturnPill(
-                        history = state.returnHistory,
-                        labelVisible = state.returnLabelVisible,
+                        page = page,
                         onReturn = actions.onGoBack,
                         onClose = actions.onClearReturn,
                         modifier = Modifier.padding(bottom = 8.dp),
@@ -545,28 +540,18 @@ internal fun ReaderBars(
     }
 }
 
-/** The Return button: its label folds away once pages are turned. */
+/** The Return button, naming the [page] it goes back to for as long as it shows. */
 @Composable
 internal fun ReaderReturnPill(
-    history: ReturnHistory,
-    labelVisible: Boolean,
+    page: String,
     onReturn: () -> Unit,
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val label = if (history.label != null) {
-        tr("reader-return-page", mapOf("page" to history.label))
-    } else {
-        tr("reader-return")
-    }
-    val closeLabel = tr("reader-return-close")
-    val reducedMotion = LocalReducedMotion.current
-    val collapseMs = if (reducedMotion) 0 else SHORT_MS
     Surface(
         modifier = modifier
             .height(48.dp)
-            .blockPointerInput()
-            .animateContentSize(tween(collapseMs, easing = StandardEasing)),
+            .blockPointerInput(),
         shape = RoundedCornerShape(24.dp),
         color = MaterialTheme.colorScheme.primaryContainer,
         contentColor = MaterialTheme.colorScheme.primary,
@@ -578,34 +563,27 @@ internal fun ReaderReturnPill(
         ) {
             Row(
                 modifier = Modifier
+                    // Large text shortens the label, never the close button.
+                    .weight(1f, fill = false)
                     .height(48.dp)
                     .clickable(role = Role.Button, onClick = onReturn)
-                    .semantics { contentDescription = label }
                     .padding(start = 14.dp, end = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Icon(VersoIcons.Undo, contentDescription = null, modifier = Modifier.size(18.dp))
-                AnimatedVisibility(
-                    visible = labelVisible,
-                    enter = expandHorizontally(tween(collapseMs, easing = StandardEasing)) + fadeIn(tween(collapseMs)),
-                    exit = shrinkHorizontally(tween(collapseMs, easing = StandardEasing)) + fadeOut(tween(collapseMs)),
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Spacer(Modifier.width(7.dp))
-                        Text(
-                            text = label,
-                            style = MaterialTheme.typography.labelLarge,
-                            maxLines = 1,
-                            softWrap = false,
-                        )
-                    }
-                }
+                Spacer(Modifier.width(7.dp))
+                Text(
+                    text = tr("reader-return-page", mapOf("page" to page)),
+                    style = MaterialTheme.typography.labelLarge,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
             IconButton(
                 onClick = onClose,
                 modifier = Modifier.size(48.dp),
             ) {
-                Icon(VersoIcons.Close, contentDescription = closeLabel, modifier = Modifier.size(18.dp))
+                Icon(VersoIcons.Close, contentDescription = tr("reader-return-close"), modifier = Modifier.size(18.dp))
             }
         }
     }

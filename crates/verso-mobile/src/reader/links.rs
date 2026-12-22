@@ -2,11 +2,11 @@
 //! classifying the book thread's answer, and feeding the session's return
 //! history (`history`) with the places jumps leave and the pages presented.
 
-use verso_core::document::thread::LinkRequest;
+use verso_core::document::thread::{Command, LinkRequest, LocateRequest};
 use verso_core::document::{Link, Position};
 use verso_core::geom::{Point, Rect};
 
-use super::history::{Cleared, History, Leave, Place, Spot};
+use super::history::{History, Leave, Place, Spot};
 use super::types::{ReaderEvent, ReaderFootnote, ReaderJump, ReaderTap, ReturnHistory};
 use super::{Phase, Session};
 
@@ -15,7 +15,8 @@ pub(super) struct LinkState {
     pending: Option<LinkRequest>,
     next_id: u64,
     history: History,
-    cleared: Option<Cleared>,
+    /// The place whose page in this layout was asked of the engine.
+    locating: Option<(LocateRequest, Position)>,
 }
 
 impl Session {
@@ -173,30 +174,12 @@ impl Session {
         self.settle_history();
     }
 
-    /// Clears the return history, keeping it for Undo (`restore_return_history`).
+    /// Clears the return history. False when there was none.
     pub(super) fn clear_return_history(&mut self) -> bool {
-        if self.phase != Phase::Open {
+        if self.phase != Phase::Open || !self.links.history.clear() {
             return false;
         }
-        let Some(cleared) = self.links.history.clear() else {
-            return false;
-        };
-        self.links.cleared = Some(cleared);
         self.history_changed();
-        true
-    }
-
-    /// Undoes the last `clear_return_history` and rechecks the shown page.
-    pub(super) fn restore_return_history(&mut self) -> bool {
-        if self.phase != Phase::Open {
-            return false;
-        }
-        let Some(cleared) = self.links.cleared.take() else {
-            return false;
-        };
-        self.links.history.restore(cleared);
-        self.history_changed();
-        self.settle_history();
         true
     }
 
@@ -217,9 +200,42 @@ impl Session {
         }
     }
 
-    fn history_changed(&mut self) {
+    /// The Return button's place or label changed.
+    pub(super) fn history_changed(&mut self) {
+        // The engine has no pages during a layout; `Reply::Opened` asks then.
+        if !self.laying_out {
+            self.locate_return();
+        }
         let can_go_back = !self.links.history.is_empty();
         self.events.push(ReaderEvent::Back { can_go_back });
+    }
+
+    /// Asks which page of this layout holds the newest place, when it was left
+    /// in an earlier one.
+    pub(super) fn locate_return(&mut self) {
+        let generation = self.cache.generation;
+        let Some(place) = self.links.history.last().filter(|place| place.generation != generation) else { return };
+        let position = place.position.clone();
+        let asked = |(request, at): &(LocateRequest, Position)| request.generation == generation && *at == position;
+        if self.links.locating.as_ref().is_some_and(asked) {
+            return;
+        }
+        self.links.next_id += 1;
+        let request = LocateRequest { generation, id: self.links.next_id };
+        self.links.locating = Some((request, position.clone()));
+        self.send(Command::Locate { request, position });
+    }
+
+    /// The engine answered `locate_return`.
+    pub(super) fn receive_located(&mut self, request: LocateRequest, found: Option<(usize, u32)>) {
+        let Some((_, position)) = self.links.locating.as_ref().filter(|(asked, _)| *asked == request) else { return };
+        let Some((page, _)) = found else {
+            return log::warn!("the return place isn't in this layout");
+        };
+        self.links.history.located(position, request.generation, page);
+        self.links.locating = None;
+        self.history_changed();
+        self.settle_history();
     }
 
     pub(super) fn can_go_back_state(&self) -> bool {
@@ -235,7 +251,11 @@ impl Session {
         let label = last.and_then(|place| {
             let numbering = self.page_numbering();
             if place.generation == self.cache.generation {
-                numbering.point_label(place.page, place.offset)
+                // Like the page's own label: a page the numbering can't name
+                // (front matter, or book pages still being counted) shows its
+                // screen page.
+                let offset = place.offset.or_else(|| self.text.as_deref()?.opened.get(&place.position.0).copied());
+                numbering.point_label(place.page, offset).or_else(|| Some(self.hidden.point_label(place.page)))
             } else if numbering.uses_generated()
                 && let verso_core::document::GeneratedPages::Generated(stable) = self.stable_pages()
             {

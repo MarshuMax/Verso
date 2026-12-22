@@ -302,6 +302,7 @@ class SettingsViewModelTest {
         val settings = SettingsViewModel(core)
         advanceUntilIdle()
         settings.onChoice(SettingIds.CollectionPreviews, "stacks")
+        settings.onToggle(SettingIds.StretchCovers, true)
         settings.onToggle(SettingIds.SeriesBadges, false)
         settings.onToggle(SettingIds.FormatBadges, false)
         advanceUntilIdle()
@@ -309,6 +310,7 @@ class SettingsViewModelTest {
         assertEquals(false, settings.settings.value?.seriesBadges)
         assertEquals(false, settings.settings.value?.formatBadges)
         assertEquals(CollectionPreviews.Stacks, core.phoneSettings.collectionPreviews)
+        assertEquals(true, core.phoneSettings.stretchCovers)
         assertEquals(false, core.phoneSettings.seriesBadges)
         assertEquals(false, core.phoneSettings.formatBadges)
         val rows = settingsPage(SettingsPage.HomeAndLibrary, settings.settings.value).rows

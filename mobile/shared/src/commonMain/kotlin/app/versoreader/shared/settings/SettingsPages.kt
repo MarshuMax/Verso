@@ -406,6 +406,7 @@ internal object SettingIds {
     const val DiscoveryNoFolders = "discovery-no-folders"
     const val ShowReadingStats = "show-reading-stats"
     const val CollectionPreviews = "collection-previews"
+    const val StretchCovers = "stretch-covers"
     const val SeriesBadges = "series-badges"
     const val FormatBadges = "format-badges"
 }
@@ -992,6 +993,14 @@ private fun homeAndLibraryRows(
         words = "settings-words-collection-previews",
     ),
     SettingHeading("home-library-covers-heading", key("settings-covers-heading")),
+    SettingSwitch(
+        id = SettingIds.StretchCovers,
+        name = key("covers-stretch"),
+        checked = settings?.stretchCovers ?: false,
+        hint = key("covers-stretch-hint"),
+        words = "settings-words-stretch-covers",
+        icon = SettingIcon.Library,
+    ),
     SettingSwitch(
         id = SettingIds.SeriesBadges,
         name = key("covers-series-badges"),

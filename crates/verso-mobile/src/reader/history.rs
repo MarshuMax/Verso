@@ -12,7 +12,9 @@
 //!   on the page it left). A turn ends the trip.
 //! - **Reflow.** A place keeps its page number for the layout it was taken
 //!   in; in a later layout it is recognized by its position, or by its text
-//!   offset falling inside a page whose next page's offset is known.
+//!   offset falling inside a page whose next page's offset is known. The
+//!   newest place's page is then asked of the engine (`located`), so the
+//!   Return button can name it again.
 
 use verso_core::document::Position;
 
@@ -71,15 +73,6 @@ pub(super) enum Leave {
     Search(u64),
     /// A link, an opened reference, a saved passage or a sync move.
     Jump,
-}
-
-/// A cleared return history, kept so Undo can bring it back.
-#[derive(Clone, Debug)]
-pub(super) struct Cleared {
-    places: Vec<Place>,
-    turns: u32,
-    search: Option<u64>,
-    seeking: bool,
 }
 
 #[derive(Debug, Default)]
@@ -167,44 +160,16 @@ impl History {
         self.places.pop()
     }
 
-    /// Empties the history, returning a snapshot for Undo (`restore`).
-    pub(super) fn clear(&mut self) -> Option<Cleared> {
-        if self.places.is_empty() {
-            return None;
-        }
-        let cleared = Cleared {
-            places: std::mem::take(&mut self.places),
-            turns: self.turns,
-            search: self.search.take(),
-            seeking: self.seeking,
-        };
-        self.turns = 0;
-        self.seeking = false;
-        Some(cleared)
+    /// Forgets every place. False when there was none.
+    pub(super) fn clear(&mut self) -> bool {
+        !std::mem::take(self).places.is_empty()
     }
 
-    /// Restores a cleared history. If no new places were pushed, its turn
-    /// count picks up any turns made since clearing; otherwise the restored
-    /// places sit beneath the newer ones, capped at `LIMIT`.
-    pub(super) fn restore(&mut self, cleared: Cleared) {
-        if self.places.is_empty() {
-            let turned_since = self.turns;
-            self.places = cleared.places;
-            self.turns = cleared.turns.saturating_add(turned_since);
-            if turned_since == 0 {
-                self.search = cleared.search;
-                self.seeking = cleared.seeking;
-            } else {
-                self.search = None;
-                self.seeking = false;
-            }
-        } else {
-            let mut combined = cleared.places;
-            combined.append(&mut self.places);
-            if combined.len() > LIMIT {
-                combined.drain(..combined.len() - LIMIT);
-            }
-            self.places = combined;
+    /// The engine found `position` on `page` of layout `generation`.
+    pub(super) fn located(&mut self, position: &Position, generation: u64, page: usize) {
+        for place in self.places.iter_mut().filter(|place| place.position == *position) {
+            place.generation = generation;
+            place.page = page;
         }
     }
 
