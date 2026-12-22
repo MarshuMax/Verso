@@ -97,6 +97,11 @@ impl Session {
                 self.target = (page.min(self.pages - 1), part);
                 self.announce_layout();
                 self.announce_contents();
+                if self.is_fixed_continuous() {
+                    // Drawn as an area, so no page of its own follows.
+                    let page = self.continuous_shown_page(generation, self.target.0);
+                    self.announce(&page);
+                }
             }
             reply @ Reply::Resolved { generation, .. } if generation == current => {
                 self.receive_resolved(reply);
@@ -172,6 +177,9 @@ impl Session {
             Reply::FixedContinuous { generation, request_id, continuous, pixels } => {
                 self.receive_fixed_continuous(generation, request_id, continuous, pixels);
             }
+            Reply::ContinuousFailed { generation, request_id, page, message } if generation == current => {
+                self.continuous_failed(request_id, page, message);
+            }
             Reply::Jumped { jump, page } if page.generation == current => {
                 // Presented already, so only this reaches its places.
                 let stayed = jump == self.jump
@@ -212,7 +220,6 @@ impl Session {
                 self.cache.dropped(number, part);
                 // The region that changes the fit may be what failed.
                 self.fixed_state.end_resync();
-                self.continuous.request_failed();
                 log::error!("page {}: {message}", number + 1);
                 // A failed prefetch must not abandon a turn under way.
                 if number == self.target.0
@@ -240,7 +247,7 @@ impl Session {
                 // as a failed jump after the first page leaves reading there.
                 if generation != 0
                     && jump.is_some_and(|jump| jump != 0 && jump == self.jump)
-                    && let Some(page) = self.cache.get(self.target.0, self.target.1)
+                    && let Some(page) = self.target_page()
                 {
                     self.jump = 0;
                     self.jump_destination = None;

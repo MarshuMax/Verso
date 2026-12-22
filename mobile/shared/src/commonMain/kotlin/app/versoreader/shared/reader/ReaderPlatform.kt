@@ -8,17 +8,29 @@ import app.versoreader.shared.core.PagePixels
 import app.versoreader.shared.core.ReaderImage
 import app.versoreader.shared.core.ReaderScreen
 import app.versoreader.shared.core.Rotation
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
 
 /** A decoded page or picture; the bitmap is null only in tests without a graphics backend. */
 class PageBitmap(val bitmap: ImageBitmap?)
 
+/**
+ * A drawn area's bitmaps, one below the other and [rows] rows tall each (the last may be shorter), so
+ * that none is taller than a texture may be or takes long to upload.
+ */
+class AreaBitmap(val strips: List<ImageBitmap>, val rows: Int)
+
 /** Turns RGBA pixels into bitmaps off the main thread and frees pictures on close. */
 interface PageDecoder {
+    /** Emits when the system is short of memory. */
+    val memoryLow: Flow<Unit>
+        get() = emptyFlow()
+
     suspend fun decodePage(pixels: PagePixels): PageBitmap?
     suspend fun decodeImage(image: ReaderImage): PageBitmap?
 
-    /** Copies a drawn area into [reuse], or into a new bitmap when that is missing or too small. */
-    suspend fun loadArea(pixels: AreaPixels, reuse: ImageBitmap?): PageBitmap?
+    /** Copies a drawn area into [reuse]'s bitmaps, and new ones where those are missing. */
+    suspend fun loadArea(pixels: AreaPixels, reuse: AreaBitmap?): AreaBitmap?
 
     /** Frees the bitmap of a closed image viewer. */
     fun releaseImage(bitmap: ImageBitmap?)

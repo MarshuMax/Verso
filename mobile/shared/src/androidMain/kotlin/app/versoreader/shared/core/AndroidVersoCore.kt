@@ -188,6 +188,8 @@ class AndroidVersoCore(
     /** Android's `noBackupFilesDir`; by default the folder of that name beside [filesDir]. */
     private val secretsDir: String = File(filesDir).resolveSibling("no_backup").path,
     private val secretCipher: KeystoreCipher = KeystoreCipher(),
+    /** Android's `isLowRamDevice`. */
+    private val lowRam: Boolean = false,
 ) : VersoCore {
     private val snapshot = MutableStateFlow<LibrarySnapshot?>(null)
     private val status = MutableStateFlow<LibraryStatus?>(null)
@@ -1615,6 +1617,7 @@ class AndroidVersoCore(
             val app = App(AppConfig(filesDir = filesDir, cacheDir = cacheDir), waker)
             this.app = app
             app.setBookSource(bookSource)
+            app.setLowRam(lowRam)
             try {
                 credentialsObject()
             } catch (e: MobileException) {

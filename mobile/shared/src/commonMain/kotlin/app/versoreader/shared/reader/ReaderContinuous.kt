@@ -4,7 +4,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
-import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.unit.IntOffset
@@ -34,7 +33,7 @@ internal val ReaderLayout.continuous: Boolean
  */
 data class FixedPlaceImage(
     val area: FixedArea,
-    val bitmap: ImageBitmap?,
+    val bitmap: AreaBitmap?,
     val page: Int,
     val panX: Float,
     val panY: Float,
@@ -52,7 +51,7 @@ data class FixedPlaceImage(
 }
 
 /** [viewport]'s place in this area; null when it is of another layout or zoom, or its page isn't here. */
-internal fun FixedArea.placeOf(viewport: FixedViewport, bitmap: ImageBitmap?): FixedPlaceImage? =
+internal fun FixedArea.placeOf(viewport: FixedViewport, bitmap: AreaBitmap?): FixedPlaceImage? =
     if (viewport.generation == generation && viewport.zoomId == zoomId && pages.any { it.page == viewport.page }) {
         FixedPlaceImage(this, bitmap, viewport.page, viewport.panX, viewport.panY)
     } else {
@@ -90,34 +89,51 @@ internal fun DrawScope.drawFixedPlace(shown: FixedPlaceImage, viewport: ReaderVi
             )
             val bitmap = shown.bitmap ?: continue
             if (page.drawnHeight <= 0) continue
-            drawImage(
-                image = bitmap,
-                srcOffset = IntOffset(0, page.drawnTop),
-                srcSize = IntSize(page.drawnWidth, page.drawnHeight),
-                dstOffset = IntOffset(viewLeft + shown.left(page), viewTop + page.drawnTop - row),
-                dstSize = IntSize(page.drawnWidth, page.drawnHeight),
-                filterQuality = FilterQuality.None,
-            )
+            // Only what shows: a strip off the screen isn't worth its upload in this frame.
+            val rows = maxOf(page.drawnTop, row)..<minOf(page.drawnTop + page.drawnHeight, row + area.viewHeight)
+            for ((index, stripRows) in stripsOf(rows, bitmap.rows)) {
+                val size = IntSize(page.drawnWidth, stripRows.last - stripRows.first + 1)
+                drawImage(
+                    image = bitmap.strips.getOrNull(index) ?: break,
+                    srcOffset = IntOffset(0, stripRows.first - index * bitmap.rows),
+                    srcSize = size,
+                    dstOffset = IntOffset(viewLeft + shown.left(page), viewTop + stripRows.first - row),
+                    dstSize = size,
+                    filterQuality = FilterQuality.None,
+                )
+            }
         }
     }
 }
 
+/** The strips of [height] rows that [rows] of an area lie in, with the rows in each. */
+internal fun stripsOf(rows: IntRange, height: Int): List<Pair<Int, IntRange>> =
+    if (rows.isEmpty()) {
+        emptyList()
+    } else {
+        (rows.first / height..rows.last / height).map { index ->
+            index to maxOf(rows.first, index * height)..minOf(rows.last, (index + 1) * height - 1)
+        }
+    }
+
 /**
- * Copies drawn areas into bitmaps, one at a time and always the latest. Two bitmaps are all there
- * are: the one on the screen, and the one the next area is copied into. That one is free again only
- * once the screen has shown the other ([onFrame]).
+ * Copies drawn areas into bitmaps, one at a time and always the latest. Two areas' bitmaps are all
+ * there are: those on the screen, and those the next area is copied into, which are free
+ * again only once the screen has shown the others ([onFrame]).
  */
 internal class FixedAreaLoader(
     private val scope: CoroutineScope,
     private val decoder: PageDecoder,
     /** Shows the area; false when the place to show isn't in it. */
-    private val show: (FixedArea, ImageBitmap?) -> Boolean,
+    private val show: (FixedArea, AreaBitmap?) -> Boolean,
+    /** An area couldn't be copied, twice, so the place it was for shows blank. */
+    private val onFailed: (FixedArea) -> Unit = {},
 ) {
     private var next: Pair<ReaderSession, FixedArea>? = null
     private var job: Job? = null
     private var shownId: Long? = null
-    private var shown: ImageBitmap? = null
-    private var spare: ImageBitmap? = null
+    private var shown: AreaBitmap? = null
+    private var spare: AreaBitmap? = null
     /** Waits for the screen to leave [spare]; null when it already has. */
     private var leaving: CompletableDeferred<Unit>? = null
 
@@ -138,28 +154,40 @@ internal class FixedAreaLoader(
         val start = TimeSource.Monotonic.markNow()
         val pixels: AreaPixels = session.areaPixels(area.id) ?: return
         val loaded = pixels.use {
-            try {
-                decoder.loadArea(it, spare)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Throwable) {
-                decoder.logDebug("Reader", "copying an area failed: $e")
-                null
+            load(it, spare) ?: run {
+                // Out of memory, most likely: the spare's may be enough.
+                spare = null
+                load(it, null)
             }
-        } ?: return
+        }
+        if (loaded == null) return onFailed(area)
         decoder.logDebug(
             "ReaderPerf",
             "area id=${area.id} ${area.width}x${area.height} copy=${start.elapsedNow().inWholeMicroseconds}us",
         )
-        if (!show(area, loaded.bitmap)) {
+        if (!show(area, loaded)) {
             // The place moved on while it was copied, and another area is coming.
-            spare = loaded.bitmap
+            spare = loaded
             return
         }
         spare = shown
         if (shownId != null) leaving = CompletableDeferred()
-        shown = loaded.bitmap
+        shown = loaded
         shownId = area.id
+    }
+
+    private suspend fun load(pixels: AreaPixels, reuse: AreaBitmap?): AreaBitmap? = try {
+        decoder.loadArea(pixels, reuse)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Throwable) {
+        decoder.logDebug("Reader", "copying an area failed: $e")
+        null
+    }
+
+    /** Lets the bitmaps not on the screen go; the next area makes new ones. */
+    fun trim() {
+        spare = null
     }
 
     /** The screen drew a frame with area [id]. */

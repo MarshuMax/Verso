@@ -97,7 +97,7 @@ class ReaderContinuousTest {
         val decoder = FakePageDecoder()
         val shown = mutableListOf<Long>()
         var fits = true
-        val loader = FixedAreaLoader(this, decoder) { area, _ -> fits.also { if (it) shown += area.id } }
+        val loader = FixedAreaLoader(this, decoder, { area, _ -> fits.also { if (it) shown += area.id } })
         loader.load(session, area(1))
         advanceUntilIdle()
         loader.load(session, area(2))
@@ -128,6 +128,44 @@ class ReaderContinuousTest {
         assertEquals(6L, shown.last())
         assertEquals(2, decoder.areaBitmaps.toSet().size)
         assertEquals(0, session.areasLent)
+    }
+
+    @Test
+    fun aFailedCopyIsTriedOnceMoreWithoutTheSpareAndThenReported() = runTest(dispatcher) {
+        val session = FakeReaderSession("pdf-book")
+        val decoder = FakePageDecoder()
+        val shown = mutableListOf<Long>()
+        val failed = mutableListOf<Long>()
+        val loader = FixedAreaLoader(this, decoder, { area, _ -> shown.add(area.id) }, { failed += it.id })
+        // Out of memory once, on the very first area: nobody has to scroll to see it.
+        decoder.areaFailures = 1
+        loader.load(session, area(1))
+        advanceUntilIdle()
+        assertEquals(listOf(1L), shown)
+        assertEquals(emptyList(), failed)
+
+        decoder.areaFailures = 2
+        loader.load(session, area(2))
+        advanceUntilIdle()
+        assertEquals(listOf(1L) to listOf(2L), shown to failed)
+        assertEquals(0, session.areasLent)
+
+        // With memory short, the spare goes and the next area makes its own.
+        loader.load(session, area(3))
+        advanceUntilIdle()
+        loader.onFrame(3)
+        loader.trim()
+        loader.load(session, area(4))
+        advanceUntilIdle()
+        assertEquals(listOf(1L, 3L, 4L), shown)
+        assertEquals(3, decoder.areaBitmaps.toSet().size)
+    }
+
+    @Test
+    fun rowsOfAnAreaSplitOverItsStrips() {
+        assertEquals(listOf(0 to 10..99, 1 to 100..199, 2 to 200..200), stripsOf(10..200, 100))
+        assertEquals(listOf(1 to 100..150), stripsOf(100..150, 100))
+        assertEquals(emptyList(), stripsOf(5..4, 100))
     }
 
     @Test

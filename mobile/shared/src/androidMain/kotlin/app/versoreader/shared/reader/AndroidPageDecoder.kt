@@ -11,8 +11,17 @@ import app.versoreader.shared.core.PagePixels
 import app.versoreader.shared.core.ReaderImage
 import app.versoreader.shared.core.VersoLog
 import java.nio.ByteBuffer
+import kotlin.coroutines.cancellation.CancellationException
+import kotlin.math.min
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.withContext
+
+/** An area's bitmaps hold this many pixels squared: 4 MiB, and at most 4096 rows from 256 across. */
+private const val STRIP_SIDE = 1024
+private const val STRIP_PAUSE_MS = 8L
 
 /** Decodes page pixels off the main thread; app-scoped and keeps no activity. */
 class AndroidPageDecoder(context: Context) : PageDecoder {
@@ -25,19 +34,35 @@ class AndroidPageDecoder(context: Context) : PageDecoder {
     override suspend fun decodeImage(image: ReaderImage): PageBitmap? =
         decode(image.width, image.height, image.rgba, "image")
 
-    override suspend fun loadArea(pixels: AreaPixels, reuse: ImageBitmap?): PageBitmap? =
+    private val _memoryLow = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+    override val memoryLow: Flow<Unit> = _memoryLow
+
+    fun onMemoryLow() {
+        _memoryLow.tryEmit(Unit)
+    }
+
+    override suspend fun loadArea(pixels: AreaPixels, reuse: AreaBitmap?): AreaBitmap? =
         withContext(Dispatchers.Default) {
             try {
-                val old = reuse?.asAndroidBitmap()?.takeIf { it.allocationByteCount >= pixels.capacity }
-                // Big enough for every zoom's area, which are all about as many pixels.
-                val rows = ((pixels.capacity / 4 + pixels.width - 1) / pixels.width).coerceAtLeast(pixels.height)
-                val bitmap = old ?: Bitmap.createBitmap(pixels.width, rows, Bitmap.Config.ARGB_8888)
-                bitmap.reconfigure(pixels.width, pixels.height, Bitmap.Config.ARGB_8888)
-                val image = if (old != null) reuse else bitmap.asImageBitmap()
-                pixels.copyTo(image)
-                // Uploads it as a texture between frames rather than in the one that shows it.
-                bitmap.prepareToDraw()
-                PageBitmap(image)
+                // Every strip has the same memory, which fits fewer rows of a wider area.
+                val rows = STRIP_SIDE * STRIP_SIDE / pixels.width
+                val spare = reuse?.strips.orEmpty()
+                val strips = (0 until pixels.height step rows).mapIndexed { index, top ->
+                    val image = spare.getOrNull(index)
+                        ?: Bitmap.createBitmap(STRIP_SIDE, STRIP_SIDE, Bitmap.Config.ARGB_8888).asImageBitmap()
+                    val bitmap = image.asAndroidBitmap()
+                    bitmap.reconfigure(pixels.width, min(rows, pixels.height - top), Bitmap.Config.ARGB_8888)
+                    pixels.copyTo(image, top)
+                    // Uploads it as a texture between frames rather than in the one that shows it.
+                    bitmap.prepareToDraw()
+                    // With an area on the screen, one upload in each gap between frames.
+                    if (reuse != null) delay(STRIP_PAUSE_MS)
+                    image
+                }
+                // A narrower or shorter area needs fewer of them; the next may need them all.
+                AreaBitmap(strips + spare.drop(strips.size), rows)
+            } catch (e: CancellationException) {
+                throw e
             } catch (t: Throwable) {
                 VersoLog.e("Reader", "copying an area failed: $t")
                 null

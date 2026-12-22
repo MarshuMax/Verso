@@ -238,7 +238,8 @@ pub enum Command {
     /// `leading` and fractional `(pan_x, pan_y)` and ahead in the direction of
     /// `travel` (`pdf::ContinuousArea`). `scroll_delta_y` is what the reader
     /// couldn't place itself, past the pages it knows. The reader sends one at
-    /// a time, so at most two area buffers exist: one here, one it holds.
+    /// a time, so at most two area buffers of up to `max_bytes` exist: one
+    /// here, one it holds. `ContinuousFailed` answers when it can't be drawn.
     FixedContinuous {
         generation: u64,
         request_id: u64,
@@ -250,8 +251,11 @@ pub enum Command {
         scroll_delta_y: f32,
         travel: (f32, f32),
         gap_px: f32,
+        max_bytes: usize,
         dark: bool,
     },
+    /// Memory is short: frees the area buffer not in use.
+    TrimAreas,
     /// Draws the following pages at this `Typography::contrast`, in the
     /// same layout and generation.
     Contrast(i32),
@@ -401,6 +405,13 @@ pub enum Reply {
         request_id: u64,
         continuous: pdf::ContinuousFrame,
         pixels: pool::PixelBuf,
+    },
+    /// That area couldn't be drawn at all.
+    ContinuousFailed {
+        generation: u64,
+        request_id: u64,
+        page: usize,
+        message: String,
     },
     /// The page at the anchor in a partial layout (`Command::Layout` with
     /// `preview`): its number, position and progress belong to no full
@@ -1204,6 +1215,7 @@ impl EngineLoop {
                 scroll_delta_y,
                 travel,
                 gap_px,
+                max_bytes,
                 dark: req_dark,
             } => {
                 let dark = self.dark.load(Ordering::Acquire);
@@ -1215,7 +1227,7 @@ impl EngineLoop {
                         ColorMode::Gray8 => 1,
                         ColorMode::Color32 => 4,
                     };
-                    let bytes = pdf::area_bytes(self.dimensions, n);
+                    let bytes = pdf::area_bytes(self.dimensions, n, max_bytes);
                     if self.area_pool.as_ref().is_none_or(|(size, _)| *size != bytes) {
                         self.area_pool = Some((bytes, PixelPool::new(bytes, bytes)));
                     }
@@ -1237,15 +1249,19 @@ impl EngineLoop {
                             self.out.send(Reply::FixedContinuous { generation: g, request_id, continuous, pixels })
                         }
                         Err(e) => {
-                            log::warn!("fixed continuous page {}: {e:#}", leading + 1);
-                            self.out.send(Reply::PageFailed {
+                            self.out.send(Reply::ContinuousFailed {
                                 generation: g,
-                                number: leading,
-                                part: 0,
+                                request_id,
+                                page: leading,
                                 message: format!("{e:#}"),
                             });
                         }
                     }
+                }
+            }
+            Command::TrimAreas => {
+                if self.close_area_pool() {
+                    release_freed_memory();
                 }
             }
             Command::Position { generation: g, position, jump } => {
@@ -1316,10 +1332,16 @@ impl EngineLoop {
     }
     /// Frees the page buffers; one still lent out goes when it is dropped.
     fn close_pools(&mut self) {
-        let area = self.area_pool.take().map(|(_, pool)| pool);
-        for pool in self.pool.take().into_iter().chain(area) {
+        if let Some(pool) = self.pool.take() {
             pool.close();
         }
+        self.close_area_pool();
+    }
+    /// The same for the Continuous areas; false when there were none.
+    fn close_area_pool(&mut self) -> bool {
+        let Some((_, pool)) = self.area_pool.take() else { return false };
+        pool.close();
+        true
     }
     /// Drops the open book and its page buffers.
     fn close_book(&mut self) {
@@ -1559,7 +1581,8 @@ impl EngineLoop {
         Ok(true)
     }
     /// After an open (`opened`) or a full layout: replies with `Opened` and
-    /// the page shown, then once per open the text map.
+    /// the page shown, then once per open the text map. Continuous pages have
+    /// no such page: the reader asks for an area.
     fn finish_open_or_layout(&mut self, opened: bool, lost: bool) -> Result<()> {
         let (Some(d), Some(p)) = (&mut self.doc, &self.pool) else { return Ok(()) };
         let generation = self.generation;
@@ -1589,6 +1612,7 @@ impl EngineLoop {
         let page_map = d.doc().page_map();
         log::info!("page_map() {:?} ({} entries)", started.elapsed(), page_map.entries.len());
         let super::PageList { starts, flows } = d.doc().page_list();
+        let continuous = pdf.as_ref().is_some_and(|view| view.continuous);
         self.out.send(Reply::Opened {
             generation,
             metadata,
@@ -1604,21 +1628,23 @@ impl EngineLoop {
             flows,
             starts,
         });
-        let dark = self.dark.load(Ordering::Acquire);
-        let at = Some((current, part));
-        let page = render(
-            d,
-            generation,
-            at,
-            self.dimensions,
-            self.color,
-            p,
-            self.annotation_revision,
-            &self.annotations,
-            self.hidden_annotation.as_deref(),
-            dark,
-        )?;
-        self.out.send(Reply::Page(page));
+        if !continuous {
+            let dark = self.dark.load(Ordering::Acquire);
+            let at = Some((current, part));
+            let page = render(
+                d,
+                generation,
+                at,
+                self.dimensions,
+                self.color,
+                p,
+                self.annotation_revision,
+                &self.annotations,
+                self.hidden_annotation.as_deref(),
+                dark,
+            )?;
+            self.out.send(Reply::Page(page));
+        }
         if contents_pending {
             self.contents_task = Some(ContentsTask { started, generation, text_map });
         } else if text_map {

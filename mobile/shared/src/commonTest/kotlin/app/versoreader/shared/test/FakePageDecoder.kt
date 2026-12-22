@@ -4,8 +4,10 @@ import androidx.compose.ui.graphics.ImageBitmap
 import app.versoreader.shared.core.AreaPixels
 import app.versoreader.shared.core.PagePixels
 import app.versoreader.shared.core.ReaderImage
+import app.versoreader.shared.reader.AreaBitmap
 import app.versoreader.shared.reader.PageBitmap
 import app.versoreader.shared.reader.PageDecoder
+import kotlinx.coroutines.flow.MutableSharedFlow
 
 /** A page decoder with no graphics backend that records debug log lines. */
 class FakePageDecoder : PageDecoder {
@@ -22,12 +24,19 @@ class FakePageDecoder : PageDecoder {
     }
 
     /** The bitmaps areas were copied into, in order, and which of them were reused. */
-    val areaBitmaps = mutableListOf<ImageBitmap>()
+    val areaBitmaps = mutableListOf<AreaBitmap>()
     var areaReuses = 0
+    /** How many of the next copies fail, as when memory runs out. */
+    var areaFailures = 0
+    override val memoryLow = MutableSharedFlow<Unit>()
 
-    override suspend fun loadArea(pixels: AreaPixels, reuse: ImageBitmap?): PageBitmap? {
+    override suspend fun loadArea(pixels: AreaPixels, reuse: AreaBitmap?): AreaBitmap? {
         if (reuse != null) areaReuses += 1
-        return PageBitmap((reuse ?: FakeImageBitmap()).also { areaBitmaps += it })
+        if (areaFailures > 0) {
+            areaFailures -= 1
+            return null
+        }
+        return (reuse ?: AreaBitmap(listOf(FakeImageBitmap()), pixels.height)).also { areaBitmaps += it }
     }
 
     override fun releaseImage(bitmap: ImageBitmap?) {

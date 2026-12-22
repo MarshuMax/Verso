@@ -639,8 +639,7 @@ class FakeReaderSession(
         return object : AreaPixels {
             override val width = 400
             override val height = 1600
-            override val capacity = 400 * 1600 * 4
-            override fun copyTo(bitmap: ImageBitmap) = Unit
+            override fun copyTo(bitmap: ImageBitmap, firstRow: Int) = Unit
             override fun close() {
                 areasLent -= 1
             }

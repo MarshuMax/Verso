@@ -449,6 +449,11 @@ impl ReaderSession {
         self.with("ReaderSession::area_pixels", |s| s.area_pixels(area))
     }
 
+    /// Android asks for memory back: frees what no page needs right now.
+    pub fn trim_memory(&self) -> Result<(), MobileError> {
+        self.with("ReaderSession::trim_memory", |s| s.send(Command::TrimAreas))
+    }
+
     /// Bars, a sheet or a dialog cover the page: reading time stops.
     pub fn set_covered(&self, covered: bool) -> Result<(), MobileError> {
         self.with("ReaderSession::set_covered", |s| s.set_covered(covered, Moment::now()))

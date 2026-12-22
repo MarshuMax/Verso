@@ -135,6 +135,8 @@ internal class AndroidReaderSession(
     override suspend fun presentedPlace(area: Long, page: Int, panX: Float, panY: Float): Boolean =
         ask("presented_place", false) { it.presentedPlace(area.toULong(), page.toUInt(), panX, panY) }
 
+    override fun trimMemory() = run("trim_memory") { it.trimMemory() }
+
     override suspend fun setHideNotes(on: Boolean): ExclusionChange =
         ask("set_hide_notes", ExclusionChange.Unavailable) { it.setHideNotes(on).toModel() }
 
@@ -450,9 +452,6 @@ private fun RustFixedViewport.toModel() = FixedViewport(
     drawHeight = drawHeight,
     continuous = continuous,
     slotHeight = slotHeight,
-    maxPanY = maxPanY,
-    windowLo = windowLo.toInt(),
-    windowHi = windowHi.toInt(),
     atEnd = atEnd,
     endArmed = endArmed,
     zoomId = zoomId.toLong(),
@@ -490,10 +489,11 @@ private fun RustFixedArea.toModel() = FixedArea(
 private class BridgeAreaPixels(private val pixels: RustAreaPixels) : AreaPixels {
     override val width = pixels.width().toInt()
     override val height = pixels.height().toInt()
-    override val capacity = pixels.capacity().toInt()
 
-    override fun copyTo(bitmap: ImageBitmap) {
-        val rows = Pointer(pixels.address().toLong()).getByteBuffer(0, width.toLong() * height * 4)
+    override fun copyTo(bitmap: ImageBitmap, firstRow: Int) {
+        val stride = width.toLong() * 4
+        require(bitmap.width == width && firstRow + bitmap.height <= height)
+        val rows = Pointer(pixels.address().toLong()).getByteBuffer(firstRow * stride, bitmap.height * stride)
         bitmap.asAndroidBitmap().copyPixelsFromBuffer(rows)
     }
 

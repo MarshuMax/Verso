@@ -61,7 +61,14 @@ pub(crate) struct BookThread {
     gone: AtomicBool,
     dpi: AtomicU32,
     page_budget: AtomicUsize,
+    /// The most one Continuous area may take (`set_low_ram`).
+    area_budget: AtomicUsize,
 }
+
+/// What one Continuous area may take, up to two screens, and the same on a
+/// phone Android calls low on memory (`pdf::area_bytes`).
+const AREA_BYTES: usize = 40 << 20;
+const AREA_BYTES_LOW_RAM: usize = 24 << 20;
 
 /// The placeholder density for a worker started only to load fonts; the first
 /// session configures the real screen before opening its book.
@@ -94,7 +101,16 @@ impl BookThread {
             gone: AtomicBool::new(false),
             dpi: AtomicU32::new(screen.dpi),
             page_budget: AtomicUsize::new(screen.page_bytes()),
+            area_budget: AtomicUsize::new(AREA_BYTES),
         }
+    }
+
+    pub(crate) fn set_low_ram(&self, low: bool) {
+        self.area_budget.store(if low { AREA_BYTES_LOW_RAM } else { AREA_BYTES }, Ordering::SeqCst);
+    }
+
+    pub(super) fn area_budget(&self) -> usize {
+        self.area_budget.load(Ordering::SeqCst)
     }
 
     /// As if a session had used the thread, so only a session finds it gone.

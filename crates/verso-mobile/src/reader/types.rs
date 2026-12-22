@@ -600,13 +600,6 @@ pub struct FixedViewport {
     pub continuous: bool,
     /// Leading page's slot height (page height + gap) in viewport pixels.
     pub slot_height: f32,
-    /// Maximum `pan_y` on the leading page (clamped on the last page so the
-    /// bottom aligns with the viewport bottom).
-    pub max_pan_y: f32,
-    /// Inclusive lower bound of the bounded Continuous window (0-based page).
-    pub window_lo: u32,
-    /// Inclusive upper bound of the bounded Continuous window (0-based page).
-    pub window_hi: u32,
     /// True when the viewport has reached the end of the last page.
     pub at_end: bool,
     /// True after settling at the end so a separate forward pull opens Finish.

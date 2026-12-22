@@ -422,11 +422,16 @@ class ReaderViewModel(
     /** The generation and page a chapter step is going to, until its page arrives. */
     private var chapterStep: Pair<Long, Int>? = null
     private var presented: Pair<PageKey, Long>? = null
-    private val fixedAreas = FixedAreaLoader(viewModelScope, platform) { area, bitmap ->
-        val place = _state.value.fixedViewport?.let { area.placeOf(it, bitmap) }
-        if (place != null) _state.update { it.copy(fixedPlace = place) }
-        place != null
-    }
+    private val fixedAreas = FixedAreaLoader(
+        viewModelScope,
+        platform,
+        show = { area, bitmap ->
+            val place = _state.value.fixedViewport?.let { area.placeOf(it, bitmap) }
+            if (place != null) _state.update { it.copy(fixedPlace = place) }
+            place != null
+        },
+        onFailed = { showNotice(ReaderMessage.PageFailed) },
+    )
     /** What the screen drew last of a Continuous book. */
     private var shownPlace: FixedPlaceImage? = null
     /** The last page presented by such a place. */
@@ -487,6 +492,12 @@ class ReaderViewModel(
                     teardownSession()
                     if (pendingOpen == null) _state.update { it.copy(visible = false) }
                 }
+            }
+        }
+        viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
+            platform.memoryLow.collect {
+                fixedAreas.trim()
+                bound?.trimMemory()
             }
         }
         viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {

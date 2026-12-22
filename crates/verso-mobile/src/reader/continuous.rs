@@ -122,11 +122,6 @@ impl ContinuousState {
         self.failed = None;
     }
 
-    /// The request under way failed.
-    pub(super) fn request_failed(&mut self) {
-        self.request = None;
-    }
-
     /// The offset the screen shows, the only one to save.
     pub(super) fn presented_offset(&self) -> Option<FixedOffset> {
         let (_, (x, y)) = self.presented?.place;
@@ -190,11 +185,6 @@ impl AreaPixels {
 
     pub fn height(&self) -> u32 {
         self.height
-    }
-
-    /// Bytes an area's bitmap may need, the same for every area of a screen.
-    pub fn capacity(&self) -> u64 {
-        self.pixels.len() as u64
     }
 
     /// Where the pixels lie in this process, valid while this object lives:
@@ -280,13 +270,6 @@ impl Session {
         pdf::continuous_max_pan_y(frame.tall, frame.dy, viewport)
     }
 
-    /// The first and last page the area knows; the leading page before one is.
-    pub(super) fn continuous_window(&self) -> (usize, usize) {
-        let pages = self.current_area().map_or(&[][..], |a| &a.area.pages);
-        let page = |p: Option<&pdf::AreaPage>| p.map_or(self.target.0, |p| p.page);
-        (page(pages.first()), page(pages.last()))
-    }
-
     /// Goes to the place set in `target` and `pan` by a jump, a step or a zoom.
     /// With `page`, a `Page` event follows even on the same page.
     pub(super) fn show_continuous(&mut self, page: bool) {
@@ -326,9 +309,9 @@ impl Session {
         }
         let generation = self.cache.generation;
         let turned = self.announced.replace((generation, page, 0)) != Some((generation, page, 0));
-        self.target_share = pdf::page_progress(page, self.pages);
+        self.target_share = self.share_of_page(page);
         self.anchor = pdf::position(page, 0);
-        self.anchor_progress = self.target_share;
+        self.anchor_progress = pdf::page_progress(page, self.pages);
         self.announce_fixed_viewport();
         if std::mem::take(&mut self.continuous.page_owed) || turned {
             self.next_revision += 1;
@@ -342,7 +325,7 @@ impl Session {
 
     /// Asks for an area around the latest place when the one there is runs out
     /// of it, unless a request is under way: its reply asks again.
-    fn draw_continuous(&mut self) {
+    pub(super) fn draw_continuous(&mut self) {
         if !self.is_fixed_continuous() || self.phase != Phase::Open || self.pages == 0 {
             return;
         }
@@ -393,6 +376,7 @@ impl Session {
             scroll_delta_y: request.overflow,
             travel: request.travel,
             gap_px,
+            max_bytes: self.thread.area_budget(),
             dark: false,
         });
     }
@@ -453,6 +437,25 @@ impl Session {
         // After its place, which Kotlin needs to show it.
         self.events.push(ReaderEvent::FixedArea { area: described });
         self.draw_continuous();
+    }
+
+    /// The area couldn't be drawn: the place goes back to the one on the
+    /// screen, or stays when there is none, and nothing is asked for again
+    /// until it moves.
+    pub(super) fn continuous_failed(&mut self, request_id: u64, page: usize, detail: String) {
+        if self.continuous.request.take_if(|r| r.id == request_id).is_none() {
+            return;
+        }
+        log::error!("continuous page {}: {detail}", page + 1);
+        self.not_forward();
+        if let Some(shown) = self.continuous.presented.filter(|p| p.generation == self.cache.generation) {
+            self.target = (shown.place.0, 0);
+            self.fixed_state.pan = shown.place.1;
+        }
+        self.continuous.place_set();
+        self.continuous.page_owed = true;
+        self.place_moved();
+        self.events.push(ReaderEvent::PageFailed { page: page as u32, detail });
     }
 
     fn describe_area(&self, drawn: &DrawnArea) -> FixedArea {

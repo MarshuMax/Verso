@@ -198,6 +198,8 @@ pub struct App {
     /// The book thread, started with the first book and kept: crengine is
     /// one per process.
     pub(crate) book_thread: Mutex<Option<Arc<BookThread>>>,
+    /// Android calls this phone low on memory.
+    low_ram: AtomicBool,
     /// The id of the book open in a reader session.
     open_book: Arc<Mutex<Option<String>>>,
     closed: AtomicBool,
@@ -384,6 +386,12 @@ impl App {
         })
     }
 
+    /// Whether Android calls this phone low on memory: books opened from now on
+    /// keep less of a Continuous one drawn ahead.
+    pub fn set_low_ram(&self, low: bool) {
+        self.low_ram.store(low, Ordering::SeqCst);
+    }
+
     /// Opens a library book for reading; its pages follow as the session's
     /// events. One book is open at a time (`ReaderOpen`): its place and
     /// highlights have one writer each, and the engine holds one book.
@@ -445,6 +453,7 @@ impl App {
             online: Mutex::new(None),
             reader: Arc::default(),
             book_thread: Mutex::new(None),
+            low_ram: AtomicBool::new(false),
             open_book: Arc::default(),
             closed: AtomicBool::new(false),
         }))
@@ -462,6 +471,7 @@ impl App {
         };
         drop(slot);
         thread.configure(screen);
+        thread.set_low_ram(self.low_ram.load(Ordering::SeqCst));
         thread
     }
 

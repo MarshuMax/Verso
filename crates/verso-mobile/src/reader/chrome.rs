@@ -221,10 +221,8 @@ impl Session {
         if self.phase != Phase::Open {
             return;
         }
-        let page = self
-            .cache
-            .get(self.target.0, self.target.1)
-            .or_else(|| self.shown.clone().filter(|page| page.generation == self.cache.generation));
+        let page =
+            self.target_page().or_else(|| self.shown.clone().filter(|page| page.generation == self.cache.generation));
         if let Some(page) = page {
             self.emit_chrome_for(&page);
         }
@@ -243,7 +241,7 @@ impl Session {
         self.numbering_pending = false;
         self.announce_layout();
         self.announce_contents();
-        if let Some(page) = self.cache.get(self.target.0, self.target.1) {
+        if let Some(page) = self.target_page() {
             let described = self.describe(&page);
             self.events.push(ReaderEvent::Page { page: described });
             self.emit_chrome_for(&page);

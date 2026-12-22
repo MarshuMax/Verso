@@ -107,6 +107,9 @@ interface ReaderSession {
      */
     suspend fun presentedPlace(area: Long, page: Int, panX: Float, panY: Float): Boolean = false
 
+    /** The system asks for memory back: frees what no page needs right now. */
+    fun trimMemory() {}
+
     /**
      * Sets this book's leave-notes-out-of-progress switch, saving it with the
      * book. Refused when it would leave no page counting toward progress; fixed
@@ -718,9 +721,6 @@ data class FixedViewport(
     val drawHeight: Int,
     val continuous: Boolean = false,
     val slotHeight: Float = pageHeight,
-    val maxPanY: Float = 1f,
-    val windowLo: Int = page,
-    val windowHi: Int = page,
     val atEnd: Boolean = false,
     val endArmed: Boolean = false,
     /** The zoom this place belongs to; only a [FixedArea] of the same one can show it. */
@@ -773,11 +773,8 @@ interface AreaPixels : AutoCloseable {
     val width: Int
     val height: Int
 
-    /** Bytes a bitmap for any area of this screen may need. */
-    val capacity: Int
-
-    /** Copies them into [bitmap], which has this size. */
-    fun copyTo(bitmap: ImageBitmap)
+    /** Copies the rows from [firstRow] on into [bitmap], as many as it has and as wide as this. */
+    fun copyTo(bitmap: ImageBitmap, firstRow: Int)
 }
 
 sealed interface ReaderEvent {

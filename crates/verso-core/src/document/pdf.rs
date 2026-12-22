@@ -120,13 +120,11 @@ const MAX_FIXED_STOPS: usize = 256;
 /// Maximum pages retained or composed in a Continuous fixed-page window, even
 /// for hostile PDFs with tiny 1pt pages.
 pub const MAX_CONTINUOUS_WINDOW: usize = 16;
-/// Screens of pixels one Continuous drawing may hold, and the bytes it may take
-/// on a big screen. The reader keeps a fixed number of them, so this is what
-/// bounds its memory whatever the zoom and page sizes.
+/// Screens of pixels one Continuous drawing may hold; the reader also caps its
+/// bytes (`Command::FixedContinuous`). Up to four such buffers exist at a time,
+/// two here and two bitmaps on the reader's side, whatever the zoom and page
+/// sizes, besides the copies the graphics driver keeps of the bitmaps drawn.
 const AREA_SCREENS: usize = 2;
-const AREA_MAX_BYTES: usize = 24 << 20;
-/// The tallest Continuous drawing: more is slow or impossible as a texture.
-const AREA_MAX_HEIGHT: i32 = 8192;
 /// Vertical gap between consecutive pages in Continuous mode, in dp.
 pub const CONTINUOUS_GAP_DP: f32 = 12.0;
 
@@ -727,11 +725,11 @@ pub struct FixedPageMetrics {
 }
 
 /// The buffer size of one Continuous drawing for a `w` by `h` screen at `n`
-/// bytes per pixel: the same for every zoom. Never less than a screen and a
-/// quarter, so there is always something ahead.
-pub fn area_bytes((w, h): (u32, u32), n: usize) -> usize {
+/// bytes per pixel: the same for every zoom, and at most `max_bytes`. Never less
+/// than a screen and a quarter, so there is always something ahead.
+pub fn area_bytes((w, h): (u32, u32), n: usize, max_bytes: usize) -> usize {
     let screen = w as usize * h as usize;
-    (screen * AREA_SCREENS).min(AREA_MAX_BYTES / n.max(1)).max(screen + screen / 4) * n
+    (screen * AREA_SCREENS).min(max_bytes / n.max(1)).max(screen + screen / 4) * n
 }
 
 /// One page of a Continuous window, placed in a [`ContinuousArea`].
@@ -906,7 +904,7 @@ pub fn continuous_area(
     // Wider than the viewport only to have something beside it when zoomed.
     let widest = window.iter().map(|(_, _, (f, _))| f.wide).fold(1.0, f32::max);
     let width = if widest <= vw as f32 + 0.5 { vw } else { (widest.ceil() as i32).min(vw + vw / 4) };
-    let height = ((pixels / width as usize).min(AREA_MAX_HEIGHT as usize) as i32).max(vh);
+    let height = ((pixels / width as usize) as i32).max(vh);
     let extra = f64::from(height - vh);
     for forward in if travel.1 < 0.0 { [false, true] } else { [true, false] } {
         while forward && after(&window) && window.len() < most && bottom(&window) < view_end + extra {
@@ -965,9 +963,14 @@ pub fn continuous_shades(invert: bool) -> (u8, u8) {
     if invert { (0, 24) } else { (255, 236) }
 }
 
-/// Progress in basis points (`0..=10_000`) for 0-based `page` of `pages`.
+/// Progress in basis points (`0..=10_000`) at the top of 0-based `page` of
+/// `pages`, the same in every layout.
 pub fn page_progress(page: usize, pages: usize) -> u32 {
-    if pages <= 1 { 0 } else { ((page.min(pages - 1) as u64 * 10_000) / (pages as u64 - 1)) as u32 }
+    progress_at(page as f64, pages)
+}
+
+fn progress_at(at: f64, pages: usize) -> u32 {
+    (at / pages.max(1) as f64 * 10000.0).round().clamp(0.0, 10000.0) as u32
 }
 
 /// Computes viewport metrics for `page` in Continuous mode, handling variable
@@ -2183,8 +2186,7 @@ impl PdfDocument {
     }
 
     fn progress(&self, page: usize, part: usize, parts: usize) -> u32 {
-        let at = page as f64 + part as f64 / parts.max(1) as f64;
-        (at / self.pages as f64 * 10000.0).round().clamp(0.0, 10000.0) as u32
+        progress_at(page as f64 + part as f64 / parts.max(1) as f64, self.pages)
     }
 
     /// The opening words of page `page`, for a page bookmark. A page
@@ -3688,11 +3690,11 @@ mod tests {
     fn an_area_holds_more_ahead_within_a_fixed_budget() {
         let screen = (1080, 2400);
         let viewport = Rect::new(0, 60, 1080, 2280);
-        let budget = area_bytes(screen, 4);
+        let budget = area_bytes(screen, 4, 40 << 20);
         assert_eq!(budget, 1080 * 2400 * 2 * 4);
         // A big screen's drawing is capped, but always larger than the screen.
-        assert_eq!(area_bytes((1440, 3120), 4), AREA_MAX_BYTES);
-        assert_eq!(area_bytes((3000, 2000), 4), 3000 * 2000 * 5);
+        assert_eq!(area_bytes((1440, 3120), 4, 24 << 20), 24 << 20);
+        assert_eq!(area_bytes((3000, 2000), 4, 24 << 20), 3000 * 2000 * 5);
 
         let area = |sizes: &[(f32, f32)], view, zoom, page, pan, travel| {
             continuous_area(page, pan, travel, 1000, viewport, budget / 4, |p| {

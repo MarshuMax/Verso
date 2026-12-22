@@ -544,6 +544,75 @@ fn continuous_keeps_its_place_and_goes_past_the_end_only_with_a_separate_pull() 
 }
 
 #[test]
+fn continuous_reads_the_same_share_of_the_book_as_single_pages_and_draws_no_whole_page() {
+    let shelf = Shelf::new(&["text.pdf"]);
+    let session = shelf.open("text.pdf");
+    let (layout, first) = laid_out(&session);
+    assert!(present(&session, &first));
+    let last = layout.pages - 1;
+    let goes_to = |page: u32| {
+        assert!(session.go_to_page(page).unwrap());
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            let found = session.drain().unwrap().into_iter().find_map(|event| match event {
+                super::ReaderEvent::Page { page: p } if p.page == page => Some((p.progress, p.percent)),
+                _ => None,
+            });
+            if let Some(found) = found {
+                return found;
+            }
+            assert!(std::time::Instant::now() < deadline, "timed out: page {page}");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    };
+    let single = [1, last - 1, last].map(goes_to);
+    assert_eq!(single[2].1, 100);
+
+    let view = FixedPageView { fit: FixedFit::Width, layout: FixedLayout::Continuous, ..FixedPageView::default() };
+    assert!(session.set_fixed_view(view).unwrap());
+    laid_out(&session);
+    drawn(&session);
+    assert_eq!([1, last - 1, last].map(goes_to), single);
+    session.go_to_position(pdf::position(1, 0).0).unwrap();
+    let (vp, _) = drawn(&session);
+    assert_eq!((vp.page, vp.pan_y), (1, 0.0));
+    let state = session.state.lock_unpoisoned();
+    assert!((0..layout.pages as usize).all(|page| state.cache.get(page, 0).is_none()));
+    drop(state);
+    session.close_book().unwrap();
+    closed(&session);
+}
+
+#[test]
+fn an_area_that_fails_leaves_the_place_on_the_screen() {
+    let shelf = Shelf::new(&["text.pdf"]);
+    let session = continuous(&shelf);
+    assert!(session.scroll_fixed(0.0, 200.0).unwrap());
+    let (shown, _) = drawn(&session);
+    assert!(show(&session, &shown));
+    for _ in 0..30 {
+        assert!(session.scroll_fixed(0.0, 60.0).unwrap());
+    }
+    session.drain().unwrap();
+    {
+        let mut state = session.state.lock_unpoisoned();
+        assert!(state.continuous.drawing());
+        let request = state.continuous.requests();
+        // Another request's failure, answered late, changes nothing.
+        state.continuous_failed(request - 1, 0, "late".into());
+        assert!(state.continuous.drawing());
+        state.continuous_failed(request, 0, "failed".into());
+        assert!(!state.continuous.drawing());
+    }
+    let failed = |event: &super::ReaderEvent| matches!(event, super::ReaderEvent::PageFailed { .. });
+    assert_eq!(session.drain().unwrap().iter().filter(|event| failed(event)).count(), 1);
+    let back = session.fixed_viewport().unwrap().unwrap();
+    assert_eq!((back.page, back.pan_y), (shown.page, shown.pan_y));
+    session.close_book().unwrap();
+    closed(&session);
+}
+
+#[test]
 fn one_area_is_drawn_at_a_time_and_for_the_latest_place() {
     let shelf = Shelf::new(&["text.pdf"]);
     let session = continuous(&shelf);
@@ -575,8 +644,10 @@ fn one_area_is_drawn_at_a_time_and_for_the_latest_place() {
             _ => None,
         })
         .collect();
-    let (last, bytes) =
-        (areas.last().unwrap(), pdf::area_bytes((super::tests::SCREEN.width, super::tests::SCREEN.height), 4));
+    let (last, bytes) = (
+        areas.last().unwrap(),
+        pdf::area_bytes((super::tests::SCREEN.width, super::tests::SCREEN.height), 4, 40 << 20),
+    );
     assert!(last.height as i32 > last.view_height, "more is drawn than the screen shows");
     // A jump or a zoom made while one is drawn isn't moved by its reply.
     let drag = || {
@@ -600,8 +671,7 @@ fn one_area_is_drawn_at_a_time_and_for_the_latest_place() {
     assert!((zoomed.pan_x - 0.5).abs() < 1e-3 && (zoomed.pan_y - 0.2).abs() < 1e-3, "{zoomed:?}");
     let id = session.state.lock_unpoisoned().continuous.area_id().unwrap();
     let pixels = session.area_pixels(id).unwrap().expect("its pixels");
-    assert_eq!(pixels.capacity(), bytes as u64);
-    assert!(u64::from(pixels.width() * pixels.height()) * 4 <= pixels.capacity());
+    assert!((pixels.width() * pixels.height()) as usize * 4 <= bytes);
     assert!(session.area_pixels(id).unwrap().is_none(), "handed over once");
     drop(pixels);
     session.close_book().unwrap();

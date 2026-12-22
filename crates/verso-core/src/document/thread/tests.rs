@@ -186,6 +186,7 @@ fn layouts_coalesce_without_discarding_navigation() {
         scroll_delta_y,
         travel: (0.0, 1.0),
         gap_px: 8.0,
+        max_bytes: 1 << 20,
         dark: false,
     };
     tx.send(scroll(2, 500.0)).unwrap();

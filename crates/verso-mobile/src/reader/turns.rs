@@ -3,8 +3,8 @@
 
 use std::sync::Arc;
 
-use verso_core::document::Position;
 use verso_core::document::thread::{Command, Page, Paint};
+use verso_core::document::{Position, pdf};
 use verso_core::gfx::Canvas;
 use verso_core::reader::hidden::PageNumber;
 use verso_core::reader::offer::page_by_progress;
@@ -77,7 +77,7 @@ impl Session {
     }
 
     /// Where `page` falls in the book, in basis points of its main pages.
-    fn share_of_page(&self, page: usize) -> u32 {
+    pub(super) fn share_of_page(&self, page: usize) -> u32 {
         let total = self.hidden.main_total(self.pages);
         if total <= 1 {
             return 0;
@@ -109,7 +109,7 @@ impl Session {
         let share = share.min(10_000);
         if self.fixed && clamped != self.target.0 && !self.fixed_state.keep_pan_on_announce {
             self.fixed_state.clear_for_page(false);
-            self.fixed_state.pan = verso_core::document::pdf::fixed_entry_pan(true, self.turns_rtl());
+            self.fixed_state.pan = pdf::fixed_entry_pan(true, self.turns_rtl());
         }
         self.continuous.place_set();
         if self.two_pages() != self.layout_two_pages {
@@ -127,11 +127,25 @@ impl Session {
         self.target_share = share;
         self.stepping = stepping;
         self.not_forward();
-        match self.cache.get(self.target.0, self.target.1) {
+        match self.target_page() {
             Some(page) => self.announce(&page),
             None => self.request_target(),
         }
         true
+    }
+
+    /// The target, if it can be announced: drawn, or drawn as an area once it is.
+    pub(super) fn target_page(&self) -> Option<Arc<Page>> {
+        if self.is_fixed_continuous() {
+            return Some(self.continuous_shown_page(self.cache.generation, self.target.0));
+        }
+        self.cache.get(self.target.0, self.target.1)
+    }
+
+    /// Continuous needs no reply to know a position's page.
+    fn continuous_page_at(&self, position: &Position) -> Option<usize> {
+        let (page, _) = pdf::parse_position(position).filter(|_| self.is_fixed_continuous())?;
+        (page < self.pages).then_some(page)
     }
 
     pub(super) fn jump_to(&mut self, position: Position) {
@@ -156,6 +170,17 @@ impl Session {
         }
         self.stepping = false;
         self.not_forward();
+        if let Some(page) = self.continuous_page_at(&position) {
+            self.jump = 0;
+            self.jump_destination = None;
+            self.target = (page, 0);
+            let page = self.continuous_shown_page(self.cache.generation, page);
+            // Presented already, so only this reaches its places.
+            if self.shown.as_ref().is_some_and(|s| (s.generation, s.number) == (page.generation, page.number)) {
+                self.settle_history();
+            }
+            return self.announce(&page);
+        }
         self.next_jump += 1;
         self.jump = self.next_jump;
         self.jump_destination = Some(position.clone());
@@ -190,6 +215,15 @@ impl Session {
         // replaced target meanwhile; its own announcements come with that page.
         // (A jump after the first page is applied below, once that page is
         // announced.)
+        let mut page = page;
+        let jumped;
+        if self.announced.is_none()
+            && let Some(number) = self.pending_jump.as_ref().and_then(|p| self.continuous_page_at(p))
+        {
+            self.pending_jump = None;
+            jumped = self.continuous_shown_page(page.generation, number);
+            page = &jumped;
+        }
         if self.announced.is_none()
             && let Some(position) = self.pending_jump.take()
         {
@@ -273,6 +307,9 @@ impl Session {
         // after the preview asks for it again.
         if self.previewing() {
             return;
+        }
+        if self.is_fixed_continuous() {
+            return self.draw_continuous();
         }
         let (number, part) = self.target;
         if self.cache.request(number, part) {

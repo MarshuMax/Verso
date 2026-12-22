@@ -1,5 +1,6 @@
 package app.versoreader
 
+import android.app.ActivityManager
 import android.app.Application
 import android.content.Intent
 import androidx.lifecycle.DefaultLifecycleObserver
@@ -22,7 +23,6 @@ import app.versoreader.shared.imports.AndroidImporter
 import app.versoreader.shared.reader.AndroidLinkOpener
 import app.versoreader.shared.reader.AndroidPageDecoder
 import app.versoreader.shared.reader.LinkOpener
-import app.versoreader.shared.reader.PageDecoder
 import coil3.ImageLoader
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -51,7 +51,7 @@ class VersoApplication : Application() {
         private set
     lateinit var imageLoader: ImageLoader
         private set
-    lateinit var pageDecoder: PageDecoder
+    lateinit var pageDecoder: AndroidPageDecoder
         private set
     lateinit var linkOpener: LinkOpener
         private set
@@ -100,6 +100,13 @@ class VersoApplication : Application() {
         })
     }
 
+    /** Also when the app goes out of sight, where what it keeps is worth less than staying alive. */
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        @Suppress("DEPRECATION")
+        if (level >= TRIM_MEMORY_RUNNING_LOW && ::pageDecoder.isInitialized) pageDecoder.onMemoryLow()
+    }
+
     /**
      * Processes any debug launch extras before opening [AndroidVersoCore] so
      * isolated scenario launches never touch the user's real data directories.
@@ -132,6 +139,7 @@ class VersoApplication : Application() {
             network = AndroidNetworkMonitor(this),
             bookSource = AndroidBookSource(contentResolver),
             secretsDir = desired.secretsDir.absolutePath,
+            lowRam = getSystemService(ActivityManager::class.java)?.isLowRamDevice == true,
         )
         androidCore = opened
         activeStorage = desired
