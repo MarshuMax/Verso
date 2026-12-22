@@ -1,6 +1,7 @@
-//! Host tests for the stats object: the daily goal and an empty history. A
-//! real reading session showing up in the summary is tested next to the
-//! reader's own stats test (`reader/tests.rs`), which can drive its clock.
+//! Host tests for the stats object: the daily goal, an empty history, the
+//! request queue and resets. A real reading session showing up in the summary
+//! is tested next to the reader's own stats test (`reader/tests.rs`), which
+//! can drive its clock.
 
 use std::time::{Duration, Instant};
 
@@ -57,6 +58,9 @@ fn an_empty_history_answers_with_zeros_and_no_older_period() {
     assert!(!home.has_reading);
     assert!(home.today_index < 7);
     assert_eq!((home.week.secs, home.today.secs, home.days_read), (0, 0, 0));
+    assert_eq!(overview.previous.secs, 0);
+    assert_eq!(overview.habits.sessions, 0);
+    assert_eq!(overview.week.secs, 0);
 }
 
 #[test]
@@ -86,6 +90,13 @@ fn the_home_week_runs_monday_to_sunday_and_keeps_its_goal() {
 
     let empty = home_summary(&History::new(vec![], Books::default(), Some(wednesday)), goal);
     assert!(!empty.has_reading && empty.week.minutes == 0 && empty.days_read == 0);
+
+    // The overview takes the same weekly figures, so Home and it can't disagree.
+    let overview = overview(&history, StatsSpan::Week, 0, goal);
+    assert_eq!(
+        (overview.goal, overview.today, overview.week, overview.week_days_read),
+        (home.goal, home.today, home.week, home.days_read)
+    );
 }
 
 fn history_sessions() -> Vec<ReadingSession> {
@@ -107,4 +118,114 @@ fn a_dead_stats_thread_is_replaced_by_a_working_object() {
     assert!(!Arc::ptr_eq(&first, &fresh));
     fresh.overview(StatsSpan::Week, 0).unwrap();
     wait_stats(&fresh, |event| matches!(event, StatsEvent::Overview { .. }));
+}
+
+/// The request ids of the answers that came back, in the order they were
+/// drained.
+fn answered(events: &[StatsEvent]) -> Vec<(&'static str, u64)> {
+    events
+        .iter()
+        .filter_map(|event| match event {
+            StatsEvent::Home { request_id, .. } => Some(("home", *request_id)),
+            StatsEvent::Overview { request_id, .. } => Some(("overview", *request_id)),
+            StatsEvent::Books { request_id, .. } => Some(("books", *request_id)),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn the_queue_keeps_one_waiting_query_per_lane_and_answers_home_first() {
+    let queue = Queue::new();
+    let overview =
+        |request_id, generation| Job::Overview { request_id, generation, span: StatsSpan::Week, periods_back: 0 };
+    queue.push(overview(1, 1)).unwrap();
+    queue.push(Job::Books { request_id: 2, generation: 2, filter: StatsBookFilter::All }).unwrap();
+    // The newer overview drops the waiting older one.
+    queue.push(overview(3, 3)).unwrap();
+    queue.push(Job::Home { request_id: 4, generation: 4 }).unwrap();
+    let batch = queue.take().unwrap();
+    assert_eq!(batch.iter().map(Job::request_id).collect::<Vec<_>>(), [4, 2, 3]);
+}
+
+#[test]
+fn a_home_request_is_answered_first_and_superseded_work_is_skipped() {
+    let (_dir, app) = test_app(TestWaker::new());
+    let stats = app.stats().unwrap();
+    let gate = stats.test_gate();
+    gate.close();
+    // The worker takes the first overview and holds; everything after it
+    // queues while the older overview is superseded.
+    let old = stats.overview(StatsSpan::Week, 0).unwrap();
+    let home = stats.home().unwrap();
+    let newer = stats.overview(StatsSpan::Month, 0).unwrap();
+    let books = stats.books(StatsBookFilter::All).unwrap();
+    gate.release();
+    let events = wait_stats(&stats, |event| matches!(event, StatsEvent::Books { .. }));
+    assert_eq!(answered(&events), [("home", home), ("overview", newer), ("books", books)]);
+    assert!(
+        !events.iter().any(|event| matches!(event, StatsEvent::Overview { request_id, .. } if *request_id == old)),
+        "the superseded overview is skipped, not answered"
+    );
+    assert_eq!(gate.loads(), 1, "one burst loads the files once");
+}
+
+#[test]
+fn a_reset_clears_sessions_and_keeps_finishes_the_goal_and_other_books() {
+    use verso_core::stats::BookStats;
+    use verso_core::stats::store::{BookRecord, Books, Year, read_books, read_year};
+    use verso_core::store::{BookState, atomic};
+
+    let (_dir, app) = test_app(TestWaker::new());
+    let stats = app.stats().unwrap();
+    let goal = stats.set_goal(StatsGoal { kind: StatsGoalKind::Pages, minutes: 30, pages: 80 }).unwrap();
+    let root = app.store.root();
+    let stats_dir = verso_core::stats::store::dir(&root);
+    std::fs::create_dir_all(&stats_dir).unwrap();
+    let session = |book: &str, secs: u64| ReadingSession {
+        book_id: book.into(),
+        date: "2026-12-01".into(),
+        secs,
+        pages: secs / 60,
+        ..Default::default()
+    };
+    atomic(&stats_dir.join("2026.json"), &Year { version: 1, sessions: vec![session("a", 600), session("b", 300)] })
+        .unwrap();
+    let record = BookRecord {
+        title: "Emma".into(),
+        finished: true,
+        finished_dates: vec!["2026-12-01".into()],
+        ..Default::default()
+    };
+    atomic(
+        &stats_dir.join("books.json"),
+        &Books { version: 1, books: [("a".into(), record)].into(), ..Default::default() },
+    )
+    .unwrap();
+    for id in ["a", "b"] {
+        let state = BookState {
+            stats: Some(BookStats { read_secs: 600, sessions: 1, ..Default::default() }),
+            ..Default::default()
+        };
+        app.store.save_book(id, &state).unwrap();
+    }
+
+    let id = stats.reset(Some("a".into())).unwrap();
+    let events = wait_stats(&stats, |event| matches!(event, StatsEvent::Reset { request_id, .. } if *request_id == id));
+    let reset = events.iter().find_map(|event| match event {
+        StatsEvent::Reset { request_id, book_id, error } if *request_id == id => Some((book_id.clone(), error.clone())),
+        _ => None,
+    });
+    assert_eq!(reset, Some((Some("a".into()), None)));
+    assert_eq!(read_year(&root, 2026).sessions.iter().map(|s| s.book_id.as_str()).collect::<Vec<_>>(), ["b"]);
+    assert_eq!(read_books(&root).books["a"].finished_dates, ["2026-12-01"], "finishes stay");
+    assert_eq!(stats.goal().unwrap(), goal, "the goal stays");
+    assert_eq!((app.store.book("a").stats.is_none(), app.store.book("b").stats.is_some()), (true, true));
+
+    let id = stats.reset(None).unwrap();
+    wait_stats(&stats, |event| matches!(event, StatsEvent::Reset { request_id, .. } if *request_id == id));
+    assert!(read_year(&root, 2026).sessions.is_empty());
+    assert_eq!(read_books(&root).books["a"].finished_dates, ["2026-12-01"]);
+    assert_eq!(stats.goal().unwrap(), goal);
+    assert!(app.store.book("b").stats.is_none());
 }

@@ -32,6 +32,33 @@ data class StatsTotals(
 /** One bar of the chart: a day, a calendar week, a month or a year. Days are `YYYY-MM-DD`. */
 data class StatsBar(val firstDay: String, val lastDay: String, val totals: StatsTotals)
 
+/** Reading habits over a period and the records of the whole history. */
+data class StatsHabits(
+    val sessions: Int,
+    /** The average time of a session in the period; 0 with no sessions. */
+    val averageSessionSecs: Long,
+    val longestSessionSecs: Long,
+    /**
+     * Seconds by when the session started, on the clock it was read on:
+     * morning (06:00–12:00), afternoon (12:00–18:00), evening (18:00–22:00)
+     * and night (22:00–06:00).
+     */
+    val morningSecs: Long,
+    val afternoonSecs: Long,
+    val eveningSecs: Long,
+    val nightSecs: Long,
+    /** Monday to Sunday. */
+    val weekdaySecs: List<Long>,
+    /** The most-read day of the whole history, by time. */
+    val bestDay: String?,
+    val bestDaySecs: Long,
+    /** The most-read month, as its first day. */
+    val bestMonth: String?,
+    val bestMonthSecs: Long,
+    val bestYear: Int?,
+    val bestYearSecs: Long,
+)
+
 /** A period's summary, its chart, the streaks and today. Days are `YYYY-MM-DD` local days. */
 data class StatsOverview(
     val span: StatsSpan,
@@ -45,8 +72,17 @@ data class StatsOverview(
     /** The average time on a day read, not on every day of the period. */
     val secsPerReadingDay: Long,
     val bars: List<StatsBar>,
+    /** The previous period's totals, clipped while the shown one is running to as many days as that has run. */
+    val previous: StatsTotals,
+    /** The previous period lies fully inside recorded history, so a comparison is like for like. */
+    val previousCovered: Boolean,
+    val habits: StatsHabits,
     val currentStreak: Int,
     val longestStreak: Int,
+    /** The current week's totals, as Home's card shows them. */
+    val week: StatsTotals,
+    /** Days read in the current week. */
+    val weekDaysRead: Int,
     val today: StatsTotals,
     val goal: StatsGoal,
     val goalMetToday: Boolean,
@@ -85,11 +121,105 @@ data class StatsBook(
     val finished: Boolean,
 )
 
+/** One reading of a book: its sessions between finishes, or after the last one. */
+data class StatsRead(
+    /** 1-based, oldest first. */
+    val index: Int,
+    /** The first and last day read in it; null with no sessions. */
+    val firstDay: String?,
+    val lastDay: String?,
+    /** The day it was finished; null while it hasn't ended, or when it ended on a day nobody recorded. */
+    val finishDay: String?,
+    /** A finish ended this read. */
+    val ended: Boolean,
+    val totals: StatsTotals,
+    val sessions: Int,
+    val daysRead: Int,
+)
+
+/** One book's line and its reads, oldest first; the last read is the current one while it has sessions. */
+data class StatsBookDetail(val book: StatsBook, val reads: List<StatsRead>)
+
+/** A calendar period: a month or a whole year. */
+enum class StatsCalendarKind { Month, Year }
+
+/** One day of a calendar with what it read. */
+data class StatsCalendarDay(
+    /** `YYYY-MM-DD` local day. */
+    val day: String,
+    /** 0 for Monday through 6 for Sunday. */
+    val weekday: Int,
+    val totals: StatsTotals,
+    /** 0 (not read) to 3, by the daily goal. */
+    val shade: Int,
+    /** The day met the goal in its measure; false with no goal. */
+    val goalMet: Boolean,
+)
+
+/** A month or a year of reading, ready to draw. */
+data class StatsCalendar(
+    val kind: StatsCalendarKind,
+    val firstDay: String,
+    val lastDay: String,
+    val hasOlder: Boolean,
+    val hasNewer: Boolean,
+    /** Empty cells before the period's first day, for a month grid; a year's days carry their own weekday. */
+    val lead: Int,
+    val days: List<StatsCalendarDay>,
+    /** Books read in the period, most time first. */
+    val books: List<StatsBook>,
+    /** The book this is a timeline of, when it is one. */
+    val bookId: String?,
+)
+
+/** One session on a day, with the clock where it was read. */
+data class StatsSession(
+    val bookId: String,
+    /** Empty when no record names the book. */
+    val title: String,
+    /** `09:05`, in the offset it was read in. */
+    val start: String,
+    val end: String,
+    val totals: StatsTotals,
+)
+
+/** A book's reading on one day, summed across its sessions. */
+data class StatsDayBook(
+    val bookId: String,
+    /** Empty when no record names the book. */
+    val title: String,
+    val totals: StatsTotals,
+    val sessions: Int,
+    /** The single session's times when [sessions] is 1. */
+    val start: String?,
+    val end: String?,
+)
+
+/** What one day read. */
+data class StatsDay(
+    val day: String,
+    val totals: StatsTotals,
+    /** Newest first. */
+    val sessions: List<StatsSession>,
+    /** The same sessions summed by book, most time first. */
+    val books: List<StatsDayBook>,
+    /** The book this day is shown for, when it is one. */
+    val bookId: String?,
+)
+
 /** Results of the stats requests, as drained. */
 sealed interface StatsEvent {
     data class Overview(val requestId: Long, val overview: StatsOverview) : StatsEvent
     data class Books(val requestId: Long, val books: List<StatsBook>) : StatsEvent
+    /** Null: the book has no reading and no finish on record. */
+    data class Book(val requestId: Long, val book: StatsBookDetail?) : StatsEvent
+    data class Calendar(val requestId: Long, val calendar: StatsCalendar) : StatsEvent
+    data class Day(val requestId: Long, val day: StatsDay) : StatsEvent
+    /** The book's latest read: null when it has no reading and no finish. */
+    data class ThisRead(val requestId: Long, val read: StatsRead?) : StatsEvent
     data class Home(val requestId: Long, val home: StatsHome) : StatsEvent
+    /** A reset finished; [error] is why it didn't happen. Finished dates and the goal stay. */
+    data class Reset(val requestId: Long, val bookId: String?, val error: String?) : StatsEvent
 
     /** The stats thread died; the core reopens the object on the next request. */
     data object WorkerGone : StatsEvent

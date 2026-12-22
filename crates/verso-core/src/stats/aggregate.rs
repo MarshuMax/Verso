@@ -26,6 +26,13 @@
 //! The loaded history is fixed while the screen is open, so what a view
 //! asks for on every touch is cheap: the Books lists are built once, and a
 //! day's sessions are found by binary search.
+//!
+//! Beyond the views, the history answers what the phone screens need:
+//! [`History::compared`] for a period's like-for-like comparison,
+//! [`History::habits`] and [`History::weekly`], a book's own
+//! [`History::calendar_of`], [`History::book_day`] and
+//! [`History::books_in`], and a book's [`History::reads`] — each reading
+//! between its finishes — with [`History::this_read`] for the finish screen.
 use super::store::{self, Books, ReadingSession};
 use super::{Day, Totals};
 use crate::clock::{LocalTime, civil_from_days, days_from_civil};
@@ -146,6 +153,35 @@ impl Summary {
     }
 }
 
+/// How a period compares with the one before it, for the Overview.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Compared {
+    /// The previous period, clipped while the current one is running to as
+    /// many days as that has run.
+    pub previous: Period,
+    pub totals: Totals,
+    /// The previous period starts within recorded history, so comparing
+    /// whole periods says something.
+    pub covered: bool,
+}
+
+/// The current week and today with the goal: what Home's card and the
+/// statistics overview both show, from one computation.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Weekly {
+    pub goal: Goal,
+    pub today: Totals,
+    pub week: Totals,
+    /// Days read in the week.
+    pub days_read: u32,
+    /// Monday to Sunday.
+    pub days: Vec<Totals>,
+    /// 0 for Monday through 6 for Sunday.
+    pub today_index: u32,
+    pub has_reading: bool,
+    pub goal_met_today: bool,
+}
+
 impl Totals {
     /// Words per minute, taking five characters as a word; None under
     /// `MIN_PACE_SECS` of timed turns, or below one word a minute (a
@@ -202,6 +238,36 @@ pub struct Streaks {
     /// Through today, or through yesterday while today isn't read yet.
     pub current: u32,
     pub longest: u32,
+}
+
+/// Reading habits over a period, and the most-read day, month and year of
+/// the whole history.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Habits {
+    pub sessions: u32,
+    /// Time read in the period.
+    pub secs: u64,
+    pub longest_session_secs: u64,
+    /// Seconds by when the session started, on the clock it was read on:
+    /// morning (06:00–12:00), afternoon (12:00–18:00), evening (18:00–22:00)
+    /// and night (22:00–06:00).
+    pub morning_secs: u64,
+    pub afternoon_secs: u64,
+    pub evening_secs: u64,
+    pub night_secs: u64,
+    /// Monday to Sunday.
+    pub weekday_secs: [u64; 7],
+    /// The most-read day of the whole history, by time.
+    pub best_day: Option<(Day, Totals)>,
+    /// The most-read month, as its first day.
+    pub best_month: Option<(Day, Totals)>,
+    pub best_year: Option<(i32, Totals)>,
+}
+impl Habits {
+    /// The average time of a session in the period; 0 with no sessions.
+    pub fn average_session_secs(&self) -> u64 {
+        self.secs.checked_div(u64::from(self.sessions)).unwrap_or(0)
+    }
 }
 
 /// A session with the name of its book.
@@ -294,6 +360,49 @@ pub struct BookLine {
 impl BookLine {
     fn ever_finished(&self) -> bool {
         self.finished || !self.finished_dates.is_empty()
+    }
+}
+
+/// One reading of a book: its sessions between finishes, or after the last
+/// one. Built by [`History::reads`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Read {
+    /// 1-based, oldest first.
+    pub index: u32,
+    /// The first and last day read in it; None with no sessions.
+    pub first_day: Option<Day>,
+    pub last_day: Option<Day>,
+    /// The day it was finished; None while it hasn't ended, or when it
+    /// ended on a day nobody recorded.
+    pub finish_day: Option<Day>,
+    /// A finish ended this read.
+    pub ended: bool,
+    pub totals: Totals,
+    pub sessions: u32,
+    pub days_read: u32,
+}
+impl Read {
+    fn start(index: u32) -> Self {
+        Self {
+            index,
+            first_day: None,
+            last_day: None,
+            finish_day: None,
+            ended: false,
+            totals: Totals::default(),
+            sessions: 0,
+            days_read: 0,
+        }
+    }
+    /// Adds a session; its day counts once, sessions coming oldest first.
+    fn add(&mut self, day: Day, session: &ReadingSession) {
+        self.totals = self.totals.plus(session.totals());
+        self.sessions += 1;
+        if self.last_day != Some(day) {
+            self.days_read += 1;
+        }
+        self.first_day.get_or_insert(day);
+        self.last_day = Some(day);
     }
 }
 
@@ -448,6 +557,47 @@ impl History {
         summary
     }
 
+    /// The current week and today with the goal: Home's card and the
+    /// statistics overview both build from this, so they can't disagree.
+    pub fn weekly(&self, goal: Goal) -> Weekly {
+        let period = self.period(Span::Week);
+        let summary = self.summary(period);
+        let today = self.totals_on(self.today);
+        Weekly {
+            goal,
+            today,
+            week: summary.totals,
+            days_read: summary.days_read,
+            days: self.bars(period).iter().map(|bar| bar.totals).collect(),
+            today_index: (self.today.0 - period.first.0).clamp(0, 6) as u32,
+            has_reading: self.has_reading(),
+            goal_met_today: goal.met(&today),
+        }
+    }
+
+    /// How `period` compares with the one before it: all of the previous
+    /// period, or while `period` is running as many of its days as have
+    /// passed (so a running week compares like for like), what it read, and whether it lies
+    /// fully inside recorded history. None for All-time.
+    pub fn compared(&self, period: Period) -> Option<Compared> {
+        if period.span == Span::AllTime {
+            return None;
+        }
+        let before = self.around(period.span, Day(period.first.0 - 1));
+        // A period that is over compares with the whole one before it, though
+        // months and years differ in length.
+        let last = if period.last <= self.today {
+            before.last
+        } else {
+            Day(before.first.0 + (self.today.0 - period.first.0).max(0)).min(before.last)
+        };
+        Some(Compared {
+            previous: Period { span: period.span, first: before.first, last },
+            totals: self.totals(before.first, last),
+            covered: before.first >= self.earliest,
+        })
+    }
+
     /// Days for a week, calendar rows for a month, months for a year, years
     /// for All-time.
     pub fn bars(&self, period: Period) -> Vec<Bar> {
@@ -481,7 +631,17 @@ impl History {
 
     /// The period's days as a Monday-first grid.
     pub fn calendar(&self, period: Period) -> Calendar {
-        let days = (period.first.0..=period.last.0).map(|d| (Day(d), self.totals(Day(d), Day(d)))).collect();
+        self.calendar_of(None, period)
+    }
+
+    /// Like `calendar`, with the totals limited to one book's reading.
+    pub fn calendar_of(&self, book: Option<&str>, period: Period) -> Calendar {
+        let days = (period.first.0..=period.last.0)
+            .map(|d| {
+                let day = Day(d);
+                (day, book.map_or_else(|| self.totals(day, day), |id| self.book_totals(id, day)))
+            })
+            .collect();
         Calendar { lead: (period.first.0 - period.first.monday().0) as usize, days }
     }
 
@@ -490,6 +650,23 @@ impl History {
         let last = self.sessions.partition_point(|(d, _)| *d <= day);
         let sessions = self.entries(&self.sessions[first..last]).collect();
         DayDetail { totals: self.days.get(&day).copied().unwrap_or_default(), sessions }
+    }
+
+    /// What `book` read on `day`, newest first.
+    pub fn book_day(&self, book_id: &str, day: Day) -> DayDetail<'_> {
+        let first = self.sessions.partition_point(|(d, _)| *d < day);
+        let last = self.sessions.partition_point(|(d, _)| *d <= day);
+        let sessions = self.entries(&self.sessions[first..last]).filter(|e| e.session.book_id == book_id).collect();
+        DayDetail { totals: self.book_totals(book_id, day), sessions }
+    }
+
+    fn book_totals(&self, book_id: &str, day: Day) -> Totals {
+        let first = self.sessions.partition_point(|(d, _)| *d < day);
+        let last = self.sessions.partition_point(|(d, _)| *d <= day);
+        self.sessions[first..last]
+            .iter()
+            .filter(|(_, s)| s.book_id == book_id)
+            .fold(Totals::default(), |total, (_, s)| total.plus(s.totals()))
     }
 
     /// Consecutive days with at least the goal read in its measure, or
@@ -517,6 +694,51 @@ impl History {
             longest = longest.max(run);
         }
         Streaks { current, longest }
+    }
+
+    /// The reading habits of `period`, and the records of the whole
+    /// history: the most-read day, month and year by time.
+    pub fn habits(&self, period: Period) -> Habits {
+        let mut habits = Habits::default();
+        let first = self.sessions.partition_point(|(day, _)| *day < period.first);
+        let last = self.sessions.partition_point(|(day, _)| *day <= period.last);
+        for (day, session) in &self.sessions[first..last] {
+            habits.sessions += 1;
+            habits.secs += session.secs;
+            habits.longest_session_secs = habits.longest_session_secs.max(session.secs);
+            // The clock the session started on, in its own offset.
+            let start =
+                ((session.start as i64 + i64::from(session.tz_offset_mins) * 60).rem_euclid(86_400) / 3600) as u8;
+            let bucket = match start {
+                h if !(6..22).contains(&h) => &mut habits.night_secs,
+                h if h < 12 => &mut habits.morning_secs,
+                h if h < 18 => &mut habits.afternoon_secs,
+                _ => &mut habits.evening_secs,
+            };
+            *bucket += session.secs;
+            habits.weekday_secs[(day.0 - day.monday().0) as usize] += session.secs;
+        }
+        let mut months: BTreeMap<(i32, u8), Totals> = BTreeMap::new();
+        let mut years: BTreeMap<i32, Totals> = BTreeMap::new();
+        for (&day, totals) in &self.days {
+            if totals.secs == 0 {
+                continue;
+            }
+            if habits.best_day.is_none_or(|(_, best)| totals.secs > best.secs) {
+                habits.best_day = Some((day, *totals));
+            }
+            let (year, month, _) = civil_from_days(day.0);
+            let month_total = months.entry((year, month)).or_default();
+            *month_total = month_total.plus(*totals);
+            let year_total = years.entry(year).or_default();
+            *year_total = year_total.plus(*totals);
+        }
+        habits.best_month = months
+            .into_iter()
+            .max_by_key(|(_, totals)| totals.secs)
+            .map(|((year, month), totals)| (Day(days_from_civil(year, month, 1)), totals));
+        habits.best_year = years.into_iter().max_by_key(|(_, totals)| totals.secs);
+        habits
     }
 
     fn entry<'a>(&'a self, day: Day, session: &'a ReadingSession) -> Entry<'a> {
@@ -557,6 +779,66 @@ impl History {
     /// A book read or finished.
     pub fn book(&self, id: &str) -> Option<&BookLine> {
         self.lines.iter().find(|b| b.id == id)
+    }
+
+    /// A book's reads, oldest first: its sessions split at the days it was
+    /// finished, one read for each finish (even one with no sessions), and
+    /// the sessions after the last finish as the current, unfinished read.
+    /// A book finished on a day nobody recorded has one read that ended
+    /// then. Empty for a book with no reading and no finish.
+    pub fn reads(&self, book_id: &str) -> Vec<Read> {
+        let dates = self.books.get(book_id).map(|record| record.dates.as_slice()).unwrap_or_default();
+        let sessions: Vec<(Day, &ReadingSession)> =
+            self.sessions.iter().filter(|(_, s)| s.book_id == book_id).map(|(day, s)| (*day, s)).collect();
+        let mut reads = Vec::new();
+        let mut rest = sessions.as_slice();
+        if dates.is_empty() {
+            let ended = self.books.get(book_id).is_some_and(|record| record.finished);
+            if !rest.is_empty() || ended {
+                let mut read = Read::start(1);
+                for (day, session) in rest {
+                    read.add(*day, session);
+                }
+                read.ended = ended;
+                reads.push(read);
+            }
+            return reads;
+        }
+        for date in dates {
+            let split = rest.partition_point(|(day, _)| *day <= *date);
+            let mut read = Read::start(reads.len() as u32 + 1);
+            for (day, session) in &rest[..split] {
+                read.add(*day, session);
+            }
+            read.finish_day = Some(*date);
+            read.ended = true;
+            reads.push(read);
+            rest = &rest[split..];
+        }
+        if !rest.is_empty() {
+            let mut read = Read::start(reads.len() as u32 + 1);
+            for (day, session) in rest {
+                read.add(*day, session);
+            }
+            reads.push(read);
+        }
+        reads
+    }
+
+    /// The read the finish screen shows: the current one while it has
+    /// sessions, else the last one finished. None when the book has no
+    /// reading and no finish on record.
+    pub fn this_read(&self, book_id: &str) -> Option<Read> {
+        self.reads(book_id).pop()
+    }
+
+    /// The books read in `period`, most time first; their totals cover it.
+    pub fn books_in(&self, period: Period) -> Vec<BookLine> {
+        let first = self.sessions.partition_point(|(day, _)| *day < period.first);
+        let last = self.sessions.partition_point(|(day, _)| *day <= period.last);
+        let mut lines = book_lines(&self.sessions[first..last], &self.books);
+        lines.retain(|line| line.sessions > 0);
+        lines
     }
 }
 
@@ -952,5 +1234,186 @@ mod tests {
         );
         let (start, end) = books[1].times.unwrap();
         assert_eq!((start.h24(), end.h24()), ("09:00".to_string(), "09:10".to_string()));
+    }
+
+    #[test]
+    fn reads_split_at_finishes_and_the_sessions_after_the_last_finish_are_current() {
+        // 23:50-00:20 on a +2 clock: recorded on the 26th, ending the 27th.
+        let mut midnight = session("a", "2026-11-26", 0, 30);
+        midnight.start = day("2026-11-26").start(2 * 3600) + 23 * 3600 + 50 * 60;
+        midnight.end = midnight.start + 30 * 60;
+        midnight.tz_offset_mins = 120;
+        let h = history(
+            vec![
+                session("a", "2025-03-01", 9, 30),
+                session("a", "2026-11-24", 9, 20),
+                session("a", "2026-11-24", 20, 20),
+                midnight,
+                session("a", "2026-12-01", 21, 10),
+            ],
+            &[("a", record("Emma", true, &["2015-03-01", "2025-03-01", "2026-11-24"]))],
+            "2026-12-05",
+        );
+        let reads = h.reads("a");
+        let lines: Vec<_> = reads
+            .iter()
+            .map(|r| {
+                (
+                    r.index,
+                    r.first_day.map(|d| d.to_string()),
+                    r.last_day.map(|d| d.to_string()),
+                    r.finish_day.map(|d| d.to_string()),
+                    r.ended,
+                    r.sessions,
+                    r.days_read,
+                    r.totals.secs / 60,
+                )
+            })
+            .collect();
+        assert_eq!(
+            lines,
+            [
+                (1, None, None, Some("2015-03-01".into()), true, 0, 0, 0),
+                (2, Some("2025-03-01".into()), Some("2025-03-01".into()), Some("2025-03-01".into()), true, 1, 1, 30),
+                (3, Some("2026-11-24".into()), Some("2026-11-24".into()), Some("2026-11-24".into()), true, 2, 1, 40),
+                (4, Some("2026-11-26".into()), Some("2026-12-01".into()), None, false, 2, 2, 40,),
+            ]
+        );
+        // The current read is the last one; a day of it keeps the offset's clock.
+        assert_eq!(h.this_read("a"), Some(reads[3].clone()));
+        let day = h.book_day("a", day("2026-11-26"));
+        assert_eq!((day.totals.secs / 60, day.sessions.len()), (30, 1));
+        let (start, end) = day.sessions[0].times();
+        assert_eq!((start.h24(), end.h24()), ("23:50".to_string(), "00:20".to_string()));
+    }
+
+    #[test]
+    fn a_book_without_finishes_and_one_finished_on_an_unknown_day_still_answer() {
+        let h = history(
+            vec![session("open", "2026-11-24", 9, 25), session("unknown", "2026-11-24", 10, 40)],
+            &[("unknown", record("Kim", true, &[]))],
+            "2026-11-25",
+        );
+        let open = h.reads("open");
+        assert_eq!((open.len(), open[0].ended, open[0].finish_day, open[0].totals.secs / 60), (1, false, None, 25));
+        assert_eq!(h.this_read("open"), Some(open[0].clone()));
+        // Finished on a day nobody recorded: one read, ended, no finish day.
+        let unknown = h.reads("unknown");
+        assert_eq!((unknown.len(), unknown[0].ended, unknown[0].finish_day), (1, true, None));
+        assert_eq!(unknown[0].totals.secs / 60, 40);
+        // A finish with no sessions is still a read.
+        let h = history(vec![], &[("gone", record("Dune", true, &["2024-07-03"]))], "2026-11-25");
+        let gone = h.reads("gone");
+        assert_eq!(
+            (gone.len(), gone[0].sessions, gone[0].finish_day.unwrap().to_string()),
+            (1, 0, "2024-07-03".into())
+        );
+        assert_eq!(h.reads("missing"), Vec::new());
+    }
+
+    #[test]
+    fn a_comparison_clips_the_previous_period_like_the_current_one() {
+        let h = history(
+            vec![
+                session("a", "2026-09-15", 9, 5),
+                session("a", "2026-10-02", 9, 30),
+                session("a", "2026-10-20", 9, 60),
+                session("a", "2026-11-02", 9, 10),
+                session("a", "2026-11-09", 9, 20),
+            ],
+            &[],
+            "2026-11-10",
+        );
+        let compared = h.compared(h.around(Span::Month, day("2026-11-10"))).unwrap();
+        assert_eq!(bounds(compared.previous), ("2026-10-01".into(), "2026-10-10".into()));
+        assert_eq!(compared.totals.secs / 60, 30, "only the ten days the current month has run");
+        assert!(compared.covered);
+        // October is over, so all 30 days of September count.
+        let over = h.compared(h.around(Span::Month, day("2026-10-10"))).unwrap();
+        assert_eq!(bounds(over.previous), ("2026-09-01".into(), "2026-09-30".into()));
+        // A period that starts before any reading can't be compared as a whole.
+        let early = h.around(Span::Month, day("2026-09-10"));
+        assert!(!h.compared(early).unwrap().covered);
+        assert_eq!(h.compared(h.period(Span::AllTime)), None);
+    }
+
+    #[test]
+    fn habits_bucket_sessions_and_find_the_most_read_day_month_and_year() {
+        // Monday 23:30 on a +2 clock, so night, not Tuesday.
+        let mut night = session("a", "2026-11-23", 0, 20);
+        night.start = day("2026-11-23").start(2 * 3600) + 23 * 3600 + 30 * 60;
+        night.end = night.start + 20 * 60;
+        night.tz_offset_mins = 120;
+        let h = history(
+            vec![
+                session("a", "2026-11-23", 9, 30),
+                night,
+                session("a", "2026-11-24", 14, 15),
+                session("a", "2026-10-01", 19, 10),
+            ],
+            &[],
+            "2026-11-30",
+        );
+        let habits = h.habits(h.around(Span::Month, day("2026-11-15")));
+        assert_eq!((habits.sessions, habits.secs / 60), (3, 65));
+        assert_eq!(habits.average_session_secs(), 1300);
+        assert_eq!(habits.longest_session_secs, 30 * 60);
+        assert_eq!(
+            [habits.morning_secs, habits.afternoon_secs, habits.evening_secs, habits.night_secs].map(|s| s / 60),
+            [30, 15, 0, 20]
+        );
+        assert_eq!(habits.weekday_secs.map(|s| s / 60), [50, 15, 0, 0, 0, 0, 0]);
+        assert_eq!(habits.best_day.unwrap().0.to_string(), "2026-11-23");
+        assert_eq!(habits.best_month.unwrap().0.to_string(), "2026-11-01");
+        assert_eq!(habits.best_year.unwrap().0, 2026);
+        assert_eq!(Habits::default().average_session_secs(), 0);
+    }
+
+    #[test]
+    fn weekly_is_the_week_home_and_the_overview_share() {
+        let h = history(
+            vec![
+                session("a", "2026-11-22", 9, 5),
+                session("a", "2026-11-23", 9, 20),
+                session("a", "2026-11-25", 9, 30),
+            ],
+            &[],
+            "2026-11-25",
+        );
+        let weekly = h.weekly(time_goal(30));
+        assert_eq!(weekly.today.secs / 60, 30);
+        assert_eq!(weekly.week.secs / 60, 50, "Sunday the 22nd belongs to the week before");
+        assert_eq!(weekly.days_read, 2);
+        assert_eq!(weekly.days.iter().map(|t| t.secs / 60).collect::<Vec<_>>(), [20, 0, 30, 0, 0, 0, 0]);
+        assert_eq!(weekly.today_index, 2);
+        assert!(weekly.goal_met_today && weekly.has_reading);
+    }
+
+    #[test]
+    fn a_books_calendar_day_and_period_list_follow_only_it() {
+        let h = history(
+            vec![
+                session("a", "2026-11-24", 9, 20),
+                session("b", "2026-11-24", 10, 10),
+                session("a", "2026-11-25", 9, 30),
+                session("a", "2026-12-02", 9, 5),
+            ],
+            &[("a", record("Emma", false, &[])), ("b", record("Kim", false, &[]))],
+            "2026-12-02",
+        );
+        let month = h.around(Span::Month, day("2026-11-24"));
+        let calendar = h.calendar_of(Some("a"), month);
+        assert_eq!(calendar.lead, 6, "November 2026 starts on a Sunday");
+        let read: Vec<_> =
+            calendar.days.iter().filter(|(_, t)| t.secs > 0).map(|(d, t)| (d.to_string(), t.secs / 60)).collect();
+        assert_eq!(read, [("2026-11-24".into(), 20), ("2026-11-25".into(), 30)]);
+        let detail = h.book_day("a", day("2026-11-24"));
+        assert_eq!((detail.totals.secs / 60, detail.sessions.len()), (20, 1));
+        assert_eq!(detail.sessions[0].times().0.h24(), "09:00");
+        assert!(h.book_day("a", day("2026-11-26")).sessions.is_empty());
+        let in_month = h.books_in(month);
+        let books: Vec<_> = in_month.iter().map(|b| (b.title.as_str(), b.totals.secs / 60)).collect();
+        assert_eq!(books, [("Emma", 50), ("Kim", 10)]);
+        assert!(h.books_in(h.around(Span::Month, day("2026-10-01"))).is_empty());
     }
 }

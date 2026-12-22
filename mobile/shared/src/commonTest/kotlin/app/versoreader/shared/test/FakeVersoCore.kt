@@ -15,6 +15,7 @@ import app.versoreader.shared.core.DictionaryManageError
 import app.versoreader.shared.core.SavedDeepLKey
 import app.versoreader.shared.core.PacksSnapshot
 import app.versoreader.shared.core.StatsBookFilter
+import app.versoreader.shared.core.StatsCalendarKind
 import app.versoreader.shared.core.StatsEvent
 import app.versoreader.shared.core.StatsGoal
 import app.versoreader.shared.core.StatsSpan
@@ -609,6 +610,11 @@ class FakeVersoCore : VersoCore {
     override val statsEvents = MutableSharedFlow<StatsEvent>(extraBufferCapacity = 16)
     val overviewRequests = mutableListOf<Pair<StatsSpan, Int>>()
     val bookRequests = mutableListOf<StatsBookFilter>()
+    val bookDetailRequests = mutableListOf<String>()
+    val calendarRequests = mutableListOf<Triple<StatsCalendarKind, String, String?>>()
+    val dayRequests = mutableListOf<Pair<String, String?>>()
+    val thisReadRequests = mutableListOf<String>()
+    val resetRequests = mutableListOf<String?>()
     val homeRequests = mutableListOf<Long>()
     val savedGoals = mutableListOf<StatsGoal>()
     private var nextStatsRequest = 0L
@@ -620,6 +626,31 @@ class FakeVersoCore : VersoCore {
 
     override suspend fun requestStatsBooks(filter: StatsBookFilter): Long {
         bookRequests += filter
+        return ++nextStatsRequest
+    }
+
+    override suspend fun requestStatsBook(bookId: String): Long {
+        bookDetailRequests += bookId
+        return ++nextStatsRequest
+    }
+
+    override suspend fun requestStatsCalendar(kind: StatsCalendarKind, day: String, bookId: String?): Long {
+        calendarRequests += Triple(kind, day, bookId)
+        return ++nextStatsRequest
+    }
+
+    override suspend fun requestStatsDay(day: String, bookId: String?): Long {
+        dayRequests += day to bookId
+        return ++nextStatsRequest
+    }
+
+    override suspend fun requestStatsThisRead(bookId: String): Long {
+        thisReadRequests += bookId
+        return ++nextStatsRequest
+    }
+
+    override suspend fun resetStats(bookId: String?): Long {
+        resetRequests += bookId
         return ++nextStatsRequest
     }
 

@@ -575,7 +575,7 @@ fn stats_from_a_reading_session_appear_in_the_summary() {
             _ => None,
         })
         .unwrap();
-    assert_eq!((book.book_id, book.totals.secs, book.sessions), (session.book_id(), 40, 1));
+    assert_eq!((book.book.book_id, book.book.totals.secs, book.book.sessions), (session.book_id(), 40, 1));
 }
 
 #[test]

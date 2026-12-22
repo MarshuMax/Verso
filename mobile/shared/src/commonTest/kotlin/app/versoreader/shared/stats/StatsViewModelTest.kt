@@ -4,6 +4,7 @@ import androidx.lifecycle.viewModelScope
 import app.versoreader.shared.core.StatsEvent
 import app.versoreader.shared.core.StatsGoal
 import app.versoreader.shared.core.StatsGoalKind
+import app.versoreader.shared.core.StatsHabits
 import app.versoreader.shared.core.StatsOverview
 import app.versoreader.shared.core.StatsSpan
 import app.versoreader.shared.core.StatsTotals
@@ -83,6 +84,23 @@ class StatsViewModelTest {
 
     private fun totals() = StatsTotals(secs = 0, minutes = 0, pages = 0, wordsPerMin = null)
 
+    private fun habits() = StatsHabits(
+        sessions = 0,
+        averageSessionSecs = 0,
+        longestSessionSecs = 0,
+        morningSecs = 0,
+        afternoonSecs = 0,
+        eveningSecs = 0,
+        nightSecs = 0,
+        weekdaySecs = emptyList(),
+        bestDay = null,
+        bestDaySecs = 0,
+        bestMonth = null,
+        bestMonthSecs = 0,
+        bestYear = null,
+        bestYearSecs = 0,
+    )
+
     private fun overview(span: StatsSpan) = StatsOverview(
         span = span,
         firstDay = "2026-12-01",
@@ -94,8 +112,13 @@ class StatsViewModelTest {
         booksFinished = 0,
         secsPerReadingDay = 0,
         bars = emptyList(),
+        previous = totals(),
+        previousCovered = false,
+        habits = habits(),
         currentStreak = 0,
         longestStreak = 0,
+        week = totals(),
+        weekDaysRead = 0,
         today = totals(),
         goal = StatsGoal(StatsGoalKind.Time, minutes = 30, pages = 0),
         goalMetToday = false,

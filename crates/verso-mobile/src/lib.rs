@@ -72,8 +72,9 @@ pub use source::{
     ProviderDocument, ProviderDocumentReply, ProviderListing, ProviderMutation, ProviderProblem,
 };
 pub use stats::{
-    Stats, StatsBar, StatsBook, StatsBookFilter, StatsEvent, StatsGoal, StatsGoalKind, StatsHome, StatsOverview,
-    StatsSpan, StatsTotals,
+    Stats, StatsBar, StatsBook, StatsBookDetail, StatsBookFilter, StatsCalendar, StatsCalendarDay, StatsCalendarKind,
+    StatsDay, StatsDayBook, StatsEvent, StatsGoal, StatsGoalKind, StatsHabits, StatsHome, StatsOverview, StatsRead,
+    StatsSession, StatsSpan, StatsTotals,
 };
 pub use strings::{LanguageResolution, LocaleInfo, Strings, resolve_language, supported_locales};
 

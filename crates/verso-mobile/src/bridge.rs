@@ -44,6 +44,12 @@ pub(crate) enum Lane {
     /// A folder query for the file manager's destination chooser.
     FilesQuery,
     Details,
+    /// Stats: a month or a year of reading.
+    Calendar,
+    /// Stats: one day's sessions.
+    Day,
+    /// Stats: a book's current (or last) read.
+    Read,
     /// Notes: a query for entries, and the pages of its list after the first.
     NotesEntries,
     NotesEntriesPage,

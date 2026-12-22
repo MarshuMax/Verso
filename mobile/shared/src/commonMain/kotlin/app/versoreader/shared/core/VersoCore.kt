@@ -325,6 +325,27 @@ interface VersoCore {
     /** Starts loading the per-book list; returns the request id, or null when stats aren't available. */
     suspend fun requestStatsBooks(filter: StatsBookFilter): Long?
 
+    /** Starts loading one book's reading and its reads; returns the request id, or null when stats aren't available. */
+    suspend fun requestStatsBook(bookId: String): Long?
+
+    /**
+     * Starts loading the month or year of [day] ("YYYY-MM-DD"), one book's reading when [bookId]
+     * is set; returns the request id, or null when stats aren't available.
+     */
+    suspend fun requestStatsCalendar(kind: StatsCalendarKind, day: String, bookId: String?): Long?
+
+    /**
+     * Starts loading what [day] ("YYYY-MM-DD") read, one book's when [bookId] is set;
+     * returns the request id, or null when stats aren't available.
+     */
+    suspend fun requestStatsDay(day: String, bookId: String?): Long?
+
+    /** Starts loading the book's current read (or its last finished one); returns the request id, or null. */
+    suspend fun requestStatsThisRead(bookId: String): Long?
+
+    /** Resets the reading statistics of one book, or of every book when [bookId] is null; returns the request id, or null. */
+    suspend fun resetStats(bookId: String?): Long?
+
     /** Starts loading Home's weekly statistics card; returns the request id, or null when stats aren't available. */
     suspend fun requestStatsHome(): Long?
 

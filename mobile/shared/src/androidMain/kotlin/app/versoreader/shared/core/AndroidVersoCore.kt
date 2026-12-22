@@ -127,12 +127,21 @@ import uniffi.verso_mobile.SizeLimit as RustSizeLimit
 import uniffi.verso_mobile.Stats as RustStats
 import uniffi.verso_mobile.StatsBar as RustStatsBar
 import uniffi.verso_mobile.StatsBook as RustStatsBook
+import uniffi.verso_mobile.StatsBookDetail as RustStatsBookDetail
 import uniffi.verso_mobile.StatsBookFilter as RustStatsBookFilter
+import uniffi.verso_mobile.StatsCalendar as RustStatsCalendar
+import uniffi.verso_mobile.StatsCalendarDay as RustStatsCalendarDay
+import uniffi.verso_mobile.StatsCalendarKind as RustStatsCalendarKind
+import uniffi.verso_mobile.StatsDay as RustStatsDay
+import uniffi.verso_mobile.StatsDayBook as RustStatsDayBook
 import uniffi.verso_mobile.StatsEvent as RustStatsEvent
 import uniffi.verso_mobile.StatsGoal as RustStatsGoal
-import uniffi.verso_mobile.StatsHome as RustStatsHome
 import uniffi.verso_mobile.StatsGoalKind as RustStatsGoalKind
+import uniffi.verso_mobile.StatsHabits as RustStatsHabits
+import uniffi.verso_mobile.StatsHome as RustStatsHome
 import uniffi.verso_mobile.StatsOverview as RustStatsOverview
+import uniffi.verso_mobile.StatsRead as RustStatsRead
+import uniffi.verso_mobile.StatsSession as RustStatsSession
 import uniffi.verso_mobile.StatsSpan as RustStatsSpan
 import uniffi.verso_mobile.StatsTotals as RustStatsTotals
 import uniffi.verso_mobile.Strings as RustStrings
@@ -1145,6 +1154,52 @@ class AndroidVersoCore(
         }
     }
 
+    override suspend fun requestStatsBook(bookId: String): Long? = onDispatcher {
+        try {
+            statsObject()?.book(bookId)?.toLong()
+        } catch (e: MobileException) {
+            VersoLog.e("VersoCore", "stats book failed: $e")
+            null
+        }
+    }
+
+    override suspend fun requestStatsCalendar(kind: StatsCalendarKind, day: String, bookId: String?): Long? =
+        onDispatcher {
+            try {
+                statsObject()?.calendar(kind.toRust(), day, bookId)?.toLong()
+            } catch (e: MobileException) {
+                VersoLog.e("VersoCore", "stats calendar failed: $e")
+                null
+            }
+        }
+
+    override suspend fun requestStatsDay(day: String, bookId: String?): Long? = onDispatcher {
+        try {
+            statsObject()?.day(day, bookId)?.toLong()
+        } catch (e: MobileException) {
+            VersoLog.e("VersoCore", "stats day failed: $e")
+            null
+        }
+    }
+
+    override suspend fun requestStatsThisRead(bookId: String): Long? = onDispatcher {
+        try {
+            statsObject()?.thisRead(bookId)?.toLong()
+        } catch (e: MobileException) {
+            VersoLog.e("VersoCore", "stats this_read failed: $e")
+            null
+        }
+    }
+
+    override suspend fun resetStats(bookId: String?): Long? = onDispatcher {
+        try {
+            statsObject()?.reset(bookId)?.toLong()
+        } catch (e: MobileException) {
+            VersoLog.e("VersoCore", "stats reset failed: $e")
+            null
+        }
+    }
+
     override suspend fun requestStatsHome(): Long? = onDispatcher {
         try {
             statsObject()?.home()?.toLong()
@@ -1654,9 +1709,12 @@ class AndroidVersoCore(
             val model = when (event) {
                 is RustStatsEvent.Overview -> StatsEvent.Overview(event.requestId.toLong(), event.overview.toModel())
                 is RustStatsEvent.Books -> StatsEvent.Books(event.requestId.toLong(), event.books.map { it.toModel() })
+                is RustStatsEvent.Book -> StatsEvent.Book(event.requestId.toLong(), event.book?.toModel())
+                is RustStatsEvent.Calendar -> StatsEvent.Calendar(event.requestId.toLong(), event.calendar.toModel())
+                is RustStatsEvent.Day -> StatsEvent.Day(event.requestId.toLong(), event.day.toModel())
+                is RustStatsEvent.ThisRead -> StatsEvent.ThisRead(event.requestId.toLong(), event.read?.toModel())
                 is RustStatsEvent.Home -> StatsEvent.Home(event.requestId.toLong(), event.home.toModel())
-                // Single-book requests aren't made: the list already holds a book's whole record.
-                is RustStatsEvent.Book -> null
+                is RustStatsEvent.Reset -> StatsEvent.Reset(event.requestId.toLong(), event.bookId, event.error)
                 is RustStatsEvent.WorkerGone -> {
                     // The next request asks the app for a fresh stats object.
                     this.stats = null
@@ -2266,8 +2324,13 @@ private fun RustStatsOverview.toModel() = StatsOverview(
     booksFinished = booksFinished.toInt(),
     secsPerReadingDay = secsPerReadingDay.toLong(),
     bars = bars.map { it.toModel() },
+    previous = previous.toModel(),
+    previousCovered = previousCovered,
+    habits = habits.toModel(),
     currentStreak = currentStreak.toInt(),
     longestStreak = longestStreak.toInt(),
+    week = week.toModel(),
+    weekDaysRead = weekDaysRead.toInt(),
     today = today.toModel(),
     goal = goal.toModel(),
     goalMetToday = goalMetToday,
@@ -2295,6 +2358,91 @@ private fun RustStatsBook.toModel() = StatsBook(
     lastReadDay = lastReadDay,
     finishedDays = finishedDays,
     finished = finished,
+)
+
+private fun RustStatsHabits.toModel() = StatsHabits(
+    sessions = sessions.toInt(),
+    averageSessionSecs = averageSessionSecs.toLong(),
+    longestSessionSecs = longestSessionSecs.toLong(),
+    morningSecs = morningSecs.toLong(),
+    afternoonSecs = afternoonSecs.toLong(),
+    eveningSecs = eveningSecs.toLong(),
+    nightSecs = nightSecs.toLong(),
+    weekdaySecs = weekdaySecs.map { it.toLong() },
+    bestDay = bestDay,
+    bestDaySecs = bestDaySecs.toLong(),
+    bestMonth = bestMonth,
+    bestMonthSecs = bestMonthSecs.toLong(),
+    bestYear = bestYear?.toInt(),
+    bestYearSecs = bestYearSecs.toLong(),
+)
+
+private fun RustStatsRead.toModel() = StatsRead(
+    index = index.toInt(),
+    firstDay = firstDay,
+    lastDay = lastDay,
+    finishDay = finishDay,
+    ended = ended,
+    totals = totals.toModel(),
+    sessions = sessions.toInt(),
+    daysRead = daysRead.toInt(),
+)
+
+private fun RustStatsBookDetail.toModel() = StatsBookDetail(book = book.toModel(), reads = reads.map { it.toModel() })
+
+private fun StatsCalendarKind.toRust() = when (this) {
+    StatsCalendarKind.Month -> RustStatsCalendarKind.MONTH
+    StatsCalendarKind.Year -> RustStatsCalendarKind.YEAR
+}
+
+private fun RustStatsCalendarKind.toModel() = when (this) {
+    RustStatsCalendarKind.MONTH -> StatsCalendarKind.Month
+    RustStatsCalendarKind.YEAR -> StatsCalendarKind.Year
+}
+
+private fun RustStatsCalendarDay.toModel() = StatsCalendarDay(
+    day = day,
+    weekday = weekday.toInt(),
+    totals = totals.toModel(),
+    shade = shade.toInt(),
+    goalMet = goalMet,
+)
+
+private fun RustStatsCalendar.toModel() = StatsCalendar(
+    kind = kind.toModel(),
+    firstDay = firstDay,
+    lastDay = lastDay,
+    hasOlder = hasOlder,
+    hasNewer = hasNewer,
+    lead = lead.toInt(),
+    days = days.map { it.toModel() },
+    books = books.map { it.toModel() },
+    bookId = bookId,
+)
+
+private fun RustStatsSession.toModel() = StatsSession(
+    bookId = bookId,
+    title = title,
+    start = start,
+    end = end,
+    totals = totals.toModel(),
+)
+
+private fun RustStatsDayBook.toModel() = StatsDayBook(
+    bookId = bookId,
+    title = title,
+    totals = totals.toModel(),
+    sessions = sessions.toInt(),
+    start = start,
+    end = end,
+)
+
+private fun RustStatsDay.toModel() = StatsDay(
+    day = day,
+    totals = totals.toModel(),
+    sessions = sessions.map { it.toModel() },
+    books = books.map { it.toModel() },
+    bookId = bookId,
 )
 
 private class RustStringsAdapter(private val strings: RustStrings) : Strings {

@@ -2,12 +2,27 @@
 //! goal over the core's statistics files.
 //!
 //! Reading itself is recorded by the reader session (`presented` feeds the
-//! core's tracker, `verso-position` writes `stats/`); this object only reads
-//! it back. Loading the yearly files is disk work, so each request goes to one
-//! background thread and its result comes back through `drain`: a newer
-//! overview, book list, book or Home request supersedes an older one of its kind.
-//! Open sittings reach the files when the reader flushes (leaving the book,
-//! backgrounding) or at a checkpoint, as on the Kindle.
+//! core's tracker, `verso-position` writes `stats/`); this object reads it
+//! back, resets it, and derives the screens' figures from the core's
+//! [`History`]. Open sittings reach the files when the reader flushes
+//! (leaving the book, backgrounding) or at a checkpoint, as on the Kindle.
+//!
+//! # One burst, one load
+//!
+//! Every request goes to one background thread. The requests that arrive
+//! together (Home, overview, books, book, calendar, day) are answered from a
+//! single `History::load` per burst: the worker takes every job waiting when
+//! it wakes, drops the ones a newer request of their kind has already
+//! superseded — before any work — and loads the files once, after the burst
+//! was taken. An answer therefore never reflects less than everything
+//! written before its request arrived, and no cache survives between bursts,
+//! so a later request always reads the files again. Home is answered first
+//! among the burst's queries.
+//!
+//! The queue is bounded: pushing a query drops waiting jobs of the same kind
+//! with older generations, so at most one waiting query per kind exists. A
+//! reset is a mutation, not a query: each one runs and reports, and the reader
+//! confirms each, so they don't pile up.
 //!
 //! The goal is saved in the phone settings file under the Kindle's key names.
 //! Children: `types` (flat records and enums).
@@ -16,21 +31,24 @@
 pub(crate) mod tests;
 mod types;
 
-use std::path::PathBuf;
-use std::sync::Arc;
+use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
+use std::thread::JoinHandle;
 
-use verso_core::stats::Day;
-use verso_core::stats::aggregate::{Filter, Goal, History, Period, Span};
+use verso_core::lock::MutexExt;
+use verso_core::stats::aggregate::{self, Filter, Goal, History, Period, Span};
+use verso_core::stats::{Day, Totals};
+use verso_core::store::Store;
 
 use crate::bridge::{self, Bridge, Lane, Waker};
 use crate::error::MobileError;
-use crate::jobs::JobWorker;
 use crate::settings::{SavedSettings, settings_error};
 
 pub use types::{
-    StatsBar, StatsBook, StatsBookFilter, StatsEvent, StatsGoal, StatsGoalKind, StatsHome, StatsOverview, StatsSpan,
-    StatsTotals,
+    StatsBar, StatsBook, StatsBookDetail, StatsBookFilter, StatsCalendar, StatsCalendarDay, StatsCalendarKind,
+    StatsDay, StatsDayBook, StatsEvent, StatsGoal, StatsGoalKind, StatsHabits, StatsHome, StatsOverview, StatsRead,
+    StatsSession, StatsSpan, StatsTotals,
 };
 
 /// The longest daily goal, in minutes (8 hours) and in pages, as on the Kindle.
@@ -56,66 +74,351 @@ enum Job {
         generation: u64,
         book_id: String,
     },
+    Calendar {
+        request_id: u64,
+        generation: u64,
+        kind: StatsCalendarKind,
+        day: Day,
+        book_id: Option<String>,
+    },
+    Day {
+        request_id: u64,
+        generation: u64,
+        day: Day,
+        book_id: Option<String>,
+    },
+    ThisRead {
+        request_id: u64,
+        generation: u64,
+        book_id: String,
+    },
     Home {
         request_id: u64,
         generation: u64,
     },
+    Reset {
+        request_id: u64,
+        book_id: Option<String>,
+    },
+}
+
+impl Job {
+    /// The reply lane of a query; None for a mutation or a test job, which
+    /// are never superseded.
+    fn lane(&self) -> Option<Lane> {
+        match self {
+            Job::Overview { .. } => Some(Lane::Query),
+            Job::Books { .. } => Some(Lane::Snapshot),
+            Job::Book { .. } => Some(Lane::Details),
+            Job::Calendar { .. } => Some(Lane::Calendar),
+            Job::Day { .. } => Some(Lane::Day),
+            Job::ThisRead { .. } => Some(Lane::Read),
+            Job::Home { .. } => Some(Lane::Home),
+            Job::Reset { .. } => None,
+            #[cfg(test)]
+            Job::Die => None,
+        }
+    }
+
+    fn generation(&self) -> u64 {
+        match self {
+            Job::Overview { generation, .. }
+            | Job::Books { generation, .. }
+            | Job::Book { generation, .. }
+            | Job::Calendar { generation, .. }
+            | Job::Day { generation, .. }
+            | Job::ThisRead { generation, .. }
+            | Job::Home { generation, .. } => *generation,
+            Job::Reset { .. } => 0,
+            #[cfg(test)]
+            Job::Die => 0,
+        }
+    }
+
+    #[cfg(test)]
+    fn request_id(&self) -> u64 {
+        match self {
+            Job::Overview { request_id, .. }
+            | Job::Books { request_id, .. }
+            | Job::Book { request_id, .. }
+            | Job::Calendar { request_id, .. }
+            | Job::Day { request_id, .. }
+            | Job::ThisRead { request_id, .. }
+            | Job::Home { request_id, .. }
+            | Job::Reset { request_id, .. } => *request_id,
+            Job::Die => 0,
+        }
+    }
+
+    /// What the worker answers first: a reset (a mutation the burst's
+    /// queries should see), then Home, then the rest.
+    fn priority(&self) -> u8 {
+        match self {
+            Job::Reset { .. } => 0,
+            Job::Home { .. } => 1,
+            _ => 2,
+        }
+    }
+}
+
+/// The stats worker's queue. Pushing a query drops waiting jobs of the same
+/// lane with older generations, so at most one waiting query per lane
+/// exists; resets all stay.
+struct Queue {
+    jobs: Mutex<VecDeque<Job>>,
+    waiting: Condvar,
+    /// The object is going away; the worker stops.
+    closed: AtomicBool,
+    /// The worker thread died; no job sent now would ever run.
+    gone: AtomicBool,
+}
+
+impl Queue {
+    fn new() -> Self {
+        Self {
+            jobs: Mutex::new(VecDeque::new()),
+            waiting: Condvar::new(),
+            closed: AtomicBool::new(false),
+            gone: AtomicBool::new(false),
+        }
+    }
+
+    /// Adds a job, dropping waiting ones it supersedes. Fails once the
+    /// worker is gone, so a request never waits on a dead thread.
+    fn push(&self, job: Job) -> Result<(), MobileError> {
+        if self.gone.load(Ordering::SeqCst) {
+            return Err(MobileError::WorkerGone);
+        }
+        {
+            let mut jobs = self.jobs.lock_unpoisoned();
+            if let Some(lane) = job.lane() {
+                jobs.retain(|queued| queued.lane() != Some(lane) || queued.generation() >= job.generation());
+            }
+            jobs.push_back(job);
+        }
+        self.waiting.notify_one();
+        Ok(())
+    }
+
+    /// Every waiting job, in answer order; waits while none waits. None once
+    /// closed.
+    fn take(&self) -> Option<Vec<Job>> {
+        let mut jobs = self.jobs.lock_unpoisoned();
+        while jobs.is_empty() && !self.closed.load(Ordering::SeqCst) {
+            jobs = self.waiting.wait(jobs).unwrap_or_else(|e| e.into_inner());
+        }
+        if jobs.is_empty() {
+            return None;
+        }
+        let mut batch: Vec<Job> = jobs.drain(..).collect();
+        batch.sort_by_key(Job::priority);
+        Some(batch)
+    }
+
+    fn close(&self) {
+        self.closed.store(true, Ordering::SeqCst);
+        self.waiting.notify_all();
+    }
+}
+
+/// The stats worker thread: stopped and joined with the object.
+struct Worker {
+    queue: Arc<Queue>,
+    join: Mutex<Option<JoinHandle<()>>>,
+}
+
+impl Drop for Worker {
+    fn drop(&mut self) {
+        self.queue.close();
+        if let Some(join) = self.join.lock_unpoisoned().take() {
+            let _ = join.join();
+        }
+    }
+}
+
+/// Test-only hold between taking a burst and answering it, so a test can
+/// queue requests while the worker is provably busy.
+#[cfg(test)]
+pub(crate) struct TestGate {
+    open: Mutex<bool>,
+    ready: Condvar,
+    loads: AtomicU64,
+}
+
+#[cfg(test)]
+impl TestGate {
+    fn new() -> Self {
+        Self { open: Mutex::new(true), ready: Condvar::new(), loads: AtomicU64::new(0) }
+    }
+    fn wait(&self) {
+        let mut open = self.open.lock_unpoisoned();
+        while !*open {
+            open = self.ready.wait(open).unwrap_or_else(|e| e.into_inner());
+        }
+    }
+    fn loaded(&self) {
+        self.loads.fetch_add(1, Ordering::SeqCst);
+    }
+    /// Holds the worker before it filters and answers its next burst.
+    pub(crate) fn close(&self) {
+        *self.open.lock_unpoisoned() = false;
+    }
+    pub(crate) fn release(&self) {
+        *self.open.lock_unpoisoned() = true;
+        self.ready.notify_all();
+    }
+    /// How many times the worker loaded the history.
+    pub(crate) fn loads(&self) -> u64 {
+        self.loads.load(Ordering::SeqCst)
+    }
 }
 
 /// The stats object for one [`App`](crate::App).
 #[derive(uniffi::Object)]
 pub struct Stats {
     bridge: Arc<Bridge<StatsEvent>>,
-    jobs: JobWorker<Job>,
+    worker: Worker,
     settings: Arc<SavedSettings>,
     next_request: AtomicU64,
     closed: AtomicBool,
+    #[cfg(test)]
+    gate: Arc<TestGate>,
 }
 
 impl Stats {
     pub(crate) fn open(
-        data: PathBuf,
+        store: Store,
         settings: Arc<SavedSettings>,
         waker: Arc<dyn Waker>,
     ) -> Result<Arc<Self>, MobileError> {
         let bridge = Arc::new(Bridge::new(waker));
-        let jobs = {
-            let (bridge, settings) = (bridge.clone(), settings.clone());
-            JobWorker::spawn("verso-mobile-stats", bridge.clone(), StatsEvent::WorkerGone, move |job| {
-                let history = History::load(&data, Day::today());
-                match job {
+        let queue = Arc::new(Queue::new());
+        #[cfg(test)]
+        let gate = Arc::new(TestGate::new());
+        let join = {
+            let (bridge, settings, queue, data) = (bridge.clone(), settings.clone(), queue.clone(), store.root());
+            #[cfg(test)]
+            let worker_gate = gate.clone();
+            std::thread::Builder::new()
+                .name("verso-mobile-stats".to_owned())
+                .spawn(move || {
                     #[cfg(test)]
-                    Job::Die => panic!("stats thread killed by a test"),
-                    Job::Overview { request_id, generation, span, periods_back } => {
-                        let overview = overview(&history, span, periods_back, saved_goal(&settings));
-                        bridge.post(Lane::Query, generation, StatsEvent::Overview { request_id, overview });
+                    let gate = worker_gate;
+                    /// Posts `WorkerGone` when the thread dies, for example
+                    /// on a panic; a clean exit defuses it.
+                    struct GoneGuard {
+                        bridge: Arc<Bridge<StatsEvent>>,
+                        queue: Arc<Queue>,
+                        gone: Option<StatsEvent>,
                     }
-                    Job::Books { request_id, generation, filter } => {
-                        let filter = match filter {
-                            StatsBookFilter::All => Filter::All,
-                            StatsBookFilter::Finished => Filter::Finished,
-                        };
-                        let books = history.books(filter).into_iter().map(Into::into).collect();
-                        bridge.post(Lane::Snapshot, generation, StatsEvent::Books { request_id, books });
+                    impl Drop for GoneGuard {
+                        fn drop(&mut self) {
+                            self.queue.gone.store(true, Ordering::SeqCst);
+                            if let Some(gone) = self.gone.take() {
+                                self.bridge.post_always(gone);
+                            }
+                        }
                     }
-                    Job::Book { request_id, generation, book_id } => {
-                        let book = history.book(&book_id).map(Into::into);
-                        bridge.post(Lane::Details, generation, StatsEvent::Book { request_id, book });
+                    let mut guard =
+                        GoneGuard { bridge: bridge.clone(), queue: queue.clone(), gone: Some(StatsEvent::WorkerGone) };
+                    while let Some(mut batch) = queue.take() {
+                        #[cfg(test)]
+                        gate.wait();
+                        // Skip jobs a newer request already superseded, before any work.
+                        batch.retain(|job| {
+                            job.lane().is_none_or(|lane| bridge.generation(lane) == Some(job.generation()))
+                        });
+                        if batch.is_empty() {
+                            continue;
+                        }
+                        let today = Day::today();
+                        let mut history = None;
+                        for job in batch {
+                            // One load per burst, after it was taken: an
+                            // answer can't be older than its request.
+                            let load = || {
+                                #[cfg(test)]
+                                gate.loaded();
+                                History::load(&data, today)
+                            };
+                            match job {
+                                #[cfg(test)]
+                                Job::Die => panic!("stats thread killed by a test"),
+                                Job::Reset { request_id, book_id } => {
+                                    let error = store.reset_stats(book_id.as_deref()).err().map(|e| format!("{e:#}"));
+                                    bridge.post_always(StatsEvent::Reset { request_id, book_id, error });
+                                }
+                                Job::Overview { request_id, generation, span, periods_back } => {
+                                    let history = history.get_or_insert_with(load);
+                                    let overview = overview(history, span, periods_back, saved_goal(&settings));
+                                    bridge.post(Lane::Query, generation, StatsEvent::Overview { request_id, overview });
+                                }
+                                Job::Books { request_id, generation, filter } => {
+                                    let history = history.get_or_insert_with(load);
+                                    let filter = match filter {
+                                        StatsBookFilter::All => Filter::All,
+                                        StatsBookFilter::Finished => Filter::Finished,
+                                    };
+                                    let books = history.books(filter).into_iter().map(Into::into).collect();
+                                    bridge.post(Lane::Snapshot, generation, StatsEvent::Books { request_id, books });
+                                }
+                                Job::Book { request_id, generation, book_id } => {
+                                    let history = history.get_or_insert_with(load);
+                                    let book = book_detail(history, &book_id);
+                                    bridge.post(Lane::Details, generation, StatsEvent::Book { request_id, book });
+                                }
+                                Job::Calendar { request_id, generation, kind, day, book_id } => {
+                                    let history = history.get_or_insert_with(load);
+                                    let goal = core_goal(saved_goal(&settings));
+                                    let calendar = calendar(history, kind, day, book_id.as_deref(), goal);
+                                    bridge.post(
+                                        Lane::Calendar,
+                                        generation,
+                                        StatsEvent::Calendar { request_id, calendar },
+                                    );
+                                }
+                                Job::Day { request_id, generation, day, book_id } => {
+                                    let history = history.get_or_insert_with(load);
+                                    let day = day_detail(history, day, book_id.as_deref());
+                                    bridge.post(Lane::Day, generation, StatsEvent::Day { request_id, day });
+                                }
+                                Job::ThisRead { request_id, generation, book_id } => {
+                                    let history = history.get_or_insert_with(load);
+                                    let read = history.this_read(&book_id).as_ref().map(Into::into);
+                                    bridge.post(Lane::Read, generation, StatsEvent::ThisRead { request_id, read });
+                                }
+                                Job::Home { request_id, generation } => {
+                                    let history = history.get_or_insert_with(load);
+                                    let home = home_summary(history, saved_goal(&settings));
+                                    bridge.post(Lane::Home, generation, StatsEvent::Home { request_id, home });
+                                }
+                            }
+                        }
                     }
-                    Job::Home { request_id, generation } => {
-                        let home = home_summary(&history, saved_goal(&settings));
-                        bridge.post(Lane::Home, generation, StatsEvent::Home { request_id, home });
-                    }
-                }
-            })
-            .map_err(|e| MobileError::Io { message: format!("starting the stats thread: {e}") })?
+                    guard.gone = None;
+                })
+                .map_err(|e| MobileError::Io { message: format!("starting the stats thread: {e}") })?
         };
-        Ok(Arc::new(Self { bridge, jobs, settings, next_request: AtomicU64::new(0), closed: AtomicBool::new(false) }))
+        let worker = Worker { queue, join: Mutex::new(Some(join)) };
+        Ok(Arc::new(Self {
+            bridge,
+            worker,
+            settings,
+            next_request: AtomicU64::new(0),
+            closed: AtomicBool::new(false),
+            #[cfg(test)]
+            gate,
+        }))
     }
 
     #[cfg(test)]
     fn kill_for_test(&self) {
-        self.jobs.send(Job::Die).unwrap();
+        self.worker.queue.push(Job::Die).unwrap();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_gate(&self) -> Arc<TestGate> {
+        self.gate.clone()
     }
 
     pub(crate) fn is_closed(&self) -> bool {
@@ -137,6 +440,17 @@ impl Stats {
     fn request_id(&self) -> u64 {
         self.next_request.fetch_add(1, Ordering::SeqCst) + 1
     }
+
+    /// Starts a query on `lane`: a fresh generation supersedes the older
+    /// requests of its kind, then the job waits on the worker.
+    fn start(&self, what: &str, lane: Lane, job: impl FnOnce(u64, u64) -> Job) -> Result<u64, MobileError> {
+        self.guarded(what, || {
+            let request_id = self.request_id();
+            let generation = self.bridge.issue(lane);
+            self.worker.queue.push(job(request_id, generation))?;
+            Ok(request_id)
+        })
+    }
 }
 
 #[uniffi::export]
@@ -146,40 +460,69 @@ impl Stats {
     /// earliest period with reading). The result arrives in `drain` with the
     /// returned id; a newer overview request replaces it.
     pub fn overview(&self, span: StatsSpan, periods_back: u32) -> Result<u64, MobileError> {
-        self.guarded("Stats::overview", || {
-            let request_id = self.request_id();
-            let generation = self.bridge.issue(Lane::Query);
-            self.jobs.send(Job::Overview { request_id, generation, span, periods_back })?;
-            Ok(request_id)
+        self.start("Stats::overview", Lane::Query, |request_id, generation| Job::Overview {
+            request_id,
+            generation,
+            span,
+            periods_back,
         })
     }
 
     /// Starts loading Home's weekly card from the current local week.
     pub fn home(&self) -> Result<u64, MobileError> {
-        self.guarded("Stats::home", || {
-            let request_id = self.request_id();
-            let generation = self.bridge.issue(Lane::Home);
-            self.jobs.send(Job::Home { request_id, generation })?;
-            Ok(request_id)
-        })
+        self.start("Stats::home", Lane::Home, |request_id, generation| Job::Home { request_id, generation })
     }
 
     /// Starts loading the books with reading or a finish on record.
     pub fn books(&self, filter: StatsBookFilter) -> Result<u64, MobileError> {
-        self.guarded("Stats::books", || {
-            let request_id = self.request_id();
-            let generation = self.bridge.issue(Lane::Snapshot);
-            self.jobs.send(Job::Books { request_id, generation, filter })?;
-            Ok(request_id)
+        self.start("Stats::books", Lane::Snapshot, |request_id, generation| Job::Books {
+            request_id,
+            generation,
+            filter,
         })
     }
 
-    /// Starts loading one book's reading.
+    /// Starts loading one book's reading and its reads, oldest first.
     pub fn book(&self, book_id: String) -> Result<u64, MobileError> {
-        self.guarded("Stats::book", || {
+        self.start("Stats::book", Lane::Details, |request_id, generation| Job::Book { request_id, generation, book_id })
+    }
+
+    /// Starts loading the month or year of `day`; `book_id` limits it to
+    /// one book's reading.
+    pub fn calendar(&self, kind: StatsCalendarKind, day: String, book_id: Option<String>) -> Result<u64, MobileError> {
+        let day = Day::parse(&day).ok_or(MobileError::InvalidInput { message: format!("not a local day: {day}") })?;
+        self.start("Stats::calendar", Lane::Calendar, |request_id, generation| Job::Calendar {
+            request_id,
+            generation,
+            kind,
+            day,
+            book_id,
+        })
+    }
+
+    /// Starts loading what `day` read; `book_id` limits it to one book.
+    pub fn day(&self, day: String, book_id: Option<String>) -> Result<u64, MobileError> {
+        let day = Day::parse(&day).ok_or(MobileError::InvalidInput { message: format!("not a local day: {day}") })?;
+        self.start("Stats::day", Lane::Day, |request_id, generation| Job::Day { request_id, generation, day, book_id })
+    }
+
+    /// Starts loading the read the finish screen shows for `book_id`: the
+    /// current one while it has sessions, else the last finished one.
+    pub fn this_read(&self, book_id: String) -> Result<u64, MobileError> {
+        self.start("Stats::this_read", Lane::Read, |request_id, generation| Job::ThisRead {
+            request_id,
+            generation,
+            book_id,
+        })
+    }
+
+    /// Starts resetting the reading statistics of `book_id`, or of every
+    /// book when None. Finished dates and the daily goal stay. The result
+    /// arrives in `drain`; every reset reports, even a later one of another book.
+    pub fn reset(&self, book_id: Option<String>) -> Result<u64, MobileError> {
+        self.guarded("Stats::reset", || {
             let request_id = self.request_id();
-            let generation = self.bridge.issue(Lane::Details);
-            self.jobs.send(Job::Book { request_id, generation, book_id })?;
+            self.worker.queue.push(Job::Reset { request_id, book_id })?;
             Ok(request_id)
         })
     }
@@ -229,18 +572,17 @@ fn core_goal(goal: StatsGoal) -> Goal {
     Goal::chosen(goal.kind.into(), goal.minutes, goal.pages)
 }
 
+/// Home's card, from the one weekly summary the overview also uses.
 fn home_summary(history: &History, goal: StatsGoal) -> StatsHome {
-    let period = history.period(Span::Week);
-    let summary = history.summary(period);
-    let days = history.bars(period).iter().map(|bar| bar.totals.into()).collect();
+    let weekly = history.weekly(core_goal(goal));
     StatsHome {
         goal,
-        today_index: (history.today().0 - period.first.0).clamp(0, 6) as u32,
-        today: history.totals_on(history.today()).into(),
-        week: summary.totals.into(),
-        days_read: summary.days_read,
-        days,
-        has_reading: history.has_reading(),
+        today_index: weekly.today_index,
+        today: weekly.today.into(),
+        week: weekly.week.into(),
+        days_read: weekly.days_read,
+        days: weekly.days.iter().map(|totals| (*totals).into()).collect(),
+        has_reading: weekly.has_reading,
     }
 }
 
@@ -253,8 +595,9 @@ fn overview(history: &History, span: StatsSpan, periods_back: u32, goal: StatsGo
         }
     }
     let summary = history.summary(period);
+    let compared = history.compared(period);
+    let weekly = history.weekly(core_goal(goal));
     let streaks = history.streaks(core_goal(goal));
-    let today = history.totals_on(history.today());
     StatsOverview {
         span,
         first_day: period.first.to_string(),
@@ -266,11 +609,91 @@ fn overview(history: &History, span: StatsSpan, periods_back: u32, goal: StatsGo
         books_finished: summary.books_finished,
         secs_per_reading_day: summary.secs_per_reading_day(),
         bars: history.bars(period).iter().map(Into::into).collect(),
+        previous: compared.map_or_else(|| Totals::default().into(), |compared| compared.totals.into()),
+        previous_covered: compared.is_some_and(|compared| compared.covered),
+        habits: (&history.habits(period)).into(),
         current_streak: streaks.current,
         longest_streak: streaks.longest,
-        today: today.into(),
+        week: weekly.week.into(),
+        week_days_read: weekly.days_read,
+        today: weekly.today.into(),
         goal,
-        goal_met_today: core_goal(goal).met(&today),
+        goal_met_today: weekly.goal_met_today,
         empty: history.is_empty(),
+    }
+}
+
+/// One book's line and its reads.
+fn book_detail(history: &History, book_id: &str) -> Option<StatsBookDetail> {
+    let book = history.book(book_id)?;
+    Some(StatsBookDetail { book: book.into(), reads: history.reads(book_id).iter().map(Into::into).collect() })
+}
+
+/// A month or a year as the calendar draws it, shaded by the goal.
+fn calendar(history: &History, kind: StatsCalendarKind, day: Day, book_id: Option<&str>, goal: Goal) -> StatsCalendar {
+    let period = match kind {
+        StatsCalendarKind::Month => history.around(Span::Month, day),
+        StatsCalendarKind::Year => history.around(Span::Year, day),
+    };
+    let grid = history.calendar_of(book_id, period);
+    StatsCalendar {
+        kind,
+        first_day: period.first.to_string(),
+        last_day: period.last.to_string(),
+        has_older: history.step(period, false).is_some(),
+        has_newer: history.step(period, true).is_some(),
+        lead: grid.lead as u32,
+        days: grid
+            .days
+            .iter()
+            .map(|(day, totals)| StatsCalendarDay {
+                day: day.to_string(),
+                weekday: (day.0 - day.monday().0) as u32,
+                totals: (*totals).into(),
+                shade: u32::from(aggregate::shade(totals, goal)),
+                goal_met: goal.met(totals),
+            })
+            .collect(),
+        books: history.books_in(period).iter().map(Into::into).collect(),
+        book_id: book_id.map(str::to_owned),
+    }
+}
+
+/// What one day read, its sessions and their by-book sums.
+fn day_detail(history: &History, day: Day, book_id: Option<&str>) -> StatsDay {
+    let detail = match book_id {
+        Some(id) => history.book_day(id, day),
+        None => history.day(day),
+    };
+    StatsDay {
+        day: day.to_string(),
+        totals: detail.totals.into(),
+        sessions: detail
+            .sessions
+            .iter()
+            .map(|entry| {
+                let (start, end) = entry.times();
+                StatsSession {
+                    book_id: entry.session.book_id.clone(),
+                    title: entry.title.to_owned(),
+                    start: start.h24(),
+                    end: end.h24(),
+                    totals: entry.session.totals().into(),
+                }
+            })
+            .collect(),
+        books: detail
+            .by_book()
+            .iter()
+            .map(|book| StatsDayBook {
+                book_id: book.book_id.to_owned(),
+                title: book.title.to_owned(),
+                totals: book.totals.into(),
+                sessions: book.sessions,
+                start: book.times.map(|(start, _)| start.h24()),
+                end: book.times.map(|(_, end)| end.h24()),
+            })
+            .collect(),
+        book_id: book_id.map(str::to_owned),
     }
 }

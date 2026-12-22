@@ -362,7 +362,7 @@ impl App {
             if let Some(stats) = slot.as_ref().filter(|stats| !stats.is_closed()) {
                 return Ok(stats.clone());
             }
-            let stats = Stats::open(self.paths.data.clone(), self.settings.clone(), self.waker.clone())?;
+            let stats = Stats::open(self.store.clone(), self.settings.clone(), self.waker.clone())?;
             *slot = Some(stats.clone());
             Ok(stats)
         })

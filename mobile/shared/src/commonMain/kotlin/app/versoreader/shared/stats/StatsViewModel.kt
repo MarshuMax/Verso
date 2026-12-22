@@ -72,6 +72,14 @@ class StatsViewModel(private val core: VersoCore) : ViewModel() {
                         _state.update { it.copy(books = event.books, loadFailed = false) }
                     }
                     is StatsEvent.Home -> Unit
+                    // The richer book, calendar, day, read and reset results
+                    // belong to the screens that ask for them.
+                    is StatsEvent.Book,
+                    is StatsEvent.Calendar,
+                    is StatsEvent.Day,
+                    is StatsEvent.ThisRead,
+                    is StatsEvent.Reset,
+                    -> Unit
                     StatsEvent.WorkerGone -> _state.update { it.copy(loadFailed = true) }
                 }
             }
