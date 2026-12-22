@@ -1,9 +1,14 @@
 package app.versoreader.shared.stats
 
+import app.versoreader.shared.core.StatsCalendar
+import app.versoreader.shared.core.StatsCalendarDay
+import app.versoreader.shared.core.StatsCalendarKind
+import app.versoreader.shared.core.StatsDay
 import app.versoreader.shared.core.StatsGoal
 import app.versoreader.shared.core.StatsGoalKind
 import app.versoreader.shared.core.StatsHabits
 import app.versoreader.shared.core.StatsOverview
+import app.versoreader.shared.core.StatsSession
 import app.versoreader.shared.core.StatsSpan
 import app.versoreader.shared.core.StatsTotals
 import app.versoreader.shared.core.Strings
@@ -132,6 +137,68 @@ class StatsTextTest {
         assertEquals("2026", strings.barLabel(StatsSpan.AllTime, "2026-01-01", "2026-12-31"))
     }
 
+    @Test
+    fun aCalendarPeriodStepsToItsNeighboursAcrossYearBoundaries() {
+        val january = CivilDay.parse("2026-01-15")!!
+        assertEquals("2025-12-01", january.previousPeriod(StatsCalendarKind.Month).toString())
+        assertEquals("2026-02-01", january.nextPeriod(StatsCalendarKind.Month).toString())
+        assertEquals("2025-01-01", january.previousPeriod(StatsCalendarKind.Year).toString())
+        assertEquals("2027-01-01", january.nextPeriod(StatsCalendarKind.Year).toString())
+
+        // A 31-day month and a 28-day one still step by whole months.
+        val march = CivilDay.parse("2026-03-31")!!
+        assertEquals("2026-02-01", march.previousPeriod(StatsCalendarKind.Month).toString())
+        assertEquals("2026-04-01", march.nextPeriod(StatsCalendarKind.Month).toString())
+        val december = CivilDay.parse("2026-12-05")!!
+        assertEquals("2026-11-01", december.previousPeriod(StatsCalendarKind.Month).toString())
+        assertEquals("2027-01-01", december.nextPeriod(StatsCalendarKind.Month).toString())
+    }
+
+    @Test
+    fun theCalendarNamesItsPeriodAndCountsItsDaysAndFigures() {
+        val calendar = StatsCalendar(
+            kind = StatsCalendarKind.Month,
+            firstDay = "2026-12-01",
+            lastDay = "2026-12-31",
+            hasOlder = true,
+            hasNewer = false,
+            lead = 1,
+            days = listOf(
+                day("2026-12-01", secs = 2700, minutes = 45, pages = 30, met = true),
+                day("2026-12-02", secs = 20),
+            ),
+            books = emptyList(),
+            bookId = null,
+        )
+        assertEquals("December 2026", strings.calendarTitle(calendar))
+        assertEquals("45 min · 2 days", strings.calendarTotal(calendar.days))
+
+        assertEquals("1 Dec 2026 · 45 min, Goal met", strings.calendarDayLabel(calendar.days[0], StatsCalendarUnit.Time))
+        assertEquals("1 Dec 2026 · 30 pages, Goal met", strings.calendarDayLabel(calendar.days[0], StatsCalendarUnit.Pages))
+        assertEquals("2 Dec 2026 · 0 min", strings.calendarDayLabel(calendar.days[1], StatsCalendarUnit.Time))
+
+        val summary = StatsDay(
+            day = "2026-12-01",
+            totals = totals(minutes = 45, pages = 32),
+            sessions = listOf(
+                StatsSession("a", "Dune", "09:05", "09:35", totals(minutes = 30, pages = 20)),
+            ),
+            books = emptyList(),
+            bookId = null,
+        )
+        assertEquals("45 min · 32 pages · 1 session", strings.daySummary(summary))
+        assertEquals("09:05 – 09:35", strings.sessionTimes("09:05", "09:35"))
+    }
+
+    private fun day(text: String, secs: Long = 0, minutes: Long = 0, pages: Long = 0, met: Boolean = false) =
+        StatsCalendarDay(
+            day = text,
+            weekday = 0,
+            totals = totals(secs = secs, minutes = minutes, pages = pages),
+            shade = if (secs > 0 || minutes > 0 || pages > 0) 1 else 0,
+            goalMet = met,
+        )
+
     private fun totals(secs: Long = 0, minutes: Long = 0, pages: Long = 0) = StatsTotals(secs, minutes, pages, null)
 
     private fun overview(
@@ -201,7 +268,17 @@ class StatsTextTest {
             "stats-bar-range" -> "{d1}–{d2}"
             "stats-month-short-1" -> "Jan"
             "stats-month-short-12" -> "Dec"
+            "stats-month-long-12" -> "December"
             "stats-weekday-narrow-1" -> "M"
+            "stats-period-month" -> "{month} {year}"
+            "stats-date" -> "{day} {month} {year}"
+            "stats-calendar-total" -> "{time} · {days}"
+            "stats-day-summary" -> "{duration} · {pages} · {sessions}"
+            "stats-session-times" -> "{start} – {end}"
+            "stats-duration-min" -> "{minutes} min"
+            "stats-duration-hours" -> "{hours} h"
+            "stats-duration-hours-min" -> "{hours} h {minutes} min"
+            "stats-goal-met" -> "Goal met"
             else -> id
         }
 
@@ -210,6 +287,9 @@ class StatsTextTest {
 
         override fun count(id: String, count: Long): String = when (id) {
             "stats-reading-days" -> if (count == 1L) "1 reading day" else "$count reading days"
+            "stats-days" -> if (count == 1L) "1 day" else "$count days"
+            "stats-pages" -> if (count == 1L) "1 page" else "$count pages"
+            "stats-sessions" -> if (count == 1L) "1 session" else "$count sessions"
             else -> t(id)
         }
     }

@@ -7,6 +7,9 @@ import app.versoreader.shared.core.MAX_GOAL_PAGES
 import app.versoreader.shared.core.StatsBar
 import app.versoreader.shared.core.StatsBook
 import app.versoreader.shared.core.StatsBookFilter
+import app.versoreader.shared.core.StatsCalendar
+import app.versoreader.shared.core.StatsCalendarKind
+import app.versoreader.shared.core.StatsDay
 import app.versoreader.shared.core.StatsEvent
 import app.versoreader.shared.core.StatsGoal
 import app.versoreader.shared.core.StatsGoalKind
@@ -19,14 +22,15 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
-/** The screen's tabs; the Calendar tab slots in with the rest in Phase 55. */
+/** The screen's tabs, in their order. */
 enum class StatsTab(val labelId: String) {
     Overview("stats-tab-overview"),
+    Calendar("stats-tab-calendar"),
     Books("stats-tab-books"),
 }
 
-/** The options sheet, one at a time. */
-enum class StatsSheet { Menu, Info }
+/** The options sheet, one at a time; the years one belongs to the calendar. */
+enum class StatsSheet { Menu, Info, Years }
 
 /** The goal editor's three chips, as the prototype has them. */
 enum class StatsGoalChoice(val labelId: String) {
@@ -140,6 +144,21 @@ data class StatsUiState(
     val drill: List<StatsDrillLevel> = emptyList(),
     val overview: StatsOverview? = null,
     val metric: StatsMetric = StatsMetric.Time,
+    /** The Calendar tab: its period choice, its measure, and the day it is asked around. */
+    val calendarKind: StatsCalendarKind = StatsCalendarKind.Month,
+    val calendarUnit: StatsCalendarUnit = StatsCalendarUnit.Time,
+    /** The day the newest calendar request was made around; null until the model's today is known. */
+    val calendarDay: String? = null,
+    /** The newest calendar answer; the previous one stays while a new period loads. */
+    val calendar: StatsCalendar? = null,
+    /** The last period change's direction for its slide: +1 newer, -1 older, 0 settled. */
+    val calendarStep: Int = 0,
+    /** The open day sheet's day and its answer; the answer waits for the day it names. */
+    val daySheet: String? = null,
+    val day: StatsDay? = null,
+    val dayGroup: StatsDayGroup = StatsDayGroup.Sessions,
+    /** The years the jump sheet offers, newest first; null until its answer arrives. */
+    val years: List<Int>? = null,
     val sheet: StatsSheet? = null,
     val bookFilter: StatsBookFilter = StatsBookFilter.All,
     val books: List<StatsBook>? = null,
@@ -170,8 +189,18 @@ class StatsViewModel(private val core: VersoCore) : ViewModel() {
     // A reply can come before its own id is noted here, which a newer id then also allows.
     private var latestOverview = 0L
     private var latestBooks = 0L
+    private var latestCalendar = 0L
+    private var latestDay = 0L
+    private var latestBook = 0L
+    private var latestYears = 0L
     private var nextNotice = 0L
     private var nextScroll = 0L
+
+    /** A years request is on its way; its AllTime overview answer belongs to the sheet. */
+    private var yearsWanted = false
+
+    /** The book a day row asked for; its answer opens the details dialog. */
+    private var pendingBook: String? = null
 
     /** The goal of the newest save still on its way; the next change compares with it, not with the saved one. */
     private var savingGoal: StatsGoal? = null
@@ -193,9 +222,24 @@ class StatsViewModel(private val core: VersoCore) : ViewModel() {
         viewModelScope.launch {
             core.statsEvents.collect { event ->
                 when (event) {
-                    is StatsEvent.Overview -> if (event.requestId >= latestOverview) {
-                        latestOverview = event.requestId
-                        _state.update { it.copy(overview = event.overview, loadFailed = false) }
+                    is StatsEvent.Overview -> {
+                        // The years sheet asks the AllTime overview for the range of
+                        // recorded history; its answer is kept apart from the shown one.
+                        // Overview may show All time too, so the answer can serve both.
+                        if (yearsWanted && event.overview.span == StatsSpan.AllTime && event.requestId >= latestYears) {
+                            yearsWanted = false
+                            latestYears = maxOf(latestYears, event.requestId)
+                            val first = CivilDay.parse(event.overview.firstDay)?.year
+                            val last = CivilDay.parse(event.overview.todayDay)?.year
+                            if (first != null && last != null && last >= first) {
+                                _state.update { it.copy(years = (last downTo first).toList()) }
+                            }
+                        }
+                        if (event.overview.span == _state.value.span && event.requestId >= latestOverview) {
+                            latestOverview = event.requestId
+                            _state.update { it.copy(overview = event.overview, loadFailed = false) }
+                            ensureCalendar()
+                        }
                     }
                     is StatsEvent.Books -> if (event.requestId >= latestBooks) {
                         latestBooks = event.requestId
@@ -203,16 +247,30 @@ class StatsViewModel(private val core: VersoCore) : ViewModel() {
                     }
                     is StatsEvent.Reset -> if (event.bookId == null) onReset(event.error)
                     is StatsEvent.Home -> Unit
-                    // The richer book, calendar, day and read results
-                    // belong to the screens that ask for them.
-                    is StatsEvent.Book,
-                    is StatsEvent.Calendar,
-                    is StatsEvent.Day,
-                    is StatsEvent.ThisRead,
-                    -> Unit
+                    is StatsEvent.Calendar -> if (event.requestId >= latestCalendar) {
+                        latestCalendar = event.requestId
+                        _state.update { it.copy(calendar = event.calendar, loadFailed = false) }
+                    }
+                    is StatsEvent.Day -> if (event.requestId >= latestDay) {
+                        latestDay = event.requestId
+                        _state.update { it.copy(day = event.day, loadFailed = false) }
+                    }
+                    // A book asked for by id, to open from a day's rows.
+                    is StatsEvent.Book -> if (pendingBook != null && event.requestId >= latestBook) {
+                        latestBook = event.requestId
+                        val wanted = pendingBook
+                        pendingBook = null
+                        val book = event.book?.book
+                        if (book != null && book.bookId == wanted) _state.update { it.copy(detail = book) }
+                    }
+                    // The read the finish screen asks for belongs to its own screen.
+                    is StatsEvent.ThisRead -> Unit
                     StatsEvent.WorkerGone -> {
                         // No answer to a reset comes any more.
                         if (_state.value.resetting) onReset("the stats worker is gone")
+                        // Nothing waits for the lost answers; asking again starts fresh.
+                        yearsWanted = false
+                        pendingBook = null
                         _state.update { it.copy(loadFailed = true) }
                     }
                 }
@@ -231,6 +289,15 @@ class StatsViewModel(private val core: VersoCore) : ViewModel() {
                 // The last visit's period would flash under this week's title.
                 overview = it.overview.takeIf { _ -> it.span == StatsSpan.Week && it.anchor == null },
                 scrollToken = it.scrollToken + 1,
+                // The calendar starts at this month, whatever was shown last time.
+                calendar = null,
+                calendarDay = null,
+                calendarKind = StatsCalendarKind.Month,
+                calendarStep = 0,
+                daySheet = null,
+                day = null,
+                dayGroup = StatsDayGroup.Sessions,
+                years = null,
             )
         }
         refresh()
@@ -246,6 +313,11 @@ class StatsViewModel(private val core: VersoCore) : ViewModel() {
                 confirmReset = false,
                 drill = emptyList(),
                 restoreScroll = null,
+                calendar = null,
+                calendarDay = null,
+                daySheet = null,
+                day = null,
+                years = null,
             )
         }
     }
@@ -265,17 +337,22 @@ class StatsViewModel(private val core: VersoCore) : ViewModel() {
         requestOverview(level.span, level.anchor)
     }
 
-    /** Asks again for the overview of the shown period and the book list. */
+    /** Asks again for the shown figures: a saved goal or a reset changes them all. */
     fun refresh() {
         val state = _state.value
         requestOverview(state.span, state.anchor)
         requestBooks(state.bookFilter)
+        _state.update { it.copy(years = null) }
+        // Only what has been shown is asked again; nothing is fetched for a closed tab.
+        state.calendarDay?.let { requestCalendar(state.calendarKind, it) }
+        state.daySheet?.let { requestDay(it) }
     }
 
     fun setTab(tab: StatsTab) {
         if (tab == _state.value.tab) return
         // A drill belongs to the tab it was made on; Back on Books leaves the screen.
         _state.update { it.copy(tab = tab, drill = emptyList()) }
+        ensureCalendar()
     }
 
     fun setSpan(span: StatsSpan) {
@@ -302,10 +379,17 @@ class StatsViewModel(private val core: VersoCore) : ViewModel() {
         requestOverview(state.span, anchor)
     }
 
-    /** Drills into a chart bar: a year into its month, a month into its week. The day waits for Phase 55. */
+    /**
+     * A chart bar: a week's bar opens its day's sheet, a longer period drills
+     * one span in (a year into its month, a month into its week).
+     */
     fun drill(bar: StatsBar, scrollIndex: Int, scrollOffset: Int) {
         val state = _state.value
         val overview = state.overview ?: return
+        if (state.span == StatsSpan.Week) {
+            openDay(bar.firstDay)
+            return
+        }
         val next = when (state.span) {
             StatsSpan.AllTime -> StatsSpan.Year
             StatsSpan.Year -> StatsSpan.Month
@@ -329,6 +413,121 @@ class StatsViewModel(private val core: VersoCore) : ViewModel() {
         _state.update { it.copy(metric = metric) }
     }
 
+    // ---- The Calendar tab ----
+
+    /** Picks the month or year view; the shown period stays, redrawn as the other kind. */
+    fun setCalendarKind(kind: StatsCalendarKind) {
+        val state = _state.value
+        if (kind == state.calendarKind) return
+        _state.update { it.copy(calendarKind = kind, calendarStep = 0) }
+        state.calendarDay?.let { requestCalendar(kind, it) }
+    }
+
+    /** Picks minutes or pages; the figures are already in the answer. */
+    fun setCalendarUnit(unit: StatsCalendarUnit) {
+        _state.update { it.copy(calendarUnit = unit) }
+    }
+
+    /**
+     * Steps the calendar one month or year; [forward] is newer. The answer's
+     * own edges stop it, and the requested day moves on each step so a quick
+     * run of swipes keeps stepping while older answers are dropped.
+     */
+    fun stepCalendar(forward: Boolean) {
+        val state = _state.value
+        val day = state.calendarDay?.let(CivilDay::parse) ?: return
+        if (forward && state.calendar?.hasNewer == false) return
+        if (!forward && state.calendar?.hasOlder == false) return
+        val target = (if (forward) day.nextPeriod(state.calendarKind) else day.previousPeriod(state.calendarKind)).toString()
+        // The shown answer lags behind a quick run, so its edge alone can't stop one at today.
+        if (forward && state.overview?.todayDay?.let { target > it } == true) return
+        _state.update { it.copy(calendarDay = target, calendarStep = if (forward) 1 else -1) }
+        requestCalendar(state.calendarKind, target)
+    }
+
+    /** Opens a month from the year heatmap, as tapping one does in the prototype. */
+    fun openMonth(day: String) {
+        if (CivilDay.parse(day) == null) return
+        _state.update { it.copy(calendarKind = StatsCalendarKind.Month, calendarDay = day, calendarStep = 0) }
+        requestCalendar(StatsCalendarKind.Month, day)
+    }
+
+    /** Opens the jump-to-year sheet; its years come from the one AllTime overview answer. */
+    fun openYears() {
+        _state.update { it.copy(sheet = StatsSheet.Years) }
+        if (_state.value.years != null) return
+        // Asked again on each opening: a newer overview request drops one still waiting.
+        yearsWanted = true
+        viewModelScope.launch {
+            val id = core.requestStatsOverview(StatsSpan.AllTime, 0)
+            if (id == null) {
+                yearsWanted = false
+                _state.update { it.copy(loadFailed = true) }
+            } else {
+                latestYears = maxOf(latestYears, id)
+            }
+        }
+    }
+
+    /** Jumps to a year keeping the shown month, as the prototype's year rows do. */
+    fun jumpToYear(year: Int) {
+        val state = _state.value
+        val day = state.calendarDay?.let(CivilDay::parse) ?: return
+        // This year may not have reached the shown month yet.
+        val target = CivilDay(year, day.month, 1).toString().let { minOf(it, state.overview?.todayDay ?: it) }
+        val step = year.compareTo(day.year).coerceIn(-1, 1)
+        _state.update { it.copy(sheet = null, calendarDay = target, calendarStep = step) }
+        requestCalendar(state.calendarKind, target)
+    }
+
+    /** The calendar's first request waits for the model's today, which the overview answer carries. */
+    private fun ensureCalendar() {
+        val state = _state.value
+        if (state.tab != StatsTab.Calendar || state.calendar != null || state.calendarDay != null) return
+        val today = state.overview?.todayDay ?: return
+        _state.update { it.copy(calendarDay = today) }
+        requestCalendar(state.calendarKind, today)
+    }
+
+    private fun requestCalendar(kind: StatsCalendarKind, day: String) {
+        viewModelScope.launch {
+            val id = core.requestStatsCalendar(kind, day, null)
+            if (id == null) {
+                _state.update { it.copy(loadFailed = true) }
+            } else {
+                latestCalendar = maxOf(latestCalendar, id)
+            }
+        }
+    }
+
+    // ---- A day's sheet ----
+
+    /** Opens a day's sheet; its answer is asked for afresh, the same day's kept meanwhile. */
+    fun openDay(day: String) {
+        if (CivilDay.parse(day) == null) return
+        _state.update { it.copy(daySheet = day, day = it.day?.takeIf { shown -> shown.day == day }) }
+        requestDay(day)
+    }
+
+    fun dismissDay() {
+        _state.update { it.copy(daySheet = null) }
+    }
+
+    fun setDayGroup(group: StatsDayGroup) {
+        _state.update { it.copy(dayGroup = group) }
+    }
+
+    private fun requestDay(day: String) {
+        viewModelScope.launch {
+            val id = core.requestStatsDay(day, null)
+            if (id == null) {
+                _state.update { it.copy(loadFailed = true) }
+            } else {
+                latestDay = maxOf(latestDay, id)
+            }
+        }
+    }
+
     fun openMenu() = _state.update { it.copy(sheet = StatsSheet.Menu) }
 
     fun openInfo() = _state.update { it.copy(sheet = StatsSheet.Info) }
@@ -341,8 +540,30 @@ class StatsViewModel(private val core: VersoCore) : ViewModel() {
         requestBooks(filter)
     }
 
+    /**
+     * The one way from statistics into a book's details, for a row that
+     * carries the whole line; Phase 56 replaces the dialog it opens.
+     */
     fun showBook(book: StatsBook) {
         _state.update { it.copy(detail = book) }
+    }
+
+    /**
+     * The same destination for a row that knows only the book's id (a day's
+     * sessions or its by-book list): its full line is loaded first.
+     */
+    fun showBookById(bookId: String) {
+        if (bookId.isEmpty()) return
+        pendingBook = bookId
+        viewModelScope.launch {
+            val id = core.requestStatsBook(bookId)
+            if (id == null) {
+                if (pendingBook == bookId) pendingBook = null
+                notice("stats-load-failed")
+            } else {
+                latestBook = maxOf(latestBook, id)
+            }
+        }
     }
 
     fun dismissBook() {

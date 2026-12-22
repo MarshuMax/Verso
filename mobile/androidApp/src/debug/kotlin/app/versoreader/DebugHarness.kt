@@ -370,15 +370,22 @@ internal class DebugScenarioSeeder(
         for ((year, sessions) in sessionsByYear) {
             File(dir, "$year.json").writeText("""{"version":1,"sessions":[${sessions.joinToString(",")}]}""")
         }
-        // One book finished once and another twice, so finishes and rereads show.
+        // One book finished once and another twice, so finishes and rereads
+        // show; every book is named, so no day or month list says Untitled.
         val waves = idsByPath.getValue("Fiction/the-waves.epub")
         val dune = idsByPath.getValue("Fiction/Science fiction/Dune/dune.epub")
+        val secret = idsByPath.getValue("Classics/the-secret-garden.epub")
+        val odyssey = idsByPath.getValue("Classics/the-odyssey.epub")
         File(dir, "books.json").writeText(
             """{"version":1,"books":{""" +
                 """"$waves":{"title":"The Waves","authors":"Virginia Woolf","finished":true,""" +
                 """"finished_dates":["${today.minusDays(40)}"]},""" +
                 """"$dune":{"title":"Dune","authors":"Frank Herbert","finished":true,""" +
-                """"finished_dates":["${today.minusDays(200)}","${today.minusDays(60)}"]}""" +
+                """"finished_dates":["${today.minusDays(200)}","${today.minusDays(60)}"]},""" +
+                """"$secret":{"title":"The Secret Garden","authors":"Frances Hodgson Burnett",""" +
+                """"finished":false,"finished_dates":[]},""" +
+                """"$odyssey":{"title":"The Odyssey","authors":"Homer","finished":false,""" +
+                """"finished_dates":[]}""" +
                 """}}""",
         )
     }

@@ -2,6 +2,11 @@ package app.versoreader.shared.stats
 
 import androidx.lifecycle.viewModelScope
 import app.versoreader.shared.core.StatsBar
+import app.versoreader.shared.core.StatsBook
+import app.versoreader.shared.core.StatsBookDetail
+import app.versoreader.shared.core.StatsCalendar
+import app.versoreader.shared.core.StatsCalendarKind
+import app.versoreader.shared.core.StatsDay
 import app.versoreader.shared.core.StatsEvent
 import app.versoreader.shared.core.StatsGoal
 import app.versoreader.shared.core.StatsGoalKind
@@ -293,6 +298,278 @@ class StatsViewModelTest {
         assertEquals(1L, viewModel.state.value.homeRefresh)
         viewModel.viewModelScope.cancel()
     }
+
+    @Test
+    fun theCalendarWaitsForTodayThenStepsByMonthStoppingAtTheEdges() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val viewModel = StatsViewModel(core)
+        viewModel.open()
+        advanceUntilIdle()
+        viewModel.setTab(StatsTab.Calendar)
+        advanceUntilIdle()
+        assertTrue(core.calendarRequests.isEmpty(), "the model's today isn't known yet")
+
+        core.statsEvents.emit(StatsEvent.Overview(1, overview(StatsSpan.Week, todayDay = "2026-12-23")))
+        advanceUntilIdle()
+        assertEquals(listOf<Triple<StatsCalendarKind, String, String?>>(Triple(StatsCalendarKind.Month, "2026-12-23", null)), core.calendarRequests)
+
+        core.statsEvents.emit(
+            StatsEvent.Calendar(
+                3,
+                calendar(StatsCalendarKind.Month, "2026-12-01", "2026-12-31", hasOlder = true, hasNewer = false),
+            ),
+        )
+        advanceUntilIdle()
+        assertEquals("2026-12-01", viewModel.state.value.calendar?.firstDay)
+
+        // The current month is the newest: forward stops at hasNewer.
+        viewModel.stepCalendar(forward = true)
+        advanceUntilIdle()
+        assertEquals(1, core.calendarRequests.size)
+
+        // Older steps a whole month back, from the requested day.
+        viewModel.stepCalendar(forward = false)
+        advanceUntilIdle()
+        assertEquals(Triple(StatsCalendarKind.Month, "2026-11-01", null), core.calendarRequests.last())
+        core.statsEvents.emit(
+            StatsEvent.Calendar(
+                4,
+                calendar(StatsCalendarKind.Month, "2026-11-01", "2026-11-30", hasOlder = false, hasNewer = true),
+            ),
+        )
+        advanceUntilIdle()
+
+        // The oldest month is the other edge: back stops at hasOlder.
+        viewModel.stepCalendar(forward = false)
+        advanceUntilIdle()
+        assertEquals(2, core.calendarRequests.size)
+
+        // The year view keeps the asked day; a year step crosses the boundary.
+        viewModel.setCalendarKind(StatsCalendarKind.Year)
+        advanceUntilIdle()
+        assertEquals(Triple(StatsCalendarKind.Year, "2026-11-01", null), core.calendarRequests.last())
+        core.statsEvents.emit(
+            StatsEvent.Calendar(
+                5,
+                calendar(StatsCalendarKind.Year, "2026-01-01", "2026-12-31", hasOlder = true, hasNewer = false),
+            ),
+        )
+        advanceUntilIdle()
+        viewModel.stepCalendar(forward = false)
+        advanceUntilIdle()
+        assertEquals(Triple(StatsCalendarKind.Year, "2025-01-01", null), core.calendarRequests.last())
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun aQuickRunOfCalendarStepsShowsTheLastMonthAskedForWithoutEmptying() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val viewModel = StatsViewModel(core)
+        viewModel.open()
+        advanceUntilIdle()
+        viewModel.setTab(StatsTab.Calendar)
+        core.statsEvents.emit(StatsEvent.Overview(1, overview(StatsSpan.Week, todayDay = "2026-12-23")))
+        advanceUntilIdle()
+        core.statsEvents.emit(
+            StatsEvent.Calendar(
+                3,
+                calendar(StatsCalendarKind.Month, "2026-12-01", "2026-12-31", hasOlder = true, hasNewer = false),
+            ),
+        )
+        advanceUntilIdle()
+
+        viewModel.stepCalendar(forward = false)
+        viewModel.stepCalendar(forward = false)
+        viewModel.stepCalendar(forward = false)
+        advanceUntilIdle()
+        assertEquals(
+            listOf("2026-11-01", "2026-10-01", "2026-09-01"),
+            core.calendarRequests.drop(1).map { it.second },
+            "each swipe steps a month on from the asked one",
+        )
+        assertEquals("2026-12-01", viewModel.state.value.calendar?.firstDay, "the shown month stays while the next loads")
+
+        // The newest answer lands first, then the older ones arrive late.
+        core.statsEvents.emit(
+            StatsEvent.Calendar(
+                6,
+                calendar(StatsCalendarKind.Month, "2026-09-01", "2026-09-30", hasOlder = true, hasNewer = true),
+            ),
+        )
+        advanceUntilIdle()
+        assertEquals("2026-09-01", viewModel.state.value.calendar?.firstDay)
+        core.statsEvents.emit(StatsEvent.Calendar(5, calendar(StatsCalendarKind.Month, "2026-10-01", "2026-10-31")))
+        core.statsEvents.emit(StatsEvent.Calendar(4, calendar(StatsCalendarKind.Month, "2026-11-01", "2026-11-30")))
+        advanceUntilIdle()
+        assertEquals("2026-09-01", viewModel.state.value.calendar?.firstDay, "an older answer never lands")
+
+        // The shown September says there is more, but a quick run stops at this month.
+        repeat(6) { viewModel.stepCalendar(forward = true) }
+        advanceUntilIdle()
+        assertEquals(listOf("2026-10-01", "2026-11-01", "2026-12-01"), core.calendarRequests.takeLast(3).map { it.second })
+        assertEquals(7, core.calendarRequests.size)
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun anEmptyDayOpensItsSheetAndBackFromABookKeepsIt() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val viewModel = StatsViewModel(core)
+        viewModel.open()
+        advanceUntilIdle()
+
+        viewModel.openDay("2026-12-15")
+        advanceUntilIdle()
+        assertEquals(listOf<Pair<String, String?>>("2026-12-15" to null), core.dayRequests)
+        core.statsEvents.emit(StatsEvent.Day(3, emptyDay("2026-12-15")))
+        advanceUntilIdle()
+        assertEquals("2026-12-15", viewModel.state.value.daySheet)
+        assertEquals(0L, viewModel.state.value.day?.totals?.secs, "an empty day answers honestly")
+        assertTrue(viewModel.state.value.day?.sessions?.isEmpty() == true)
+
+        // A row opens the book's details; Back leaves the day and its grouping as they were.
+        viewModel.setDayGroup(StatsDayGroup.Books)
+        viewModel.showBookById("a")
+        advanceUntilIdle()
+        assertEquals(listOf("a"), core.bookDetailRequests)
+        core.statsEvents.emit(StatsEvent.Book(4, StatsBookDetail(book = book("a"), reads = emptyList())))
+        advanceUntilIdle()
+        assertEquals("a", viewModel.state.value.detail?.bookId)
+        viewModel.dismissBook()
+        assertEquals("2026-12-15", viewModel.state.value.daySheet, "the day stays open")
+        assertEquals(StatsDayGroup.Books, viewModel.state.value.dayGroup, "the grouping stays")
+        assertNull(viewModel.state.value.detail)
+
+        viewModel.dismissDay()
+        assertNull(viewModel.state.value.daySheet)
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun aWeekChartsBarOpensItsDaySheet() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val viewModel = StatsViewModel(core)
+        viewModel.open()
+        advanceUntilIdle()
+        core.statsEvents.emit(
+            StatsEvent.Overview(1, overview(StatsSpan.Week, "2026-12-14", "2026-12-20", todayDay = "2026-12-20")),
+        )
+        advanceUntilIdle()
+
+        viewModel.drill(StatsBar("2026-12-16", "2026-12-16", totals(minutes = 25), sessions = 1), 0, 0)
+        advanceUntilIdle()
+        assertEquals(listOf<Pair<String, String?>>("2026-12-16" to null), core.dayRequests)
+        assertEquals("2026-12-16", viewModel.state.value.daySheet)
+        assertEquals(StatsSpan.Week, viewModel.state.value.span, "a week's bar doesn't drill a span in")
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun theYearsSheetOffersEveryYearWithHistoryAndJumpsKeepingTheMonth() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val viewModel = StatsViewModel(core)
+        viewModel.open()
+        advanceUntilIdle()
+        viewModel.setTab(StatsTab.Calendar)
+        core.statsEvents.emit(StatsEvent.Overview(1, overview(StatsSpan.Week, todayDay = "2026-12-23")))
+        advanceUntilIdle()
+        core.statsEvents.emit(
+            StatsEvent.Calendar(
+                3,
+                calendar(StatsCalendarKind.Month, "2026-12-01", "2026-12-31", hasOlder = true, hasNewer = false),
+            ),
+        )
+        advanceUntilIdle()
+
+        viewModel.openYears()
+        advanceUntilIdle()
+        assertEquals(StatsSheet.Years, viewModel.state.value.sheet)
+        assertEquals(
+            listOf(StatsSpan.Week to 0, StatsSpan.AllTime to 0),
+            core.overviewRequests,
+            "one AllTime overview answers the years",
+        )
+        core.statsEvents.emit(
+            StatsEvent.Overview(4, overview(StatsSpan.AllTime, "2025-09-01", "2026-12-31", todayDay = "2026-12-23")),
+        )
+        advanceUntilIdle()
+        assertEquals(listOf(2026, 2025), viewModel.state.value.years)
+        assertEquals(StatsSpan.Week, viewModel.state.value.overview?.span, "the shown overview is untouched")
+
+        viewModel.jumpToYear(2025)
+        advanceUntilIdle()
+        assertEquals(Triple(StatsCalendarKind.Month, "2025-12-01", null), core.calendarRequests.last())
+        assertNull(viewModel.state.value.sheet)
+
+        // Back in a year that hasn't reached that month yet, it stops at today.
+        core.statsEvents.emit(StatsEvent.Overview(5, overview(StatsSpan.Week, todayDay = "2026-03-10")))
+        advanceUntilIdle()
+        viewModel.jumpToYear(2026)
+        advanceUntilIdle()
+        assertEquals("2026-03-10", core.calendarRequests.last().second)
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun aDeadWorkerLeavesTheYearsSheetAbleToAskAgain() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val viewModel = StatsViewModel(core)
+        viewModel.open()
+        advanceUntilIdle()
+        viewModel.openYears()
+        advanceUntilIdle()
+        assertEquals(2, core.overviewRequests.size, "open's week and the years' AllTime")
+
+        core.statsEvents.emit(StatsEvent.WorkerGone)
+        advanceUntilIdle()
+        assertTrue(viewModel.state.value.loadFailed)
+
+        // The sheet's next open asks the fresh object instead of waiting for good.
+        viewModel.dismissSheet()
+        viewModel.openYears()
+        advanceUntilIdle()
+        assertEquals(3, core.overviewRequests.size)
+        viewModel.viewModelScope.cancel()
+    }
+
+    private fun calendar(
+        kind: StatsCalendarKind,
+        firstDay: String,
+        lastDay: String,
+        hasOlder: Boolean = false,
+        hasNewer: Boolean = false,
+    ) = StatsCalendar(
+        kind = kind,
+        firstDay = firstDay,
+        lastDay = lastDay,
+        hasOlder = hasOlder,
+        hasNewer = hasNewer,
+        lead = 0,
+        days = emptyList(),
+        books = emptyList(),
+        bookId = null,
+    )
+
+    private fun emptyDay(day: String) = StatsDay(
+        day = day,
+        totals = totals(),
+        sessions = emptyList(),
+        books = emptyList(),
+        bookId = null,
+    )
+
+    private fun book(id: String) = StatsBook(
+        bookId = id,
+        title = "Dune",
+        authors = "Frank Herbert",
+        totals = totals(minutes = 30),
+        sessions = 1,
+        daysRead = 1,
+        firstReadDay = "2026-12-15",
+        lastReadDay = "2026-12-15",
+        finishedDays = emptyList(),
+        finished = false,
+    )
 
     private fun totals(secs: Long = 0, minutes: Long = 0, pages: Long = 0) = StatsTotals(secs, minutes, pages, null)
 

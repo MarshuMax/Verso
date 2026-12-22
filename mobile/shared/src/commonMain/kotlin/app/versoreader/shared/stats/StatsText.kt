@@ -1,6 +1,10 @@
 package app.versoreader.shared.stats
 
 import app.versoreader.shared.core.StatsBar
+import app.versoreader.shared.core.StatsCalendar
+import app.versoreader.shared.core.StatsCalendarDay
+import app.versoreader.shared.core.StatsCalendarKind
+import app.versoreader.shared.core.StatsDay
 import app.versoreader.shared.core.StatsOverview
 import app.versoreader.shared.core.StatsSpan
 import app.versoreader.shared.core.StatsTotals
@@ -192,4 +196,89 @@ private fun comparePeriodId(span: StatsSpan, running: Boolean): String = when (s
     StatsSpan.Month -> if (running) "stats-compare-point-month" else "stats-compare-last-month"
     StatsSpan.Year -> if (running) "stats-compare-point-year" else "stats-compare-last-year"
     StatsSpan.AllTime -> "stats-compare-last-week"
+}
+
+/** What the calendar counts, as the prototype's Min/Pages chips. */
+enum class StatsCalendarUnit(val labelId: String) {
+    Time("stats-calendar-unit-min"),
+    Pages("stats-goal-kind-pages"),
+}
+
+/** The calendar's Month/Year chip, as the overview's span chips say them. */
+internal val StatsCalendarKind.labelId: String
+    get() = when (this) {
+        StatsCalendarKind.Month -> "stats-span-month"
+        StatsCalendarKind.Year -> "stats-span-year"
+    }
+
+/** How the day sheet groups its rows. */
+enum class StatsDayGroup { Sessions, Books }
+
+/** A day's figure in the calendar's measure. */
+internal fun StatsTotals.calendarAmount(unit: StatsCalendarUnit): Long =
+    if (unit == StatsCalendarUnit.Time) minutes else pages
+
+/** The calendar's title: a month and its year, or a whole year. */
+internal fun Strings.calendarTitle(calendar: StatsCalendar): String {
+    val first = CivilDay.parse(calendar.firstDay) ?: return calendar.firstDay
+    return when (calendar.kind) {
+        StatsCalendarKind.Month -> fmt(
+            "stats-period-month",
+            mapOf("month" to t("stats-month-long-${first.month}"), "year" to first.year.toString()),
+        )
+        StatsCalendarKind.Year -> first.year.toString()
+    }
+}
+
+/**
+ * The shown month or year: "3 h 20 min · 12 days", days counted as days read.
+ * Time, as the prototype's line is, whatever measure the cells show.
+ */
+internal fun Strings.calendarTotal(days: List<StatsCalendarDay>): String {
+    val minutes = days.sumOf { it.totals.minutes }
+    val read = days.count { it.totals.secs > 0 }
+    return fmt(
+        "stats-calendar-total",
+        mapOf("time" to duration(minutes), "days" to count("stats-days", read.toLong())),
+    )
+}
+
+/** One calendar day for a screen reader: its date, its figure, and a met goal. */
+internal fun Strings.calendarDayLabel(day: StatsCalendarDay, unit: StatsCalendarUnit): String {
+    val amount = day.totals.calendarAmount(unit)
+    val figure = if (unit == StatsCalendarUnit.Time) duration(amount) else count("stats-pages", amount)
+    val goal = if (day.goalMet) ", ${t("stats-goal-met")}" else ""
+    return "${date(day.day)} · $figure$goal"
+}
+
+/** A day sheet's totals: "45 min · 32 pages · 2 sessions". */
+internal fun Strings.daySummary(day: StatsDay): String = fmt(
+    "stats-day-summary",
+    mapOf(
+        "duration" to duration(day.totals.minutes),
+        "pages" to count("stats-pages", day.totals.pages),
+        "sessions" to count("stats-sessions", day.sessions.size.toLong()),
+    ),
+)
+
+/** A session's clock range: "09:05 – 09:35". */
+internal fun Strings.sessionTimes(start: String, end: String): String =
+    fmt("stats-session-times", mapOf("start" to start, "end" to end))
+
+/** The first day of this day's month. */
+internal fun CivilDay.firstOfMonth(): CivilDay = CivilDay(year, month, 1)
+
+/**
+ * The first day of the month or year before the one holding this day. A step
+ * across a year boundary lands on the previous December or January.
+ */
+internal fun CivilDay.previousPeriod(kind: StatsCalendarKind): CivilDay = when (kind) {
+    StatsCalendarKind.Month -> firstOfMonth().plusDays(-1).firstOfMonth()
+    StatsCalendarKind.Year -> CivilDay(year - 1, 1, 1)
+}
+
+/** The first day of the month or year after the one holding this day. */
+internal fun CivilDay.nextPeriod(kind: StatsCalendarKind): CivilDay = when (kind) {
+    StatsCalendarKind.Month -> if (month == 12) CivilDay(year + 1, 1, 1) else CivilDay(year, month + 1, 1)
+    StatsCalendarKind.Year -> CivilDay(year + 1, 1, 1)
 }
