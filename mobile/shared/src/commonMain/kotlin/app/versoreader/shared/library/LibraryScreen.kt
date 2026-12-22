@@ -110,6 +110,7 @@ import app.versoreader.shared.covers.BookCover
 import app.versoreader.shared.design.Layout
 import app.versoreader.shared.design.VersoChip
 import app.versoreader.shared.design.VersoSwap
+import app.versoreader.shared.design.motionMillis
 import app.versoreader.shared.design.VersoIcons as DesignIcons
 import app.versoreader.shared.i18n.tr
 import app.versoreader.shared.imports.ImportStatus
@@ -123,9 +124,6 @@ import kotlin.math.sin
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-
-/** Duration of sort placement, grid-to-list and scroll-back motion; reduced motion snaps. */
-internal fun libraryMotionMillis(reducedMotion: Boolean): Int = if (reducedMotion) 0 else STANDARD_MS
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -580,10 +578,11 @@ private fun LibraryContent(
         )
         else -> {
             val reducedMotion = LocalReducedMotion.current
-            val motionMs = libraryMotionMillis(reducedMotion)
+            val motionMs = motionMillis(reducedMotion)
             val animateMotion = motionMs > 0
             // A new listing is a new switch: only the reader's choice of layout moves covers.
-            key(state.browse, state.path, state.searchActive) {
+            // Groups and books each have a layout, so losing the last group can change it too.
+            key(state.browse, state.path, state.searchActive, state.groups.isEmpty()) {
             // Each layout's first item that is more than half in view.
             val topItems = remember { arrayOfNulls<() -> Int?>(LibraryViewMode.entries.size) }
             LibraryLayoutSwitch(
@@ -1120,13 +1119,13 @@ private fun CoverMosaic(covers: List<LibraryGroupCover>, imageLoader: ImageLoade
         Box(modifier = Modifier.fillMaxSize().padding(padding)) {
             when (covers.size) {
                 1 -> Box(modifier = Modifier.align(Alignment.Center).fillMaxHeight().width(inner * 0.54f)) {
-                    GroupCoverTile(covers[0], imageLoader)
+                    GroupCoverTile(covers[0], imageLoader, small = false)
                 }
                 2 -> Row(
                     modifier = Modifier.fillMaxSize(),
                     horizontalArrangement = Arrangement.spacedBy(gap),
                 ) {
-                    covers.forEach { cover -> Box(modifier = Modifier.weight(1f).fillMaxHeight()) { GroupCoverTile(cover, imageLoader) } }
+                    covers.forEach { cover -> Box(modifier = Modifier.weight(1f).fillMaxHeight()) { GroupCoverTile(cover, imageLoader, small = false) } }
                 }
                 3 -> Row(
                     modifier = Modifier.fillMaxSize(),
@@ -1164,13 +1163,13 @@ private fun CoverMosaic(covers: List<LibraryGroupCover>, imageLoader: ImageLoade
 }
 
 @Composable
-private fun GroupCoverTile(cover: LibraryGroupCover, imageLoader: ImageLoader) {
+private fun GroupCoverTile(cover: LibraryGroupCover, imageLoader: ImageLoader, small: Boolean = true) {
     BookCover(
         coverKey = cover.coverKey,
         title = cover.title,
         imageLoader = imageLoader,
         modifier = Modifier.fillMaxSize(),
-        small = true,
+        small = small,
         elevation = 1.dp,
     )
 }
@@ -1212,7 +1211,8 @@ private fun CoverStack(covers: List<LibraryGroupCover>, imageLoader: ImageLoader
                         rotationZ = place.rotation
                         translationX = (place.center - 0.5f) * containerWidth
                     },
-                small = true,
+                // Only the front one is seen whole and near its full size.
+                small = index != jackets.lastIndex,
                 elevation = 2.dp,
             )
         }

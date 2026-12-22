@@ -31,6 +31,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import app.versoreader.shared.LONG_MS
 import app.versoreader.shared.LocalReducedMotion
+import app.versoreader.shared.design.motionMillis
 import app.versoreader.shared.design.swapSurface
 import kotlinx.coroutines.flow.first
 
@@ -129,7 +130,7 @@ internal fun LibraryLayoutSwitch(
     val millis = when {
         !moves && !inFlight -> 0
         LAYOUT_MOTION == LayoutMotion.Fade -> LONG_MS
-        else -> libraryMotionMillis(reducedMotion = false)
+        else -> motionMillis(reducedMotion = false)
     }
     // The covers draw in this layout's overlay, which must not spill over the header.
     SharedTransitionLayout(Modifier.fillMaxSize().clipToBounds()) {

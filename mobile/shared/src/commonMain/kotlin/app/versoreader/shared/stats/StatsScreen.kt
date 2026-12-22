@@ -104,15 +104,8 @@ fun StatsScreen(state: StatsUiState, actions: StatsActions) {
             when {
                 overview == null && state.loadFailed -> LoadFailed(actions.onRetry)
                 overview == null -> {}
-                else -> VersoSwap(
-                    target = overview,
-                    modifier = Modifier.fillMaxSize(),
-                    // The swap is the period changing, not every reply: a refresh
-                    // of the same period settles in place.
-                    contentKey = { it.span to it.firstDay to it.lastDay },
-                ) { shown ->
-                    if (shown.empty) EmptyStats() else StatsContent(state, shown, actions)
-                }
+                overview.empty -> EmptyStats()
+                else -> StatsContent(state, overview, actions)
             }
         }
     }
@@ -184,8 +177,10 @@ private fun StatsContent(state: StatsUiState, overview: StatsOverview, actions: 
                 }
             }
         }
-        item(key = "totals") { Totals(overview, strings) }
-        item(key = "chart") { Chart(overview, strings) }
+        // Only what belongs to the period swaps, so the list keeps its place and
+        // Older and Newer stay under the finger.
+        item(key = "totals") { PeriodSwap(overview) { Totals(it, strings) } }
+        item(key = "chart") { PeriodSwap(overview) { Chart(it, strings) } }
         item(key = "streaks") { Streaks(overview) }
         item(key = "today") { Today(overview, actions.onEditGoal) }
         item(key = "books-header") {
@@ -221,6 +216,17 @@ private fun StatsContent(state: StatsUiState, overview: StatsOverview, actions: 
             HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
         }
     }
+}
+
+/** Fades to a new period; a refresh of the same one settles in place. */
+@Composable
+private fun PeriodSwap(overview: StatsOverview, content: @Composable (StatsOverview) -> Unit) {
+    VersoSwap(
+        target = overview,
+        modifier = Modifier.fillMaxWidth(),
+        contentKey = { it.span to it.firstDay to it.lastDay },
+        content = content,
+    )
 }
 
 private val spanChoices = listOf(

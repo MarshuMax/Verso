@@ -163,14 +163,16 @@ fun NotesScreen(
             val gutter = Layout.gutter(maxWidth)
             Column(modifier = Modifier.fillMaxSize()) {
                 NotesHeader(state.searchOpen, actions, canExport = state.entries.entries.isNotEmpty())
-                if (state.searchOpen) {
-                    NotesSearchField(
-                        query = state.query,
-                        placeholder = tr("notes-search-placeholder"),
-                        onQuery = actions.onQuery,
-                        onClose = actions.onToggleSearch,
-                        gutter = gutter,
-                    )
+                VersoSwap(target = state.searchOpen, modifier = Modifier.fillMaxWidth()) { open ->
+                    if (open) {
+                        NotesSearchField(
+                            query = state.query,
+                            placeholder = tr("notes-search-placeholder"),
+                            onQuery = actions.onQuery,
+                            onClose = actions.onToggleSearch,
+                            gutter = gutter,
+                        )
+                    }
                 }
                 NotesTabBar(state, actions, gutter)
                 VersoSwap(target = state.tab, modifier = Modifier.fillMaxSize()) { tab ->
@@ -239,14 +241,16 @@ fun ScopedNotesScreen(
             Column(modifier = Modifier.fillMaxSize()) {
                 ScopedHeader(scoped, actions, canExport = scoped.entries.entries.isNotEmpty())
                 ScopedStateLine(scoped.book, gutter)
-                if (scoped.searchOpen) {
-                    NotesSearchField(
-                        query = scoped.query,
-                        placeholder = tr("notes-search-scoped-placeholder"),
-                        onQuery = actions.onScopedQuery,
-                        onClose = actions.onScopedToggleSearch,
-                        gutter = gutter,
-                    )
+                VersoSwap(target = scoped.searchOpen, modifier = Modifier.fillMaxWidth()) { open ->
+                    if (open) {
+                        NotesSearchField(
+                            query = scoped.query,
+                            placeholder = tr("notes-search-scoped-placeholder"),
+                            onQuery = actions.onScopedQuery,
+                            onClose = actions.onScopedToggleSearch,
+                            gutter = gutter,
+                        )
+                    }
                 }
                 ScopedBar(scoped, actions, gutter)
                 NotesFilterRow(

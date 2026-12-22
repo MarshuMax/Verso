@@ -7,12 +7,6 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class LibraryMotionTest {
-    @Test
-    fun reducedMotionSnapsSortPlacementLayoutChangeAndScrollBack() {
-        assertTrue(libraryMotionMillis(reducedMotion = false) > 0)
-        assertEquals(0, libraryMotionMillis(reducedMotion = true))
-    }
-
     /** Four 100 px tabs with 4 px gaps in a 250 px row: 162 px of scroll. */
     private val tabs = List(4) { TabBounds(it * 104f, 100f) }
 
