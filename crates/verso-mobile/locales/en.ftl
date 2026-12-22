@@ -107,8 +107,10 @@ book-cover = Cover of { $title }
 reading-progress = { $percent }%
 library-title = Library
 library-empty = No books yet.
-show-grid = Show grid
-show-list = Show list
+library-view = View
+library-view-grid = Grid
+library-view-list = List
+library-add = Add
 
 library-search = Search
 library-search-placeholder = Search books
@@ -120,7 +122,6 @@ library-scope-genre = This genre
 library-scope-series = This series
 library-scope-group = This group
 library-sort = Sort
-library-sort-current = Sort: { $sort }
 library-back = Back
 library-go-up = Go up
 library-series-order = Series order
@@ -1263,11 +1264,6 @@ discovery-unlink-body = “{ $name }” leaves your library. Its files stay wher
 discovery-unlink-confirm = Unlink
 discovery-unlink-failed = Couldn't unlink that folder. Try again.
 
-home-discovery-skipped =
-    { $count ->
-        [one] One file skipped
-       *[other] { $count } files skipped
-    }
 home-discovery-error = Couldn't finish discovery
 
 import-status-reading = Reading { $read } of { $total }

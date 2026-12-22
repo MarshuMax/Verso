@@ -287,7 +287,6 @@ class SettingsSearchTest {
             "discovery-unlink-body" to "“{ \$name }” leaves your library.",
             "discovery-unlink-confirm" to "Unlink",
             "discovery-unlink-failed" to "Couldn't unlink that folder. Try again.",
-            "home-discovery-skipped" to "One file skipped",
             "home-discovery-error" to "Couldn't finish discovery",
             "discovery-unnamed-file" to "Unnamed file",
         )

@@ -125,83 +125,44 @@ class HomeViewModelTest {
         val core = FakeVersoCore()
         val viewModel = HomeViewModel(core)
         advanceUntilIdle()
-        assertEquals(null, viewModel.state.value.discovery)
+        assertEquals(false, viewModel.state.value.discoveryFailed)
 
         core.linkedScan.value = LinkedScan(running = true, total = 1, automatic = false)
         runCurrent()
         advanceTimeBy(2_000)
         runCurrent()
-        assertEquals(null, viewModel.state.value.discovery)
+        assertEquals(false, viewModel.state.value.discoveryFailed)
 
         core.linkedScan.value = LinkedScan(running = false, total = 7, automatic = false)
         runCurrent()
-        assertEquals(null, viewModel.state.value.discovery)
+        assertEquals(false, viewModel.state.value.discoveryFailed)
         viewModel.viewModelScope.cancel()
     }
 
     @Test
-    fun skippedAndErrorNoticesShowOnlyAfterAskedScansAndANewScanClearsThem() = runTest(dispatcher) {
+    fun theErrorNoticeShowsOnlyAfterAskedScansUntilOpenedOrANewScan() = runTest(dispatcher) {
         val core = FakeVersoCore()
         val viewModel = HomeViewModel(core)
         advanceUntilIdle()
+        fun scan(scan: LinkedScan): Boolean {
+            core.linkedScan.value = scan
+            runCurrent()
+            return viewModel.state.value.discoveryFailed
+        }
+        val error = ImportError.Io("disk")
 
-        core.linkedScan.value = LinkedScan(running = false, failed = 2, automatic = true)
-        runCurrent()
-        assertEquals(null, viewModel.state.value.discovery)
-        core.linkedScan.value = LinkedScan(running = false, error = ImportError.Io("disk"), automatic = true)
-        runCurrent()
-        assertEquals(null, viewModel.state.value.discovery)
+        assertEquals(false, scan(LinkedScan(error = error, automatic = true)))
+        // Unreadable books belong to the status line.
+        assertEquals(false, scan(LinkedScan(failed = 2, automatic = false)))
+        assertEquals(true, scan(LinkedScan(error = error, automatic = false)))
+        assertEquals(false, scan(LinkedScan(running = true, automatic = false)))
+        assertEquals(true, scan(LinkedScan(error = error, automatic = false)))
 
-        core.linkedScan.value = LinkedScan(running = false, failed = 2, automatic = false)
-        runCurrent()
-        assertEquals(HomeDiscovery(skipped = 2), viewModel.state.value.discovery)
-
-        // A new scan clears the old notice before its own result is known.
-        core.linkedScan.value = LinkedScan(running = true, automatic = false)
-        runCurrent()
-        assertEquals(null, viewModel.state.value.discovery)
-
-        core.linkedScan.value = LinkedScan(running = false, error = ImportError.Io("disk"), automatic = false)
-        runCurrent()
-        assertEquals(HomeDiscovery(failed = true), viewModel.state.value.discovery)
-        viewModel.viewModelScope.cancel()
-    }
-
-    @Test
-    fun openingDiscoveryFromTheNoticeDismissesItUntilANewScan() = runTest(dispatcher) {
-        val core = FakeVersoCore()
-        val viewModel = HomeViewModel(core)
-        advanceUntilIdle()
-
-        core.linkedScan.value = LinkedScan(running = false, failed = 2, automatic = false)
-        runCurrent()
-        assertEquals(HomeDiscovery(skipped = 2), viewModel.state.value.discovery)
         viewModel.onDiscoveryOpened()
-        runCurrent()
-        assertEquals(null, viewModel.state.value.discovery)
-
         // Updates to the same finished scan don't bring the dismissed notice back.
-        core.linkedScan.value = LinkedScan(running = false, failed = 3, automatic = false)
-        runCurrent()
-        assertEquals(null, viewModel.state.value.discovery)
-
-        core.linkedScan.value = LinkedScan(running = true, automatic = false)
-        runCurrent()
-        core.linkedScan.value = LinkedScan(running = false, failed = 1, automatic = false)
-        runCurrent()
-        assertEquals(HomeDiscovery(skipped = 1), viewModel.state.value.discovery)
-        viewModel.onDiscoveryOpened()
-        runCurrent()
-        assertEquals(null, viewModel.state.value.discovery)
-
-        core.linkedScan.value = LinkedScan(running = true, automatic = false)
-        runCurrent()
-        core.linkedScan.value = LinkedScan(running = false, error = ImportError.Io("disk"), automatic = false)
-        runCurrent()
-        assertEquals(HomeDiscovery(failed = true), viewModel.state.value.discovery)
-        viewModel.onDiscoveryOpened()
-        runCurrent()
-        assertEquals(null, viewModel.state.value.discovery)
+        assertEquals(false, scan(LinkedScan(failed = 3, error = error, automatic = false)))
+        assertEquals(false, scan(LinkedScan(running = true, automatic = false)))
+        assertEquals(true, scan(LinkedScan(error = error, automatic = false)))
         viewModel.viewModelScope.cancel()
     }
 

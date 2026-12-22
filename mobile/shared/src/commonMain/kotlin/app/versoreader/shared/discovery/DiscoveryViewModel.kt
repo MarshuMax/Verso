@@ -56,6 +56,16 @@ class DiscoveryViewModel(
     private var statusVisible = false
     private var statusDelay: Job? = null
 
+    /** The status line's parts, first one wins: a scan under way, its good result for a moment, unreadable books. */
+    private var progress: ImportStatus? = null
+    private var ready: ImportStatus.Done? = null
+    private var unreadable: ImportStatus.Done? = null
+    private var readyTimer: Job? = null
+    private var readyAnnounced = false
+    private var unreadableDismissed = false
+    /** [unreadable] came from the running or last scan, not from one before it. */
+    private var unreadableIsThisScan = false
+
     private fun edit(transform: (DiscoveryUiState) -> DiscoveryUiState) {
         _state.update { current ->
             val next = transform(current)
@@ -114,58 +124,96 @@ class DiscoveryViewModel(
         val previous = scan
         scan = next
         if (next.running && previous?.running != true) {
-            statusDelay?.cancel()
-            statusDelay = null
-            statusVisible = !next.automatic
-        } else if (!next.automatic && !statusVisible) {
-            statusDelay?.cancel()
-            statusDelay = null
+            cancelStatusDelay()
+            statusVisible = false
+            hideReady()
+            readyAnnounced = false
+            unreadableDismissed = false
+            unreadableIsThisScan = false
+            // An automatic scan doesn't read refused files again, so its result can't clear them.
+            if (!next.automatic) unreadable = null
+        }
+        if (!next.automatic) {
+            cancelStatusDelay()
             statusVisible = true
+        }
+        when (val status = next.importStatus()) {
+            null -> {
+                cancelStatusDelay()
+                statusVisible = false
+                progress = null
+                hideReady()
+                if (!next.running && !next.stopped && next.error == null) unreadable = null
+            }
+            is ImportStatus.Done -> {
+                // A quick automatic rescan never shows a line, not even its result.
+                cancelStatusDelay()
+                progress = null
+                onDone(status, next.automatic, first = previous == null)
+            }
+            else -> {
+                hideReady()
+                readyAnnounced = false
+                if (statusVisible) {
+                    progress = status
+                } else if (statusDelay == null) {
+                    statusDelay = viewModelScope.launch {
+                        delay(IMPORT_STATUS_DELAY_MS)
+                        statusDelay = null
+                        statusVisible = true
+                        progress = scan?.importStatus()
+                        publishImportStatus()
+                    }
+                }
+            }
         }
         publishImportStatus()
     }
 
-    private fun publishImportStatus() {
-        val status = scan?.importStatus()
-        if (status == null) {
-            statusDelay?.cancel()
-            statusDelay = null
-            statusVisible = false
-            setImportStatus(null)
-            return
-        }
-        if (scan?.automatic == false) {
-            statusDelay?.cancel()
-            statusDelay = null
-            statusVisible = true
-        }
-        if (statusVisible) {
-            setImportStatus(status)
-            return
-        }
-        if (status is ImportStatus.Done) {
-            // A quick automatic rescan never shows a line, not even its result.
-            statusDelay?.cancel()
-            statusDelay = null
-            setImportStatus(null)
-            return
-        }
-        if (statusDelay == null) {
-            statusDelay = viewModelScope.launch {
-                delay(IMPORT_STATUS_DELAY_MS)
-                statusDelay = null
-                val current = scan?.importStatus()
-                if (current != null && current !is ImportStatus.Done) {
-                    statusVisible = true
-                    setImportStatus(current)
-                }
+    private fun onDone(status: ImportStatus.Done, automatic: Boolean, first: Boolean) {
+        if (status.failed > 0) {
+            hideReady()
+            if (statusVisible && !unreadableDismissed) {
+                unreadable = status
+                unreadableIsThisScan = true
             }
+            return
         }
-        setImportStatus(null)
+        if (unreadableIsThisScan) unreadable = null
+        if (automatic || readyAnnounced) return
+        readyAnnounced = true
+        // A scan that ended before this model existed was announced by the one before it.
+        if (first) return
+        ready = status
+        readyTimer = viewModelScope.launch {
+            delay(READY_SHOWN_MS)
+            ready = null
+            publishImportStatus()
+        }
     }
 
-    private fun setImportStatus(status: ImportStatus?) {
+    private fun cancelStatusDelay() {
+        statusDelay?.cancel()
+        statusDelay = null
+    }
+
+    private fun hideReady() {
+        readyTimer?.cancel()
+        readyTimer = null
+        ready = null
+    }
+
+    private fun publishImportStatus() {
+        val status = progress ?: ready ?: unreadable
         _state.update { if (it.importStatus == status) it else it.copy(importStatus = status) }
+    }
+
+    /** The reader opened or dismissed the unreadable books: this scan doesn't show them again. */
+    fun dismissUnreadable() {
+        if (unreadable == null) return
+        unreadable = null
+        unreadableDismissed = true
+        publishImportStatus()
     }
 
     private suspend fun refreshFolders() {
@@ -295,5 +343,6 @@ class DiscoveryViewModel(
 
     private companion object {
         const val IMPORT_STATUS_DELAY_MS = 1_500L
+        const val READY_SHOWN_MS = 4_000L
     }
 }

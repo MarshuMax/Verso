@@ -307,6 +307,63 @@ class DiscoveryViewModelTest {
     }
 
     @Test
+    fun readyShowsForAMomentAfterAnAskedScanOnly() = runTest(dispatcher) {
+        val core = FakeVersoCore().apply { linkedFoldersList += folder }
+        val viewModel = DiscoveryViewModel(core, FakeImporter())
+        advanceUntilIdle()
+        fun scan(scan: LinkedScan): ImportStatus? {
+            core.linkedScan.value = scan.copy(folders = listOf(LinkedFolderScan(folder)))
+            runCurrent()
+            return viewModel.state.value.importStatus
+        }
+
+        scan(LinkedScan(running = true, automatic = false))
+        assertEquals(ImportStatus.Done(339, 0), scan(LinkedScan(automatic = false, total = 339, read = 339)))
+        advanceTimeBy(4_001)
+        assertNull(viewModel.state.value.importStatus)
+        // A later update to the same scan doesn't announce it again.
+        assertNull(scan(LinkedScan(automatic = false, total = 338, read = 338)))
+
+        // An automatic scan slow enough to show its progress ends without a result.
+        scan(LinkedScan(running = true, automatic = true))
+        advanceTimeBy(1_501)
+        assertEquals(ImportStatus.Listing, viewModel.state.value.importStatus)
+        assertNull(scan(LinkedScan(automatic = true, total = 340, read = 340)))
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun unreadableBooksStayUntilDismissedOrAskedForAgain() = runTest(dispatcher) {
+        val core = FakeVersoCore().apply { linkedFoldersList += folder }
+        val viewModel = DiscoveryViewModel(core, FakeImporter())
+        advanceUntilIdle()
+        fun scan(scan: LinkedScan): ImportStatus? {
+            core.linkedScan.value = scan.copy(folders = listOf(LinkedFolderScan(folder)))
+            runCurrent()
+            return viewModel.state.value.importStatus
+        }
+        val unreadable = ImportStatus.Done(ready = 7, failed = 3)
+        val failed = LinkedScan(automatic = false, total = 7, read = 7, failed = 3)
+
+        scan(LinkedScan(running = true, automatic = false))
+        assertEquals(unreadable, scan(failed))
+        advanceTimeBy(60_000)
+        assertEquals(unreadable, viewModel.state.value.importStatus)
+        // An automatic scan skips refused files, so its clean result doesn't clear them.
+        assertEquals(unreadable, scan(LinkedScan(running = true, automatic = true)))
+        assertEquals(unreadable, scan(LinkedScan(automatic = true, total = 7, read = 7)))
+
+        assertEquals(ImportStatus.Listing, scan(LinkedScan(running = true, automatic = false)))
+        assertEquals(unreadable, scan(failed))
+        viewModel.dismissUnreadable()
+        assertNull(viewModel.state.value.importStatus)
+        assertNull(scan(failed.copy(failed = 4)))
+        scan(LinkedScan(running = true, automatic = false))
+        assertEquals(unreadable, scan(failed))
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
     fun aQuickAutomaticRescanShowsNoStatusLine() = runTest(dispatcher) {
         val core = FakeVersoCore().apply { linkedFoldersList += folder }
         val viewModel = DiscoveryViewModel(core, FakeImporter())

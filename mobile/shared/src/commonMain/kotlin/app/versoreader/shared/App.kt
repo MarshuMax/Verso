@@ -704,6 +704,15 @@ fun App(
                         settingsScrollKeys += keys
                     }
 
+                    // These pages list the unreadable books, so opening them any way counts as opening the line.
+                    LaunchedEffect(settingsState.page, discoveryState.importStatus) {
+                        if (settingsState.page == SettingsPage.FilesAndDiscovery ||
+                            settingsState.page == SettingsPage.SkippedFiles
+                        ) {
+                            discoveryViewModel.dismissUnreadable()
+                        }
+                    }
+
                     // Read the live request at save time, including a Back before recomposition.
                     val restore = rememberSaveable(saver = Saver<ReaderRestore, String>(
                         save = { readerViewModel.requestedBookId },
@@ -1173,6 +1182,7 @@ fun App(
                                                                     homeViewModel.onDiscoveryOpened()
                                                                     settingsViewModel.openFilesAndDiscovery()
                                                                 },
+                                                                onDismissUnreadable = discoveryViewModel::dismissUnreadable,
                                                                 onOpenHomeSearch = homeViewModel::openSearch,
                                                             )
                                                         }
@@ -1336,6 +1346,7 @@ private fun TabContent(
     onOpenDictionaries: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenDiscovery: () -> Unit,
+    onDismissUnreadable: () -> Unit,
     onOpenHomeSearch: () -> Unit,
 ) {
     when (tab) {
@@ -1360,12 +1371,13 @@ private fun TabContent(
             onOpenBookFile = onImport,
             onChooseFolder = onChooseFolder,
             onOpenDiscovery = onOpenDiscovery,
+            onDismissUnreadable = onDismissUnreadable,
         )
         Tab.Library -> LibraryScreen(
             state = libraryState,
             importStatus = importStatus,
             imageLoader = imageLoader,
-            onToggleViewMode = library::toggleViewMode,
+            onViewModeChange = library::setViewMode,
             onSortChange = library::setSort,
             onBrowseChange = library::setBrowse,
             onOpenGroup = library::openGroup,
@@ -1439,6 +1451,9 @@ private fun TabContent(
                 )
             },
             onImport = onImport,
+            onOpenSettings = onOpenSettings,
+            onOpenUnreadable = onOpenDiscovery,
+            onDismissUnreadable = onDismissUnreadable,
             collectionPreviews = collectionPreviews,
             showSeriesBadges = showSeriesBadges,
             showFormatBadges = showFormatBadges,

@@ -493,25 +493,10 @@ class LibraryViewModel(private val core: VersoCore) : ViewModel() {
             if (filtered === tab.books || filtered?.size == tab.books?.size) tab else tab.copy(books = filtered)
         }
 
-    fun toggleViewMode() {
+    /** Shows the current kind of view, with groups or books only, as [mode]. */
+    fun setViewMode(mode: LibraryViewMode) {
         _state.update {
-            val hasGroups = !it.searchActive && it.groups.isNotEmpty()
-            if (hasGroups) {
-                it.copy(
-                    groupLayout = if (it.groupLayout == LibraryViewMode.Grid) LibraryViewMode.List else LibraryViewMode.Grid,
-                )
-            } else {
-                it.copy(
-                    bookLayout = if (it.bookLayout == LibraryViewMode.Grid) LibraryViewMode.List else LibraryViewMode.Grid,
-                )
-            }
-        }
-    }
-
-    /** Changes the current view's layout directly; used by settings or tests. */
-    fun setViewMode(groups: Boolean, mode: LibraryViewMode) {
-        _state.update {
-            if (groups) it.copy(groupLayout = mode) else it.copy(bookLayout = mode)
+            if (!it.searchActive && it.groups.isNotEmpty()) it.copy(groupLayout = mode) else it.copy(bookLayout = mode)
         }
     }
 

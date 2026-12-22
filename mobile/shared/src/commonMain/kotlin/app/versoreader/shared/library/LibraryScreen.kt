@@ -47,8 +47,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -58,7 +56,6 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
@@ -110,7 +107,6 @@ import app.versoreader.shared.covers.BookCover
 import app.versoreader.shared.design.Layout
 import app.versoreader.shared.design.VersoChip
 import app.versoreader.shared.design.VersoIcons as DesignIcons
-import app.versoreader.shared.design.VersoScreenHeader
 import app.versoreader.shared.i18n.tr
 import app.versoreader.shared.imports.ImportStatus
 import app.versoreader.shared.imports.ImportStatusLine
@@ -129,7 +125,7 @@ fun LibraryScreen(
     state: LibraryUiState,
     importStatus: ImportStatus?,
     imageLoader: ImageLoader,
-    onToggleViewMode: () -> Unit,
+    onViewModeChange: (LibraryViewMode) -> Unit,
     onSortChange: (LibrarySort) -> Unit,
     onBrowseChange: (LibraryBrowse) -> Unit,
     onOpenGroup: (LibraryGroup) -> Unit,
@@ -151,6 +147,10 @@ fun LibraryScreen(
     onSelectAll: () -> Unit = {},
     onSelectionActions: () -> Unit = {},
     onImport: () -> Unit,
+    onOpenSettings: () -> Unit = {},
+    /** Opens the page that lists the books that couldn't be read. */
+    onOpenUnreadable: () -> Unit = {},
+    onDismissUnreadable: () -> Unit = {},
     collectionPreviews: CollectionPreviews = CollectionPreviews.Mosaics,
     showSeriesBadges: Boolean = true,
     showFormatBadges: Boolean = true,
@@ -171,14 +171,31 @@ fun LibraryScreen(
             val gutter = Layout.gutter(maxWidth)
             val wide = maxWidth >= 600.dp
             Column(modifier = Modifier.fillMaxSize()) {
-                LibraryHeader(
-                    state = state,
-                    onCloseSearch = onCloseSearch,
-                    onCloseGroup = onCloseGroup,
-                    onOpenSearch = onOpenSearch,
-                    onToggleViewMode = onToggleViewMode,
-                    onImport = onImport,
-                )
+                if (state.selectionActive) {
+                    LibrarySelectionBar(
+                        count = state.selectedCount,
+                        gutter = gutter,
+                        onCancel = onCancelSelection,
+                        onSelectAll = onSelectAll,
+                        onActions = onSelectionActions,
+                    )
+                } else {
+                    LibraryTitleBar(
+                        state = state,
+                        onCloseSearch = onCloseSearch,
+                        onCloseGroup = onCloseGroup,
+                        onOpenSearch = onOpenSearch,
+                        onOpenSettings = onOpenSettings,
+                        onOpenCurrentGroupActions = onOpenCurrentGroupActions,
+                        onViewModeChange = onViewModeChange,
+                        onSortChange = onSortChange,
+                        onGroupSortChange = onGroupSortChange,
+                        onStartSelection = onStartSelection,
+                        onImport = onImport,
+                        onNewCollection = onNewCollection,
+                        onNewFolder = onNewFolder,
+                    )
+                }
                 if (state.searchActive) {
                     OutlinedTextField(
                         value = state.query,
@@ -218,41 +235,31 @@ fun LibraryScreen(
                         onBrowseChange = onBrowseChange,
                     )
                 }
-                ImportStatusLine(importStatus, Modifier.padding(horizontal = gutter))
+                ImportStatusLine(
+                    status = importStatus,
+                    onOpenUnreadable = onOpenUnreadable,
+                    onDismissUnreadable = onDismissUnreadable,
+                    modifier = Modifier.padding(horizontal = gutter),
+                )
                 val pageContent: @Composable (LibraryUiState) -> Unit = { pageState ->
-                    Column(modifier = Modifier.fillMaxSize()) {
-                        LibraryTools(
-                            state = pageState,
-                            gutter = gutter,
-                            onSortChange = onSortChange,
-                            onGroupSortChange = onGroupSortChange,
-                            onNewCollection = onNewCollection,
-                            onNewFolder = onNewFolder,
-                            onStartSelection = onStartSelection,
-                            onCancelSelection = onCancelSelection,
-                            onSelectAll = onSelectAll,
-                            onSelectionActions = onSelectionActions,
-                            onOpenCurrentGroupActions = onOpenCurrentGroupActions,
-                        )
-                        LibraryContent(
-                            state = pageState,
-                            imageLoader = imageLoader,
-                            gutter = gutter,
-                            wide = wide,
-                            collectionPreviews = collectionPreviews,
-                            showSeriesBadges = showSeriesBadges,
-                            showFormatBadges = showFormatBadges,
-                            savedPosition = savedPosition,
-                            onPositionChange = onPositionChange,
-                            onOpenGroup = onOpenGroup,
-                            onOpenBook = onOpenBook,
-                            onBookActions = onBookActions,
-                            onGroupActions = onGroupActions,
-                            onToggleSelectBook = onToggleSelectBook,
-                            onToggleSelectGroup = onToggleSelectGroup,
-                            onImport = onImport,
-                        )
-                    }
+                    LibraryContent(
+                        state = pageState,
+                        imageLoader = imageLoader,
+                        gutter = gutter,
+                        wide = wide,
+                        collectionPreviews = collectionPreviews,
+                        showSeriesBadges = showSeriesBadges,
+                        showFormatBadges = showFormatBadges,
+                        savedPosition = savedPosition,
+                        onPositionChange = onPositionChange,
+                        onOpenGroup = onOpenGroup,
+                        onOpenBook = onOpenBook,
+                        onBookActions = onBookActions,
+                        onGroupActions = onGroupActions,
+                        onToggleSelectBook = onToggleSelectBook,
+                        onToggleSelectGroup = onToggleSelectGroup,
+                        onImport = onImport,
+                    )
                 }
                 if (!state.searchActive && state.path.isEmpty()) {
                     LibraryTabPager(
@@ -385,60 +392,6 @@ private fun LibraryTabPager(
 }
 
 @Composable
-private fun LibraryHeader(
-    state: LibraryUiState,
-    onCloseSearch: () -> Unit,
-    onCloseGroup: () -> Unit,
-    onOpenSearch: () -> Unit,
-    onToggleViewMode: () -> Unit,
-    onImport: () -> Unit,
-) {
-    val nested = state.path.isNotEmpty()
-    val canGoBack = state.searchActive || nested || state.fromDetails
-    val title = when {
-        state.searchActive -> tr("library-search")
-        nested -> segmentName(state.path.last(), state.browse)
-        else -> tr("library-title")
-    }
-    VersoScreenHeader(
-        title = title,
-        backLabel = if (canGoBack) {
-            tr(if (state.searchActive || (state.fromDetails && !nested)) "library-back" else "library-go-up")
-        } else {
-            null
-        },
-        onBack = if (canGoBack) {
-            { if (state.searchActive) onCloseSearch() else onCloseGroup() }
-        } else {
-            null
-        },
-        titleStyle = if (!state.searchActive && !nested) {
-            MaterialTheme.typography.displaySmall
-        } else {
-            MaterialTheme.typography.headlineSmall
-        },
-    ) {
-        if (!state.searchActive) {
-            IconButton(onClick = onOpenSearch) {
-                Icon(UiIcons.Search, contentDescription = tr("library-search"))
-            }
-        }
-        val grid = state.viewMode == LibraryViewMode.Grid
-        IconButton(onClick = onToggleViewMode) {
-            Icon(
-                imageVector = if (grid) UiIcons.List else UiIcons.Grid,
-                contentDescription = tr(if (grid) "show-list" else "show-grid"),
-            )
-        }
-        if (!state.searchActive) {
-            IconButton(onClick = onImport) {
-                Icon(UiIcons.Add, contentDescription = tr("import-books"))
-            }
-        }
-    }
-}
-
-@Composable
 private fun SearchScopeRow(
     browse: LibraryBrowse,
     path: List<LibrarySegment>,
@@ -494,7 +447,7 @@ private fun LibraryTabs(
     LazyRow(
         state = listState,
         modifier = Modifier.fillMaxWidth().nestedScroll(scrollBlocker),
-        contentPadding = PaddingValues(horizontal = gutter, vertical = 4.dp),
+        contentPadding = PaddingValues(horizontal = gutter),
         horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         listItems(LibraryBrowse.entries, key = { it.name }) { browse ->
@@ -593,152 +546,6 @@ private fun CrumbButton(label: String, onClick: () -> Unit) {
 }
 
 @Composable
-private fun LibraryTools(
-    state: LibraryUiState,
-    gutter: Dp,
-    onSortChange: (LibrarySort) -> Unit,
-    onGroupSortChange: (LibraryGroupSort) -> Unit,
-    onNewCollection: () -> Unit,
-    onNewFolder: () -> Unit,
-    onStartSelection: () -> Unit,
-    onCancelSelection: () -> Unit,
-    onSelectAll: () -> Unit,
-    onSelectionActions: () -> Unit,
-    onOpenCurrentGroupActions: () -> Unit,
-) {
-    val groupSortView = !state.searchActive && libraryUsesGroupSort(state.browse, state.path)
-    val statusRoot = !state.searchActive && state.browse == LibraryBrowse.Status && state.path.isEmpty()
-    val hasItems = state.books?.isNotEmpty() == true || state.groups.isNotEmpty()
-    val sortable = !state.seriesOrder && !statusRoot && hasItems
-    var open by remember { mutableStateOf(false) }
-    Row(
-        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = gutter),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        if (state.selectionActive) {
-            IconButton(onClick = onCancelSelection) {
-                Icon(DesignIcons.Close, contentDescription = tr("library-select-cancel"))
-            }
-            Text(
-                text = tr("library-selected-count", mapOf("count" to state.selectedCount.toString())),
-                modifier = Modifier.weight(1f),
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.Bold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            TextButton(onClick = onSelectAll) {
-                Text(tr("library-select-all"))
-            }
-            TextButton(
-                onClick = onSelectionActions,
-                enabled = state.selectedCount > 0,
-            ) {
-                Text(tr("library-actions"))
-            }
-            return
-        }
-        Box(modifier = Modifier.weight(1f)) {
-            when {
-                state.seriesOrder -> Text(
-                    text = tr("library-series-order"),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    style = MaterialTheme.typography.bodySmall,
-                )
-                sortable -> Box {
-                    val sortLabel = if (groupSortView) {
-                        tr(groupSortLabelId(state.groupSort))
-                    } else {
-                        tr(sortLabelId(state.sort))
-                    }
-                    val sortDescription = tr("library-sort-current", mapOf("sort" to sortLabel))
-                    Row(
-                        modifier = Modifier.heightIn(min = Layout.touchTarget)
-                            .clickable(role = Role.Button) { open = true }
-                            .semantics { contentDescription = sortDescription }
-                            .padding(end = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        Icon(
-                            UiIcons.Sort,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(17.dp),
-                        )
-                        Text(
-                            text = sortLabel,
-                            color = MaterialTheme.colorScheme.primary,
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                        )
-                    }
-                    DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-                        if (groupSortView) {
-                            LibraryGroupSort.entries.forEach { sort ->
-                                DropdownMenuItem(
-                                    text = { Text(tr(groupSortLabelId(sort))) },
-                                    onClick = {
-                                        open = false
-                                        onGroupSortChange(sort)
-                                    },
-                                    trailingIcon = {
-                                        if (state.groupSort == sort) Icon(UiIcons.Check, contentDescription = null)
-                                    },
-                                )
-                            }
-                        } else {
-                            LibrarySort.entries.forEach { sort ->
-                                DropdownMenuItem(
-                                    text = { Text(tr(sortLabelId(sort))) },
-                                    onClick = {
-                                        open = false
-                                        onSortChange(sort)
-                                    },
-                                    trailingIcon = {
-                                        if (state.sort == sort) Icon(UiIcons.Check, contentDescription = null)
-                                    },
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        if (!state.searchActive && state.browse == LibraryBrowse.Collections && state.path.isEmpty()) {
-            TextButton(onClick = onNewCollection) {
-                Text(tr("library-new-collection"))
-            }
-        }
-        if (!state.searchActive && state.browse == LibraryBrowse.Folders &&
-            isLinkedFolderPath(state.currentFolder)
-        ) {
-            TextButton(onClick = onNewFolder) {
-                Text(tr("library-new-folder"))
-            }
-        }
-        if (hasItems) {
-            TextButton(onClick = onStartSelection) {
-                Text(tr("library-select"))
-            }
-        }
-        if (!state.searchActive && state.path.isNotEmpty() &&
-            (state.browse == LibraryBrowse.Folders || state.browse == LibraryBrowse.Collections)
-        ) {
-            val openName = segmentName(state.path.last(), state.browse)
-            IconButton(onClick = onOpenCurrentGroupActions) {
-                Icon(
-                    imageVector = DesignIcons.More,
-                    contentDescription = tr("group-actions-for", mapOf("name" to openName)),
-                )
-            }
-        }
-    }
-}
-
-@Composable
 private fun LibraryContent(
     state: LibraryUiState,
     imageLoader: ImageLoader,
@@ -802,7 +609,7 @@ private fun LibraryContent(
                     columns = GridCells.Fixed(columns),
                     state = gridState,
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(start = gutter, end = gutter, top = 4.dp, bottom = 22.dp),
+                    contentPadding = PaddingValues(start = gutter, end = gutter, top = 6.dp, bottom = 22.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalArrangement = Arrangement.spacedBy(18.dp),
                 ) {
@@ -877,7 +684,7 @@ private fun LibraryContent(
                 LazyColumn(
                     state = listState,
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(start = gutter, end = gutter, top = 4.dp, bottom = 22.dp),
+                    contentPadding = PaddingValues(start = gutter, end = gutter, top = 6.dp, bottom = 22.dp),
                 ) {
                     listItems(groups, key = { "group:${it.key}" }) { group ->
                         GroupRow(
@@ -1634,7 +1441,7 @@ private fun groupDisplayName(group: LibraryGroup, browse: LibraryBrowse): String
     displayGroupName(group.name, group.key, browse)
 
 @Composable
-private fun segmentName(segment: LibrarySegment, browse: LibraryBrowse): String =
+internal fun segmentName(segment: LibrarySegment, browse: LibraryBrowse): String =
     displayGroupName(segment.name, segment.key, browse)
 
 @Composable
@@ -1660,21 +1467,6 @@ private fun groupCountText(group: LibraryGroup, browse: LibraryBrowse): String {
     if (browse != LibraryBrowse.Folders) return count
     val origin = tr(if (group.linked) "file-origin-original-short" else "file-origin-copy-short")
     return "$count · $origin"
-}
-
-private fun sortLabelId(sort: LibrarySort): String = when (sort) {
-    LibrarySort.Title -> "sort-title"
-    LibrarySort.Author -> "sort-author"
-    LibrarySort.Series -> "sort-series"
-    LibrarySort.RecentlyRead -> "sort-recently-read"
-    LibrarySort.RecentlyAdded -> "sort-recently-added"
-}
-
-private fun groupSortLabelId(sort: LibraryGroupSort): String = when (sort) {
-    LibraryGroupSort.Name -> "sort-name"
-    LibraryGroupSort.RecentlyRead -> "sort-recently-read"
-    LibraryGroupSort.RecentlyAdded -> "sort-recently-added"
-    LibraryGroupSort.MostBooks -> "sort-most-books"
 }
 
 private fun browseLabelId(browse: LibraryBrowse): String = when (browse) {

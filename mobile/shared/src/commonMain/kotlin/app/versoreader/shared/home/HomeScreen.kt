@@ -113,6 +113,7 @@ fun HomeScreen(
     onOpenBookFile: () -> Unit,
     onChooseFolder: () -> Unit,
     onOpenDiscovery: () -> Unit = {},
+    onDismissUnreadable: () -> Unit = {},
 ) {
     val appearance = palette.toAppearancePalette()
     val strings = LocalStrings.current
@@ -239,11 +240,10 @@ fun HomeScreen(
                             )
                         }
                     }
-                    Spacer(Modifier.height(rowGap))
-                    ImportStatusLine(importStatus)
-                    state.discovery?.let { discovery ->
+                    ImportStatusLine(importStatus, onOpenDiscovery, onDismissUnreadable, Modifier.padding(top = rowGap))
+                    if (state.discoveryFailed) {
                         Spacer(Modifier.height(12.dp))
-                        DiscoveryBanner(discovery, onOpenDiscovery)
+                        DiscoveryBanner(onOpenDiscovery)
                     }
                     if (showReadingStats && state.reading != null) {
                         Spacer(Modifier.height(statsMargin))
@@ -301,11 +301,10 @@ fun HomeScreen(
                             onClick = { addBooksOpen = true },
                         )
                     }
-                    Spacer(Modifier.height(12.dp))
-                    ImportStatusLine(importStatus)
-                    state.discovery?.let { discovery ->
+                    ImportStatusLine(importStatus, onOpenDiscovery, onDismissUnreadable, Modifier.padding(top = 12.dp))
+                    if (state.discoveryFailed) {
                         Spacer(Modifier.height(12.dp))
-                        DiscoveryBanner(discovery, onOpenDiscovery)
+                        DiscoveryBanner(onOpenDiscovery)
                     }
                     if (showReadingStats && state.reading != null) {
                         Spacer(Modifier.height(statsMargin))
@@ -779,13 +778,8 @@ private fun HomeBanner(
 }
 
 @Composable
-private fun DiscoveryBanner(discovery: HomeDiscovery, onClick: () -> Unit) {
-    val text = if (discovery.skipped > 0) {
-        tr("home-discovery-skipped", discovery.skipped.toLong())
-    } else {
-        tr("home-discovery-error")
-    }
-    HomeBanner(icon = DesignIcons.Scan, text = text, showChevron = true, onClick = onClick)
+private fun DiscoveryBanner(onClick: () -> Unit) {
+    HomeBanner(icon = DesignIcons.Scan, text = tr("home-discovery-error"), showChevron = true, onClick = onClick)
 }
 
 @OptIn(ExperimentalFoundationApi::class)

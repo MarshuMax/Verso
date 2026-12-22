@@ -32,16 +32,11 @@ data class HomeSearchState(
     val books: List<BookItem>? = null,
 )
 
-/** What Home's skipped or failed discovery notice says, or null when there is nothing to show. */
-data class HomeDiscovery(
-    val skipped: Int = 0,
-    val failed: Boolean = false,
-)
-
 data class HomeUiState(
     val current: HomeBook? = null,
     val others: List<HomeBook> = emptyList(),
-    val discovery: HomeDiscovery? = null,
+    /** The last asked-for scan couldn't save its result. Unreadable books are the status line's. */
+    val discoveryFailed: Boolean = false,
     /** Whether the library has any book; null until that is known, so a start never claims it is empty. */
     val hasBooks: Boolean? = null,
     /** Home's weekly statistics card, once loaded; null while the first request is in flight. */
@@ -220,14 +215,9 @@ class HomeViewModel(private val core: VersoCore) : ViewModel() {
 
     private fun publish() {
         val current = scan
-        val notice = when {
-            current == null || current.running -> null
-            current.automatic -> null
-            current.error != null && !dismissed -> HomeDiscovery(failed = true)
-            current.failed > 0 && !dismissed -> HomeDiscovery(skipped = current.failed)
-            else -> null
-        }
-        _state.update { it.copy(discovery = notice) }
+        val failed = current != null && !current.running && !current.automatic &&
+            current.error != null && !dismissed
+        _state.update { it.copy(discoveryFailed = failed) }
     }
 
     private companion object {

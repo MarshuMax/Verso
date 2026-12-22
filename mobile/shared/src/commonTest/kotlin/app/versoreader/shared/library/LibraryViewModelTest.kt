@@ -302,7 +302,7 @@ class LibraryViewModelTest {
         assertEquals(LibraryViewMode.Grid, model.state.value.groupLayout)
         assertEquals(LibraryViewMode.Grid, model.state.value.bookLayout)
 
-        model.toggleViewMode()
+        model.setViewMode(LibraryViewMode.List)
         assertEquals(LibraryViewMode.List, model.state.value.groupLayout)
         assertEquals(LibraryViewMode.Grid, model.state.value.bookLayout, "books-only views keep their layout")
         assertEquals(LibraryViewMode.List, model.state.value.viewMode)
@@ -313,7 +313,7 @@ class LibraryViewModelTest {
         assertEquals(listOf("a"), model.state.value.books?.map { it.id })
         assertEquals(LibraryViewMode.Grid, model.state.value.viewMode, "book layout is still grid")
 
-        model.toggleViewMode()
+        model.setViewMode(LibraryViewMode.List)
         assertEquals(LibraryViewMode.List, model.state.value.bookLayout)
         assertEquals(LibraryViewMode.List, model.state.value.groupLayout)
         model.closeGroup()
@@ -539,10 +539,10 @@ class LibraryViewModelTest {
         model.setBrowse(LibraryBrowse.AllBooks)
         advanceUntilIdle()
         assertEquals(LibraryPosition(4, 12), model.savedPosition(), "each tab keeps its row")
-        model.toggleViewMode()
+        model.setViewMode(LibraryViewMode.List)
         assertEquals(LibraryPosition(), model.savedPosition(), "the other layout starts at the top")
         model.rememberPosition(LibraryPosition(1, 1))
-        model.toggleViewMode()
+        model.setViewMode(LibraryViewMode.Grid)
         assertEquals(LibraryPosition(4, 12), model.savedPosition(), "each layout keeps its row")
         model.viewModelScope.cancel()
     }
@@ -640,6 +640,48 @@ class LibraryViewModelTest {
         advanceUntilIdle()
         assertEquals(fiction.key, core.listingQueries.last().folder)
         assertEquals("dune", core.listingQueries.last().query)
+        model.viewModelScope.cancel()
+    }
+
+    @Test
+    fun selectingWorksInsideAGroupAndInSearch() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val author = LibraryGroup("frank", "Frank Herbert", 3)
+        val series = LibraryGroup("dune", "Dune", 2)
+        val books = listOf(book("dune", "Dune"), book("dosadi", "Dosadi"))
+        core.onLibraryListing = { query, _ ->
+            when {
+                query.query.isNotEmpty() -> LibraryListing(books.filter { it.title.startsWith(query.query) }, listOf(series))
+                query.group != null -> LibraryListing(books, listOf(series))
+                else -> LibraryListing(emptyList(), listOf(author))
+            }
+        }
+        val model = LibraryViewModel(core)
+        advanceUntilIdle()
+        model.setBrowse(LibraryBrowse.Authors)
+        model.openGroup(author)
+        advanceUntilIdle()
+        model.startSelection()
+        model.selectAll()
+        assertEquals(3, model.state.value.selectedCount)
+        assertEquals(listOf(series), model.selectedGroups())
+        model.cancelSelection()
+        assertEquals(listOf("frank"), model.state.value.path.map { it.key }, "ending the selection stays in the group")
+
+        model.openSearch()
+        model.setQuery("D")
+        advanceUntilIdle()
+        model.startSelection()
+        model.selectAll()
+        // Search shows no groups, so none may be selected unseen.
+        assertEquals(books, model.selectedBooks())
+        assertTrue(model.selectedGroups().isEmpty())
+        model.setQuery("Dune")
+        advanceUntilIdle()
+        assertEquals(listOf("dune"), model.selectedBooks().map { it.id }, "only what is still shown stays selected")
+        model.cancelSelection()
+        assertTrue(model.state.value.searchActive)
+        assertEquals("Dune", model.state.value.query)
         model.viewModelScope.cancel()
     }
 

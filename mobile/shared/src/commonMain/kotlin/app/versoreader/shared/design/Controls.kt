@@ -257,10 +257,12 @@ fun VersoScreenHeader(
     titleStyle: TextStyle = MaterialTheme.typography.displaySmall,
     /** A page whose name matters in full wraps and grows instead of cutting it. */
     titleLines: Int = 1,
+    /** A page that needs the room passes a fixed height instead of the shared one. */
+    minHeight: Dp? = null,
     actions: @Composable RowScope.() -> Unit = {},
 ) {
     val screenHeight = LocalWindowInfo.current.containerDpSize.height
-    val height = (screenHeight * 0.09f).coerceIn(60.dp, 80.dp)
+    val height = minHeight ?: (screenHeight * 0.09f).coerceIn(60.dp, 80.dp)
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         Row(
             modifier = Modifier.fillMaxWidth().heightIn(min = height)
