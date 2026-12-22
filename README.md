@@ -1,14 +1,16 @@
 # Verso
 
-A fast, modern e-reader for jailbroken Kindles, written in Rust. It reads
-EPUB, FB2, PDF, CBZ/CBT comics, Markdown and plain text.
+A fast, modern e-reader for jailbroken Kindles and Kobo e-readers, written in
+Rust. It reads EPUB, FB2, PDF, CBZ/CBT comics, Markdown and plain text.
 
 **Website:** [verso-reader.app](https://verso-reader.app)
 
 Verso is an alternative to [KOReader](https://koreader.rocks/) for people who
 want good typography, fast page turns and simple controls instead of endless
-settings. It launches straight from your Kindle library like a book (no KUAL
-required), pausing Amazon's UI while you read and restoring it cleanly on exit.
+settings. On a Kindle it launches straight from your library like a book (no
+KUAL required), pausing Amazon's UI while you read and restoring it cleanly on
+exit. On a Kobo it starts from NickelMenu or KFMon, and Kobo's own interface comes
+back when you exit.
 
 <table>
   <tr>
@@ -41,7 +43,8 @@ required), pausing Amazon's UI while you read and restoring it cleanly on exit.
   margin crop and Page · Width · Columns views), CBZ/CBT comics, Markdown and
   plain text.
 - **Fast, clean reading:** crengine EPUB layout with bundled Literata, the
-  Kindle's built-in fonts and `/mnt/us/fonts`, live typography previews,
+  Kindle's built-in fonts, your own fonts (`/mnt/us/fonts` on a Kindle,
+  `fonts` on a Kobo drive), live typography previews,
   customisable top and bottom bars, footnotes, full-text book search,
   highlights, notes, bookmarks and Markdown export.
 - **Your library, your way:** Home screen with continue reading and recent books, a
@@ -64,12 +67,13 @@ required), pausing Amazon's UI while you read and restoring it cleanly on exit.
 
 - **Not a general system shell.** No plugin ecosystem, terminal, RSS reader or
   cloud sync service. If you want every format and every tweak, KOReader is
-  excellent and lives peacefully next to Verso on the same Kindle.
+  excellent and lives peacefully next to Verso on the same device.
 
-## Supported Kindles
+## Supported devices
 
-Verso requires a **jailbroken Kindle**. On firmware **5.16.3 and later** launch
-it with the **Universal Hotfix** (directly from the library, no KUAL needed),
+**Kindle:** Verso requires a **jailbroken Kindle**. On firmware **5.16.3 and
+later** launch it with the **Universal Hotfix** (directly from the library, no
+KUAL needed),
 **KPM** (recommended on 5.19.4+) or **KUAL**. Older models need their last
 firmware with the **Universal Hotfix** or **KUAL**: **5.16.2.1.1** on the
 Paperwhite 3, Basic 2, Oasis 1 and Oasis 2, **5.13.6** on the Voyage, and
@@ -90,6 +94,19 @@ problem report** (or **KUAL → Verso → Create problem report**) writes a
 redacted hardware and log report to `verso/reports/` that helps mark your
 model tested.
 
+**Kobo:** no jailbreak is needed. Verso runs on a Kobo from 2018 or later, on
+firmware **4.x**, **5.x** or the **6.0 beta**. Install
+[NickelMenu](https://pgaskin.net/NickelMenu/) (recommended) or
+[KFMon](https://github.com/NiLuJe/kfmon) first, to start it from. Kobo support is still experimental: owners have
+reported the **Libra Colour** and **Clara BW** working, and the other models
+have no report from a real device yet.
+
+| Status | Models |
+| --- | --- |
+| **Reported working** | Kobo Libra Colour, Kobo Clara BW |
+| **Untested (device profiles included)** | Clara HD, Clara 2E, Clara Colour, Forma, Libra H2O, Libra 2, Nia, Elipsa 2E; Tolino Shine 5, Shine Color, Vision Color |
+| **Not supported** | Kobo models from before 2018, the original Elipsa and the Sage |
+
 ## Install and update
 
 1. Download `verso-<version>.zip` from [verso-reader.app/install](https://verso-reader.app/install)
@@ -98,7 +115,17 @@ model tested.
    it adds `verso/`, `extensions/verso/` and `documents/Verso.sh`.
 3. Safely eject the Kindle and tap **Verso** in your Kindle library.
 
-**Optional alternatives:**
+**On a Kobo:**
+
+1. Download `verso-<version>-kobo.zip` from
+   [verso-reader.app/install](https://verso-reader.app/install) or
+   [GitHub Releases](https://github.com/ShaderCompilation/Verso/releases).
+2. Connect the Kobo by USB and unzip the file into the top folder of the Kobo
+   drive, so `.adds/verso/` sits next to `.kobo/`.
+3. Eject the Kobo, then tap **NickelMenu → Verso**, or open **Verso.png** in
+   the library (KFMon).
+
+**Optional Kindle alternatives:**
 
 - **KPM** (helpful on firmware 5.19.4+ if `.sh` items don't show up in the
   library, or if you prefer a package manager): the search bar drops commands
@@ -121,13 +148,16 @@ fails to start. You can also revert manually from **Settings → Updates &
 downloads → Go back**. Optional font packs and Russian word forms install from
 **Settings → Updates & downloads → Downloads**.
 
-To uninstall, delete `verso/`, `extensions/verso/`, `documents/Verso.sh` and
-`documents/Verso.sh.sdr` (or run `;kpm uninstall verso`). Verso never modifies system files or books.
+To uninstall on a Kindle, delete `verso/`, `extensions/verso/`,
+`documents/Verso.sh` and `documents/Verso.sh.sdr` (or run `;kpm uninstall
+verso`); on a Kobo, delete `.adds/verso/`, `.adds/nm/verso`,
+`.adds/kfmon/config/verso.ini` and `Verso.png`. Verso never modifies system
+files or books.
 
 ## Build from source
 
 Verso includes a desktop simulator (`cargo sim`) so you can run and test most
-changes without a Kindle, and cross-compiles for ARM Kindles via Zig:
+changes without a device, and cross-compiles for ARM Kindles and Kobos via Zig:
 
 ```sh
 git submodule update --init --depth 1
@@ -137,6 +167,7 @@ git -C third_party/mupdf submodule update --init --depth 1 thirdparty/jbig2dec t
 cargo sim           # build and run the desktop simulator
 cargo test          # run the test suite
 cargo kindle-build  # static release build for Kindles (needs zig + cargo-zigbuild)
+cargo kobo-build    # static release build for Kobos (same tools)
 ```
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for the full toolchain setup, simulator
@@ -161,8 +192,13 @@ daily on a Kindle Paperwhite 6 (2024); other models move to Tested as reports
 come in. Known limitations are listed in the
 [user guide](docs/user-guide.md#12-known-limitations), and the
 [roadmap](https://verso-reader.app/roadmap) shows what's planned. File issues
-with a redacted problem report from `verso/reports/` when something misbehaves
-on your device.
+with a redacted problem report (`verso/reports/`, or `.adds/verso/reports/` on
+a Kobo) when something misbehaves on your device.
+
+## Community
+
+Join the community on [r/VersoReader](https://www.reddit.com/r/VersoReader/) or
+the [Verso Discord](https://discord.gg/muh4xTJc).
 
 ## Support Verso
 
