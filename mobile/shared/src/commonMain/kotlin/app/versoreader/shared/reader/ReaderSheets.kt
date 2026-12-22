@@ -2,9 +2,10 @@ package app.versoreader.shared.reader
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,7 +19,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
@@ -28,7 +28,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.Button
+import androidx.compose.material3.Surface
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -80,14 +82,10 @@ import app.versoreader.shared.core.ReaderSelection
 import app.versoreader.shared.core.ReadingDirection
 import app.versoreader.shared.core.SelectionAdjust
 import app.versoreader.shared.core.TextSettingsLimits
-import app.versoreader.shared.core.Theme
 import app.versoreader.shared.design.VersoIcons as DesignIcons
-import app.versoreader.shared.design.PaperPreviewChoices
 import app.versoreader.shared.design.VersoControlLabel
-import app.versoreader.shared.settings.readingTheme
 import app.versoreader.shared.design.VersoRange
 import app.versoreader.shared.design.VersoRow
-import app.versoreader.shared.design.VersoStepper
 import app.versoreader.shared.design.VersoToggle
 import app.versoreader.shared.design.VersoChoices
 import app.versoreader.shared.i18n.LocalStrings
@@ -104,7 +102,6 @@ import app.versoreader.shared.settings.fixedLayoutFromSettingValue
 import app.versoreader.shared.settings.fixedViewRows
 import app.versoreader.shared.settings.resolve
 import app.versoreader.shared.ui.VersoIcons
-import kotlin.math.roundToInt
 
 /** The contents, go-to and reading settings sheets over the reader page. */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -115,6 +112,7 @@ internal fun ReaderSheetsHost(
     annotations: ReaderAnnotationUi,
     /** The engine's ranges, steps and defaults for the quick sheet's size stepper. */
     limits: TextSettingsLimits?,
+    quick: QuickSheetActions,
     onDismiss: () -> Unit,
     onGoTo: () -> Unit,
     onContentsEntry: (ContentsEntry) -> Unit,
@@ -123,12 +121,8 @@ internal fun ReaderSheetsHost(
     onContentsHideNotes: (Boolean) -> Unit,
     onGoToPage: (String) -> Boolean,
     onGoToPercent: (String) -> Boolean,
-    onThemeChange: (Theme) -> Unit,
-    onFontSizeStep: (Int) -> Unit,
-    onBrightnessChange: (Int) -> Unit,
-    /** A brightness drag step, shown live before the value is saved on release. */
-    onBrightnessPreview: (Int) -> Unit,
     onAllSettings: () -> Unit,
+    onAppSettings: () -> Unit,
     onFixedViewChange: (FixedPageView) -> Unit,
     onFixedViewReset: () -> Unit,
     onOpenDirection: () -> Unit,
@@ -149,9 +143,26 @@ internal fun ReaderSheetsHost(
     onAnnotationDelete: (AnnotationItem) -> Unit,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    // The quick sheets leave the page above them readable, so a change can be judged.
+    val quickSheet = sheet == ReaderSheet.Settings || sheet == ReaderSheet.View
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
+        scrimColor = if (quickSheet) {
+            MaterialTheme.colorScheme.scrim.copy(alpha = .12f)
+        } else {
+            BottomSheetDefaults.ScrimColor
+        },
+        dragHandle = {
+            if (quickSheet) {
+                Surface(
+                    Modifier.padding(vertical = 8.dp).size(36.dp, 4.dp), shape = Layout.pill,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = .45f),
+                ) {}
+            } else {
+                BottomSheetDefaults.DragHandle()
+            }
+        },
     ) {
         when (sheet) {
             ReaderSheet.Contents -> ContentsSheet(
@@ -200,21 +211,22 @@ internal fun ReaderSheetsHost(
                 onGoToPercent = onGoToPercent,
                 onDismiss = onDismiss,
             )
-            ReaderSheet.Settings -> SettingsSheet(
+            ReaderSheet.Settings -> QuickSheet(
                 settings = state.settings,
                 appDark = state.appDark,
                 fixed = state.layout?.fixed == true,
                 limits = limits,
-                onThemeChange = onThemeChange,
-                onFontSizeStep = onFontSizeStep,
-                onBrightnessChange = onBrightnessChange,
-                onBrightnessPreview = onBrightnessPreview,
-                onAllSettings = onAllSettings,
-                onDismiss = onDismiss,
+                fonts = state.fonts,
+                publisherFonts = state.layout?.publisherFonts == true,
+                actions = quick,
             )
             ReaderSheet.View -> ViewSheet(
                 view = state.layout?.fixedView ?: state.settings?.fixedView ?: FixedPageView(),
                 customized = state.layout?.fixedCustomized == true,
+                settings = state.settings,
+                limits = limits,
+                onBrightnessChange = quick.onBrightnessChange,
+                onBrightnessPreview = quick.onBrightnessPreview,
                 onChange = onFixedViewChange,
                 onReset = onFixedViewReset,
                 onDismiss = onDismiss,
@@ -230,6 +242,7 @@ internal fun ReaderSheetsHost(
                 onDirection = onOpenDirection,
                 onPageText = onOpenPageText,
                 onReadingSettings = onAllSettings,
+                onAppSettings = onAppSettings,
                 onDismiss = onDismiss,
             )
             ReaderSheet.Direction -> DirectionSheet(
@@ -824,23 +837,33 @@ private fun GoToSheet(
 private fun ViewSheet(
     view: FixedPageView,
     customized: Boolean,
+    settings: PhoneSettings?,
+    limits: TextSettingsLimits?,
+    onBrightnessChange: (Int) -> Unit,
+    onBrightnessPreview: (Int) -> Unit,
     onChange: (FixedPageView) -> Unit,
     onReset: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     val strings = LocalStrings.current
+    // What changes the look comes first: it shows above the sheet without scrolling.
     val rows = remember(view, customized) {
         fixedViewRows(view, defaults = false, resetEnabled = customized)
+            .sortedBy { if (it.id == SettingIds.FixedContrast || it.id == SettingIds.FixedInvert) 0 else 1 }
     }
     Column(
         modifier = Modifier
             .fillMaxWidth()
+            .heightIn(max = quickSheetMaxHeight())
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 24.dp)
             .padding(bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         SheetHeader(tr("settings-fixed-view"), onDismiss)
+        if (settings != null && limits != null) {
+            QuickBrightness(settings, limits, onBrightnessChange, onBrightnessPreview)
+        }
         rows.forEach { row ->
             when (row) {
                 is SettingChoice -> {
@@ -925,6 +948,7 @@ private fun MoreSheet(
     onDirection: () -> Unit,
     onPageText: () -> Unit,
     onReadingSettings: () -> Unit,
+    onAppSettings: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     val pageTextHint = when (pageTextStatus) {
@@ -963,8 +987,13 @@ private fun MoreSheet(
         )
         VersoRow(
             title = tr("reader-settings"),
-            icon = DesignIcons.Settings,
+            icon = DesignIcons.Typeface,
             onClick = onReadingSettings,
+        )
+        VersoRow(
+            title = tr("reader-app-settings"),
+            icon = DesignIcons.Settings,
+            onClick = onAppSettings,
         )
     }
 }
@@ -1279,130 +1308,4 @@ internal fun readingDirectionSummary(layout: ReaderLayout?): String {
             if (layout?.autoRtl == true) "settings-direction-right-to-left" else "settings-direction-left-to-right",
         )
     }
-}
-
-@Composable
-private fun SettingsSheet(
-    settings: PhoneSettings?,
-    appDark: Boolean,
-    fixed: Boolean,
-    limits: TextSettingsLimits?,
-    onThemeChange: (Theme) -> Unit,
-    onFontSizeStep: (Int) -> Unit,
-    onBrightnessChange: (Int) -> Unit,
-    onBrightnessPreview: (Int) -> Unit,
-    onAllSettings: () -> Unit,
-    onDismiss: () -> Unit,
-) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 24.dp)
-            .padding(bottom = 24.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        SheetHeader(tr("settings-text"), onDismiss)
-        when {
-            settings == null || limits == null -> {
-                Text(
-                    text = tr("reader-settings-loading"),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-            }
-            fixed -> {
-                Text(
-                    text = tr("reader-settings-fixed"),
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(vertical = 8.dp),
-                )
-                BrightnessControl(settings, limits, onBrightnessChange, onBrightnessPreview)
-            }
-            else -> SettingsControls(
-                settings = settings,
-                appDark = appDark,
-                limits = limits,
-                onThemeChange = onThemeChange,
-                onFontSizeStep = onFontSizeStep,
-                onBrightnessChange = onBrightnessChange,
-                onBrightnessPreview = onBrightnessPreview,
-            )
-        }
-        VersoRow(
-            title = tr("settings-all-reading"),
-            icon = VersoIcons.Settings,
-            onClick = onAllSettings,
-        )
-    }
-}
-
-/** The quick sheet's controls, as the prototype has them: size, paper and brightness. */
-@Composable
-private fun SettingsControls(
-    settings: PhoneSettings,
-    appDark: Boolean,
-    limits: TextSettingsLimits,
-    onThemeChange: (Theme) -> Unit,
-    onFontSizeStep: (Int) -> Unit,
-    onBrightnessChange: (Int) -> Unit,
-    onBrightnessPreview: (Int) -> Unit,
-) {
-    VersoStepper(
-        label = tr("reader-settings-size"),
-        value = settings.typography.sizePt.roundToInt(),
-        range = limits.size.min..limits.size.max,
-        valueText = { tr("reader-settings-size-value", mapOf("size" to it.toString())) },
-        decreaseLabel = tr("reader-settings-smaller"),
-        increaseLabel = tr("reader-settings-larger"),
-        onStep = onFontSizeStep,
-    )
-    val activeTheme = settings.readingTheme(appDark)
-    val themeLabels = mapOf(
-        Theme.Light to tr("reader-theme-light"),
-        Theme.Sepia to tr("reader-theme-sepia"),
-        Theme.Dark to tr("reader-theme-dark"),
-        Theme.Black to tr("reader-theme-black"),
-        Theme.SolarizedLight to tr("reader-theme-solarized-light"),
-        Theme.SolarizedDark to tr("reader-theme-solarized-dark"),
-        Theme.GruvboxLight to tr("reader-theme-gruvbox-light"),
-        Theme.GruvboxDark to tr("reader-theme-gruvbox-dark"),
-        Theme.NordLight to tr("reader-theme-nord-light"),
-        Theme.Nord to tr("reader-theme-nord"),
-        Theme.DraculaAlucard to tr("reader-theme-dracula-alucard"),
-        Theme.Dracula to tr("reader-theme-dracula"),
-        Theme.CatppuccinLatte to tr("reader-theme-catppuccin-latte"),
-        Theme.CatppuccinMocha to tr("reader-theme-catppuccin-mocha"),
-        Theme.GitHubLight to tr("reader-theme-github-light"),
-        Theme.GitHubDark to tr("reader-theme-github-dark"),
-        Theme.TokyoNightLight to tr("reader-theme-tokyo-night-light"),
-        Theme.TokyoNight to tr("reader-theme-tokyo-night"),
-    )
-    VersoControlLabel(tr(if (appDark) "settings-paper-dark" else "settings-paper-light"))
-    PaperPreviewChoices(
-        selected = activeTheme,
-        label = { themeLabels.getValue(it) },
-        onSelect = { theme -> if (activeTheme != theme) onThemeChange(theme) },
-    )
-    BrightnessControl(settings, limits, onBrightnessChange, onBrightnessPreview)
-}
-
-@Composable
-private fun BrightnessControl(
-    settings: PhoneSettings,
-    limits: TextSettingsLimits,
-    onBrightnessChange: (Int) -> Unit,
-    onBrightnessPreview: (Int) -> Unit,
-) {
-    VersoRange(
-        label = tr("settings-brightness"),
-        value = settings.brightness.toFloat(),
-        valueRange = limits.brightness.min.toFloat()..limits.brightness.max.toFloat(),
-        step = limits.brightness.step,
-        valueText = { tr("settings-brightness-value", mapOf("percent" to it.roundToInt().toString())) },
-        onChange = { onBrightnessChange(it.roundToInt()) },
-        onDragging = { onBrightnessPreview(it.roundToInt()) },
-    )
 }

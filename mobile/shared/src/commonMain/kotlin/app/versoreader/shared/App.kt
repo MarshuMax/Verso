@@ -392,6 +392,12 @@ fun App(
                         val openFooterLayout: (Boolean) -> Unit = { left ->
                             openFieldLayout(if (left) SettingIds.LayoutFooterLeft else SettingIds.LayoutFooterRight)
                         }
+                        // A full page over the reader: the sheet closes, and Back returns to the book.
+                        val fromReader: ((fixed: Boolean) -> Unit) -> Unit = { open ->
+                            val fixed = readerViewModel.state.value.layout?.fixed == true
+                            readerViewModel.dismissSheet()
+                            open(fixed)
+                        }
                         ReaderActions(
                             onTap = readerViewModel::onTap,
                             onTurn = readerViewModel::turn,
@@ -429,12 +435,13 @@ fun App(
                             onPreviousChapter = readerViewModel::previousChapter,
                             onNextChapter = readerViewModel::nextChapter,
                             onReadingDirection = readerViewModel::setReadingDirection,
-                            onAllReadingSettings = {
-                                readerViewModel.dismissSheet()
-                                settingsViewModel.openReading(
-                                    fixed = readerViewModel.state.value.layout?.fixed == true,
-                                )
-                            },
+                            onAllReadingSettings = { fromReader(settingsViewModel::openReading) },
+                            onAppSettings = { fromReader(settingsViewModel::openRootFromReader) },
+                            onTypefaces = { fromReader(settingsViewModel::openTypeface) },
+                            onReadingTheme = { fromReader(settingsViewModel::openReadingTheme) },
+                            onFont = readerViewModel::setFont,
+                            onLineSpacingStep = readerViewModel::stepLineSpacing,
+                            onSideMarginStep = readerViewModel::stepSideMargin,
                             onSearch = readerViewModel::openSearch,
                             onSearchClose = readerViewModel::closeSearch,
                             onSearchSubmit = readerViewModel::submitSearch,

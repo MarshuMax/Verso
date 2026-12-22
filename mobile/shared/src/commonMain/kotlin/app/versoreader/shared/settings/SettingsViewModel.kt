@@ -164,6 +164,10 @@ class SettingsViewModel(
 
     fun openRoot() = show(SettingsPage.Root, SettingsOrigin())
 
+    /** App settings in the reader's More: Back returns to the book, and previews know it. */
+    fun openRootFromReader(fixed: Boolean = false) =
+        show(SettingsPage.Root, SettingsOrigin(fromReader = true, fixedPage = fixed))
+
     /** Opens Reading directly, used by the reader's Aa sheet. */
     fun openReading(fixed: Boolean = false) =
         show(SettingsPage.Reading, SettingsOrigin(fromReader = true, fixedPage = fixed))
@@ -197,7 +201,8 @@ class SettingsViewModel(
         show(SettingsPage.HomeAndLibrary, SettingsOrigin())
 
     fun openPage(page: SettingsPage) {
-        if (page == SettingsPage.Root) return openRoot()
+        // Root keeps the origin: a search from the reader still returns to the book.
+        if (page == SettingsPage.Root) return show(SettingsPage.Root, origin)
         if (page == SettingsPage.Search) return
         if (_state.value.page == null) return show(page, origin)
         if (stack.lastOrNull() == page) return
@@ -234,7 +239,7 @@ class SettingsViewModel(
     fun openResult(target: SettingsTarget, rowId: String = "") {
         if (_state.value.page == null) return
         val page = (target as? SettingsTarget.Page)?.page ?: return
-        if (page == SettingsPage.Root) return openRoot()
+        if (page == SettingsPage.Root) return show(SettingsPage.Root, origin)
         if (page == SettingsPage.Search) return
         stack += page
         val depth = stack.size

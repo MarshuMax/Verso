@@ -3,6 +3,7 @@ package app.versoreader.shared.reader
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import app.versoreader.shared.core.BookFont
 import app.versoreader.shared.core.AnnotationItem
 import app.versoreader.shared.core.ContentsEntry
 import app.versoreader.shared.core.ExclusionChange
@@ -50,7 +51,10 @@ import app.versoreader.shared.core.TypographySettings
 import app.versoreader.shared.core.TranslationProvider
 import app.versoreader.shared.core.VersoCore
 import app.versoreader.shared.core.next
+import app.versoreader.shared.settings.SettingIds
 import app.versoreader.shared.settings.SettingsStore
+import app.versoreader.shared.settings.withLineSpacing
+import app.versoreader.shared.settings.withMargin
 import app.versoreader.shared.settings.withBrightness
 import app.versoreader.shared.settings.withCycledFooter
 import app.versoreader.shared.settings.withFont
@@ -268,6 +272,8 @@ data class ReaderUiState(
     val exclusionError: ReaderExclusionError? = null,
     /** The saved phone settings; null until read. */
     val settings: PhoneSettings? = null,
+    /** The registered book fonts, for the Aa sheet's typefaces. */
+    val fonts: List<BookFont> = emptyList(),
     /** Whether the open reader is using dark mode's saved reading paper (dark or black). */
     val appDark: Boolean = false,
     /** The Text page's unsaved-settings image while a control is dragged; null otherwise. */
@@ -525,6 +531,9 @@ class ReaderViewModel(
             settingsStore.settings.collect { loaded ->
                 _state.update { if (it.settings == loaded) it else it.copy(settings = loaded) }
             }
+        }
+        viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
+            settingsStore.fonts.collect { fonts -> _state.update { it.copy(fonts = fonts) } }
         }
         var seenSaves = settingsStore.saves.value
         viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
@@ -1671,10 +1680,23 @@ class ReaderViewModel(
         updateCovered()
         if (active) return
         presentIfSettled()
+        leaveIfGone()
         if (managingDictionaries) {
             managingDictionaries = false
             runLookup()
             bound?.let(::loadLookupGroup)
+        }
+    }
+
+    /**
+     * A folder unlinked or a book deleted on a settings page closes the reader
+     * under it, so Back goes on to where the book was opened. Asked on the way
+     * back: the library holds its snapshots while a book is open.
+     */
+    private fun leaveIfGone() {
+        val bookId = openBookId ?: return
+        viewModelScope.launch {
+            if (core.bookDetails(bookId)?.book?.available == false && openBookId == bookId) leave()
         }
     }
 
@@ -2153,6 +2175,16 @@ class ReaderViewModel(
             val current = settings.typography.sizePt.roundToInt()
             settings.withFontSize((limits?.size?.next(current, delta > 0) ?: (current + delta)).toFloat())
         }
+    }
+
+    fun stepLineSpacing(delta: Int) {
+        if (delta == 0) return
+        val limits = _limits.value?.lineSpacing ?: return
+        editSettings { it.withLineSpacing(limits.next(it.typography.lineSpacing, delta > 0)) }
+    }
+
+    fun stepSideMargin(delta: Int) {
+        editSettings { it.withMargin(SettingIds.MarginSides, it.pageLayout.marginsSides + delta) }
     }
 
     /** Dims PDFs and comics too, unlike the text settings. */

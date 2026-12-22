@@ -1,6 +1,8 @@
 package app.versoreader.shared.reader
 
 import androidx.lifecycle.viewModelScope
+import app.versoreader.shared.core.BookItem
+import app.versoreader.shared.core.LibrarySnapshot
 import app.versoreader.shared.core.AnnotationItem
 import app.versoreader.shared.core.AnnotationKind
 import app.versoreader.shared.core.AnnotationsSnapshot
@@ -2308,6 +2310,33 @@ class ReaderViewModelTest {
 
         viewModel.setAppScreenCovered(false)
         assertEquals(listOf(true, false), session.covered)
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun aBookThatLeavesTheLibraryUnderAnAppScreenClosesTheReader() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val viewModel = ReaderViewModel(core, FakePageDecoder(), FakeSharing())
+        val book = BookItem(
+            id = "book", title = "Dune", authors = "", series = "", seriesIndex = "",
+            seriesNumber = "", format = "epub", coverKey = null, available = true,
+        )
+        core.librarySnapshot.value = LibrarySnapshot(1, partial = false, cached = false, books = listOf(book))
+        open(core, viewModel)
+        advanceUntilIdle()
+
+        viewModel.setAppScreenCovered(true)
+        viewModel.setAppScreenCovered(false)
+        advanceUntilIdle()
+        assertTrue(viewModel.state.value.visible)
+
+        viewModel.setAppScreenCovered(true)
+        core.librarySnapshot.value =
+            LibrarySnapshot(2, partial = false, cached = false, books = listOf(book.copy(available = false)))
+        viewModel.setAppScreenCovered(false)
+        advanceUntilIdle()
+        assertFalse(viewModel.state.value.visible)
+        assertNull(viewModel.requestedBookId)
         viewModel.viewModelScope.cancel()
     }
 

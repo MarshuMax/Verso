@@ -554,6 +554,17 @@ class SettingsViewModelTest {
         assertNull(settings.state.value.page)
         assertEquals(SettingsOrigin(), settings.state.value.origin)
 
+        // App settings in the reader's More: the main page keeps the book through search.
+        settings.openRootFromReader()
+        settings.openSearch()
+        settings.openResult(SettingsTarget.Page(SettingsPage.Root))
+        assertEquals(SettingsOrigin(fromReader = true), settings.state.value.origin)
+        settings.openPage(SettingsPage.Reading)
+        settings.back()
+        assertEquals(listOf(SettingsPage.Root), settings.state.value.path)
+        settings.back()
+        assertNull(settings.state.value.page)
+
         // Opened from the app resets reader context.
         settings.openReading(fixed = true)
         settings.openRoot()
@@ -587,6 +598,13 @@ class SettingsViewModelTest {
         assertEquals(before + 3f, core.phoneSettings.typography.sizePt)
         assertEquals(before + 3f, settings.settings.value?.typography?.sizePt)
         assertEquals(before + 3f, reader.state.value.settings?.typography?.sizePt)
+
+        // The Aa sheet's side margin steps the same way, one saved value per tap.
+        val margin = core.phoneSettings.pageLayout.marginsSides
+        reader.stepSideMargin(1)
+        reader.stepSideMargin(1)
+        advanceUntilIdle()
+        assertEquals(margin + 2, core.phoneSettings.pageLayout.marginsSides)
 
         reader.viewModelScope.cancel()
         settings.viewModelScope.cancel()

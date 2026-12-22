@@ -337,6 +337,8 @@ fun VersoStepper(
     onStep: (Int) -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
+    /** Two short lines, the label over the value, for a stepper that shares its row. */
+    compact: Boolean = false,
 ) {
     val colors = MaterialTheme.colorScheme
     val spoken = valueText(value)
@@ -358,16 +360,26 @@ fun VersoStepper(
             ) {
                 Icon(VersoIcons.Minus, decreaseLabel)
             }
-            Text(
-                text = "$label · $value",
-                modifier = Modifier.weight(1f).padding(horizontal = 4.dp).semantics {
-                    stateDescription = spoken
-                },
-                style = MaterialTheme.typography.titleSmall,
-                textAlign = TextAlign.Center,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            if (compact) {
+                Column(
+                    Modifier.weight(1f).semantics(mergeDescendants = true) { stateDescription = spoken },
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Text(label, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(spoken, style = MaterialTheme.typography.titleSmall, maxLines = 1)
+                }
+            } else {
+                Text(
+                    text = "$label · $value",
+                    modifier = Modifier.weight(1f).padding(horizontal = 4.dp).semantics {
+                        stateDescription = spoken
+                    },
+                    style = MaterialTheme.typography.titleSmall,
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
             IconButton(
                 onClick = { onStep(1) },
                 modifier = Modifier.size(Layout.touchTarget),
@@ -395,6 +407,8 @@ fun VersoRange(
     onDragging: (Float) -> Unit = {},
     /** The slider left the screen mid-drag, so [onChange] won't come. */
     onDropped: () -> Unit = {},
+    /** Label, slider and value on one line, where height is short; no [hint]. */
+    compact: Boolean = false,
 ) {
     fun snap(raw: Float): Float {
         val clamped = raw.coerceIn(valueRange.start, valueRange.endInclusive)
@@ -407,23 +421,7 @@ fun VersoRange(
     val dropped by rememberUpdatedState(onDropped)
     DisposableEffect(Unit) { onDispose { if (dragging) dropped() } }
     val currentText = valueText(current)
-    Column(modifier.alpha(if (enabled) 1f else .5f)) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(Layout.gap),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            // The label wraps before it can squeeze the value off the line.
-            Text(text = label, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-            Text(
-                text = currentText,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-        if (hint != null) {
-            Text(hint, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
-        }
+    val slider: @Composable (Modifier) -> Unit = { sliderModifier ->
         Slider(
             value = current,
             onValueChange = {
@@ -442,7 +440,7 @@ fun VersoRange(
             steps = 0,
             enabled = enabled,
             // At either end the handle sits in the edge-swipe area.
-            modifier = Modifier.fillMaxWidth().height(Layout.touchTarget).excludeSystemGestures().semantics {
+            modifier = sliderModifier.height(Layout.touchTarget).excludeSystemGestures().semantics {
                 contentDescription = label
                 stateDescription = currentText
             },
@@ -454,6 +452,37 @@ fun VersoRange(
                 )
             },
         )
+    }
+    if (compact) {
+        Row(
+            modifier = modifier.fillMaxWidth().alpha(if (enabled) 1f else .5f),
+            horizontalArrangement = Arrangement.spacedBy(Layout.gap),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(label, style = MaterialTheme.typography.bodyMedium, maxLines = 1)
+            slider(Modifier.weight(1f))
+            Text(currentText, style = MaterialTheme.typography.bodyMedium, maxLines = 1)
+        }
+        return
+    }
+    Column(modifier.alpha(if (enabled) 1f else .5f)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(Layout.gap),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            // The label wraps before it can squeeze the value off the line.
+            Text(text = label, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+            Text(
+                text = currentText,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        if (hint != null) {
+            Text(hint, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+        }
+        slider(Modifier.fillMaxWidth())
     }
 }
 

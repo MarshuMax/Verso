@@ -144,6 +144,12 @@ data class ReaderActions(
     val onNextChapter: () -> Unit,
     val onReadingDirection: (ReadingDirection) -> Unit,
     val onAllReadingSettings: () -> Unit,
+    val onAppSettings: () -> Unit,
+    val onTypefaces: () -> Unit,
+    val onReadingTheme: () -> Unit,
+    val onFont: (String) -> Unit,
+    val onLineSpacingStep: (Int) -> Unit,
+    val onSideMarginStep: (Int) -> Unit,
     val onSearch: () -> Unit,
     val onSearchClose: () -> Unit,
     val onSearchSubmit: (String) -> Unit,
@@ -307,7 +313,7 @@ private fun ReaderScreenBody(
     var dragBrightness by remember { mutableStateOf<Int?>(null) }
     val brightness = dragBrightness ?: state.settings?.brightness ?: 100
     LaunchedEffect(state.sheet) {
-        if (state.sheet != ReaderSheet.Settings) dragBrightness = null
+        if (state.sheet != ReaderSheet.Settings && state.sheet != ReaderSheet.View) dragBrightness = null
     }
     val slideProgress = remember { Animatable(1f) }
     var dragOffset by remember { mutableFloatStateOf(0f) }
@@ -1142,11 +1148,20 @@ private fun ReaderScreenBody(
                 onContentsHideNotes = actions.onContentsHideNotes,
                 onGoToPage = actions.onGoToPage,
                 onGoToPercent = actions.onGoToPercent,
-                onThemeChange = actions.onThemeChange,
-                onFontSizeStep = actions.onFontSizeStep,
-                onBrightnessChange = actions.onBrightnessChange,
-                onBrightnessPreview = { value -> dragBrightness = value },
+                quick = QuickSheetActions(
+                    onThemeChange = actions.onThemeChange,
+                    onFontSizeStep = actions.onFontSizeStep,
+                    onLineSpacingStep = actions.onLineSpacingStep,
+                    onSideMarginStep = actions.onSideMarginStep,
+                    onFont = actions.onFont,
+                    onBrightnessChange = actions.onBrightnessChange,
+                    onBrightnessPreview = { value -> dragBrightness = value },
+                    onAllSettings = actions.onAllReadingSettings,
+                    onTypefaces = actions.onTypefaces,
+                    onReadingTheme = actions.onReadingTheme,
+                ),
                 onAllSettings = actions.onAllReadingSettings,
+                onAppSettings = actions.onAppSettings,
                 onFixedViewChange = actions.onFixedViewChange,
                 onFixedViewReset = actions.onFixedViewReset,
                 onOpenDirection = actions.onDirection,
