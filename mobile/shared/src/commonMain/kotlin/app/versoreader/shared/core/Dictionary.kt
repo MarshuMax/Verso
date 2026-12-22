@@ -31,6 +31,8 @@ data class LookupResult(
     val sets: List<LookupSet> = emptyList(),
     /** The group this lookup searched; null when it never reached one. */
     val group: LookupGroup? = null,
+    /** The book's language, when nothing was found and no dictionary for it is on. */
+    val missingLanguage: DictionaryLanguage? = null,
 )
 
 data class LookupSet(val id: String, val name: String)

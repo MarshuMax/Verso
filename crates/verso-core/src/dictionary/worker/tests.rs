@@ -191,7 +191,8 @@ fn definition(reply: &Reply) -> (Vec<&str>, Option<usize>) {
     (entries.iter().map(|e| e.headword.as_str()).collect(), base_forms.as_ref().map(|b| b.count))
 }
 fn lookup_book(f: &Fixture, query: &str, book_set: Option<&str>, language: &str) -> Reply {
-    let selection = Selection { book_set: book_set.map(str::to_owned), language: language.into() };
+    let selection =
+        Selection { book_set: book_set.map(str::to_owned), language: language.into(), ..Default::default() };
     let id = f.worker.lookup_in(query.into(), false, selection);
     loop {
         let reply = f.reply(id).0;

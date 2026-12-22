@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
@@ -28,6 +29,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -96,6 +98,7 @@ class DictionariesActions(
     val onSetEnabled: (String, Boolean) -> Unit,
     val onMove: (String, Int) -> Unit,
     val onSearchDownloads: (String) -> Unit,
+    val onClearDownloadLanguage: () -> Unit,
     val onNoticeShown: () -> Unit,
     /** The group the open book should look up in. */
     val onChooseBookSet: (String?) -> Unit,
@@ -188,6 +191,8 @@ fun DictionariesScreen(
                     modifier = Modifier.fillMaxWidth().weight(1f),
                     contentPadding = PaddingValues(start = gutter, end = gutter, bottom = 24.dp),
                 ) {
+                    // Opened to get one language: its downloads come first.
+                    if (state.downloadLanguage != null) downloads(state, actions)
                     val book = state.bookId
                     if (book != null) {
                         item(key = "book-group") {
@@ -231,17 +236,7 @@ fun DictionariesScreen(
                     item(key = "definitions") { DefinitionSettings(definitions, actions) }
                     item(key = "translation-header") { VersoSection(tr("dictionaries-translation")) }
                     item(key = "translation") { TranslationSettings(state, translation, actions) }
-                    item(key = "downloads-header") { VersoSection(tr("dictionaries-available")) }
-                    item(key = "downloads-search") {
-                        DownloadSearchField(state.downloadQuery, actions.onSearchDownloads)
-                    }
-                    catalogStatus(state, actions)
-                    state.downloads.forEach { group ->
-                        item(key = "category:" + group.category.name) { CategoryHeading(group.category) }
-                        items(group.packs, key = { "pack:" + it.pack.id }) { offered ->
-                            AvailableRow(offered.pack, offered.job, actions)
-                        }
-                    }
+                    if (state.downloadLanguage == null) downloads(state, actions)
                 }
             }
         }
@@ -405,6 +400,32 @@ private fun InstalledRow(
                 ) { Text(tr("dictionaries-update")) }
             }
             JobStatus(packId, entry.job, actions)
+        }
+    }
+}
+
+/** The catalog's packs that aren't installed, searched and maybe held to one language. */
+private fun LazyListScope.downloads(state: DictionariesUiState, actions: DictionariesActions) {
+    item(key = "downloads-header") { VersoSection(tr("dictionaries-available")) }
+    state.downloadLanguage?.let { language ->
+        item(key = "downloads-language") {
+            val clear = tr("dictionaries-filter-clear")
+            FilterChip(
+                selected = true,
+                onClick = actions.onClearDownloadLanguage,
+                label = { Text(language.name, maxLines = 1) },
+                trailingIcon = { Icon(VersoIcons.Close, contentDescription = clear, Modifier.size(18.dp)) },
+            )
+        }
+    }
+    item(key = "downloads-search") {
+        DownloadSearchField(state.downloadQuery, actions.onSearchDownloads)
+    }
+    catalogStatus(state, actions)
+    state.downloads.forEach { group ->
+        item(key = "category:" + group.category.name) { CategoryHeading(group.category) }
+        items(group.packs, key = { "pack:" + it.pack.id }) { offered ->
+            AvailableRow(offered.pack, offered.job, actions)
         }
     }
 }

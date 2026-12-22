@@ -2,7 +2,9 @@
 //! installed dictionaries, and typed conversion of their errors.
 
 use verso_core::device::Battery;
+use verso_core::dictionary::Dictionary;
 use verso_core::dictionary::downloads::{InstallError, Installed, NetworkError, Status, Step};
+use verso_core::dictionary::languages::{language_name, normalize_language, unexplained_language};
 use verso_core::dictionary::sets::{DEFAULT, EditError};
 use verso_core::dictionary::worker::{ChangeError, DeleteError, PrefsError, Reply};
 use verso_core::download::MIN_BATTERY;
@@ -10,6 +12,8 @@ use verso_core::net::FetchError;
 use verso_core::network::Unreached;
 use verso_update::Error as ReleaseError;
 use verso_update::{MAX_PACKS, Pack};
+
+use crate::online::OnlineLanguage;
 
 use super::lookup::{MAX_DETAIL_CHARS, MAX_ID_CHARS, MAX_NAME_CHARS, MAX_SETS, clip_chars, warnings_from_reply};
 use super::types::{
@@ -33,6 +37,48 @@ pub(super) fn installed_signature(installed: &Installed) -> Vec<(String, String)
     installed.packs.iter().take(MAX_PACKS).map(|p| (p.id.clone(), p.version.clone())).collect()
 }
 
+/// The downloaded pack a dictionary came from, when it did.
+fn pack_of<'a>(reply: &Reply, dictionary: &'a Dictionary) -> Option<&'a str> {
+    reply
+        .sources
+        .get(dictionary.source)
+        .filter(|source| source.downloads)
+        .and_then(|_| dictionary.relative.components().next())
+        .and_then(|part| part.as_os_str().to_str())
+}
+
+/// The language the card may say there is no dictionary for, after a lookup
+/// that found nothing in the sets it searched.
+pub(super) fn missing_language(
+    reply: &Reply,
+    book_language: &str,
+    query: &str,
+    status: &Status,
+) -> Option<OnlineLanguage> {
+    let on = |id: &str| {
+        reply
+            .sets
+            .iter()
+            .filter(|set| set.id == reply.active_set || reply.tried_first.as_ref() == Some(&set.id))
+            .any(|set| set.dictionaries.iter().any(|p| p.id == id && !p.disabled))
+    };
+    // Only Verso's downloads say what they explain, and a thesaurus doesn't.
+    let searched = reply.dictionaries.iter().filter(|d| on(&d.id)).filter_map(|d| {
+        match pack_of(reply, d).and_then(|id| status.installed.pack(id)) {
+            Some(pack) if pack.kind == "thesaurus" => None,
+            pack => Some(pack.map(|pack| pack.languages.from.as_str())),
+        }
+    });
+    let offered = |language: &str| {
+        status.catalog.as_ref().is_some_and(|catalog| {
+            catalog.packs.iter().any(|p| p.kind != "thesaurus" && normalize_language(&p.languages.from) == language)
+        })
+    };
+    let code = unexplained_language(book_language, query, searched, offered)?;
+    let name = language_name(&code).into();
+    Some(OnlineLanguage { code, name })
+}
+
 pub(super) fn manage_reply_parts(
     reply: &Reply,
 ) -> (Vec<InstalledDictionary>, Vec<DictionarySet>, Vec<DictionaryWarning>) {
@@ -41,13 +87,7 @@ pub(super) fn manage_reply_parts(
         .iter()
         .take(MAX_DICTIONARIES)
         .map(|dictionary| {
-            let pack_id = reply
-                .sources
-                .get(dictionary.source)
-                .filter(|source| source.downloads)
-                .and_then(|_| dictionary.relative.components().next())
-                .and_then(|part| part.as_os_str().to_str())
-                .map(|id| clip_chars(id, MAX_ID_CHARS));
+            let pack_id = pack_of(reply, dictionary).map(|id| clip_chars(id, MAX_ID_CHARS));
             InstalledDictionary {
                 id: clip_chars(&dictionary.id, MAX_DICTIONARY_ID_CHARS),
                 name: clip_chars(&dictionary.name, MAX_NAME_CHARS),

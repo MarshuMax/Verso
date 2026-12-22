@@ -1,10 +1,13 @@
 //! Searching the enabled dictionaries for a lookup session and rendering
 //! its first match: `Inner::lookup_session` and the helpers it alone drives.
 
-use super::super::{ContextWindow, Hits, Probe, forms, sets::Selection};
+use super::super::{
+    ContextWindow, Hits, Probe, forms,
+    sets::{DEFAULT, Selection},
+};
 #[cfg(test)]
 use super::Mailbox;
-use super::{BaseForms, FailedQuery, Inner, Match, PROGRESS_DELAY, Reply, Request, Session, State, publish};
+use super::{BaseForms, FailedQuery, Inner, Match, PROGRESS_DELAY, Reply, Request, SecondTry, Session, State, publish};
 #[cfg(test)]
 use crate::device::Waker;
 #[cfg(test)]
@@ -24,14 +27,18 @@ impl Inner {
     /// word (`ContextWindow::split_span`), then `ContextWindow::spans`,
     /// longest first, both answered from one memo per dictionary; then the
     /// query alone with base forms and parts.
+    ///
+    /// With `second.again`, a search without any match publishes no final
+    /// reply and returns true, for the caller to search Default next.
     pub(super) fn lookup_session(
         &mut self,
         request: &Request,
         query: &str,
         book_language: &str,
         context: Option<&ContextWindow>,
+        second: SecondTry,
         current: &impl Fn() -> bool,
-    ) {
+    ) -> bool {
         use std::{cell::RefCell, time::Instant};
         let started = Instant::now();
         let languages = self.preferences.set(&self.active_set).form_languages(book_language, query);
@@ -61,7 +68,12 @@ impl Inner {
             State::NoResult
         };
         // Built once; the loop updates only the fields a search changes.
-        let snapshot = RefCell::new(Reply { complete: false, ..self.reply(request.id, None, Some(state)) });
+        let first = Reply {
+            complete: false,
+            tried_first: second.earlier.map(str::to_owned),
+            ..self.reply(request.id, None, Some(state))
+        };
+        let snapshot = RefCell::new(first);
         let matches =
             || request.mailbox.session.lock().unwrap().as_ref().map(|s| s.matches.clone()).unwrap_or_default();
         // (selected, preparing) as last published.
@@ -102,7 +114,7 @@ impl Inner {
                 };
                 for id in pass {
                     if !progress() {
-                        return;
+                        return false;
                     }
                     let preparing = || snapshot.borrow_mut().preparing = Some(id.clone());
                     // Opened once; `probes` is borrowed alone so word forms stay usable.
@@ -165,7 +177,7 @@ impl Inner {
                     });
                     snapshot.borrow_mut().preparing = None;
                     if !current() {
-                        return;
+                        return false;
                     }
                     let mut first_definition = false;
                     match outcome {
@@ -199,7 +211,7 @@ impl Inner {
                                         Err(error) if current() => {
                                             self.read_error(&id, &matched.query, &languages, parts, error)
                                         }
-                                        Err(_) => return,
+                                        Err(_) => return false,
                                     }
                                 }
                                 if let Some(session) = request.mailbox.session.lock().unwrap().as_mut() {
@@ -215,13 +227,22 @@ impl Inner {
                         d.error = error;
                     }
                     if first_definition && !publish_snapshot(true) {
-                        return;
+                        return false;
                     }
                 }
             }
         }
         if !current() {
-            return;
+            return false;
+        }
+        // With nothing on in Default this answer stays: "all turned off" would hide the miss.
+        let default_on = || {
+            let on = &self.preferences.set(DEFAULT).dictionaries;
+            on.iter().any(|p| !p.disabled && self.catalog.dictionaries.iter().any(|d| d.id == p.id))
+        };
+        if second.again && !any_match() && default_on() {
+            log::debug!("dictionary search: nothing in set {}, trying the main list", self.active_set);
+            return true;
         }
         let mut reply = snapshot.into_inner();
         reply.complete = true;
@@ -236,6 +257,7 @@ impl Inner {
         }
         self.log_lookup(query, &reply, started.elapsed());
         publish(request, reply, current);
+        false
     }
     /// Opens (building if needed) the index of every dictionary that some
     /// set searches, the word-form packs, and the Hunspell dictionary the
@@ -299,7 +321,7 @@ impl Inner {
             waker: Waker::new(|| {}),
         });
         let request = Request { id: 0, mailbox: mailbox.clone(), revision: 0 };
-        self.lookup_session(&request, query, language, None, current);
+        self.lookup_session(&request, query, language, None, SecondTry::default(), current);
         let Some(reply) = mailbox.result.lock().unwrap().take() else { return (None, State::NoResult) };
         (reply.selected, reply.state.unwrap())
     }

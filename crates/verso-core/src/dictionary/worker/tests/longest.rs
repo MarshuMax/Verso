@@ -19,7 +19,7 @@ fn window(units: &[&str], separator: &str, anchor: usize) -> ContextWindow {
     context
 }
 fn lookup_window(f: &Fixture, context: ContextWindow, language: &str) -> Reply {
-    lookup_window_in(f, context, Selection { book_set: None, language: language.into() })
+    lookup_window_in(f, context, Selection { language: language.into(), ..Default::default() })
 }
 fn lookup_window_in(f: &Fixture, context: ContextWindow, selection: Selection) -> Reply {
     let query = context.text[context.units[context.anchor].clone()].to_owned();
@@ -93,7 +93,7 @@ fn unspaced_scripts_and_vietnamese_match_the_longest_span_covering_the_tapped_un
     edit(&f.worker, Edit::Create { id: "mixed".into(), name: "mixed".into() });
     edit(&f.worker, Edit::Languages { set: "mixed".into(), languages: vec!["en".into(), "vi".into()] });
     edit(&f.worker, Edit::Disabled { set: "mixed".into(), dictionary: "a.ifo".into(), disabled: false });
-    let selection = Selection { book_set: Some("mixed".into()), language: "vi".into() };
+    let selection = Selection { book_set: Some("mixed".into()), language: "vi".into(), ..Default::default() };
     let reply = lookup_window_in(&f, window(&vietnamese, " ", 2), selection);
     assert_eq!(matched(&reply), vec![("sinh viên", Some(1..3))]);
 }

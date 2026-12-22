@@ -544,7 +544,7 @@ fn cancellation_at_any_point_marks_no_errors() {
             waker: Waker::new(|| {}),
         });
         let request = Request { id: 0, mailbox: mailbox.clone(), revision: 0 };
-        inner.lookup_session(&request, &query, "zh", Some(&context), &current);
+        inner.lookup_session(&request, &query, "zh", Some(&context), SecondTry::default(), &current);
         if checks.get() <= n {
             break;
         }

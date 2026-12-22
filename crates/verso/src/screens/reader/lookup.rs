@@ -19,6 +19,7 @@ impl Reader {
     ) -> verso_core::dictionary::sets::Selection {
         verso_core::dictionary::sets::Selection {
             book_set: state.dictionary_set.clone(),
+            second_try: false,
             language: self.book_language(),
         }
     }

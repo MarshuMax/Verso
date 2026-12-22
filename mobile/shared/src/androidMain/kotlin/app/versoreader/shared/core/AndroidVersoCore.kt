@@ -2025,6 +2025,7 @@ private fun RustLookupResult.toModel() = LookupResult(
     group = group?.let { group ->
         LookupGroup(group.setId, group.language?.let { DictionaryLanguage(it.code, it.name) })
     },
+    missingLanguage = missingLanguage?.let { DictionaryLanguage(it.code, it.name) },
 )
 
 private fun RustLookupState.toModel() = when (this) {

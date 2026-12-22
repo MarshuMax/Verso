@@ -148,7 +148,7 @@ impl Dictionary {
             state.prepared_book_set = book_set.clone();
             state.prepared_language = Some(language.clone());
         }
-        self.lookup.prepare(Selection { book_set, language });
+        self.lookup.prepare(Selection { book_set, language, second_try: true });
     }
 
     #[cfg(test)]
@@ -196,6 +196,7 @@ impl Dictionary {
         let selection = Selection {
             book_set: state.prepared_book_set.clone(),
             language: language.unwrap_or_else(|| state.prepared_language.clone().unwrap_or_default()),
+            second_try: true,
         };
         let core_id = self.lookup.lookup_context(query.clone(), false, selection.clone(), context.clone());
         let revision = self.lookup.revision();
@@ -334,7 +335,15 @@ impl Dictionary {
                     // The lookup stays active after it completes: `show` opens
                     // another match in the same core session and answers with the
                     // same core id.
-                    let result = lookup::result_from_reply(request_id, query, &language, &reply);
+                    let mut result = lookup::result_from_reply(request_id, query, &language, &reply);
+                    let missed = matches!(
+                        result.state,
+                        LookupState::NotFound | LookupState::NoDictionaries | LookupState::Disabled
+                    );
+                    if missed && result.complete {
+                        let status = self.downloads.status();
+                        result.missing_language = packs::missing_language(&reply, &language, &result.query, &status);
+                    }
                     events.push(DictionaryEvent::Lookup { result });
                 }
             }

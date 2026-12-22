@@ -101,6 +101,9 @@ pub struct LookupResult {
     pub sets: Vec<LookupSet>,
     /// The group this lookup searched; None for a query refused before it.
     pub group: Option<LookupGroup>,
+    /// Set when nothing was found and the card may say there is no dictionary
+    /// for this language, the book's.
+    pub missing_language: Option<OnlineLanguage>,
     pub warnings: Vec<DictionaryWarning>,
     pub error: Option<LookupError>,
 }

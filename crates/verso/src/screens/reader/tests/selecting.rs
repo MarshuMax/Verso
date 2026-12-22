@@ -1054,7 +1054,8 @@ fn a_retained_reader_rediscovers_after_dictionary_folders_change() -> anyhow::Re
     store.save_book("book", &state)?;
     assert_eq!(lookup(&mut r, &mut cx).active_set, verso_core::dictionary::sets::DEFAULT);
     // A recreated client still resolves the persisted book choice.
-    let selection = Selection { book_set: store.book("book").dictionary_set, language: "en".into() };
+    let selection =
+        Selection { book_set: store.book("book").dictionary_set, language: "en".into(), ..Default::default() };
     let reply = wait(&settings, settings.lookup_in("Hello".into(), false, selection));
     assert_eq!(reply.active_set, verso_core::dictionary::sets::DEFAULT);
     drop(r);

@@ -51,6 +51,9 @@ impl Default for Preferences {
 pub struct Selection {
     pub book_set: Option<String>,
     pub language: String,
+    /// Search Default too when a set a language chose has nothing. Only the
+    /// phone asks: the other apps' results stay as they are.
+    pub second_try: bool,
 }
 
 /// Every edit is ordered with lookups and saved before the next command.
@@ -248,6 +251,11 @@ impl Preferences {
             .iter()
             .find(|s| s.languages.iter().any(|l| language_scripts(l).contains(&script)))
             .unwrap_or_else(|| self.set(DEFAULT))
+    }
+    /// Whether Default follows `chosen` when that has no match: only when a
+    /// language picked it, not the reader's own choice for the book.
+    pub fn tries_default_after(&self, selection: &Selection, chosen: &str) -> bool {
+        selection.second_try && chosen != DEFAULT && selection.book_set.as_deref() != Some(chosen)
     }
     pub fn edit(&mut self, edit: Edit) -> Result<(), EditError> {
         match edit {
@@ -482,7 +490,11 @@ mod tests {
         language_set(&mut p, "unknown", &["zz"]);
         language_set(&mut p, "mixed", &["en", "ru"]);
         // Restore the single-language assignments after checking multilingual sets.
-        assert_eq!(p.choose(&Selection { book_set: Some("mixed".into()), language: "".into() }, "слово").id, "mixed");
+        assert_eq!(
+            p.choose(&Selection { book_set: Some("mixed".into()), language: "".into(), ..Default::default() }, "слово")
+                .id,
+            "mixed"
+        );
         p.edit(Edit::Languages { set: "english".into(), languages: vec!["en".into()] }).unwrap();
         p.edit(Edit::Languages { set: "russian".into(), languages: vec!["ru".into()] }).unwrap();
         for (book, language, word, expected, used) in [
@@ -504,16 +516,42 @@ mod tests {
             // A script outside the table keeps the chosen set.
             (Some("english"), "en", "བོད", "english", Some("en")),
         ] {
-            let selection = Selection { book_set: book.map(str::to_owned), language: language.into() };
+            let selection =
+                Selection { book_set: book.map(str::to_owned), language: language.into(), ..Default::default() };
             let set = p.choose(&selection, word);
             assert_eq!(set.id, expected, "{selection:?} {word}");
             assert_eq!(set.language_for(&selection.language, word), used, "{selection:?} {word}");
         }
         p.edit(Edit::Delete { set: "russian".into() }).unwrap();
         assert_eq!(
-            p.choose(&Selection { book_set: Some("english".into()), language: "en".into() }, "слово").id,
+            p.choose(
+                &Selection { book_set: Some("english".into()), language: "en".into(), ..Default::default() },
+                "слово"
+            )
+            .id,
             DEFAULT
         );
+    }
+    #[test]
+    fn default_is_tried_after_a_set_a_language_chose() {
+        let mut p = Preferences::default();
+        language_set(&mut p, "english", &["en"]);
+        language_set(&mut p, "russian", &["ru"]);
+        for (book, language, word, asked, expected) in [
+            (None, "ru", "слово", true, true),
+            // The word's script chose the set, also over the one picked by hand.
+            (None, "en", "слово", true, true),
+            (Some("english"), "en", "слово", true, true),
+            (Some("english"), "ru", "word", true, false),
+            (Some("russian"), "ru", "слово", true, false),
+            (None, "xx", "word", true, false),
+            (None, "ru", "слово", false, false),
+        ] {
+            let selection =
+                Selection { book_set: book.map(str::to_owned), language: language.into(), second_try: asked };
+            let chosen = p.choose(&selection, word).id.clone();
+            assert_eq!(p.tries_default_after(&selection, &chosen), expected, "{selection:?} {word}");
+        }
     }
     #[test]
     fn form_languages_follow_the_set_then_book_and_script() {

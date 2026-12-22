@@ -52,6 +52,7 @@ pub(super) fn refused(request_id: u64, query: &str, state: LookupState, error: O
         matches: Vec::new(),
         sets: Vec::new(),
         group: None,
+        missing_language: None,
         warnings: Vec::new(),
         error,
     }
@@ -108,6 +109,7 @@ pub(super) fn result_from_reply(request_id: u64, query: String, book_language: &
         matches,
         sets,
         group,
+        missing_language: None,
         warnings,
         error,
     }

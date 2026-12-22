@@ -9,7 +9,7 @@ fn hunspell(f: &Fixture, name: &str) {
 }
 /// A complete lookup from `client` in a book of `language`.
 fn lookup_client(client: &Worker, query: &str, language: &str) -> Reply {
-    let id = client.lookup_in(query.into(), false, Selection { book_set: None, language: language.into() });
+    let id = client.lookup_in(query.into(), false, Selection { language: language.into(), ..Default::default() });
     loop {
         let reply = wait_client(client, id);
         if reply.complete {
@@ -125,8 +125,11 @@ fn prepare_warms_the_book_languages_hunspell_dictionary() {
     hunspell(&f, "fr_FR");
     install(&f.join("dictionaries/a.ifo"), "A", "Haus");
     let mut inner = inner(&f);
-    let book =
-        |set: Option<&str>, language: &str| Selection { book_set: set.map(str::to_owned), language: language.into() };
+    let book = |set: Option<&str>, language: &str| Selection {
+        book_set: set.map(str::to_owned),
+        language: language.into(),
+        ..Default::default()
+    };
     inner.prepare(&book(None, "deu-DE"), &|| false);
     assert_eq!(inner.word_forms.open_language(), None, "cancelled");
     for language in ["en", "ru", "it", ""] {

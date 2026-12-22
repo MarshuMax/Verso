@@ -142,7 +142,7 @@ fn settings_edits_apply_to_retained_reader_client_and_are_durable_before_reply()
     assert_eq!(reply.sets[0].name, "English books");
     let persisted: Preferences = serde_json::from_slice(&fs::read(f.store.dictionary_preferences()).unwrap()).unwrap();
     assert_eq!(persisted.sets, reply.sets);
-    let selection = Selection { book_set: Some("english".into()), language: "ru".into() };
+    let selection = Selection { book_set: Some("english".into()), language: "ru".into(), ..Default::default() };
     let lookup = || f.reply(f.worker.lookup_in("word".into(), false, selection.clone())).0;
     assert_eq!(lookup().selected.as_deref(), Some("b.ifo"));
     edit(&settings, Edit::Disabled { set: "english".into(), dictionary: "b.ifo".into(), disabled: true });
@@ -382,4 +382,41 @@ fn sessions_count_index_hits_without_reading_other_definitions() {
     let reply = f.lookup("absent");
     assert_eq!(reply.matches.len(), 1);
     assert_eq!(reply.matches[0].dictionary, "c.ifo");
+}
+
+#[test]
+fn a_miss_in_a_language_set_tries_the_main_list_when_asked() {
+    let f = Fixture::new();
+    install_entries(&f.join("dictionaries/a.ifo"), "A", &[("кошка", "cat")], &[]);
+    install_entries(&f.join("dictionaries/b.ifo"), "B", &[("книга", "book")], &[]);
+    f.catalog();
+    set(&f.worker, "russian", "ru", "b.ifo");
+    let lookup = |query: &str, book_set: Option<&str>, second_try| {
+        let selection = Selection { book_set: book_set.map(str::to_owned), language: "ru".into(), second_try };
+        let id = f.worker.lookup_in(query.into(), false, selection);
+        loop {
+            // The first complete reply is the answer: no miss is shown before Default's.
+            let reply = f.reply(id).0;
+            if reply.complete {
+                let found = matches!(reply.state, Some(State::Definition { .. }));
+                return (reply.active_set.clone(), reply.tried_first.clone(), found);
+            }
+        }
+    };
+    let main = |found| (DEFAULT.to_owned(), Some("russian".to_owned()), found);
+    let alone = |found| ("russian".to_owned(), None, found);
+    assert_eq!(lookup("книга", None, true), alone(true));
+    assert_eq!(lookup("кошка", None, true), main(true));
+    assert_eq!(lookup("собака", None, true), main(false));
+    assert_eq!(lookup("кошка", Some("russian"), true), alone(false));
+    assert_eq!(lookup("кошка", None, false), alone(false));
+    let turn = |set: &str, dictionary: &str, disabled| {
+        edit(&f.worker, Edit::Disabled { set: set.into(), dictionary: dictionary.into(), disabled });
+    };
+    turn("russian", "b.ifo", true);
+    assert_eq!(lookup("кошка", None, true), main(true));
+    turn("russian", "b.ifo", false);
+    turn(DEFAULT, "a.ifo", true);
+    turn(DEFAULT, "b.ifo", true);
+    assert_eq!(lookup("кошка", None, true), alone(false), "a main list with nothing on isn't tried");
 }

@@ -278,7 +278,8 @@ fn an_installed_pack_shows_up_and_lookups_use_it_without_restart() {
     let store = Store::at(root.path().to_path_buf());
     let key = TestKey::new();
     let (pack, archive) = pack_archive("de-test", "German test", "de", "1111111111111111", "Hund", "dog");
-    let server = server_with_pack(&key, &pack, &archive);
+    let (french, french_archive) = pack_archive("fr-test", "French test", "fr", "1111111111111111", "chien", "dog");
+    let server = server_with_packs(&key, &[(&pack, &archive), (&french, &french_archive)]);
     let source = Source { url: server.url("/dictionary-catalog.json"), keys: vec![key.public()] };
     let waker = TestWaker::new();
     let dictionary = Dictionary::open(store, crate::app::app_version().unwrap(), source, waker).unwrap();
@@ -350,6 +351,18 @@ fn an_installed_pack_shows_up_and_lookups_use_it_without_restart() {
     assert_eq!(definition.name, "German test");
     assert_eq!(definition.entries[0].headword, "Hund");
     assert!(definition.entries[0].blocks.iter().any(|b| b.text.contains("dog")));
+
+    // A miss names the book's language only while nothing on explains it.
+    for (language, missing) in [("fr", Some("French")), ("de", None)] {
+        let request = dictionary.lookup("Katze".into(), Some(language.into())).unwrap();
+        let events = wait_dictionary(
+            &dictionary,
+            |event| matches!(event, DictionaryEvent::Lookup { result } if result.request_id == request && result.complete),
+        );
+        let result = complete_lookup(&events, request).unwrap();
+        assert_eq!(result.state, LookupState::NotFound);
+        assert_eq!(result.missing_language.map(|l| l.name).as_deref(), missing, "{language}");
+    }
 }
 
 #[test]

@@ -521,6 +521,10 @@ fun App(
                                     readerViewModel.manageDictionaries()
                                     dictionariesViewModel.open()
                                 },
+                                onGetDictionaries = { language ->
+                                    readerViewModel.manageDictionaries()
+                                    dictionariesViewModel.open(language)
+                                },
                                 onClose = readerViewModel::dismissLookup,
                                 onTab = { readerViewModel.showLookupTab(it, language.effective) },
                                 wikipedia = WikipediaActions(
@@ -804,6 +808,7 @@ fun App(
                                         onSetEnabled = dictionariesViewModel::setEnabled,
                                         onMove = dictionariesViewModel::moveDictionary,
                                         onSearchDownloads = dictionariesViewModel::searchDownloads,
+                                        onClearDownloadLanguage = dictionariesViewModel::clearDownloadLanguage,
                                         onNoticeShown = dictionariesViewModel::noticeShown,
                                         onChooseBookSet = dictionariesViewModel::chooseBookSet,
                                         onOpenGroup = dictionariesViewModel::openGroupEditor,

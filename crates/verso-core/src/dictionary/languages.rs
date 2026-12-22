@@ -245,6 +245,22 @@ pub fn language_name(code: &str) -> &str {
     find(code).map_or(code, |l| l.name)
 }
 
+/// The book's language, when the card may say there is no dictionary for it:
+/// the word is written in its script, the catalog offers one (`offered`), and
+/// no dictionary that was searched explains it or may (`searched` gives each
+/// one's language, None where unknown).
+pub fn unexplained_language<'a>(
+    book_language: &str,
+    query: &str,
+    searched: impl IntoIterator<Item = Option<&'a str>>,
+    mut offered: impl FnMut(&str) -> bool,
+) -> Option<String> {
+    let language = normalize_language(book_language);
+    let fits = word_script(query).is_some_and(|script| language_scripts(&language).contains(&script));
+    let explained = searched.into_iter().any(|from| from.is_none_or(|from| normalize_language(from) == language));
+    (fits && !explained && offered(&language)).then_some(language)
+}
+
 /// The script of every letter in `query`; None for no letters, mixed
 /// scripts or a script outside the table.
 pub fn word_script(query: &str) -> Option<Script> {
@@ -301,6 +317,26 @@ mod tests {
             }
         }
         assert!(LANGUAGES.windows(2).all(|w| w[0].name < w[1].name), "sorted by name");
+    }
+    #[test]
+    fn a_missing_dictionary_is_named_only_when_sure() {
+        for (book, word, searched, offered, expected) in [
+            // Nothing on, or nothing installed, or only other languages.
+            ("ru", "слово", vec![], true, Some("ru")),
+            ("rus-RU", "слово", vec![Some("en"), Some("de")], true, Some("ru")),
+            // One explains it, one may, the catalog has none.
+            ("ru", "слово", vec![Some("en"), Some("rus")], true, None),
+            ("ru", "слово", vec![Some("en"), None], true, None),
+            ("ru", "слово", vec![], false, None),
+            // The book's language is unknown, or the word isn't written in it.
+            ("", "слово", vec![], true, None),
+            ("xx", "слово", vec![], true, None),
+            ("ru", "word", vec![], true, None),
+            ("ru", "123", vec![], true, None),
+        ] {
+            let named = unexplained_language(book, word, searched.clone(), |_| offered);
+            assert_eq!(named.as_deref(), expected, "{book} {word} {searched:?} {offered}");
+        }
     }
     #[test]
     fn every_whatlang_language_has_a_script_and_a_name() {

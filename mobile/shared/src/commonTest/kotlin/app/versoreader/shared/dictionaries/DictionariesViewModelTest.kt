@@ -1,6 +1,7 @@
 package app.versoreader.shared.dictionaries
 
 import androidx.lifecycle.viewModelScope
+import app.versoreader.shared.core.DictionaryLanguage
 import app.versoreader.shared.core.BatteryReading
 import app.versoreader.shared.core.DeepLKeyResult
 import app.versoreader.shared.core.DeepLTier
@@ -167,9 +168,9 @@ class DictionariesViewModelTest {
         core.packs.value = snapshot(
             catalog = listOf(
                 pack("en-wordnet", category = PackCategory.EnglishExplanations, name = "English (WordNet)"),
-                pack("de-en", category = PackCategory.ToEnglish, name = "German–English"),
+                pack("de-en", category = PackCategory.ToEnglish, name = "German–English").copy(languageFrom = "de"),
                 pack("en-moby", category = PackCategory.Thesaurus, name = "English thesaurus"),
-                pack("de-de", category = PackCategory.Monolingual, name = "German (German)"),
+                pack("de-de", category = PackCategory.Monolingual, name = "German (German)").copy(languageFrom = "de"),
             ),
         )
         viewModel.open()
@@ -194,6 +195,16 @@ class DictionariesViewModelTest {
         assertEquals(listOf(PackCategory.Thesaurus), viewModel.state.value.downloads.map { it.category })
         viewModel.searchDownloads("nothing matches")
         assertTrue(viewModel.state.value.downloads.isEmpty())
+
+        // Opened for one language, by its code: the English packs' names and text don't count.
+        viewModel.open(DictionaryLanguage("de", "German"))
+        advanceUntilIdle()
+        val offered = { viewModel.state.value.downloads.flatMap { group -> group.packs.map { it.pack.id } } }
+        assertEquals(listOf("de-en", "de-de"), offered())
+        viewModel.searchDownloads("english")
+        assertEquals(listOf("de-en"), offered())
+        viewModel.clearDownloadLanguage()
+        assertEquals(listOf("en-wordnet", "de-en", "en-moby"), offered())
         viewModel.viewModelScope.cancel()
     }
 

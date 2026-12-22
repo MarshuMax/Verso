@@ -98,6 +98,8 @@ data class DictionariesUiState(
     val languages: List<DictionaryLanguage> = emptyList(),
     /** What the download search is looking for; empty shows everything offered. */
     val downloadQuery: String = "",
+    /** The one language the page was opened to get; null offers every one. */
+    val downloadLanguage: DictionaryLanguage? = null,
     /** The offered packs the search asks for, grouped by category. */
     val downloads: List<DownloadGroup> = emptyList(),
     /** The open book this choice is for; null when no book is open. */
@@ -148,15 +150,19 @@ class DictionariesViewModel(
         }
     }
 
-    /** Shows the screen and loads the catalog, the installed dictionaries and the book's choice. */
-    fun open() {
+    /**
+     * Shows the screen and loads the catalog, the installed dictionaries and the book's choice.
+     * [language] offers only the downloads that explain it.
+     */
+    fun open(language: DictionaryLanguage? = null) {
         // A fresh view starts unfiltered, like the prototype's page.
         _state.update {
             it.copy(
                 visible = true,
                 editingGroupId = null,
                 downloadQuery = "",
-                downloads = downloadsFor(it.available, ""),
+                downloadLanguage = language,
+                downloads = downloadsFor(it.available, "", language),
             )
         }
         viewModelScope.launch {
@@ -256,7 +262,16 @@ class DictionariesViewModel(
 
     /** What the download search looks for; an empty query shows everything offered. */
     fun searchDownloads(query: String) {
-        _state.update { it.copy(downloadQuery = query, downloads = downloadsFor(it.available, query)) }
+        _state.update {
+            it.copy(downloadQuery = query, downloads = downloadsFor(it.available, query, it.downloadLanguage))
+        }
+    }
+
+    /** Back to every language's downloads. */
+    fun clearDownloadLanguage() {
+        _state.update {
+            it.copy(downloadLanguage = null, downloads = downloadsFor(it.available, it.downloadQuery, null))
+        }
     }
 
     /** Chooses the open book's dictionary group, or null to let its language decide. */
@@ -432,7 +447,7 @@ class DictionariesViewModel(
             installed = entries.map { it.copy(usedBy = usedBy[it.dictionaryId].orEmpty()) },
             available = offered,
             groups = groups,
-            downloads = downloadsFor(offered, previous.downloadQuery),
+            downloads = downloadsFor(offered, previous.downloadQuery, previous.downloadLanguage),
             bookSetId = if (known) previous.bookSetId?.takeIf { id -> sets.any { it.id == id } } else previous.bookSetId,
             editingGroupId =
                 if (known) previous.editingGroupId?.takeIf { id -> sets.any { it.id == id } }
@@ -465,9 +480,16 @@ class DictionariesViewModel(
     )
 
     /** The offered packs the query asks for, grouped by category in a fixed order. */
-    private fun downloadsFor(offered: List<AvailablePack>, query: String): List<DownloadGroup> {
+    private fun downloadsFor(
+        offered: List<AvailablePack>,
+        query: String,
+        language: DictionaryLanguage?,
+    ): List<DownloadGroup> {
         val needle = query.trim().lowercase()
-        val matching = offered.filter { needle.isEmpty() || it.pack.matches(needle) }
+        // By code: "ru" is part of many descriptions.
+        val matching = offered.filter {
+            (language == null || it.pack.languageFrom == language.code) && (needle.isEmpty() || it.pack.matches(needle))
+        }
         return CATEGORY_ORDER.mapNotNull { category ->
             matching.filter { it.pack.category == category }.takeIf { it.isNotEmpty() }?.let { DownloadGroup(category, it) }
         }

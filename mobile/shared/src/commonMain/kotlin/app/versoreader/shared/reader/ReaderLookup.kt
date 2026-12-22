@@ -11,11 +11,9 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -56,7 +54,6 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -82,6 +79,7 @@ import androidx.compose.ui.text.withLink
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.versoreader.shared.core.DefinitionPosition
+import app.versoreader.shared.core.DictionaryLanguage
 import app.versoreader.shared.core.HighlightColor
 import app.versoreader.shared.core.LookupBlock
 import app.versoreader.shared.core.LookupBlockKind
@@ -174,12 +172,13 @@ data class ReaderLookupUi(
     fun restored(): ReaderLookupUi = copy(visits = visits.take(1), editing = false, draft = null)
 
     /**
-     * One Back: out of the field, to the entry before, to the normal height;
+     * One Back: to the entry before, to the normal height;
      * null closes the card. Another tab goes through its own history first.
      */
     fun back(): ReaderLookupUi? = when {
-        editing -> copy(editing = false, draft = null)
-        tab == LookupTool.Dictionary && visits.size > 1 -> copy(visits = visits.dropLast(1))
+        // The system's Back closed the keyboard, so an open field doesn't take one of its own.
+        tab == LookupTool.Dictionary && visits.size > 1 ->
+            copy(visits = visits.dropLast(1), editing = false, draft = null)
         full -> copy(full = false)
         else -> null
     }
@@ -221,6 +220,8 @@ class LookupActions(
     val onFull: (Boolean) -> Unit,
     val onGroup: (String?) -> Unit,
     val onOpenDictionaries: () -> Unit,
+    /** Opens them on the downloads for one language. */
+    val onGetDictionaries: (DictionaryLanguage) -> Unit,
     val onClose: () -> Unit,
     val onTab: (LookupTool) -> Unit,
     val wikipedia: WikipediaActions,
@@ -293,13 +294,12 @@ private fun LookupDefinition(lookup: ReaderLookupUi, list: LazyListState, large:
         if (lookup.editing) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 // An answer still on its way can turn the word into a phrase; what is being typed stays.
-                val opened = rememberSaveable { lookup.query }
+                val opened = rememberSaveable { lookup.draft ?: lookup.query }
                 LookupField(opened, actions.onLookup, actions.onDraft, Modifier.weight(1f), focused = true)
                 IconButton(onClick = { actions.onEdit(false) }) {
                     Icon(VersoIcons.Close, contentDescription = tr("common-cancel"))
                 }
             }
-            CloseWithKeyboard { actions.onEdit(false) }
         } else {
             LookupHeader(lookup, actions)
         }
@@ -326,6 +326,7 @@ private fun LookupDefinition(lookup: ReaderLookupUi, list: LazyListState, large:
                 actions.onLookup,
                 // At the full height the row below opens them.
                 actions.onOpenDictionaries.takeUnless { lookup.full },
+                actions.onGetDictionaries,
             )
             if (lookup.full) {
                 // With only the main list there is nothing to choose.
@@ -385,23 +386,6 @@ private fun bookGroupHint(chosenId: String?, sets: List<LookupSet>, used: Lookup
     val name = groupName(chosen.id, chosen.name)
     if (searched == null || used?.setId == chosen.id) return name
     return tr("dictionaries-group-this-word", mapOf("group" to isolateBidi(name), "used" to searched))
-}
-
-/** Android's Back hides the keyboard itself, so the field it was for closes with it. */
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun CloseWithKeyboard(onClose: () -> Unit) {
-    val keyboard = WindowInsets.isImeVisible
-    // Leaving the app hides it too, and the reader comes back to the field.
-    val inFront = LocalWindowInfo.current.isWindowFocused
-    var shown by remember { mutableStateOf(false) }
-    LaunchedEffect(keyboard, inFront) {
-        when {
-            !inFront -> shown = false
-            keyboard -> shown = true
-            shown -> onClose()
-        }
-    }
 }
 
 /** A chip for each dictionary that has the word. */
@@ -634,6 +618,7 @@ internal fun LazyListScope.lookupItems(
     style: TextStyle,
     onLookup: (String) -> Unit,
     onOpenDictionaries: (() -> Unit)?,
+    onGetDictionaries: (DictionaryLanguage) -> Unit,
 ) {
     val result = lookup.result
     if (result == null) {
@@ -651,14 +636,8 @@ internal fun LazyListScope.lookupItems(
                     ?: tr("lookup-searching"),
             )
         }
-        LookupState.NotFound -> item {
-            LookupMessage(tr("lookup-not-found", mapOf("query" to isolateBidi(result.query))))
-        }
-        LookupState.NoDictionaries -> item {
-            LookupMessageWithDictionaries(tr("lookup-missing"), tr("lookup-download-dictionary"), onOpenDictionaries)
-        }
-        LookupState.Disabled -> item {
-            LookupMessageWithDictionaries(tr("lookup-disabled"), tr("lookup-manage-dictionaries"), onOpenDictionaries)
+        LookupState.NotFound, LookupState.NoDictionaries, LookupState.Disabled -> item {
+            LookupMiss(result, onOpenDictionaries, onGetDictionaries)
         }
         LookupState.Error -> item {
             LookupMessage(
@@ -683,12 +662,35 @@ private fun LookupProgress(text: String) {
     }
 }
 
-/** A message that points at the Dictionaries screen, with a button that opens it. */
+/** Why there is no definition, with the way to the dictionary that may have one. */
 @Composable
-private fun LookupMessageWithDictionaries(text: String, buttonLabel: String, onOpenDictionaries: (() -> Unit)?) {
+private fun LookupMiss(
+    result: LookupResult,
+    onOpenDictionaries: (() -> Unit)?,
+    onGetDictionaries: (DictionaryLanguage) -> Unit,
+) {
+    val missing = result.missingLanguage
+    val language = mapOf("language" to missing?.name.orEmpty())
     Column {
-        LookupMessage(text)
-        if (onOpenDictionaries != null) TextButton(onClick = onOpenDictionaries) { Text(buttonLabel) }
+        LookupMessage(
+            when {
+                // Turned off isn't missing: one of them may be for this language.
+                result.state == LookupState.Disabled -> tr("lookup-disabled")
+                missing != null -> tr("lookup-no-language-dictionary", language)
+                result.state == LookupState.NoDictionaries -> tr("lookup-missing")
+                else -> tr("lookup-not-found", mapOf("query" to isolateBidi(result.query)))
+            },
+        )
+        if (missing != null) {
+            TextButton(onClick = { onGetDictionaries(missing) }) {
+                Text(tr("lookup-get-language-dictionary", language))
+            }
+        } else if (onOpenDictionaries != null) {
+            val label =
+                if (result.state == LookupState.NoDictionaries) "lookup-download-dictionary"
+                else "lookup-manage-dictionaries"
+            TextButton(onClick = onOpenDictionaries) { Text(tr(label)) }
+        }
     }
 }
 

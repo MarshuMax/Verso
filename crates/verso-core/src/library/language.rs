@@ -549,7 +549,11 @@ pub mod tests {
             (None, Some(&unsure), "english"),
             (Some("english"), Some(&german), "english"),
         ] {
-            let selection = Selection { book_set: book_set.map(str::to_owned), language: resolve("en", detected) };
+            let selection = Selection {
+                book_set: book_set.map(str::to_owned),
+                language: resolve("en", detected),
+                ..Default::default()
+            };
             assert_eq!(p.choose(&selection, "Häuser").id, expected);
         }
         // Word forms follow the detected language in a set without languages.
