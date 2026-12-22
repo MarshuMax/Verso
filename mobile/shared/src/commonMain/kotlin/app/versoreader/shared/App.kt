@@ -510,6 +510,7 @@ fun App(
                                 onDictionary = readerViewModel::showLookupDictionary,
                                 onLookup = readerViewModel::lookupText,
                                 onEdit = readerViewModel::editLookup,
+                                onDraft = readerViewModel::draftLookup,
                                 onRestore = readerViewModel::restoreLookup,
                                 onBack = readerViewModel::lookupBack,
                                 onFull = readerViewModel::setLookupFull,
@@ -519,7 +520,7 @@ fun App(
                                     dictionariesViewModel.open()
                                 },
                                 onClose = readerViewModel::dismissLookup,
-                                onWikipedia = readerViewModel::openWikipedia,
+                                onTab = { readerViewModel.showLookupTab(it, language.effective) },
                                 wikipedia = WikipediaActions(
                                     onSearch = readerViewModel::searchWikipedia,
                                     onSearchShortened = readerViewModel::searchShortenedWikipedia,
@@ -528,9 +529,7 @@ fun App(
                                     onRetry = readerViewModel::retryWikipedia,
                                     onOpenInBrowser = readerViewModel::openWikipediaInBrowser,
                                     onBack = readerViewModel::lookupBack,
-                                    onClose = readerViewModel::closeWikipedia,
                                 ),
-                                onTranslate = { readerViewModel.openTranslation(language.effective) },
                                 translation = TranslationActions(
                                     onText = readerViewModel::editTranslation,
                                     onTranslate = readerViewModel::translate,
@@ -544,7 +543,6 @@ fun App(
                                         readerViewModel.manageDictionaries()
                                         dictionariesViewModel.open()
                                     },
-                                    onClose = readerViewModel::closeTranslation,
                                 ),
                             ),
                             onLookupHighlight = readerViewModel::highlightLookup,

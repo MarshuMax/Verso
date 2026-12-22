@@ -1083,38 +1083,18 @@ private fun ReaderScreenBody(
         }
         val lookup = state.lookup
         if (lookup != null) {
-            val large = state.settings?.largeDefinitions == true
             ReaderLookupCard(
                 lookup = lookup,
                 annotations = annotations,
                 viewport = viewport,
                 position = state.settings?.definitionPosition ?: DefinitionPosition.Automatic,
-                large = large,
+                large = state.settings?.largeDefinitions == true,
                 highlightColor = state.settings?.highlight?.color ?: HighlightColor.Yellow,
                 lookupActions = actions.lookup,
                 actions = actions,
-                tool = when {
-                    wikipedia != null -> LookupTool.Wikipedia
-                    translation != null -> LookupTool.Translate
-                    else -> LookupTool.Dictionary
-                },
+                wikipedia = wikipedia,
+                translation = translation,
             )
-            if (wikipedia != null) {
-                ReaderWikipediaSheet(
-                    wikipedia = wikipedia,
-                    large = large,
-                    actions = actions.lookup.wikipedia,
-                    onAdjustSelection = actions.onSelectionAdjustMenu.takeIf { annotations.selection != null },
-                )
-            }
-            if (translation != null) {
-                ReaderTranslationSheet(
-                    translation = translation,
-                    large = large,
-                    actions = actions.lookup.translation,
-                    onAdjustSelection = actions.onSelectionAdjustMenu.takeIf { annotations.selection != null },
-                )
-            }
         }
         val sheet = state.sheet
         if (sheet != null) {

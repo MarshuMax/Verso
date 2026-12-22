@@ -23,7 +23,7 @@ import androidx.compose.ui.unit.dp
 import app.versoreader.shared.core.OnlineError
 import app.versoreader.shared.i18n.tr
 
-/* What the sheets of the two online tools share. */
+/* What the two online tabs share. */
 
 @Composable
 internal fun OnlineProgress(text: String) {

@@ -58,6 +58,11 @@ class ReaderWikipediaTest {
         return session
     }
 
+    private fun TestScope.show(tab: LookupTool) {
+        viewModel.showLookupTab(tab, "fr")
+        advanceUntilIdle()
+    }
+
     private suspend fun TestScope.answer(id: Long, result: WikipediaResult) {
         online.events.emit(OnlineEvent.Wikipedia(id, result))
         advanceUntilIdle()
@@ -73,8 +78,7 @@ class ReaderWikipediaTest {
         advanceUntilIdle()
         assertEquals(emptyList(), online.searches)
 
-        viewModel.openWikipedia()
-        advanceUntilIdle()
+        show(LookupTool.Wikipedia)
         assertEquals(listOf("boat" to "en"), online.searches)
         assertEquals("boats", viewModel.annotations.value.selection?.text)
         viewModel.viewModelScope.cancel()
@@ -83,8 +87,7 @@ class ReaderWikipediaTest {
     @Test
     fun onlyTheNewestRequestIsAnsweredAndNoneAfterClosing() = runTest(dispatcher) {
         openCard("mercury")
-        viewModel.openWikipedia()
-        advanceUntilIdle()
+        show(LookupTool.Wikipedia)
         viewModel.searchWikipedia("venus")
         advanceUntilIdle()
         answer(1, matches("Mercury"))
@@ -101,35 +104,55 @@ class ReaderWikipediaTest {
     }
 
     @Test
-    fun backGoesThroughArticlesAndSearchesThenTheCardWithTheTypedWord() = runTest(dispatcher) {
+    fun backGoesThroughItsHistoryAndTheHeightAndNeverToAnotherTab() = runTest(dispatcher) {
         openCard("mercury")
-        viewModel.openWikipedia()
-        advanceUntilIdle()
+        viewModel.lookupText("planet")
+        viewModel.setLookupFull(true)
+        show(LookupTool.Wikipedia)
         answer(1, matches("Mercury (planet)"))
         viewModel.openWikipediaArticle("Mercury (planet)")
         advanceUntilIdle()
         answer(2, matches())
         viewModel.searchWikipedia("venus")
         advanceUntilIdle()
-        answer(3, matches("Venus"))
 
         viewModel.onSystemBack()
         assertEquals(WikipediaPage.Article("Mercury (planet)"), visit.page)
         viewModel.onSystemBack()
         assertEquals(matches("Mercury (planet)"), visit.result, "the answer is kept")
-        viewModel.searchWikipedia("venus")
-        advanceUntilIdle()
-        viewModel.closeWikipedia()
-        advanceUntilIdle()
-        assertEquals("venus", viewModel.state.value.lookup?.query, "a word typed there is on the card")
-        assertEquals(listOf("mercury", "venus"), core.lookups)
-        assertEquals(1, online.articles.size)
-        assertEquals(3, online.searches.size, "Back asks for nothing")
-
+        assertEquals(2, online.searches.size, "Back asks for nothing")
         viewModel.onSystemBack()
-        assertEquals("mercury", viewModel.state.value.lookup?.query)
+        val lookup = viewModel.state.value.lookup!!
+        assertEquals(LookupTool.Wikipedia to false, lookup.tab to lookup.full)
+        assertEquals("planet", lookup.query, "the definition's own history stays")
         viewModel.onSystemBack()
         assertNull(viewModel.state.value.lookup)
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun aTabKeepsItsContentAndALateAnswerDoesNotShowItAgain() = runTest(dispatcher) {
+        openCard("mercury")
+        show(LookupTool.Wikipedia)
+        viewModel.searchWikipedia("venus")
+        advanceUntilIdle()
+        show(LookupTool.Dictionary)
+        assertEquals("venus", viewModel.state.value.lookup?.query)
+        answer(2, matches("Venus"))
+        assertEquals(LookupTool.Dictionary, viewModel.state.value.lookup?.tab)
+
+        show(LookupTool.Wikipedia)
+        assertEquals(matches("Venus"), visit.result)
+        assertEquals(2, online.searches.size, "nothing new was typed")
+
+        viewModel.draftLookup("sea  air")
+        show(LookupTool.Dictionary)
+        assertEquals("sea air", viewModel.state.value.lookup?.query, "a word typed but not searched goes along")
+        viewModel.lookupText("tide")
+        show(LookupTool.Wikipedia)
+        assertEquals("tide" to "en", online.searches.last(), "only the newest text is searched")
+        assertEquals(3, online.searches.size)
+        assertEquals(listOf("mercury", "venus", "sea air", "tide"), core.lookups)
         viewModel.viewModelScope.cancel()
     }
 
@@ -137,8 +160,7 @@ class ReaderWikipediaTest {
     fun aTextOverTheLimitIsShortenedOnlyByChoice() = runTest(dispatcher) {
         online.shortened = "The first sentence."
         openCard("The first sentence. And much more.")
-        viewModel.openWikipedia()
-        advanceUntilIdle()
+        show(LookupTool.Wikipedia)
         answer(1, WikipediaResult.Failed(OnlineError.TooLong(320, 300), retryable = false))
         assertEquals("The first sentence.", visit.shortened)
         assertEquals(1, online.searches.size)
@@ -146,7 +168,7 @@ class ReaderWikipediaTest {
         viewModel.searchShortenedWikipedia()
         advanceUntilIdle()
         assertEquals("The first sentence.", online.searches.last().first)
-        viewModel.closeWikipedia()
+        show(LookupTool.Dictionary)
         assertEquals("The first sentence. And much more.", viewModel.state.value.lookup?.query)
         viewModel.viewModelScope.cancel()
     }
@@ -154,8 +176,7 @@ class ReaderWikipediaTest {
     @Test
     fun retryOfflineKeepsTheQueryAndTheBookKeepsItsLanguage() = runTest(dispatcher) {
         val session = openCard("mercury")
-        viewModel.openWikipedia()
-        advanceUntilIdle()
+        show(LookupTool.Wikipedia)
         answer(1, WikipediaResult.Failed(OnlineError.Offline, retryable = true))
         viewModel.retryWikipedia()
         advanceUntilIdle()
@@ -167,10 +188,6 @@ class ReaderWikipediaTest {
         assertEquals(listOf("mercury" to "en", "mercury" to "en", "mercury" to "fr"), online.searches)
         assertEquals("fr", session.languages?.wikipedia)
 
-        viewModel.closeWikipedia()
-        viewModel.openWikipedia()
-        advanceUntilIdle()
-        assertEquals("mercury" to "fr", online.searches.last())
         viewModel.viewModelScope.cancel()
     }
 }

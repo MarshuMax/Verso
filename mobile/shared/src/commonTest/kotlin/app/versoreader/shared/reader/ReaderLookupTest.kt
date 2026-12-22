@@ -65,7 +65,7 @@ class ReaderLookupTest {
             val place = lookupPlace(DefinitionPosition.Automatic, top, top + 40, 1000, 250)
             assertEquals(above, place.above)
             val height = LookupHeight(full = false)
-            fun range() = height.range(place.maxHeight, 1000)
+            fun range() = height.range(place.maxHeight, 1000, keeps = false)
             assertEquals(0..600, range())
             height.measured(300)
 
@@ -86,6 +86,26 @@ class ReaderLookupTest {
             height.settle(full = false, durationMs = 0)
             assertEquals(0..600, range())
         }
+    }
+
+    @Test
+    fun switchingTabsNeverShrinksTheCardOrMakesItFull() {
+        val height = LookupHeight(full = false)
+        height.range(limit = 600, room = 1000, keeps = false)
+        height.measured(300)
+        for ((content, range) in listOf(
+            200 to 300..600,
+            450 to 300..600,
+            200 to 450..600,
+            5000 to 450..600,
+            200 to 600..600,
+        )) {
+            assertEquals(range, height.range(600, 1000, keeps = true))
+            height.measured(content.coerceIn(range))
+        }
+        assertEquals(400..400, height.range(600, 400, keeps = true), "over the keyboard")
+        height.measured(400)
+        assertEquals(600..600, height.range(600, 1000, keeps = true))
     }
 
     @Test

@@ -327,14 +327,14 @@ class ReaderViewModel(
         platform.logDebug("Reader", it)
     }
 
-    /** Wikipedia over the lookup card; null while that tool isn't open. */
+    /** The lookup card's Wikipedia tab; null until it is first shown. */
     val wikipedia: StateFlow<WikipediaUi?> = wikipediaController.ui
 
     private val translationController = ReaderTranslationController(core, viewModelScope, settingsStore) {
         platform.logDebug("Reader", it)
     }
 
-    /** Translate over the lookup card; null while that tool isn't open. */
+    /** The lookup card's Translate tab; null until it is first shown. */
     val translation: StateFlow<TranslationUi?> = translationController.ui
 
     /** Selection, annotations and their menus over the page. */
@@ -1115,14 +1115,10 @@ class ReaderViewModel(
         runLookup()
     }
 
-    /** Back on the card: the field, the entry before, the normal height and then the card itself. */
+    /** Back on the card: the field, the shown tab's history, the normal height and then the card itself. */
     fun lookupBack() {
         val lookup = _state.value.lookup ?: return
-        if (wikipedia.value != null) {
-            if (!wikipediaController.back()) closeWikipedia()
-            return
-        }
-        if (translation.value != null) return closeTranslation()
+        if (lookup.tab == LookupTool.Wikipedia && onWikipedia { back() }) return
         val previous = lookup.back() ?: return dismissLookup()
         setLookup(previous)
         if (previous.visits !== lookup.visits) runLookup()
@@ -1130,7 +1126,7 @@ class ReaderViewModel(
 
     /** Opens or closes the field over the card's word. */
     fun editLookup(open: Boolean) {
-        _state.value.lookup?.let { setLookup(it.copy(editing = open)) }
+        _state.value.lookup?.let { setLookup(it.copy(editing = open, draft = null)) }
     }
 
     /** The reader gave the card its full or its normal height. */
@@ -1243,22 +1239,72 @@ class ReaderViewModel(
         }
     }
 
-    /** Opens Wikipedia for the word on the card; only now is something sent. */
-    fun openWikipedia() {
+    /** What is typed in the shown tab's field; it goes along to the next tab. */
+    fun draftLookup(text: String) {
+        _state.value.lookup?.let { setLookup(it.copy(draft = text)) }
+    }
+
+    /**
+     * Shows another tab of the card, which takes over what was typed on the
+     * others since. Wikipedia is asked only now, and Translate not even now.
+     */
+    fun showLookupTab(tab: LookupTool, appLanguage: String) {
         val lookup = _state.value.lookup ?: return
         val session = bound ?: return
-        setLookup(lookup.copy(editing = false))
-        wikipediaController.open(lookup.query, session)
+        if (tab == lookup.tab) return
+        val left = when (lookup.tab) {
+            LookupTool.Dictionary -> lookup.query
+            LookupTool.Wikipedia -> wikipedia.value?.text
+            LookupTool.Translate -> translation.value?.whole
+        }.orEmpty()
+        val carry = lookup.carry.leave(lookup.tab, lookupMark(lookup.tab), left, lookup.draft)
+        setLookup(lookup.copy(tab = tab, editing = false, draft = null))
+        val text = carry.forTab(tab)
+        when (tab) {
+            LookupTool.Dictionary -> if (text != null) takeLookupText(text)
+            LookupTool.Wikipedia -> if (wikipedia.value == null) {
+                wikipediaController.open(text ?: lookup.query, session)
+            } else if (text != null) {
+                wikipediaController.search(text)
+            }
+            LookupTool.Translate -> if (translation.value == null) {
+                translationController.open(text ?: lookup.query, lookup.opening, session, appLanguage)
+            } else if (text != null) {
+                translationController.take(text)
+            }
+        }
+        _state.value.lookup?.let { setLookup(it.copy(carry = carry.enter(tab, lookupMark(tab)))) }
     }
 
-    /** Back to the definition, which takes over a word typed in Wikipedia. */
-    fun closeWikipedia() {
-        wikipediaController.close()?.let(::lookupText)
+    /** Tells whether [tab] was typed on: the word asked for, which a phrase found around it doesn't change. */
+    private fun lookupMark(tab: LookupTool): String = when (tab) {
+        LookupTool.Dictionary -> _state.value.lookup?.current?.query
+        LookupTool.Wikipedia -> wikipedia.value?.text
+        LookupTool.Translate -> translation.value?.whole
+    }.orEmpty()
+
+    /** A text from another tab: the selected one again, or a new entry. */
+    private fun takeLookupText(text: String) {
+        val lookup = _state.value.lookup ?: return
+        val query = lookupQuery(text)
+        if (query != lookup.opening && query != lookup.visits.first().query) {
+            lookupText(query)
+        } else if (lookup.visits.size > 1) {
+            restoreLookup()
+        }
     }
 
-    fun searchWikipedia(text: String) = wikipediaController.search(text)
+    /** A new search in the field replaces what was being typed there. */
+    private fun <T> onWikipedia(change: ReaderWikipediaController.() -> T): T {
+        val before = wikipedia.value?.query
+        val done = wikipediaController.change()
+        if (wikipedia.value?.query != before) _state.value.lookup?.let { setLookup(it.copy(draft = null)) }
+        return done
+    }
 
-    fun searchShortenedWikipedia() = wikipediaController.searchShortened()
+    fun searchWikipedia(text: String) = onWikipedia { search(text) }
+
+    fun searchShortenedWikipedia() = onWikipedia { searchShortened() }
 
     fun openWikipediaArticle(title: String) = wikipediaController.openArticle(title)
 
@@ -1273,33 +1319,6 @@ class ReaderViewModel(
         updateCovered()
     }
 
-    /** Opens Translate with the text on the card; nothing is sent until asked. */
-    fun openTranslation(appLanguage: String) {
-        val lookup = _state.value.lookup ?: return
-        val session = bound ?: return
-        setLookup(lookup.copy(editing = false))
-        translationController.open(
-            text = lookup.query,
-            selected = lookup.opening,
-            source = lookup.translationSource,
-            session = session,
-            appLanguage = appLanguage,
-        )
-    }
-
-    /** Back to the definition, which takes over a text changed in Translate. */
-    fun closeTranslation() {
-        // The answer may have named a phrase since the tool opened; its own start counts.
-        val opened = translation.value?.selected ?: return
-        val text = translationController.close() ?: return
-        val lookup = _state.value.lookup ?: return
-        if (lookupQuery(text) != lookupQuery(opened)) {
-            lookupText(text)
-        } else if (lookup.changed) {
-            restoreLookup()
-        }
-    }
-
     fun editTranslation(text: String) = translationController.edit(text)
 
     fun translate() = translationController.translate()
@@ -1310,11 +1329,7 @@ class ReaderViewModel(
 
     fun restoreTranslationText() = translationController.restore()
 
-    fun chooseTranslationSource(code: String?) {
-        if (translation.value == null) return
-        _state.value.lookup?.let { setLookup(it.copy(translationSource = code)) }
-        translationController.chooseSource(code)
-    }
+    fun chooseTranslationSource(code: String?) = translationController.chooseSource(code)
 
     fun chooseTranslationTarget(code: String) = translationController.chooseTarget(code)
 

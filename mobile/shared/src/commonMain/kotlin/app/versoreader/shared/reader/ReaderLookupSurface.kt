@@ -53,7 +53,8 @@ import kotlinx.coroutines.launch
 /*
  * The one surface a lookup shows on. It sits at a page edge beside the
  * selection and has two heights: normal, which fits its content up to a limit,
- * and full, the whole page. Only the reader changes between them.
+ * and full, the whole page. Only the reader changes between them. Once a second
+ * tab was opened, the normal height only grows, so switching never shrinks it.
  */
 
 /** The page edge the card sits at, and the most height it takes there. */
@@ -97,25 +98,36 @@ internal class LookupHeight(full: Boolean) {
     private var shown = 0
     private var limit = 0
     private var room = 0
+    private var keeps = false
 
-    /** What the surface may take of [room], where its normal height stops at [limit]. */
-    fun range(limit: Int, room: Int): IntRange {
+    /** The normal height, last or, once it is kept, so far. */
+    private var normal = 0
+
+    /**
+     * What the surface may take of [room], where its normal height stops at
+     * [limit]. When it [keeps] its height, that never gets less than it was.
+     */
+    fun range(limit: Int, room: Int, keeps: Boolean): IntRange {
         this.limit = limit.coerceAtMost(room)
         this.room = room
+        this.keeps = keeps
         val moving = moving
         return when {
             moving != null -> {
-                val least = moving.roundToInt().coerceIn(0, room)
+                val least = moving.roundToInt().coerceIn(least(), room)
                 least..least.coerceAtLeast(this.limit)
             }
             full -> room..room
-            else -> 0..this.limit
+            else -> least()..this.limit
         }
     }
+
+    private fun least(): Int = if (keeps) normal.coerceAtMost(limit) else 0
 
     /** The height its content took of the [range]. */
     fun measured(height: Int) {
         shown = height
+        if (!full && moving == null) normal = if (keeps) maxOf(normal, height) else height
     }
 
     /** Follows a finger that moved the inner edge [by] pixels away from the edge it sits at. */
@@ -132,7 +144,7 @@ internal class LookupHeight(full: Boolean) {
         target = full
         val from = moving ?: shown.toFloat()
         if (durationMs > 0) {
-            animate(from, if (full) room.toFloat() else 0f, animationSpec = tween(durationMs)) { value, _ -> moving = value }
+            animate(from, if (full) room.toFloat() else least().toFloat(), animationSpec = tween(durationMs)) { value, _ -> moving = value }
         }
         this.full = full
         moving = null
@@ -148,7 +160,9 @@ internal class LookupHeight(full: Boolean) {
 internal fun LookupSurface(
     place: LookupPlace,
     viewport: ReaderViewport,
+    title: String,
     full: Boolean,
+    keepsHeight: Boolean,
     onFull: (Boolean) -> Unit,
     top: @Composable () -> Unit,
     body: @Composable () -> Unit,
@@ -169,14 +183,13 @@ internal fun LookupSurface(
     val outwards = if (place.above) 1f else -1f
     val fling = with(density) { 400.dp.toPx() }
     val ime = WindowInsets.ime
-    val pane = tr("lookup-title")
     Box(Modifier.fillMaxSize().imePadding()) {
         Surface(
             modifier = Modifier
                 .align(if (place.above) Alignment.TopCenter else Alignment.BottomCenter)
                 .widthIn(max = 640.dp)
                 .fillMaxWidth()
-                .semantics { paneTitle = pane }
+                .semantics { paneTitle = title }
                 .blockPointerInput()
                 .draggable(
                     state = rememberDraggableState { height.drag(it * outwards) },
@@ -209,7 +222,7 @@ internal fun LookupSurface(
                 ),
             ) { (handles, tops, bodies, bottoms), constraints ->
                 val room = constraints.maxHeight
-                val range = height.range(place.maxHeight, room)
+                val range = height.range(place.maxHeight, room, keepsHeight)
                 val keyboard = ime.getBottom(this)
                 // The keyboard covers the inset under it, and the far inset counts once the card reaches it.
                 val under = (viewport.bottom - keyboard).coerceAtLeast(0)

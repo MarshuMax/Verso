@@ -5,9 +5,9 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
@@ -18,15 +18,14 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.backhandler.BackHandler
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
@@ -37,9 +36,9 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.TextFieldValue
-import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import app.versoreader.shared.LocalReducedMotion
 import app.versoreader.shared.core.OnlineError
 import app.versoreader.shared.core.OnlineTranslation
 import app.versoreader.shared.core.TranslationFallback
@@ -47,13 +46,12 @@ import app.versoreader.shared.core.TranslationProvider
 import app.versoreader.shared.core.TranslationResult
 import app.versoreader.shared.design.VersoChoices
 import app.versoreader.shared.design.VersoControlLabel
-import app.versoreader.shared.design.VersoSheet
 import app.versoreader.shared.design.readingFont
 import app.versoreader.shared.dictionaries.LanguagePickerSheet
 import app.versoreader.shared.i18n.isolateBidi
 import app.versoreader.shared.i18n.tr
 
-/** What the Translate tool asks of the reader. */
+/** What the Translate tab asks of the reader. */
 class TranslationActions(
     val onText: (String) -> Unit,
     val onTranslate: () -> Unit,
@@ -65,139 +63,135 @@ class TranslationActions(
     val onTarget: (String) -> Unit,
     val onProvider: (TranslationProvider) -> Unit,
     val onSettings: () -> Unit,
-    val onClose: () -> Unit,
 )
 
 private enum class Picking { Source, Target }
 
-/** Translate over the lookup card: the languages, the text to send and the answer. */
-@OptIn(ExperimentalComposeUiApi::class)
+/** The answer's place in the list, after the languages, the text and the button. */
+private const val ANSWER_ITEM = 3
+
+/** The card's Translate tab: the languages, the text to send and the answer. */
 @Composable
-internal fun ReaderTranslationSheet(
+internal fun ReaderTranslationTab(
     translation: TranslationUi,
+    list: LazyListState,
     large: Boolean,
     actions: TranslationActions,
     onAdjustSelection: (() -> Unit)?,
 ) {
     var picking by rememberSaveable { mutableStateOf<Picking?>(null) }
-    VersoSheet(
-        title = tr("translate-title"),
-        closeLabel = tr("common-close"),
-        onDismiss = actions.onClose,
-        scrolls = false,
-    ) {
-        BackHandler(onBack = actions.onClose)
-        val style = definitionStyle(
-            MaterialTheme.typography.bodyLarge.copy(
-                fontFamily = readingFont(),
-                fontWeight = FontWeight.Normal,
-                fontSize = 17.sp,
-                lineHeight = 27.sp,
-            ),
-            large,
-        )
-        val focusManager = LocalFocusManager.current
-        // The keyboard would cover the answer.
-        val send = {
-            focusManager.clearFocus()
-            actions.onTranslate()
+    val style = definitionStyle(
+        MaterialTheme.typography.bodyLarge.copy(
+            fontFamily = readingFont(),
+            fontWeight = FontWeight.Normal,
+            fontSize = 17.sp,
+            lineHeight = 27.sp,
+        ),
+        large,
+    )
+    val focusManager = LocalFocusManager.current
+    // The keyboard would cover the answer.
+    val send = {
+        focusManager.clearFocus()
+        actions.onTranslate()
+    }
+    // At the normal height a new answer would be below the fold.
+    val reducedMotion = LocalReducedMotion.current
+    val result = translation.asked?.result
+    val seen = remember { result }
+    LaunchedEffect(result) {
+        if (result == null || result === seen) return@LaunchedEffect
+        if (reducedMotion) list.scrollToItem(ANSWER_ITEM) else list.animateScrollToItem(ANSWER_ITEM)
+    }
+    LazyColumn(state = list, modifier = Modifier.fillMaxWidth()) {
+        item(key = "languages") { LanguageButtons(translation) { picking = it } }
+        item(key = "text") {
+            var value by remember(translation.replaced) {
+                mutableStateOf(TextFieldValue(translation.text, TextRange(translation.text.length)))
+            }
+            val label = tr("translate-text")
+            OutlinedTextField(
+                value = value,
+                onValueChange = {
+                    value = it
+                    actions.onText(it.text)
+                },
+                modifier = Modifier.fillMaxWidth().padding(top = 12.dp).semantics { contentDescription = label },
+                // A passage scrolls inside, leaving room for the answer.
+                maxLines = 5,
+                shape = MaterialTheme.shapes.medium,
+                textStyle = style,
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
+                keyboardActions = KeyboardActions(onGo = { send() }),
+            )
         }
-        LazyColumn(modifier = Modifier.fillMaxWidth().imePadding()) {
-            item(key = "languages") { LanguageButtons(translation) { picking = it } }
-            item(key = "text") {
-                var value by remember(translation.replaced) {
-                    mutableStateOf(TextFieldValue(translation.text, TextRange(translation.text.length)))
+        item(key = "send") {
+            FlowRow(
+                modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                itemVerticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (translation.text != translation.selected) {
+                    TextButton(onClick = actions.onRestore) { Text(tr("lookup-restore")) }
                 }
-                val label = tr("translate-text")
-                OutlinedTextField(
-                    value = value,
-                    onValueChange = {
-                        value = it
-                        actions.onText(it.text)
-                    },
-                    modifier = Modifier.fillMaxWidth().padding(top = 12.dp).semantics { contentDescription = label },
-                    // A passage scrolls inside, leaving room for the answer.
-                    maxLines = 5,
-                    shape = MaterialTheme.shapes.medium,
-                    textStyle = style,
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
-                    keyboardActions = KeyboardActions(onGo = { send() }),
-                )
-            }
-            item(key = "send") {
-                FlowRow(
-                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    itemVerticalAlignment = Alignment.CenterVertically,
-                ) {
-                    if (translation.text != translation.selected) {
-                        TextButton(onClick = actions.onRestore) { Text(tr("lookup-restore")) }
-                    }
-                    Column(Modifier.weight(1f), horizontalAlignment = Alignment.End) {
-                        Button(onClick = send, enabled = translation.canTranslate) { Text(tr("translate-go")) }
-                    }
+                Column(Modifier.weight(1f), horizontalAlignment = Alignment.End) {
+                    Button(onClick = send, enabled = translation.canTranslate) { Text(tr("translate-go")) }
                 }
             }
-            val asked = translation.asked
-            if (asked != null) {
-                item(key = "answer") {
-                    val result = asked.result
-                    when {
-                        asked.unavailable -> OnlineProblem(tr("translate-unavailable"), actions.onRetry)
-                        result == null -> OnlineProgress(tr("translate-working"))
-                        result is TranslationResult.Done -> Answer(
-                            translation,
-                            result.translation,
-                            Modifier.alpha(if (translation.stale) .45f else 1f),
-                            style,
-                        )
-                        result is TranslationResult.Failed -> {
-                            val error = result.error
-                            if (error is OnlineError.TooLong) {
-                                OnlineTooLong(
-                                    message = tr(
-                                        "translate-too-long",
-                                        mapOf("length" to error.length.toString(), "limit" to error.limit.toString()),
-                                    ),
-                                    shortened = asked.shortened,
-                                    useLabel = tr("translate-shortened"),
-                                    onUseShortened = actions.onTranslateShortened,
-                                    onAdjustSelection = onAdjustSelection?.let {
-                                        {
-                                            actions.onClose()
-                                            it()
-                                        }
-                                    },
-                                )
-                            } else {
-                                OnlineProblem(
-                                    translationError(translation, error),
-                                    actions.onRetry.takeIf { result.retryable && !translation.stale },
-                                )
-                            }
+        }
+        val asked = translation.asked
+        if (asked != null) {
+            item(key = "answer") {
+                when {
+                    asked.unavailable -> OnlineProblem(tr("translate-unavailable"), actions.onRetry)
+                    result == null -> OnlineProgress(tr("translate-working"))
+                    result is TranslationResult.Done -> Answer(
+                        translation,
+                        result.translation,
+                        Modifier.alpha(if (translation.stale) .45f else 1f),
+                        style,
+                    )
+                    result is TranslationResult.Failed -> {
+                        val error = result.error
+                        if (error is OnlineError.TooLong) {
+                            OnlineTooLong(
+                                message = tr(
+                                    "translate-too-long",
+                                    mapOf("length" to error.length.toString(), "limit" to error.limit.toString()),
+                                ),
+                                shortened = asked.shortened,
+                                useLabel = tr("translate-shortened"),
+                                onUseShortened = actions.onTranslateShortened,
+                                onAdjustSelection = onAdjustSelection,
+                            )
+                        } else {
+                            OnlineProblem(
+                                translationError(translation, error),
+                                actions.onRetry.takeIf { result.retryable && !translation.stale },
+                            )
                         }
                     }
                 }
             }
-            if (translation.hasKey) {
-                item(key = "service") {
-                    val labels = TranslationProvider.entries.associateWith { providerName(it) }
-                    VersoControlLabel(
-                        tr("dictionaries-translation-service"),
-                        Modifier.padding(top = 16.dp, bottom = 8.dp),
-                    )
-                    VersoChoices(
-                        options = TranslationProvider.entries,
-                        selected = translation.provider,
-                        label = { labels.getValue(it) },
-                        onSelect = actions.onProvider,
-                    )
-                }
+        }
+        if (translation.hasKey) {
+            item(key = "service") {
+                val labels = TranslationProvider.entries.associateWith { providerName(it) }
+                VersoControlLabel(
+                    tr("dictionaries-translation-service"),
+                    Modifier.padding(top = 16.dp, bottom = 8.dp),
+                )
+                VersoChoices(
+                    options = TranslationProvider.entries,
+                    selected = translation.provider,
+                    label = { labels.getValue(it) },
+                    onSelect = actions.onProvider,
+                )
             }
-            item(key = "settings") {
-                TextButton(onClick = actions.onSettings, modifier = Modifier.padding(top = 8.dp)) {
-                    Text(tr("translate-settings"))
-                }
+        }
+        item(key = "settings") {
+            TextButton(onClick = actions.onSettings, modifier = Modifier.padding(top = 8.dp)) {
+                Text(tr("translate-settings"))
             }
         }
     }

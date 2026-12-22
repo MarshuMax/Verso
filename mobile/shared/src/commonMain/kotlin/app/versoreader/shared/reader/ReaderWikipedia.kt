@@ -15,14 +15,14 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
-/** What one page of the Wikipedia tool asked for. */
+/** What one page of the Wikipedia tab asked for. */
 sealed interface WikipediaPage {
-    /** [typed]: the reader wrote or picked this text, so the card takes it over. */
-    data class Search(val query: String, val typed: Boolean) : WikipediaPage
+    /** [text] is what other tabs take over: the whole text when [query] is a shortened one. */
+    data class Search(val query: String, val text: String = query) : WikipediaPage
     data class Article(val title: String) : WikipediaPage
 }
 
-/** A page of the tool's history and its answer. */
+/** A page of the tab's history and its answer. */
 data class WikipediaVisit(
     val id: Long,
     val page: WikipediaPage,
@@ -36,7 +36,7 @@ data class WikipediaVisit(
     val answered: Boolean get() = result != null && result !is WikipediaResult.Failed
 }
 
-/** Wikipedia over the lookup card. */
+/** The card's Wikipedia tab. */
 data class WikipediaUi(
     val visits: List<WikipediaVisit>,
     /** The Wikipedia asked; null until the book's is known. */
@@ -53,15 +53,15 @@ data class WikipediaUi(
     /** The text searched for, as the field shows it. */
     val query: String get() = search.query
 
-    /** The text the card goes back with, when the reader wrote their own. */
-    val typed: String? get() = search.takeIf { it.typed }?.query
+    /** The text the other tabs take over. */
+    val text: String get() = search.text
 }
 
 /** Each page keeps its article, so the history is short. */
 internal const val MAX_WIKIPEDIA_VISITS = 10
 
 /**
- * The Wikipedia tool of the lookup card. Something is sent only by [open],
+ * The Wikipedia tab of the lookup card. Something is sent only by [open],
  * [search], [openArticle], [chooseEdition] and [retry]; Back shows the answers
  * it already has. An answer is taken only for the newest request.
  */
@@ -72,7 +72,7 @@ internal class ReaderWikipediaController(
 ) {
     private val _ui = MutableStateFlow<WikipediaUi?>(null)
 
-    /** Null while the tool isn't open. */
+    /** Null until the tab is first shown. */
     val ui: StateFlow<WikipediaUi?> = _ui.asStateFlow()
 
     private var session: ReaderSession? = null
@@ -88,7 +88,7 @@ internal class ReaderWikipediaController(
     fun open(query: String, session: ReaderSession) {
         if (_ui.value != null) return
         this.session = session
-        _ui.value = WikipediaUi(listOf(visit(WikipediaPage.Search(query, typed = false))))
+        _ui.value = WikipediaUi(listOf(visit(WikipediaPage.Search(query))))
         send()
     }
 
@@ -99,13 +99,13 @@ internal class ReaderWikipediaController(
         val page = ui.current.page
         val same = page is WikipediaPage.Search && page.query == query
         if (query.isEmpty() || same && ui.current.answered) return
-        push(WikipediaPage.Search(query, typed = true))
+        push(WikipediaPage.Search(query))
     }
 
-    /** Searches the shortened text the reader was shown. It stays out of the card. */
+    /** Searches the shortened text the reader was shown. It stays out of the other tabs. */
     fun searchShortened() {
-        val text = _ui.value?.current?.shortened ?: return
-        push(WikipediaPage.Search(text, typed = false))
+        val ui = _ui.value ?: return
+        push(WikipediaPage.Search(ui.current.shortened ?: return, ui.text))
     }
 
     fun openArticle(title: String) {
@@ -119,7 +119,7 @@ internal class ReaderWikipediaController(
         if (ui.edition == null || ui.edition == code) return
         session?.setWikipediaLanguage(code)
         // The articles behind belong to the other language.
-        val page = WikipediaPage.Search(ui.query, typed = ui.typed != null)
+        val page = WikipediaPage.Search(ui.query, ui.text)
         _ui.value = ui.copy(edition = code, visits = listOf(visit(page)))
         send()
     }
@@ -131,7 +131,7 @@ internal class ReaderWikipediaController(
         send()
     }
 
-    /** To the page before; false when there is none and the tool should close. */
+    /** To the page before; false when there is none. */
     fun back(): Boolean {
         val ui = _ui.value ?: return false
         if (ui.visits.size == 1) return false
@@ -140,13 +140,12 @@ internal class ReaderWikipediaController(
         return true
     }
 
-    /** Leaves the tool and returns the text the reader wrote there, if any. */
-    fun close(): String? {
-        val ui = _ui.value ?: return null
+    /** The card closed. */
+    fun close() {
+        if (_ui.value == null) return
         requests.stop()
         _ui.value = null
         session = null
-        return ui.typed
     }
 
     private fun visit(page: WikipediaPage) = WikipediaVisit(++nextVisit, page)

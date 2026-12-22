@@ -70,10 +70,12 @@ class ReaderTranslationTest {
         advanceUntilIdle()
     }
 
-    private fun TestScope.openTranslation() {
-        viewModel.openTranslation("fr")
+    private fun TestScope.show(tab: LookupTool) {
+        viewModel.showLookupTab(tab, "fr")
         advanceUntilIdle()
     }
+
+    private fun TestScope.openTranslation() = show(LookupTool.Translate)
 
     private fun TestScope.translate() {
         viewModel.translate()
@@ -92,29 +94,24 @@ class ReaderTranslationTest {
     private fun failed(error: OnlineError) = TranslationResult.Failed(error, retryable = false)
 
     @Test
-    fun nothingIsSentOnOpeningAndAChangedTextGoesThroughTheToolsAndBack() = runTest(dispatcher) {
+    fun nothingIsSentOnOpeningAndAChangedTextGoesThroughTheTabs() = runTest(dispatcher) {
         openCard("boats")
         viewModel.lookupText("boat")
         advanceUntilIdle()
         openTranslation()
         assertEquals("boat", tool.text)
         viewModel.editTranslation("ship")
-        viewModel.closeTranslation()
-        advanceUntilIdle()
-
-        viewModel.openWikipedia()
-        advanceUntilIdle()
+        show(LookupTool.Wikipedia)
         assertEquals(listOf("ship" to "en"), online.searches)
-        viewModel.closeWikipedia()
+        viewModel.searchWikipedia("sail")
         openTranslation()
-        assertEquals("ship", tool.text)
+        assertEquals("sail", tool.text)
 
         viewModel.restoreTranslationText()
         assertEquals("boats", tool.text)
-        viewModel.lookupBack()
-        advanceUntilIdle()
-        assertNull(viewModel.translation.value)
+        show(LookupTool.Dictionary)
         assertEquals("boats", viewModel.state.value.lookup?.query)
+        assertEquals(1, viewModel.state.value.lookup?.visits?.size, "the selected text again, not a new entry")
         assertEquals("boats", viewModel.annotations.value.selection?.text)
         assertEquals(emptyList(), online.translations)
         viewModel.viewModelScope.cancel()
@@ -129,10 +126,8 @@ class ReaderTranslationTest {
         assertEquals("gave up", card().query)
         assertFalse(card().changed)
 
-        viewModel.openWikipedia()
-        advanceUntilIdle()
+        show(LookupTool.Wikipedia)
         assertEquals(listOf("gave up" to "en"), online.searches)
-        viewModel.closeWikipedia()
         openTranslation()
         assertEquals("gave up", tool.text)
         translate()
@@ -140,8 +135,7 @@ class ReaderTranslationTest {
         viewModel.editTranslation("give")
         viewModel.restoreTranslationText()
         assertEquals("gave up", tool.text)
-        viewModel.closeTranslation()
-        advanceUntilIdle()
+        show(LookupTool.Dictionary)
         assertEquals(listOf("gave"), core.lookups, "nothing was edited")
 
         viewModel.lookupText("water")
@@ -186,7 +180,7 @@ class ReaderTranslationTest {
         advanceUntilIdle()
         assertEquals(2, online.translations.size, "a text still being written isn't sent")
 
-        viewModel.closeTranslation()
+        show(LookupTool.Dictionary)
         openTranslation()
         assertEquals("fr", tool.source)
         viewModel.dismissLookup()
@@ -253,7 +247,7 @@ class ReaderTranslationTest {
         viewModel.translateShortened()
         advanceUntilIdle()
         assertEquals(Translation("a passage.", null, "fr", TranslationProvider.Google), online.translations.last())
-        viewModel.closeTranslation()
+        show(LookupTool.Dictionary)
         assertEquals("a passage. and more of it", viewModel.state.value.lookup?.query)
         viewModel.viewModelScope.cancel()
     }

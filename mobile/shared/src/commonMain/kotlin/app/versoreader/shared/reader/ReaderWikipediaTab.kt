@@ -3,12 +3,10 @@ package app.versoreader.shared.reader
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
@@ -31,9 +29,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.backhandler.BackHandler
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -48,13 +44,12 @@ import app.versoreader.shared.core.WikiArticle
 import app.versoreader.shared.core.WikiBlock
 import app.versoreader.shared.core.WikiHit
 import app.versoreader.shared.core.WikipediaResult
-import app.versoreader.shared.design.VersoSheet
 import app.versoreader.shared.design.readingFont
 import app.versoreader.shared.i18n.isolateBidi
 import app.versoreader.shared.i18n.tr
 import kotlinx.coroutines.launch
 
-/** What the Wikipedia tool asks of the reader. */
+/** What the Wikipedia tab asks of the reader. */
 class WikipediaActions(
     val onSearch: (String) -> Unit,
     val onSearchShortened: () -> Unit,
@@ -62,124 +57,111 @@ class WikipediaActions(
     val onLanguage: (String) -> Unit,
     val onRetry: () -> Unit,
     val onOpenInBrowser: (String) -> Unit,
-    /** One Back: to the page before, else to the card. */
+    /** To the page before. */
     val onBack: () -> Unit,
-    val onClose: () -> Unit,
 )
 
-/** Wikipedia over the lookup card: the search, the book's language and the answer. */
-@OptIn(ExperimentalComposeUiApi::class)
+/** The card's Wikipedia tab: the search, the book's language and the answer. */
 @Composable
-internal fun ReaderWikipediaSheet(
+internal fun ReaderWikipediaTab(
     wikipedia: WikipediaUi,
+    /** Where each page of the history was left. */
+    places: HashMap<Long, LazyListState>,
     large: Boolean,
     actions: WikipediaActions,
+    onDraft: (String) -> Unit,
     onAdjustSelection: (() -> Unit)?,
 ) {
     var choosing by rememberSaveable { mutableStateOf(false) }
-    // Each page of the history keeps its place for Back.
-    val places = remember { HashMap<Long, LazyListState>() }
-    VersoSheet(
-        title = tr("wikipedia-title"),
-        closeLabel = tr("common-close"),
-        onDismiss = actions.onClose,
-        scrolls = false,
-    ) {
-        BackHandler(onBack = actions.onBack)
-        val visit = wikipedia.current
-        val place = places.getOrPut(visit.id) { LazyListState() }
-        val style = definitionStyle(
-            MaterialTheme.typography.bodyLarge.copy(
-                fontFamily = readingFont(),
-                fontWeight = FontWeight.Normal,
-                fontSize = 17.sp,
-                lineHeight = 27.sp,
-            ),
-            large,
-        )
-        val scope = rememberCoroutineScope()
-        LazyColumn(state = place, modifier = Modifier.fillMaxWidth().imePadding()) {
-            item(key = "field") {
-                LookupField(
-                    wikipedia.query,
-                    actions.onSearch,
-                    Modifier.fillMaxWidth(),
-                    label = tr("wikipedia-search"),
+    val visit = wikipedia.current
+    val place = places.getOrPut(visit.id) { LazyListState() }
+    val style = definitionStyle(
+        MaterialTheme.typography.bodyLarge.copy(
+            fontFamily = readingFont(),
+            fontWeight = FontWeight.Normal,
+            fontSize = 17.sp,
+            lineHeight = 27.sp,
+        ),
+        large,
+    )
+    val scope = rememberCoroutineScope()
+    LazyColumn(state = place, modifier = Modifier.fillMaxWidth()) {
+        item(key = "field") {
+            LookupField(
+                wikipedia.query,
+                actions.onSearch,
+                onDraft,
+                Modifier.fillMaxWidth(),
+                label = tr("wikipedia-search"),
+            )
+        }
+        item(key = "language") {
+            val name = wikipedia.editions.firstOrNull { it.code == wikipedia.edition }?.name
+            FlowRow(
+                modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                itemVerticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(tr("wikipedia-language"), style = MaterialTheme.typography.labelLarge)
+                FilledTonalButton(onClick = { choosing = true }, enabled = name != null) {
+                    Text(name ?: "…")
+                }
+            }
+        }
+        if (wikipedia.visits.size > 1) {
+            item(key = "previous") {
+                TextButton(onClick = actions.onBack) { Text(tr("wikipedia-previous")) }
+            }
+        }
+        val result = visit.result
+        val isArticle = visit.page is WikipediaPage.Article
+        when {
+            visit.unavailable -> item { OnlineProblem(tr("wikipedia-unavailable"), actions.onRetry) }
+            result == null -> item {
+                OnlineProgress(tr(if (isArticle) "wikipedia-loading" else "wikipedia-searching"))
+            }
+            result is WikipediaResult.Article -> {
+                articleItems(
+                    result.article,
+                    others = result.others.size,
+                    style = style,
+                    onShowOthers = {
+                        // The heading, the hits and the source line end the list.
+                        scope.launch {
+                            place.animateScrollToItem(place.layoutInfo.totalItemsCount - result.others.size - 2)
+                        }
+                    },
+                    onOpenInBrowser = actions.onOpenInBrowser,
                 )
+                if (result.others.isNotEmpty()) hitItems("wikipedia-others", result.others, actions.onArticle)
+                sourceItem()
             }
-            item(key = "language") {
-                val name = wikipedia.editions.firstOrNull { it.code == wikipedia.edition }?.name
-                FlowRow(
-                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    itemVerticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(tr("wikipedia-language"), style = MaterialTheme.typography.labelLarge)
-                    FilledTonalButton(onClick = { choosing = true }, enabled = name != null) {
-                        Text(name ?: "…")
-                    }
-                }
+            result is WikipediaResult.Matches -> {
+                suggestionItem(result.suggestion, actions.onSearch)
+                hitItems("wikipedia-matches", result.hits, actions.onArticle)
+                sourceItem()
             }
-            if (wikipedia.visits.size > 1) {
-                item(key = "previous") {
-                    TextButton(onClick = actions.onBack) { Text(tr("wikipedia-previous")) }
+            result is WikipediaResult.NoResult -> {
+                item {
+                    OnlineMessage(tr("wikipedia-none", mapOf("query" to isolateBidi(wikipedia.query))))
                 }
+                suggestionItem(result.suggestion, actions.onSearch)
             }
-            val result = visit.result
-            val isArticle = visit.page is WikipediaPage.Article
-            when {
-                visit.unavailable -> item { OnlineProblem(tr("wikipedia-unavailable"), actions.onRetry) }
-                result == null -> item {
-                    OnlineProgress(tr(if (isArticle) "wikipedia-loading" else "wikipedia-searching"))
-                }
-                result is WikipediaResult.Article -> {
-                    articleItems(
-                        result.article,
-                        others = result.others.size,
-                        style = style,
-                        onShowOthers = {
-                            // The heading, the hits and the source line end the list.
-                            scope.launch {
-                                place.animateScrollToItem(place.layoutInfo.totalItemsCount - result.others.size - 2)
-                            }
-                        },
-                        onOpenInBrowser = actions.onOpenInBrowser,
+            result is WikipediaResult.Failed -> item {
+                val error = result.error
+                if (error is OnlineError.TooLong) {
+                    OnlineTooLong(
+                        message = tr(
+                            "wikipedia-too-long",
+                            mapOf("length" to error.length.toString(), "limit" to error.limit.toString()),
+                        ),
+                        shortened = visit.shortened,
+                        useLabel = tr("wikipedia-search-shortened"),
+                        onUseShortened = actions.onSearchShortened,
+                        onAdjustSelection = onAdjustSelection,
                     )
-                    if (result.others.isNotEmpty()) hitItems("wikipedia-others", result.others, actions.onArticle)
-                    sourceItem()
-                }
-                result is WikipediaResult.Matches -> {
-                    suggestionItem(result.suggestion, actions.onSearch)
-                    hitItems("wikipedia-matches", result.hits, actions.onArticle)
-                    sourceItem()
-                }
-                result is WikipediaResult.NoResult -> {
-                    item {
-                        OnlineMessage(tr("wikipedia-none", mapOf("query" to isolateBidi(wikipedia.query))))
-                    }
-                    suggestionItem(result.suggestion, actions.onSearch)
-                }
-                result is WikipediaResult.Failed -> item {
-                    val error = result.error
-                    if (error is OnlineError.TooLong) {
-                        OnlineTooLong(
-                            message = tr(
-                                "wikipedia-too-long",
-                                mapOf("length" to error.length.toString(), "limit" to error.limit.toString()),
-                            ),
-                            shortened = visit.shortened,
-                            useLabel = tr("wikipedia-search-shortened"),
-                            onUseShortened = actions.onSearchShortened,
-                            onAdjustSelection = onAdjustSelection?.let {
-                                {
-                                    actions.onClose()
-                                    it()
-                                }
-                            },
-                        )
-                    } else {
-                        OnlineProblem(wikipediaError(error), actions.onRetry.takeIf { result.retryable })
-                    }
+                } else {
+                    OnlineProblem(wikipediaError(error), actions.onRetry.takeIf { result.retryable })
                 }
             }
         }

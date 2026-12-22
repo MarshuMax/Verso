@@ -34,16 +34,18 @@ data class TranslationAsked(
     val waiting: Boolean get() = result == null && !unavailable
 }
 
-/** Translate over the lookup card. */
+/** The card's Translate tab. */
 data class TranslationUi(
     /** The text in the field. */
     val text: String,
     /** What the card opened on: the selected text or the phrase matched around it. */
     val selected: String,
-    /** Grows when the tool, not the reader, replaces [text]. */
+    /** The text the other tabs take over: the whole one when [text] is shortened. */
+    val whole: String = text,
+    /** Grows when something other than typing replaces [text]. */
     val replaced: Int = 0,
     /** The language chosen by hand for this selection; null detects it. */
-    val source: String?,
+    val source: String? = null,
     /** Null until the languages are read. */
     val target: String? = null,
     val languages: List<OnlineLanguage> = emptyList(),
@@ -66,7 +68,7 @@ data class TranslationUi(
 }
 
 /**
- * The Translate tool of the lookup card. Text is sent only by [translate],
+ * The Translate tab of the lookup card. Text is sent only by [translate],
  * [translateShortened] and [retry], and again when a language or the service is
  * chosen for a text already sent.
  */
@@ -78,15 +80,12 @@ internal class ReaderTranslationController(
 ) {
     private val _ui = MutableStateFlow<TranslationUi?>(null)
 
-    /** Null while the tool isn't open. */
+    /** Null until the tab is first shown. */
     val ui: StateFlow<TranslationUi?> = _ui.asStateFlow()
 
     private val requests =
         ReaderOnlineRequests<TranslationResult>(core, scope, OnlineTool.Translation, logDebug)
     private var appLanguage = ""
-
-    /** The text the card takes over when the tool closes; null leaves its own. */
-    private var carried: String? = null
 
     /** Own choices still being saved, which the settings don't show yet. */
     private var saving = 0
@@ -101,12 +100,11 @@ internal class ReaderTranslationController(
         scope.launch { settings.settings.collect { if (it != null && saving == 0) adopt(it) } }
     }
 
-    /** Shows the tool with [text] in the field; nothing is sent. */
-    fun open(text: String, selected: String, source: String?, session: ReaderSession, appLanguage: String) {
+    /** First shows the tab, with [text] in the field; nothing is sent. */
+    fun open(text: String, selected: String, session: ReaderSession, appLanguage: String) {
         if (_ui.value != null) return
         this.appLanguage = appLanguage
-        carried = null
-        _ui.value = TranslationUi(text, selected, source = source, hasKey = core.deepLKey.value?.tier != null)
+        _ui.value = TranslationUi(text, selected, hasKey = core.deepLKey.value?.tier != null)
         scope.launch {
             requests.attempt("reading the languages") {
                 val book = session.onlineLanguages()?.written
@@ -121,8 +119,12 @@ internal class ReaderTranslationController(
     fun edit(text: String) {
         val ui = _ui.value ?: return
         if (ui.text == text) return
-        carried = text
-        _ui.value = ui.copy(text = text)
+        _ui.value = ui.copy(text = text, whole = text)
+    }
+
+    /** Puts a text typed on another tab in the field, for the reader to send. */
+    fun take(text: String) {
+        _ui.update { it?.copy(text = text, whole = text, replaced = it.replaced + 1) }
     }
 
     fun translate() {
@@ -135,7 +137,7 @@ internal class ReaderTranslationController(
         if (!asked.waiting) send(asked.text)
     }
 
-    /** Sends the shortened text the reader was shown. It stays out of the card. */
+    /** Sends the shortened text the reader was shown. It stays out of the other tabs. */
     fun translateShortened() {
         val ui = _ui.value ?: return
         val shortened = ui.asked?.shortened ?: return
@@ -146,9 +148,8 @@ internal class ReaderTranslationController(
     /** Puts the selected text back, for the reader to send. */
     fun restore() {
         val ui = _ui.value ?: return
-        carried = ui.selected
         drop()
-        _ui.update { it?.copy(text = ui.selected, replaced = it.replaced + 1) }
+        take(ui.selected)
     }
 
     fun chooseSource(code: String?) = choose { it.copy(source = code) }
@@ -165,12 +166,11 @@ internal class ReaderTranslationController(
         save { it.copy(translateProvider = provider) }
     }
 
-    /** Leaves the tool and returns the text the card takes over, if any. */
-    fun close(): String? {
-        if (_ui.value == null) return null
+    /** The card closed. */
+    fun close() {
+        if (_ui.value == null) return
         requests.stop()
         _ui.value = null
-        return carried?.takeIf { it.isNotBlank() }
     }
 
     /** A choice asks again for a text already sent, never for one still being written. */

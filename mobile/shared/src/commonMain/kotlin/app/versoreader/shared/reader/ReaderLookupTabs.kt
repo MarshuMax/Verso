@@ -28,11 +28,41 @@ import androidx.compose.ui.unit.dp
 import app.versoreader.shared.i18n.tr
 import app.versoreader.shared.ui.VersoIcons
 
-/** The tools of the lookup card, as its tabs. */
+/** The tabs of the lookup card. Each keeps its content while the card is open. */
 enum class LookupTool(internal val label: String) {
     Dictionary("lookup-title"),
     Wikipedia("wikipedia-title"),
     Translate("translate-title"),
+}
+
+/** Carries the text typed on one tab to the others, each taking it when it is next shown. */
+data class LookupCarry(
+    /** What the shown tab was on when it was shown; a tab left on anything else was typed on. */
+    val entered: String,
+    /** The newest text typed; null while no tab was typed on. */
+    val text: String? = null,
+    /** The tabs that haven't taken [text] yet. */
+    val behind: Set<LookupTool> = emptySet(),
+) {
+    /**
+     * Leaves [tab], which is on [mark] and hands on [text], the same unless a
+     * longer phrase matched. A [draft] still in its field counts as typed, and
+     * the tab looks it up itself when the reader returns.
+     */
+    fun leave(tab: LookupTool, mark: String, text: String, draft: String?): LookupCarry {
+        val typed = draft?.let(::lookupQuery).orEmpty()
+        return when {
+            typed.isNotEmpty() && typed != lookupQuery(text) -> copy(text = typed, behind = LookupTool.entries.toSet())
+            mark != entered && text.isNotBlank() -> copy(text = text, behind = LookupTool.entries.toSet() - tab)
+            else -> this
+        }
+    }
+
+    /** The text [tab] has to take; null when it stays on its own. */
+    fun forTab(tab: LookupTool): String? = text.takeIf { tab in behind }
+
+    /** [tab] is shown, on [mark] now. */
+    fun enter(tab: LookupTool, mark: String): LookupCarry = copy(entered = mark, behind = behind - tab)
 }
 
 /** The card's tabs, with its height and close buttons. */
@@ -45,7 +75,7 @@ internal fun LookupTabs(
     actions: LookupActions,
 ) {
     // Closer to the sides than the rest, so three tabs and two buttons fit a narrow phone.
-    Row(Modifier.padding(start = 10.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.padding(start = 10.dp, end = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         // Large text scrolls sideways: a second line would cost the body its height.
         Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()).selectableGroup()) {
             LookupTool.entries.forEach { tool ->

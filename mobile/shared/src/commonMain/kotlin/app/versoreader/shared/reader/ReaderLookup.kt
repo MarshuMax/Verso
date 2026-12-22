@@ -22,6 +22,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
@@ -127,14 +128,16 @@ data class LookupVisit(
  */
 data class ReaderLookupUi(
     val visits: List<LookupVisit>,
+    val tab: LookupTool = LookupTool.Dictionary,
     /** The word is being typed over on the card. */
     val editing: Boolean = false,
+    /** What is typed in the shown tab's field and not looked up yet. */
+    val draft: String? = null,
+    val carry: LookupCarry = LookupCarry(entered = visits.first().query),
     /** The card has its full height, which shows the full entry. */
     val full: Boolean = false,
     /** The group chosen for this book; null while its language decides. */
     val groupId: String? = null,
-    /** The language to translate this selection from, when chosen by hand. */
-    val translationSource: String? = null,
     /** The text selected when the card opened, kept because a new layout drops the selection. */
     val selectedText: String = visits.first().query,
 ) {
@@ -160,17 +163,20 @@ data class ReaderLookupUi(
     /** With [text] looked up next; blank text and the word already shown only close the field. */
     fun visit(text: String): ReaderLookupUi {
         val next = lookupQuery(text)
-        if (next.isEmpty() || next.equals(query, ignoreCase = true)) return copy(editing = false)
+        if (next.isEmpty() || next.equals(query, ignoreCase = true)) return copy(editing = false, draft = null)
         val kept = if (visits.size < MAX_LOOKUP_VISITS) visits else visits.take(1) + visits.drop(2)
-        return copy(visits = kept + LookupVisit(next), editing = false)
+        return copy(visits = kept + LookupVisit(next), editing = false, draft = null)
     }
 
-    fun restored(): ReaderLookupUi = copy(visits = visits.take(1), editing = false)
+    fun restored(): ReaderLookupUi = copy(visits = visits.take(1), editing = false, draft = null)
 
-    /** One Back: out of the field, to the entry before, to the normal height; null closes the card. */
+    /**
+     * One Back: out of the field, to the entry before, to the normal height;
+     * null closes the card. Another tab goes through its own history first.
+     */
     fun back(): ReaderLookupUi? = when {
-        editing -> copy(editing = false)
-        visits.size > 1 -> copy(visits = visits.dropLast(1))
+        editing -> copy(editing = false, draft = null)
+        tab == LookupTool.Dictionary && visits.size > 1 -> copy(visits = visits.dropLast(1))
         full -> copy(full = false)
         else -> null
     }
@@ -205,19 +211,20 @@ class LookupActions(
     val onDictionary: (String) -> Unit,
     val onLookup: (String) -> Unit,
     val onEdit: (Boolean) -> Unit,
+    /** The text in the shown tab's field, before it is looked up. */
+    val onDraft: (String) -> Unit,
     val onRestore: () -> Unit,
     val onBack: () -> Unit,
     val onFull: (Boolean) -> Unit,
     val onGroup: (String?) -> Unit,
     val onOpenDictionaries: () -> Unit,
     val onClose: () -> Unit,
-    val onWikipedia: () -> Unit,
+    val onTab: (LookupTool) -> Unit,
     val wikipedia: WikipediaActions,
-    val onTranslate: () -> Unit,
     val translation: TranslationActions,
 )
 
-/** The definition beside the selection, with the actions on the selected text under it. */
+/** The tabs beside the selection, with the actions on the selected text under them. */
 @Composable
 internal fun ReaderLookupCard(
     lookup: ReaderLookupUi,
@@ -228,8 +235,8 @@ internal fun ReaderLookupCard(
     highlightColor: HighlightColor,
     lookupActions: LookupActions,
     actions: ReaderActions,
-    /** The tool in use; the card under another one shows the definition. */
-    tool: LookupTool = LookupTool.Dictionary,
+    wikipedia: WikipediaUi?,
+    translation: TranslationUi?,
 ) {
     val density = LocalDensity.current
     val height = viewport.top + viewport.screen.height + viewport.bottom
@@ -244,28 +251,30 @@ internal fun ReaderLookupCard(
         val least = (300 * density.fontScale.coerceIn(1f, 1.5f)).dp.roundToPx()
         lookupPlace(position, span.first - handles, span.second + handles, height, least)
     }
+    // Kept here, so a tab returned to is where it was left.
     val definition = lookupListState(lookup)
+    val pages = remember { HashMap<Long, LazyListState>() }
+    val translated = rememberLazyListState()
+    val onAdjust = actions.onSelectionAdjustMenu.takeIf { annotations.selection != null }
     LookupSurface(
         place = place,
         viewport = viewport,
+        title = tr(lookup.tab.label),
         full = lookup.full,
+        keepsHeight = wikipedia != null || translation != null,
         onFull = lookupActions.onFull,
-        top = {
-            LookupTabs(
-                selected = tool,
-                full = lookup.full,
-                above = place.above,
-                onTab = {
-                    when (it) {
-                        LookupTool.Dictionary -> Unit
-                        LookupTool.Wikipedia -> lookupActions.onWikipedia()
-                        LookupTool.Translate -> lookupActions.onTranslate()
-                    }
-                },
-                actions = lookupActions,
-            )
+        top = { LookupTabs(lookup.tab, lookup.full, place.above, lookupActions.onTab, lookupActions) },
+        body = {
+            when (lookup.tab) {
+                LookupTool.Dictionary -> LookupDefinition(lookup, definition, large, lookupActions)
+                LookupTool.Wikipedia -> if (wikipedia != null) {
+                    ReaderWikipediaTab(wikipedia, pages, large, lookupActions.wikipedia, lookupActions.onDraft, onAdjust)
+                }
+                LookupTool.Translate -> if (translation != null) {
+                    ReaderTranslationTab(translation, translated, large, lookupActions.translation, onAdjust)
+                }
+            }
         },
-        body = { LookupDefinition(lookup, definition, large, lookupActions) },
         bottom = { SelectionActions(annotations, highlightColor, actions) },
     )
 }
@@ -279,7 +288,7 @@ private fun LookupDefinition(lookup: ReaderLookupUi, list: LazyListState, large:
     Column {
         if (lookup.editing) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                LookupField(lookup.query, actions.onLookup, Modifier.weight(1f), focused = true)
+                LookupField(lookup.query, actions.onLookup, actions.onDraft, Modifier.weight(1f), focused = true)
                 IconButton(onClick = { actions.onEdit(false) }) {
                     Icon(VersoIcons.Close, contentDescription = tr("common-cancel"))
                 }
@@ -382,7 +391,7 @@ private fun LookupDictionaries(lookup: ReaderLookupUi, onDictionary: (String) ->
     }
 }
 
-/** What can be done with the text selected on the page, under every tool. */
+/** What can be done with the text selected on the page, under every tab. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SelectionActions(annotations: ReaderAnnotationUi, highlightColor: HighlightColor, actions: ReaderActions) {
@@ -490,6 +499,7 @@ private fun LookupHeader(lookup: ReaderLookupUi, actions: LookupActions) {
 internal fun LookupField(
     query: String,
     onLookup: (String) -> Unit,
+    onDraft: (String) -> Unit,
     modifier: Modifier = Modifier,
     focused: Boolean = false,
     label: String = tr("lookup-search"),
@@ -506,7 +516,10 @@ internal fun LookupField(
     }
     OutlinedTextField(
         value = text,
-        onValueChange = { text = it },
+        onValueChange = {
+            text = it
+            onDraft(it.text)
+        },
         modifier = modifier.focusRequester(focus).semantics { contentDescription = label },
         singleLine = true,
         shape = MaterialTheme.shapes.medium,
