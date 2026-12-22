@@ -52,12 +52,14 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.paneTitle
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
@@ -200,7 +202,13 @@ internal fun lookupPlace(
     return LookupPlace(above, room.coerceAtMost(height * 3 / 5).coerceAtLeast(minHeight).coerceAtMost(height))
 }
 
-/** What the card and its details ask of the reader. */
+/** The tools the card offers for its word. */
+internal enum class LookupTool(val label: String) {
+    Dictionary("lookup-title"),
+    Wikipedia("wikipedia-title"),
+}
+
+/** What the card, its details and its online tools ask of the reader. */
 class LookupActions(
     val onDictionary: (String) -> Unit,
     val onLookup: (String) -> Unit,
@@ -211,6 +219,8 @@ class LookupActions(
     val onGroup: (String?) -> Unit,
     val onOpenDictionaries: () -> Unit,
     val onClose: () -> Unit,
+    val onWikipedia: () -> Unit,
+    val wikipedia: WikipediaActions,
 )
 
 /** The definition beside the selection, with the actions on the selected text under it. */
@@ -225,6 +235,8 @@ internal fun ReaderLookupCard(
     highlightColor: HighlightColor,
     lookupActions: LookupActions,
     actions: ReaderActions,
+    /** The tool in use; the card under another one shows the definition. */
+    tool: LookupTool = LookupTool.Dictionary,
 ) {
     val density = LocalDensity.current
     val height = viewport.top + viewport.screen.height + viewport.bottom
@@ -237,7 +249,7 @@ internal fun ReaderLookupCard(
     val place = with(density) {
         // The handles' lines and dots reach past the text.
         val handles = (HANDLE_GAP + HANDLE_DOT_RADIUS * 2).roundToPx()
-        val least = (250 * density.fontScale.coerceIn(1f, 1.5f)).dp.roundToPx()
+        val least = (300 * density.fontScale.coerceIn(1f, 1.5f)).dp.roundToPx()
         lookupPlace(position, span.first - handles, span.second + handles, height, least)
     }
     val pane = tr("lookup-title")
@@ -267,6 +279,7 @@ internal fun ReaderLookupCard(
                     bottom = (if (place.above) 0.dp else with(density) { viewport.bottom.toDp() }) + 6.dp,
                 ),
             ) {
+                LookupTools(tool, lookupActions)
                 if (lookup.editing) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         LookupField(lookup.query, lookupActions.onLookup, Modifier.weight(1f), focused = true)
@@ -380,6 +393,28 @@ private fun LookupHeader(lookup: ReaderLookupUi, actions: LookupActions) {
         TextButton(onClick = { actions.onDetails(true) }) {
             Text(if (matches > 1) tr("lookup-details-count", matches.toLong()) else tr("lookup-details"))
         }
+    }
+}
+
+/** The tool chips and the card's close button. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun LookupTools(selected: LookupTool, actions: LookupActions) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        // Large text wraps onto a second line instead of being cut off.
+        FlowRow(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            val share = if (LocalDensity.current.fontScale > 1.3f) Modifier else Modifier.weight(1f)
+            LookupTool.entries.forEach { tool ->
+                val chosen = tool == selected
+                LookupAction(
+                    label = tr(tool.label),
+                    onClick = { if (tool == LookupTool.Wikipedia) actions.onWikipedia() },
+                    modifier = share.semantics { this.selected = chosen },
+                    filled = chosen,
+                    color = MaterialTheme.colorScheme.run { if (chosen) primary else onSurface },
+                )
+            }
+        }
         IconButton(onClick = actions.onClose) {
             Icon(VersoIcons.Close, contentDescription = tr("common-close"))
         }
@@ -393,12 +428,18 @@ internal fun LookupField(
     onLookup: (String) -> Unit,
     modifier: Modifier = Modifier,
     focused: Boolean = false,
+    label: String = tr("lookup-search"),
 ) {
     var text by rememberSaveable(query, stateSaver = TextFieldValue.Saver) {
         mutableStateOf(TextFieldValue(query, TextRange(if (focused) 0 else query.length, query.length)))
     }
     val focus = remember { FocusRequester() }
-    val label = tr("lookup-search")
+    val focusManager = LocalFocusManager.current
+    // The keyboard would cover the answer.
+    val submit = {
+        focusManager.clearFocus()
+        onLookup(text.text)
+    }
     OutlinedTextField(
         value = text,
         onValueChange = { text = it },
@@ -407,10 +448,10 @@ internal fun LookupField(
         shape = MaterialTheme.shapes.medium,
         textStyle = MaterialTheme.typography.bodyLarge.copy(textDirection = TextDirection.Content),
         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-        keyboardActions = KeyboardActions(onSearch = { onLookup(text.text) }),
+        keyboardActions = KeyboardActions(onSearch = { submit() }),
         trailingIcon = {
-            IconButton(onClick = { onLookup(text.text) }, enabled = text.text.isNotBlank()) {
-                Icon(VersoIcons.Search, contentDescription = tr("lookup-search"))
+            IconButton(onClick = submit, enabled = text.text.isNotBlank()) {
+                Icon(VersoIcons.Search, contentDescription = label)
             }
         },
     )
@@ -427,9 +468,10 @@ private fun LookupAction(
     filled: Boolean = false,
     onLongClick: (() -> Unit)? = null,
     onLongClickLabel: String? = null,
+    color: Color = MaterialTheme.colorScheme.primary,
     icon: (@Composable () -> Unit)? = null,
 ) {
-    val accent = MaterialTheme.colorScheme.primary
+    val accent = color
     Row(
         modifier = modifier
             .heightIn(min = 48.dp)

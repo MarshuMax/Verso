@@ -236,6 +236,13 @@ class ReaderViewModel(
         },
     )
 
+    private val wikipediaController = ReaderWikipediaController(core, viewModelScope) {
+        platform.logDebug("Reader", it)
+    }
+
+    /** Wikipedia over the lookup card; null while that tool isn't open. */
+    val wikipedia: StateFlow<WikipediaUi?> = wikipediaController.ui
+
     /** Selection, annotations and their menus over the page. */
     val annotations: StateFlow<ReaderAnnotationUi> = annotationController.ui
 
@@ -987,6 +994,10 @@ class ReaderViewModel(
     /** Back on the card: the field, the entry before, the details and then the card itself. */
     fun lookupBack() {
         val lookup = _state.value.lookup ?: return
+        if (wikipedia.value != null) {
+            if (!wikipediaController.back()) closeWikipedia()
+            return
+        }
         val previous = lookup.back() ?: return dismissLookup()
         setLookup(previous)
         if (previous.visits !== lookup.visits) runLookup()
@@ -1106,6 +1117,36 @@ class ReaderViewModel(
         }
     }
 
+    /** Opens Wikipedia for the word on the card; only now is something sent. */
+    fun openWikipedia() {
+        val lookup = _state.value.lookup ?: return
+        val session = bound ?: return
+        setLookup(lookup.copy(editing = false))
+        wikipediaController.open(lookup.query, session)
+    }
+
+    /** Back to the definition, which takes over a word typed in Wikipedia. */
+    fun closeWikipedia() {
+        wikipediaController.close()?.let(::lookupText)
+    }
+
+    fun searchWikipedia(text: String) = wikipediaController.search(text)
+
+    fun searchShortenedWikipedia() = wikipediaController.searchShortened()
+
+    fun openWikipediaArticle(title: String) = wikipediaController.openArticle(title)
+
+    fun chooseWikipediaLanguage(code: String) = wikipediaController.chooseEdition(code)
+
+    fun retryWikipedia() = wikipediaController.retry()
+
+    /** Asks before the article opens in the browser, as a link in the book does. */
+    fun openWikipediaInBrowser(url: String) {
+        if (wikipedia.value == null) return
+        _state.update { it.copy(externalLink = url) }
+        updateCovered()
+    }
+
     /** Closes the lookup card, forgets its word and clears the selection it was opened for. */
     fun dismissLookup() {
         if (_state.value.lookup == null) return
@@ -1121,6 +1162,7 @@ class ReaderViewModel(
     }
 
     private fun resetLookup() {
+        wikipediaController.close()
         managingDictionaries = false
         lookupToken++
         val hadLookup = lookupJob != null || lookupId != null

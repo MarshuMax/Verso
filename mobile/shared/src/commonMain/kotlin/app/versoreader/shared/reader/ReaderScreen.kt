@@ -269,6 +269,7 @@ fun ReaderScreen(
     actions: ReaderActions,
     display: ReaderDisplay? = null,
     limits: TextSettingsLimits? = null,
+    wikipedia: WikipediaUi? = null,
 ) {
     val theme = state.paper
     val density = LocalDensity.current
@@ -280,7 +281,7 @@ fun ReaderScreen(
     }
     display?.excludeSystemGestures(gestureRects)
     ReadingPaper(theme) {
-        ReaderScreenBody(state, annotations, viewport, actions, display, limits)
+        ReaderScreenBody(state, annotations, viewport, actions, display, limits, wikipedia)
     }
 }
 
@@ -292,6 +293,7 @@ private fun ReaderScreenBody(
     actions: ReaderActions,
     display: ReaderDisplay?,
     limits: TextSettingsLimits?,
+    wikipedia: WikipediaUi?,
 ) {
     val onSlideFrame = actions.onSlideFrame
     val onSlideFinished = actions.onSlideFinished
@@ -1086,8 +1088,17 @@ private fun ReaderScreenBody(
                 highlightColor = state.settings?.highlight?.color ?: HighlightColor.Yellow,
                 lookupActions = actions.lookup,
                 actions = actions,
+                tool = if (wikipedia == null) LookupTool.Dictionary else LookupTool.Wikipedia,
             )
             if (lookup.details) ReaderLookupSheet(lookup, large, actions.lookup)
+            if (wikipedia != null) {
+                ReaderWikipediaSheet(
+                    wikipedia = wikipedia,
+                    large = large,
+                    actions = actions.lookup.wikipedia,
+                    onAdjustSelection = actions.onSelectionAdjustMenu.takeIf { annotations.selection != null },
+                )
+            }
         }
         val sheet = state.sheet
         if (sheet != null) {

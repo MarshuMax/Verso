@@ -102,6 +102,7 @@ import app.versoreader.shared.notes.ScopedNotesScreen
 import app.versoreader.shared.reader.FooterTarget
 import app.versoreader.shared.reader.LinkOpener
 import app.versoreader.shared.reader.LookupActions
+import app.versoreader.shared.reader.WikipediaActions
 import app.versoreader.shared.reader.PageDecoder
 import app.versoreader.shared.reader.ReaderActions
 import app.versoreader.shared.reader.ReaderDisplay
@@ -308,6 +309,7 @@ fun App(
                     val firstLaunchState by firstLaunchViewModel.state.collectAsState()
                     val readerState by readerViewModel.state.collectAsState()
                     val annotationState by readerViewModel.annotations.collectAsState()
+                    val wikipediaState by readerViewModel.wikipedia.collectAsState()
                     val settingsState by settingsViewModel.state.collectAsState()
                     val settingsNotice by settingsViewModel.notice.collectAsState()
                     val phoneSettings by settingsViewModel.settings.collectAsState()
@@ -504,6 +506,17 @@ fun App(
                                     dictionariesViewModel.open()
                                 },
                                 onClose = readerViewModel::dismissLookup,
+                                onWikipedia = readerViewModel::openWikipedia,
+                                wikipedia = WikipediaActions(
+                                    onSearch = readerViewModel::searchWikipedia,
+                                    onSearchShortened = readerViewModel::searchShortenedWikipedia,
+                                    onArticle = readerViewModel::openWikipediaArticle,
+                                    onLanguage = readerViewModel::chooseWikipediaLanguage,
+                                    onRetry = readerViewModel::retryWikipedia,
+                                    onOpenInBrowser = readerViewModel::openWikipediaInBrowser,
+                                    onBack = readerViewModel::lookupBack,
+                                    onClose = readerViewModel::closeWikipedia,
+                                ),
                             ),
                             onLookupHighlight = readerViewModel::highlightLookup,
                             onLookupNote = readerViewModel::noteLookup,
@@ -836,6 +849,7 @@ fun App(
                                             actions = readerActions,
                                             display = readerDisplay,
                                             limits = readerLimits,
+                                            wikipedia = wikipediaState,
                                         )
                                     }
                                     Destination.Dictionaries ->
