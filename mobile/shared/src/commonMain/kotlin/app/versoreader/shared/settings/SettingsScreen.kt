@@ -350,7 +350,7 @@ private fun SkippedFailureRow(failure: LinkedFailure) {
     val spec = importErrorSpec(failure.error)
     val reason = if (spec.args.isEmpty()) strings.t(spec.id) else strings.fmt(spec.id, spec.args)
     Row(
-        modifier = Modifier.fillMaxWidth().heightIn(min = 62.dp).padding(vertical = 6.dp),
+        modifier = Modifier.fillMaxWidth().heightIn(min = Layout.rowHeight(true)).padding(vertical = 6.dp),
         horizontalArrangement = Arrangement.spacedBy(Layout.gap),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -421,7 +421,7 @@ private fun SettingRowView(
                 onDragging = { current -> actions.onRangePreview(row.id, row.snap(current)) },
                 enabled = row.enabled,
                 hint = row.hint?.resolve(strings),
-                modifier = Modifier.padding(top = 12.dp, bottom = 4.dp),
+                modifier = Modifier.padding(top = 8.dp, bottom = 4.dp),
             )
         }
         is SettingStepper -> {
@@ -443,7 +443,7 @@ private fun SettingRowView(
             text = row.name.resolve(strings),
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(top = 8.dp, bottom = 12.dp),
+            modifier = Modifier.padding(vertical = 6.dp),
         )
         is SettingParagraph -> Text(
             text = row.name.resolve(strings),
@@ -453,7 +453,7 @@ private fun SettingRowView(
         )
         is SettingInfo -> {
             Row(
-                modifier = Modifier.fillMaxWidth().heightIn(min = 62.dp).padding(vertical = 6.dp),
+                modifier = Modifier.fillMaxWidth().heightIn(min = Layout.rowHeight(true)).padding(vertical = 6.dp),
                 horizontalArrangement = Arrangement.spacedBy(Layout.gap),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -513,7 +513,7 @@ private fun SelectRow(row: SettingSelect, strings: Strings, actions: SettingsAct
     var open by remember { mutableStateOf(false) }
     val selectedText = row.options.firstOrNull { it.value == row.selected }?.name?.resolve(strings) ?: row.selected
     Row(
-        modifier = Modifier.fillMaxWidth().heightIn(min = 54.dp).padding(vertical = 3.dp),
+        modifier = Modifier.fillMaxWidth().heightIn(min = Layout.rowHeight(false)).padding(vertical = 2.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -581,7 +581,7 @@ private fun ChoiceRow(row: SettingChoice, strings: Strings, actions: SettingsAct
                 row.options.forEachIndexed { index, option ->
                     val selected = option.value == row.selected
                     Row(
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 62.dp)
+                        modifier = Modifier.fillMaxWidth().heightIn(min = Layout.rowHeight(option.hint != null))
                             .selectable(selected, role = Role.RadioButton, onClick = { select(option) })
                             .padding(vertical = 6.dp),
                         horizontalArrangement = Arrangement.spacedBy(Layout.gap),
@@ -692,7 +692,7 @@ private fun ChoiceRow(row: SettingChoice, strings: Strings, actions: SettingsAct
                 themeFromSettingValue(option.value)?.let { it to labels.getValue(option) }
             }.toMap()
             val selected = themeFromSettingValue(row.selected) ?: Theme.Light
-            VersoControlLabel(row.name.resolve(strings), Modifier.padding(top = 12.dp, bottom = 6.dp))
+            VersoControlLabel(row.name.resolve(strings), Modifier.padding(top = 8.dp, bottom = 6.dp))
             PaperPreviewChoices(
                 selected = selected,
                 label = { themeLabels[it].orEmpty() },
@@ -703,7 +703,7 @@ private fun ChoiceRow(row: SettingChoice, strings: Strings, actions: SettingsAct
             val colors = row.options.mapNotNull { option ->
                 option.swatch?.let { it to labels.getValue(option) }
             }
-            VersoControlLabel(row.name.resolve(strings), Modifier.padding(top = 12.dp, bottom = 4.dp))
+            VersoControlLabel(row.name.resolve(strings), Modifier.padding(top = 8.dp, bottom = 4.dp))
             HighlightColorDots(
                 selected = highlightColorFromSettingValue(row.selected) ?: HighlightColor.Yellow,
                 labels = { color -> colors.firstOrNull { it.first == color }?.second.orEmpty() },
@@ -714,7 +714,7 @@ private fun ChoiceRow(row: SettingChoice, strings: Strings, actions: SettingsAct
         else -> {
             val selected = row.options.firstOrNull { it.value == row.selected } ?: row.options.firstOrNull() ?: return
             if (!row.bare) {
-                VersoControlLabel(row.name.resolve(strings), Modifier.padding(top = 12.dp, bottom = 4.dp))
+                VersoControlLabel(row.name.resolve(strings), Modifier.padding(top = 8.dp, bottom = 4.dp))
             } else {
                 Spacer(Modifier.padding(top = 4.dp))
             }

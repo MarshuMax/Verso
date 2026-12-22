@@ -314,7 +314,6 @@ private fun SearchResultRow(entry: SettingsSearchEntry, tokens: List<String>, ac
             title = title,
             hint = hint,
             icon = icon,
-            minHeight = 62.dp,
             onClick = { actions.onOpenResult(entry) },
         )
     }

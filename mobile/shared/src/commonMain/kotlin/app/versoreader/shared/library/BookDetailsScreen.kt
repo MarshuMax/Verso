@@ -194,7 +194,7 @@ fun BookDetailsScreen(
                 }
                 Column(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = gutter),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
@@ -398,8 +398,8 @@ fun BookDetailsScreen(
 @Composable
 private fun DetailsNotesRow(count: Int, onClick: () -> Unit) {
     Row(
-        modifier = Modifier.fillMaxWidth().heightIn(min = 60.dp)
-            .clickable(role = Role.Button, onClick = onClick).padding(vertical = 8.dp),
+        modifier = Modifier.fillMaxWidth().heightIn(min = Layout.rowHeight(false))
+            .clickable(role = Role.Button, onClick = onClick).padding(vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -423,8 +423,8 @@ private fun DetailsNotesRow(count: Int, onClick: () -> Unit) {
 @Composable
 private fun DetailsLinkRow(hint: String, title: String, onClick: () -> Unit) {
     Row(
-        modifier = Modifier.fillMaxWidth().heightIn(min = 60.dp)
-            .clickable(role = Role.Button, onClick = onClick).padding(vertical = 8.dp),
+        modifier = Modifier.fillMaxWidth().heightIn(min = Layout.rowHeight(true))
+            .clickable(role = Role.Button, onClick = onClick).padding(vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -453,7 +453,7 @@ private fun DetailsLinkRow(hint: String, title: String, onClick: () -> Unit) {
 @Composable
 private fun DetailsFactRow(label: String, value: String) {
     Column(
-        modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+        modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
         Text(

@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -195,7 +196,7 @@ private fun GroupDictionaryRow(
     actions: DictionariesActions,
 ) {
     Row(
-        modifier = Modifier.fillMaxWidth().reorderRow(drag, index).padding(vertical = 4.dp),
+        modifier = Modifier.fillMaxWidth().reorderRow(drag, index).heightIn(min = Layout.rowHeight(true)),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (index in bounds) {

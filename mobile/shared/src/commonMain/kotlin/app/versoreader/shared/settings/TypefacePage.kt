@@ -226,7 +226,7 @@ private fun TypefaceRow(
     onSelect: () -> Unit,
 ) {
     Row(
-        modifier = Modifier.fillMaxWidth().heightIn(min = 62.dp)
+        modifier = Modifier.fillMaxWidth().heightIn(min = Layout.rowHeight(false))
             .selectable(selected, role = Role.RadioButton, onClick = onSelect)
             .padding(vertical = 6.dp),
         horizontalArrangement = Arrangement.spacedBy(Layout.gap),

@@ -1,13 +1,18 @@
 package app.versoreader
 
+import android.graphics.Rect
 import android.os.Bundle
 import android.os.SystemClock
 import android.view.KeyEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityNodeInfo.*
+import androidx.activity.compose.setContent
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import app.versoreader.shared.design.VersoChoices
+import app.versoreader.shared.design.VersoTheme
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -57,6 +62,20 @@ class SharedControlsTest {
             instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
             control("Daily goal")
             control("Time")
+        }
+    }
+
+    @Test
+    fun segmentsStayEqualWhenOneLabelWraps() {
+        val labels = listOf("Top", "A much longer choice that has to wrap", "Off")
+        ActivityScenario.launch(GalleryActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                activity.setContent {
+                    VersoTheme { VersoChoices(labels, labels.first(), { it }) {} }
+                }
+            }
+            val bounds = labels.map { label -> Rect().also { control(label).getBoundsInScreen(it) } }
+            assertEquals(1, bounds.map { it.top to it.bottom }.distinct().size)
         }
     }
 

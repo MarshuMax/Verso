@@ -91,7 +91,7 @@ fun VersoHeader(
 @Composable
 fun VersoSection(title: String) {
     Text(
-        title, Modifier.padding(top = 20.dp, bottom = 8.dp).semantics { heading() },
+        title, Modifier.padding(top = Layout.sectionSpace, bottom = 8.dp).semantics { heading() },
         color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.titleSmall,
     )
 }
@@ -111,7 +111,7 @@ fun VersoRow(
 @Composable
 fun VersoRow(
     title: AnnotatedString, hint: String? = null, icon: ImageVector? = null, enabled: Boolean = true,
-    action: RowAction? = null, modifier: Modifier = Modifier, minHeight: Dp = 76.dp,
+    action: RowAction? = null, modifier: Modifier = Modifier, minHeight: Dp = Layout.rowHeight(hint != null),
     showArrow: Boolean = true, onClick: () -> Unit,
 ) {
     Row(modifier, verticalAlignment = Alignment.CenterVertically) {
@@ -150,7 +150,7 @@ fun VersoToggle(
     RowContent(
         title, hint, icon, enabled,
         modifier.fillMaxWidth().toggleable(checked, enabled, Role.Switch, onValueChange = onChange),
-        62.dp,
+        Layout.toggleHeight,
     ) {
         Switch(checked, onCheckedChange = null, enabled = enabled)
     }
@@ -162,7 +162,7 @@ private fun RowContent(
     minHeight: Dp, trailing: @Composable () -> Unit,
 ) {
     Row(
-        modifier.heightIn(min = minHeight).padding(vertical = 6.dp).alpha(if (enabled) 1f else .5f),
+        modifier.heightIn(min = minHeight).padding(vertical = 7.dp).alpha(if (enabled) 1f else .5f),
         horizontalArrangement = Arrangement.spacedBy(Layout.gap), verticalAlignment = Alignment.CenterVertically,
     ) {
         if (icon != null) Icon(icon, null, tint = MaterialTheme.colorScheme.primary)
@@ -205,7 +205,7 @@ fun VersoChip(
         shadowElevation = if (selected) 1.dp else 0.dp,
     ) {
         Box(Modifier.padding(8.dp).alpha(if (enabled) 1f else .5f), contentAlignment = Alignment.Center) {
-            Text(label, style = MaterialTheme.typography.titleSmall)
+            Text(label, style = MaterialTheme.typography.titleSmall, textAlign = TextAlign.Center)
         }
     }
 }
@@ -283,6 +283,7 @@ fun VersoScreenHeader(
         }
     }
 }
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun <T> VersoChoices(
     options: List<T>, selected: T, label: (T) -> String, onSelect: (T) -> Unit,
@@ -308,7 +309,7 @@ fun <T> VersoChoices(
                 options.forEach { option ->
                     VersoChip(
                         label(option), option == selected,
-                        Modifier.weight(1f).widthIn(min = 72.dp * fontScale),
+                        Modifier.weight(1f).widthIn(min = 72.dp * fontScale).fillMaxRowHeight(),
                     ) { onSelect(option) }
                 }
             }
@@ -400,10 +401,11 @@ fun VersoRange(
     Column(modifier.alpha(if (enabled) 1f else .5f)) {
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
+            horizontalArrangement = Arrangement.spacedBy(Layout.gap),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(text = label, style = MaterialTheme.typography.bodyMedium)
+            // The label wraps before it can squeeze the value off the line.
+            Text(text = label, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
             Text(
                 text = currentText,
                 style = MaterialTheme.typography.bodyMedium,

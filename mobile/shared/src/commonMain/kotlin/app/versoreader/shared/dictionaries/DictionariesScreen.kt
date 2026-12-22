@@ -327,10 +327,9 @@ private fun InstalledRow(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .reorderRow(drag, index)
-            .padding(vertical = 4.dp),
+            .reorderRow(drag, index),
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.heightIn(min = Layout.rowHeight(true)), verticalAlignment = Alignment.CenterVertically) {
             if (index in bounds) {
                 ReorderHandle(
                     drag = drag,
@@ -385,7 +384,7 @@ private fun InstalledRow(
 private fun AvailableRow(pack: PackInfo, job: PackJob?, actions: DictionariesActions) {
     val working = job is PackJob.Working || job == PackJob.Queued
     Row(
-        modifier = Modifier.fillMaxWidth().heightIn(min = 72.dp).padding(vertical = 4.dp),
+        modifier = Modifier.fillMaxWidth().heightIn(min = Layout.rowHeight(true)).padding(vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(Modifier.size(Layout.touchTarget), contentAlignment = Alignment.Center) {
@@ -614,7 +613,7 @@ private fun DefinitionSettings(options: DefinitionOptions, actions: Dictionaries
             label = { positions.getValue(it) },
             onSelect = actions.onDefinitionPosition,
         )
-        VersoControlLabel(tr("dictionaries-definition-size"), Modifier.padding(top = 8.dp))
+        VersoControlLabel(tr("dictionaries-definition-size"), Modifier.padding(top = 4.dp))
         VersoChoices(
             options = listOf(false, true),
             selected = options.large,
@@ -657,7 +656,7 @@ private fun TranslationSettings(
                 showArrow = false,
             ) { actions.onAddKey() }
             else -> {
-                VersoControlLabel(tr("dictionaries-translation-service"), Modifier.padding(top = 8.dp))
+                VersoControlLabel(tr("dictionaries-translation-service"), Modifier.padding(top = 4.dp))
                 VersoChoices(
                     options = TranslationProvider.entries,
                     selected = options.provider,
@@ -828,7 +827,7 @@ private fun CategoryHeading(category: PackCategory) {
         ),
         style = MaterialTheme.typography.titleSmall,
         color = MaterialTheme.colorScheme.primary,
-        modifier = Modifier.padding(top = 16.dp, bottom = 4.dp),
+        modifier = Modifier.padding(top = Layout.sectionSpace, bottom = 4.dp),
     )
 }
 

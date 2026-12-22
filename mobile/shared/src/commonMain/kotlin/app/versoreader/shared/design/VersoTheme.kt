@@ -26,6 +26,11 @@ enum class InterfaceMode { System, Light, Dark, Black }
 object Layout {
     val unit = 4.dp
     val gap = unit * 4
+    /** Above a section's title. */
+    val sectionSpace = 14.dp
+    val toggleHeight = 56.dp
+    /** A shared row, with a second line of text or without one. */
+    fun rowHeight(hint: Boolean) = if (hint) 60.dp else 52.dp
     val touchTarget = 48.dp
     val coverElevation = 4.dp
     val sheetElevation = 12.dp

@@ -40,6 +40,7 @@ import app.versoreader.shared.core.LibraryBrowse
 import app.versoreader.shared.core.LibraryGroup
 import app.versoreader.shared.core.LinkedFileTarget
 import app.versoreader.shared.covers.BookCover
+import app.versoreader.shared.design.Layout
 import app.versoreader.shared.design.VersoButton
 import app.versoreader.shared.design.VersoConfirmation
 import app.versoreader.shared.design.VersoIcons as DesignIcons
@@ -148,94 +149,97 @@ fun BookActionsSheets(
                         onOpenBook(book)
                     },
                 )
-                if (!sheet.fromDetails) {
-                    VersoRow(
-                        title = tr("book-action-details"),
-                        icon = DesignIcons.Info,
-                        showArrow = false,
-                        onClick = {
-                            onDismiss()
-                            onOpenDetails(book, sheet.fromHome)
+                // Rows bring their own spacing; the sheet's gap between them would double it.
+                Column {
+                    if (!sheet.fromDetails) {
+                        VersoRow(
+                            title = tr("book-action-details"),
+                            icon = DesignIcons.Info,
+                            showArrow = false,
+                            onClick = {
+                                onDismiss()
+                                onOpenDetails(book, sheet.fromHome)
+                            },
+                        )
+                    }
+                    if (homeOptions.showPin) {
+                        VersoRow(
+                            title = tr(if (homeOptions.pinned) "book-action-unpin" else "book-action-pin"),
+                            icon = if (homeOptions.pinned) DesignIcons.PinOff else DesignIcons.Pin,
+                            showArrow = false,
+                            onClick = {
+                                onApplyBookAction(
+                                    if (homeOptions.pinned) BookAction.Unpin else BookAction.Pin,
+                                    listOf(book.id),
+                                )
+                            },
+                        )
+                    }
+                    if (homeOptions.showHide) {
+                        VersoRow(
+                            title = tr(if (homeOptions.hidden) "book-action-show" else "book-action-hide"),
+                            icon = if (homeOptions.hidden) DesignIcons.Eye else DesignIcons.EyeOff,
+                            showArrow = false,
+                            onClick = {
+                                onApplyBookAction(
+                                    if (homeOptions.hidden) BookAction.ShowOnHome else BookAction.HideFromHome,
+                                    listOf(book.id),
+                                )
+                            },
+                        )
+                    }
+                    val folderPath = sheet.folderPath
+                    BookManagementRows(
+                        bookIds = listOf(book.id),
+                        statusOptions = statusOptions,
+                        collectionId = sheet.collectionId,
+                        onAddToCollection = { onOpenAddToCollection(listOf(book.id)) },
+                        onRemoveFromCollection = { id -> onRemoveFromCollection(id, listOf(book.id)) },
+                        onApplyBookAction = onApplyBookAction,
+                        beforeDelete = {
+                            if (book.linked) {
+                                val moveFolder = folderPath?.takeIf(::isLinkedFolderPath)
+                                VersoRow(
+                                    title = tr("file-action-move"),
+                                    hint = tr(if (moveFolder != null) "file-move-hint" else "file-move-open-folder"),
+                                    icon = DesignIcons.Folder,
+                                    showArrow = false,
+                                    enabled = moveFolder != null,
+                                    onClick = { moveFolder?.let { onOpenMoveBook(book, it) } },
+                                )
+                            } else {
+                                VersoRow(
+                                    title = tr("file-action-move"),
+                                    hint = tr("file-move-copy-note"),
+                                    icon = DesignIcons.Folder,
+                                    showArrow = false,
+                                    enabled = false,
+                                    onClick = {},
+                                )
+                            }
                         },
-                    )
-                }
-                if (homeOptions.showPin) {
-                    VersoRow(
-                        title = tr(if (homeOptions.pinned) "book-action-unpin" else "book-action-pin"),
-                        icon = if (homeOptions.pinned) DesignIcons.PinOff else DesignIcons.Pin,
-                        showArrow = false,
-                        onClick = {
-                            onApplyBookAction(
-                                if (homeOptions.pinned) BookAction.Unpin else BookAction.Pin,
-                                listOf(book.id),
-                            )
-                        },
-                    )
-                }
-                if (homeOptions.showHide) {
-                    VersoRow(
-                        title = tr(if (homeOptions.hidden) "book-action-show" else "book-action-hide"),
-                        icon = if (homeOptions.hidden) DesignIcons.Eye else DesignIcons.EyeOff,
-                        showArrow = false,
-                        onClick = {
-                            onApplyBookAction(
-                                if (homeOptions.hidden) BookAction.ShowOnHome else BookAction.HideFromHome,
-                                listOf(book.id),
-                            )
-                        },
-                    )
-                }
-                val folderPath = sheet.folderPath
-                BookManagementRows(
-                    bookIds = listOf(book.id),
-                    statusOptions = statusOptions,
-                    collectionId = sheet.collectionId,
-                    onAddToCollection = { onOpenAddToCollection(listOf(book.id)) },
-                    onRemoveFromCollection = { id -> onRemoveFromCollection(id, listOf(book.id)) },
-                    onApplyBookAction = onApplyBookAction,
-                    beforeDelete = {
-                        if (book.linked) {
-                            val moveFolder = folderPath?.takeIf(::isLinkedFolderPath)
-                            VersoRow(
-                                title = tr("file-action-move"),
-                                hint = tr(if (moveFolder != null) "file-move-hint" else "file-move-open-folder"),
-                                icon = DesignIcons.Folder,
-                                showArrow = false,
-                                enabled = moveFolder != null,
-                                onClick = { moveFolder?.let { onOpenMoveBook(book, it) } },
-                            )
+                        onDelete = if (book.linked) {
+                            {
+                                onOpenDeleteLinked(
+                                    listOf(LinkedFileTarget.Book(book.id)),
+                                    SelectionTitle.Single(book.title),
+                                )
+                            }
+                        } else if (canDeleteBooks(listOf(book))) {
+                            {
+                                onOpenDeleteBooks(
+                                    SelectionTitle.Single(book.title),
+                                    listOf(book.id),
+                                    book.title,
+                                    mapOf(book.id to book.title),
+                                )
+                            }
                         } else {
-                            VersoRow(
-                                title = tr("file-action-move"),
-                                hint = tr("file-move-copy-note"),
-                                icon = DesignIcons.Folder,
-                                showArrow = false,
-                                enabled = false,
-                                onClick = {},
-                            )
-                        }
-                    },
-                    onDelete = if (book.linked) {
-                        {
-                            onOpenDeleteLinked(
-                                listOf(LinkedFileTarget.Book(book.id)),
-                                SelectionTitle.Single(book.title),
-                            )
-                        }
-                    } else if (canDeleteBooks(listOf(book))) {
-                        {
-                            onOpenDeleteBooks(
-                                SelectionTitle.Single(book.title),
-                                listOf(book.id),
-                                book.title,
-                                mapOf(book.id to book.title),
-                            )
-                        }
-                    } else {
-                        null
-                    },
-                    deleteHint = tr(if (book.linked) "file-delete-original-hint" else "file-delete-copy-hint"),
-                )
+                            null
+                        },
+                        deleteHint = tr(if (book.linked) "file-delete-original-hint" else "file-delete-copy-hint"),
+                    )
+                }
             }
         }
         is ActionsSheet.GroupMenu -> {
@@ -273,131 +277,134 @@ fun BookActionsSheets(
                         },
                     )
                 }
-                if (!sheet.isCurrentOpen) {
-                    VersoRow(
-                        title = tr("group-actions-open"),
-                        icon = if (sheet.browse == LibraryBrowse.Folders) DesignIcons.Folder else DesignIcons.Library,
-                        showArrow = false,
-                        onClick = {
-                            onDismiss()
-                            onOpenGroup(group)
-                        },
-                    )
-                }
-                if (count > 0) {
-                    VersoRow(
-                        title = searchLabel,
-                        icon = DesignIcons.Search,
-                        showArrow = false,
-                        onClick = {
-                            onDismiss()
-                            onSearchInGroup(group, sheet.isCurrentOpen)
-                        },
-                    )
-                }
-                if (sheet.loading) {
-                    Box(
-                        modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        CircularProgressIndicator()
-                    }
-                } else if (bookIds.isNotEmpty()) {
-                    VersoRow(
-                        title = tr("group-actions-add-collection"),
-                        icon = DesignIcons.Heart,
-                        showArrow = false,
-                        onClick = { onOpenAddToCollection(bookIds) },
-                    )
-                    VersoRow(
-                        title = tr(
-                            if (statusOptions.allFinished) {
-                                "group-actions-mark-unfinished"
-                            } else {
-                                "group-actions-mark-finished"
-                            },
-                        ),
-                        icon = DesignIcons.CheckAll,
-                        showArrow = false,
-                        onClick = {
-                            onApplyBookAction(
-                                if (statusOptions.allFinished) BookAction.MarkUnfinished else BookAction.MarkFinished,
-                                bookIds,
-                            )
-                        },
-                    )
-                }
-                if (sheet.browse == LibraryBrowse.Folders) {
-                    if (sheet.linkedFolder) {
+                // Rows bring their own spacing; the sheet's gap between them would double it.
+                Column {
+                    if (!sheet.isCurrentOpen) {
                         VersoRow(
-                            title = tr("file-folder-actions-new-inside"),
-                            icon = DesignIcons.Plus,
+                            title = tr("group-actions-open"),
+                            icon = if (sheet.browse == LibraryBrowse.Folders) DesignIcons.Folder else DesignIcons.Library,
                             showArrow = false,
                             onClick = {
                                 onDismiss()
-                                onNewFolder(group.key, displayName)
+                                onOpenGroup(group)
                             },
                         )
-                        if (sheet.rootFolder) {
+                    }
+                    if (count > 0) {
+                        VersoRow(
+                            title = searchLabel,
+                            icon = DesignIcons.Search,
+                            showArrow = false,
+                            onClick = {
+                                onDismiss()
+                                onSearchInGroup(group, sheet.isCurrentOpen)
+                            },
+                        )
+                    }
+                    if (sheet.loading) {
+                        Box(
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            CircularProgressIndicator()
+                        }
+                    } else if (bookIds.isNotEmpty()) {
+                        VersoRow(
+                            title = tr("group-actions-add-collection"),
+                            icon = DesignIcons.Heart,
+                            showArrow = false,
+                            onClick = { onOpenAddToCollection(bookIds) },
+                        )
+                        VersoRow(
+                            title = tr(
+                                if (statusOptions.allFinished) {
+                                    "group-actions-mark-unfinished"
+                                } else {
+                                    "group-actions-mark-finished"
+                                },
+                            ),
+                            icon = DesignIcons.CheckAll,
+                            showArrow = false,
+                            onClick = {
+                                onApplyBookAction(
+                                    if (statusOptions.allFinished) BookAction.MarkUnfinished else BookAction.MarkFinished,
+                                    bookIds,
+                                )
+                            },
+                        )
+                    }
+                    if (sheet.browse == LibraryBrowse.Folders) {
+                        if (sheet.linkedFolder) {
+                            VersoRow(
+                                title = tr("file-folder-actions-new-inside"),
+                                icon = DesignIcons.Plus,
+                                showArrow = false,
+                                onClick = {
+                                    onDismiss()
+                                    onNewFolder(group.key, displayName)
+                                },
+                            )
+                            if (sheet.rootFolder) {
+                                Text(
+                                    text = tr("file-root-note"),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            } else {
+                                val leafName = group.key.substringAfterLast('/').ifEmpty { displayName }
+                                VersoRow(
+                                    title = tr("file-folder-actions-rename"),
+                                    icon = DesignIcons.Pencil,
+                                    showArrow = false,
+                                    onClick = {
+                                        onDismiss()
+                                        onRenameFolder(group.key, leafName)
+                                    },
+                                )
+                                VersoRow(
+                                    title = tr("file-action-move"),
+                                    icon = DesignIcons.Folder,
+                                    showArrow = false,
+                                    onClick = {
+                                        onDismiss()
+                                        onOpenMoveFolder(group.key, displayName)
+                                    },
+                                )
+                                VersoRow(
+                                    title = tr("file-action-delete"),
+                                    icon = DesignIcons.Trash,
+                                    showArrow = false,
+                                    onClick = {
+                                        onDismiss()
+                                        onOpenDeleteLinked(
+                                            listOf(LinkedFileTarget.Folder(group.key)),
+                                            SelectionTitle.Single(displayName),
+                                        )
+                                    },
+                                )
+                            }
+                        } else {
                             Text(
-                                text = tr("file-root-note"),
+                                text = tr("file-copy-folder-note"),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
-                        } else {
-                            val leafName = group.key.substringAfterLast('/').ifEmpty { displayName }
-                            VersoRow(
-                                title = tr("file-folder-actions-rename"),
-                                icon = DesignIcons.Pencil,
-                                showArrow = false,
-                                onClick = {
-                                    onDismiss()
-                                    onRenameFolder(group.key, leafName)
-                                },
-                            )
-                            VersoRow(
-                                title = tr("file-action-move"),
-                                icon = DesignIcons.Folder,
-                                showArrow = false,
-                                onClick = {
-                                    onDismiss()
-                                    onOpenMoveFolder(group.key, displayName)
-                                },
-                            )
-                            VersoRow(
-                                title = tr("file-action-delete"),
-                                icon = DesignIcons.Trash,
-                                showArrow = false,
-                                onClick = {
-                                    onDismiss()
-                                    onOpenDeleteLinked(
-                                        listOf(LinkedFileTarget.Folder(group.key)),
-                                        SelectionTitle.Single(displayName),
-                                    )
-                                },
-                            )
                         }
-                    } else {
-                        Text(
-                            text = tr("file-copy-folder-note"),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    }
+                    if (sheet.browse == LibraryBrowse.Collections) {
+                        VersoRow(
+                            title = tr("group-actions-rename-collection"),
+                            icon = DesignIcons.Pencil,
+                            showArrow = false,
+                            onClick = { onOpenRenameCollection(group.key, group.name) },
+                        )
+                        VersoRow(
+                            title = tr("group-actions-delete-collection"),
+                            icon = DesignIcons.Trash,
+                            showArrow = false,
+                            onClick = { onOpenDeleteCollection(group.key, group.name) },
                         )
                     }
-                }
-                if (sheet.browse == LibraryBrowse.Collections) {
-                    VersoRow(
-                        title = tr("group-actions-rename-collection"),
-                        icon = DesignIcons.Pencil,
-                        showArrow = false,
-                        onClick = { onOpenRenameCollection(group.key, group.name) },
-                    )
-                    VersoRow(
-                        title = tr("group-actions-delete-collection"),
-                        icon = DesignIcons.Trash,
-                        showArrow = false,
-                        onClick = { onOpenDeleteCollection(group.key, group.name) },
-                    )
                 }
             }
         }
@@ -470,46 +477,49 @@ fun BookActionsSheets(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                    if (bookIds.isNotEmpty()) {
-                        BookManagementRows(
-                            bookIds = bookIds,
-                            statusOptions = statusOptions,
-                            collectionId = sheet.collectionId,
-                            onAddToCollection = { onOpenAddToCollection(bookIds) },
-                            onRemoveFromCollection = { id -> onRemoveFromCollection(id, bookIds) },
-                            onApplyBookAction = onApplyBookAction,
-                            beforeDelete = if (files.hasFileActions) moveRow else null,
-                            onDelete = if (hasDeleteRow) deleteAction else null,
-                            deleteHint = deleteHint,
-                            deleteEnabled = deleteEnabled,
-                        )
-                    } else {
-                        if (!files.hasFileActions || !files.summary.hasAny) {
-                            Text(
-                                text = tr("library-empty-group"),
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    // Rows bring their own spacing; the sheet's gap between them would double it.
+                    Column {
+                        if (bookIds.isNotEmpty()) {
+                            BookManagementRows(
+                                bookIds = bookIds,
+                                statusOptions = statusOptions,
+                                collectionId = sheet.collectionId,
+                                onAddToCollection = { onOpenAddToCollection(bookIds) },
+                                onRemoveFromCollection = { id -> onRemoveFromCollection(id, bookIds) },
+                                onApplyBookAction = onApplyBookAction,
+                                beforeDelete = if (files.hasFileActions) moveRow else null,
+                                onDelete = if (hasDeleteRow) deleteAction else null,
+                                deleteHint = deleteHint,
+                                deleteEnabled = deleteEnabled,
                             )
+                        } else {
+                            if (!files.hasFileActions || !files.summary.hasAny) {
+                                Text(
+                                    text = tr("library-empty-group"),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            moveRow()
+                            if (hasDeleteRow) {
+                                VersoRow(
+                                    title = tr("file-action-delete"),
+                                    hint = deleteHint,
+                                    icon = DesignIcons.Trash,
+                                    enabled = deleteEnabled,
+                                    showArrow = false,
+                                    onClick = { if (deleteEnabled) deleteAction() },
+                                )
+                            }
                         }
-                        moveRow()
-                        if (hasDeleteRow) {
+                        sheet.deleteCollection?.let { collection ->
                             VersoRow(
-                                title = tr("file-action-delete"),
-                                hint = deleteHint,
+                                title = tr("group-actions-delete-collection"),
                                 icon = DesignIcons.Trash,
-                                enabled = deleteEnabled,
                                 showArrow = false,
-                                onClick = { if (deleteEnabled) deleteAction() },
+                                onClick = { onOpenDeleteCollection(collection.key, collection.name) },
                             )
                         }
-                    }
-                    sheet.deleteCollection?.let { collection ->
-                        VersoRow(
-                            title = tr("group-actions-delete-collection"),
-                            icon = DesignIcons.Trash,
-                            showArrow = false,
-                            onClick = { onOpenDeleteCollection(collection.key, collection.name) },
-                        )
                     }
                 }
             }
@@ -520,59 +530,62 @@ fun BookActionsSheets(
                 closeLabel = tr("common-close"),
                 onDismiss = onDismiss,
             ) {
-                VersoRow(
-                    title = tr("library-new-collection"),
-                    icon = DesignIcons.Plus,
-                    showArrow = false,
-                    onClick = { onOpenCreateCollection(sheet.bookIds) },
-                )
-                when {
-                    sheet.loading -> Box(
-                        modifier = Modifier.fillMaxWidth().padding(vertical = 16.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        CircularProgressIndicator()
-                    }
-                    sheet.error != null -> Text(
-                        text = tr(collectionErrorMessageId(sheet.error)),
-                        color = MaterialTheme.colorScheme.error,
-                        style = MaterialTheme.typography.bodyMedium,
+                // Rows bring their own spacing; the sheet's gap between them would double it.
+                Column {
+                    VersoRow(
+                        title = tr("library-new-collection"),
+                        icon = DesignIcons.Plus,
+                        showArrow = false,
+                        onClick = { onOpenCreateCollection(sheet.bookIds) },
                     )
-                    else -> sheet.collections.forEach { collection ->
-                        val held = collection.id in sheet.holdingIds
-                        Row(
-                            modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)
-                                .semantics { selected = held }
-                                .clickable(role = Role.Button) {
-                                    onToggleCollectionMembership(collection.id)
-                                }
-                                .padding(vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
+                    when {
+                        sheet.loading -> Box(
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 16.dp),
+                            contentAlignment = Alignment.Center,
                         ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = collection.name,
-                                    style = MaterialTheme.typography.bodyLarge,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                Text(
-                                    text = if (collection.availableCount <= 0) {
-                                        tr("library-group-empty")
-                                    } else {
-                                        tr("library-book-count", collection.availableCount.toLong())
-                                    },
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                            if (held) {
-                                Spacer(Modifier.width(8.dp))
-                                Icon(
-                                    imageVector = DesignIcons.Check,
-                                    contentDescription = tr("collection-in-collection"),
-                                    tint = MaterialTheme.colorScheme.primary,
-                                )
+                            CircularProgressIndicator()
+                        }
+                        sheet.error != null -> Text(
+                            text = tr(collectionErrorMessageId(sheet.error)),
+                            color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                        else -> sheet.collections.forEach { collection ->
+                            val held = collection.id in sheet.holdingIds
+                            Row(
+                                modifier = Modifier.fillMaxWidth().heightIn(min = Layout.rowHeight(true))
+                                    .semantics { selected = held }
+                                    .clickable(role = Role.Button) {
+                                        onToggleCollectionMembership(collection.id)
+                                    }
+                                    .padding(vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = collection.name,
+                                        style = MaterialTheme.typography.bodyLarge,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Text(
+                                        text = if (collection.availableCount <= 0) {
+                                            tr("library-group-empty")
+                                        } else {
+                                            tr("library-book-count", collection.availableCount.toLong())
+                                        },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                if (held) {
+                                    Spacer(Modifier.width(8.dp))
+                                    Icon(
+                                        imageVector = DesignIcons.Check,
+                                        contentDescription = tr("collection-in-collection"),
+                                        tint = MaterialTheme.colorScheme.primary,
+                                    )
+                                }
                             }
                         }
                     }
