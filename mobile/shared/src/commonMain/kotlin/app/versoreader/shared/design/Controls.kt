@@ -16,6 +16,8 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -391,6 +393,8 @@ fun VersoRange(
     hint: String? = null,
     /** Called on every drag step, before the finger lifts; [onChange] saves on release. */
     onDragging: (Float) -> Unit = {},
+    /** The slider left the screen mid-drag, so [onChange] won't come. */
+    onDropped: () -> Unit = {},
 ) {
     fun snap(raw: Float): Float {
         val clamped = raw.coerceIn(valueRange.start, valueRange.endInclusive)
@@ -399,6 +403,9 @@ fun VersoRange(
             .coerceIn(valueRange.start, valueRange.endInclusive)
     }
     var current by remember(value) { mutableFloatStateOf(snap(value)) }
+    var dragging by remember { mutableStateOf(false) }
+    val dropped by rememberUpdatedState(onDropped)
+    DisposableEffect(Unit) { onDispose { if (dragging) dropped() } }
     val currentText = valueText(current)
     Column(modifier.alpha(if (enabled) 1f else .5f)) {
         Row(
@@ -423,10 +430,14 @@ fun VersoRange(
                 val snapped = snap(it)
                 if (snapped != current) {
                     current = snapped
+                    dragging = true
                     onDragging(snapped)
                 }
             },
-            onValueChangeFinished = { onChange(current) },
+            onValueChangeFinished = {
+                dragging = false
+                onChange(current)
+            },
             valueRange = valueRange,
             steps = 0,
             enabled = enabled,

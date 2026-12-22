@@ -113,6 +113,8 @@ class SettingsActions(
     val onRange: (String, Int) -> Unit,
     /** A range being dragged: show it in the Text page's preview without saving. */
     val onRangePreview: (String, Int) -> Unit = { _, _ -> },
+    /** A dragged range left the screen before the drag ended. */
+    val onRangeDropped: () -> Unit = {},
     val onStep: (String, Int) -> Unit,
     val onOpenSearch: () -> Unit,
     val onSearchChange: (String) -> Unit,
@@ -423,6 +425,7 @@ private fun SettingRowView(
                 },
                 onChange = { current -> actions.onRange(row.id, row.snap(current)) },
                 onDragging = { current -> actions.onRangePreview(row.id, row.snap(current)) },
+                onDropped = actions.onRangeDropped,
                 enabled = row.enabled,
                 hint = row.hint?.resolve(strings),
                 modifier = Modifier.padding(top = 8.dp, bottom = 4.dp),

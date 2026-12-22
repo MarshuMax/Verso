@@ -313,6 +313,7 @@ class AndroidVersoCore(
         )
     }
     override val linkedScan: StateFlow<LinkedScan> = scanner?.state ?: MutableStateFlow(LinkedScan())
+    override val dismissedUnreadable = DismissedUnreadable()
 
     /** Whether the app's own scan was started, or there was nothing to scan. */
     private var scannedAtStart = false

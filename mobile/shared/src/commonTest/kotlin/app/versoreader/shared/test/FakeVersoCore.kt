@@ -10,6 +10,7 @@ import app.versoreader.shared.core.BookDetails
 import app.versoreader.shared.core.BookFont
 import app.versoreader.shared.core.BookItem
 import app.versoreader.shared.core.DeepLKeyResult
+import app.versoreader.shared.core.DismissedUnreadable
 import app.versoreader.shared.core.DeepLTier
 import app.versoreader.shared.core.DictionaryLanguage
 import app.versoreader.shared.core.DictionaryManageError
@@ -138,6 +139,7 @@ class FakeVersoCore : VersoCore {
     }
 
     override val linkedScan = MutableStateFlow(LinkedScan())
+    override val dismissedUnreadable = DismissedUnreadable()
     val linkedFoldersList = mutableListOf<LinkedFolder>()
     val savedFolders = mutableListOf<LinkedFolder>()
     var saveFolderGate: CompletableDeferred<Unit>? = null

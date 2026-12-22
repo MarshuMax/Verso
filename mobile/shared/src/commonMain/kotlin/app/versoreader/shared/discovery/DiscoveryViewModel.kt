@@ -62,7 +62,8 @@ class DiscoveryViewModel(
     private var unreadable: ImportStatus.Done? = null
     private var readyTimer: Job? = null
     private var readyAnnounced = false
-    private var unreadableDismissed = false
+    /** The scan [unreadable] shows, for dismissing its books. */
+    private var unreadableScan: LinkedScan? = null
     /** [unreadable] came from the running or last scan, not from one before it. */
     private var unreadableIsThisScan = false
 
@@ -128,7 +129,7 @@ class DiscoveryViewModel(
             statusVisible = false
             hideReady()
             readyAnnounced = false
-            unreadableDismissed = false
+            core.dismissedUnreadable.scanStarted(next.automatic)
             unreadableIsThisScan = false
             // An automatic scan doesn't read refused files again, so its result can't clear them.
             if (!next.automatic) unreadable = null
@@ -146,10 +147,10 @@ class DiscoveryViewModel(
                 if (!next.running && !next.stopped && next.error == null) unreadable = null
             }
             is ImportStatus.Done -> {
-                // A quick automatic rescan never shows a line, not even its result.
+                // A quick automatic rescan shows no progress or "ready", only books it couldn't read.
                 cancelStatusDelay()
                 progress = null
-                onDone(status, next.automatic, first = previous == null)
+                onDone(status, next, first = previous == null)
             }
             else -> {
                 hideReady()
@@ -170,17 +171,18 @@ class DiscoveryViewModel(
         publishImportStatus()
     }
 
-    private fun onDone(status: ImportStatus.Done, automatic: Boolean, first: Boolean) {
+    private fun onDone(status: ImportStatus.Done, scan: LinkedScan, first: Boolean) {
         if (status.failed > 0) {
             hideReady()
-            if (statusVisible && !unreadableDismissed) {
+            if (!core.dismissedUnreadable.covers(scan)) {
                 unreadable = status
+                unreadableScan = scan
                 unreadableIsThisScan = true
             }
             return
         }
         if (unreadableIsThisScan) unreadable = null
-        if (automatic || readyAnnounced) return
+        if (scan.automatic || readyAnnounced) return
         readyAnnounced = true
         // A scan that ended before this model existed was announced by the one before it.
         if (first) return
@@ -208,11 +210,11 @@ class DiscoveryViewModel(
         _state.update { if (it.importStatus == status) it else it.copy(importStatus = status) }
     }
 
-    /** The reader opened or dismissed the unreadable books: this scan doesn't show them again. */
+    /** The reader opened or dismissed the unreadable books: only an asked-for scan shows them again. */
     fun dismissUnreadable() {
         if (unreadable == null) return
         unreadable = null
-        unreadableDismissed = true
+        unreadableScan?.let(core.dismissedUnreadable::dismiss)
         publishImportStatus()
     }
 

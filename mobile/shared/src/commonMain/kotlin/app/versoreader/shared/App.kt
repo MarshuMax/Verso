@@ -995,6 +995,7 @@ fun App(
                                                 },
                                                 onRange = settingsViewModel::onRange,
                                                 onRangePreview = settingsViewModel::previewTextRange,
+                                                onRangeDropped = settingsViewModel::dropDrafts,
                                                 onStep = settingsViewModel::onStep,
                                                 onOpenSearch = { settingsViewModel.openSearch() },
                                                 onSearchChange = settingsViewModel::setSearchQuery,

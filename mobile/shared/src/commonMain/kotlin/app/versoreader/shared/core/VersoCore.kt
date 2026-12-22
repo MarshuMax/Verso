@@ -41,6 +41,8 @@ interface VersoCore {
     /** The running or last scan of the chosen folders. */
     val linkedScan: StateFlow<LinkedScan>
 
+    val dismissedUnreadable: DismissedUnreadable
+
     /** The folders books were linked from; empty until the library is ready. */
     suspend fun linkedFolders(): List<LinkedFolder>
 

@@ -980,6 +980,10 @@ class SettingsViewModelTest {
         assertNull(settings.marginDraft.value)
 
         settings.previewTextRange(SettingIds.MarginTop, 9)
+        settings.dropDrafts()
+        assertNull(settings.marginDraft.value, "a slider gone mid-drag drops it")
+
+        settings.previewTextRange(SettingIds.MarginTop, 9)
         settings.close()
         assertNull(settings.marginDraft.value, "leaving drops a drag")
         settings.viewModelScope.cancel()

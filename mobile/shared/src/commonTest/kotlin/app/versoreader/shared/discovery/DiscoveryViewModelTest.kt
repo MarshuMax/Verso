@@ -2,6 +2,8 @@ package app.versoreader.shared.discovery
 
 import androidx.lifecycle.viewModelScope
 import app.versoreader.shared.core.BookItem
+import app.versoreader.shared.core.ImportError
+import app.versoreader.shared.core.LinkedFailure
 import app.versoreader.shared.core.LibrarySnapshot
 import app.versoreader.shared.core.LinkedFolder
 import app.versoreader.shared.core.LinkedFolderScan
@@ -359,9 +361,34 @@ class DiscoveryViewModelTest {
         assertNull(viewModel.state.value.importStatus)
         assertNull(scan(failed.copy(failed = 4)))
         scan(LinkedScan(running = true, automatic = false))
-        assertEquals(unreadable, scan(failed))
+        val listed = failed.copy(failed = 1, failures = listOf(failure("a")))
+        assertEquals(ImportStatus.Done(ready = 7, failed = 1), scan(listed))
+        viewModel.dismissUnreadable()
         viewModel.viewModelScope.cancel()
+
+        // A new model, as after the activity is recreated, keeps it dismissed.
+        val next = DiscoveryViewModel(core, FakeImporter())
+        advanceUntilIdle()
+        assertNull(next.state.value.importStatus)
+        fun rescan(failures: List<LinkedFailure>): ImportStatus? {
+            core.linkedScan.value = LinkedScan(running = true, folders = listOf(LinkedFolderScan(folder)))
+            runCurrent()
+            core.linkedScan.value = listed.copy(
+                automatic = true,
+                failed = failures.size,
+                failures = failures,
+                folders = listOf(LinkedFolderScan(folder)),
+            )
+            runCurrent()
+            return next.state.value.importStatus
+        }
+        // A quick automatic scan shows only a book not dismissed before.
+        assertNull(rescan(listOf(failure("a"))))
+        assertEquals(ImportStatus.Done(ready = 7, failed = 2), rescan(listOf(failure("a"), failure("b"))))
+        next.viewModelScope.cancel()
     }
+
+    private fun failure(id: String) = LinkedFailure("books", id, "$id.epub", ImportError.Io("unreadable"))
 
     @Test
     fun aQuickAutomaticRescanShowsNoStatusLine() = runTest(dispatcher) {

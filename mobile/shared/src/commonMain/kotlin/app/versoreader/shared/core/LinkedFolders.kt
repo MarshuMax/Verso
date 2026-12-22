@@ -51,6 +51,39 @@ data class LinkedScan(
     }
 }
 
+/**
+ * What the reader dismissed of the unreadable books. It stays beside [LinkedScan] for the life of
+ * the process, so a new screen model doesn't show them again; nothing is saved. Main thread only.
+ */
+class DismissedUnreadable {
+    private val books = HashSet<Pair<String, String>>()
+    private var count = 0
+    private var thisScan = false
+
+    fun dismiss(scan: LinkedScan) {
+        thisScan = true
+        scan.failures.forEach { books += it.authority to it.id }
+        count = maxOf(count, scan.failed)
+    }
+
+    /** A scan began. One asked for shows every book again. */
+    fun scanStarted(automatic: Boolean) {
+        thisScan = false
+        if (automatic) return
+        books.clear()
+        count = 0
+    }
+
+    /** Whether [scan]'s unreadable books should stay hidden: an automatic scan shows only new ones. */
+    fun covers(scan: LinkedScan): Boolean {
+        if (thisScan) return true
+        if (!scan.automatic) return false
+        // Past the listed ones, only the count can tell.
+        if (scan.failures.size < scan.failed) return scan.failed <= count
+        return scan.failures.all { it.authority to it.id in books }
+    }
+}
+
 data class LinkedFolderScan(
     val folder: LinkedFolder,
     val step: LinkedStep = LinkedStep.Waiting,
