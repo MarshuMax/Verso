@@ -1677,9 +1677,12 @@ class ReaderViewModel(
     private fun updateCovered() {
         val session = bound ?: return
         val current = _state.value
-        val next = current.barsVisible || current.sheet != null || current.search != null ||
-            current.footnote != null || current.lookup != null || current.externalLink != null ||
-            current.viewer != null || current.finish != null || noteEditorCovered || appScreenCovered
+        val overlay = current.sheet != null || current.search != null || current.footnote != null ||
+            current.lookup != null || current.externalLink != null || current.viewer != null ||
+            current.finish != null
+        // A fling doesn't go on where nobody sees it. The bars leave the page visible.
+        if (overlay) leavePlace()
+        val next = overlay || current.barsVisible || noteEditorCovered || appScreenCovered
         if (next == covered) return
         covered = next
         session.setCovered(next)

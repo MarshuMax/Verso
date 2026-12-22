@@ -393,6 +393,7 @@ internal class FixedAreaLoader(
     }
 
     private suspend fun copy(session: ReaderSession, area: FixedArea) {
+        val trimsBefore = trims
         val start = TimeSource.Monotonic.markNow()
         val pixels: AreaPixels = session.areaPixels(area.id) ?: return
         val loaded = pixels.use {
@@ -409,10 +410,10 @@ internal class FixedAreaLoader(
         )
         if (!show(area, loaded)) {
             // The place moved on while it was copied, and another area is coming.
-            spare = loaded
+            spare = loaded.takeIf { trims == trimsBefore }
             return
         }
-        spare = shown
+        spare = shown.takeIf { trims == trimsBefore }
         if (shownId != null) leaving = CompletableDeferred()
         shown = loaded
         shownId = area.id
@@ -427,8 +428,12 @@ internal class FixedAreaLoader(
         null
     }
 
+    /** Counts [trim]s, so a copy under way during one doesn't keep a spare either. */
+    private var trims = 0
+
     /** Lets the bitmaps not on the screen go; the next area makes new ones. */
     fun trim() {
+        trims++
         spare = null
     }
 

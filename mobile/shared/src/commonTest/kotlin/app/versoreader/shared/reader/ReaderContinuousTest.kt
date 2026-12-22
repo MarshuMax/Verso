@@ -206,7 +206,8 @@ class ReaderContinuousTest {
         advanceUntilIdle()
         val place = viewModel.fixedPlace
         fun shown() = place.shown?.let { Triple(1L, it.page, it.panY) }
-        fun fling() = launch(frames(viewModel)) { place.fling(Offset(0f, 5000f), exponentialDecay()) }
+        fun fling(velocity: Float = 5000f) =
+            launch(frames(viewModel)) { place.fling(Offset(0f, velocity), exponentialDecay()) }
 
         assertFalse(place.grab())
         place.drag(0f, 100f, 80f)
@@ -230,6 +231,18 @@ class ReaderContinuousTest {
         assertEquals(caught, shown())
         place.release()
         assertTrue(place.atRest)
+
+        // So does a sheet over the page.
+        val covered = fling(-5000f)
+        advanceTimeBy(200)
+        assertFalse(place.atRest)
+        viewModel.openContents()
+        val under = shown()
+        covered.join()
+        assertEquals(under, shown())
+        assertTrue(place.atRest)
+        viewModel.dismissSheet()
+
         val third = fling()
         advanceTimeBy(200)
         viewModel.onFixedFrame(assertNotNull(place.shown))
