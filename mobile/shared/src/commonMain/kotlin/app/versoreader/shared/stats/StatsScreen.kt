@@ -51,6 +51,7 @@ import app.versoreader.shared.core.StatsOverview
 import app.versoreader.shared.core.StatsSpan
 import app.versoreader.shared.core.StatsTotals
 import app.versoreader.shared.core.Strings
+import app.versoreader.shared.design.VersoSwap
 import app.versoreader.shared.i18n.LocalStrings
 import app.versoreader.shared.i18n.tr
 import app.versoreader.shared.ui.VersoIcons
@@ -103,8 +104,15 @@ fun StatsScreen(state: StatsUiState, actions: StatsActions) {
             when {
                 overview == null && state.loadFailed -> LoadFailed(actions.onRetry)
                 overview == null -> {}
-                overview.empty -> EmptyStats()
-                else -> StatsContent(state, overview, actions)
+                else -> VersoSwap(
+                    target = overview,
+                    modifier = Modifier.fillMaxSize(),
+                    // The swap is the period changing, not every reply: a refresh
+                    // of the same period settles in place.
+                    contentKey = { it.span to it.firstDay to it.lastDay },
+                ) { shown ->
+                    if (shown.empty) EmptyStats() else StatsContent(state, shown, actions)
+                }
             }
         }
     }

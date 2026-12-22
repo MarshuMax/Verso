@@ -95,6 +95,7 @@ import app.versoreader.shared.design.VersoRow
 import app.versoreader.shared.design.VersoSheet
 import app.versoreader.shared.design.VersoIcons as DesignIcons
 import app.versoreader.shared.design.VersoScreenHeader
+import app.versoreader.shared.design.VersoSwap
 import app.versoreader.shared.design.highlightLine
 import app.versoreader.shared.design.highlightSwatch
 import app.versoreader.shared.design.readingFont
@@ -172,44 +173,48 @@ fun NotesScreen(
                     )
                 }
                 NotesTabBar(state, actions, gutter)
-                if (state.tab == NotesTab.All) {
-                    NotesFilterRow(
-                        show = state.show,
-                        color = state.color,
-                        onShow = actions.onShow,
-                        onColor = actions.onColor,
-                        gutter = gutter,
-                    )
-                    EntriesList(
-                        list = state.entries,
-                        scoped = false,
-                        covers = state.covers,
-                        imageLoader = imageLoader,
-                        viewKey = "notes:all",
-                        emptyFiltered = state.show != NotesShow.All || state.color != null || state.query.isNotBlank(),
-                        savedPosition = savedPosition,
-                        onPositionChange = onPositionChange,
-                        onLoadMore = actions.onLoadMoreEntries,
-                        onRetry = actions.onRetry,
-                        onClearFilters = actions.onClearFilters,
-                        onBrowseLibrary = actions.onBrowseLibrary,
-                        gutter = gutter,
-                        actions = actions,
-                    )
-                } else {
-                    BooksList(
-                        list = state.books,
-                        covers = state.covers,
-                        imageLoader = imageLoader,
-                        searched = state.query.isNotBlank(),
-                        viewKey = "notes:books",
-                        savedPosition = savedPosition,
-                        onPositionChange = onPositionChange,
-                        onOpenBook = actions.onOpenBook,
-                        onLoadMore = actions.onLoadMoreBooks,
-                        onRetry = actions.onRetry,
-                        gutter = gutter,
-                    )
+                VersoSwap(target = state.tab, modifier = Modifier.fillMaxSize()) { tab ->
+                    if (tab == NotesTab.All) {
+                        Column(modifier = Modifier.fillMaxSize()) {
+                            NotesFilterRow(
+                                show = state.show,
+                                color = state.color,
+                                onShow = actions.onShow,
+                                onColor = actions.onColor,
+                                gutter = gutter,
+                            )
+                            EntriesList(
+                                list = state.entries,
+                                scoped = false,
+                                covers = state.covers,
+                                imageLoader = imageLoader,
+                                viewKey = "notes:all",
+                                emptyFiltered = state.show != NotesShow.All || state.color != null || state.query.isNotBlank(),
+                                savedPosition = savedPosition,
+                                onPositionChange = onPositionChange,
+                                onLoadMore = actions.onLoadMoreEntries,
+                                onRetry = actions.onRetry,
+                                onClearFilters = actions.onClearFilters,
+                                onBrowseLibrary = actions.onBrowseLibrary,
+                                gutter = gutter,
+                                actions = actions,
+                            )
+                        }
+                    } else {
+                        BooksList(
+                            list = state.books,
+                            covers = state.covers,
+                            imageLoader = imageLoader,
+                            searched = state.query.isNotBlank(),
+                            viewKey = "notes:books",
+                            savedPosition = savedPosition,
+                            onPositionChange = onPositionChange,
+                            onOpenBook = actions.onOpenBook,
+                            onLoadMore = actions.onLoadMoreBooks,
+                            onRetry = actions.onRetry,
+                            gutter = gutter,
+                        )
+                    }
                 }
             }
         }
@@ -764,7 +769,14 @@ private fun EntriesList(
         )
         return
     }
-    if (!list.loaded) return
+    if (!list.loaded) {
+        // The tab switch starts this list's load; a spinner keeps the fade from
+        // landing on a blank area until the rows arrive (as the Library does).
+        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            CircularProgressIndicator()
+        }
+        return
+    }
     val position = savedPosition(viewKey)
     val listState = rememberLazyListState(position.index, position.offset)
     LaunchedEffect(listState, viewKey) {
@@ -896,7 +908,14 @@ private fun BooksList(
         )
         return
     }
-    if (!list.loaded) return
+    if (!list.loaded) {
+        // The tab switch starts this list's load; a spinner keeps the fade from
+        // landing on a blank area until the rows arrive (as the Library does).
+        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            CircularProgressIndicator()
+        }
+        return
+    }
     val position = savedPosition(viewKey)
     val listState = rememberLazyListState(position.index, position.offset)
     LaunchedEffect(listState, viewKey) {
