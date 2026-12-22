@@ -78,6 +78,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
@@ -124,6 +125,9 @@ import kotlin.math.sin
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+
+/** Books in a grid row: one fewer at large text, where a narrow caption loses most of its words. */
+internal fun booksAcross(wide: Boolean, fontScale: Float): Int = (if (wide) 4 else 3) - (if (fontScale > 1.3f) 1 else 0)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -600,6 +604,7 @@ private fun LibraryContent(
                 val groups = if (state.searchActive) emptyList() else state.groups
                 val grid = mode == LibraryViewMode.Grid
                 val columns = if (wide) 12 else 6
+                val fontScale = LocalDensity.current.fontScale
                 if (grid) {
                     val maxIndex = (groups.size + books.size + if (groups.isNotEmpty() && books.isNotEmpty()) 1 else 0)
                         .coerceAtLeast(1) - 1
@@ -656,7 +661,7 @@ private fun LibraryContent(
                             )
                         }
                     }
-                    val bookSpan = if (wide) columns / 4 else columns / 3
+                    val bookSpan = columns / booksAcross(wide, fontScale)
                     gridItems(books, key = { "book:${it.id}" }, span = { GridItemSpan(bookSpan) }) { book ->
                         BookGridItem(
                             book = book,

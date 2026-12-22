@@ -6,6 +6,12 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNull
 
 class LibraryBadgesTest {
+    @Test
+    fun largeTextLeavesOneBookFewerInARow() {
+        assertEquals(listOf(3, 3, 2), listOf(1f, 1.3f, 2f).map { booksAcross(wide = false, fontScale = it) })
+        assertEquals(listOf(4, 3), listOf(1f, 2f).map { booksAcross(wide = true, fontScale = it) })
+    }
+
     private fun book(format: String, series: String = "", seriesNumber: String = "") = BookItem(
         id = "book",
         title = "Title",
