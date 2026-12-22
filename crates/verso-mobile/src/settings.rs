@@ -774,7 +774,7 @@ impl ReadingSettings {
     /// Puts back the fields the reset changed whose current value is still the
     /// fresh default; true when it changed anything. Contrast is not covered.
     fn restore(&self, file: &mut SettingsFile) -> bool {
-        let defaults = SettingsFile::default();
+        let defaults = SettingsFile::new_install();
         let mut changed = false;
         {
             let t = &mut file.typography;
@@ -844,7 +844,7 @@ fn restore_field<T: PartialEq + Clone>(changed: &mut bool, current: &mut T, befo
 /// contrast (the prototype has no control for it) and everything a reset
 /// doesn't cover.
 fn apply_reading_defaults(file: &mut SettingsFile) {
-    let defaults = SettingsFile::default();
+    let defaults = SettingsFile::new_install();
     {
         let t = &mut file.typography;
         let d = &defaults.typography;
@@ -1005,6 +1005,21 @@ fn holds_secrets(fields: &Map<String, Value>) -> bool {
 
 pub(crate) const DEFAULT_BOOK_FONT: &str = "Lora";
 
+impl SettingsFile {
+    /// What a phone with no settings file starts with, and what a reading
+    /// reset goes back to. [`Default`] keeps the older values, which a saved
+    /// file's missing and invalid keys read as, so an update never moves the
+    /// pages of a book someone is reading.
+    pub(crate) fn new_install() -> Self {
+        let mut settings = Self::default();
+        settings.typography.book_margins = false;
+        settings.page_numbers = PageNumberSource::Book;
+        settings.hide_notes = true;
+        settings.volume_buttons = true;
+        settings
+    }
+}
+
 impl Default for SettingsFile {
     fn default() -> Self {
         Self {
@@ -1048,7 +1063,7 @@ impl Default for SettingsFile {
     }
 }
 
-/// Fresh phone page layout: no running title, Chapter and Chapter time in the
+/// The phone's page layout: no running title, Chapter and Chapter time in the
 /// footer, a thin whole-book line, and Medium margins on every side.
 fn phone_page_layout() -> PageLayout {
     PageLayout {
@@ -1225,11 +1240,18 @@ const KNOWN_KEYS: [&str; 34] = [
     "translate_provider",
 ];
 
+/// Only a phone that never had a settings file gets
+/// [`SettingsFile::new_install`]; one set aside as broken still counts.
+///
 /// Reads settings field by field when the whole file doesn't parse, keeping
 /// unknown top-level keys so a newer phone's settings survive a rollback.
 pub(crate) fn read_settings(path: &std::path::Path) -> anyhow::Result<SettingsFile> {
     let Some(fields) = read_to_edit::<Map<String, Value>>(path)? else {
-        return Ok(SettingsFile::default());
+        // Still there (a frozen data folder) or set aside by an earlier read.
+        let mut bad = path.as_os_str().to_owned();
+        bad.push(".bad");
+        let had_file = path.try_exists()? || std::path::Path::new(&bad).try_exists()?;
+        return Ok(if had_file { SettingsFile::default() } else { SettingsFile::new_install() });
     };
     let has_secrets = holds_secrets(&fields);
     let has_theme = fields.contains_key("theme");

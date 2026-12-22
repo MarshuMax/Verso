@@ -97,6 +97,13 @@ fn saved(shelf: &Shelf, session: &ReaderSession) -> BookState {
     shelf.app.store.book_state_to_edit(&session.book_id()).unwrap().unwrap_or_default()
 }
 
+/// Turns off a new install's "Leave notes out of progress".
+fn count_notes(shelf: &Shelf) {
+    let mut settings = shelf.app.settings().unwrap();
+    settings.hide_notes = false;
+    shelf.app.update_settings(settings).unwrap();
+}
+
 fn entry(contents: &ReaderContents, title: &str) -> usize {
     contents.entries.iter().position(|e| e.title == title).unwrap_or_else(|| panic!("no contents entry {title:?}"))
 }
@@ -104,6 +111,7 @@ fn entry(contents: &ReaderContents, title: &str) -> usize {
 #[test]
 fn nested_sections_leave_out_children_and_count_toward_progress() {
     let shelf = Shelf::new(&["tale.fb2"]);
+    count_notes(&shelf);
     let session = shelf.open("tale.fb2");
     let s = settle(&session);
     assert_eq!((s.layout.pages, s.layout.main_pages), (81, 81));
@@ -439,6 +447,7 @@ fn marked_notes_follow_the_book_choice_else_the_phone_default() {
 #[test]
 fn skipping_turns_jumps_left_out_runs_and_prefetches_the_landing_page() {
     let shelf = Shelf::new(&["tale.fb2"]);
+    count_notes(&shelf);
     let session = shelf.open("tale.fb2");
     let s = settle(&session);
     let parent = s.contents.entries[entry(&s.contents, "Глава вторая")].clone();

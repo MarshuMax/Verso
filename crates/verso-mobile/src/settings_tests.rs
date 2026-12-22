@@ -340,24 +340,24 @@ fn screen_settings_round_trip_and_unknown_rotation_resets_only_itself() {
     let fresh = saved.get();
     assert_eq!(fresh.rotation, Rotation::FollowPhone);
     assert!(fresh.keep_screen_on, "new installs keep the screen on while reading");
-    assert!(!fresh.volume_buttons, "new installs leave volume keys to the system");
+    assert!(fresh.volume_buttons, "new installs turn pages with the volume keys");
 
     saved
         .update(|file| {
             file.rotation = Rotation::Landscape;
             file.keep_screen_on = false;
-            file.volume_buttons = true;
+            file.volume_buttons = false;
         })
         .unwrap();
     let updated = saved.get();
     assert_eq!(updated.rotation, Rotation::Landscape);
     assert!(!updated.keep_screen_on);
-    assert!(updated.volume_buttons);
+    assert!(!updated.volume_buttons);
     let raw: serde_json::Value =
         serde_json::from_slice(&std::fs::read(paths.data.join("settings.json")).unwrap()).unwrap();
     assert_eq!(raw["rotation"], "landscape");
     assert_eq!(raw["keep_screen_on"], false);
-    assert_eq!(raw["volume_buttons"], true);
+    assert_eq!(raw["volume_buttons"], false);
     assert_eq!(SavedSettings::load(paths.clone()).get(), updated);
 
     let path = paths.data.join("settings.json");
@@ -436,26 +436,26 @@ fn invalid_appearance_field_resets_only_that_field() {
 }
 
 #[test]
-fn progress_settings_default_off_and_round_trip() {
+fn progress_settings_round_trip() {
     let dir = tempfile::tempdir().unwrap();
     let paths = phone_test_paths(dir.path());
     std::fs::create_dir_all(&paths.data).unwrap();
     let saved = SavedSettings::load(paths.clone());
     let fresh = saved.get();
-    assert!(!fresh.hide_notes, "new installs count marked notes");
+    assert!(fresh.hide_notes, "new installs leave marked notes out");
     assert!(!fresh.skip_hidden, "new installs walk through left-out pages");
 
     saved
         .update(|file| {
-            file.hide_notes = true;
+            file.hide_notes = false;
             file.skip_hidden = true;
         })
         .unwrap();
     let updated = saved.get();
-    assert!(updated.hide_notes && updated.skip_hidden);
+    assert!(!updated.hide_notes && updated.skip_hidden);
     let raw: serde_json::Value =
         serde_json::from_slice(&std::fs::read(paths.data.join("settings.json")).unwrap()).unwrap();
-    assert_eq!(raw["hide_notes"], true);
+    assert_eq!(raw["hide_notes"], false);
     assert_eq!(raw["skip_hidden"], true);
     assert_eq!(SavedSettings::load(paths).get(), updated);
 }
@@ -476,7 +476,8 @@ fn fresh_phone_settings_use_the_page_layout_defaults_and_keep_kindle_defaults() 
     assert!(!layout.two_pages);
     assert_eq!(layout.margins, Margins { sides: 7, top: 7, bottom: 7 });
     assert_eq!(fresh.progress_scope, ProgressScope::Book);
-    assert_eq!(fresh.page_numbers, PageNumberSource::Screen);
+    assert_eq!(fresh.page_numbers, PageNumberSource::Book);
+    assert!(!fresh.typography.book_margins);
     assert_eq!(fresh.page_chars, 1800);
     let raw = serde_json::to_value(&fresh).unwrap();
     assert_eq!(raw["page_chars"], 1800);
@@ -678,7 +679,7 @@ fn a_reading_reset_restores_the_fresh_defaults_and_undo_keeps_later_changes() {
             file.typography.alignment = Alignment::Left;
             file.typography.hyphenate = false;
             file.typography.book_styles = false;
-            file.typography.book_margins = false;
+            file.typography.book_margins = true;
             file.page_layout.margins.sides = 12;
             file.page_layout.chapter_marks = true;
             file.theme = Theme::Sepia;
@@ -689,11 +690,11 @@ fn a_reading_reset_restores_the_fresh_defaults_and_undo_keeps_later_changes() {
             file.page_animation = false;
             file.rotation = Rotation::Landscape;
             file.keep_screen_on = false;
-            file.volume_buttons = true;
-            file.hide_notes = true;
+            file.volume_buttons = false;
+            file.hide_notes = false;
             file.skip_hidden = true;
             file.progress_scope = ProgressScope::Chapter;
-            file.page_numbers = PageNumberSource::Book;
+            file.page_numbers = PageNumberSource::Screen;
             file.highlight = Mark { style: Style::Underline, color: Color::Blue };
             // Not covered by a reading reset.
             file.app_palette = AppearancePalette::Warm;
@@ -721,7 +722,7 @@ fn a_reading_reset_restores_the_fresh_defaults_and_undo_keeps_later_changes() {
     let reset = saved.reset_reading().unwrap();
     assert_eq!(saved.saves(), saves + 1, "the reset is one atomic save");
     let after = saved.get();
-    let fresh = SettingsFile::default();
+    let fresh = SettingsFile::new_install();
     let mut expected = fresh.typography.clone();
     expected.contrast = before.typography.contrast;
     assert_eq!(after.typography, expected, "text settings are the fresh install's, contrast kept");
@@ -765,6 +766,8 @@ fn a_reading_reset_restores_the_fresh_defaults_and_undo_keeps_later_changes() {
     assert_eq!(undone.page_layout, before.page_layout);
     assert_eq!((undone.theme, undone.theme_dark), (before.theme, before.theme_dark));
     assert_eq!(undone.brightness, before.brightness);
+    assert_eq!(undone.page_numbers, before.page_numbers);
+    assert_eq!((undone.volume_buttons, undone.hide_notes), (before.volume_buttons, before.hide_notes));
     assert_eq!(undone.progress_scope, before.progress_scope);
     assert_eq!(undone.highlight, before.highlight);
     assert!(!saved.undo_reading(&reset).unwrap(), "undoing twice does nothing");
@@ -794,4 +797,54 @@ fn a_reading_reset_restores_the_fresh_defaults_and_undo_keeps_later_changes() {
     let kept = (undone.typography.paragraphs, undone.typography.spaced_indent);
     assert_eq!(kept, (Paragraphs::Spaced, fresh.typography.spaced_indent));
     assert_eq!((undone.page_layout.progress, undone.page_layout.chapter_marks), (fresh.page_layout.progress, true));
+}
+
+/// An update never moves the pages of a book someone is reading: whatever a
+/// saved file lacks or mangles reads as before. Only no file is a new install.
+#[test]
+fn a_saved_file_reads_missing_and_invalid_keys_as_the_older_defaults() {
+    let dir = tempfile::tempdir().unwrap();
+    let paths = phone_test_paths(dir.path());
+    std::fs::create_dir_all(&paths.data).unwrap();
+    let path = paths.data.join("settings.json");
+    let bad = paths.data.join("settings.json.bad");
+    let pages = || {
+        let s = SavedSettings::load(paths.clone()).get();
+        (s.typography.book_margins, s.page_numbers, s.hide_notes, s.volume_buttons, s.page_layout.margins)
+    };
+    let margins = verso_core::page_layout::Margins { sides: 7, top: 7, bottom: 7 };
+    let new = (false, PageNumberSource::Book, true, true, margins);
+    let old = (true, PageNumberSource::Screen, false, false, margins);
+    assert_eq!(pages(), new, "no file");
+
+    for file in [
+        // Read whole.
+        "{}",
+        r#"{"typography":{}}"#,
+        r#"{"typography":{"font":"Literata"}}"#,
+        r#"{"future_key":1}"#,
+        // Read field by field.
+        r#"{"brightness":"bright"}"#,
+        r#"{"typography":null,"page_layout":null}"#,
+        r#"{"typography":5,"page_layout":"wide"}"#,
+        r#"{"typography":{"book_margins":"no"}}"#,
+        r#"{"page_numbers":"roman","hide_notes":1,"volume_buttons":null}"#,
+        // Not an object, so set aside.
+        "",
+        "{oops",
+        "[]",
+        "null",
+    ] {
+        let _ = std::fs::remove_file(&bad);
+        std::fs::write(&path, file).unwrap();
+        assert_eq!(pages(), old, "{file}");
+    }
+    // Set aside and never rewritten: the next start is still no new install.
+    assert!(bad.exists() && !path.exists());
+    assert_eq!(pages(), old, "set aside");
+
+    // Page layout keys a file lacks read as the core's, as before.
+    std::fs::write(&path, r#"{"page_layout":{"two_pages":true}}"#).unwrap();
+    let layout = SavedSettings::load(paths.clone()).get().page_layout;
+    assert_eq!(layout.margins, verso_core::page_layout::Margins::default());
 }
