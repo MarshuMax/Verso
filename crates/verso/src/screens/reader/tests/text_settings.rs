@@ -9,6 +9,7 @@ fn text_settings_errors_survive_rendering_and_retry_without_overwriting_other_se
     let (mut r, _commands) = test_reader("text-settings-retry");
     let root = r.store.dictionary_preferences().parent().unwrap().to_owned();
     let path = root.join("settings.json");
+    std::fs::remove_file(&path)?;
     std::fs::create_dir_all(&path)?; // Atomic file replacement must fail.
     r.layout = LayoutState::Idle { trying: false };
     r.settings.typography.size_pt += 2.0;
@@ -182,6 +183,7 @@ fn page_layout_save_failures_stay_pending_and_retry() -> anyhow::Result<()> {
     let (mut r, commands) = test_reader("page-layout-retry");
     let theme = Theme::for_dpi(150);
     let path = settings_path(&r);
+    std::fs::remove_file(&path)?;
     std::fs::create_dir_all(&path)?; // Atomic file replacement must fail.
     r.layout = LayoutState::Idle { trying: false };
     r.shown = Some(test_page(1, 3));

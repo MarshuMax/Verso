@@ -74,6 +74,19 @@ class FirstLaunchViewModelTest {
     }
 
     @Test
+    fun unreadableSettingsAreNotAFreshInstall() = runTest(dispatcher) {
+        val core = FakeVersoCore().apply {
+            settingsUnreadable = true
+            librarySnapshot.value = LibrarySnapshot(revision = 0, partial = false, cached = false, books = emptyList())
+        }
+        val viewModel = FirstLaunchViewModel(core, FakeImporter(), SettingsStore(core))
+        advanceUntilIdle()
+        assertEquals(false, viewModel.state.value.show)
+        assertTrue(core.settingsUpdates.isEmpty())
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
     fun existingManagedBooksAreNotShownAsFirstLaunch() = runTest(dispatcher) {
         val core = FakeVersoCore().apply {
             librarySnapshot.value = LibrarySnapshot(

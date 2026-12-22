@@ -1481,6 +1481,8 @@ day, and not below 20% battery unless the Kindle is charging.
   plain text on the screen says *Verso couldn't finish switching versions* for
   8 seconds, and a problem report is saved. Free some space or restart the
   Kindle and try again, or install Verso again from its zip or KPM package.
+- **Your settings:** when an update changes a default, people who already used
+  Verso keep their earlier values. Only a new install gets the new ones.
 - **Release notes:** an update offer shows the release notes, split into pages
   when they're long (swipe, or use ‹ and ›). The first time Verso opens after
   an update, **What’s new** shows the notes for up to five versions since the

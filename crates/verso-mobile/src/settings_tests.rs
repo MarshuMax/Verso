@@ -816,6 +816,17 @@ fn a_saved_file_reads_missing_and_invalid_keys_as_the_older_defaults() {
     let new = (false, PageNumberSource::Book, true, true, margins(5, 3, 7));
     let old = (true, PageNumberSource::Screen, false, false, margins(7, 7, 7));
     assert_eq!(pages(), new, "no file");
+    // Saved at once, so a first book record doesn't make the next start old.
+    assert!(path.exists());
+    let books = paths.data.join("books");
+    std::fs::create_dir_all(&books).unwrap();
+    std::fs::write(books.join("a.json"), "{}").unwrap();
+    assert_eq!(pages(), new, "a new install's first book");
+
+    std::fs::remove_file(&path).unwrap();
+    assert_eq!(pages(), old, "book records but no file, as after a restored backup");
+    std::fs::remove_dir_all(&books).unwrap();
+    let _ = std::fs::remove_file(&path);
 
     for file in [
         // Read whole.
@@ -844,7 +855,22 @@ fn a_saved_file_reads_missing_and_invalid_keys_as_the_older_defaults() {
     assert!(bad.exists() && !path.exists());
     assert_eq!(pages(), old, "set aside");
 
+    std::fs::remove_file(&bad).unwrap();
+    std::fs::create_dir(&path).unwrap();
+    assert_eq!(pages(), old, "can't be read");
+    std::fs::remove_dir(&path).unwrap();
+    let config = SavedSettings::load(paths.clone()).config();
+    std::fs::write(&path, "{oops").unwrap();
+    let store = verso_core::store::test_paths(paths.data.clone());
+    verso_core::store::Store::new(Arc::new(store), config, None).freeze();
+    assert_eq!(pages(), old, "invalid in a frozen folder");
+    assert!(path.exists() && !bad.exists());
+
     // Page layout keys a file lacks read as the core's, as before.
+    let dir = tempfile::tempdir().unwrap();
+    let paths = phone_test_paths(dir.path());
+    std::fs::create_dir_all(&paths.data).unwrap();
+    let path = paths.data.join("settings.json");
     std::fs::write(&path, r#"{"page_layout":{"two_pages":true}}"#).unwrap();
     let layout = SavedSettings::load(paths.clone()).get().page_layout;
     assert_eq!(layout.margins, verso_core::page_layout::Margins::default());
@@ -855,4 +881,26 @@ fn a_saved_file_reads_missing_and_invalid_keys_as_the_older_defaults() {
         std::fs::write(&path, file).unwrap();
         assert_eq!(SavedSettings::load(paths.clone()).get().page_layout.margins, margins(read, read, read));
     }
+}
+
+/// The UI keeps what it reads and saves it back whole: an unreadable file
+/// must be an error, not the defaults.
+#[test]
+fn an_unreadable_file_is_an_error_and_a_later_edit_keeps_its_values() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = crate::app::AppConfig {
+        files_dir: dir.path().join("files").display().to_string(),
+        cache_dir: dir.path().join("cache").display().to_string(),
+    };
+    let path = phone_test_paths(dir.path()).data.join("settings.json");
+    std::fs::create_dir_all(&path).unwrap();
+    let app = crate::app::App::new(config, crate::library::tests::TestWaker::new()).unwrap();
+    assert!(app.settings().is_err());
+
+    std::fs::remove_dir(&path).unwrap();
+    std::fs::write(&path, r#"{"brightness":40,"theme":"sepia"}"#).unwrap();
+    let mut settings = app.settings().unwrap();
+    settings.first_launch_done = true;
+    let saved = app.update_settings(settings).unwrap();
+    assert_eq!((saved.brightness, saved.theme), (40, Theme::Sepia));
 }

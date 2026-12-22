@@ -4,13 +4,25 @@
 use super::settings::{Settings, normalize_settings, read_settings};
 use super::{core_config, unread_settings};
 use anyhow::Result;
+use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use verso_core::config::SharedConfig;
 use verso_core::lock::MutexExt;
 use verso_core::paths::CorePaths;
-use verso_core::store::atomic;
+use verso_core::store::{atomic, installed_before};
 use verso_core::sync::config::ReadestLogin;
+
+/// [`read_settings`] normalized. A new install's values are saved at once: the
+/// first book record would otherwise make the next start read the older ones.
+fn read_and_keep(path: &Path) -> Result<Settings> {
+    let new = matches!(installed_before(path.parent().unwrap_or(path)), Ok(false));
+    let settings = normalize_settings(read_settings(path)?);
+    if new && let Err(e) = atomic(path, &settings) {
+        log::warn!("saving a new install's settings: {e:#}");
+    }
+    Ok(settings)
+}
 
 pub struct SavedSettings {
     paths: Arc<CorePaths>,
@@ -31,7 +43,7 @@ impl SavedSettings {
     /// Reads the settings, so the core's configuration holds the saved values
     /// before any worker can start.
     pub(super) fn load(paths: Arc<CorePaths>) -> Self {
-        let read = read_settings(&paths.data.join("settings.json")).map(normalize_settings);
+        let read = read_and_keep(&paths.data.join("settings.json"));
         let (settings, cached) = match read {
             Ok(s) => (s.clone(), Some(s)),
             Err(e) => (unread_settings(&e), None),
@@ -79,7 +91,7 @@ impl SavedSettings {
         if let Some(cached) = slot.as_ref() {
             return Ok(cached.clone());
         }
-        let s = normalize_settings(read_settings(&self.paths.data.join("settings.json"))?);
+        let s = read_and_keep(&self.paths.data.join("settings.json"))?;
         self.cache_settings(&mut slot, s.clone());
         Ok(s)
     }

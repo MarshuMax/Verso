@@ -226,6 +226,29 @@ internal data class SeedBookSpec(
  * Seeds a scenario directory cleanly from fixture assets. Kept free of Android
  * framework types so unit tests can verify repeatability and isolation directly.
  */
+/**
+ * What a new install saves where it differs from what a file's missing keys
+ * read as, so captures of the default look show it.
+ */
+private val seededSettings = """
+    {
+      "first_launch_done": true,
+      "typography": {"font": "Lora", "book_margins": false},
+      "page_layout": {
+        "top": {"on": false, "slots": [null, null, null]},
+        "bottom": {"on": true, "slots": ["chapter_title", null, "time_left_chapter"]},
+        "progress": "bottom",
+        "chapter_marks": false,
+        "two_pages": false,
+        "margins": {"sides": 5, "top": 3, "bottom": 7},
+        "standalone_line": true
+      },
+      "page_numbers": "book",
+      "hide_notes": true,
+      "volume_buttons": true
+    }
+""".trimIndent()
+
 /** Escapes [text] for a JSON string value. */
 private fun jsonString(text: String): String = buildString {
     append('"')
@@ -259,7 +282,7 @@ internal class DebugScenarioSeeder(
         check(cacheDir.mkdirs() || cacheDir.isDirectory) { "cannot create $cacheDir" }
 
         if (scenario != DebugScenario.FirstLaunch) {
-            File(filesDir, "verso/settings.json").writeText("""{"first_launch_done":true}""")
+            File(filesDir, "verso/settings.json").writeText(seededSettings)
         }
         val specs = specsFor(scenario)
         val ids = mutableListOf<String>()

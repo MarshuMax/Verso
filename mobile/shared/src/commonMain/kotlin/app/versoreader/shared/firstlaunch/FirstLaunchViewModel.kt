@@ -41,7 +41,9 @@ class FirstLaunchViewModel(
 
     private suspend fun decide() {
         // Decided from the settings alone, so later starts don't wait for the library.
-        if (settings.load()?.firstLaunchDone == true) {
+        // Null is settings that can't be read: an install, not a new one.
+        val saved = settings.load()
+        if (saved == null || saved.firstLaunchDone) {
             _state.update { it.copy(show = false) }
             return
         }

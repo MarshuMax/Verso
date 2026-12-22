@@ -210,9 +210,10 @@ impl App {
         bridge::call("App::new", || Self::open(config, waker))
     }
 
-    /// The phone settings, resolved and normalized.
+    /// The phone settings, resolved and normalized. An error while the file
+    /// can't be read, so the UI doesn't save the defaults over it.
     pub fn settings(&self) -> Result<PhoneSettings, MobileError> {
-        self.guarded("App::settings", || Ok(PhoneSettings::from(&self.settings.get())))
+        self.guarded("App::settings", || Ok(PhoneSettings::from(&self.settings.read().map_err(settings_error)?)))
     }
 
     /// Changes the settings the bridge exposes, keeping unknown keys and

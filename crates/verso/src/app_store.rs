@@ -541,6 +541,8 @@ mod tests {
         store.clone().note_live_data_edit();
         assert!(store.live_data_edited(), "clones share it");
         store.clone().freeze();
+        // Written when a new install's store opened.
+        std::fs::remove_file(frozen.path().join("settings.json"))?;
         store.save_settings(&Settings::default())?;
         store.save_library(&LibraryIndex::default())?;
         store.save_navigation(&Navigation::default())?;

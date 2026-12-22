@@ -23,7 +23,7 @@ use verso_core::online::translate::{self, Provider, parse_deepl_key};
 use verso_core::page_layout::{Bar, BarItem as CoreBarItem, Margins, PageLayout, ProgressLine};
 use verso_core::paths::CorePaths;
 use verso_core::stats::goal::GoalKind;
-use verso_core::store::{atomic, read_to_edit};
+use verso_core::store::{atomic, installed_before, read_to_edit};
 use verso_core::sync::config::Config as SyncConfig;
 
 use crate::credentials::{Secrets, SyncLogins};
@@ -1241,18 +1241,17 @@ const KNOWN_KEYS: [&str; 34] = [
     "translate_provider",
 ];
 
-/// Only a phone that never had a settings file gets
-/// [`SettingsFile::new_install`]; one set aside as broken still counts.
+/// Without a file, only a new install ([`installed_before`]) gets
+/// [`SettingsFile::new_install`].
 ///
 /// Reads settings field by field when the whole file doesn't parse, keeping
 /// unknown top-level keys so a newer phone's settings survive a rollback.
 pub(crate) fn read_settings(path: &std::path::Path) -> anyhow::Result<SettingsFile> {
     let Some(fields) = read_to_edit::<Map<String, Value>>(path)? else {
-        // Still there (a frozen data folder) or set aside by an earlier read.
-        let mut bad = path.as_os_str().to_owned();
-        bad.push(".bad");
-        let had_file = path.try_exists()? || std::path::Path::new(&bad).try_exists()?;
-        return Ok(if had_file { SettingsFile::default() } else { SettingsFile::new_install() });
+        // A broken file was set aside just now or earlier, or stays in a
+        // frozen data folder; the books of a restored backup count too.
+        let before = installed_before(path.parent().unwrap_or(path))?;
+        return Ok(if before { SettingsFile::default() } else { SettingsFile::new_install() });
     };
     let has_secrets = holds_secrets(&fields);
     let has_theme = fields.contains_key("theme");
@@ -1368,6 +1367,18 @@ pub(crate) fn read_settings(path: &std::path::Path) -> anyhow::Result<SettingsFi
     }
 }
 
+/// [`read_settings`] for the running app. A new install's values are saved at
+/// once: the first book record would otherwise make the next start read the
+/// older ones.
+fn read_and_keep(path: &std::path::Path) -> anyhow::Result<SettingsFile> {
+    let new = matches!(installed_before(path.parent().unwrap_or(path)), Ok(false));
+    let settings = read_settings(path)?.normalize();
+    if new && let Err(e) = atomic(path, &settings) {
+        log::warn!("saving a new install's settings: {e:#}");
+    }
+    Ok(settings)
+}
+
 /// Phone settings cached and written under one lock, pushing [`CoreConfig`].
 pub(crate) struct SavedSettings {
     paths: Arc<CorePaths>,
@@ -1386,7 +1397,7 @@ pub(crate) struct SavedSettings {
 
 impl SavedSettings {
     pub(crate) fn load(paths: Arc<CorePaths>) -> Self {
-        let read = read_settings(&paths.data.join("settings.json")).map(SettingsFile::normalize);
+        let read = read_and_keep(&paths.data.join("settings.json"));
         let (settings, cached) = match read {
             Ok(settings) => (settings.clone(), Some(settings)),
             Err(e) => {
@@ -1444,6 +1455,12 @@ impl SavedSettings {
         })
     }
 
+    /// Like [`Self::get`], but an error while the file can't be read: the UI
+    /// must not take the defaults for the reader's settings and save them.
+    pub(crate) fn read(&self) -> anyhow::Result<SettingsFile> {
+        self.to_edit()
+    }
+
     pub(crate) fn retry_unread(&self) {
         if self.cache.lock_unpoisoned().is_none() {
             let _ = self.to_edit();
@@ -1455,7 +1472,7 @@ impl SavedSettings {
         if let Some(cached) = slot.as_ref() {
             return Ok(cached.clone());
         }
-        let settings = read_settings(&self.paths.data.join("settings.json"))?.normalize();
+        let settings = read_and_keep(&self.paths.data.join("settings.json"))?;
         self.cache_settings(&mut slot, settings.clone());
         Ok(settings)
     }

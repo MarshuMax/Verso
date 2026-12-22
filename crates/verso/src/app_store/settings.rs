@@ -10,7 +10,7 @@ use verso_core::library::format::TextFiles;
 use verso_core::library::preview::FolderPreview;
 use verso_core::page_layout::{BarItem, PageLayout, PageNumbers};
 use verso_core::stats::goal::GoalKind;
-use verso_core::store::read_to_edit;
+use verso_core::store::{installed_before, read_to_edit};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
@@ -675,18 +675,17 @@ pub(super) fn normalize_settings(mut s: Settings) -> Settings {
 
 /// Reads settings field by field when the whole file doesn't parse, so one
 /// invalid value (a typo in a hand-edited enum) resets only that setting.
-/// Only a device that never had a settings file gets
+/// Without a file, only a new install ([`installed_before`]) gets
 /// [`Settings::new_install`]. One that isn't a JSON object is set aside as
 /// `settings.json.bad` and reads as the older defaults. One that can't be read
 /// is an error, so the next save doesn't write the defaults over it
 /// (`read_to_edit`).
 pub(super) fn read_settings(path: &Path) -> anyhow::Result<Settings> {
     let Some(mut fields) = read_to_edit::<serde_json::Map<String, serde_json::Value>>(path)? else {
-        // Still there (a frozen data folder) or set aside by an earlier read.
-        let mut bad = path.as_os_str().to_owned();
-        bad.push(".bad");
-        let had_file = path.try_exists()? || Path::new(&bad).try_exists()?;
-        return Ok(if had_file { Settings::default() } else { Settings::new_install() });
+        // A broken file was set aside just now or earlier, or stays in a
+        // frozen data folder; book records count too.
+        let before = installed_before(path.parent().unwrap_or(path))?;
+        return Ok(if before { Settings::default() } else { Settings::new_install() });
     };
     let legacy = LegacyDarkVariant::find(&fields);
     let mut settings = match serde_json::from_value::<Settings>(serde_json::Value::Object(fields.clone())) {
@@ -1460,6 +1459,14 @@ mod tests {
         let new = (false, PageNumbers::Book, Some(BarItem::BookPage));
         let old = (true, PageNumbers::Screen, Some(BarItem::PageTotal));
         assert_eq!(pages(), new, "no file");
+        // Saved at once, so a first book record doesn't make the next start old.
+        assert!(path.exists());
+        std::fs::create_dir(dir.path().join("books"))?;
+        std::fs::write(dir.path().join("books/a.json"), "{}")?;
+        assert_eq!(pages(), new, "a new install's first book");
+        std::fs::remove_file(&path)?;
+        assert_eq!(pages(), old, "book records but no file");
+        std::fs::remove_dir_all(dir.path().join("books"))?;
 
         for file in [
             "{}",

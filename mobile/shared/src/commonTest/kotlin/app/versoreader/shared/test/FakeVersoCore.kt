@@ -283,7 +283,9 @@ class FakeVersoCore : VersoCore {
         return librarySnapshot.value?.books.orEmpty()
     }
 
-    override suspend fun settings(): PhoneSettings? = phoneSettings
+    var settingsUnreadable = false
+
+    override suspend fun settings(): PhoneSettings? = phoneSettings.takeUnless { settingsUnreadable }
 
     override suspend fun updateSettings(settings: PhoneSettings): PhoneSettings? {
         settingsUpdates += settings

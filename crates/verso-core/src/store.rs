@@ -24,6 +24,29 @@ use crate::lock::MutexExt;
 use crate::paths::CorePaths;
 use anyhow::{Context, Result};
 pub use atomic::{atomic, atomic_batch, atomic_bytes, read, read_checked, read_to_edit, set_aside};
+
+/// Whether the data folder was used before: it has `settings.json` (or one set
+/// aside as broken), or at least one book record. An app without it is a new
+/// install and may take new defaults; with it, an update or a restored backup
+/// must keep the older ones. Stops at the first sign, so it is cheap at start.
+pub fn installed_before(data: &Path) -> std::io::Result<bool> {
+    for name in ["settings.json", "settings.json.bad"] {
+        if data.join(name).try_exists()? {
+            return Ok(true);
+        }
+    }
+    let records = match std::fs::read_dir(data.join("books")) {
+        Ok(records) => records,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(e) => return Err(e),
+    };
+    for entry in records {
+        if entry?.path().extension().is_some_and(|ext| ext == "json") {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
 use atomic::{atomic_batch_with_progress, frozen, sync_removals};
 #[cfg(test)]
 pub(crate) use atomic::{batch_sync_count, removal_sync_count};
@@ -1428,6 +1451,19 @@ impl BookState {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_data_folder_with_settings_or_a_book_record_was_used_before() -> anyhow::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let used = || super::installed_before(dir.path());
+        std::fs::create_dir(dir.path().join("books"))?;
+        assert!(!used()?, "an empty books folder is no record");
+        for name in ["books/a.json", "settings.json", "settings.json.bad"] {
+            std::fs::write(dir.path().join(name), "{}")?;
+            assert!(used()?, "{name}");
+            std::fs::remove_file(dir.path().join(name))?;
+        }
+        Ok(())
+    }
     use super::*;
     #[test]
     fn koreader_seen_and_pdf_view_round_trip_and_are_left_out_when_unset() -> Result<()> {
