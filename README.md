@@ -1,7 +1,7 @@
 # Verso
 
-A fast, modern e-reader for jailbroken Kindles and Kobo e-readers, written in
-Rust. It reads EPUB, FB2, PDF, CBZ/CBT comics, Markdown and plain text.
+A fast, modern e-reader for Kindle and Kobo, written in Rust. It reads EPUB,
+FB2, PDF, CBZ/CBT comics, Markdown and plain text.
 
 **Website:** [verso-reader.app](https://verso-reader.app)
 
@@ -97,9 +97,10 @@ model tested.
 **Kobo:** no jailbreak is needed. Verso runs on a Kobo from 2018 or later, on
 firmware **4.x**, **5.x** or the **6.0 beta**. Install
 [NickelMenu](https://pgaskin.net/NickelMenu/) (recommended) or
-[KFMon](https://github.com/NiLuJe/kfmon) first, to start it from. Kobo support is still experimental: owners have
-reported the **Libra Colour** and **Clara BW** working, and the other models
-have no report from a real device yet.
+[KFMon](https://github.com/NiLuJe/kfmon) first, to start it from. Kobo support
+is still experimental: owners have reported the **Libra Colour** and
+**Clara BW** working, and the other models have no report from a real device
+yet.
 
 | Status | Models |
 | --- | --- |
@@ -108,6 +109,8 @@ have no report from a real device yet.
 | **Not supported** | Kobo models from before 2018, the original Elipsa and the Sage |
 
 ## Install and update
+
+**On a jailbroken Kindle:**
 
 1. Download `verso-<version>.zip` from [verso-reader.app/install](https://verso-reader.app/install)
    or [GitHub Releases](https://github.com/ShaderCompilation/Verso/releases).
