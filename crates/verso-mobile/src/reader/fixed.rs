@@ -381,7 +381,10 @@ impl Session {
                 self.fixed_state.pan = (next_x, next_y);
                 self.fixed_state.pan_set = true;
                 self.fixed_state.advance = advance;
-                if !continuous {
+                if continuous {
+                    // A step, even within the page, is a turn for the history.
+                    self.stepping = true;
+                } else {
                     self.announce_fixed_viewport();
                 }
                 self.request_fixed_region(true);
@@ -407,6 +410,8 @@ impl Session {
                 self.fixed_state.clear_for_page(true);
                 self.fixed_state.pan_set = true;
                 if continuous {
+                    // A step onto the next page is a turn for the history.
+                    self.stepping = true;
                     self.target = (next_page, 0);
                     self.anchor = pdf::position(next_page, 0);
                     self.fixed_state.advance = advance;

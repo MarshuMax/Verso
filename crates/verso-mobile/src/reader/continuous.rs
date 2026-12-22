@@ -424,8 +424,10 @@ impl Session {
     }
 
     /// The area couldn't be drawn: the place goes back to the one on the
-    /// screen, or stays when there is none, and nothing is asked for again
-    /// until it moves.
+    /// screen, or stays when there is none. With nothing drawn to go back to,
+    /// no frame follows and the screen never hears of the place it can move,
+    /// so the area is asked for once more; a page that failed before isn't
+    /// asked for again by itself.
     pub(super) fn continuous_failed(&mut self, request_id: u64, page: usize, detail: String) {
         if self.continuous.request.take_if(|r| r.id == request_id).is_none() {
             return;
@@ -436,10 +438,15 @@ impl Session {
             self.target = (shown.place.0, 0);
             self.fixed_state.pan = shown.place.1;
         }
+        let nothing_drawn = self.continuous_frame().is_none();
         self.continuous.place_set();
         self.continuous.page_owed = true;
         self.place_moved();
         self.events.push(ReaderEvent::PageFailed { page: page as u32, detail });
+        if nothing_drawn && self.continuous.failed != Some(page) {
+            self.continuous.failed = Some(page);
+            self.draw_continuous();
+        }
     }
 
     fn describe_area(&self, drawn: &DrawnArea) -> FixedArea {
@@ -539,6 +546,10 @@ impl Session {
             self.fixed_state.advance = None;
         } else if dy > 0.0 && !self.continuous.at_end {
             self.fixed_state.advance = Some(Advance::Scroll);
+        }
+        // Moving the leading page is a turn for the history and the statistics.
+        if page != self.target.0 {
+            self.stepping = true;
         }
         self.target = (page, 0);
         self.fixed_state.pan = (pan.0.clamp(0.0, 1.0), pan.1.clamp(0.0, 1.0));

@@ -94,9 +94,10 @@ impl Session {
                 self.clear_selection_state();
             }
             // Quick turns can skip presenting a page, which `step_between` reads
-            // as a jump; for the return history they are still turns.
-            let stepped =
-                (self.stepping || continuous) && self.shown.as_ref().is_some_and(|from| from.generation == generation);
+            // as a jump; for the return history they are still turns. A
+            // Continuous scroll or step sets `stepping`; a jump's landing
+            // doesn't, and is no turn.
+            let stepped = self.stepping && self.shown.as_ref().is_some_and(|from| from.generation == generation);
             let turn = match self.shown.as_deref() {
                 Some(from) if stepped => step_between(from, &page),
                 _ => Turn::Jump,

@@ -563,6 +563,46 @@ fn continuous_keeps_its_place_and_goes_past_the_end_only_with_a_separate_pull() 
 }
 
 #[test]
+fn continuous_jumps_leave_one_place_and_scrolls_count_turns() {
+    let shelf = Shelf::new(&["text.pdf"]);
+    let session = continuous(&shelf);
+    let (start, _) = drawn(&session);
+    assert!(show(&session, &start));
+    let jump = |page: u32| {
+        assert!(session.go_to_page(page).unwrap());
+        let (vp, _) = drawn(&session);
+        assert!(show(&session, &vp));
+        vp
+    };
+
+    // A jump (Go to page) leaves a way back and counts no turn: the Return
+    // label shows again.
+    jump(2);
+    let history = session.return_history().unwrap();
+    assert_eq!((history.places, history.turns), (1, 0), "a jump is no turn: {history:?}");
+    assert_eq!(history.page, Some(start.page), "the way back is where the jump left");
+
+    // A second jump groups with the first: the way back stays the first place.
+    let at_3 = jump(3);
+    let history = session.return_history().unwrap();
+    assert_eq!((history.places, history.turns), (1, 0), "seeks group until a turn: {history:?}");
+    assert_eq!(history.page, Some(start.page), "the first seek's place stays");
+
+    // Scrolling to another page is a turn: it ends the seek group...
+    assert!(scroll(&session, 1500.0));
+    let (scrolled, _) = drawn(&session);
+    assert!(scrolled.page > at_3.page, "scrolled to a later page: {scrolled:?}");
+    assert!(show(&session, &scrolled));
+    assert_eq!(session.return_history().unwrap().turns, 1, "a scroll is a turn");
+
+    // ...so a seek after it leaves a new place.
+    jump(1);
+    assert_eq!(session.return_history().unwrap().places, 2, "a turn ends the seek group");
+    session.close_book().unwrap();
+    closed(&session);
+}
+
+#[test]
 fn continuous_reads_the_same_share_of_the_book_as_single_pages_and_draws_no_whole_page() {
     let shelf = Shelf::new(&["text.pdf"]);
     let session = shelf.open("text.pdf");
@@ -627,6 +667,64 @@ fn an_area_that_fails_leaves_the_place_on_the_screen() {
     assert_eq!(session.drain().unwrap().iter().filter(|event| failed(event)).count(), 1);
     let back = session.fixed_viewport().unwrap().unwrap();
     assert_eq!((back.page, back.pan_y), (shown.page, shown.pan_y));
+    session.close_book().unwrap();
+    closed(&session);
+}
+
+#[test]
+fn a_failed_first_area_is_asked_once_more_and_a_turn_recovers() {
+    let shelf = Shelf::new(&["text.pdf"]);
+    let session = continuous(&shelf);
+
+    // A fresh layout with nothing drawn asks for its first area; the failure
+    // leaves no frame, so nothing would tell the screen of a place to move.
+    let (request, page) = {
+        let mut state = session.state.lock_unpoisoned();
+        state.continuous.clear_for_layout();
+        state.show_continuous(true);
+        assert!(state.continuous.drawing(), "the first area is asked for");
+        (state.continuous.requests(), state.target.0)
+    };
+    // The first failure is asked again...
+    {
+        let mut state = session.state.lock_unpoisoned();
+        state.continuous_failed(request, page, "failed".into());
+        assert!(state.continuous.drawing(), "the first failure is asked again");
+        assert_eq!(state.continuous.requests(), request + 1);
+    }
+    // ...and the retry draws, telling the screen of a place it can move: the
+    // finger is no longer refused.
+    let (vp, events) = drawn(&session);
+    assert!(vp.continuous);
+    assert!(
+        events.iter().any(
+            |event| matches!(event, super::ReaderEvent::FixedViewport { viewport } if viewport.place_id == vp.place_id)
+        ),
+        "the screen hears of the place to move: {events:?}"
+    );
+    assert!(session.move_fixed_place(vp.place_id, vp.page, vp.pan_x, vp.pan_y, 0.0, 60.0).unwrap());
+
+    // A failure that repeats isn't asked for again by itself: no loop over a
+    // permanent failure...
+    let (request, page) = {
+        let mut state = session.state.lock_unpoisoned();
+        state.continuous.clear_for_layout();
+        state.show_continuous(true);
+        (state.continuous.requests(), state.target.0)
+    };
+    {
+        let mut state = session.state.lock_unpoisoned();
+        state.continuous_failed(request, page, "failed".into());
+        assert!(state.continuous.drawing(), "the first failure of a page is asked again");
+        let retry = state.continuous.requests();
+        state.continuous_failed(retry, page, "failed".into());
+        assert!(!state.continuous.drawing(), "the same page's failure isn't asked again");
+    }
+
+    // ...and a turn asks again, so the reader recovers.
+    assert!(session.turn(true).unwrap());
+    let (vp, _) = drawn(&session);
+    assert!(vp.continuous);
     session.close_book().unwrap();
     closed(&session);
 }
