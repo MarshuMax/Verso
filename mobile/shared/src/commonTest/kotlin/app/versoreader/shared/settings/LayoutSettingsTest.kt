@@ -25,15 +25,14 @@ class LayoutSettingsTest {
         assertEquals(ReaderBarField.ChapterTime, settings.footerRightField)
         assertEquals(ProgressBarStyle.Continuous, settings.progressBarStyle)
         assertEquals(ProgressScope.Book, settings.progressScope)
-        assertEquals(PageNumberSource.Screen, settings.pageNumbers)
-        assertEquals(MarginPreset.Medium, settings.marginPreset)
-        assertEquals(7, settings.pageLayout.marginsSides)
-        assertEquals(7, settings.pageLayout.marginsTop)
+        assertEquals(PageNumberSource.Book, settings.pageNumbers)
+        assertEquals(5, settings.pageLayout.marginsSides)
+        assertEquals(3, settings.pageLayout.marginsTop)
         assertEquals(7, settings.pageLayout.marginsBottom)
         assertFalse(settings.pageLayout.twoPages)
         assertTrue(settings.pageLayout.bottom.on)
         assertFalse(settings.pageLayout.top.on)
-        assertFalse(settings.hideNotes, "marked notes stay in progress until chosen")
+        assertTrue(settings.hideNotes, "marked notes are left out of progress")
         assertFalse(settings.skipHidden, "page turns do not skip left-out sections until chosen")
     }
 
@@ -144,13 +143,11 @@ class LayoutSettingsTest {
         assertEquals(PageNumberSource.Book, bookPages.pageNumbers)
         assertEquals(start.pageLayout, bookPages.pageLayout, "numbering does not relayout")
 
-        for (preset in MarginPreset.entries) {
-            val margins = start.withMarginPreset(preset)
-            assertEquals(preset.mm, margins.pageLayout.marginsSides)
-            assertEquals(preset.mm, margins.pageLayout.marginsTop)
-            assertEquals(preset.mm, margins.pageLayout.marginsBottom)
-            assertEquals(preset, margins.marginPreset)
-        }
+        // Each margin changes alone, down to the edge of the screen.
+        val layout = start.pageLayout
+        assertEquals(layout.copy(marginsSides = 0), start.withMargin(SettingIds.MarginSides, 0).pageLayout)
+        assertEquals(layout.copy(marginsTop = 0), start.withMargin(SettingIds.MarginTop, -3).pageLayout)
+        assertEquals(layout.copy(marginsBottom = 20), start.withMargin(SettingIds.MarginBottom, 25).pageLayout)
     }
 
     @Test
@@ -196,7 +193,9 @@ class LayoutSettingsTest {
                 SettingIds.LayoutPageNumbersNote,
                 SettingIds.TwoPages,
                 SettingIds.LayoutSectionMargins,
-                SettingIds.Margins,
+                SettingIds.MarginSides,
+                SettingIds.MarginTop,
+                SettingIds.MarginBottom,
                 SettingIds.LayoutNote,
             ),
             rows.map { it.id },
@@ -205,7 +204,7 @@ class LayoutSettingsTest {
         assertEquals(SettingText.Key("settings-layout-notes-progress"), notesProgress.name)
         assertEquals(SettingText.Key("settings-layout-notes-progress-hint"), notesProgress.hint)
         assertEquals("settings-words-layout-notes-progress", notesProgress.words)
-        assertFalse(notesProgress.checked)
+        assertTrue(notesProgress.checked)
         val skipHidden = rows.filterIsInstance<SettingSwitch>().first { it.id == SettingIds.SkipHidden }
         assertEquals(SettingText.Key("settings-layout-skip-hidden"), skipHidden.name)
         assertEquals(SettingText.Key("settings-layout-skip-hidden-hint"), skipHidden.hint)
@@ -248,7 +247,9 @@ class LayoutSettingsTest {
             SettingIds.PageNumbers,
             SettingIds.LayoutPageNumbersNote,
             SettingIds.LayoutSectionMargins,
-            SettingIds.Margins,
+            SettingIds.MarginSides,
+            SettingIds.MarginTop,
+            SettingIds.MarginBottom,
             SettingIds.LayoutNote,
         )) {
             assertTrue(fixedRows.none { it.id == hidden }, "$hidden is hidden for fixed pages")

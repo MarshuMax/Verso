@@ -152,7 +152,6 @@ class SettingsSearchTest {
             "settings-words-paper" to "background, color, theme, paper, dark, night",
             "settings-words-typeface" to "font, typeface, serif, sans, letters",
             "settings-words-line-spacing" to "leading, line height, spacing, lines",
-            "settings-words-margins" to "sides, borders, width, edges, margins",
             "settings-layout-field-nothing" to "Nothing",
             "settings-layout-field-title" to "Title",
             "settings-layout-field-author" to "Author",
@@ -192,9 +191,13 @@ class SettingsSearchTest {
             "settings-layout-page-numbers-note" to "Book pages are the publisher’s numbers when a book has them.",
             "settings-layout-two-pages" to "Two pages in landscape",
             "settings-layout-two-pages-hint" to "Text books show two pages side by side when there is room. Right-to-left books and PDFs stay single.",
-            "settings-layout-margin-narrow" to "Narrow",
-            "settings-layout-margin-medium" to "Medium",
-            "settings-layout-margin-wide" to "Wide",
+            "settings-layout-margin-sides" to "Sides",
+            "settings-layout-margin-top" to "Top",
+            "settings-layout-margin-bottom" to "Bottom",
+            "settings-layout-margin-value" to "{ \$mm } mm",
+            "settings-words-layout-margin-sides" to "margins, page width, borders, edges, left, right, narrow, wide",
+            "settings-words-layout-margin-top" to "margins, space at the top, borders, edges, header",
+            "settings-words-layout-margin-bottom" to "margins, space at the bottom, borders, edges, footer",
             "settings-layout-no-footer" to "No footer items",
             "settings-words-layout-header" to "header, top, running title, title",
             "settings-words-layout-footer-left" to "footer, bottom, left, chapter, clock, battery, page, time left, percentage",
@@ -329,7 +332,7 @@ class SettingsSearchTest {
                 "layout|progress-bar", "layout|progress-scope", "layout|notes-progress", "layout|skip-hidden",
                 "layout|page-numbers",
                 "layout|two-pages",
-                "layout|margins",
+                "layout|margin-sides", "layout|margin-top", "layout|margin-bottom",
                 "turns|", "turns|tap-zones", "turns|bookmark-corner", "turns|volume-buttons", "turns|page-animation",
                 "highlights|", "highlights|highlight-color", "highlights|highlight-style",
                 "screen|", "screen|keep-screen-on", "screen|rotation",
@@ -362,14 +365,18 @@ class SettingsSearchTest {
         assertEquals("Dark", paperDark.value)
         assertEquals("Literata · 10", entries.first { it.key == "text|" }.value)
         assertEquals("Reading · Literata · 10", entries.first { it.key == "text|" }.subtitle)
-        assertEquals("Medium", entries.first { it.key == "layout|margins" }.value)
+        assertEquals("5 mm", entries.first { it.key == "layout|margin-sides" }.value)
+        val margins = searchSettings(entries, "margins").map { it.key }
+        assertTrue(margins.containsAll(listOf("layout|margin-sides", "layout|margin-top", "layout|margin-bottom")))
+        assertEquals("layout|margin-sides", searchSettings(entries, "page width").first().key)
+        assertEquals("layout|margin-top", searchSettings(entries, "space at the top").first().key)
         assertEquals("Nothing", entries.first { it.key == "layout|field-header" }.value)
         assertEquals("Chapter", entries.first { it.key == "layout|field-left" }.value)
         assertEquals("Chapter time", entries.first { it.key == "layout|field-right" }.value)
         assertEquals("Continuous", entries.first { it.key == "layout|progress-bar" }.value)
         assertEquals("Book", entries.first { it.key == "layout|progress-scope" }.value)
-        assertEquals("Screen pages", entries.first { it.key == "layout|page-numbers" }.value)
-        assertEquals("Off", entries.first { it.key == "layout|notes-progress" }.value)
+        assertEquals("Book pages", entries.first { it.key == "layout|page-numbers" }.value)
+        assertEquals("On", entries.first { it.key == "layout|notes-progress" }.value)
         assertEquals("Off", entries.first { it.key == "layout|skip-hidden" }.value)
         assertTrue(
             "layout|notes-progress" in searchSettings(entries, "endnotes").map { it.key },

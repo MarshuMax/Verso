@@ -815,6 +815,7 @@ private fun PhoneSettings.readingSettings() = ReadingSettings(
     highlight = highlight,
 )
 
+/** A new install's settings, as in Rust. */
 private fun defaultPhoneSettings() = PhoneSettings(
     typography = TypographySettings(
         font = "Literata",
@@ -829,7 +830,7 @@ private fun defaultPhoneSettings() = PhoneSettings(
         alignment = TextAlignment.Book,
         hyphenate = true,
         bookStyles = true,
-        bookMargins = true,
+        bookMargins = false,
     ),
     pageLayout = PageLayoutSettings(
         top = BarSettings(on = false, left = null, center = null, right = null),
@@ -837,8 +838,8 @@ private fun defaultPhoneSettings() = PhoneSettings(
         progress = ProgressLineMode.Bottom,
         chapterMarks = false,
         twoPages = false,
-        marginsSides = 7,
-        marginsTop = 7,
+        marginsSides = 5,
+        marginsTop = 3,
         marginsBottom = 7,
     ),
     tapZones = TapZone.Standard,
@@ -849,6 +850,8 @@ private fun defaultPhoneSettings() = PhoneSettings(
     language = "phone",
     showReadingStats = true,
     progressScope = ProgressScope.Book,
-    pageNumbers = PageNumberSource.Screen,
+    pageNumbers = PageNumberSource.Book,
+    volumeButtons = true,
+    hideNotes = true,
     brightness = 100,
 )

@@ -57,8 +57,10 @@ private const val BAR_MM = 3f
 private const val LINE_MM = 0.5f
 private const val TICK_MM = 1.2f
 
-/** Margins the engine gives PDFs and comics instead of the reader's. */
-private const val FIXED_MARGIN_MM = 2
+/** The least margin the engine keeps around a bar or progress line (core `BAR_PAD_MM`), and all PDFs and comics get. */
+private const val BAR_PAD_MM = 2
+
+/** The side margin the furniture has on PDFs and comics, instead of the reader's. */
 private const val FIXED_SIDE_MM = 3
 
 /** Half the height of a furniture text line, with a little air. */
@@ -75,9 +77,10 @@ internal data class FurniturePlacement(
 
 /** Keeps the furniture inside the room the engine reserved, whatever the margins and format. */
 internal fun furniturePlacement(layout: PageLayoutSettings, fixed: Boolean): FurniturePlacement {
-    val side = if (fixed) FIXED_SIDE_MM else layout.marginsSides
-    val top = if (fixed) FIXED_MARGIN_MM else layout.marginsTop
-    val bottom = if (fixed) FIXED_MARGIN_MM else layout.marginsBottom
+    // Text may reach the screen's sides; the furniture sits in its corners, which are often round.
+    val side = if (fixed) FIXED_SIDE_MM else maxOf(layout.marginsSides, BAR_PAD_MM)
+    val top = if (fixed) BAR_PAD_MM else maxOf(layout.marginsTop, BAR_PAD_MM)
+    val bottom = if (fixed) BAR_PAD_MM else maxOf(layout.marginsBottom, BAR_PAD_MM)
     val line = when {
         layout.progress != ProgressLineMode.Bottom -> 0f
         layout.chapterMarks -> TICK_MM
@@ -168,6 +171,8 @@ internal fun ReaderFurnitureOverlay(
     val sideMargin = place.side.dp
     // The room is in millimetres, so larger system text only grows as far as it fits.
     val textSize = (12f * density.fontScale.coerceAtMost(1.3f) / density.fontScale).sp
+    // Without this the line grows with all of the system's scale and is cut by its room.
+    val lineHeight = with(density) { (FURNITURE_TEXT_HALF_DP * 2f).dp.toSp() }
     val header = settings.headerField
     val headerText = if (header == ReaderBarField.Nothing) {
         ""
@@ -193,6 +198,7 @@ internal fun ReaderFurnitureOverlay(
                         text = headerText,
                         color = ink.copy(alpha = 0.75f),
                         fontSize = textSize,
+                        lineHeight = lineHeight,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         textAlign = TextAlign.Center,
@@ -250,6 +256,7 @@ internal fun ReaderFurnitureOverlay(
                             batteryPercent = batteryPercent,
                             ink = ink,
                             textSize = textSize,
+                            lineHeight = lineHeight,
                             textBottom = (place.footerCenter - FURNITURE_TEXT_HALF_DP - slotBottom).dp,
                             onCycle = { latestActions.value.onFooterCycle(left) },
                             onHold = { latestActions.value.onFooterHold(left) },
@@ -272,6 +279,7 @@ private fun FooterSlot(
     batteryPercent: Int?,
     ink: Color,
     textSize: TextUnit,
+    lineHeight: TextUnit,
     textBottom: Dp,
     onCycle: () -> Unit,
     onHold: () -> Unit,
@@ -313,6 +321,7 @@ private fun FooterSlot(
                 text = text,
                 color = ink.copy(alpha = 0.75f),
                 fontSize = textSize,
+                lineHeight = lineHeight,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 textAlign = if (left) TextAlign.Start else TextAlign.End,

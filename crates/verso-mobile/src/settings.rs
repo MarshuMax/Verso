@@ -1013,6 +1013,7 @@ impl SettingsFile {
     pub(crate) fn new_install() -> Self {
         let mut settings = Self::default();
         settings.typography.book_margins = false;
+        settings.page_layout.margins = Margins { sides: 5, top: 3, bottom: 7 };
         settings.page_numbers = PageNumberSource::Book;
         settings.hide_notes = true;
         settings.volume_buttons = true;
@@ -1064,7 +1065,7 @@ impl Default for SettingsFile {
 }
 
 /// The phone's page layout: no running title, Chapter and Chapter time in the
-/// footer, a thin whole-book line, and Medium margins on every side.
+/// footer, a thin whole-book line, and 7 mm on every side.
 fn phone_page_layout() -> PageLayout {
     PageLayout {
         top: Bar { on: false, slots: [None, None, None] },

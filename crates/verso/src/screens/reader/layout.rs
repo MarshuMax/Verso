@@ -9,6 +9,7 @@
 //! in its own page: no top bar, only the bar rows (margins need the real
 //! page; Reader Menu → Layout has them), with [sample values](sample_data).
 use super::bars::{self, BarStyle};
+use crate::app_store::MIN_MARGIN_MM;
 use crate::gfx::{HAlign, Weight};
 use crate::i18n::L10n;
 use crate::platform::RefreshMode;
@@ -27,7 +28,7 @@ use verso_core::document::typography::{Alignment, Typography};
 use verso_core::document::{PageMap, PageMapEntry, Position, TocEntry};
 use verso_core::geom::{Point, Rect};
 use verso_core::page_layout::{
-    BAR_MM, Bar, BarItem, MAX_MARGIN_MM, MIN_MARGIN_MM, Margins, PageGeometry, PageLayout, ProgressLine, TICK_MM,
+    BAR_MM, Bar, BarItem, MAX_MARGIN_MM, Margins, PageGeometry, PageLayout, ProgressLine, TICK_MM,
 };
 
 fn bar_labels(l10n: L10n) -> [Cow<'static, str>; 2] {

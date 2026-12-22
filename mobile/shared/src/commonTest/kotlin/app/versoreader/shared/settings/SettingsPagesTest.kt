@@ -105,11 +105,11 @@ class SettingsPagesTest {
         )
         assertEquals("settings-page-animation-hint", (switches[2].hint as SettingText.Key).id)
         assertTrue(switches[0].checked && switches[2].checked, "new users start with corner bookmark and animation on")
-        assertEquals(false, switches[1].checked, "new users leave volume keys to the system")
+        assertTrue(switches[1].checked, "new users turn pages with the volume keys")
 
         val quiet = settingsPage(
             SettingsPage.Turns,
-            settings.copy(bookmarkCorner = false, pageAnimation = false),
+            settings.copy(bookmarkCorner = false, volumeButtons = false, pageAnimation = false),
         ).rows.filterIsInstance<SettingSwitch>()
         assertTrue(quiet.none { it.checked })
 
@@ -460,12 +460,12 @@ class SettingsPagesTest {
         fun bookMarginsRow(chosen: PhoneSettings): SettingSwitch = settingsPage(
             SettingsPage.Text, chosen, limits = core.textLimits,
         ).rows.filterIsInstance<SettingSwitch>().single { it.id == SettingIds.BookMargins }
-        val stylesOff = settings.copy(typography = settings.typography.copy(bookStyles = false))
+        val stylesOff = settings.copy(typography = settings.typography.copy(bookStyles = false, bookMargins = true))
         val off = bookMarginsRow(stylesOff)
         assertFalse(off.enabled)
         assertFalse(off.checked)
         assertEquals("settings-book-margins-disabled", (off.hint as SettingText.Key).id)
-        val on = bookMarginsRow(settings)
+        val on = bookMarginsRow(settings.copy(typography = settings.typography.copy(bookMargins = true)))
         assertTrue(on.enabled)
         assertTrue(on.checked)
         assertEquals("settings-book-margins-hint", (on.hint as SettingText.Key).id)

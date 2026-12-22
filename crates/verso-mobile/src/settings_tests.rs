@@ -474,7 +474,7 @@ fn fresh_phone_settings_use_the_page_layout_defaults_and_keep_kindle_defaults() 
     assert_eq!(layout.progress, ProgressLine::Bottom);
     assert!(!layout.chapter_marks, "the line is a thin whole-book bar");
     assert!(!layout.two_pages);
-    assert_eq!(layout.margins, Margins { sides: 7, top: 7, bottom: 7 });
+    assert_eq!(layout.margins, Margins { sides: 5, top: 3, bottom: 7 });
     assert_eq!(fresh.progress_scope, ProgressScope::Book);
     assert_eq!(fresh.page_numbers, PageNumberSource::Book);
     assert!(!fresh.typography.book_margins);
@@ -812,9 +812,9 @@ fn a_saved_file_reads_missing_and_invalid_keys_as_the_older_defaults() {
         let s = SavedSettings::load(paths.clone()).get();
         (s.typography.book_margins, s.page_numbers, s.hide_notes, s.volume_buttons, s.page_layout.margins)
     };
-    let margins = verso_core::page_layout::Margins { sides: 7, top: 7, bottom: 7 };
-    let new = (false, PageNumberSource::Book, true, true, margins);
-    let old = (true, PageNumberSource::Screen, false, false, margins);
+    let margins = |sides, top, bottom| verso_core::page_layout::Margins { sides, top, bottom };
+    let new = (false, PageNumberSource::Book, true, true, margins(5, 3, 7));
+    let old = (true, PageNumberSource::Screen, false, false, margins(7, 7, 7));
     assert_eq!(pages(), new, "no file");
 
     for file in [
@@ -828,6 +828,7 @@ fn a_saved_file_reads_missing_and_invalid_keys_as_the_older_defaults() {
         r#"{"typography":null,"page_layout":null}"#,
         r#"{"typography":5,"page_layout":"wide"}"#,
         r#"{"typography":{"book_margins":"no"}}"#,
+        r#"{"page_layout":{"margins":{"sides":"narrow"}}}"#,
         r#"{"page_numbers":"roman","hide_notes":1,"volume_buttons":null}"#,
         // Not an object, so set aside.
         "",
@@ -847,4 +848,11 @@ fn a_saved_file_reads_missing_and_invalid_keys_as_the_older_defaults() {
     std::fs::write(&path, r#"{"page_layout":{"two_pages":true}}"#).unwrap();
     let layout = SavedSettings::load(paths.clone()).get().page_layout;
     assert_eq!(layout.margins, verso_core::page_layout::Margins::default());
+
+    // The presets older files hold stay, and the whole range down to 0 is kept.
+    for (saved, read) in [(0, 0), (4, 4), (7, 7), (10, 10), (99, 20)] {
+        let file = format!(r#"{{"page_layout":{{"margins":{{"sides":{saved},"top":{saved},"bottom":{saved}}}}}}}"#);
+        std::fs::write(&path, file).unwrap();
+        assert_eq!(SavedSettings::load(paths.clone()).get().page_layout.margins, margins(read, read, read));
+    }
 }

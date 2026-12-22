@@ -313,8 +313,6 @@ class SettingsViewModel(
     fun setParagraphStyle(mode: ParagraphsMode, spacedIndent: Boolean) =
         edit { it.withParagraphs(mode, spacedIndent) }
 
-    fun setMarginPreset(preset: MarginPreset) = edit { it.withMarginPreset(preset) }
-
     fun setHeaderField(field: ReaderBarField) = edit { it.withHeaderField(field) }
 
     fun setFooterField(left: Boolean, field: ReaderBarField) = edit { it.withFooterField(left, field) }
@@ -368,7 +366,6 @@ class SettingsViewModel(
                 "book" -> setPageNumbers(PageNumberSource.Book)
                 "screen" -> setPageNumbers(PageNumberSource.Screen)
             }
-            SettingIds.Margins -> marginPresetFromSettingValue(value)?.let(::setMarginPreset)
             SettingIds.Alignment -> textAlignmentFromSettingValue(value)?.let(::setAlignment)
             SettingIds.ParagraphStyle -> paragraphsFromSettingValue(value)?.let { (mode, indent) ->
                 setParagraphStyle(mode, indent)
@@ -408,6 +405,8 @@ class SettingsViewModel(
             SettingIds.FixedTrimTop -> return setFixedView { it.copy(cropTop = value.coerceIn(0, 24)) }.let {}
             SettingIds.FixedTrimBottom -> return setFixedView { it.copy(cropBottom = value.coerceIn(0, 24)) }.let {}
             SettingIds.FixedContrast -> return setFixedView { it.copy(contrast = value.coerceIn(60, 180)) }.let {}
+            SettingIds.MarginSides, SettingIds.MarginTop, SettingIds.MarginBottom ->
+                return edit { it.withMargin(rowId, value) }
         }
         val draft = _textDraft.value
         viewModelScope.launch {

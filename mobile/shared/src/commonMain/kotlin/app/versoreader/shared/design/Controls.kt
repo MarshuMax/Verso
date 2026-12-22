@@ -385,6 +385,7 @@ fun VersoRange(
     onChange: (Float) -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
+    hint: String? = null,
     /** Called on every drag step, before the finger lifts; [onChange] saves on release. */
     onDragging: (Float) -> Unit = {},
 ) {
@@ -408,6 +409,9 @@ fun VersoRange(
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+        }
+        if (hint != null) {
+            Text(hint, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
         }
         Slider(
             value = current,

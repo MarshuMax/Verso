@@ -423,6 +423,10 @@ impl Settings {
     pub fn normalize(&mut self) {
         self.page_layout.migrate(self.legacy_footer.take(), self.typography.legacy_margins.take());
         self.page_layout.normalize();
+        let margins = &mut self.page_layout.margins;
+        for m in [&mut margins.sides, &mut margins.top, &mut margins.bottom] {
+            *m = (*m).max(MIN_MARGIN_MM);
+        }
         if self.page_numbers.is_none() {
             let shows = |item| self.page_layout.shows(item);
             self.page_numbers = Some(if shows(BarItem::BookPage) && !shows(BarItem::PageTotal) {
@@ -458,6 +462,9 @@ impl Settings {
 /// The longest daily reading goal, in minutes: 8 hours. A longer saved one
 /// reads as this.
 pub const MAX_DAILY_GOAL_MINS: u32 = 8 * 60;
+/// The smallest page margin the Kindle and Kobo offer, in millimetres. A
+/// smaller saved one reads as this; the core allows 0, for the phone.
+pub const MIN_MARGIN_MM: u32 = 2;
 /// The longest daily reading goal, in pages. A longer saved one reads as this.
 pub const MAX_DAILY_GOAL_PAGES: u32 = 1000;
 
@@ -1365,7 +1372,7 @@ mod tests {
         restored.normalize();
         assert_eq!(restored.page_layout, migrated.page_layout);
         // Out-of-range margins, sizes and contrast are clamped.
-        let wild = r#"{"page_layout":{"margins":{"sides":1,"top":50}},"typography":{"size_pt":60.0,"contrast":40}}"#;
+        let wild = r#"{"page_layout":{"margins":{"sides":0,"top":50}},"typography":{"size_pt":60.0,"contrast":40}}"#;
         let mut wild: Settings = serde_json::from_str(wild)?;
         wild.normalize();
         assert_eq!((wild.page_layout.margins.sides, wild.page_layout.margins.top), (2, 20));

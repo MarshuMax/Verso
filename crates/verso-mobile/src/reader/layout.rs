@@ -334,7 +334,7 @@ impl Session {
             let now_two = self.two_pages();
             rest != before.typography
                 || now.theme != before.theme
-                || now.page_layout.margins != before.page_layout.margins
+                || now.page_layout.text_margins() != before.page_layout.text_margins()
                 || now.page_layout.moves_fixed(&before.page_layout)
                 || now_two != before_two
         };

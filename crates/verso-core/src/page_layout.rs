@@ -12,9 +12,12 @@ pub const BAR_MM: f32 = 3.0;
 pub const TICK_MM: f32 = 1.2;
 /// The progress line's thickness, and its strip without chapter marks.
 pub const LINE_MM: f32 = 0.5;
-/// Margin range, in millimetres.
-pub const MIN_MARGIN_MM: u32 = 2;
+/// Margin range, in millimetres. An app may offer a higher lowest value.
+pub const MIN_MARGIN_MM: u32 = 0;
 pub const MAX_MARGIN_MM: u32 = 20;
+/// The least margin around a bar or progress line, whatever the setting, so
+/// it never touches the screen edge or the text.
+pub const BAR_PAD_MM: u32 = 2;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -140,7 +143,8 @@ pub enum ProgressLine {
 
 /// White space between the screen edge and the text when that side has
 /// neither a bar nor a progress line, in whole millimetres. An enabled bar
-/// adds `BAR_MM`; a progress line adds `TICK_MM` with chapter marks, else `LINE_MM`.
+/// adds `BAR_MM`; a progress line adds `TICK_MM` with chapter marks, else
+/// `LINE_MM`; with either, the margin counts as at least `BAR_PAD_MM`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Margins {
@@ -177,6 +181,10 @@ struct Band {
     marks: bool,
 }
 impl Band {
+    /// The least margin this side keeps around what it holds.
+    fn pad_mm(self) -> u32 {
+        if self.bar || self.line { BAR_PAD_MM } else { 0 }
+    }
     fn bar_mm(self) -> f32 {
         if self.bar { BAR_MM } else { 0.0 }
     }
@@ -243,7 +251,7 @@ impl PageLayout {
     /// don't. Flipping `two_pages` where the decision stays off (portrait,
     /// a huge font, right-to-left) moves nothing.
     pub fn moves_text(&self, other: &PageLayout, width: i32, height: i32, font_px: i32, rtl: bool) -> bool {
-        self.margins != other.margins
+        self.text_margins() != other.text_margins()
             || self.moves_fixed(other)
             || self.effective_two_pages(width, height, font_px, rtl)
                 != other.effective_two_pages(width, height, font_px, rtl)
@@ -264,6 +272,16 @@ impl PageLayout {
         Band { bar: bar.on, line, marks: line && self.chapter_marks }
     }
 
+    /// The margins the text is laid out with: the chosen ones, with at least
+    /// `BAR_PAD_MM` on a side that holds a bar or the progress line.
+    pub fn text_margins(&self) -> Margins {
+        Margins {
+            sides: self.margins.sides,
+            top: self.margins.top.max(self.band(ProgressLine::Top).pad_mm()),
+            bottom: self.margins.bottom.max(self.band(ProgressLine::Bottom).pad_mm()),
+        }
+    }
+
     pub fn normalize(&mut self) {
         for m in [&mut self.margins.sides, &mut self.margins.top, &mut self.margins.bottom] {
             *m = (*m).clamp(MIN_MARGIN_MM, MAX_MARGIN_MM);
@@ -274,21 +292,19 @@ impl PageLayout {
     /// column and the bars share their side margins; vertically a margin is
     /// split evenly around its bar.
     pub fn geometry(&self, width: i32, height: i32, dpi: f32) -> PageGeometry {
-        let side = (self.margins.sides as f32 * dpi / 25.4).round() as i32;
-        self.build_geometry(width, height, dpi, side, self.margins.top, self.margins.bottom)
+        let margins = self.text_margins();
+        let side = (margins.sides as f32 * dpi / 25.4).round() as i32;
+        self.build_geometry(width, height, dpi, side, margins.top, margins.bottom)
     }
 
     /// Geometry for fixed-page formats (PDFs and comics): ignores the
     /// reflowable text margins. A side with no bar and no progress line gets
     /// `0 mm` so the page reaches the screen edge; a side with a bar or
-    /// progress line gets a small fixed pad (`MIN_MARGIN_MM`) around it.
+    /// progress line gets a small fixed pad (`BAR_PAD_MM`) around it.
     pub fn fixed_geometry(&self, width: i32, height: i32, dpi: f32) -> PageGeometry {
         let mm = |v: f32| (v * dpi / 25.4).round() as i32;
         let side = mm(Margins::default().sides as f32);
-        let pad = |which: ProgressLine| {
-            let b = self.band(which);
-            if b.bar || b.line { MIN_MARGIN_MM } else { 0 }
-        };
+        let pad = |which: ProgressLine| self.band(which).pad_mm();
         self.build_geometry(width, height, dpi, side, pad(ProgressLine::Top), pad(ProgressLine::Bottom))
     }
 
@@ -368,6 +384,28 @@ mod tests {
     }
 
     #[test]
+    fn a_margin_of_zero_reaches_the_edge_but_keeps_room_around_a_bar_or_line() {
+        let mm = |v: f32| (v * 300.0 / 25.4).round() as i32;
+        let zero = Margins { sides: 0, top: 0, bottom: 0 };
+        let bare =
+            PageLayout { bottom: Bar::default(), progress: ProgressLine::Off, margins: zero, ..PageLayout::default() };
+        let g = bare.geometry(1272, 1696, 300.0);
+        assert_eq!((g.side, g.top, g.bottom), (0, 0, 0));
+
+        // A header, footer or line has the room it has at the pad, and moving
+        // the margin below that moves no text.
+        let mut held = PageLayout { margins: zero, ..PageLayout::default() };
+        held.top.on = true;
+        let at_pad = PageLayout { margins: Margins { sides: 0, top: BAR_PAD_MM, bottom: BAR_PAD_MM }, ..held.clone() };
+        assert_eq!(held.geometry(1272, 1696, 300.0), at_pad.geometry(1272, 1696, 300.0));
+        assert!(!held.moves_text(&at_pad, 1272, 1696, 40, false));
+        let g = held.geometry(1272, 1696, 300.0);
+        assert_eq!((g.top, g.bottom), (mm(5.0), mm(6.2)));
+        held.bottom.on = false;
+        assert_eq!(held.geometry(1272, 1696, 300.0).bottom, mm(3.2), "the line alone");
+    }
+
+    #[test]
     fn landscape_keeps_the_chosen_side_margin() {
         // The setting is the whole margin in landscape too, with no column cap.
         let mut layout = PageLayout::default();
@@ -391,7 +429,7 @@ mod tests {
         assert_eq!(layout.margins.sides, 10);
         layout.margins = Margins { sides: 0, top: 99, bottom: 5 };
         layout.normalize();
-        assert_eq!(layout.margins, Margins { sides: 2, top: 20, bottom: 5 });
+        assert_eq!(layout.margins, Margins { sides: 0, top: 20, bottom: 5 });
     }
 
     #[test]

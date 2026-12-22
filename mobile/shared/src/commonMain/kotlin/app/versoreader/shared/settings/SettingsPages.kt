@@ -350,7 +350,9 @@ internal object SettingIds {
     const val ReadingDirection = "reading-direction"
     const val ReadingDirectionNote = "reading-direction-note"
     const val LineSpacing = "line-spacing"
-    const val Margins = "margins"
+    const val MarginSides = "margin-sides"
+    const val MarginTop = "margin-top"
+    const val MarginBottom = "margin-bottom"
     const val AppTheme = "theme"
     const val AppMode = "mode"
     const val AppLanguage = "app-language"
@@ -1702,6 +1704,19 @@ private fun barFieldSelect(id: String, nameKey: String, selected: ReaderBarField
     words = words,
 )
 
+private fun marginRange(id: String, nameKey: String, value: Int, words: String, hintKey: String? = null) = SettingRange(
+    id = id,
+    name = key(nameKey),
+    value = value,
+    min = MARGIN_RANGE_MM.first,
+    max = MARGIN_RANGE_MM.last,
+    step = 1,
+    valueKey = "settings-layout-margin-value",
+    valueArg = "mm",
+    hint = hintKey?.let { key(it) },
+    words = words,
+)
+
 private fun layoutRows(settings: PhoneSettings, origin: SettingsOrigin): List<SettingRow> = buildList {
     add(SettingPreview(SettingIds.LayoutPreview))
     add(SettingHeading(SettingIds.LayoutSectionHeaderFooter, key("settings-section-header-footer")))
@@ -1787,14 +1802,23 @@ private fun layoutRows(settings: PhoneSettings, origin: SettingsOrigin): List<Se
         )
 
         add(SettingHeading(SettingIds.LayoutSectionMargins, key("settings-section-margins")))
+        val margins = settings.pageLayout
         add(
-            SettingChoice(
-                id = SettingIds.Margins,
-                name = key("settings-section-margins"),
-                options = MarginPreset.entries.map { preset -> SettingChoiceOption(preset.settingValue, key(preset.nameKey)) },
-                selected = settings.marginPreset.settingValue,
-                bare = true,
-                words = "settings-words-margins",
+            marginRange(
+                SettingIds.MarginSides, "settings-layout-margin-sides", margins.marginsSides,
+                words = "settings-words-layout-margin-sides",
+            ),
+        )
+        add(
+            marginRange(
+                SettingIds.MarginTop, "settings-layout-margin-top", margins.marginsTop,
+                words = "settings-words-layout-margin-top", hintKey = "settings-layout-margin-top-hint",
+            ),
+        )
+        add(
+            marginRange(
+                SettingIds.MarginBottom, "settings-layout-margin-bottom", margins.marginsBottom,
+                words = "settings-words-layout-margin-bottom", hintKey = "settings-layout-margin-bottom-hint",
             ),
         )
         add(SettingNote(SettingIds.LayoutNote, key("settings-layout-note")))

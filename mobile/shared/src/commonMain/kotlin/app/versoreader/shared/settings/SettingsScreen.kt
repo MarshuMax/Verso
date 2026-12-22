@@ -420,6 +420,7 @@ private fun SettingRowView(
                 onChange = { current -> actions.onRange(row.id, row.snap(current)) },
                 onDragging = { current -> actions.onRangePreview(row.id, row.snap(current)) },
                 enabled = row.enabled,
+                hint = row.hint?.resolve(strings),
                 modifier = Modifier.padding(top = 12.dp, bottom = 4.dp),
             )
         }

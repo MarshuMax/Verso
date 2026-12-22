@@ -149,7 +149,7 @@ internal fun PageLayoutPreview(
         }
     }
     val rtl = preview?.rtl ?: false
-    val marginShare = settings.marginPreset.mm / 100f
+    val marginShare = settings.pageLayout.marginsSides / 100f
     BoxWithConstraints(modifier.fillMaxWidth().padding(top = 4.dp, bottom = 4.dp)) {
         val marginPad = maxWidth * marginShare
         val headerPad = maxWidth * 0.06f

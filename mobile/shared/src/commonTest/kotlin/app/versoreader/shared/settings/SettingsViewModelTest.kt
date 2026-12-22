@@ -208,6 +208,7 @@ class SettingsViewModelTest {
 
         settings.onToggle(SettingIds.BookmarkCorner, false)
         settings.onToggle(SettingIds.PageAnimation, false)
+        settings.onToggle(SettingIds.VolumeButtons, false)
         advanceUntilIdle()
         assertEquals(false, core.phoneSettings.bookmarkCorner)
         assertEquals(false, core.phoneSettings.pageAnimation)
@@ -241,25 +242,25 @@ class SettingsViewModelTest {
         advanceUntilIdle()
         assertEquals(Rotation.FollowPhone, core.phoneSettings.rotation)
         assertTrue(core.phoneSettings.keepScreenOn)
-        assertFalse(core.phoneSettings.volumeButtons)
+        assertTrue(core.phoneSettings.volumeButtons)
         assertEquals(Rotation.FollowPhone, reader.state.value.settings?.rotation)
 
         settings.onChoice(SettingIds.Rotation, "landscape")
         settings.onToggle(SettingIds.KeepScreenOn, false)
-        settings.onToggle(SettingIds.VolumeButtons, true)
+        settings.onToggle(SettingIds.VolumeButtons, false)
         advanceUntilIdle()
         assertEquals(Rotation.Landscape, core.phoneSettings.rotation)
         assertFalse(core.phoneSettings.keepScreenOn)
-        assertTrue(core.phoneSettings.volumeButtons)
+        assertFalse(core.phoneSettings.volumeButtons)
         assertEquals(Rotation.Landscape, reader.state.value.settings?.rotation)
         assertFalse(reader.state.value.settings?.keepScreenOn ?: true)
-        assertTrue(reader.state.value.settings?.volumeButtons ?: false)
+        assertFalse(reader.state.value.settings?.volumeButtons ?: true)
 
         val screenRows = settingsPage(SettingsPage.Screen, settings.settings.value).rows
         assertEquals(false, screenRows.filterIsInstance<SettingSwitch>().single().checked)
         assertEquals("landscape", screenRows.filterIsInstance<SettingChoice>().single().selected)
         val turns = settingsPage(SettingsPage.Turns, settings.settings.value).rows.filterIsInstance<SettingSwitch>()
-        assertTrue(turns.single { it.id == SettingIds.VolumeButtons }.checked)
+        assertFalse(turns.single { it.id == SettingIds.VolumeButtons }.checked)
 
         val saves = core.settingsUpdates.size
         settings.onChoice(SettingIds.Rotation, "sideways")
@@ -797,7 +798,9 @@ class SettingsViewModelTest {
         settings.onChoice(SettingIds.ProgressBar, "chapters")
         settings.onChoice(SettingIds.ProgressScope, "chapter")
         settings.onChoice(SettingIds.PageNumbers, "book")
-        settings.onChoice(SettingIds.Margins, "wide")
+        settings.onRange(SettingIds.MarginSides, 0)
+        settings.onRange(SettingIds.MarginTop, 3)
+        settings.onRange(SettingIds.MarginBottom, 12)
         advanceUntilIdle()
         val saved = core.phoneSettings
         val layout = saved.pageLayout
@@ -809,9 +812,9 @@ class SettingsViewModelTest {
         assertTrue(layout.chapterMarks)
         assertEquals(ProgressScope.Chapter, saved.progressScope)
         assertEquals(PageNumberSource.Book, saved.pageNumbers)
-        assertEquals(10, layout.marginsSides)
-        assertEquals(10, layout.marginsTop)
-        assertEquals(10, layout.marginsBottom)
+        assertEquals(0, layout.marginsSides)
+        assertEquals(3, layout.marginsTop)
+        assertEquals(12, layout.marginsBottom)
         assertTrue(session.settingsChanges > changesBefore, "live reader settings follow")
 
         // Restoring the left side and hiding the right turns the bar off only

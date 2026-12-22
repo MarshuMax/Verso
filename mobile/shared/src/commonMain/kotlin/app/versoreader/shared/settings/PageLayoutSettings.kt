@@ -75,15 +75,8 @@ enum class ProgressBarStyle(val settingValue: String, val nameKey: String) {
 internal fun progressBarStyleFromSettingValue(value: String): ProgressBarStyle? =
     ProgressBarStyle.entries.firstOrNull { it.settingValue == value }
 
-/** The three margin presets, in millimetres on every side. */
-enum class MarginPreset(val settingValue: String, val nameKey: String, val mm: Int) {
-    Narrow("narrow", "settings-layout-margin-narrow", 4),
-    Medium("medium", "settings-layout-margin-medium", 7),
-    Wide("wide", "settings-layout-margin-wide", 10),
-}
-
-internal fun marginPresetFromSettingValue(value: String): MarginPreset? =
-    MarginPreset.entries.firstOrNull { it.settingValue == value }
+/** The margins a side can have, in millimetres (core `page_layout`). */
+internal val MARGIN_RANGE_MM = 0..20
 
 /** The footer fields tapped to cycle, in the prototype's order. */
 internal val footerCycle = listOf(
@@ -125,13 +118,6 @@ internal val PhoneSettings.progressBarStyle: ProgressBarStyle
         pageLayout.progress == ProgressLineMode.Off -> ProgressBarStyle.Off
         pageLayout.chapterMarks -> ProgressBarStyle.Chapters
         else -> ProgressBarStyle.Continuous
-    }
-
-internal val PhoneSettings.marginPreset: MarginPreset
-    get() = when {
-        pageLayout.marginsSides <= 5 -> MarginPreset.Narrow
-        pageLayout.marginsSides <= 8 -> MarginPreset.Medium
-        else -> MarginPreset.Wide
     }
 
 internal fun PhoneSettings.withHeaderField(field: ReaderBarField): PhoneSettings = copy(
@@ -180,13 +166,16 @@ internal fun PhoneSettings.withTwoPages(enabled: Boolean): PhoneSettings = copy(
     pageLayout = pageLayout.copy(twoPages = enabled),
 )
 
-internal fun PhoneSettings.withMarginPreset(preset: MarginPreset): PhoneSettings = copy(
-    pageLayout = pageLayout.copy(
-        marginsSides = preset.mm,
-        marginsTop = preset.mm,
-        marginsBottom = preset.mm,
-    ),
-)
+/** Sets the margin the row [rowId] stands for; any other row changes nothing. */
+internal fun PhoneSettings.withMargin(rowId: String, value: Int): PhoneSettings {
+    val mm = value.coerceIn(MARGIN_RANGE_MM)
+    return when (rowId) {
+        SettingIds.MarginSides -> copy(pageLayout = pageLayout.copy(marginsSides = mm))
+        SettingIds.MarginTop -> copy(pageLayout = pageLayout.copy(marginsTop = mm))
+        SettingIds.MarginBottom -> copy(pageLayout = pageLayout.copy(marginsBottom = mm))
+        else -> this
+    }
+}
 
 /** Whole-book and chapter fallback fractions for a sample with no open book. */
 internal const val PREVIEW_BOOK_PROGRESS = 4_200
