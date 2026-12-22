@@ -640,6 +640,16 @@ class SettingsViewModelTest {
         settings.openPage(SettingsPage.ReadingTheme)
         settings.openPage(SettingsPage.Appearance)
         assertEquals(listOf(SettingsPage.Root, SettingsPage.Appearance), settings.state.value.path)
+        // A search opened from Appearance stays on the way back.
+        settings.openSearch()
+        settings.openResult(SettingsTarget.Page(SettingsPage.ReadingTheme))
+        settings.openPage(SettingsPage.Appearance)
+        repeat(2) { settings.back() }
+        assertEquals(
+            listOf(SettingsPage.Root, SettingsPage.Appearance, SettingsPage.Search),
+            settings.state.value.path,
+        )
+        settings.back()
         settings.openPage(SettingsPage.Language)
         advanceUntilIdle()
         val path = settings.state.value.path

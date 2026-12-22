@@ -200,10 +200,11 @@ class SettingsViewModel(
         if (page == SettingsPage.Root) return openRoot()
         if (page == SettingsPage.Search) return
         if (_state.value.page == null) return show(page, origin)
-        // Reading theme and Appearance link to each other: going to one that is
-        // already open goes back to it instead of piling up pages.
-        val open = stack.lastIndexOf(page)
-        if (open >= 0) stack.subList(open + 1, stack.size).clear() else stack += page
+        if (stack.lastOrNull() == page) return
+        // Reading theme and Appearance link to each other: going to the page this
+        // one was opened from goes back to it instead of piling up pages. One
+        // further down stays, so Back still leads through a search between them.
+        if (stack.getOrNull(stack.lastIndex - 1) == page) stack.removeAt(stack.lastIndex) else stack += page
         publish(page)
     }
 
