@@ -29,10 +29,11 @@ pub use app::{App, AppConfig, NetworkLink};
 pub use bridge::Waker;
 pub use credentials::{Credentials, CredentialsEvent, DeepLKeyError, DeepLTier, SecretCipher, Unsealed};
 pub use dictionary::{
-    BatteryReading, Dictionary, DictionaryEvent, DictionaryManageError, DictionarySet, DictionaryWarning,
-    InstalledDictionary, LookupBaseForms, LookupBlock, LookupBlockKind, LookupDictionary, LookupEntry, LookupError,
-    LookupMatch, LookupPreparing, LookupResult, LookupSet, LookupSpan, LookupState, PackCatalog, PackCategory,
-    PackError, PackFailure, PackInfo, PackKind, PackStep, PackVariant, PackWorking, PacksSnapshot, SetDictionary,
+    BatteryReading, Dictionary, DictionaryEvent, DictionaryLanguage, DictionaryManageError, DictionarySet,
+    DictionaryWarning, InstalledDictionary, LookupBaseForms, LookupBlock, LookupBlockKind, LookupDictionary,
+    LookupEntry, LookupError, LookupGroup, LookupMatch, LookupPreparing, LookupResult, LookupSet, LookupSpan,
+    LookupState, PackCatalog, PackCategory, PackError, PackFailure, PackInfo, PackKind, PackStep, PackVariant,
+    PackWorking, PacksSnapshot, SetDictionary, dictionary_languages,
 };
 pub use error::{ImportError, MobileError, SizeLimit};
 pub use fonts::BookFont;

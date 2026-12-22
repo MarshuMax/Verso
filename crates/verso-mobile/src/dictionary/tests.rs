@@ -194,6 +194,7 @@ fn lookup_finds_a_fixture_word_and_its_base_form() {
     assert_eq!(definition.entries[0].headword, "cat");
     assert_eq!(result.matches[0].base_forms, Some(1));
     assert!(result.sets.iter().any(|set| set.id == DEFAULT), "the card can offer the groups: {:?}", result.sets);
+    assert_eq!(result.group, Some(LookupGroup { set_id: DEFAULT.into(), language: None }), "Automatic names it");
 }
 
 #[test]

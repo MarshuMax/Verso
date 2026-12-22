@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import app.versoreader.shared.core.BatteryMonitor
 import app.versoreader.shared.core.DeepLKeyResult
+import app.versoreader.shared.core.DictionaryLanguage
 import app.versoreader.shared.core.DictionaryManageError
 import app.versoreader.shared.core.DictionarySet
 import app.versoreader.shared.core.InstalledDictionary
@@ -46,6 +47,8 @@ data class InstalledEntry(
     val unreadable: Boolean,
     val updateAvailable: Boolean,
     val job: PackJob?,
+    /** The groups that have it on, by name. */
+    val usedBy: List<String> = emptyList(),
 )
 
 /** One dictionary's place in a group. */
@@ -67,6 +70,11 @@ data class GroupEntry(
     /** False while the group follows the main list's order. */
     val customOrder: Boolean,
     val dictionaries: List<GroupDictionary>,
+    /**
+     * For a group without languages, the ones its dictionaries explain, as far
+     * as Verso's downloads tell. Offered, never set silently.
+     */
+    val suggestedLanguages: List<String> = emptyList(),
 )
 
 /** One section of the download search: a category of offered packs. */
@@ -86,6 +94,8 @@ data class DictionariesUiState(
     val available: List<AvailablePack> = emptyList(),
     /** The dictionary groups, in their own order. */
     val groups: List<GroupEntry> = emptyList(),
+    /** Every language a group can be for; empty until they load. */
+    val languages: List<DictionaryLanguage> = emptyList(),
     /** What the download search is looking for; empty shows everything offered. */
     val downloadQuery: String = "",
     /** The offered packs the search asks for, grouped by category. */
@@ -153,6 +163,10 @@ class DictionariesViewModel(
             val session = core.reader.value
             _state.update { it.copy(bookId = session?.bookId, bookSetId = session?.dictionarySet()) }
             core.refreshPacks()
+        }
+        viewModelScope.launch {
+            val languages = core.dictionaryLanguages()
+            _state.update { it.copy(languages = languages) }
         }
         viewModelScope.launch {
             val languages = core.online.translationLanguages()
@@ -264,8 +278,26 @@ class DictionariesViewModel(
         viewModelScope.launch { core.deleteDictionarySet(id) }
     }
 
+    /** Makes group [id] the one for [languages], taking them from any group that had them. */
     fun setGroupLanguages(id: String, languages: List<String>) {
+        // Shown at once, so the next tap in the list builds on this one.
+        _state.update { state ->
+            state.copy(
+                groups = state.groups.map { group ->
+                    when {
+                        group.id == id -> group.copy(languages = languages, suggestedLanguages = emptyList())
+                        else -> group.copy(languages = group.languages - languages.toSet())
+                    }
+                },
+            )
+        }
         viewModelScope.launch { core.setDictionarySetLanguages(id, languages) }
+    }
+
+    /** Adds or removes one of group [id]'s languages. */
+    fun setGroupLanguage(id: String, code: String, chosen: Boolean) {
+        val current = _state.value.groups.firstOrNull { it.id == id }?.languages ?: return
+        setGroupLanguages(id, if (chosen) (current - code) + code else current - code)
     }
 
     /** Includes or excludes one dictionary in a group; excluding keeps its place. */
@@ -386,7 +418,10 @@ class DictionariesViewModel(
             )
         }
         val byId = dictionaries.associateBy { it.id }
-        val groups = sets.map { set -> set.toGroup(byId) }
+        val groups = sets.map { set -> set.toGroup(byId, packs) }
+        val usedBy = sets.filter { it.id != MAIN_DICTIONARY_SET }
+            .flatMap { set -> set.dictionaries.filter { it.enabled }.map { it.id to set.name } }
+            .groupBy({ it.first }, { it.second })
         val offered = catalog.orEmpty().filter { it.installedVersion == null }.map { AvailablePack(it, jobOf(it.id)) }
         // A deleted group takes the book's choice and an open editor with it; the
         // sets are only known once they have loaded (before that, keep the choice).
@@ -395,7 +430,7 @@ class DictionariesViewModel(
             catalogLoaded = catalog != null,
             fetching = fetching,
             catalogError = catalogError,
-            installed = entries,
+            installed = entries.map { it.copy(usedBy = usedBy[it.dictionaryId].orEmpty()) },
             available = offered,
             groups = groups,
             downloads = downloadsFor(offered, previous.downloadQuery),
@@ -406,7 +441,7 @@ class DictionariesViewModel(
         )
     }
 
-    private fun DictionarySet.toGroup(installed: Map<String, InstalledDictionary>) = GroupEntry(
+    private fun DictionarySet.toGroup(installed: Map<String, InstalledDictionary>, packs: Map<String, PackInfo>) = GroupEntry(
         id = id,
         name = name,
         languages = languages,
@@ -420,6 +455,13 @@ class DictionariesViewModel(
                 enabled = entry.enabled,
                 unreadable = dictionary?.unreadable == true,
             )
+        },
+        suggestedLanguages = if (languages.isNotEmpty() || id == MAIN_DICTIONARY_SET) {
+            emptyList()
+        } else {
+            dictionaries.filter { it.enabled }
+                .mapNotNull { entry -> installed[entry.id]?.packId?.let(packs::get)?.languageFrom }
+                .distinct()
         },
     )
 

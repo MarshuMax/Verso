@@ -1139,7 +1139,11 @@ class ReaderViewModel(
         val lookup = _state.value.lookup ?: return
         val session = bound ?: return
         session.setDictionarySet(groupId)
-        setLookup(lookup.copy(groupId = groupId).updateCurrent { it.copy(dictionaryId = null) })
+        setLookup(
+            lookup.copy(groupId = groupId)
+                // What the old answer searched isn't what this choice will.
+                .updateCurrent { it.copy(dictionaryId = null, result = it.result?.copy(group = null)) },
+        )
         runLookup()
     }
 

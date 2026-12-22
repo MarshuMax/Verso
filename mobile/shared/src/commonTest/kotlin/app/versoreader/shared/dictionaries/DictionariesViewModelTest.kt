@@ -519,6 +519,39 @@ class DictionariesViewModelTest {
         viewModel.viewModelScope.cancel()
     }
 
+    @Test
+    fun aGroupWithoutLanguagesOffersWhatItsDownloadsExplainAndSetsNothing() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val viewModel = DictionariesViewModel(core) { battery }
+        val english = pack("en-de", installedVersion = "1")
+        fun dictionary(id: String, packId: String?) =
+            InstalledDictionary(id, id, packId, 10, enabled = false, unreadable = false)
+        fun group(languages: List<String>) = DictionarySet(
+            "g", "Study", languages, customOrder = false,
+            // Side-loaded ones don't say what they explain; turned off ones don't count.
+            dictionaries = listOf(SetDictionary("a", true), SetDictionary("side", true), SetDictionary("off", false)),
+        )
+        core.packs.value = snapshot(
+            installed = listOf(english, pack("fr", installedVersion = "1").copy(languageFrom = "fr")),
+            dictionaries = listOf(dictionary("a", "en-de"), dictionary("side", null), dictionary("off", "fr")),
+            sets = listOf(group(emptyList())),
+        )
+        viewModel.open()
+        advanceUntilIdle()
+        val offered = viewModel.state.value
+        assertEquals(listOf("en"), offered.groups.single().suggestedLanguages)
+        assertEquals(listOf("Study"), offered.installed.first { it.dictionaryId == "a" }.usedBy)
+        assertTrue(core.setLanguages.isEmpty(), "a suggestion is only offered")
+
+        // Two quick taps in the list: the second builds on the first.
+        viewModel.setGroupLanguage("g", "de", true)
+        viewModel.setGroupLanguage("g", "en", true)
+        advanceUntilIdle()
+        assertEquals(listOf("g" to listOf("de"), "g" to listOf("de", "en")), core.setLanguages)
+        assertTrue(viewModel.state.value.groups.single().suggestedLanguages.isEmpty())
+        viewModel.viewModelScope.cancel()
+    }
+
     private fun snapshot(
         catalog: List<PackInfo>? = emptyList(),
         installed: List<PackInfo> = emptyList(),

@@ -87,7 +87,9 @@ import app.versoreader.shared.core.LookupBlock
 import app.versoreader.shared.core.LookupBlockKind
 import app.versoreader.shared.core.LookupDictionary
 import app.versoreader.shared.core.LookupError
+import app.versoreader.shared.core.LookupGroup
 import app.versoreader.shared.core.LookupResult
+import app.versoreader.shared.core.LookupSet
 import app.versoreader.shared.core.LookupState
 import app.versoreader.shared.design.VersoFilterChip
 import app.versoreader.shared.design.VersoRow
@@ -95,6 +97,7 @@ import app.versoreader.shared.design.highlightSwatch
 import app.versoreader.shared.design.readingFont
 import app.versoreader.shared.dictionaries.BookGroupDialog
 import app.versoreader.shared.dictionaries.BookGroupOption
+import app.versoreader.shared.dictionaries.groupName
 import app.versoreader.shared.i18n.isolateBidi
 import app.versoreader.shared.i18n.tr
 import app.versoreader.shared.ui.VersoIcons
@@ -284,6 +287,7 @@ internal fun ReaderLookupCard(
 private fun LookupDefinition(lookup: ReaderLookupUi, list: LazyListState, large: Boolean, actions: LookupActions) {
     var choosingGroup by rememberSaveable { mutableStateOf(false) }
     val sets = lookup.result?.sets.orEmpty()
+    val used = lookup.result?.group
     val style = definitionStyle(MaterialTheme.typography.bodyMedium, large)
     Column {
         if (lookup.editing) {
@@ -327,8 +331,7 @@ private fun LookupDefinition(lookup: ReaderLookupUi, list: LazyListState, large:
                     item(key = "group") {
                         VersoRow(
                             title = tr("dictionaries-book-group"),
-                            hint = sets.firstOrNull { it.id == lookup.groupId }?.name
-                                ?: tr("dictionaries-book-group-auto"),
+                            hint = bookGroupHint(lookup.groupId, sets, used),
                         ) { choosingGroup = true }
                     }
                 }
@@ -344,7 +347,8 @@ private fun LookupDefinition(lookup: ReaderLookupUi, list: LazyListState, large:
     }
     if (choosingGroup) {
         BookGroupDialog(
-            groups = sets.map { BookGroupOption(it.id, it.name) },
+            groups = sets.map { BookGroupOption(it.id, groupName(it.id, it.name)) },
+            automaticHint = if (lookup.groupId == null) usedGroup(sets, used).orEmpty() else "",
             chosen = lookup.groupId,
             onChoose = {
                 choosingGroup = false
@@ -353,6 +357,32 @@ private fun LookupDefinition(lookup: ReaderLookupUi, list: LazyListState, large:
             onDismiss = { choosingGroup = false },
         )
     }
+}
+
+/** The group [used] names, with the language that led to it unless the name already says it. */
+@Composable
+private fun usedGroup(sets: List<LookupSet>, used: LookupGroup?): String? {
+    val set = sets.firstOrNull { it.id == used?.setId } ?: return null
+    val name = isolateBidi(groupName(set.id, set.name))
+    val language = used?.language?.name?.takeUnless { it.equals(set.name, ignoreCase = true) } ?: return name
+    return tr("dictionaries-group-with-language", mapOf("group" to name, "language" to language))
+}
+
+/**
+ * The book's group choice: the one picked by hand, and the other one a word in
+ * another script searched instead, or Automatic and what it searched.
+ */
+@Composable
+private fun bookGroupHint(chosenId: String?, sets: List<LookupSet>, used: LookupGroup?): String {
+    val chosen = sets.firstOrNull { it.id == chosenId }
+    val searched = usedGroup(sets, used)
+    if (chosen == null) {
+        return searched?.let { tr("dictionaries-group-automatic-used", mapOf("group" to it)) }
+            ?: tr("dictionaries-group-automatic")
+    }
+    val name = groupName(chosen.id, chosen.name)
+    if (searched == null || used?.setId == chosen.id) return name
+    return tr("dictionaries-group-this-word", mapOf("group" to isolateBidi(name), "used" to searched))
 }
 
 /** Android's Back hides the keyboard itself, so the field it was for closes with it. */

@@ -1,6 +1,8 @@
 //! Flat bridge types for the dictionary object: lookups, catalog packs,
 //! download progress, typed failures and installed dictionaries.
 
+use crate::online::OnlineLanguage;
+
 /// A battery reading passed with each pack install.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Record)]
 pub struct BatteryReading {
@@ -97,6 +99,8 @@ pub struct LookupResult {
     pub matches: Vec<LookupMatch>,
     /// Every dictionary group, for choosing the book's from the card.
     pub sets: Vec<LookupSet>,
+    /// The group this lookup searched; None for a query refused before it.
+    pub group: Option<LookupGroup>,
     pub warnings: Vec<DictionaryWarning>,
     pub error: Option<LookupError>,
 }
@@ -176,6 +180,25 @@ pub struct LookupSpan {
 pub struct LookupSet {
     pub id: String,
     pub name: String,
+}
+
+/// The group a lookup searched, and the language that led to it.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct LookupGroup {
+    pub set_id: String,
+    /// The book's or the word's language among the group's; None for the main
+    /// list and for a group picked by hand in another language.
+    pub language: Option<OnlineLanguage>,
+}
+
+/// A language a dictionary group can be for.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct DictionaryLanguage {
+    pub code: String,
+    /// Its English name.
+    pub name: String,
+    /// What its speakers call it, where that differs, for search.
+    pub native_name: Option<String>,
 }
 
 /// A dictionary that matched a lookup, with its compact index hits.

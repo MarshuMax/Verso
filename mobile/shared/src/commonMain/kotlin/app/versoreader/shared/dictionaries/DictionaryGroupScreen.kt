@@ -13,7 +13,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -28,13 +33,16 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import app.versoreader.shared.core.DictionaryLanguage
 import app.versoreader.shared.design.Layout
 import app.versoreader.shared.design.VersoConfirmation
+import app.versoreader.shared.design.VersoHeader
 import app.versoreader.shared.design.VersoIcons
+import app.versoreader.shared.design.VersoSheet
 import app.versoreader.shared.design.VersoRow
-import app.versoreader.shared.design.VersoScreenHeader
 import app.versoreader.shared.design.VersoSection
 import app.versoreader.shared.i18n.LocalStrings
 import app.versoreader.shared.i18n.isolateBidi
@@ -67,6 +75,7 @@ fun DictionaryGroupScreen(state: DictionariesUiState, actions: DictionariesActio
     val snackbar = rememberDictionariesSnackbar(state, actions)
     var renaming by rememberSaveable { mutableStateOf(false) }
     var deleting by rememberSaveable { mutableStateOf(false) }
+    var choosingLanguages by rememberSaveable { mutableStateOf(false) }
     Scaffold(
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         snackbarHost = { SnackbarHost(snackbar) },
@@ -74,12 +83,7 @@ fun DictionaryGroupScreen(state: DictionariesUiState, actions: DictionariesActio
         BoxWithConstraints(Modifier.fillMaxSize().padding(padding).statusBarsPadding()) {
             val gutter = Layout.gutter(maxWidth)
             Column(Modifier.fillMaxSize()) {
-                VersoScreenHeader(
-                    title = group.name,
-                    backLabel = tr("library-back"),
-                    onBack = actions.onCloseGroup,
-                    titleStyle = MaterialTheme.typography.headlineSmall,
-                )
+                VersoHeader(group.name, tr("library-back"), actions.onCloseGroup)
                 LazyColumn(
                     modifier = Modifier.fillMaxWidth().weight(1f),
                     contentPadding = PaddingValues(start = gutter, end = gutter, bottom = 24.dp),
@@ -91,6 +95,9 @@ fun DictionaryGroupScreen(state: DictionariesUiState, actions: DictionariesActio
                             icon = VersoIcons.Pencil,
                             showArrow = false,
                         ) { renaming = true }
+                    }
+                    item(key = "languages") {
+                        GroupLanguages(group, state, actions) { choosingLanguages = true }
                     }
                     item(key = "dictionaries-header") { VersoSection(tr("dictionaries-title")) }
                     item(key = "dictionaries") {
@@ -126,6 +133,14 @@ fun DictionaryGroupScreen(state: DictionariesUiState, actions: DictionariesActio
             }
         }
     }
+    if (choosingLanguages) {
+        GroupLanguagesSheet(
+            group = group,
+            state = state,
+            onSet = { code, chosen -> actions.onSetGroupLanguage(group.id, code, chosen) },
+            onDismiss = { choosingLanguages = false },
+        )
+    }
     if (renaming) {
         GroupNameSheet(
             title = tr("dictionaries-group-rename"),
@@ -152,6 +167,121 @@ fun DictionaryGroupScreen(state: DictionariesUiState, actions: DictionariesActio
                 actions.onDeleteGroup(group.id)
             },
         )
+    }
+}
+
+/** The group's languages, and for one without any, the ones to accept from its dictionaries. */
+@Composable
+private fun GroupLanguages(
+    group: GroupEntry,
+    state: DictionariesUiState,
+    actions: DictionariesActions,
+    onChoose: () -> Unit,
+) {
+    val names = languageNames(group.languages, state.languages)
+    Column {
+        VersoRow(
+            title = tr("dictionaries-group-languages"),
+            hint = names.ifEmpty { tr("dictionaries-group-languages-empty") },
+            icon = VersoIcons.Languages,
+        ) { onChoose() }
+        val suggested = group.suggestedLanguages
+        if (suggested.isNotEmpty() && state.languages.isNotEmpty()) {
+            val moved = suggested.mapNotNull { code ->
+                val holder = state.groups.firstOrNull { it.id != group.id && code in it.languages }
+                holder?.let {
+                    tr(
+                        "dictionaries-group-suggest-moves",
+                        mapOf("language" to languageNames(listOf(code), state.languages), "group" to isolateBidi(it.name)),
+                    )
+                }
+            }
+            VersoRow(
+                title = tr("dictionaries-group-suggest", mapOf("languages" to languageNames(suggested, state.languages))),
+                hint = moved.joinToString("\n").ifEmpty { tr("dictionaries-group-suggest-hint") },
+                icon = VersoIcons.Plus,
+                showArrow = false,
+            ) { actions.onSetGroupLanguages(group.id, suggested) }
+        }
+    }
+}
+
+/** The names of [codes], in their order; a code Verso doesn't know stays as it is. */
+internal fun languageNames(codes: List<String>, languages: List<DictionaryLanguage>): String =
+    codes.joinToString(", ") { code -> languages.firstOrNull { it.code == code }?.name ?: code }
+
+/** Those whose name, own name or code has [query]. */
+internal fun searchLanguages(languages: List<DictionaryLanguage>, query: String): List<DictionaryLanguage> {
+    val needle = query.trim()
+    return languages.filter {
+        needle.isEmpty() || it.name.contains(needle, ignoreCase = true) ||
+            it.nativeName?.contains(needle, ignoreCase = true) == true ||
+            it.code.equals(needle, ignoreCase = true)
+    }
+}
+
+/**
+ * Several languages out of all of them, the group's own first. Each choice is
+ * saved at once; one another group has says so and moves here when chosen.
+ */
+@Composable
+private fun GroupLanguagesSheet(
+    group: GroupEntry,
+    state: DictionariesUiState,
+    onSet: (String, Boolean) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var query by rememberSaveable { mutableStateOf("") }
+    // Ordered as the group stood on opening, so a tapped row doesn't jump away.
+    val first = remember(state.languages) { group.languages.toSet() }
+    val ordered = remember(state.languages) { state.languages.sortedBy { it.code !in first } }
+    val shown = searchLanguages(ordered, query)
+    VersoSheet(
+        title = tr("dictionaries-group-languages"),
+        closeLabel = tr("common-close"),
+        onDismiss = onDismiss,
+        scrolls = false,
+    ) {
+        OutlinedTextField(
+            value = query,
+            onValueChange = { query = it },
+            modifier = Modifier.fillMaxWidth(),
+            singleLine = true,
+            placeholder = { Text(tr("dictionaries-group-languages-search")) },
+            leadingIcon = { Icon(VersoIcons.Search, contentDescription = null) },
+        )
+        if (shown.isEmpty() && state.languages.isNotEmpty()) {
+            Note(tr("dictionaries-group-languages-none-match", mapOf("query" to isolateBidi(query.trim()))))
+        }
+        LazyColumn(Modifier.fillMaxWidth()) {
+            items(shown, key = { it.code }) { language ->
+                val chosen = language.code in group.languages
+                val holder = state.groups.firstOrNull { it.id != group.id && language.code in it.languages }
+                val hint = listOfNotNull(
+                    language.nativeName?.let(::isolateBidi),
+                    holder?.let { tr("dictionaries-group-language-held", mapOf("group" to isolateBidi(it.name))) },
+                ).joinToString(" · ")
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = Layout.rowHeight(hint.isNotEmpty()))
+                        .toggleable(chosen, role = Role.Checkbox) { onSet(language.code, it) },
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Checkbox(checked = chosen, onCheckedChange = null)
+                    Column(Modifier.weight(1f).padding(start = 12.dp, top = 6.dp, bottom = 6.dp)) {
+                        Text(language.name, style = MaterialTheme.typography.titleMedium)
+                        if (hint.isNotEmpty()) {
+                            Text(
+                                hint,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -213,6 +343,13 @@ private fun GroupDictionaryRow(
         } else {
             Spacer(Modifier.size(Layout.touchTarget))
         }
+        Row(
+            modifier = Modifier.weight(1f).heightIn(min = Layout.rowHeight(true))
+                .toggleable(dictionary.enabled, role = Role.Switch) {
+                    actions.onSetGroupEnabled(group.id, dictionary.dictionaryId, it)
+                },
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
         Column(Modifier.weight(1f).padding(end = 8.dp)) {
             Text(
                 dictionary.name,
@@ -231,9 +368,7 @@ private fun GroupDictionaryRow(
                 Text(hint, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
-        Switch(
-            checked = dictionary.enabled,
-            onCheckedChange = { actions.onSetGroupEnabled(group.id, dictionary.dictionaryId, it) },
-        )
+        Switch(checked = dictionary.enabled, onCheckedChange = null)
+        }
     }
 }

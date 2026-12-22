@@ -29,9 +29,21 @@ data class LookupResult(
     val error: LookupError?,
     /** Every dictionary group, for choosing the book's. */
     val sets: List<LookupSet> = emptyList(),
+    /** The group this lookup searched; null when it never reached one. */
+    val group: LookupGroup? = null,
 )
 
 data class LookupSet(val id: String, val name: String)
+
+/**
+ * The group a lookup searched, and the book's or the word's language among its
+ * languages that led there; null for the main list and for a group picked by
+ * hand in another language.
+ */
+data class LookupGroup(val setId: String, val language: DictionaryLanguage? = null)
+
+/** A language a dictionary group can be for, by its English name and what its speakers call it. */
+data class DictionaryLanguage(val code: String, val name: String, val nativeName: String? = null)
 
 data class LookupPreparing(val dictionaryId: String, val dictionaryName: String)
 

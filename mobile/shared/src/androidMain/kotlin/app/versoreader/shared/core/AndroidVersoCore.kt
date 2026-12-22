@@ -1129,6 +1129,10 @@ class AndroidVersoCore(
         }
     }
 
+    override suspend fun dictionaryLanguages(): List<DictionaryLanguage> = onDispatcher {
+        uniffi.verso_mobile.dictionaryLanguages().map { DictionaryLanguage(it.code, it.name, it.nativeName) }
+    }.orEmpty()
+
     override suspend fun setDictionarySetLanguages(id: String, languages: List<String>) {
         onDispatcher {
             try {
@@ -1999,6 +2003,9 @@ private fun RustLookupResult.toModel() = LookupResult(
     matches = matches.map { it.toModel() },
     error = error?.toModel(),
     sets = sets.map { LookupSet(it.id, it.name) },
+    group = group?.let { group ->
+        LookupGroup(group.setId, group.language?.let { DictionaryLanguage(it.code, it.name) })
+    },
 )
 
 private fun RustLookupState.toModel() = when (this) {

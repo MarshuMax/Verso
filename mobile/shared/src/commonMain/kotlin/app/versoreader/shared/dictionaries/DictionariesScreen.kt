@@ -1,5 +1,6 @@
 package app.versoreader.shared.dictionaries
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -20,6 +21,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -69,9 +71,9 @@ import app.versoreader.shared.design.VersoButton
 import app.versoreader.shared.design.VersoChoices
 import app.versoreader.shared.design.VersoConfirmation
 import app.versoreader.shared.design.VersoControlLabel
+import app.versoreader.shared.design.VersoHeader
 import app.versoreader.shared.design.VersoIcons
 import app.versoreader.shared.design.VersoRow
-import app.versoreader.shared.design.VersoScreenHeader
 import app.versoreader.shared.design.VersoSection
 import app.versoreader.shared.design.VersoSheet
 import app.versoreader.shared.design.showUndo
@@ -103,6 +105,8 @@ class DictionariesActions(
     val onRenameGroup: (String, String) -> Unit,
     val onDeleteGroup: (String) -> Unit,
     val onSetGroupEnabled: (String, String, Boolean) -> Unit,
+    val onSetGroupLanguages: (String, List<String>) -> Unit,
+    val onSetGroupLanguage: (String, String, Boolean) -> Unit,
     val onMoveGroup: (String, String, Int) -> Unit,
     val onResetGroupOrder: (String) -> Unit,
     val onDefinitionPosition: (DefinitionPosition) -> Unit,
@@ -136,6 +140,11 @@ internal data class BookGroupOption(val id: String, val name: String, val hint: 
 
 /** The dictionary id of the core's main list, which is not a group to edit. */
 internal const val MAIN_DICTIONARY_SET = "default"
+
+/** A group's name to show; the main list's saved one isn't translated. */
+@Composable
+internal fun groupName(id: String, name: String): String =
+    if (id == MAIN_DICTIONARY_SET) tr("dictionaries-group-main") else name
 
 /**
  * The management page: the book's group when opened from the reader, the
@@ -175,12 +184,7 @@ fun DictionariesScreen(
         BoxWithConstraints(Modifier.fillMaxSize().padding(padding).statusBarsPadding()) {
             val gutter = Layout.gutter(maxWidth)
             Column(Modifier.fillMaxSize()) {
-                VersoScreenHeader(
-                    title = tr("dictionaries-page-title"),
-                    backLabel = tr("library-back"),
-                    onBack = actions.onBack,
-                    titleLines = 2,
-                )
+                VersoHeader(tr("dictionaries-page-title"), tr("library-back"), actions.onBack)
                 LazyColumn(
                     modifier = Modifier.fillMaxWidth().weight(1f),
                     contentPadding = PaddingValues(start = gutter, end = gutter, bottom = 24.dp),
@@ -188,8 +192,9 @@ fun DictionariesScreen(
                     val book = state.bookId
                     if (book != null) {
                         item(key = "book-group") {
-                            val current = state.groups.firstOrNull { it.id == state.bookSetId }?.name
-                                ?: tr("dictionaries-book-group-auto")
+                            val current = state.groups.firstOrNull { it.id == state.bookSetId }
+                                ?.let { groupName(it.id, it.name) }
+                                ?: tr("dictionaries-group-automatic")
                             VersoRow(
                                 title = tr("dictionaries-book-group"),
                                 hint = current,
@@ -209,7 +214,10 @@ fun DictionariesScreen(
                     items(groups, key = { "group:" + it.id }) { group ->
                         VersoRow(
                             title = group.name,
-                            hint = groupSummary(group).ifEmpty { tr("dictionaries-group-empty") },
+                            hint = listOf(
+                                languageNames(group.languages, state.languages),
+                                groupSummary(group).ifEmpty { tr("dictionaries-group-empty") },
+                            ).filter { it.isNotEmpty() }.joinToString(" · "),
                             icon = VersoIcons.BookA,
                         ) { actions.onOpenGroup(group.id) }
                     }
@@ -270,7 +278,7 @@ fun DictionariesScreen(
     }
     if (choosingBookGroup) {
         BookGroupDialog(
-            groups = state.groups.map { BookGroupOption(it.id, it.name, groupSummary(it)) },
+            groups = state.groups.map { BookGroupOption(it.id, groupName(it.id, it.name), groupSummary(it)) },
             chosen = state.bookSetId,
             onChoose = {
                 choosingBookGroup = false
@@ -344,20 +352,43 @@ private fun InstalledRow(
             } else {
                 Spacer(Modifier.size(Layout.touchTarget))
             }
-            Column(Modifier.weight(1f).padding(end = 8.dp)) {
-                Text(entry.name, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                val detail = when {
-                    entry.unreadable -> tr("dictionaries-unreadable")
-                    entry.wordCount != null -> tr("dictionaries-words", entry.wordCount.toLong())
-                    else -> null
-                }
-                if (detail != null) {
-                    Text(detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
+            val dictionaryId = entry.dictionaryId?.takeUnless { entry.unreadable }
+            val toggle = if (dictionaryId == null) {
+                Modifier
+            } else {
+                Modifier.toggleable(entry.enabled, role = Role.Switch) { actions.onSetEnabled(dictionaryId, it) }
             }
-            val dictionaryId = entry.dictionaryId
-            if (dictionaryId != null && !entry.unreadable) {
-                Switch(checked = entry.enabled, onCheckedChange = { actions.onSetEnabled(dictionaryId, it) })
+            Row(
+                modifier = Modifier.weight(1f).heightIn(min = Layout.rowHeight(true)).then(toggle),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f).padding(end = 8.dp)) {
+                    Text(
+                        entry.name,
+                        style = MaterialTheme.typography.titleMedium,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    val words = when {
+                        entry.unreadable -> tr("dictionaries-unreadable")
+                        entry.wordCount != null -> tr("dictionaries-words", entry.wordCount.toLong())
+                        else -> null
+                    }
+                    val usedBy = entry.usedBy.takeIf { it.isNotEmpty() }?.let { groups ->
+                        tr("dictionaries-used-by", mapOf("groups" to groups.joinToString(", ") { isolateBidi(it) }))
+                    }
+                    val detail = listOfNotNull(words, usedBy).joinToString(" · ")
+                    if (detail.isNotEmpty()) {
+                        Text(
+                            detail,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                if (dictionaryId != null) {
+                    Switch(checked = entry.enabled, onCheckedChange = null)
+                }
             }
             val packId = entry.packId
             if (packId != null && entry.job == null) {
@@ -383,22 +414,22 @@ private fun InstalledRow(
 @Composable
 private fun AvailableRow(pack: PackInfo, job: PackJob?, actions: DictionariesActions) {
     val working = job is PackJob.Working || job == PackJob.Queued
+    val download = tr(if (job is PackJob.Failed) "dictionaries-retry" else "dictionaries-download")
+    // The whole row downloads; while it does, only Cancel answers.
+    val tap = if (working) {
+        Modifier
+    } else {
+        Modifier.clickable(onClickLabel = download, role = Role.Button) { actions.onInstall(pack.id) }
+    }
     Row(
-        modifier = Modifier.fillMaxWidth().heightIn(min = Layout.rowHeight(true)).padding(vertical = 6.dp),
+        modifier = Modifier.fillMaxWidth().then(tap).heightIn(min = Layout.rowHeight(true)).padding(vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(Modifier.size(Layout.touchTarget), contentAlignment = Alignment.Center) {
             if (working) {
                 CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
             } else {
-                IconButton(onClick = { actions.onInstall(pack.id) }) {
-                    Icon(
-                        VersoIcons.Download,
-                        contentDescription = tr(
-                            if (job is PackJob.Failed) "dictionaries-retry" else "dictionaries-download",
-                        ),
-                    )
-                }
+                Icon(VersoIcons.Download, contentDescription = download)
             }
         }
         Column(
@@ -837,6 +868,8 @@ internal fun BookGroupDialog(
     chosen: String?,
     onChoose: (String?) -> Unit,
     onDismiss: () -> Unit,
+    /** What Automatic searched for the word at hand. */
+    automaticHint: String = "",
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -852,11 +885,16 @@ internal fun BookGroupDialog(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     RadioButton(selected = automatic, onClick = { onChoose(null) })
-                    Text(
-                        tr("dictionaries-book-group-auto"),
-                        style = MaterialTheme.typography.titleMedium,
-                        modifier = Modifier.padding(start = 8.dp, top = 10.dp, bottom = 10.dp),
-                    )
+                    Column(Modifier.padding(start = 8.dp, top = 10.dp, bottom = 10.dp)) {
+                        Text(tr("dictionaries-group-automatic"), style = MaterialTheme.typography.titleMedium)
+                        if (automaticHint.isNotEmpty()) {
+                            Text(
+                                automaticHint,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
                 }
                 groups.forEach { group ->
                     Row(

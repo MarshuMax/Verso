@@ -359,6 +359,18 @@ impl Set {
     fn group(&mut self) {
         self.dictionaries.sort_by_key(|d| d.disabled);
     }
+    /// The language a lookup of `query` used this set for: the book's when the
+    /// set has it and it fits the word's script, else the set's first one
+    /// written in it. None for Default, and for a set picked by hand whose
+    /// languages don't fit.
+    pub fn language_for(&self, book_language: &str, query: &str) -> Option<&str> {
+        let book = normalize_language(book_language);
+        let script = word_script(query);
+        let fits = |l: &str| script.is_none_or(|script| language_scripts(l).contains(&script));
+        let own = self.languages.iter().find(|l| **l == book && fits(l));
+        own.or_else(|| script.and_then(|_| self.languages.iter().find(|l| fits(l)))).map(String::as_str)
+    }
+
     /// The languages whose base forms to try for `query`, best first; the
     /// lookup uses the first one with an analyzer. The set's own languages,
     /// or for a set without any (Default) the book's language and then the
@@ -450,27 +462,29 @@ mod tests {
         assert_eq!(p.choose(&Selection { book_set: Some("mixed".into()), language: "".into() }, "слово").id, "mixed");
         p.edit(Edit::Languages { set: "english".into(), languages: vec!["en".into()] }).unwrap();
         p.edit(Edit::Languages { set: "russian".into(), languages: vec!["ru".into()] }).unwrap();
-        for (book, language, word, expected) in [
-            (None, "en-US", "word", "english"),
-            (None, "rus", "слово", "russian"),
-            (Some("english"), "ru", "word", "english"),
-            (Some("deleted"), "en", "word", "english"),
-            (Some(DEFAULT), "en", "слово", DEFAULT),
-            (None, "", "word", DEFAULT),
-            (None, "xx", "word", DEFAULT),
-            (Some("english"), "en", "слово", "russian"),
-            (Some("russian"), "ru", "word", "english"),
-            (Some("english"), "en", "λέξη", DEFAULT),
-            (Some("unknown"), "en", "слово", "unknown"),
-            (Some("english"), "en", "123?!", "english"),
-            (Some("english"), "en", "aя", "english"),
+        for (book, language, word, expected, used) in [
+            (None, "en-US", "word", "english", Some("en")),
+            (None, "rus", "слово", "russian", Some("ru")),
+            (Some("english"), "ru", "word", "english", Some("en")),
+            (Some("deleted"), "en", "word", "english", Some("en")),
+            (Some(DEFAULT), "en", "слово", DEFAULT, None),
+            (None, "", "word", DEFAULT, None),
+            (None, "xx", "word", DEFAULT, None),
+            (Some("english"), "en", "слово", "russian", Some("ru")),
+            (Some("russian"), "ru", "word", "english", Some("en")),
+            (Some("english"), "en", "λέξη", DEFAULT, None),
+            (Some("unknown"), "en", "слово", "unknown", None),
+            (Some("english"), "en", "123?!", "english", Some("en")),
+            (Some("english"), "en", "aя", "english", Some("en")),
             // Devanagari is a known script now: no Devanagari set, so Default.
-            (Some("english"), "en", "शब्द", DEFAULT),
+            (Some("english"), "en", "शब्द", DEFAULT, None),
             // A script outside the table keeps the chosen set.
-            (Some("english"), "en", "བོད", "english"),
+            (Some("english"), "en", "བོད", "english", Some("en")),
         ] {
             let selection = Selection { book_set: book.map(str::to_owned), language: language.into() };
-            assert_eq!(p.choose(&selection, word).id, expected, "{selection:?} {word}");
+            let set = p.choose(&selection, word);
+            assert_eq!(set.id, expected, "{selection:?} {word}");
+            assert_eq!(set.language_for(&selection.language, word), used, "{selection:?} {word}");
         }
         p.edit(Edit::Delete { set: "russian".into() }).unwrap();
         assert_eq!(

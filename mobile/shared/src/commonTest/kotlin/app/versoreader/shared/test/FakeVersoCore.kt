@@ -11,6 +11,7 @@ import app.versoreader.shared.core.BookFont
 import app.versoreader.shared.core.BookItem
 import app.versoreader.shared.core.DeepLKeyResult
 import app.versoreader.shared.core.DeepLTier
+import app.versoreader.shared.core.DictionaryLanguage
 import app.versoreader.shared.core.DictionaryManageError
 import app.versoreader.shared.core.SavedDeepLKey
 import app.versoreader.shared.core.PacksSnapshot
@@ -599,6 +600,13 @@ class FakeVersoCore : VersoCore {
     override suspend fun deleteDictionarySet(id: String) {
         deletedSets += id
     }
+
+    var languages = listOf(
+        DictionaryLanguage("en", "English"),
+        DictionaryLanguage("de", "German", "Deutsch"),
+    )
+
+    override suspend fun dictionaryLanguages() = languages
 
     override suspend fun setDictionarySetLanguages(id: String, languages: List<String>) {
         setLanguages += id to languages

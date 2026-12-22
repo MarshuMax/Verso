@@ -314,6 +314,9 @@ interface VersoCore {
     /** Deletes group [id]; the main list can't be deleted. */
     suspend fun deleteDictionarySet(id: String)
 
+    /** Every language a group can be for, by name. */
+    suspend fun dictionaryLanguages(): List<DictionaryLanguage>
+
     /** Sets the languages group [id] is for. */
     suspend fun setDictionarySetLanguages(id: String, languages: List<String>)
 

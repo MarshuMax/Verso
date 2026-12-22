@@ -24,6 +24,7 @@ use std::sync::{Arc, Mutex};
 use verso_core::device::Waker as CoreWaker;
 use verso_core::dictionary::ContextWindow;
 use verso_core::dictionary::downloads::Source;
+use verso_core::dictionary::languages::{all_languages, native_name};
 use verso_core::dictionary::sets::{DEFAULT, Edit, Selection};
 use verso_core::dictionary::worker::Worker;
 use verso_core::lock::MutexExt;
@@ -35,10 +36,11 @@ use crate::error::MobileError;
 use crate::reader::ReaderSession;
 
 pub use types::{
-    BatteryReading, DictionaryEvent, DictionaryManageError, DictionarySet, DictionaryWarning, InstalledDictionary,
-    LookupBaseForms, LookupBlock, LookupBlockKind, LookupDictionary, LookupEntry, LookupError, LookupMatch,
-    LookupPreparing, LookupResult, LookupSet, LookupSpan, LookupState, PackCatalog, PackCategory, PackError,
-    PackFailure, PackInfo, PackKind, PackStep, PackVariant, PackWorking, PacksSnapshot, SetDictionary,
+    BatteryReading, DictionaryEvent, DictionaryLanguage, DictionaryManageError, DictionarySet, DictionaryWarning,
+    InstalledDictionary, LookupBaseForms, LookupBlock, LookupBlockKind, LookupDictionary, LookupEntry, LookupError,
+    LookupGroup, LookupMatch, LookupPreparing, LookupResult, LookupSet, LookupSpan, LookupState, PackCatalog,
+    PackCategory, PackError, PackFailure, PackInfo, PackKind, PackStep, PackVariant, PackWorking, PacksSnapshot,
+    SetDictionary,
 };
 
 /// The app's lazy dictionary slot, shared with the reader session so
@@ -213,6 +215,18 @@ impl Dictionary {
     }
 }
 
+/// Every language a dictionary group can be for, by English name.
+#[uniffi::export]
+pub fn dictionary_languages() -> Vec<DictionaryLanguage> {
+    all_languages()
+        .map(|(code, name)| DictionaryLanguage {
+            code: code.into(),
+            name: name.into(),
+            native_name: native_name(code).map(str::to_owned),
+        })
+        .collect()
+}
+
 #[uniffi::export]
 impl Dictionary {
     /// Starts a lookup; its result arrives in `drain` with the returned id.
@@ -315,12 +329,12 @@ impl Dictionary {
                     .active_lookup
                     .as_ref()
                     .filter(|active| active.core_id == reply.id)
-                    .map(|active| (active.request_id, active.query.clone()));
-                if let Some((request_id, query)) = matching {
+                    .map(|active| (active.request_id, active.query.clone(), active.selection.language.clone()));
+                if let Some((request_id, query, language)) = matching {
                     // The lookup stays active after it completes: `show` opens
                     // another match in the same core session and answers with the
                     // same core id.
-                    let result = lookup::result_from_reply(request_id, query, &reply);
+                    let result = lookup::result_from_reply(request_id, query, &language, &reply);
                     events.push(DictionaryEvent::Lookup { result });
                 }
             }

@@ -1,12 +1,15 @@
 //! Lookup request cleaning and conversion of the core worker's replies into
 //! flat card records. Sizes are capped here so nothing huge crosses the FFI.
 
+use verso_core::dictionary::languages::language_name;
 use verso_core::dictionary::worker::{PrefsError, Reply, State, Warning};
 use verso_core::dictionary::{BlockKind, Entry, Notice, Span, Style};
 
+use crate::online::OnlineLanguage;
+
 use super::types::{
     DictionaryWarning, LookupBaseForms, LookupBlock, LookupBlockKind, LookupDictionary, LookupEntry, LookupError,
-    LookupMatch, LookupPreparing, LookupResult, LookupSet, LookupSpan, LookupState,
+    LookupGroup, LookupMatch, LookupPreparing, LookupResult, LookupSet, LookupSpan, LookupState,
 };
 
 /// Same limit as the phone's lookup fields.
@@ -48,12 +51,13 @@ pub(super) fn refused(request_id: u64, query: &str, state: LookupState, error: O
         dictionary: None,
         matches: Vec::new(),
         sets: Vec::new(),
+        group: None,
         warnings: Vec::new(),
         error,
     }
 }
 
-pub(super) fn result_from_reply(request_id: u64, query: String, reply: &Reply) -> LookupResult {
+pub(super) fn result_from_reply(request_id: u64, query: String, book_language: &str, reply: &Reply) -> LookupResult {
     let warnings = warnings_from_reply(reply);
     let preparing = reply.preparing.as_ref().map(|id| LookupPreparing {
         dictionary_id: clip_chars(id, MAX_ID_CHARS),
@@ -66,6 +70,12 @@ pub(super) fn result_from_reply(request_id: u64, query: String, reply: &Reply) -
         .take(MAX_SETS)
         .map(|set| LookupSet { id: clip_chars(&set.id, MAX_ID_CHARS), name: clip_chars(&set.name, MAX_NAME_CHARS) })
         .collect();
+    let group = reply.sets.iter().find(|set| set.id == reply.active_set).map(|set| LookupGroup {
+        set_id: clip_chars(&set.id, MAX_ID_CHARS),
+        language: set
+            .language_for(book_language, &query)
+            .map(|code| OnlineLanguage { code: code.into(), name: language_name(code).into() }),
+    });
     let (state, dictionary, error) = match &reply.state {
         Some(State::Definition { entries, base_forms }) => {
             let selected = reply.selected.as_deref().unwrap_or_default();
@@ -97,6 +107,7 @@ pub(super) fn result_from_reply(request_id: u64, query: String, reply: &Reply) -
         dictionary,
         matches,
         sets,
+        group,
         warnings,
         error,
     }
