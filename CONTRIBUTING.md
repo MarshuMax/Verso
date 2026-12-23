@@ -77,6 +77,19 @@ cargo install bindgen-cli   # only if regenerating FBInk bindings
 Install Zig (e.g. from [ziglang.org](https://ziglang.org/download/) or your
 package manager) and make sure `zig` is on `PATH`.
 
+For the Android app, pinned versions live in [mobile/toolchain.env](mobile/toolchain.env)
+(JDK 25, Android NDK `29.0.14206865`, `cargo-ndk` `4.1.2`). Running Kotlin
+host tests and compiles needs only JDK 25 and the Android SDK (`ANDROID_HOME`);
+building the APK or running `scripts/check-core-android.sh` also needs the NDK,
+`cargo-ndk` and both Android Rust targets:
+
+```sh
+# Android native build prerequisites (pinned in mobile/toolchain.env)
+rustup target add aarch64-linux-android x86_64-linux-android
+cargo install --locked cargo-ndk --version 4.1.2
+sdkmanager 'ndk;29.0.14206865'
+```
+
 ---
 
 ## 2. Common commands
@@ -90,6 +103,9 @@ package manager) and make sure `zig` is on `PATH`.
 | `cargo kindle-build` | Static release build for Kindles (`verso`, `verso-mdns`, `verso-titlebar`). |
 | `cargo clippy --all-targets -- -D warnings` | Lint the desktop build (also check `--no-default-features --features kindle` for Kindle code). |
 | `cargo fmt --check` | Check formatting against `rustfmt.toml`. |
+| `scripts/check-core-edges.sh` | Check that `verso-core` has no edges back into an app and `test-support` stays dev-only. |
+| `mobile/gradlew -p mobile :shared:testAndroidHostTest :androidApp:compileDebugKotlin :androidApp:compileReleaseKotlin :androidApp:compileDebugAndroidTestKotlin :androidApp:testDebugUnitTest` | Regenerate UniFFI bindings, run shared Kotlin host tests and app unit tests, and compile app and device-test Kotlin without an NDK build. |
+| `scripts/android-dev.sh build` | Build the Android debug APK (compiles `verso-mobile` with `cargo-ndk`). |
 | `scripts/test-launcher.sh` | Power-loss and rollback test suite for `verso.sh` using fake Kindle commands. |
 | `scripts/build-wordforms.sh` | Build `target/wordforms/ru.vwf` from OpenCorpora and run its quality check. The Android build runs it and bundles the pack. |
 | `scripts/build-ssh.sh` | Build static ARM `dropbear` and `sftp-server` for the Kindle. |

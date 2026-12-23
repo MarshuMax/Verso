@@ -152,13 +152,10 @@ kotlin {
     }
 }
 
-tasks.named("preBuild") {
-    dependsOn(stageEngineAssets)
-}
-tasks.matching { it.name == "preDebugBuild" }.configureEach {
+tasks.matching { it.name == "mergeDebugJniLibFolders" }.configureEach {
     dependsOn(":shared:buildRustAndroidDebug")
 }
-tasks.matching { it.name == "preReleaseBuild" || it.name == "preOptimizedBuild" }.configureEach {
+tasks.matching { it.name == "mergeReleaseJniLibFolders" || it.name == "mergeOptimizedJniLibFolders" }.configureEach {
     dependsOn(":shared:buildRustAndroidRelease")
 }
 

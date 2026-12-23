@@ -60,6 +60,9 @@ val generateUniffiBindings = tasks.register<Exec>("generateUniffiBindings") {
     inputs.file(repoRoot.resolve("crates/verso-mobile/uniffi.toml"))
     inputs.file(repoRoot.resolve("Cargo.lock"))
     outputs.dir(bindingsDir)
+    doFirst {
+        bindingsDir.get().asFile.deleteRecursively()
+    }
     commandLine(
         "cargo", "run",
         "-p", "verso-mobile",

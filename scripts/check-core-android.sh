@@ -15,6 +15,8 @@
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
+# shellcheck source=../mobile/toolchain.env
+source mobile/toolchain.env
 API=26 # the app's minSdk
 TARGETS=(aarch64-linux-android x86_64-linux-android)
 PACKAGES=(crengine-sys mupdf-sys hunspell-sys)
@@ -25,7 +27,7 @@ NDK="${ANDROID_NDK_HOME:-}"
 if [ -z "$NDK" ]; then
     SDK="${ANDROID_HOME:-$HOME/Android/Sdk}"
     NDK="$(find "$SDK/ndk" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | sort -V | tail -1 || true)"
-    [ -n "$NDK" ] || die "no Android NDK in $SDK/ndk; install one (sdkmanager 'ndk;29.0.14206865') or set ANDROID_NDK_HOME"
+    [ -n "$NDK" ] || die "no Android NDK in $SDK/ndk; install one (sdkmanager 'ndk;$ANDROID_NDK_VERSION') or set ANDROID_NDK_HOME"
 fi
 BIN="$(echo "$NDK"/toolchains/llvm/prebuilt/*/bin)"
 [ -x "$BIN/llvm-ar" ] || die "no NDK toolchain in $NDK"
