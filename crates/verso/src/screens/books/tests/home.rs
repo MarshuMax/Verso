@@ -4,6 +4,29 @@
 use super::*;
 
 #[test]
+fn a_synopsis_saved_for_an_older_file_or_another_book_is_not_shown() -> anyhow::Result<()> {
+    let (store, root) = collection_fixture("home-synopsis-stale")?;
+    let index = store.library();
+    let (book, other) = (&index.books[0], &index.books[1]);
+    let state =
+        BookState { position: verso_core::document::Position("exact".into()), last_opened: 1, ..Default::default() };
+    store.save_book(&book.id, &state)?;
+    store.rebuild_home_summary(&index)?;
+    let t = Theme::for_dpi(300);
+    let older = verso_core::library::Stamp { modified_secs: book.stamp.modified_secs + 1, ..book.stamp.clone() };
+    for (id, stamp, shown) in
+        [(&book.id, &older, None), (&other.id, &book.stamp, None), (&book.id, &book.stamp, Some("An excerpt."))]
+    {
+        store.save_home_synopsis(id, stamp, "An excerpt.")?;
+        let books = Books::with_store(&t, Rect::new(0, 0, 1272, 1696), Rc::new(Worker::stub()), store.clone());
+        assert_eq!(books.home_view.continue_id.as_ref(), Some(&book.id));
+        assert_eq!(books.resume_synopsis(), shown, "{id} {stamp:?}");
+    }
+    std::fs::remove_dir_all(root)?;
+    Ok(())
+}
+
+#[test]
 fn home_is_summary_only_and_defers_updates_under_touch_and_details() -> anyhow::Result<()> {
     let (store, root) = collection_fixture("home-lazy")?;
     let index = store.library();
@@ -74,8 +97,8 @@ fn home_portrait_layout_matches_mockup_dimensions_and_cover_outlines() -> anyhow
         store.save_book(
             &b.id,
             &BookState {
-                position: if i == 0 { verso_core::document::Position("p1".into()) } else { Default::default() },
-                progress: if i == 0 { 3400 } else { 0 },
+                position: if i < 2 { verso_core::document::Position("p1".into()) } else { Default::default() },
+                progress: if i < 2 { 3400 } else { 0 },
                 last_opened: 100 - i as u64,
                 ..Default::default()
             },
@@ -109,6 +132,12 @@ fn home_portrait_layout_matches_mockup_dimensions_and_cover_outlines() -> anyhow
     books.draw(&mut DrawCx::english(&mut canvas, &mut text, &mut icons, &t, &mut hints));
     let px = |canvas: &crate::gfx::Canvas, x: i32, y: i32| canvas.gray_data()[y as usize * 1272 + x as usize];
     assert_eq!(px(&canvas, t.margin + 100, div_y), INK);
+    // A started recent book has its bar under the cover; an unopened one none.
+    let under = |i: usize| {
+        let cover = books.cover_rect(cells[i].1, &t);
+        px(&canvas, cover.x + 1, cover.bottom() + crate::screens::books::progress::height(&t) - 2)
+    };
+    assert_eq!((under(0), under(1)), (INK, PAPER));
     // Pressing the Library card inverts it with a Fast hint.
     let card_pt = books.home_view.library_card.center();
     with_cx(&t, screen, |cx| {

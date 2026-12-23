@@ -3,6 +3,7 @@ pub mod bars;
 use crate::platform::RefreshMode;
 use std::time::{Duration, Instant};
 pub use verso_core::reader::hidden;
+pub use verso_core::reader::reading_info;
 pub use verso_core::reader::{
     BOOKMARK_CORNER_MM, ChapterName, PageCache, TapZones, TextMap, Turning, Zone, book_percent, bookmark_corner,
     bookmark_mark, chapter, chapter_name, chapter_title, next_chapter, shows, step_between, tap_zone,

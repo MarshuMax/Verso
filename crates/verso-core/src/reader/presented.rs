@@ -49,6 +49,7 @@ pub fn presented(
         hidden_sections: pruned,
         speed: (speed.samples > 0).then_some(speed),
         fixed_offset: None,
+        reading_info: None,
         at,
     }
 }

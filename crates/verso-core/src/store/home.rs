@@ -529,6 +529,7 @@ mod tests {
         store.select_home_book(&index.books[11]);
         let writer = crate::store::position::Writer::new(store.clone(), "11".into(), crate::device::Waker::new(|| {}));
         writer.save(crate::store::position::Presented {
+            reading_info: Some(Box::default()),
             position: Position("latest exact anchor".into()),
             page: 7,
             progress: 3456,
@@ -551,6 +552,7 @@ mod tests {
         let summary = store.home_summary().unwrap();
         assert_eq!(summary.resume().unwrap().book.id, "11");
         assert_eq!(summary.resume().unwrap().status.progress, 3456);
+        assert!(summary.resume().unwrap().status.reading_info.is_some());
         // Mark finished ends the re-read; Mark unfinished brings it back. Each
         // status change is followed by the background reselection.
         let resume_after = |finished| -> Result<String> {
@@ -565,6 +567,61 @@ mod tests {
         assert_eq!(resume_after(true)?, "0");
         drop(writer);
         std::fs::remove_dir_all(root)?;
+        Ok(())
+    }
+
+    #[test]
+    fn the_longest_multibyte_details_fit_and_survive_a_rebuild() -> Result<()> {
+        use crate::reader::reading_info::ReadingInfo;
+        let dir = tempfile::tempdir()?;
+        let store = Store::at(dir.path().to_path_buf());
+        let long = |n: usize| "章".repeat(n);
+        let info = ReadingInfo {
+            chapter_head: long(ReadingInfo::MAX_CHARS),
+            chapter_tail: long(ReadingInfo::MAX_CHARS),
+            left: 3,
+            ..Default::default()
+        };
+        let index = LibraryIndex {
+            books: (0..home::MAX_BOOKS)
+                .map(|i| {
+                    let mut book = book(i);
+                    book.metadata.title = long(600);
+                    book.metadata.authors = long(600);
+                    book.metadata.series = long(200);
+                    book
+                })
+                .collect(),
+            ..Default::default()
+        };
+        for (i, book) in index.books.iter().enumerate() {
+            let state = BookState {
+                position: Position("anchor".into()),
+                last_opened: i as u64 + 1,
+                reading_info: Some(Box::new(info.clone())),
+                ..Default::default()
+            };
+            store.save_book(&book.id, &state)?;
+        }
+        let rebuilt = store.rebuild_home_summary(&index)?;
+        assert_eq!(store.home_summary().as_ref(), Some(&rebuilt), "within the read limit");
+        assert_eq!(rebuilt.resume().unwrap().status.reading_info.as_deref(), Some(&info));
+
+        // A summary from a build without the details still reads. Malformed
+        // ones read as no summary, and the rebuild takes them from the records.
+        let path = dir.path().join("home.json");
+        let edited = |edit: &dyn Fn(&mut serde_json::Map<String, serde_json::Value>)| -> Result<()> {
+            let mut json: serde_json::Value = serde_json::from_slice(&std::fs::read(&path)?)?;
+            for entry in json["books"].as_array_mut().unwrap() {
+                edit(entry["status"].as_object_mut().unwrap());
+            }
+            Ok(std::fs::write(&path, serde_json::to_vec(&json)?)?)
+        };
+        edited(&|status| drop(status.remove("reading_info")))?;
+        assert_eq!(store.home_summary().unwrap().resume().unwrap().status.reading_info, None);
+        edited(&|status| drop(status.insert("reading_info".into(), "x".into())))?;
+        assert_eq!(store.home_summary(), None);
+        assert_eq!(store.rebuild_home_summary(&index)?, rebuilt);
         Ok(())
     }
 

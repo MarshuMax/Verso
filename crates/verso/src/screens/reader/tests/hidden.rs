@@ -660,6 +660,38 @@ fn counts(r: &Reader) -> (u32, String, Option<u64>) {
 }
 
 #[test]
+fn late_contents_and_text_map_reach_home_once_presented_with_the_bars_off() {
+    let name = "home-details-late";
+    remove_store(name);
+    let mut r = open_reader(name, with_bars(false, false));
+    r.contents_pending = true;
+    r.target = 4;
+    let t = Theme::for_dpi(300);
+    test_cx(&t, |cx| r.receive(Reply::Page(page_at(4, 4_000, Some(4_000))), cx));
+    r.after_present();
+    r.flush_position().unwrap();
+    assert_eq!(r.store.book("book").reading_info, None, "without the Contents the chapter is unknown");
+
+    let generation = r.cache.generation;
+    let toc = r.toc.clone();
+    test_cx(&t, |cx| r.receive(Reply::Contents { generation, toc }, cx));
+    r.flush_position().unwrap();
+    assert_eq!(r.store.book("book").reading_info, None, "nothing is saved before the next present");
+    r.after_present();
+    r.flush_position().unwrap();
+    let info = r.store.book("book").reading_info.expect("the chapter is known");
+    assert_eq!(info.book_minutes, None, "time left waits for the text map");
+
+    let (_, redraw) = refreshes(&t, |cx| r.receive(Reply::TextMap { generation, map: notes_text_map() }, cx));
+    assert!(redraw, "a present must follow to save it");
+    r.after_present();
+    r.flush_position().unwrap();
+    assert!(r.store.book("book").reading_info.is_some_and(|i| i.book_minutes.is_some()));
+    drop(r);
+    remove_store(name);
+}
+
+#[test]
 fn a_left_out_chapter_is_out_of_the_counts_until_counted_in_again() {
     let name = "hidden-sections";
     let mut r = sections_reader(name, BookState::default());

@@ -8,6 +8,7 @@ pub mod language;
 pub mod offer;
 mod pages;
 mod presented;
+pub mod reading_info;
 pub mod search;
 pub mod selection;
 pub mod speed;

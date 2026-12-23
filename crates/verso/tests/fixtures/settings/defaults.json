@@ -72,6 +72,19 @@
   "library_progress_style": "solid",
   "library_progress_by_length": false,
   "home_recent_books": true,
+  "home_card": {
+    "under_author": null,
+    "rows": [
+      [
+        null,
+        null
+      ],
+      [
+        "chapter_title",
+        "time_left_book"
+      ]
+    ]
+  },
   "text_files": true,
   "text_files_min_kb": 50,
   "home_reading_stats": true,

@@ -75,6 +75,19 @@
   "library_progress_style": "dotted",
   "library_progress_by_length": true,
   "home_recent_books": false,
+  "home_card": {
+    "under_author": "synopsis",
+    "rows": [
+      [
+        "series",
+        "chapter_pages_left"
+      ],
+      [
+        "book_page",
+        null
+      ]
+    ]
+  },
   "text_files": false,
   "text_files_min_kb": 200,
   "home_reading_stats": false,

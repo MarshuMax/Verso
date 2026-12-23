@@ -16,6 +16,7 @@ use std::thread::JoinHandle;
 
 #[derive(Clone)]
 pub struct Presented {
+    pub reading_info: Option<Box<crate::reader::reading_info::ReadingInfo>>,
     pub position: Position,
     pub page: usize,
     pub progress: u32,
@@ -628,6 +629,7 @@ mod tests {
     use std::sync::{Arc, Mutex};
     fn presented(page: usize) -> Presented {
         Presented {
+            reading_info: None,
             position: Position(format!("page-{page}")),
             page,
             progress: 1234,
@@ -1064,6 +1066,7 @@ mod tests {
         store.select_home_book(&book);
         let writer = Writer::new(store.clone(), book.id.clone(), Waker::new(|| {}));
         let turn = |page, progress, at| Presented {
+            reading_info: None,
             position: Position(format!("page-{page}")),
             page,
             progress,
@@ -1207,6 +1210,7 @@ mod tests {
 
     fn blocker_presented() -> Presented {
         Presented {
+            reading_info: None,
             position: Position("blocker".into()),
             page: usize::MAX,
             progress: 0,
@@ -1219,6 +1223,7 @@ mod tests {
     }
     fn to_presented(page: usize, sections: Option<Vec<HiddenSection>>, raw: Option<u32>) -> Presented {
         Presented {
+            reading_info: None,
             position: Position(format!("page-{page}")),
             page,
             progress: 1000 + page as u32 * 10,

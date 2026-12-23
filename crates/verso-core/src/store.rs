@@ -15,6 +15,7 @@ pub mod collections;
 mod dictionary_folders;
 mod home;
 pub mod position;
+mod synopsis;
 use crate::config::{CoreConfig, SharedConfig};
 use crate::document::Position;
 use crate::host::Host;
@@ -58,6 +59,7 @@ pub use dictionary_folders::{
 };
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
+pub use synopsis::Synopsis;
 
 /// One catalogue's shared login, by catalogue id, with the address and
 /// credentials it was built from (an edit rebuilds it): the scheme and
@@ -72,6 +74,10 @@ fn is_zero(n: &u64) -> bool {
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct BookState {
+    /// Chapter, pages and time left for Home. Derived: a malformed value
+    /// reads as none rather than failing the whole file.
+    #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "lenient_info")]
+    pub reading_info: Option<Box<crate::reader::reading_info::ReadingInfo>>,
     pub position: Position,
     pub page: usize,
     pub progress: u32,
@@ -268,6 +274,21 @@ fn lenient_fixed_offset<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option
     })
 }
 
+/// `BookState::reading_info` as read: anything but valid details reads as none.
+fn lenient_info<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<Option<Box<crate::reader::reading_info::ReadingInfo>>, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Info {
+        Info(Box<crate::reader::reading_info::ReadingInfo>),
+        Other(serde::de::IgnoredAny),
+    }
+    Ok(match Info::deserialize(d)? {
+        Info::Info(info) => Some(info),
+        Info::Other(_) => None,
+    })
+}
 /// `BookState::reading_mark` as read: anything but a valid mark reads as none.
 fn lenient_mark<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<ReadingMark>, D::Error> {
     #[derive(Deserialize)]
@@ -1271,6 +1292,11 @@ pub fn book_id_with_size(path: &Path, size: u64) -> Result<String> {
 
 impl BookState {
     pub fn presented(&mut self, p: &position::Presented, fresh_open: bool) {
+        let old = self.reading_info.take().filter(|_| self.position == p.position);
+        self.reading_info = match (p.reading_info.clone(), old) {
+            (Some(new), Some(old)) => Some(Box::new(new.or(&old))),
+            (new, old) => new.or(old),
+        };
         self.position = p.position.clone();
         self.page = p.page;
         self.progress = p.progress;
@@ -1553,7 +1579,49 @@ mod tests {
         // A malformed mark is dropped without losing the place.
         let bad: BookState = serde_json::from_str(r#"{"page":3,"reading_mark":{"side":"top","y_bp":-1}}"#)?;
         assert_eq!((bad.page, bad.reading_mark), (3, None));
+        // So are malformed Home details; ones from another version keep what they have.
+        let bad: BookState = serde_json::from_str(r#"{"page":3,"reading_info":{"left":"x"}}"#)?;
+        assert_eq!((bad.page, bad.reading_info), (3, None));
+        let partial: BookState = serde_json::from_str(r#"{"reading_info":{"left":2,"later":true}}"#)?;
+        assert_eq!(partial.reading_info.map(|i| i.left), Some(2));
+        // A phone's record has no details, a Kindle's no offset: each reads whole.
+        let phone: BookState = serde_json::from_str(r#"{"page":3,"fixed_offset":{"x":0.0,"y":0.5}}"#)?;
+        assert_eq!((phone.reading_info.is_none(), phone.fixed_offset), (true, Some(FixedOffset { x: 0.0, y: 0.5 })));
+        assert!(!serde_json::to_string(&phone)?.contains("reading_info"));
         Ok(())
+    }
+    #[test]
+    fn home_details_survive_a_reopen_at_the_same_place_only() {
+        use crate::reader::reading_info::ReadingInfo;
+        let full = ReadingInfo { left: 3, chapter_minutes: Some(4), book_minutes: Some(50), ..Default::default() };
+        let early = ReadingInfo { left: 5, ..Default::default() };
+        let after = |info: Option<&ReadingInfo>, at: &str| {
+            let mut state = BookState {
+                position: Position("/a".into()),
+                reading_info: Some(Box::new(full.clone())),
+                fixed_offset: Some(FixedOffset { x: 0.0, y: 0.25 }),
+                ..Default::default()
+            };
+            let p = position::Presented {
+                reading_info: info.cloned().map(Box::new),
+                position: Position(at.into()),
+                page: 4,
+                progress: 4200,
+                raw_progress: None,
+                hidden_sections: None,
+                speed: None,
+                // A phone's pan within the same page is the same place.
+                fixed_offset: Some(FixedOffset { x: 0.0, y: 0.5 }),
+                at: 10,
+            };
+            state.presented(&p, true);
+            assert_eq!(state.fixed_offset, p.fixed_offset);
+            state.reading_info.map(|i| (i.left, i.book_minutes))
+        };
+        assert_eq!(after(Some(&early), "/a"), Some((5, Some(50))), "before the text map");
+        assert_eq!(after(None, "/a"), Some((3, Some(50))), "before the Contents");
+        assert_eq!(after(Some(&early), "/b"), Some((5, None)), "another page");
+        assert_eq!(after(None, "/b"), None);
     }
     #[test]
     fn old_book_state_reads_as_raw_progress_and_writes_nothing_new() -> Result<()> {
@@ -1570,6 +1638,7 @@ mod tests {
         let mut state = old;
         state.presented(
             &position::Presented {
+                reading_info: None,
                 position: Position("/body/p[2]".into()),
                 page: 4,
                 progress: 4200,
@@ -1586,6 +1655,7 @@ mod tests {
 
         state.presented(
             &position::Presented {
+                reading_info: None,
                 position: Position("/body/p[2]".into()),
                 page: 4,
                 progress: 5000,

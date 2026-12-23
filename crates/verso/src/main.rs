@@ -34,6 +34,7 @@ mod document;
 mod frame_watch;
 mod gfx;
 mod guide;
+mod home_card;
 mod i18n;
 mod library;
 mod logging;

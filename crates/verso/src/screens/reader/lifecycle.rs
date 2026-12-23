@@ -16,7 +16,7 @@ impl Reader {
         let Some(page) = &self.shown else {
             return;
         };
-        let position = verso_core::reader::presented(
+        let mut position = verso_core::reader::presented(
             page,
             &self.bars.hidden,
             self.bars.text.as_deref(),
@@ -24,6 +24,22 @@ impl Reader {
             self.bars.speed,
             SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs()),
         );
+        // Without the Contents the chapter would read as the whole book;
+        // their arrival saves again.
+        if !self.contents_pending {
+            let data = super::draw::bar_data(
+                &self.toc,
+                &self.metadata,
+                &self.page_map,
+                Some(page),
+                self.target,
+                self.pages,
+                &self.bars,
+                self.stable_pages(),
+                self.store.l10n(),
+            );
+            position.reading_info = Some(Box::new(data.reading_info()));
+        }
         match self.persistence.save(position) {
             Ok(()) => {
                 self.save_pending = false;
