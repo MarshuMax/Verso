@@ -93,25 +93,24 @@ impl Worker {
             read.saturating_add(clock) <= pushed
         };
         // A new record is later than our last push.
-        let Some(read) = unsent.or_else(|| (last_read > 0 && !covered()).then_some(last_read)) else {
+        let unqueued = (last_read > 0 && !covered()).then_some(last_read);
+        let Some(read) = unsent.max(unqueued) else {
             return Standing::Newer;
         };
-        let (Some(clock), Some(theirs), Some(read), Some(now)) =
-            (self.state.clock, ours(remote.timestamp), ours(read), ours(unix_now()))
-        else {
-            return Standing::Unknown;
+        // How much later than `read` the record came, if that can be told.
+        let later = |read: u64| {
+            // Read in the future: this device's clock was set since.
+            let read = ours(read).filter(|_| read <= unix_now())?;
+            Some(ours(remote.timestamp)?.saturating_sub(self.state.clock?).saturating_sub(read))
         };
-        // Read in the future: this device's clock was set since.
-        if read > now {
-            return Standing::Unknown;
-        }
-        let later = theirs.saturating_sub(clock).saturating_sub(read);
         // The time of a book not queued may only be when it was looked at, so
         // it can't win.
-        match later {
-            _ if later > MARGIN => Standing::Newer,
-            _ if later < -MARGIN && sent && unsent.is_some() => Standing::Older,
-            _ => Standing::Unknown,
+        if later(read).is_some_and(|by| by > MARGIN) {
+            Standing::Newer
+        } else if sent && unsent.and_then(later).is_some_and(|by| by < -MARGIN) {
+            Standing::Older
+        } else {
+            Standing::Unknown
         }
     }
 
@@ -133,6 +132,13 @@ impl Worker {
         if let (Ok(theirs), Ok(ours)) = (i64::try_from(timestamp), i64::try_from(unix_now())) {
             self.state.clock = Some(theirs.saturating_sub(ours));
         }
+    }
+
+    /// The reader answered `remote` since the start, saved in
+    /// `books/<id>.json` or not yet.
+    pub(super) fn settled_here(&self, id: &str, remote: &Remote) -> bool {
+        let pushed = self.state.pushed_for(id, Some(remote));
+        self.hooks.newest && !fresh(remote, &self.state.device_id, self.settled.get(id), pushed)
     }
 
     /// Whether the reader hasn't dealt with `remote` yet.
@@ -288,7 +294,8 @@ impl Worker {
     ) {
         let login = config.login();
         let recent = |(at, last): &(u64, Login)| *last == login && unix_now().abs_diff(*at) < EVERY;
-        if answer.is_none() && (self.round.is_some() || self.last_round.as_ref().is_some_and(recent)) {
+        let running = self.round.as_ref().is_some_and(|round| round.login == login);
+        if answer.is_none() && (running || self.last_round.as_ref().is_some_and(recent)) {
             return;
         }
         if let Some(old) = self.round.take() {

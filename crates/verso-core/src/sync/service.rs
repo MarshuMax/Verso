@@ -1699,7 +1699,9 @@ impl Worker {
         let pre_timestamp = remote.as_ref().map(|r| r.timestamp);
         let outcome = match remote.clone() {
             Some(mut remote)
-                if !may_push(Some(&remote), &device_id, seen, pushed) && !self.read_here_later(config, id, &remote) =>
+                if !may_push(Some(&remote), &device_id, seen, pushed)
+                    && !self.settled_here(id, &remote)
+                    && !self.read_here_later(config, id, &remote) =>
             {
                 log::info!("sync: book {id} has a newer position on another device; not sending");
                 remote.newest = self.is_newest(config, id, &remote, 0);

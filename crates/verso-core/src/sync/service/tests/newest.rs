@@ -158,22 +158,42 @@ fn a_book_never_read_here_goes_to_the_record_and_a_reset_only_asks() {
 fn what_was_read_here_and_never_queued_stops_a_move() {
     // Sync was off, or another login was used, after our last push: nothing
     // waits, and only `last_opened` tells.
+    // Or an older page still waits, and the reading since wasn't queued.
+    for waiting in [None, Some(900)] {
+        let t = phone(Preset::BookOrbit);
+        t.sent();
+        let mut state = t.state();
+        state.pushed.insert("a".into(), unix_now() + AHEAD - 5000);
+        state.save(&State::path(&t.data)).unwrap();
+        let t = restarted(t);
+        t.kindle("a.epub", 300);
+        if let Some(ago) = waiting {
+            t.queue(ago);
+        }
+        let read = |ago: u64| Book { last_read: unix_now() - ago, ..t.book.clone() };
+        assert_eq!(pulled(&t, &read(6000)), Some(true), "{waiting:?}: read before our last push");
+        assert_eq!(pulled(&t, &read(900)), Some(true), "{waiting:?}: read before the record");
+        // Offline too, where the kept record answers.
+        *lock(&t.fake.error) = Some(SyncError::Network("off".into()));
+        assert_eq!(pulled(&t, &read(100)), Some(false), "{waiting:?}: read after the record, offline");
+        *lock(&t.fake.error) = None;
+        t.service.end_backoff();
+        assert_eq!(pulled(&t, &read(100)), Some(false), "{waiting:?}: read after the record");
+    }
+}
+
+#[test]
+fn an_answered_record_stops_no_send_before_the_answer_is_saved() {
     let t = phone(Preset::BookOrbit);
-    t.sent();
-    let mut state = t.state();
-    state.pushed.insert("a".into(), unix_now() + AHEAD - 5000);
-    state.save(&State::path(&t.data)).unwrap();
-    let t = restarted(t);
-    t.kindle("a.epub", 300);
-    let read = |ago: u64| Book { last_read: unix_now() - ago, ..t.book.clone() };
-    assert_eq!(pulled(&t, &read(6000)), Some(true), "read before our last push");
-    assert_eq!(pulled(&t, &read(900)), Some(true), "read before the record");
-    // Offline too, where the kept record answers.
-    *lock(&t.fake.error) = Some(SyncError::Network("off".into()));
-    assert_eq!(pulled(&t, &read(100)), Some(false), "read after the record, offline");
-    *lock(&t.fake.error) = None;
-    t.service.end_backoff();
-    assert_eq!(pulled(&t, &read(100)), Some(false), "read after the record");
+    t.kindle("a.epub", 0);
+    t.queue(0);
+    assert_eq!(pulled(&t, &t.book), Some(false));
+    let config = lock(&t.config).clone();
+    let seen = Seen::of(&t.service.offers(&config)[0].1);
+    t.service.send(Job::Settled { book: "a".into(), seen });
+    // The book is closed, and `books/a.json` doesn't have the answer yet.
+    t.flush();
+    assert_eq!(lock(&t.fake.records)["a.epub"].device_id, "KINDLE");
 }
 
 #[test]
@@ -264,6 +284,24 @@ fn offers_belong_to_the_server_account_book_and_matching() {
     let c = Book { id: "b".into(), path: t.data.join("c.epub"), ..t.book.clone() };
     assert_eq!(pulled(&t, &c), None);
     assert!(t.offers().is_empty());
+}
+
+#[test]
+fn a_changed_login_is_checked_though_the_old_ones_round_still_runs() {
+    let t = phone(Preset::BookOrbit);
+    t.reading(&["b", "c"]);
+    let check = || t.service.send(Job::CheckBooks { trigger: Trigger::Wake, battery: None });
+    // Holds the round in its first request.
+    let records = lock(&t.fake.records);
+    check();
+    while t.gets() == 0 {
+        std::thread::yield_now();
+    }
+    lock(&t.config).matching = Matching::Filename;
+    check();
+    drop(records);
+    t.service.wait_idle();
+    assert_eq!(t.fake.requests(), ["GET b.epub", "GET name:b.epub", "GET name:c.epub"]);
 }
 
 #[test]

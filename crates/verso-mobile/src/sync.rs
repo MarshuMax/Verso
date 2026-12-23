@@ -278,13 +278,16 @@ impl ProgressSync {
     }
 
     fn read_offers(&self) -> Vec<SyncOffer> {
-        let config = self.config();
+        let offers = self.service.offers(&self.config());
+        // Every drain comes here: no listing for nothing.
+        if offers.is_empty() {
+            return Vec::new();
+        }
         // A deleted book has no reading state, whatever its record on the
         // server: it is neither counted nor listed. A listing that failed
         // keeps every offer, as before.
         let saved = self.store.saved_book_ids();
-        self.service
-            .offers(&config)
+        offers
             .into_iter()
             .filter(|(book_id, _)| saved.contains(book_id))
             .map(|(book_id, remote)| SyncOffer::of(book_id, &remote))
