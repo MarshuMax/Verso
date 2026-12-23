@@ -124,7 +124,10 @@ pub const PROFILES: &[Profile] = &[
     },
     profile(&[0x84D, 0x8BB, 0x86A, 0x958, 0x957, 0x7F1, 0x84C], "Kindle Basic 4 (2022)", White, Mtk),
     upright(profile(&[0xE85, 0xE86, 0xE84, 0xE83, 0x2909, 0xE82, 0xE75], "Kindle Basic 5 (2024)", White, Mtk), 3),
-    profile(&[0x8F2, 0x974, 0x8C3, 0x847, 0x975, 0x874, 0x875, 0x8E0], "Kindle Scribe (2022)", WhiteWarm, Mtk),
+    Profile {
+        tested: true,
+        ..profile(&[0x8F2, 0x974, 0x8C3, 0x847, 0x975, 0x874, 0x875, 0x8E0], "Kindle Scribe (2022)", WhiteWarm, Mtk)
+    },
     Profile {
         tested: true,
         upright: Some(3),
@@ -327,8 +330,15 @@ mod tests {
         let tested: Vec<_> = PROFILES.iter().filter(|p| p.tested).map(|p| p.model).collect();
         assert_eq!(
             tested,
-            ["Kindle Paperwhite 6 (2024)", "Kindle Colorsoft (2024)", "Kindle Scribe 2 (2024)", "Kindle Voyage (2014)"]
+            [
+                "Kindle Paperwhite 6 (2024)",
+                "Kindle Colorsoft (2024)",
+                "Kindle Scribe (2022)",
+                "Kindle Scribe 2 (2024)",
+                "Kindle Voyage (2014)",
+            ]
         );
+        assert!(!model(lookup(0x8F2), 0x8F2, "Scribe").untested);
         assert!(!model(lookup(0xF9D), 0xF9D, "Scribe 2").untested);
         let pw6 = model(lookup(0xC89), 0xC89, "PaperWhite 6");
         assert!(!pw6.untested);
