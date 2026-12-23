@@ -117,6 +117,18 @@ fn a_login_is_checked_and_stays_with_its_server() {
     bench.changed(bench.sync.set_server(SyncServer::Other));
     assert_eq!(bench.username().as_deref(), Some("alice"));
 
+    // Typed for the server before a change that is still being made: its key
+    // mustn't go to the address saved for the new one.
+    bench.changed(bench.sync.set_server(SyncServer::KoReader));
+    bench.sync.set_server(SyncServer::Other).unwrap();
+    bench.login("https://other.example", "bob", "x");
+    let setup = bench.sync.setup().unwrap();
+    assert!(
+        setup.username.as_deref() == Some("alice") || setup.address.as_deref() == Some("https://other.example"),
+        "{setup:?}"
+    );
+    assert_eq!(bench.login(&base, "alice", PASSWORD), SyncChange::Saved);
+
     // A login that can't be saved leaves the old one with its address.
     bench.cipher.set_down(true);
     assert_eq!(bench.login("https://other.example", "bob", "x"), SyncChange::NotSaved);

@@ -12,7 +12,9 @@
 //!   has the server's time, like the record. What was read here since has this
 //!   device's, moved to the server's by `State::clock`: the difference the
 //!   answer to our last push showed. Without it, or within [`MARGIN`], the
-//!   order is unknown.
+//!   order is unknown. Reading that was never queued (sync was off, another
+//!   login was used) is known only from `Book::last_read`: it stops a move and
+//!   never wins.
 //! - Every new record, wherever a check found it, is kept in `State::refused`
 //!   until the reader answers it (`Job::Settled`), it is read past here, or the
 //!   server has another. That list belongs to the login (server, account and
@@ -33,7 +35,8 @@ use std::time::{Duration, Instant};
 pub(super) const MAX_BOOKS: usize = 20;
 /// A round starts at most this often by itself: apps come and go to the front
 /// many times a minute.
-const EVERY: Duration = Duration::from_secs(60);
+/// In seconds of the wall clock: `Instant` stands still while a phone sleeps.
+const EVERY: u64 = 60;
 /// Two times closer than this, in seconds, have no known order: it covers a
 /// slow answer to the push that compared the clocks, and their drift since.
 const MARGIN: i64 = 60;
@@ -70,16 +73,28 @@ fn is_reset(preset: Preset, remote: &Remote) -> bool {
 }
 
 impl Worker {
-    /// `last_read` is `Book::last_read`, for a book this login never sent.
+    /// `last_read` is `Book::last_read`, for reading that was never queued.
     fn standing(&self, config: &Config, id: &str, remote: &Remote, last_read: u64) -> Standing {
         if !config.preset.stamps_arrivals() || is_reset(config.preset, remote) {
             return Standing::Unknown;
         }
-        let sent = self.state.pushed.contains_key(id);
-        let unsent = self.state.pending.get(id).map(|local: &Local| local.at);
-        // A new record is later than our last push.
-        let Some(read) = unsent.or((!sent && last_read > 0).then_some(last_read)) else { return Standing::Newer };
         let ours = |time: u64| i64::try_from(time).ok();
+        let pushed = self.state.pushed.get(id).copied();
+        let sent = pushed.is_some();
+        let unsent = self.state.pending.get(id).map(|local: &Local| local.at);
+        // Not queued, as while sync was off or under another login: only
+        // what was read before our last push is known to have been sent.
+        let covered = || {
+            let (Some(pushed), Some(clock), Some(read)) = (pushed.and_then(ours), self.state.clock, ours(last_read))
+            else {
+                return false;
+            };
+            read.saturating_add(clock) <= pushed
+        };
+        // A new record is later than our last push.
+        let Some(read) = unsent.or_else(|| (last_read > 0 && !covered()).then_some(last_read)) else {
+            return Standing::Newer;
+        };
         let (Some(clock), Some(theirs), Some(read), Some(now)) =
             (self.state.clock, ours(remote.timestamp), ours(read), ours(unix_now()))
         else {
@@ -90,7 +105,7 @@ impl Worker {
             return Standing::Unknown;
         }
         let later = theirs.saturating_sub(clock).saturating_sub(read);
-        // The time of a book never sent may only be when it was looked at, so
+        // The time of a book not queued may only be when it was looked at, so
         // it can't win.
         match later {
             _ if later > MARGIN => Standing::Newer,
@@ -232,7 +247,7 @@ impl Worker {
         hold: Option<Hold>,
     ) {
         let login = config.login();
-        let recent = |(at, last): &(Instant, Login)| *last == login && at.elapsed() < EVERY;
+        let recent = |(at, last): &(u64, Login)| *last == login && unix_now().abs_diff(*at) < EVERY;
         if answer.is_none() && (self.round.is_some() || self.last_round.as_ref().is_some_and(recent)) {
             return;
         }
@@ -243,7 +258,7 @@ impl Worker {
         books.retain(|book| book.reading && config.takes(&book.path));
         books.sort_by(|a, b| b.local.at.cmp(&a.local.at).then_with(|| a.id.cmp(&b.id)));
         books.truncate(MAX_BOOKS);
-        self.last_round = Some((Instant::now(), login.clone()));
+        self.last_round = Some((unix_now(), login.clone()));
         let round = Round { login, books: books.into(), answer, _hold: hold };
         // Nothing to send or ask about would call a wrong login a success.
         if round.answer.is_some() && round.books.is_empty() && !self.answered {
@@ -259,7 +274,8 @@ impl Worker {
         let Some(mut round) = self.round.take() else { return };
         let config = (self.hooks.config)();
         let goes_on = config.on && config.login() == round.login && !lock(&self.shared).quitting;
-        let wanted = round.answer.is_some() || self.checks(&config);
+        // A job in between may have been told to wait.
+        let wanted = round.answer.is_some() || (self.checks(&config) && !self.backoff.blocked(Instant::now()));
         let Some(book) = round.books.pop_front().filter(|_| goes_on && wanted) else {
             return self.end_round(round, Ok(()));
         };

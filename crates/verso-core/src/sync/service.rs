@@ -883,8 +883,8 @@ struct Worker {
     rest: Option<clippings::Rest>,
     /// The books being read here, while they are checked.
     round: Option<newest::Round>,
-    /// When the last round started, and its login.
-    last_round: Option<(Instant, Login)>,
+    /// When the last round started (Unix seconds), and its login.
+    last_round: Option<(u64, Login)>,
     /// What the reader answered since the start: `books/<id>.json` may get it
     /// a moment later.
     settled: HashMap<String, Seen>,
@@ -1126,7 +1126,7 @@ impl Worker {
                 let wants = (checks || sends) && !blocked;
                 let Some(_hold) = wants.then(|| (self.hooks.reach)(trigger, battery, config.wifi).ok()).flatten()
                 else {
-                    self.remembered(&book, generation);
+                    self.remembered(&config, &book, generation);
                     return;
                 };
                 let replied = match checks.then(|| self.pull(&config, &book, generation)) {
@@ -1139,7 +1139,7 @@ impl Worker {
                         {
                             self.check_due = Some(generation);
                         }
-                        self.remembered(&book, generation);
+                        self.remembered(&config, &book, generation);
                         return;
                     }
                     None => false,
@@ -1148,7 +1148,7 @@ impl Worker {
                 // After the send, so a record that stopped this wake's own
                 // send is offered now, not at the next open or wake.
                 if !replied {
-                    self.remembered(&book, generation);
+                    self.remembered(&config, &book, generation);
                 }
                 if sends && clippings::went_through(&sent) {
                     self.send_highlights(&config, Some(&book.id));
@@ -1757,8 +1757,8 @@ impl Worker {
     /// stopped our send, while it is still new against what the reader and
     /// `books/<id>.json` have seen and our last push; otherwise forgets it.
     /// Needs no key and no network.
-    fn remembered(&mut self, book: &Book, generation: u64) {
-        let Some(remote) = self.state.refused.get(&book.id).cloned() else { return };
+    fn remembered(&mut self, config: &Config, book: &Book, generation: u64) {
+        let Some(mut remote) = self.state.refused.get(&book.id).cloned() else { return };
         // Read under a key the book no longer has (a renamed file's name).
         let current = self.state.known_key(&book.id, remote.matching);
         if remote.key.is_some() && remote.key != current {
@@ -1774,6 +1774,8 @@ impl Worker {
             self.save();
             return;
         }
+        // Something may have been read here since it was kept.
+        remote.newest &= self.is_newest(config, &book.id, &remote, book.last_read);
         log::info!("sync: book {}: offering the position that stopped our send", book.id);
         self.reply(Reply::Pulled { generation, id: book.id.clone(), remote: Some(remote), pushed, ours });
     }

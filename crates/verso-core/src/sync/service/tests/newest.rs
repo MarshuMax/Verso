@@ -155,6 +155,28 @@ fn a_book_never_read_here_goes_to_the_record_and_a_reset_only_asks() {
 }
 
 #[test]
+fn what_was_read_here_and_never_queued_stops_a_move() {
+    // Sync was off, or another login was used, after our last push: nothing
+    // waits, and only `last_opened` tells.
+    let t = phone(Preset::BookOrbit);
+    t.sent();
+    let mut state = t.state();
+    state.pushed.insert("a".into(), unix_now() + AHEAD - 5000);
+    state.save(&State::path(&t.data)).unwrap();
+    let t = restarted(t);
+    t.kindle("a.epub", 300);
+    let read = |ago: u64| Book { last_read: unix_now() - ago, ..t.book.clone() };
+    assert_eq!(pulled(&t, &read(6000)), Some(true), "read before our last push");
+    assert_eq!(pulled(&t, &read(900)), Some(true), "read before the record");
+    // Offline too, where the kept record answers.
+    *lock(&t.fake.error) = Some(SyncError::Network("off".into()));
+    assert_eq!(pulled(&t, &read(100)), Some(false), "read after the record, offline");
+    *lock(&t.fake.error) = None;
+    t.service.end_backoff();
+    assert_eq!(pulled(&t, &read(100)), Some(false), "read after the record");
+}
+
+#[test]
 fn ten_changed_books_are_found_in_one_round_and_kept_for_offline() {
     let t = phone(Preset::BookOrbit);
     let ids = ["b0", "b1", "b2", "b3", "b4", "b5", "b6", "b7", "b8", "b9"];
@@ -255,6 +277,14 @@ fn a_round_ends_at_an_error_and_sync_now_answers_with_it() {
     *lock(&t.fake.error) = None;
     t.check_books();
     assert_eq!(t.gets(), 1, "the server asked to wait");
+
+    // Nor does a round go on when a job in between was told to wait.
+    let between = phone(Preset::BookOrbit);
+    between.reading(&["b", "c"]);
+    *lock(&between.fake.error) = Some(busy.clone());
+    between.service.send(Job::CheckBooks { trigger: Trigger::Wake, battery: None });
+    between.push("/body/p[1]");
+    assert_eq!(between.gets(), 1);
 
     // *Sync now* tries regardless, and is answered once the books are checked.
     lock(&t.fake.records).clear();

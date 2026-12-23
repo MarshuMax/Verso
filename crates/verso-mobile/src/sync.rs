@@ -47,7 +47,13 @@ enum Change {
     Matching(SyncMatching),
     SendDetails(bool),
     SendHighlights(bool),
-    Login { address: Option<String>, username: String, key: String },
+    /// `preset`: the server it was typed and checked for.
+    Login {
+        preset: Preset,
+        address: Option<String>,
+        username: String,
+        key: String,
+    },
     SignOut,
 }
 
@@ -98,7 +104,9 @@ impl Changer {
                 self.name_login_server()?;
                 self.edit(|config| config.preset = preset)
             }
-            Change::Login { address, username, key } => {
+            Change::Login { preset, address, username, key } => {
+                // Its address was checked for that server, or left out.
+                anyhow::ensure!(self.config().preset == preset, "the server was changed meanwhile");
                 self.name_login_server()?;
                 let before = self.config().address;
                 if let Some(address) = &address {
@@ -325,9 +333,10 @@ impl ProgressSync {
     /// `sign_in_readest`.
     pub fn save_login(&self, address: String, username: String, password: String) -> Result<u64, MobileError> {
         let username = username.trim();
-        match check_login(self.config().preset, &address, username, &password) {
+        let preset = self.config().preset;
+        match check_login(preset, &address, username, &password) {
             Ok(address) => {
-                let change = Change::Login { address, username: username.into(), key: password_key(&password) };
+                let change = Change::Login { preset, address, username: username.into(), key: password_key(&password) };
                 self.change("ProgressSync::save_login", change)
             }
             Err(result) => self.guarded("ProgressSync::save_login", || {
@@ -355,7 +364,7 @@ impl ProgressSync {
         self.ask("ProgressSync::sync_now", Ask::SyncNow)
     }
 
-    /// Asks Readest for a code to confirm in a browser; `SyncStatus::sign_in`
+    /// Asks Readest for a code to confirm in a browser; `SyncStatus::readest`
     /// has the steps.
     pub fn sign_in_readest(&self) -> Result<(), MobileError> {
         self.sent("ProgressSync::sign_in_readest", Service::sign_in)
