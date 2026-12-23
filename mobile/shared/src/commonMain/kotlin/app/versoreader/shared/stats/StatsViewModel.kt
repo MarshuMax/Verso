@@ -168,6 +168,13 @@ data class StatsBookPage(
     )
 }
 
+/**
+ * Whether a book's page offers Read again: it is finished (not being read
+ * again, which the status tells apart) and still in the library, as the
+ * prototype offers it.
+ */
+internal fun StatsBook.canReadAgain(): Boolean = status == StatsBookStatus.Finished && !removed
+
 /** A line with just the name, for a page opened before the model answers. */
 internal fun namedBook(bookId: String, title: String, authors: String) = StatsBook(
     bookId = bookId,
@@ -234,6 +241,8 @@ data class StatsUiState(
     /** The book reset's confirmation and its wait. */
     val confirmBookReset: Boolean = false,
     val resettingBook: Boolean = false,
+    /** The Read again confirmation; the App opens the reader when it is confirmed. */
+    val confirmBookReread: Boolean = false,
     /** The saved goal, as the settings row and the editor's seed. */
     val goal: StatsGoal? = null,
     val goalDraft: GoalDraft? = null,
@@ -414,6 +423,7 @@ class StatsViewModel(private val core: VersoCore) : ViewModel() {
                 bookDay = null,
                 confirmBookReset = false,
                 resettingBook = false,
+                confirmBookReread = false,
             )
         }
         refresh()
@@ -431,6 +441,7 @@ class StatsViewModel(private val core: VersoCore) : ViewModel() {
                 bookDaySheet = null,
                 bookDay = null,
                 confirmBookReset = false,
+                confirmBookReread = false,
                 goalDraft = null,
                 sheet = null,
                 confirmReset = false,
@@ -774,8 +785,13 @@ class StatsViewModel(private val core: VersoCore) : ViewModel() {
                 bookDaySheet = null,
                 bookDay = null,
                 confirmBookReset = false,
+                confirmBookReread = false,
             )
         }
+        // A page opened from Book details or the finish screen has no overview
+        // yet: the timeline needs the model's today for its outline and future
+        // days, and the years sheet needs it to clamp a jump.
+        if (_state.value.overview == null) requestOverview(_state.value.span, _state.value.anchor)
         requestBookDetail(book.bookId)
         ensureBookCalendar()
     }
@@ -797,6 +813,7 @@ class StatsViewModel(private val core: VersoCore) : ViewModel() {
                 bookDaySheet = null,
                 bookDay = null,
                 confirmBookReset = false,
+                confirmBookReread = false,
             )
         }
         shown.calendarDay?.let { requestCalendar(shown.calendarKind, it) }
@@ -885,6 +902,14 @@ class StatsViewModel(private val core: VersoCore) : ViewModel() {
     }
 
     fun dismissBookReset() = _state.update { it.copy(confirmBookReset = false) }
+
+    /** Read again: the confirmation; confirming opens the reader, which only the App can do. */
+    fun askBookReread() {
+        if (_state.value.confirmBookReread) return
+        _state.update { it.copy(confirmBookReread = true) }
+    }
+
+    fun dismissBookReread() = _state.update { it.copy(confirmBookReread = false) }
 
     /** Resets the open book's reading; finished dates and the goal stay. */
     fun confirmBookReset() {

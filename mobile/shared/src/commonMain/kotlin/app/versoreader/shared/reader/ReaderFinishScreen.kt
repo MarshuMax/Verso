@@ -39,6 +39,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -99,6 +100,8 @@ internal class ReaderFinishActions(
     val onNext: (String) -> Unit,
     val onHome: () -> Unit,
     val onOpenLibrary: () -> Unit,
+    /** Opens the finished book's own statistics page. */
+    val onStatistics: () -> Unit,
 )
 
 /** How long a title may be before the finish page sets it smaller. */
@@ -239,6 +242,9 @@ private fun FinishMore(
     actions: ReaderFinishActions,
 ) {
     FinishFigures(finish)
+    // The figures open the book's statistics, as the prototype's block does;
+    // a read with no figures has none to open.
+    if (finish.read?.figures != null) FinishSeeAllStatistics(actions.onStatistics)
     FinishNext(finish, nextCover, space, imageLoader, actions)
     if (finish.notesFollow) {
         Box(Modifier.padding(top = space)) {
@@ -443,6 +449,26 @@ private fun FinishFigures(finish: ReaderFinish) {
                 row.forEach { (label, value) -> FinishFigure(label, value, Modifier.weight(1f)) }
                 if (row.size == 1) Box(Modifier.weight(1f))
             }
+        }
+    }
+}
+
+/** The link under the read's figures into the book's own statistics page. */
+@Composable
+private fun FinishSeeAllStatistics(onClick: () -> Unit) {
+    TextButton(
+        onClick = onClick,
+        modifier = Modifier.heightIn(min = Layout.touchTarget),
+        // Lines up with the figures above.
+        contentPadding = PaddingValues(horizontal = 4.dp),
+    ) {
+        Row(horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                tr("finish-see-all-statistics"),
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.Bold,
+            )
+            Icon(VersoIcons.Next, contentDescription = null, modifier = Modifier.size(17.dp))
         }
     }
 }

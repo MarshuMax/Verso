@@ -811,8 +811,12 @@ class FakeVersoCore : VersoCore {
     /** While set, [openReader] waits for it before creating the session. */
     var openGate: CompletableDeferred<Unit>? = null
 
+    /** When set, [openReader] answers this instead of opening a session. */
+    var openReaderResult: OpenReaderResult? = null
+
     override suspend fun openReader(bookId: String, screen: ReaderScreen, appDark: Boolean): OpenReaderResult {
         openGate?.await()
+        openReaderResult?.let { return it }
         (reader.value as? FakeReaderSession)?.takeIf { !it.closed }?.let {
             return OpenReaderResult.AlreadyOpen(it.bookId)
         }

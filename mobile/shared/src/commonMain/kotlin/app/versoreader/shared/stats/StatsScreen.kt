@@ -87,6 +87,7 @@ import app.versoreader.shared.core.StatsRead
 import app.versoreader.shared.core.StatsSpan
 import app.versoreader.shared.core.Strings
 import app.versoreader.shared.design.Layout
+import app.versoreader.shared.design.VersoButton
 import app.versoreader.shared.design.VersoChoices
 import app.versoreader.shared.design.VersoFilterChip
 import app.versoreader.shared.design.VersoRow
@@ -138,6 +139,10 @@ class StatsActions(
     val onBookReset: () -> Unit,
     val onBookResetDismiss: () -> Unit,
     val onBookResetConfirm: () -> Unit,
+    /** Read again: ask, and (from the App) dismiss the page and open the reader. */
+    val onBookReread: () -> Unit,
+    val onBookRereadDismiss: () -> Unit,
+    val onBookRereadConfirm: () -> Unit,
     val onMenu: () -> Unit,
     val onEditGoal: () -> Unit,
     val onInfo: () -> Unit,
@@ -1217,6 +1222,13 @@ fun BookStatisticsScreen(state: StatsUiState, actions: StatsActions) {
             contentPadding = PaddingValues(bottom = 24.dp),
         ) {
             item(key = "title") { BookTitleBlock(page) }
+            if (page.loaded && book.canReadAgain()) {
+                item(key = "reread") {
+                    Box(Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
+                        VersoButton(tr("stats-book-reread"), secondary = true, onClick = actions.onBookReread)
+                    }
+                }
+            }
             page.reads?.takeIf { it.size > 1 }?.let { reads ->
                 item(key = "reads") {
                     val options: List<Int?> = listOf(null) + reads.map { it.index }

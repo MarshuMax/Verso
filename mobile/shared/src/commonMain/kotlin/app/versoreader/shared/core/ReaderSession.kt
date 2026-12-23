@@ -49,6 +49,13 @@ interface ReaderSession {
      */
     suspend fun undoFinish(): Boolean
 
+    /**
+     * Reads this finished book again from its beginning: the book opens, or goes back, to its
+     * first page, and the re-read is recorded once that page reaches the screen. Nothing is
+     * written before then, so a failed open changes nothing.
+     */
+    fun startReread()
+
     /** Chooses this book's reading direction and saves it; a new layout follows. */
     fun setReadingDirection(direction: ReadingDirection)
 

@@ -71,6 +71,10 @@ class FakeReaderSession(
     override val unseenFinish = MutableStateFlow<FinishUndo?>(null)
     var notesContinued = 0
     var finishUndos = 0
+    var startRereads = 0
+
+    /** How many pages were presented when [startReread] was called, newest last. */
+    val startRereadAt = mutableListOf<Int>()
 
     val presented = mutableListOf<ReaderPage>()
     val positions = mutableListOf<String>()
@@ -532,6 +536,11 @@ class FakeReaderSession(
 
     override fun continueToNotes() {
         notesContinued++
+    }
+
+    override fun startReread() {
+        startRereads++
+        startRereadAt += presented.size
     }
 
     /** What [undoFinish] answers; false when there is no finish to take back. */

@@ -551,6 +551,82 @@ fn undoing_a_rereads_finish_keeps_everything_before_it() {
     }
 }
 
+/// Reads `reader.epub` to its end and closes it, leaving it finished with
+/// its saved place on the last page; the time it was finished.
+fn finish_at_the_end(shelf: &Shelf) -> u64 {
+    let session = shelf.open("reader.epub");
+    let (layout, _) = laid_out(&session);
+    let last = (layout.pages - 1) as usize;
+    assert!(session.go_to_page(last as u32 - 1).unwrap());
+    present(&session, &page_shown(&session, last as u32 - 1));
+    assert!(session.turn(true).unwrap());
+    present(&session, &page_shown(&session, last as u32));
+    assert!(flushed(&session));
+    let state = shelf.saved(&session).unwrap();
+    assert!(state.done() && state.page == last);
+    session.close_book().unwrap();
+    closed(&session);
+    drop(session);
+    state.status_at
+}
+
+#[test]
+fn read_again_from_the_finish_screen_restarts_at_the_start_and_keeps_the_earlier_read() {
+    use verso_core::stats::aggregate::History;
+    use verso_core::stats::store::read_books;
+    let shelf = Shelf::new(&["reader.epub"]);
+    let id = shelf.id("reader.epub");
+    let earlier = finish_at_the_end(&shelf);
+    let dates = || read_books(&shelf.app.store.paths().data).books[&id].finished_dates.clone();
+    let first_read = dates();
+    assert_eq!(first_read.len(), 1);
+
+    // The finished book opens at its saved place; Read again goes back to the
+    // first page, and the re-read is recorded once that page is presented.
+    let session = shelf.open("reader.epub");
+    let (layout, place) = laid_out(&session);
+    assert_eq!(place.page as usize, layout.pages as usize - 1, "a finished book opens at its saved place");
+    assert!(session.start_reread().unwrap());
+    let start = page_shown(&session, 0);
+    assert_eq!(start.page, 0);
+    assert!(present(&session, &start));
+    assert!(flushed(&session));
+
+    let state = shelf.saved(&session).unwrap();
+    assert!(state.finished && state.rereading, "still finished, and being read again");
+    assert_eq!(state.status_at, earlier, "the finished date stays");
+    assert_eq!(state.page, 0, "the saved place is the beginning");
+    assert_eq!(dates(), first_read, "the earlier read keeps its finish date");
+    let history = History::load(&shelf.app.store.paths().data, None);
+    let reads = history.reads(&id, false);
+    assert_eq!(reads.len(), 1, "no session after the finish yet");
+    assert!(reads[0].ended && reads[0].finish_day.is_some(), "the earlier read stays");
+}
+
+#[test]
+fn read_again_before_the_first_page_opens_the_book_at_its_beginning() {
+    let shelf = Shelf::new(&["reader.epub"]);
+    let earlier = finish_at_the_end(&shelf);
+
+    // The app asks for a re-read before the saved state is even read: the book
+    // opens at the beginning rather than its saved place, and the first page
+    // presented starts the re-read.
+    let session = shelf.open("reader.epub");
+    assert!(session.start_reread().unwrap());
+    let (layout, start) = laid_out(&session);
+    assert_eq!(start.page, 0, "it opens at the beginning, not the saved place");
+    assert!(layout.pages > 1, "the fixture has more than one page");
+    assert!(present(&session, &start));
+    assert!(flushed(&session));
+    let state = shelf.saved(&session).unwrap();
+    assert!(state.finished && state.rereading && state.status_at == earlier && state.page == 0);
+
+    // A closed session can't start one.
+    session.close_book().unwrap();
+    closed(&session);
+    assert!(!session.start_reread().unwrap());
+}
+
 #[test]
 fn reading_direction_overrides_turns_for_one_book_and_is_saved() {
     let shelf = Shelf::new(&["rtl.epub"]);

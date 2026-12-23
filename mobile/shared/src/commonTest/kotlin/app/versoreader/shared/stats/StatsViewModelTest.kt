@@ -748,6 +748,71 @@ class StatsViewModelTest {
         viewModel.viewModelScope.cancel()
     }
 
+    @Test
+    fun readAgainIsOfferedOnlyForAFinishedBookStillInTheLibrary() {
+        assertFalse(book("a").canReadAgain(), "a book being read is not offered")
+        val finished = book("a").copy(finished = true, status = StatsBookStatus.Finished)
+        assertTrue(finished.canReadAgain())
+        assertFalse(finished.copy(status = StatsBookStatus.Rereading).canReadAgain(), "a re-read is not offered again")
+        assertFalse(finished.copy(status = StatsBookStatus.DidNotFinish).canReadAgain())
+        assertFalse(finished.copy(removed = true).canReadAgain(), "a removed book is not offered")
+    }
+
+    @Test
+    fun theReadAgainConfirmationAsksAndDismisses() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val viewModel = StatsViewModel(core)
+        viewModel.showBookById("a", title = "Dune")
+        advanceUntilIdle()
+        assertFalse(viewModel.state.value.confirmBookReread)
+
+        viewModel.askBookReread()
+        assertTrue(viewModel.state.value.confirmBookReread)
+        viewModel.dismissBookReread()
+        assertFalse(viewModel.state.value.confirmBookReread)
+
+        // Leaving the page drops a confirmation left open.
+        viewModel.askBookReread()
+        viewModel.dismissBook()
+        assertFalse(viewModel.state.value.confirmBookReread)
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun aBookPageOpenedFromOutsideLoadsTheOverviewForTheTimelinesToday() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val viewModel = StatsViewModel(core)
+        // The statistics screen was never opened, so no overview is loaded.
+        viewModel.showBookById("a", title = "Dune")
+        advanceUntilIdle()
+        assertEquals(listOf(StatsSpan.Week to 0), core.overviewRequests, "today is asked for with the page")
+
+        core.statsEvents.emit(StatsEvent.Overview(1, overview(StatsSpan.Week, todayDay = "2026-12-23")))
+        advanceUntilIdle()
+        assertEquals("2026-12-23", viewModel.state.value.overview?.todayDay)
+        assertFalse(viewModel.state.value.visible, "the statistics screen itself stays closed")
+
+        // Back from the page: Book details or the finish screen shows again.
+        viewModel.back()
+        assertNull(viewModel.state.value.bookPage)
+        assertFalse(viewModel.state.value.visible)
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun backFromABookPageOpenedOverTheStatisticsScreenLeavesItOpen() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val viewModel = StatsViewModel(core)
+        viewModel.open()
+        advanceUntilIdle()
+        viewModel.showBookById("a", title = "Dune")
+        advanceUntilIdle()
+        viewModel.back()
+        assertNull(viewModel.state.value.bookPage)
+        assertTrue(viewModel.state.value.visible, "the statistics screen is what shows again")
+        viewModel.viewModelScope.cancel()
+    }
+
     private fun read(index: Int, first: String, last: String) = StatsRead(
         index = index,
         firstDay = first,

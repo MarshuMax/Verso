@@ -28,6 +28,7 @@ import app.versoreader.shared.design.VersoRow
 import app.versoreader.shared.design.VersoSheet
 import app.versoreader.shared.design.VersoStepper
 import app.versoreader.shared.i18n.LocalStrings
+import app.versoreader.shared.i18n.isolateBidi
 import app.versoreader.shared.i18n.tr
 
 /**
@@ -131,6 +132,18 @@ fun StatsSheets(state: StatsUiState, actions: StatsActions) {
             cancelLabel = tr("common-cancel"),
             onDismiss = actions.onBookResetDismiss,
             onConfirm = actions.onBookResetConfirm,
+        )
+    }
+    if (state.confirmBookReread) {
+        val strings = LocalStrings.current
+        val title = state.bookPage?.book?.title.orEmpty().ifBlank { tr("stats-untitled") }
+        VersoConfirmation(
+            title = tr("stats-book-reread-title"),
+            message = strings.fmt("stats-book-reread-message", mapOf("title" to isolateBidi(title))),
+            confirmLabel = tr("stats-book-reread-confirm"),
+            cancelLabel = tr("common-cancel"),
+            onDismiss = actions.onBookRereadDismiss,
+            onConfirm = actions.onBookRereadConfirm,
         )
     }
 }

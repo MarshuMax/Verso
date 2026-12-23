@@ -19,10 +19,12 @@ import app.versoreader.shared.core.LookupEntry
 import app.versoreader.shared.core.LookupMatch
 import app.versoreader.shared.core.LookupResult
 import app.versoreader.shared.core.LookupState
+import app.versoreader.shared.core.OpenReaderResult
 import app.versoreader.shared.core.PagePixels
 import app.versoreader.shared.core.ReaderChrome
 import app.versoreader.shared.core.ReaderContents
 import app.versoreader.shared.core.ReaderEvent
+import app.versoreader.shared.core.ReaderFailure
 import app.versoreader.shared.core.ReaderFootnote
 import app.versoreader.shared.core.ReaderImage
 import app.versoreader.shared.core.ReaderJump
@@ -3178,6 +3180,101 @@ class ReaderViewModelTest {
         assertEquals(1, again.finishUndos)
         assertEquals(1, core.finishUndos.size)
         assertNull(viewModel.finishNotice.value)
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun readAgainArmsTheOpenOrReusedSessionBeforeAnyPageIsPresented() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val viewModel = ReaderViewModel(core, FakePageDecoder(), FakeSharing())
+        viewModel.open("book", screen, reread = true)
+        advanceUntilIdle()
+        val session = assertNotNull(core.reader.value as? FakeReaderSession)
+        assertEquals(1, session.startRereads, "the fresh session is told to read again")
+        assertEquals(listOf(0), session.startRereadAt, "before any of its pages is presented")
+
+        // The book is still open: the live session restarts in place.
+        viewModel.open("book", screen, reread = true)
+        advanceUntilIdle()
+        assertEquals(2, session.startRereads)
+        assertSame(session, core.reader.value)
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun readAgainFromTheFinishScreenLeavesItAndRestartsTheBook() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val viewModel = ReaderViewModel(core, FakePageDecoder(), FakeSharing())
+        val session = open(core, viewModel)
+        session.emit(ReaderEvent.EndReached(notesFollow = false))
+        advanceUntilIdle()
+        assertNotNull(viewModel.state.value.finish)
+
+        viewModel.open("book", screen, reread = true)
+        advanceUntilIdle()
+        assertNull(viewModel.state.value.finish, "the finish page is left behind")
+        assertEquals(1, session.startRereads)
+        assertSame(session, core.reader.value, "the live session is reused")
+        assertFalse(session.inBackground, "reading goes on")
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun aFailedOpenStartsNoRereadAndChangesNothing() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        core.openReaderResult = OpenReaderResult.UnknownBook
+        val viewModel = ReaderViewModel(core, FakePageDecoder(), FakeSharing())
+        viewModel.open("missing", screen, reread = true)
+        advanceUntilIdle()
+        assertNull(core.reader.value)
+        assertFalse(viewModel.state.value.visible)
+        assertEquals(ReaderFailure.Missing, viewModel.state.value.failure)
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun aResetRefreshesTheOpenFinishPagesFigures() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val viewModel = ReaderViewModel(core, FakePageDecoder(), FakeSharing())
+        val session = open(core, viewModel)
+        session.emit(ReaderEvent.EndReached(notesFollow = false))
+        advanceUntilIdle()
+        val first = assertNotNull(core.thisReadRequestIds.singleOrNull())
+        core.statsEvents.emit(
+            StatsEvent.ThisRead(
+                first,
+                StatsRead(
+                    index = 1, firstDay = "2026-12-22", lastDay = "2026-12-22", finishDay = "2026-12-22",
+                    ended = true, totals = StatsTotals(secs = 120, minutes = 2, pages = 1, wordsPerMin = null),
+                    sessions = 1, daysRead = 1, longestSessionSecs = 120,
+                ),
+            ),
+        )
+        advanceUntilIdle()
+        assertNotNull(viewModel.state.value.finish?.read?.figures)
+
+        // A reset of this book: the page asks again, and its figures go.
+        core.statsEvents.emit(StatsEvent.Reset(90, "book", null))
+        advanceUntilIdle()
+        assertEquals(2, core.thisReadRequests.size)
+        core.statsEvents.emit(
+            StatsEvent.ThisRead(
+                core.thisReadRequestIds.last(),
+                StatsRead(
+                    index = 1, firstDay = null, lastDay = null, finishDay = "2026-12-22",
+                    ended = true, totals = StatsTotals(0, 0, 0, null),
+                    sessions = 0, daysRead = 0, longestSessionSecs = 0,
+                ),
+            ),
+        )
+        advanceUntilIdle()
+        assertNull(viewModel.state.value.finish?.read?.figures)
+        assertTrue(viewModel.state.value.finish?.readLoaded == true)
+
+        // A reset of another book leaves it alone.
+        core.statsEvents.emit(StatsEvent.Reset(91, "elsewhere", null))
+        advanceUntilIdle()
+        assertEquals(2, core.thisReadRequests.size, "another book's reset asks nothing")
         viewModel.viewModelScope.cancel()
     }
 }

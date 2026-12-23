@@ -15,6 +15,7 @@
 //!   it only opens Finish for a book already finished: reading the notes
 //!   doesn't finish it.
 
+use verso_core::document::Position;
 use verso_core::store::position::Status;
 
 use super::types::{FinishUndo, ReaderEvent};
@@ -80,6 +81,30 @@ impl Session {
     /// turn, so that it can't finish the book again.
     pub(super) fn continue_to_notes(&mut self) -> bool {
         self.laid_out() && self.notes_follow() && self.go_to(self.hidden.last_main_page(self.pages) + 1, 0, false)
+    }
+
+    /// Read this finished book again from its beginning: the book opens, or
+    /// goes back, to its first page, and the re-read is recorded once that
+    /// page reaches the screen. False when the session has ended.
+    pub(super) fn start_reread(&mut self) -> bool {
+        if self.phase == Phase::Ended {
+            return false;
+        }
+        self.reread_start = true;
+        // The saved state isn't read yet: `open` starts the book at its beginning.
+        if self.phase == Phase::Loading {
+            return true;
+        }
+        if self.announced.is_none() {
+            // Still opening: it opens again at the beginning instead.
+            self.anchor = Position::default();
+            self.anchor_progress = 0;
+            self.pending_jump = None;
+            self.relayout();
+            return true;
+        }
+        // On screen: back to the first page; the re-read follows it.
+        self.go_to_progress(0)
     }
 
     /// Takes back the latest finish alone, in order with the pending saves.

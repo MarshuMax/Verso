@@ -79,6 +79,8 @@ impl Session {
         let continuous = self.is_fixed_continuous();
         let last = self.hidden.last_main_page(self.pages);
         let mut moved_on = false;
+        // Read again, when the page presented is the one it armed on.
+        let mut reread = false;
         let again = self.shown.as_ref().is_some_and(|p| (p.generation, p.number, p.part) == (generation, number, part));
         if !again {
             // Gone from the cache: newer turns have already passed it. A
@@ -108,9 +110,16 @@ impl Session {
             self.stats_turn = turn;
             // A page the target has left by now isn't the one turned to.
             let forward = self.target == (page.number, page.part) && std::mem::take(&mut self.forward);
-            // Past the last counted page only a jump leads: turns there read
-            // the notes, and don't finish the book or start a re-read.
-            self.status.turned(forward && !self.fixed && page.number <= last);
+            // Read again armed on the session: the page shown starts the
+            // re-read, as the session's first forward turn would.
+            reread = std::mem::take(&mut self.reread_start);
+            if reread {
+                self.status.reread();
+            } else {
+                // Past the last counted page only a jump leads: turns there read
+                // the notes, and don't finish the book or start a re-read.
+                self.status.turned(forward && !self.fixed && page.number <= last);
+            }
             moved_on = self.shown.as_ref().is_some_and(|from| from.number < page.number);
             if let Some(sample) = self.sampler.shown(at.mono, page.offset, turn) {
                 self.speed.add(sample);
@@ -139,7 +148,9 @@ impl Session {
         self.seed_pending_adjustment();
         self.finish_pending_selection_turn();
         self.save(at);
-        let status = if self.fixed {
+        // A fixed page normally decides its status by its own steps; the page
+        // shown after Read again starts the re-read like any other.
+        let status = if self.fixed && !reread {
             self.fixed_presented(moved_on, last, at.unix)
         } else {
             self.status.presented(self.shown.as_deref(), last, &self.book.id, at.unix)

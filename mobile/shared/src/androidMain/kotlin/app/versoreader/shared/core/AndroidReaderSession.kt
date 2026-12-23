@@ -74,6 +74,8 @@ internal class AndroidReaderSession(
 
     override fun continueToNotes() = run("continue_to_notes") { it.continueToNotes() }
 
+    override fun startReread() = run("start_reread") { it.startReread() }
+
     override suspend fun undoFinish(): Boolean = ask("undo_finish", false) { session ->
         // A finish still on its way would otherwise show up after it was taken back.
         drain()

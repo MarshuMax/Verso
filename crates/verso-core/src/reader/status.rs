@@ -24,6 +24,8 @@ enum Waiting {
     TurnedForward,
     /// The end sheet opened.
     End,
+    /// The app asked to read this book again: the page shown starts the re-read.
+    Reread,
 }
 
 #[derive(Default)]
@@ -65,6 +67,12 @@ impl ReadStatus {
     pub fn end_opened(&mut self) {
         self.waiting = Some(Waiting::End);
     }
+    /// The app asked to read this finished book again: the first page shown
+    /// afterwards starts the re-read, as this session's first forward turn
+    /// would. A page at the book's end is no re-read and starts none.
+    pub fn reread(&mut self) {
+        self.waiting = Some(Waiting::Reread);
+    }
     /// The change for what reached the screen: `shown` the page on it,
     /// `last_main` the last main page, `id` the book's, `now` Unix seconds.
     pub fn presented(&mut self, shown: Option<&Page>, last_main: usize, id: &str, now: u64) -> Option<Status> {
@@ -74,6 +82,13 @@ impl ReadStatus {
                 self.turned_forward_onto(page.number, page.part + 1 >= page.parts, last_main, id, now)
             }
             Waiting::End => self.mark_finished(id, now),
+            Waiting::Reread => {
+                let page = shown?;
+                // Whatever turns came before, this page counts as the first
+                // one, so a page before the end starts the re-read.
+                self.turned_forward = false;
+                self.turned_forward_onto(page.number, page.part + 1 >= page.parts, last_main, id, now)
+            }
         }
     }
     /// A forward turn showed `page` (`last_part`: its last part). Onto the
@@ -228,5 +243,55 @@ mod tests {
         status.turned(true);
         assert_eq!(status.presented(Some(&page), 5, "book", 20), Some(Status::Resumed(20)));
         assert_eq!(status.presented(Some(&page), 5, "book", 21), None);
+    }
+
+    #[test]
+    fn read_again_starts_the_reread_on_the_next_page_shown() {
+        let saved = BookState { finished: true, status_at: 100, ..Default::default() };
+        // A turn before Read again doesn't stop the page shown from being the first.
+        let mut status = ReadStatus::opened(&saved);
+        status.turned(true);
+        assert_eq!(status.presented(Some(&page(4)), 4, "book", 150), None, "already finished");
+        status.reread();
+        assert_eq!(status.presented(Some(&page(0)), 4, "book", 200), Some(Status::Rereading));
+        assert!(status.rereading());
+        // The end of the book is no re-read.
+        let mut at_end = ReadStatus::opened(&saved);
+        at_end.reread();
+        assert_eq!(at_end.presented(Some(&page(4)), 4, "book", 200), None);
+        assert!(!at_end.rereading());
+        // No page shown: nothing changes, and the request is spent.
+        let mut none = ReadStatus::opened(&saved);
+        none.reread();
+        assert_eq!(none.presented(None, 4, "book", 200), None);
+        assert!(!none.rereading());
+        assert_eq!(none.presented(Some(&page(1)), 4, "book", 210), None);
+    }
+
+    /// A page with the given number, one part.
+    fn page(number: usize) -> Page {
+        Page {
+            generation: 1,
+            number,
+            part: 0,
+            parts: 1,
+            color: crate::gfx::ColorMode::Gray8,
+            pixels: vec![0; 1].into(),
+            position: crate::document::Position::default(),
+            progress: 0,
+            offset: None,
+            images: false,
+            panels: false,
+            grid: false,
+            part_at: None,
+            annotation_revision: 0,
+            contrast: 0,
+            hinting: Default::default(),
+            dark: false,
+            annotations: Vec::new(),
+            painted: Vec::new(),
+            links: Vec::new(),
+            image_rects: Vec::new(),
+        }
     }
 }

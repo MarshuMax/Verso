@@ -367,7 +367,13 @@ class ReaderViewModel(
         var firstFrameNanos: Long? = null
     }
 
-    private data class OpenRequest(val bookId: String, val screen: ReaderScreen, val start: String? = null)
+    private data class OpenRequest(
+        val bookId: String,
+        val screen: ReaderScreen,
+        val start: String? = null,
+        /** Read this finished book again from its beginning. */
+        val reread: Boolean = false,
+    )
 
     private data class PageTap(val zoneX: Float, val zoneY: Float, val pageX: Int, val pageY: Int)
 
@@ -552,6 +558,13 @@ class ReaderViewModel(
             core.statsEvents.collect { event ->
                 when (event) {
                     is StatsEvent.ThisRead -> onFinishRead(event)
+                    // A reset changed the open book's reading: the finish page's
+                    // figures are asked for again, so Back to it shows them gone.
+                    is StatsEvent.Reset -> if (event.error == null && _state.value.finish != null &&
+                        (event.bookId == null || event.bookId == bound?.bookId)
+                    ) {
+                        refreshFinishRead()
+                    }
                     // The stats thread died: no answer is coming, so the figures are left out.
                     StatsEvent.WorkerGone -> if (_state.value.finish?.readLoaded == false) {
                         setFinishRead(null, loaded = true)
@@ -584,13 +597,20 @@ class ReaderViewModel(
         appDark: Boolean = latestAppDark ?: false,
         /** A saved passage's start position: the book lands there, not at its saved place. */
         startPosition: String? = null,
+        /**
+         * Read this finished book again from its beginning: the reader opens
+         * (or goes back) to the first page, and the re-read is recorded once
+         * that page reaches the screen.
+         */
+        reread: Boolean = false,
     ) {
         latestScreen = screen
         latestAppDark = appDark
         if (_finishNotice.value?.bookId == bookId) _finishNotice.value = null
-        // Another book takes the finished one's place, so the finish page closes with it.
-        if (_state.value.finish != null && bound?.bookId != bookId) closeFinish()
-        val request = OpenRequest(bookId, screen, startPosition?.takeIf { it.isNotEmpty() })
+        // Another book takes the finished one's place, and a re-read leaves the
+        // finish page behind; either way the finish page closes with it.
+        if (_state.value.finish != null && (reread || bound?.bookId != bookId)) closeFinish()
+        val request = OpenRequest(bookId, screen, startPosition?.takeIf { it.isNotEmpty() }, reread)
         pendingOpen = request
         if (bound != null && bound?.bookId != bookId) {
             leavePlace()
@@ -645,6 +665,8 @@ class ReaderViewModel(
         val existing = core.reader.value
         if (existing != null && existing.bookId == request.bookId && !leaving) {
             request.start?.let { existing.jumpToPosition(it, ReaderJump.Passage) }
+            // Before binding: no page of this open is presented until then.
+            if (request.reread) existing.startReread()
             bindSession(existing)
             return
         }
@@ -661,8 +683,10 @@ class ReaderViewModel(
             when (result) {
                 is OpenReaderResult.Opened -> {
                     // Before binding: a jump asked for before the first page
-                    // wins, so the passage's page is the one announced.
+                    // wins, so the passage's page is the one announced, and a
+                    // re-read is armed before any page of it can be presented.
                     request.start?.let { result.session.jumpToPosition(it, ReaderJump.Passage) }
+                    if (request.reread) result.session.startReread()
                     bindSession(result.session, screen, appDark)
                     return
                 }
@@ -2382,6 +2406,31 @@ class ReaderViewModel(
             _state.update { state ->
                 val finish = state.finish ?: return@update state
                 state.copy(finish = finish.copy(next = next, nextLoaded = true))
+            }
+        }
+    }
+
+    /**
+     * Asks again for the open finish page's figures after a reset changed the
+     * book's reading. The page stays; the answer replaces its read.
+     */
+    private fun refreshFinishRead() {
+        val session = bound ?: return
+        if (_state.value.finish == null) return
+        val token = finishLoadToken
+        viewModelScope.launch {
+            val request = core.requestStatsThisRead(session.bookId)
+            if (bound !== session || token != finishLoadToken || _state.value.finish == null) return@launch
+            if (request == null) {
+                setFinishRead(null, loaded = true)
+                return@launch
+            }
+            finishReadRequest = request
+            val early = earlyFinishRead
+            earlyFinishRead = null
+            if (early != null && early.requestId == request) {
+                finishReadRequest = null
+                setFinishRead(early.read, loaded = true)
             }
         }
     }

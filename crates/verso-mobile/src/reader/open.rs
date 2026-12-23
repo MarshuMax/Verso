@@ -10,7 +10,7 @@ use verso_core::device;
 use verso_core::document::background::{BackgroundLayout, Event, Job as LayoutJob};
 use verso_core::document::thread::{Command, Reply, Worker};
 use verso_core::document::typography::TextShaping;
-use verso_core::document::{CreEngine, FontFace, Layout, Metadata, PageMap, Paths};
+use verso_core::document::{CreEngine, FontFace, Layout, Metadata, PageMap, Paths, Position};
 use verso_core::gfx::ColorMode;
 use verso_core::library::Book;
 use verso_core::library::format::BookFormat;
@@ -480,6 +480,7 @@ impl ReaderSession {
             anchor_progress: 0,
             stepping: false,
             forward: false,
+            reread_start: false,
             jump: 0,
             next_jump: 0,
             jump_destination: None,
@@ -542,8 +543,11 @@ impl Session {
         self.status = ReadStatus::opened(&saved);
         self.speed = ReadingSpeed::start(saved.reading_speed, seed);
         self.global_speed = seed.filter(ReadingSpeed::valid).unwrap_or_default();
-        self.anchor_progress = saved.raw_progress();
-        self.anchor = saved.position;
+        // Read again: a finished book opens at its beginning rather than the
+        // saved place, and the first page presented starts the re-read.
+        self.reread_start &= saved.finished;
+        self.anchor_progress = if self.reread_start { 0 } else { saved.raw_progress() };
+        self.anchor = if self.reread_start { Position::default() } else { saved.position };
         self.dictionary_set = saved.dictionary_set.clone();
         self.wikipedia_language = saved.wikipedia_language.clone();
         self.language.detected = saved.language;
@@ -563,7 +567,8 @@ impl Session {
             } else {
                 Some(self.applied.fixed_view.to_pdf_view(saved.pdf.as_ref(), false))
             };
-            if self.pdf.as_ref().is_some_and(|p| p.continuous)
+            if !self.reread_start
+                && self.pdf.as_ref().is_some_and(|p| p.continuous)
                 && let Some(offset) = saved.fixed_offset.filter(|o| o.valid())
             {
                 self.fixed_state.restore_saved_offset(offset);

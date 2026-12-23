@@ -244,6 +244,9 @@ struct Session {
     /// It was a forward turn, and its page hasn't been presented yet. Not for
     /// fixed pages, which have `FixedState::advance`.
     forward: bool,
+    /// Read again: the book opens (or goes) to its beginning, and the page
+    /// presented after that starts the re-read.
+    reread_start: bool,
     /// A `Command::Position` whose reply decides the target; 0 = none.
     jump: u64,
     next_jump: u64,
@@ -346,6 +349,13 @@ impl ReaderSession {
     /// when the book isn't finished or is closed (`Library::undo_finish`).
     pub fn undo_finish(&self) -> Result<bool, MobileError> {
         self.with("ReaderSession::undo_finish", |s| s.undo_finish(Moment::now().unix))
+    }
+
+    /// Reads this finished book again from its beginning: the book opens, or
+    /// goes back, to its first page, and the re-read is recorded once that
+    /// page reaches the screen. False when the session has ended.
+    pub fn start_reread(&self) -> Result<bool, MobileError> {
+        self.with("ReaderSession::start_reread", |s| s.start_reread())
     }
 
     /// The page a turn from the target would land on, once it is drawn.

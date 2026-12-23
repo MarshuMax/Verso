@@ -289,7 +289,7 @@ fun App(
                     val statsState by statsViewModel.state.collectAsState()
                     // The statistics sheets and notices are hosted at the App, so the goal
                     // editor opens from Settings as well as from the stats screen itself.
-                    val statsActions = remember(statsViewModel) {
+                    val statsActions = remember(statsViewModel, readerViewModel, viewport, dark) {
                         StatsActions(
                             onBack = statsViewModel::back,
                             onRetry = statsViewModel::refresh,
@@ -326,6 +326,15 @@ fun App(
                             onBookReset = statsViewModel::askBookReset,
                             onBookResetDismiss = statsViewModel::dismissBookReset,
                             onBookResetConfirm = statsViewModel::confirmBookReset,
+                            onBookReread = statsViewModel::askBookReread,
+                            onBookRereadDismiss = statsViewModel::dismissBookReread,
+                            onBookRereadConfirm = {
+                                val id = statsViewModel.state.value.bookPage?.book?.bookId
+                                statsViewModel.dismissBookReread()
+                                // The reader is what shows now; the page closes with it.
+                                statsViewModel.dismissBook()
+                                if (id != null) readerViewModel.open(id, viewport.screen, dark, reread = true)
+                            },
                             onMenu = statsViewModel::openMenu,
                             onEditGoal = statsViewModel::editGoal,
                             onInfo = statsViewModel::openInfo,
@@ -972,6 +981,10 @@ fun App(
                                                     ),
                                                 )
                                             },
+                                            onStatistics = {
+                                                val noted = libraryState.details?.book ?: detailsBook
+                                                statsViewModel.showBookById(noted.id, noted.title, noted.authors)
+                                            },
                                         )
                                     }
                                     Destination.Reader -> {
@@ -990,7 +1003,7 @@ fun App(
                                                     translation = translationState,
                                                 )
                                             }
-                                            val finishActions = remember(readerViewModel, selectTab, viewport, dark) {
+                                            val finishActions = remember(readerViewModel, statsViewModel, selectTab, viewport, dark) {
                                                 ReaderFinishActions(
                                                     onBack = readerViewModel::closeFinish,
                                                     onUndo = readerViewModel::undoFinish,
@@ -1003,6 +1016,17 @@ fun App(
                                                     onOpenLibrary = {
                                                         readerViewModel.leave()
                                                         selectTab(Tab.Library)
+                                                    },
+                                                    onStatistics = {
+                                                        val id = readerViewModel.openBookId
+                                                        if (id != null) {
+                                                            val layout = readerViewModel.state.value.layout
+                                                            statsViewModel.showBookById(
+                                                                id,
+                                                                layout?.title.orEmpty(),
+                                                                layout?.authors.orEmpty(),
+                                                            )
+                                                        }
                                                     },
                                                 )
                                             }

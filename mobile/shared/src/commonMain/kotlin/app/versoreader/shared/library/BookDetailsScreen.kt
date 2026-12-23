@@ -139,6 +139,8 @@ fun BookDetailsScreen(
     onMoreActions: (() -> Unit)? = null,
     /** Opens the book's saved passages in Notes. */
     onNotes: () -> Unit = {},
+    /** Opens the book's reading statistics page. */
+    onStatistics: () -> Unit = {},
 ) {
     var confirmDelete by rememberSaveable(book.id) { mutableStateOf(false) }
     var synopsisExpanded by rememberSaveable(book.id) { mutableStateOf(false) }
@@ -320,6 +322,7 @@ fun BookDetailsScreen(
                             )
                         }
                     }
+                    DetailsActionRow(label = tr("home-stats-title"), onClick = onStatistics)
                     DetailsNotesRow(count = details?.annotations ?: 0, onClick = onNotes)
                     if (details != null) {
                         val nameLabel = tr("book-details-name")
@@ -397,6 +400,19 @@ fun BookDetailsScreen(
 /** The row into the book's saved passages, with how many it has. */
 @Composable
 private fun DetailsNotesRow(count: Int, onClick: () -> Unit) {
+    DetailsActionRow(
+        label = if (count > 0) {
+            tr("book-details-notes-count", mapOf("count" to count.toString()))
+        } else {
+            tr("book-details-notes")
+        },
+        onClick = onClick,
+    )
+}
+
+/** A single-line row that opens another surface, with a chevron. */
+@Composable
+private fun DetailsActionRow(label: String, onClick: () -> Unit) {
     Row(
         modifier = Modifier.fillMaxWidth().heightIn(min = Layout.rowHeight(false))
             .clickable(role = Role.Button, onClick = onClick).padding(vertical = 6.dp),
@@ -404,11 +420,7 @@ private fun DetailsNotesRow(count: Int, onClick: () -> Unit) {
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Text(
-            text = if (count > 0) {
-                tr("book-details-notes-count", mapOf("count" to count.toString()))
-            } else {
-                tr("book-details-notes")
-            },
+            text = label,
             style = MaterialTheme.typography.bodyLarge,
             modifier = Modifier.weight(1f),
         )
