@@ -824,6 +824,7 @@ fn a_saved_file_reads_missing_and_invalid_keys_as_the_older_defaults() {
     let bad = paths.data.join("settings.json.bad");
     let pages = || {
         let s = SavedSettings::load(paths.clone()).get();
+        assert!(s.typography.book_line_spacing && !s.page_layout.text_to_footer);
         (s.typography.book_margins, s.page_numbers, s.hide_notes, s.volume_buttons, s.page_layout.margins)
     };
     let margins = |sides, top, bottom| verso_core::page_layout::Margins { sides, top, bottom };

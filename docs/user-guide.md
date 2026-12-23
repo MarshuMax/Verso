@@ -56,12 +56,12 @@ instead.
   permission or database error, run each one as
   `/var/local/kmc/bin/su -c "<command>"` instead.
 - **KPM without Wi-Fi:** this needs kTerm already installed, or SSH. Download
-  the `.kpkg` file from the release, such as `verso-0.6.2.kpkg`. Copy it over
+  the `.kpkg` file from the release, such as `verso-0.6.6.kpkg`. Copy it over
   USB to the top folder of the Kindle drive, next to the `documents` folder,
   not inside it. Keep its name exactly as it is; some browsers add `.gz` or
   `.tar` to it, so remove anything added. Eject the Kindle, open kTerm and run
   the command with the real file name, for example
-  `/var/local/kmc/bin/kpm install file:///mnt/us/verso-0.6.2.kpkg`.
+  `/var/local/kmc/bin/kpm install file:///mnt/us/verso-0.6.6.kpkg`.
 - **KUAL:** the same zip adds a KUAL entry. Open **KUAL → Verso → Start Verso**.
 
 **Copying from Windows to newer Kindles:** newer Kindles connect to a
@@ -300,9 +300,9 @@ on), including everything inside it. It defaults to that folder or group, or to
 matter: `di tim` finds *Đi tìm*, and `елка` finds *Ёлка*.
 
 The touch keyboard types in **English** by default. Verso also has **Deutsch**,
-**Dansk**, **Norsk**, **Svenska / Suomi** (one layout for Swedish and Finnish),
-**Русский**, **Українська**, **العربية** (Arabic) and **עברית** (Hebrew)
-layouts. Turn the ones you want on in
+**Español**, **Dansk**, **Norsk**, **Svenska / Suomi** (one layout for Swedish
+and Finnish), **Русский**, **Українська**, **العربية** (Arabic) and **עברית**
+(Hebrew) layouts. Turn the ones you want on in
 **Settings → Display → Interface → Keyboard layouts**. The globe key then
 switches between the layouts you turned on. The keyboard has Shift
 (double-tap it for Caps Lock), `123` and `ABC` to switch to symbols and back,
@@ -342,9 +342,9 @@ on a computer connected to the same network.
 Open **Settings → Library → Catalogs → Add catalogue**. Choose a **Preset**
 to fill in all or part of the address. For Calibre, enter the computer's
 address and the server's port followed by `/opds`, for example
-`http://192.168.1.20:8080/opds`. Keep Calibre's server running while you
-browse and download. For a server without a preset, choose **Other** and
-enter its full OPDS address.
+`http://192.168.1.20:8080/opds`. If you leave out `/opds`, Verso adds it.
+Keep Calibre's server running while you browse and download. For a
+server without a preset, choose **Other** and enter its full OPDS address.
 
 Give the catalogue a name and enter a username and password if the server
 requires them. Each field saves when you finish editing it. Tap **Test
@@ -487,7 +487,7 @@ opening. Amazon's AZW3, KFX and MOBI books aren't supported.
   or follow your tap zones.
 - **Page turn animation** (**Settings → Display**, off by default): when on,
   a page swipes in from the side as it turns. The setting is only on Kindles
-  with a MediaTek chip: Paperwhite 5 and 6, Colorsoft, Basic 4 and 5, and the
+  with a MediaTek chip: Paperwhite 5, 6 and 7, Colorsoft, Basic 4 and 5, and the
   Scribes. Page turns that flash, such as chapter starts, pages with pictures
   and the periodic full refresh, don't animate. In dark mode, some Kindles play
   the animation and others, such as the Paperwhite 6, turn the page without
@@ -513,7 +513,8 @@ opening. Amazon's AZW3, KFX and MOBI books aren't supported.
 - **Back pill:** after you jump somewhere (from Contents, Notes, the chapter
   arrows, the slider or a link), a `← Back to p. N` pill takes you back in one
   tap. It follows **Settings → Reading → Pages** and goes away once you
-  turn pages again.
+  turn pages again. To stay where you are and uncover the text under it, tap
+  the `×` at its right end.
 
 ### Top Drawer
 
@@ -659,7 +660,8 @@ a remote may disconnect for a moment when Wi-Fi turns off.
   on the bottom edge marks where to tap).
 - **Footnotes and links:** tapping a footnote marker opens the note in a
   **Note** sheet, with pages if it's long. The note's text is in your reading
-  font. With **Publisher font** it is in Literata. **Go to note** shows the full
+  font. With **Publisher font** it is in Literata. It is a little smaller than
+  the book's text, from 9 to 14 pt. **Go to note** shows the full
   passage in the book. Other links inside the book jump straight to their target, and
   the back pill brings you back.
 - **Image viewer:** long-press a diagram, illustration or inline SVG to open it
@@ -759,6 +761,12 @@ books reopen instantly.
     margins of their own on top of Verso's. While this is off, only the margins
     you set in **Layout** apply. Turn it on to add the book's margins. Margins
     the book puts on individual parts, such as quotations, stay either way.
+  - **Book line spacing** (on the Format tab, on by default): many books set a
+    line spacing of their own, and your **Line spacing** is applied on top of
+    it. The same percentage can then look different from book to book. Turn this
+    off to ignore the book's line spacing, so that your setting looks the same
+    in every book with the same font. In some books, a large first
+    letter at the start of a chapter may then sit too low.
 - **Page view**, for PDFs and comics: open it from the Reader Menu. Verso
   remembers it for each book.
   - **View:** *Page* fits the whole page on the screen. *Width* fills the
@@ -825,6 +833,14 @@ books reopen instantly.
     margin is the same in portrait and landscape, so in landscape a wider side
     margin gives shorter lines. PDFs and comics ignore text margins,
     leaving space only for enabled bars and the progress line.
+  - **Extend text to the footer** (off by default, below the margins) removes
+    the part of the bottom margin between the text and the progress line or
+    bottom bar. Some pages then fit one more line, which helps most with large
+    text. Whether a line fits depends on your font, size and line spacing.
+    Some books ask to keep the first or last line of a paragraph from standing
+    alone on a page, which can leave a gap one line tall. With the switch on,
+    Verso ignores that request and fills the gap. The switch does nothing when
+    both the bottom bar and a bottom progress line are off.
   - **Two pages in landscape** (off by default, beside the margins) lays out
     reflowable books as two pages side by side, like an open book. It works
     only when the screen is wide, so in portrait you still see one page.
@@ -1050,6 +1066,12 @@ with `⤢`. The small card stays at the bottom of the screen (on the right in
 landscape). To have it open away from the word you looked up instead, turn off
 **Dictionaries → Lookup card → Always at the bottom**.
 
+To change the size of the card's text, tap `Aa` in its header, then `−` or
+`+`. Verso uses the size you choose, from 7 to 32 pt, for every book. It applies
+to definitions, Wikipedia articles and translations. **Automatic**, the default,
+makes the text a little smaller than the book's, from 9 to 14 pt. The same
+setting is in **Dictionaries → Lookup card**.
+
 ### Wikipedia and Translate
 
 These tabs send the word or passage to Wikipedia or Google only when you open
@@ -1192,7 +1214,8 @@ The **Calibre** settings page has these options:
 - **Calibre address:** *Automatic* (the default) finds calibre on your
   network. Some routers block this. If Verso can't find calibre, type the
   address calibre shows in its **Connect/share** menu, such as
-  `192.168.1.20:9090`.
+  `192.168.1.20:9090`. The address of calibre's content server, which ends in
+  `/opds`, goes in [Catalogs](#catalogs) instead.
 - **Password:** if you set a password in calibre's wireless connection
   settings, type the same one here.
 - **Send books to:** the folder that new books go into. By default it's a
@@ -1353,8 +1376,8 @@ The **Sync options** page sets when the Automatic directions run:
 When another device has a newer position, Verso shows a card like
 *"Phone: p. 214 · 62% · 2 hours ago"*, with **Stay here**
 and **Go there**. An answer that arrives after you've turned the page, or after
-the Kindle wakes, shows as a small pill over the page instead, which goes away
-on the next turn. Verso never jumps on its own: **Go there** is the only thing
+the Kindle wakes, shows as a small pill over the page instead. It goes away on
+the next turn, or when you tap its `×`. Verso never jumps on its own: **Go there** is the only thing
 that moves you, and it leaves a way back.
 
 A newer position can be earlier in the book. If another device has a new
@@ -1400,7 +1423,8 @@ Things to know:
   on.
 - Readest saves the start of its own page, which often holds more text than the
   Kindle's. Verso therefore doesn't offer a place in Readest that is only up to
-  three pages behind yours.
+  three pages behind yours. A place just behind the one Verso sent last counts
+  as yours too, so it doesn't stop Verso from sending your position.
 - With **Send highlights** on, your highlights appear in Readest in yellow.
   Verso doesn't send their notes and colours, because Readest doesn't keep them.
   Removing a highlight in Verso removes it in Readest too, but a change to one

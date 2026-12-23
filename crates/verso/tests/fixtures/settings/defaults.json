@@ -12,7 +12,8 @@
     "alignment": "book",
     "hyphenate": true,
     "book_styles": true,
-    "book_margins": false
+    "book_margins": false,
+    "book_line_spacing": true
   },
   "page_layout": {
     "top": {
@@ -34,6 +35,7 @@
     "progress": "bottom",
     "chapter_marks": true,
     "two_pages": false,
+    "text_to_footer": false,
     "margins": {
       "sides": 3,
       "top": 2,
@@ -79,6 +81,7 @@
   "skip_hidden": false,
   "dictionary_expanded": true,
   "dictionary_at_bottom": true,
+  "dictionary_size_pt": null,
   "translate_language": null,
   "auto_brightness": false,
   "translate_provider": "google",

@@ -237,6 +237,7 @@ impl Reader {
                     &note,
                     target,
                     font,
+                    self.settings.typography.companion_pt(),
                     cx.theme,
                     self.screen,
                     marker,

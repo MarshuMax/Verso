@@ -96,7 +96,8 @@ impl Reader {
         // A preview sits at or just before the real page: nothing of it is
         // handed over or sent, as `lifecycle::save` saves nothing of it.
         let preview = self.bars.pages_stale;
-        let due = self.sync.triggers.presented(&page.position, preview, &self.settings.progress_sync, now);
+        let stopped = self.send_stopped();
+        let due = self.sync.triggers.presented(&page.position, preview, &self.settings.progress_sync, now, stopped);
         let battery = self.bars.battery;
         if let Some(trigger) = due.pull {
             let job = Job::Pull { book: book.clone(), generation: self.bars.opened, trigger, battery };
@@ -127,7 +128,8 @@ impl Reader {
     /// takes it; the book reopens on it as already sent.
     pub(super) fn sync_quit(&mut self) {
         let (Some(book), Some(page)) = (&self.sync.book, &self.shown) else { return };
-        if self.sync.triggers.push(&page.position) {
+        let stopped = self.send_stopped();
+        if self.sync.triggers.push(&page.position, stopped) {
             self.store.sync().send(Job::Queue { book: book.clone(), local: local(page) });
         }
     }
@@ -152,7 +154,8 @@ impl Reader {
     /// true when a push was sent.
     pub(super) fn queue_sync(&mut self, trigger: Trigger) -> bool {
         let (Some(_), Some(page)) = (&self.sync.book, &self.shown) else { return false };
-        if !self.sync.triggers.push(&page.position) {
+        let stopped = self.send_stopped();
+        if !self.sync.triggers.push(&page.position, stopped) {
             return false;
         }
         self.send_push(trigger);
@@ -164,6 +167,11 @@ impl Reader {
         let (Some(book), Some(page)) = (&self.sync.book, &self.shown) else { return };
         let job = Job::Push { book: book.clone(), local: local(page), trigger, battery: self.bars.battery };
         self.store.sync().send(job);
+    }
+
+    /// A newer record stopped the open book's last send.
+    fn send_stopped(&self) -> bool {
+        self.sync.book.as_ref().is_some_and(|book| self.store.sync().stopped(&book.id))
     }
 
     /// The Kindle woke: a pull goes with the next page shown.
@@ -215,6 +223,7 @@ impl Reader {
     /// `books/<id>.json`.
     pub(super) fn record_sync_seen(&mut self, remote: &Remote) {
         let seen = Seen::of(remote);
+        self.sync.triggers.offer_dealt_with();
         if let Some(book) = &mut self.sync.book {
             book.seen = Some(seen.clone());
             self.store.sync().set_open(book.clone(), self.bars.opened);

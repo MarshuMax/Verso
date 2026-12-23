@@ -272,6 +272,55 @@ fn an_offer_goes_once_answered_and_comes_back_when_only_left() {
     }
 }
 
+/// A page whose send a newer record refused goes out when the reader leaves
+/// after staying on it over the offer, laid out anew in between or not. After
+/// going to the record nothing does.
+#[test]
+fn staying_over_the_offer_sends_the_refused_page() {
+    for (case, relaid, stays) in
+        [("stay", false, true), ("stay, laid out anew", true, true), ("go there", false, false)]
+    {
+        let world = world(SyncServer::BookOrbit, false);
+        *world.record.lock_unpoisoned() = None;
+        let session = world.shelf.open(BOOK);
+        let (_, page) = laid_out(&session);
+        assert!(present(&session, &page));
+        world.idle();
+        turned(&session, page.page);
+        *world.record.lock_unpoisoned() = percent(0.9);
+        world.asked();
+        session.background().unwrap();
+        assert!(!world.asked().contains(&"PUT".to_owned()), "{case}: refused");
+        session.foreground(true).unwrap();
+        world.idle();
+        assert!(told(&session).is_some(), "{case}");
+        if relaid {
+            session.resize(ReaderScreen { width: 600, height: 400, dpi: 160, header_outside: false }).unwrap();
+            let (_, page) = laid_out(&session);
+            assert!(present(&session, &page));
+            settled(&session);
+        }
+        if stays {
+            assert!(session.dismiss_sync_offer().unwrap(), "{case}");
+        } else {
+            assert!(session.accept_sync_offer().unwrap());
+            let events = wait(&session, |event| matches!(event, ReaderEvent::Page { page } if page.page > 2));
+            let there = events.into_iter().find_map(|event| match event {
+                ReaderEvent::Page { page } if page.page > 2 => Some(page),
+                _ => None,
+            });
+            assert!(present(&session, &there.unwrap()));
+        }
+        world.asked();
+        session.background().unwrap();
+        assert_eq!(world.asked().contains(&"PUT".to_owned()), stays, "{case}");
+        session.foreground(true).unwrap();
+        session.close_book().unwrap();
+        closed(&session);
+        assert!(!world.asked().contains(&"PUT".to_owned()), "{case}: once");
+    }
+}
+
 #[test]
 fn a_reply_does_nothing_once_its_login_is_gone() {
     type Change = fn(&World);

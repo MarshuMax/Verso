@@ -1,7 +1,8 @@
 //! The position read last wins: `verso-sync`'s rules where the app's host asks
 //! for them (`Host::newest_wins`, the phone). Nothing here runs elsewhere.
 //!
-//! - A record that is new to the reader (`super::super::fresh`) is weighed
+//! - A record that is new to the reader (`super::super::fresh`; Readest's copy
+//!   of our own position never is, `Worker::pushed`) is weighed
 //!   against what was read here ([`Standing`]). An earlier page counts as much
 //!   as a later one: only the time matters. One read before what is still to
 //!   send here is dropped, and ours goes over it. One left certainly later is
@@ -137,13 +138,13 @@ impl Worker {
     /// The reader answered `remote` since the start, saved in
     /// `books/<id>.json` or not yet.
     pub(super) fn settled_here(&self, id: &str, remote: &Remote) -> bool {
-        let pushed = self.state.pushed_for(id, Some(remote));
-        self.hooks.newest && !fresh(remote, &self.state.device_id, self.settled.get(id), pushed)
+        self.hooks.newest
+            && !fresh(remote, &self.state.device_id, self.settled.get(id), self.pushed(id, Some(remote), None))
     }
 
     /// Whether the reader hasn't dealt with `remote` yet.
     fn unanswered(&self, id: &str, remote: &Remote, seen: Option<&Seen>) -> bool {
-        let pushed = self.state.pushed_for(id, Some(remote));
+        let pushed = self.pushed(id, Some(remote), None);
         let stored = (self.hooks.seen)(id);
         [seen, stored.as_ref(), self.settled.get(id)]
             .into_iter()
@@ -222,6 +223,7 @@ impl Worker {
             return;
         }
         self.state.pending.insert(book.id.clone(), local);
+        lock(&self.shared).stopped.remove(&book.id);
         if config.has_login() && config.login().fingerprint() == self.state.login {
             self.weigh_again(config, &book.id);
         }
@@ -245,6 +247,10 @@ impl Worker {
             return;
         }
         self.settled.insert(id.clone(), seen);
+        if taken {
+            // The page that was refused is given up.
+            lock(&self.shared).stopped.remove(&id);
+        }
         let answered = self.state.refused.get(&id).is_some_and(|kept| !self.unanswered(&id, kept, None));
         if answered {
             self.state.refused.remove(&id);

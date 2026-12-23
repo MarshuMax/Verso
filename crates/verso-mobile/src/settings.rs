@@ -1100,6 +1100,7 @@ fn phone_page_layout() -> PageLayout {
         progress: ProgressLine::Bottom,
         chapter_marks: false,
         two_pages: false,
+        text_to_footer: false,
         margins: Margins { sides: 7, top: 7, bottom: 7 },
         standalone_line: true,
     }

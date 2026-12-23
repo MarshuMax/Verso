@@ -21,7 +21,7 @@ use super::http::{Body, Response};
 use super::upload::{ActivitySink, err, read_json, restart_first};
 use super::{Activity, SettingChange};
 use crate::app_store::Store;
-use verso_core::opds::presets::{PRESETS, new_catalog_id};
+use verso_core::opds::presets::{PRESETS, complete_address, new_catalog_id};
 use verso_core::store::{Catalog, MAX_CATALOG_FIELD_BYTES, MAX_CATALOG_URL_BYTES, MAX_CATALOGS};
 use verso_core::sync::config::{AddressError, parse_address};
 
@@ -130,13 +130,16 @@ impl Catalogs {
                 unknown = true;
                 return;
             }
+            let preset =
+                update.preset.clone().or_else(|| existing.map(|i| catalogs[i].preset.clone())).unwrap_or_default();
             // A different server must not receive the saved password. The
             // closure can't stop the write either, so this too leaves the
-            // list untouched and answers below.
+            // list untouched and answers below. Both addresses are compared
+            // completed, so one saved before that was done still matches.
             if let (Some(index), Some(url)) = (existing, &url)
                 && password.is_none()
                 && !url.is_empty()
-                && *url != catalogs[index].url
+                && complete_address(&preset, url) != complete_address(&preset, &catalogs[index].url)
                 && !catalogs[index].password.is_empty()
             {
                 needs_password = true;
@@ -161,9 +164,8 @@ impl Catalogs {
             if let Some(password) = &password {
                 catalog.password = password.clone();
             }
-            if let Some(preset) = &update.preset {
-                catalog.preset = preset.clone();
-            }
+            catalog.url = complete_address(&preset, &catalog.url);
+            catalog.preset = preset;
         });
         if unknown {
             return err(404, &l10n.t("catalog-web-not-found"));
@@ -432,8 +434,11 @@ pub(super) mod tests {
         let moved = json!({ "id": id, "url": "http://192.168.1.51/opds", "password": "hunter3" });
         assert_eq!(env.put("/api/catalogs", moved).0, 200);
         assert_eq!(env.store.catalogs()[0].password, "hunter3");
-        let same = json!({ "id": id, "url": "http://192.168.1.51/opds", "name": "Work" });
-        assert_eq!(env.put("/api/catalogs", same).0, 200, "an unchanged address needs no password");
+        for same in ["http://192.168.1.51/opds", "http://192.168.1.51"] {
+            let same = json!({ "id": id, "url": same, "name": "Work" });
+            assert_eq!(env.put("/api/catalogs", same).0, 200, "an unchanged address needs no password");
+            assert_eq!(env.store.catalogs()[0].url, "http://192.168.1.51/opds", "Calibre's path is added");
+        }
 
         // A broken body changes nothing — not even the counter.
         let saves = env.store.catalog_saves();

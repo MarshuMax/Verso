@@ -7,8 +7,10 @@
 //!
 //! - **Sends.** Opening, returning and reconnecting check. Leaving the app,
 //!   closing and every few minutes of reading send the page once the reader
-//!   moved. A page only looked at, or moved by a new layout, isn't sent. The
-//!   jobs go out with sync off too: the service keeps what it can send later.
+//!   moved. A page only looked at, or moved by a new layout, isn't sent. One
+//!   whose send a newer record refused goes again once the reader stayed over
+//!   that offer. The jobs go out with sync off too: the service keeps what it
+//!   can send later.
 //! - **Forms.** A record found while nothing was touched since the book opened
 //!   or the app came back is a card, later a pill. With automatic moves on,
 //!   the reader goes there by itself within [`IN_TIME`] if the service calls
@@ -155,7 +157,7 @@ impl Session {
             self.sync.read_at = if book.last_read > 0 { book.last_read } else { at.unix };
         } else if new && landed && self.sync.landing.is_some() {
             // The server has this place: it isn't sent back.
-            self.sync.triggers.push(&page.position);
+            self.sync.triggers.on_server(&page.position);
             self.sync.moved = false;
             self.sync.read_at = at.unix;
             let remote = self.sync.landing.take().expect("just checked");
@@ -163,7 +165,7 @@ impl Session {
         } else if new && relaid {
             // The same place in another layout.
             if !self.sync.moved {
-                self.sync.triggers.push(&page.position);
+                self.sync.triggers.laid_out_again(&page.position);
             }
         } else if new {
             self.sync.moved = true;
@@ -187,7 +189,8 @@ impl Session {
             }
         }
         let config = self.settings.config().get();
-        let due = self.sync.triggers.presented(&page.position, false, &config.progress_sync, at.mono);
+        let stopped = self.send_stopped();
+        let due = self.sync.triggers.presented(&page.position, false, &config.progress_sync, at.mono, stopped);
         if let Some(trigger) = due.pull {
             self.sync_pull(trigger);
         }
@@ -225,10 +228,17 @@ impl Session {
         self.store.sync().send(Job::Push { book, local, trigger, battery: None });
     }
 
-    /// The page to send now, when the reader moved to it.
+    /// The page to send now, when the reader moved to it or stayed on it over
+    /// the record that refused it.
     fn page_due(&mut self) -> bool {
         let Some(page) = self.shown.clone() else { return false };
-        self.sync.moved && self.sync.triggers.push(&page.position)
+        let stopped = self.send_stopped();
+        (self.sync.moved || self.sync.triggers.resends(stopped)) && self.sync.triggers.push(&page.position, stopped)
+    }
+
+    /// A newer record stopped the open book's last send.
+    fn send_stopped(&self) -> bool {
+        self.sync.book.as_ref().is_some_and(|book| self.store.sync().stopped(&book.id))
     }
 
     /// The app leaves the screen, or the book closes: the page goes if the
@@ -494,6 +504,9 @@ impl Session {
         let seen = Seen::of(remote);
         let Some(book) = &mut self.sync.book else { return };
         book.seen = Some(seen.clone());
+        if !taken {
+            self.sync.triggers.offer_dealt_with();
+        }
         let service = self.store.sync();
         if self.sync.login.is_some() {
             service.set_open(book.clone(), self.opened);
