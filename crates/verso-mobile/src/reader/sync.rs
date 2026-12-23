@@ -535,7 +535,7 @@ impl Session {
             Some(ReaderSyncOffer {
                 form,
                 device: found.remote.device.clone(),
-                left_at: found.remote.timestamp,
+                left_at: found.remote.time().unwrap_or(0),
                 progress: self.share_of_page(page),
                 label: self.page_numbering().point_label(page, found.offset),
                 from_label,

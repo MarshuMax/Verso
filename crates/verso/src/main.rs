@@ -359,6 +359,7 @@ fn run() -> Result<i32> {
     let platform_us = started.elapsed().as_micros();
     // One Store for every screen, so they share preferences and the dictionary service.
     let store = platform::storage::open_store();
+    store.replace_old_fonts(|| verso_core::document::Paths::for_device(&platform::storage::core_paths()).font_dirs);
     let settings = store.settings();
     platform.set_dark_refresh(settings.dark_refresh());
     let model = platform.model();

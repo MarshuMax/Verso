@@ -247,7 +247,8 @@ pub struct SyncOffer {
     pub progress: Option<f64>,
     /// The device's name as the server has it; may be empty.
     pub device: String,
-    /// Unix seconds, by the server's clock. Only for showing: whether it is
+    /// Unix seconds, by the server's clock; 0 when it gave no time (Komga).
+    /// Only for showing: whether it is
     /// later than what was read here is `newest`.
     pub left_at: u64,
     /// Certainly left after everything read here, so an app that may move by
@@ -261,7 +262,7 @@ impl SyncOffer {
             book_id,
             progress: remote.percent,
             device: remote.device.clone(),
-            left_at: remote.timestamp,
+            left_at: remote.time().unwrap_or(0),
             newest: remote.newest,
         }
     }

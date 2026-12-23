@@ -1302,7 +1302,8 @@ Below them are the **Server** page, the **Sync options** page and **Sync now**.
 **Sync now** sends your place in the open book, sends any other positions that
 haven't been sent yet, and checks the open book. If the server's record for one
 book can't be read, that book is skipped and tried again next time, and the
-others are still sent. The same happens when the server accepts a book's first
+others are still sent. The same happens when the server answers 409 for a book,
+as Komga does when its library holds two copies of it, and when the server accepts a book's first
 position but then has no record of it. This usually means the address or
 username isn't the account you look at elsewhere, and the line under **Sync
 now** says so. If the server keeps none of the books Verso sends, automatic
@@ -1331,6 +1332,10 @@ On the **Server** page:
   With *Other*, **Test connection** says *"The address answered, but not as a
   sync server"*, because Verso reaches BookOrbit's website instead of its sync
   service.
+  For Komga, choose *Other* and enter your Komga address with `/koreader` at
+  the end. The username is an API key from your Komga account, and the password
+  can be anything. In Komga, the library needs its option to compute hashes for
+  KOReader turned on (see *Syncing with Komga* below).
   Enter the address the server finally answers at. If the server sends Verso
   on to another address, for example from `http://` to `https://` or to the
   same address with a slash at the end, **Test connection** and **Sync now**
@@ -1422,6 +1427,15 @@ positions. After you switch to another server or account, the first
 **Sync now** sends all your books again. If another device read further in a
 book on the new account, Verso offers that position instead of sending over
 it.
+
+### Syncing with Komga
+
+Things to know:
+
+- Komga remembers only the chapter in an EPUB, not the page. **Go there** takes
+  you to the start of the chapter the other device was in. PDFs and comics sync
+  to the page.
+- Komga doesn't say when a position was saved, so the card shows no time.
 
 ### Syncing with Readest
 
@@ -1579,7 +1593,7 @@ and lists optional extras that updates then keep up to date:
 
 - Russian word forms
 - serif fonts: Charis, Source Serif 4, EB Garamond and Libron
-- Atkinson Hyperlegible
+- Atkinson Hyperlegible Next
 - **Scripts** fonts for Thai, Armenian, Georgian, Khmer, Myanmar, Ethiopic,
   Sinhala, Gurmukhi and Odia. Arabic, Hebrew, Indic and CJK text already uses
   the Kindle's own fonts, in the interface, the lookup card and books.
@@ -1659,7 +1673,7 @@ Two pages are worth a note:
   file comes back. Thin fonts can be hard to read at small sizes on e-ink.
 - **Language** (in Display → Interface) sets the language of Verso's menus,
   buttons and messages: English, Russian, Catalan, Brazilian Portuguese,
-  European Portuguese, Bulgarian, Spanish or French. The change applies at once, with one full
+  European Portuguese, Bulgarian, Spanish, French or Turkish. The change applies at once, with one full
   refresh. Text that isn't translated yet shows in English. Choosing a
   language also adds its keyboard layout, when Verso has one.
 - **Advanced → Background prelayout** lets Verso prepare books you’re likely

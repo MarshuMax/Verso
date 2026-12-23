@@ -850,7 +850,7 @@ pub struct ReaderSyncOffer {
     pub form: SyncOfferForm,
     /// The device's name as the server has it; may be empty.
     pub device: String,
-    /// Unix seconds, by the server's clock.
+    /// Unix seconds, by the server's clock; 0 when it gave no time.
     pub left_at: u64,
     /// Where its page is in the book, in basis points of its main pages.
     pub progress: u32,

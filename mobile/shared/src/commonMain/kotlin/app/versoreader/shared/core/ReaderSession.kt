@@ -468,7 +468,7 @@ data class ReaderSyncOffer(
     val form: SyncOfferForm,
     /** May be empty. */
     val device: String,
-    /** Unix seconds by the server's clock. */
+    /** Unix seconds by the server's clock; 0 when it gave no time. */
     val leftAt: Long,
     /** Where its page is in the book, in basis points. */
     val progress: Int,

@@ -187,8 +187,9 @@ internal fun SyncOfferHost(
     if (offer != null) held = offer
     val strings = LocalStrings.current
     // Say the offer once when it appears, without stopping at a missing label.
+    // Its progress tells two apart from a server that gives no times.
     var announcement by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(offer?.form, offer?.device, offer?.leftAt, offer?.fromLabel) {
+    LaunchedEffect(offer?.form, offer?.device, offer?.leftAt, offer?.progress, offer?.fromLabel) {
         if (offer == null) {
             announcement = null
             return@LaunchedEffect

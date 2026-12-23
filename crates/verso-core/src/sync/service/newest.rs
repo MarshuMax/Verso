@@ -15,7 +15,9 @@
 //!   answer to our last push showed. Without it, or within [`MARGIN`], the
 //!   order is unknown. Reading that was never queued (sync was off, another
 //!   login was used) is known only from `Book::last_read`: it stops a move and
-//!   never wins.
+//!   never wins. A record the server gives no time for (Komga) has only a
+//!   number (`Remote::number`), which says nothing here: its order is unknown,
+//!   and a push answered without a time compares no clocks.
 //! - Every new record, wherever a check found it, is kept in `State::refused`
 //!   until the reader answers it (`Job::Settled`), it is read past here, or the
 //!   server has another. That list belongs to the login (server, account and
@@ -77,7 +79,7 @@ fn is_reset(preset: Preset, remote: &Remote) -> bool {
 impl Worker {
     /// `last_read` is `Book::last_read`, for reading that was never queued.
     fn standing(&self, config: &Config, id: &str, remote: &Remote, last_read: u64) -> Standing {
-        if !config.preset.stamps_arrivals() || is_reset(config.preset, remote) {
+        if !config.preset.stamps_arrivals() || remote.undated || is_reset(config.preset, remote) {
             return Standing::Unknown;
         }
         let ours = |time: u64| i64::try_from(time).ok();
@@ -140,6 +142,20 @@ impl Worker {
     pub(super) fn settled_here(&self, id: &str, remote: &Remote) -> bool {
         self.hooks.newest
             && !fresh(remote, &self.state.device_id, self.settled.get(id), self.pushed(id, Some(remote), None))
+    }
+
+    /// What an undated record or send of book `id` is numbered after
+    /// (`Worker::number`): the newest of `seen`, the answer in
+    /// `books/<id>.json` and one not saved there yet. After an older one, the
+    /// number would be one already answered, and a new record would be dropped.
+    /// Elsewhere it is `seen`.
+    pub(super) fn newest_seen(&self, id: &str, seen: Option<&Seen>) -> Option<Seen> {
+        if !self.hooks.newest {
+            return seen.cloned();
+        }
+        let stored = (self.hooks.seen)(id);
+        let known = [seen, stored.as_ref(), self.settled.get(id)];
+        known.into_iter().flatten().max_by_key(|seen| seen.timestamp).cloned()
     }
 
     /// Whether the reader hasn't dealt with `remote` yet.
@@ -346,8 +362,9 @@ impl Worker {
         // The open book has its own check, which knows what its reader saw.
         let open = lock(&self.shared).open.as_ref().is_some_and(|(open, _)| open.id == book.id);
         match if open { Ok(()) } else { self.check_book(&config, &book) } {
-            // One book's record says nothing about the others.
-            Ok(()) | Err(SyncError::Unreadable) => self.round = Some(round),
+            // One book's record says nothing about the others, nor does a
+            // 409 (two copies of it on Komga).
+            Ok(()) | Err(SyncError::Unreadable | SyncError::Status(409)) => self.round = Some(round),
             Err(e) => {
                 // The next reconnect or return needn't wait.
                 self.last_round = None;
@@ -369,6 +386,8 @@ impl Worker {
         let remote = remote
             .filter(|remote| remote.position.as_ref() != Some(&book.local.position))
             .map(|remote| remote.read_under(config.matching, &key, &config.login().fingerprint()));
+        let pushed = self.pushed(&book.id, remote.as_ref(), None);
+        let remote = remote.map(|remote| self.number(&book.id, remote, None, pushed));
         self.weigh(config, &book.id, remote, None, book.local.at);
         Ok(())
     }

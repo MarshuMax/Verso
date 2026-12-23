@@ -94,7 +94,7 @@ data class SyncOffer(
     val progress: Double?,
     /** May be empty. */
     val device: String,
-    /** Unix seconds by the server's clock, only for showing. */
+    /** Unix seconds by the server's clock, only for showing; 0 when it gave no time. */
     val leftAt: Long,
     /** Certainly left after everything read here: only then may the app move by itself. */
     val newest: Boolean,

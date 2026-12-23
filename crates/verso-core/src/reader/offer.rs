@@ -7,6 +7,7 @@
 //! reader is still on the page the book opened at; one on the same page (or
 //! just behind it, from Readest: `sync::elsewhere`) is recorded silently.
 //! `Check` is the state machine; each app shows the offer and records it.
+use crate::clock::LocalDateTime;
 use crate::document::Position;
 use crate::document::thread::LocateRequest;
 use crate::koreader::{OnOpen, Progress, Seen};
@@ -22,11 +23,19 @@ pub enum Source {
 }
 impl Source {
     /// When it was saved, Unix seconds: the sidecar's modified time, or the
-    /// server's timestamp.
+    /// server's timestamp. An undated record's number is far below any time,
+    /// so KOReader's position goes first and the server's comes up next open.
     pub fn at(&self) -> u64 {
         match self {
             Source::Koreader(p) => p.modified,
             Source::Server(r, _) => r.timestamp,
+        }
+    }
+    /// [`Self::at`] as the card shows it: None for an undated record.
+    pub fn shown_at(&self) -> Option<LocalDateTime> {
+        match self {
+            Source::Koreader(p) => LocalDateTime::at(p.modified),
+            Source::Server(r, _) => r.time().and_then(LocalDateTime::at),
         }
     }
     pub fn position(&self) -> Option<&Position> {

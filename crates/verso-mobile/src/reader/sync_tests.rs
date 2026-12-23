@@ -193,6 +193,17 @@ fn a_newer_position_moves_asks_or_only_shows_by_when_it_arrives() {
 }
 
 #[test]
+fn a_position_without_a_time_asks_and_shows_none() {
+    let world = world(SyncServer::BookOrbit, true);
+    let undated = r#"{"percentage": 0.5, "device": "Kindle", "device_id": "OTHER"}"#;
+    *world.record.lock_unpoisoned() = Some(undated.into());
+    let (session, _, gate) = world.opened();
+    world.answers(&gate);
+    let offer = told(&session).unwrap();
+    assert_eq!((offer.form, offer.left_at), (SyncOfferForm::Card, 0));
+}
+
+#[test]
 fn an_automatic_move_keeps_the_way_back_and_never_finishes_or_sends() {
     let world = world(SyncServer::BookOrbit, true);
     *world.record.lock_unpoisoned() = percent(1.0);

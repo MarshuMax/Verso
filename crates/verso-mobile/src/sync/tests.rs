@@ -202,6 +202,8 @@ fn a_check_of_the_books_being_read_offers_what_it_finds() {
         newest: false,
     };
     assert_eq!(offers, [offer]);
+    let undated = verso_core::sync::Remote { timestamp: 3, undated: true, ..Default::default() };
+    assert_eq!(SyncOffer::of("a".into(), &undated).left_at, 0, "its number is no time");
     bench.changed(bench.sync.set_on(false));
     assert_eq!(bench.sync.offers().unwrap(), []);
 }

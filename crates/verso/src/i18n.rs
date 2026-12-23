@@ -74,6 +74,12 @@ impl L10n {
         self.0.name()
     }
 
+    /// `text` in capitals, for labels drawn that way: Turkish writes a
+    /// dotted «İ» for «i».
+    pub fn upper(self, text: &str) -> String {
+        if self.code() == "tr" { text.replace('i', "İ").to_uppercase() } else { text.to_uppercase() }
+    }
+
     /// Formats a message with no arguments, borrowing `'static` text when literal
     /// and falling back to English when a key is absent or invalid in `self`.
     pub fn t(self, id: &str) -> Cow<'static, str> {
@@ -133,6 +139,13 @@ mod tests {
         assert_eq!(normalize_code("unknown"), "en");
         for &l in all {
             assert_eq!(l.name(), l.t("locale-name"), "{}: build.rs name differs from the message", l.code());
+        }
+    }
+
+    #[test]
+    fn turkish_capitals_keep_the_dot() {
+        for (code, want) in [("en", "KIRIK IÇIN"), ("tr", "KIRIK İÇİN")] {
+            assert_eq!(locale(code).upper("Kırık için"), want, "{code}");
         }
     }
 

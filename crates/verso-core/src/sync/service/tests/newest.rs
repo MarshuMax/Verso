@@ -215,12 +215,14 @@ fn ten_changed_books_are_found_in_one_round_and_kept_for_offline() {
     for id in ids.iter().chain(&["done", "same"]) {
         t.kindle(&format!("{id}.epub"), 0);
     }
-    // One that can't be read says nothing about the others.
+    // One that can't be read, or that the server holds twice, says nothing
+    // about the others.
     lock(&t.fake.pull_errors).insert("b4.epub".into(), SyncError::Unreadable);
+    lock(&t.fake.pull_errors).insert("b5.epub".into(), SyncError::Status(409));
     t.check_books();
     assert_eq!(t.gets(), 11, "the finished book isn't asked about");
     let found: Vec<String> = t.offers().into_iter().map(|(id, _)| id).collect();
-    assert_eq!(found, ["b0", "b1", "b2", "b3", "b5", "b6", "b7", "b8", "b9"], "nor is one already there offered");
+    assert_eq!(found, ["b0", "b1", "b2", "b3", "b6", "b7", "b8", "b9"], "nor is one already there offered");
     assert!(t.service.take_replies().is_empty(), "nothing asks until a book opens");
     t.check_books();
     assert_eq!(t.gets(), 11, "not again right away");
@@ -241,6 +243,75 @@ fn ten_changed_books_are_found_in_one_round_and_kept_for_offline() {
     assert_eq!(t.gets(), 11 + 1 + 11);
     assert!(!t.offers().iter().any(|(id, _)| id == "b0"));
     assert_eq!(pulled(&t, &b0), None, "the same record again");
+}
+
+/// Komga gives no times. Each move of the other device is offered until it is
+/// answered, wherever the answer is, and again for another account.
+#[test]
+fn a_round_finds_every_move_on_a_server_without_times() {
+    for saved in [true, false] {
+        let t = phone(Preset::Other);
+        *lock(&t.fake.undated) = true;
+        // *Sync now* starts a round each time. The first queues every book.
+        *lock(&t.opened) = Some(Vec::new());
+        assert_eq!(t.sync_now(), Ok(()));
+        t.reading(&["b"]);
+        let offered = || {
+            let _ = t.sync_now();
+            let config = lock(&t.config).clone();
+            t.service.offers(&config).pop().map(|(_, remote)| remote)
+        };
+        let mut last = 0;
+        for place in ["/body/p[8]", "/body/p[9]", "/body/p[8]"] {
+            t.kindle("b.epub", 0);
+            lock(&t.fake.records).get_mut("b.epub").unwrap().position = Some(Position(place.into()));
+            let found = offered().unwrap_or_else(|| panic!("saved={saved}: moved to {place}"));
+            assert_eq!(found.position, Some(Position(place.into())));
+            assert_eq!((found.newest, found.time()), (false, None));
+            assert_eq!(offered().as_ref(), Some(&found), "saved={saved}: kept until it is answered");
+            last = found.timestamp;
+            let seen = Seen::of(&found);
+            if saved {
+                *lock(&t.stored) = Some(seen);
+            } else {
+                t.service.send(Job::Settled { book: "b".into(), seen, taken: false });
+            }
+            assert_eq!(offered(), None, "saved={saved}: answered at {place}");
+        }
+        lock(&t.config).username = "someone".into();
+        assert!(offered().is_some_and(|found| found.timestamp > last), "saved={saved}: another account's record");
+    }
+}
+
+/// An undated record's number is no time, even where the server stamps what
+/// arrives: it teaches no clock, wins no order and loses none.
+#[test]
+fn a_number_is_never_compared_as_a_time() {
+    let t = phone(Preset::Koreader);
+    *lock(&t.fake.undated) = true;
+    t.push("/body/p[1]");
+    assert_eq!((t.state().pushed.contains_key("a"), t.state().clock), (true, None));
+    t.kindle("a.epub", 0);
+    assert_eq!(pulled(&t, &t.book), Some(false), "nothing was read here since, and still no move");
+
+    // The clocks were compared before: a page read here doesn't go over it.
+    let t = phone(Preset::Koreader);
+    t.sent();
+    assert!(t.state().clock.is_some());
+    *lock(&t.fake.undated) = true;
+    let kept = || lock(&t.fake.records)["a.epub"].device_id == "OTHER";
+    t.kindle("a.epub", 0);
+    t.queue(0);
+    t.flush();
+    assert!(kept());
+    // Nor over the next one, though the answer to this one isn't saved yet.
+    let config = lock(&t.config).clone();
+    let seen = Seen::of(&t.service.offers(&config)[0].1);
+    t.service.send(Job::Settled { book: "a".into(), seen, taken: false });
+    lock(&t.fake.records).get_mut("a.epub").unwrap().position = Some(Position("/body/p[8]".into()));
+    t.queue(0);
+    t.flush();
+    assert!(kept() && t.offers() == [("a".to_owned(), false)]);
 }
 
 #[test]
