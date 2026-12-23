@@ -137,6 +137,8 @@ data class ScrollSpot(val index: Int, val offset: Int, val token: Long)
 /** A period whose books the Books tab shows, from Most read's See all. */
 data class StatsScope(val span: StatsSpan, val firstDay: String, val lastDay: String)
 
+private fun StatsOverview.scope() = StatsScope(span, firstDay, lastDay)
+
 /**
  * The open book's statistics page. [book] is the model's line, or a
  * name-only one from the row that opened the page while the answer is on
@@ -316,7 +318,14 @@ class StatsViewModel(private val core: VersoCore) : ViewModel() {
                         }
                         if (event.overview.span == _state.value.span && event.requestId >= latestOverview) {
                             latestOverview = event.requestId
-                            _state.update { it.copy(overview = event.overview, loadFailed = false) }
+                            _state.update {
+                                it.copy(
+                                    overview = event.overview,
+                                    // "This week" may be another week by now; the chip names the listed books'.
+                                    bookScope = it.bookScope?.let { _ -> event.overview.scope() },
+                                    loadFailed = false,
+                                )
+                            }
                             ensureCalendar()
                         }
                     }
@@ -356,13 +365,12 @@ class StatsViewModel(private val core: VersoCore) : ViewModel() {
                     }
                     // The open book's line and reads; a null answer means it has
                     // no reading and no finish on record.
-                    is StatsEvent.Book -> if (pendingBook != null && event.requestId >= latestBook) {
+                    is StatsEvent.Book -> if (event.bookId == pendingBook && event.requestId >= latestBook) {
                         latestBook = event.requestId
-                        val wanted = pendingBook
                         pendingBook = null
                         val detail = event.book
                         _state.update { state ->
-                            val page = state.bookPage?.takeIf { it.book.bookId == wanted } ?: return@update state
+                            val page = state.bookPage?.takeIf { it.book.bookId == event.bookId } ?: return@update state
                             if (detail != null) {
                                 state.copy(
                                     bookPage = page.copy(
@@ -383,6 +391,7 @@ class StatsViewModel(private val core: VersoCore) : ViewModel() {
                     StatsEvent.WorkerGone -> {
                         // No answer to a reset comes any more.
                         if (_state.value.resetting) onReset("the stats worker is gone")
+                        if (_state.value.resettingBook) onBookReset("the stats worker is gone")
                         // Nothing waits for the lost answers; asking again starts fresh.
                         yearsWanted = false
                         pendingBook = null
@@ -472,12 +481,19 @@ class StatsViewModel(private val core: VersoCore) : ViewModel() {
         requestOverview(level.span, level.anchor)
     }
 
+    /** The app is in front again: today may be another day, and what is shown stays where it was. */
+    fun returned() {
+        val state = _state.value
+        if (state.visible || state.bookPage != null) refresh()
+    }
+
     /** Asks again for the shown figures: a saved goal or a reset changes them all. */
     fun refresh() {
         val state = _state.value
         requestOverview(state.span, state.anchor)
         requestBooks()
-        _state.update { it.copy(years = null) }
+        // An open years sheet keeps its list: asking for it would drop the overview's request.
+        _state.update { if (it.sheet == StatsSheet.Years) it else it.copy(years = null) }
         // Only what has been shown is asked again; nothing is fetched for a closed tab.
         // The tab's calendar and day sheet share a lane with the book page's in the
         // worker, where a newer request supersedes an older one, so only one side is
@@ -738,7 +754,10 @@ class StatsViewModel(private val core: VersoCore) : ViewModel() {
             it.copy(
                 tab = StatsTab.Books,
                 drill = emptyList(),
-                bookScope = StatsScope(overview.span, overview.firstDay, overview.lastDay),
+                bookScope = overview.scope(),
+                // A search or a chip left from before would hide some of them.
+                bookQuery = "",
+                bookFilter = StatsBookFilter.All,
                 bookScrollToken = it.bookScrollToken + 1,
             )
         }
@@ -786,12 +805,13 @@ class StatsViewModel(private val core: VersoCore) : ViewModel() {
                 bookDay = null,
                 confirmBookReset = false,
                 confirmBookReread = false,
+                loadFailed = false,
             )
         }
-        // A page opened from Book details or the finish screen has no overview
-        // yet: the timeline needs the model's today for its outline and future
-        // days, and the years sheet needs it to clamp a jump.
-        if (_state.value.overview == null) requestOverview(_state.value.span, _state.value.anchor)
+        // The timeline needs the model's today for its outline and future days,
+        // and the years sheet to clamp a jump. An overview kept from an earlier
+        // visit may be from another day.
+        requestOverview(_state.value.span, _state.value.anchor)
         requestBookDetail(book.bookId)
         ensureBookCalendar()
     }
@@ -833,6 +853,7 @@ class StatsViewModel(private val core: VersoCore) : ViewModel() {
             val id = core.requestStatsBook(bookId)
             if (id == null) {
                 if (pendingBook == bookId) pendingBook = null
+                _state.update { it.copy(loadFailed = true) }
                 notice("stats-load-failed")
             } else {
                 latestBook = maxOf(latestBook, id)

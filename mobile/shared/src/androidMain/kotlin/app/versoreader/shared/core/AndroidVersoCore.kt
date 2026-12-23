@@ -1794,7 +1794,7 @@ class AndroidVersoCore(
             val model = when (event) {
                 is RustStatsEvent.Overview -> StatsEvent.Overview(event.requestId.toLong(), event.overview.toModel())
                 is RustStatsEvent.Books -> StatsEvent.Books(event.requestId.toLong(), event.books.map { it.toModel() })
-                is RustStatsEvent.Book -> StatsEvent.Book(event.requestId.toLong(), event.book?.toModel())
+                is RustStatsEvent.Book -> StatsEvent.Book(event.requestId.toLong(), event.bookId, event.book?.toModel())
                 is RustStatsEvent.Calendar -> StatsEvent.Calendar(event.requestId.toLong(), event.calendar.toModel())
                 is RustStatsEvent.Day -> StatsEvent.Day(event.requestId.toLong(), event.day.toModel())
                 is RustStatsEvent.ThisRead -> StatsEvent.ThisRead(event.requestId.toLong(), event.read?.toModel())

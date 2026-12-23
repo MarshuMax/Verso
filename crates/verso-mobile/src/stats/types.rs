@@ -409,6 +409,7 @@ pub enum StatsEvent {
     /// `None`: the book has no reading and no finish on record.
     Book {
         request_id: u64,
+        book_id: String,
         book: Option<StatsBookDetail>,
     },
     /// A month or a year of reading.

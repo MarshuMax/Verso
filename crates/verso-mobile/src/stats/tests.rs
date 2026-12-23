@@ -257,7 +257,10 @@ fn what_was_read_after_a_finish_joins_that_read_unless_the_book_is_reread() {
         // The book's history tells the same.
         stats.book("a".into()).unwrap();
         let events = wait_stats(&stats, |event| matches!(event, StatsEvent::Book { .. }));
-        let Some(StatsEvent::Book { book: Some(book), .. }) = events.into_iter().next() else { unreachable!() };
+        let Some(StatsEvent::Book { book_id, book: Some(book), .. }) = events.into_iter().next() else {
+            unreachable!()
+        };
+        assert_eq!(book_id, "a");
         assert_eq!(book.reads.last(), Some(&read), "rereading: {rereading}");
         assert_eq!(
             book.reads.last().map(|r| r.longest_session_secs),

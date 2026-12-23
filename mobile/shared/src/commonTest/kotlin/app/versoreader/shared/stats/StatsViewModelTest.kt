@@ -436,7 +436,7 @@ class StatsViewModelTest {
         viewModel.showBookById("a")
         advanceUntilIdle()
         assertEquals(listOf("a"), core.bookDetailRequests)
-        core.statsEvents.emit(StatsEvent.Book(4, StatsBookDetail(book = book("a"), reads = emptyList())))
+        core.statsEvents.emit(StatsEvent.Book(4, "a", StatsBookDetail(book = book("a"), reads = emptyList())))
         advanceUntilIdle()
         assertEquals("a", viewModel.state.value.bookPage?.book?.bookId)
         viewModel.dismissBook()
@@ -533,6 +533,16 @@ class StatsViewModelTest {
         viewModel.openYears()
         advanceUntilIdle()
         assertEquals(3, core.overviewRequests.size)
+
+        // A book's reset under way fails with it rather than staying busy.
+        viewModel.showBook(book("a"))
+        viewModel.confirmBookReset()
+        advanceUntilIdle()
+        assertTrue(viewModel.state.value.resettingBook)
+        core.statsEvents.emit(StatsEvent.WorkerGone)
+        advanceUntilIdle()
+        assertFalse(viewModel.state.value.resettingBook)
+        assertEquals("stats-reset-error", viewModel.state.value.notice?.messageId)
         viewModel.viewModelScope.cancel()
     }
 
@@ -556,7 +566,7 @@ class StatsViewModelTest {
 
         // The model's line brings the figures, the reads and the timeline.
         val reads = listOf(read(1, "2026-11-01", "2026-12-01"), read(2, "2026-12-10", "2026-12-15"))
-        core.statsEvents.emit(StatsEvent.Book(20, StatsBookDetail(book("a"), reads)))
+        core.statsEvents.emit(StatsEvent.Book(20, "a", StatsBookDetail(book("a"), reads)))
         core.statsEvents.emit(
             StatsEvent.Calendar(
                 21,
@@ -602,8 +612,12 @@ class StatsViewModelTest {
         advanceUntilIdle()
         val booksAsked = core.bookRequests
 
+        viewModel.setBookQuery("dune")
+        viewModel.setBookFilter(StatsBookFilter.Finished)
         viewModel.seeAllBooks()
         assertEquals(StatsTab.Books, viewModel.state.value.tab)
+        assertEquals("", viewModel.state.value.bookQuery, "an earlier search hides none of them")
+        assertEquals(StatsBookFilter.All, viewModel.state.value.bookFilter)
         assertEquals(StatsScope(StatsSpan.Week, "2026-12-14", "2026-12-20"), viewModel.state.value.bookScope)
 
         viewModel.clearBookScope()
@@ -635,7 +649,7 @@ class StatsViewModelTest {
         advanceUntilIdle()
         viewModel.showBook(book("a"))
         advanceUntilIdle()
-        core.statsEvents.emit(StatsEvent.Book(20, StatsBookDetail(book("a"), emptyList())))
+        core.statsEvents.emit(StatsEvent.Book(20, "a", StatsBookDetail(book("a"), emptyList())))
         advanceUntilIdle()
         val overviewAsked = core.overviewRequests.size
 
@@ -691,7 +705,7 @@ class StatsViewModelTest {
         // The day's book row opens the page; its timeline takes the calendar lane.
         viewModel.showBookById("a", title = "Dune")
         advanceUntilIdle()
-        core.statsEvents.emit(StatsEvent.Book(20, StatsBookDetail(book("a"), emptyList())))
+        core.statsEvents.emit(StatsEvent.Book(20, "a", StatsBookDetail(book("a"), emptyList())))
         advanceUntilIdle()
         assertEquals(Triple(StatsCalendarKind.Month, "2026-12-15", "a"), core.calendarRequests.last())
         core.answerCalendar(calendar(StatsCalendarKind.Month, "2026-12-01", "2026-12-31", bookId = "a"))
@@ -731,13 +745,17 @@ class StatsViewModelTest {
         viewModel.open()
         advanceUntilIdle()
         viewModel.showBook(book("a"))
-        core.statsEvents.emit(StatsEvent.Book(20, StatsBookDetail(book("a"), emptyList())))
+        core.statsEvents.emit(StatsEvent.Book(20, "a", StatsBookDetail(book("a"), emptyList())))
         advanceUntilIdle()
         assertEquals(30L, viewModel.state.value.bookPage?.book?.totals?.minutes)
 
         // The model has nothing left for it: the page keeps the name and drops the figures.
         viewModel.showBookById("b", title = "Emma")
-        core.statsEvents.emit(StatsEvent.Book(21, null))
+        // An answer to the page before it can still arrive after this one opened.
+        core.statsEvents.emit(StatsEvent.Book(20, "a", StatsBookDetail(book("a"), emptyList())))
+        advanceUntilIdle()
+        assertEquals("b", viewModel.state.value.bookPage?.book?.bookId, "another book's answer is not this page's")
+        core.statsEvents.emit(StatsEvent.Book(21, "b", null))
         advanceUntilIdle()
         val page = viewModel.state.value.bookPage
         assertEquals("b", page?.book?.bookId)
@@ -796,6 +814,59 @@ class StatsViewModelTest {
         viewModel.back()
         assertNull(viewModel.state.value.bookPage)
         assertFalse(viewModel.state.value.visible)
+
+        // Nothing of statistics shows: coming back to the app asks for nothing.
+        viewModel.returned()
+        advanceUntilIdle()
+        assertEquals(1, core.overviewRequests.size)
+        // Opened again, maybe on another day: today is asked for again.
+        viewModel.showBookById("a", title = "Dune")
+        advanceUntilIdle()
+        assertEquals(2, core.overviewRequests.size)
+        viewModel.returned()
+        advanceUntilIdle()
+        assertEquals(3, core.overviewRequests.size, "and when the app comes back with the page open")
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun comingBackOnAnotherDayRefreshesTodayAndKeepsWhatIsShown() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val viewModel = StatsViewModel(core)
+        viewModel.open()
+        advanceUntilIdle()
+        val november = overview(StatsSpan.Month, "2026-11-01", "2026-11-30", todayDay = "2026-12-31")
+        viewModel.setSpan(StatsSpan.Month)
+        advanceUntilIdle()
+        core.statsEvents.emit(StatsEvent.Overview(10, november.copy(firstDay = "2026-12-01", hasOlder = true)))
+        advanceUntilIdle()
+        viewModel.older()
+        advanceUntilIdle()
+        core.statsEvents.emit(StatsEvent.Overview(11, november))
+        viewModel.setTab(StatsTab.Calendar)
+        advanceUntilIdle()
+        viewModel.openDay("2026-12-30")
+        advanceUntilIdle()
+        val before = viewModel.state.value
+        val periods = core.overviewOfRequests.size
+        val days = core.dayRequests.size
+
+        viewModel.returned()
+        advanceUntilIdle()
+        assertEquals(
+            listOf(StatsSpan.Month to "2026-11-30"), core.overviewOfRequests.drop(periods), "the shown period is asked again",
+        )
+        assertEquals(listOf<Pair<String, String?>>("2026-12-30" to null), core.dayRequests.drop(days))
+        core.statsEvents.emit(StatsEvent.Overview(20, november.copy(todayDay = "2027-01-01")))
+        core.answerCalendar(calendar(StatsCalendarKind.Month, "2026-12-01", "2026-12-31", hasNewer = true))
+        advanceUntilIdle()
+        val after = viewModel.state.value
+        assertEquals(before.anchor, after.anchor)
+        assertEquals(before.scrollToken, after.scrollToken, "the list stays where it was scrolled")
+        assertEquals("2026-12-30", after.daySheet)
+        assertEquals("2027-01-01", after.overview?.todayDay)
+        viewModel.stepCalendar(forward = true)
+        assertEquals("2027-01-01", viewModel.state.value.calendarDay, "the new month can be stepped to")
         viewModel.viewModelScope.cancel()
     }
 

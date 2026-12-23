@@ -65,6 +65,9 @@ internal enum class Destination(val depth: Int) {
     }
 
     val isSettings: Boolean get() = this == Settings
+
+    /** Whether an open day sheet shows here; it waits under the reader and other screens. */
+    val showsStatsDays: Boolean get() = this == Stats || this == BookStats
 }
 
 /** The open settings page and its depth in the settings path (1-based). */

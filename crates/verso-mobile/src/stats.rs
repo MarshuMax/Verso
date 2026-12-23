@@ -373,7 +373,11 @@ impl Stats {
                                     let states = states.get_or_insert_with(|| BookStates::new(&store));
                                     let done = states.state(&book_id).done();
                                     let book = book_detail(history, &book_id, done, states);
-                                    bridge.post(Lane::Details, generation, StatsEvent::Book { request_id, book });
+                                    bridge.post(
+                                        Lane::Details,
+                                        generation,
+                                        StatsEvent::Book { request_id, book_id, book },
+                                    );
                                 }
                                 Job::Calendar { request_id, generation, kind, day, book_id } => {
                                     let history = history.get_or_insert_with(load);

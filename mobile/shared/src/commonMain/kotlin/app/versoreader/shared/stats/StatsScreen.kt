@@ -711,6 +711,10 @@ private fun BooksTab(state: StatsUiState, actions: StatsActions, listState: Lazy
     }
     // Most read's See all shows the period's books; otherwise the whole history's.
     val source = if (state.bookScope != null) state.overview?.books else state.books
+    if (source == null && state.loadFailed) {
+        LoadFailed(actions.onRetry)
+        return
+    }
     val books = source.orEmpty()
         .filter { it.matches(state.bookFilter) }
         .matching(state.bookQuery)
@@ -1118,7 +1122,6 @@ private fun RowScope.MonthHeatCell(days: List<StatsCalendarDay>, today: String?,
     val first = days.firstOrNull() ?: return
     val day = CivilDay.parse(first.day) ?: return
     val future = today != null && first.day > today
-    val total = days.sumOf { it.totals.minutes }
     val label = strings.fmt(
         "stats-period-month",
         mapOf("month" to strings.t("stats-month-long-${day.month}"), "year" to day.year.toString()),
@@ -1127,7 +1130,7 @@ private fun RowScope.MonthHeatCell(days: List<StatsCalendarDay>, today: String?,
         modifier = Modifier.weight(1f)
             .clickable(enabled = !future, role = Role.Button) { onMonth(first.day) }
             .alpha(if (future) 0.32f else 1f)
-            .semantics { contentDescription = "$label · ${strings.duration(total)}" },
+            .semantics { contentDescription = "$label · ${strings.duration(days.minutes())}" },
     ) {
         Text(
             strings.t("stats-month-short-${day.month}"),
@@ -1217,6 +1220,10 @@ fun BookStatisticsScreen(state: StatsUiState, actions: StatsActions) {
                 }
             },
         )
+        if (!page.loaded && state.loadFailed) {
+            LoadFailed(actions.onRetry)
+            return@Column
+        }
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(bottom = 24.dp),

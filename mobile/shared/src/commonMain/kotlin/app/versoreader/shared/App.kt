@@ -84,6 +84,7 @@ import app.versoreader.shared.home.HomeScreen
 import app.versoreader.shared.home.HomeSearchScreen
 import app.versoreader.shared.home.HomeUiState
 import app.versoreader.shared.home.HomeViewModel
+import app.versoreader.shared.i18n.DisplayStrings
 import app.versoreader.shared.i18n.LocalStrings
 import app.versoreader.shared.i18n.isolateBidi
 import app.versoreader.shared.i18n.safeDisplayName
@@ -289,6 +290,8 @@ fun App(
                         key = "stats:$coreKey",
                         factory = viewModelFactory { initializer { StatsViewModel(core) } },
                     )
+                    // The day may have changed while the app was away.
+                    LifecycleEventEffect(Lifecycle.Event.ON_START) { statsViewModel.returned() }
                     val syncViewModel: SyncSettingsViewModel = viewModel(
                         key = "sync:$coreKey",
                         factory = viewModelFactory { initializer { SyncSettingsViewModel(core) } },
@@ -958,10 +961,10 @@ fun App(
                                         }
                                     }
                                     Destination.Stats -> {
-                                        StatsScreen(state = statsState, actions = statsActions)
+                                        DisplayStrings { StatsScreen(state = statsState, actions = statsActions) }
                                     }
                                     Destination.BookStats -> {
-                                        BookStatisticsScreen(state = statsState, actions = statsActions)
+                                        DisplayStrings { BookStatisticsScreen(state = statsState, actions = statsActions) }
                                     }
                                     Destination.Details -> {
                                         requireNotNull(detailsBook)
@@ -1054,15 +1057,17 @@ fun App(
                                                     },
                                                 )
                                             }
-                                            ReaderFinishHost(
-                                                finish = readerState.finish,
-                                                title = readerState.layout?.title.orEmpty(),
-                                                authors = readerState.layout?.authors.orEmpty(),
-                                                appearance = palette.toAppearancePalette(),
-                                                dark = dark,
-                                                imageLoader = imageLoader,
-                                                actions = finishActions,
-                                            )
+                                            DisplayStrings {
+                                                ReaderFinishHost(
+                                                    finish = readerState.finish,
+                                                    title = readerState.layout?.title.orEmpty(),
+                                                    authors = readerState.layout?.authors.orEmpty(),
+                                                    appearance = palette.toAppearancePalette(),
+                                                    dark = dark,
+                                                    imageLoader = imageLoader,
+                                                    actions = finishActions,
+                                                )
+                                            }
                                         }
                                     }
                                     Destination.Dictionaries ->
@@ -1390,7 +1395,9 @@ fun App(
                             },
                         )
                     }
-                    StatsSheets(state = statsState, actions = statsActions)
+                    DisplayStrings {
+                        StatsSheets(statsState, statsActions, showDays = target.destination.showsStatsDays)
+                    }
                     BookActionsSheets(
                         state = bookActionsState,
                         imageLoader = imageLoader,

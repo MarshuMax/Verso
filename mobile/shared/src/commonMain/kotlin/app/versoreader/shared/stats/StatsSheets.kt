@@ -35,9 +35,11 @@ import app.versoreader.shared.i18n.tr
  * The statistics sheets, over whatever screen is up: the options menu, How
  * reading is counted, the jump-to-year list, a day's sessions, the one goal
  * editor both the stats screen and Settings open, and the reset confirmation.
+ * [showDays]: whether the screen that is up is one a day sheet belongs to;
+ * the day waits in the state until then.
  */
 @Composable
-fun StatsSheets(state: StatsUiState, actions: StatsActions) {
+fun StatsSheets(state: StatsUiState, actions: StatsActions, showDays: Boolean) {
     when (state.sheet) {
         StatsSheet.Menu -> VersoSheet(
             title = tr("home-stats-title"),
@@ -104,11 +106,11 @@ fun StatsSheets(state: StatsUiState, actions: StatsActions) {
     }
     // A day sheet belongs to the screen under the book page; a book's own
     // timeline opens its own, showing that book's sessions.
-    if (state.bookPage == null) {
+    if (showDays && state.bookPage == null) {
         state.daySheet?.let { day ->
             DaySheet(day, state.day?.takeIf { it.day == day }, state.loadFailed, state.dayGroup, actions)
         }
-    } else {
+    } else if (showDays) {
         state.bookDaySheet?.let { day ->
             BookDaySheet(day, state.bookDay?.takeIf { it.day == day }, state.loadFailed, actions.onBookTimelineDayDismiss)
         }

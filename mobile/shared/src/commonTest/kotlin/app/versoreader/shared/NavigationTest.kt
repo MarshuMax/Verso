@@ -95,6 +95,9 @@ class NavigationTest {
         assertEquals(Motion.Push, stats.motionTo(page, reduced = false))
         assertEquals(Motion.Pop, page.motionTo(stats, reduced = false))
         assertEquals(Motion.None, stats.motionTo(page, reduced = true))
+
+        // An open day sheet waits under the reader, for Read again from it.
+        assertEquals(setOf(Destination.Stats, Destination.BookStats), Destination.entries.filter { it.showsStatsDays }.toSet())
     }
 
     @Test

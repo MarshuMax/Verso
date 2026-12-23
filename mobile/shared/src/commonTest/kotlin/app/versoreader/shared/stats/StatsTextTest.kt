@@ -15,6 +15,8 @@ import app.versoreader.shared.core.StatsSession
 import app.versoreader.shared.core.StatsSpan
 import app.versoreader.shared.core.StatsTotals
 import app.versoreader.shared.core.Strings
+import app.versoreader.shared.i18n.IsolatedStrings
+import app.versoreader.shared.i18n.isolateBidi
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
@@ -171,12 +173,13 @@ class StatsTextTest {
             days = listOf(
                 day("2026-12-01", secs = 2700, minutes = 45, pages = 30, met = true),
                 day("2026-12-02", secs = 20),
+                day("2026-12-03", secs = 20),
             ),
             books = emptyList(),
             bookId = null,
         )
         assertEquals("December 2026", strings.calendarTitle(calendar))
-        assertEquals("45 min · 2 days", strings.calendarTotal(calendar.days))
+        assertEquals("46 min · 3 days", strings.calendarTotal(calendar.days), "rounded once, over the period")
 
         assertEquals("1 Dec 2026 · 45 min, Goal met", strings.calendarDayLabel(calendar.days[0], StatsCalendarUnit.Time))
         assertEquals("1 Dec 2026 · 30 pages, Goal met", strings.calendarDayLabel(calendar.days[0], StatsCalendarUnit.Pages))
@@ -203,6 +206,20 @@ class StatsTextTest {
             shade = if (secs > 0 || minutes > 0 || pages > 0) 1 else 0,
             goalMet = met,
         )
+
+    @Test
+    fun englishTextKeepsItsOrderInARightToLeftLayout() {
+        fun ltr(text: String) = "\u2066$text\u2069"
+        assertEquals(ltr("10 h 15 min"), IsolatedStrings(strings).duration(615))
+        val arabic = object : Strings by strings {
+            override fun t(id: String) = if (id == "translated") "\u0633\u0627\u0639\u0629 10" else "Read "
+            override fun fmt(id: String, args: Map<String, String>) = t(id) + args.values.joinToString("")
+        }
+        val isolated = IsolatedStrings(arabic)
+        assertEquals(arabic.t("translated"), isolated.t("translated"), "a translated message is left alone")
+        val name = isolateBidi("\u0643\u062A\u0627\u0628")
+        assertEquals(ltr("Read $name"), isolated.fmt("fallback", mapOf("title" to name)), "an Arabic title in it is not its language")
+    }
 
     @Test
     fun booksFilterByStatusAndMatchTitleOrAuthor() {

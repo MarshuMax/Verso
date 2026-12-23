@@ -238,16 +238,18 @@ internal fun Strings.calendarTitle(calendar: StatsCalendar): String {
     }
 }
 
+/** The days' minutes, rounded once as the overview does: rounding each day first drifts from it. */
+internal fun List<StatsCalendarDay>.minutes(): Long = (sumOf { it.totals.secs } + 30) / 60
+
 /**
  * The shown month or year: "3 h 20 min · 12 days", days counted as days read.
  * Time, as the prototype's line is, whatever measure the cells show.
  */
 internal fun Strings.calendarTotal(days: List<StatsCalendarDay>): String {
-    val minutes = days.sumOf { it.totals.minutes }
     val read = days.count { it.totals.secs > 0 }
     return fmt(
         "stats-calendar-total",
-        mapOf("time" to duration(minutes), "days" to count("stats-days", read.toLong())),
+        mapOf("time" to duration(days.minutes()), "days" to count("stats-days", read.toLong())),
     )
 }
 

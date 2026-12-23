@@ -233,7 +233,7 @@ sealed interface StatsEvent {
     data class Overview(val requestId: Long, val overview: StatsOverview) : StatsEvent
     data class Books(val requestId: Long, val books: List<StatsBook>) : StatsEvent
     /** Null: the book has no reading and no finish on record. */
-    data class Book(val requestId: Long, val book: StatsBookDetail?) : StatsEvent
+    data class Book(val requestId: Long, val bookId: String, val book: StatsBookDetail?) : StatsEvent
     data class Calendar(val requestId: Long, val calendar: StatsCalendar) : StatsEvent
     data class Day(val requestId: Long, val day: StatsDay) : StatsEvent
     /** The book's latest read: null when it has no reading and no finish. */

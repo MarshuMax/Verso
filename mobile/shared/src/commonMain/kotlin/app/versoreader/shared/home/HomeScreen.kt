@@ -87,6 +87,7 @@ import app.versoreader.shared.design.homeToneFor
 import app.versoreader.shared.design.sceneColors
 import app.versoreader.shared.design.showUndo
 import app.versoreader.shared.i18n.LocalStrings
+import app.versoreader.shared.i18n.displayStrings
 import app.versoreader.shared.i18n.tr
 import app.versoreader.shared.imports.ImportStatus
 import app.versoreader.shared.imports.ImportStatusLine
@@ -871,7 +872,7 @@ private fun WeeklyStatsCard(
     onClick: () -> Unit,
     onLongClick: () -> Unit,
 ) {
-    val strings = LocalStrings.current
+    val strings = displayStrings()
     val display = remember(reading) { homeReadingDisplay(reading) }
     val line = remember(display, strings) { strings.homeReadingLine(display) }
     val colors = MaterialTheme.colorScheme
