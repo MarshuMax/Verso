@@ -1486,6 +1486,20 @@ sync-ago-days =
         [one] { $count } day ago
        *[other] { $count } days ago
     }
+sync-offer-newer = Newer position
+sync-offer-page = page { $page }
+sync-offer-here = This phone is on { $page }.
+sync-offer-go = Go there
+sync-offer-stay = Stay here
+sync-offer-back = Go back
+sync-offer-pill-both = { $device } is on { $page }
+sync-offer-pill-page = Newer position on { $page }
+sync-offer-pill-device = { $device } has a newer position
+sync-offer-moved-to-from = Moved to { $page } from { $device }
+sync-offer-moved-to = Moved to { $page }
+sync-offer-moved-from = Moved from { $device }
+sync-offer-from = from { $device }
+sync-offer-moved = Moved
 sync-heading-sign-in = Sign in
 sync-heading-account = Account
 sync-heading-send = What to send

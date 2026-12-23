@@ -349,3 +349,132 @@ fn only_pages_read_here_are_sent_with_sync_off_too() {
     world.changed(world.sync.set_on(true));
     assert_eq!(puts(), 1);
 }
+
+fn record(percentage: f64, at: u64) -> Option<String> {
+    Some(format!(r#"{{"percentage": {percentage}, "device": "Kindle", "device_id": "OTHER", "timestamp": {at}}}"#))
+}
+
+#[test]
+fn an_earlier_but_newer_position_is_offered_and_its_move_has_a_way_back() {
+    let world = world(SyncServer::BookOrbit, false);
+    let session = world.shelf.open(BOOK);
+    let (_layout, first) = laid_out(&session);
+    assert!(present(&session, &first));
+    let mut page = first;
+    for _ in 0..5 {
+        page = turned(&session, page.page);
+    }
+    session.close_book().unwrap();
+    closed(&session);
+    world.idle();
+    world.asked();
+
+    // The Kindle left an earlier page, but later on the server's clock.
+    let at = verso_core::clock::unix_now() + 2;
+    *world.record.lock_unpoisoned() = record(0.02, at);
+    let reopened = world.shelf.open(BOOK);
+    let (_, opened) = laid_out(&reopened);
+    assert!(present(&reopened, &opened));
+    let offer = told(&reopened).expect("the earlier position is offered");
+    assert_eq!(offer.form, SyncOfferForm::Card);
+    assert_eq!(offer.device, "Kindle");
+    assert!(offer.progress < opened.progress, "{offer:?} should be earlier than {opened:?}");
+    assert!(offer.from_label.is_some());
+
+    assert!(reopened.accept_sync_offer().unwrap());
+    let events =
+        wait(&reopened, |event| matches!(event, ReaderEvent::Page { page } if page.progress < opened.progress));
+    let landed = events
+        .into_iter()
+        .rev()
+        .find_map(|event| match event {
+            ReaderEvent::Page { page } if page.progress < opened.progress => Some(page),
+            _ => None,
+        })
+        .expect("the offered page");
+    assert!(present(&reopened, &landed));
+    let history = reopened.return_history().unwrap();
+    assert_eq!((history.places, history.label.as_deref()), (1, offer.from_label.as_deref()));
+    assert!(reopened.go_back().unwrap());
+    let back = page_shown(&reopened, opened.page);
+    assert!(present(&reopened, &back));
+    assert_eq!(back.progress, opened.progress, "Return goes back to the page it left");
+}
+
+#[test]
+fn a_turn_while_the_answer_is_on_its_way_is_a_pill_and_never_moves() {
+    let world = world(SyncServer::BookOrbit, true);
+    let (session, first, gate) = world.opened();
+    let second = turned(&session, first.page);
+    world.answers(&gate);
+    let offer = told(&session).expect("a late pill");
+    assert_eq!(offer.form, SyncOfferForm::Pill);
+    assert_eq!(
+        session.state.lock_unpoisoned().shown.as_ref().map(|page| page.number),
+        Some(second.page as usize),
+        "the automatic move did not pull the reader away from the turn"
+    );
+}
+
+#[test]
+fn a_turn_answers_a_late_pill_too() {
+    let world = world(SyncServer::BookOrbit, false);
+    let (session, first, gate) = world.opened();
+    session.touched().unwrap();
+    world.answers(&gate);
+    assert_eq!(told(&session).map(|offer| offer.form), Some(SyncOfferForm::Pill));
+    turned(&session, first.page);
+    let events = settled(&session);
+    assert_eq!(last_told(&events), Some(None), "the turn cleared the pill");
+    assert!(world.seen(&session));
+}
+
+#[test]
+fn leaving_unanswered_keeps_the_offer_for_an_offline_reopen() {
+    let world = world(SyncServer::BookOrbit, false);
+    let (session, first, gate) = world.opened();
+    world.answers(&gate);
+    let offer = told(&session).expect("a card");
+    assert_eq!(offer.form, SyncOfferForm::Card);
+    session.close_book().unwrap();
+    closed(&session);
+    world.idle();
+    assert!(!world.shelf.saved(&session).is_some_and(|saved| saved.sync_seen.is_some()));
+
+    world.shelf.app.set_network_link(NetworkLink::Off).unwrap();
+    let reopened = world.shelf.open(BOOK);
+    let (_, opened) = laid_out(&reopened);
+    assert!(present(&reopened, &opened));
+    let again = told(&reopened).expect("offered from the kept record while offline");
+    assert_eq!(
+        (again.form, again.device.as_str(), again.label.as_deref(), again.from_label.as_deref()),
+        (offer.form, offer.device.as_str(), offer.label.as_deref(), offer.from_label.as_deref())
+    );
+    assert_eq!(opened.page, first.page, "still opens where this phone left it");
+}
+
+#[test]
+fn an_offer_overlays_the_page_without_changing_its_layout() {
+    for (touched, form) in [(false, SyncOfferForm::Card), (true, SyncOfferForm::Pill)] {
+        let world = world(SyncServer::BookOrbit, false);
+        let (session, _first, gate) = world.opened();
+        if touched {
+            session.touched().unwrap();
+        }
+        let state = |session: &ReaderSession| {
+            let s = session.state.lock_unpoisoned();
+            (s.cache.generation, s.pages, s.shown.as_ref().map(|page| page.number))
+        };
+        let before = state(&session);
+        world.answers(&gate);
+        assert_eq!(told(&session).map(|offer| offer.form), Some(form));
+        assert_eq!(state(&session), before, "{form:?} moved the layout or page");
+        let events = settled(&session);
+        assert!(
+            !events.iter().any(|event| matches!(event, ReaderEvent::Layout { .. } | ReaderEvent::Page { .. })),
+            "{form:?} asked for a layout or page"
+        );
+        session.close_book().unwrap();
+        world.idle();
+    }
+}

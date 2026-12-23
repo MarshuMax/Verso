@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -58,6 +59,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.input.pointer.util.addPointerInputChange
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
@@ -124,6 +126,9 @@ data class ReaderActions(
     val onBack: () -> Unit,
     val onGoBack: () -> Unit,
     val onClearReturn: () -> Unit,
+    /** Goes to another device's newer position, or stays on this page. */
+    val onSyncGo: () -> Unit,
+    val onSyncStay: () -> Unit,
     val onProgress: (Int) -> Unit,
     val onNoticeShown: (Long) -> Unit,
     val onContents: () -> Unit,
@@ -1098,21 +1103,36 @@ private fun ReaderScreenBody(
                 onToolsHeight = { toolsHeight = it },
             )
         }
+        val syncShown = syncOfferLayerShown(state, annotations)
+        val syncOffer = state.syncOffer?.takeIf { syncShown }
+        val returnHidden = syncShown && syncOfferHidesReturn(syncOffer)
         val returnPage = state.returnHistory.label
         val showReturnOnPage = !controlsVisible &&
+            !returnHidden &&
             state.returnHistory.turns <= RETURN_ON_PAGE_TURNS &&
             state.search == null &&
             !coversPage(state, annotations)
-        if (returnPage != null && showReturnOnPage) {
-            ReaderReturnPill(
-                page = returnPage,
-                onReturn = actions.onGoBack,
-                onClose = actions.onClearReturn,
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(bottom = bottomInset + footerRoom.dp + 8.dp),
-            )
+        val direction = LocalLayoutDirection.current
+        val sideStart = with(density) { viewport.startInset(direction).toDp() }
+        val sideEnd = with(density) { viewport.endInset(direction).toDp() }
+        val syncBottom = if (controlsVisible) {
+            with(density) { toolsHeight.toDp() } + 8.dp
+        } else {
+            bottomInset + footerRoom.dp + 8.dp
         }
+        SyncOfferHost(
+            offer = syncOffer,
+            returnPage = if (showReturnOnPage) returnPage else null,
+            onReturn = actions.onGoBack,
+            onClearReturn = actions.onClearReturn,
+            onAccept = actions.onSyncGo,
+            onStay = actions.onSyncStay,
+            onBack = actions.onGoBack,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .padding(start = sideStart + 12.dp, end = sideEnd + 12.dp, bottom = syncBottom),
+        )
         val footnote = state.footnote
         if (footnote != null) {
             ReaderFootnotePopup(

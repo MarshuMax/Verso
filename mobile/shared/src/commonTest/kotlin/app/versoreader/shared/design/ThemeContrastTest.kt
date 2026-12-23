@@ -7,6 +7,7 @@ import app.versoreader.shared.core.Theme
 import app.versoreader.shared.covers.titleCoverColors
 import app.versoreader.shared.library.groupTileColors
 import app.versoreader.shared.reader.barAlpha
+import app.versoreader.shared.reader.syncCardSurface
 import app.versoreader.shared.reader.readerColorScheme
 import kotlin.math.max
 import kotlin.math.min
@@ -45,6 +46,18 @@ class ThemeContrastTest {
                 assertNotNull(colors.link, "$theme sets a link colour")
             }
             colors.link?.let { assertContrast(it, colors.background, 4.5, "$theme link") }
+        }
+    }
+
+    /** The sync card asks over the page in every reading paper, and its pill is its inverse. */
+    @Test
+    fun syncOverlayStaysReadableInEveryReadingTheme() {
+        for (theme in Theme.entries) {
+            val paper = paperPreviewColors(theme)
+            val ink = if (theme == Theme.Light) Color(0xFF191922) else paper.text
+            val card = syncCardSurface(paper.background, ink)
+            assertContrast(ink, card, 4.5, "$theme sync card text")
+            assertContrast(paper.background, ink, 4.5, "$theme sync pill text")
         }
     }
 

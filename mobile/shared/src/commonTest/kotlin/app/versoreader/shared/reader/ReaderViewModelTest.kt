@@ -2195,6 +2195,80 @@ class ReaderViewModelTest {
     }
 
     @Test
+    fun systemBackAnswersTheQuestionCardAndKeepsOrdinaryBackForTheOthers() = runTest(dispatcher) {
+        val offer = ReaderSyncOffer(SyncOfferForm.Card, "Kindle", 1_700_000_000, 5_000, "62", "43")
+        // The question card: Back is Stay here and the book stays open.
+        run {
+            val core = FakeVersoCore()
+            val viewModel = ReaderViewModel(core, FakePageDecoder(), FakeSharing())
+            val session = open(core, viewModel)
+            advanceUntilIdle()
+            session.emit(ReaderEvent.SyncOffer(offer))
+            advanceUntilIdle()
+            viewModel.onSystemBack()
+            advanceUntilIdle()
+            assertEquals(listOf("dismiss"), session.syncAnswers)
+            assertFalse(session.closed)
+            assertTrue(viewModel.state.value.visible)
+            viewModel.viewModelScope.cancel()
+        }
+        // A pill and a move notice keep Back's ordinary meaning: Return when
+        // there is somewhere to return to, never answering the offer.
+        for (form in listOf(SyncOfferForm.Pill, SyncOfferForm.Moved)) {
+            val core = FakeVersoCore()
+            val viewModel = ReaderViewModel(core, FakePageDecoder(), FakeSharing())
+            val session = open(core, viewModel)
+            advanceUntilIdle()
+            session.backAvailable = true
+            session.returnHistoryState = ReturnHistory(places = 1, page = 0, label = "1", turns = 0)
+            session.emit(ReaderEvent.Back(canGoBack = true))
+            advanceUntilIdle()
+            session.emit(ReaderEvent.SyncOffer(offer.copy(form = form)))
+            advanceUntilIdle()
+            viewModel.onSystemBack()
+            advanceUntilIdle()
+            assertEquals(1, session.goBackCalls, "$form: Back returned to the page before")
+            assertTrue(session.syncAnswers.isEmpty(), "$form: ordinary Back doesn't answer")
+            assertFalse(session.closed)
+            viewModel.viewModelScope.cancel()
+        }
+        // Without a way back, Back on a pill leaves the book without answering.
+        run {
+            val core = FakeVersoCore()
+            val viewModel = ReaderViewModel(core, FakePageDecoder(), FakeSharing())
+            val session = open(core, viewModel)
+            advanceUntilIdle()
+            session.emit(ReaderEvent.SyncOffer(offer.copy(form = SyncOfferForm.Pill)))
+            advanceUntilIdle()
+            viewModel.onSystemBack()
+            advanceUntilIdle()
+            assertTrue(session.syncAnswers.isEmpty(), "leaving leaves the offer for the next open")
+            assertTrue(session.closed)
+            assertFalse(viewModel.state.value.visible)
+            viewModel.viewModelScope.cancel()
+        }
+    }
+
+    @Test
+    fun aSyncOfferNeverChangesThePageLayoutOrPlace() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val viewModel = ReaderViewModel(core, FakePageDecoder(), FakeSharing())
+        val session = open(core, viewModel)
+        advanceUntilIdle()
+        val before = viewModel.state.value
+        val offer = ReaderSyncOffer(SyncOfferForm.Card, "Kindle", 1_700_000_000, 5_000, "62", "43")
+        session.emit(ReaderEvent.SyncOffer(offer))
+        advanceUntilIdle()
+        val after = viewModel.state.value
+        assertEquals(offer, after.syncOffer)
+        assertEquals(before.layout, after.layout)
+        assertEquals(before.page?.page, after.page?.page)
+        assertEquals(before.returnHistory, after.returnHistory)
+        assertTrue(session.sizes.isEmpty(), "the overlay asked for no new layout")
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
     fun anExternalLinkAsksBeforeOpening() = runTest(dispatcher) {
         val core = FakeVersoCore()
         val opener = FakeLinkOpener()

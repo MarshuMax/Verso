@@ -37,6 +37,7 @@ import app.versoreader.shared.core.ReaderSession
 import app.versoreader.shared.core.ReaderTap
 import app.versoreader.shared.core.ReadingDirection
 import app.versoreader.shared.core.ReaderSyncOffer
+import app.versoreader.shared.core.SyncOfferForm
 import app.versoreader.shared.core.ReturnHistory
 import app.versoreader.shared.core.SearchHitMark
 import app.versoreader.shared.core.SearchSnapshot
@@ -1609,6 +1610,9 @@ class ReaderViewModel(
             annotations.highlightMenu != null -> annotationController.closeHighlightMenu()
             annotations.adjusting != null -> annotationController.cancelHighlightAdjust()
             annotations.selection != null || annotations.selectionMenu -> annotationController.dismissSelection()
+            // Back on the question card answers it as Stay here does. On a pill
+            // or a move's notice Back keeps its ordinary meaning.
+            current.syncOffer?.form == SyncOfferForm.Card -> dismissSyncOffer()
             inReturnWindow -> goBack()
             else -> leave()
         }

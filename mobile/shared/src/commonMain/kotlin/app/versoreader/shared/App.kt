@@ -504,6 +504,8 @@ fun App(
                             onBack = readerViewModel::leave,
                             onGoBack = readerViewModel::goBack,
                             onClearReturn = readerViewModel::clearReturnHistory,
+                            onSyncGo = readerViewModel::goToSyncOffer,
+                            onSyncStay = readerViewModel::dismissSyncOffer,
                             onProgress = readerViewModel::goToProgress,
                             onNoticeShown = readerViewModel::noticeShown,
                             onContents = readerViewModel::openContents,

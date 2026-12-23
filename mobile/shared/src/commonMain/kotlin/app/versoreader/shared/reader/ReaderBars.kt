@@ -350,7 +350,10 @@ internal fun ReaderBars(
                 modifier = Modifier.fillMaxWidth().onSizeChanged { onToolsHeight(it.height) },
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                state.returnHistory.label?.let { page ->
+                val returnPage = state.returnHistory.label?.takeUnless {
+                    syncOfferLayerShown(state, annotations) && syncOfferHidesReturn(state.syncOffer)
+                }
+                returnPage?.let { page ->
                     ReaderReturnPill(
                         page = page,
                         onReturn = actions.onGoBack,
