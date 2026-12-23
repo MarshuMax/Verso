@@ -19,6 +19,7 @@ import app.versoreader.shared.core.LinkedScan
 import app.versoreader.shared.core.LinkedStep
 import app.versoreader.shared.core.ParagraphsMode
 import app.versoreader.shared.core.PhoneSettings
+import app.versoreader.shared.core.ReadestSignIn
 import app.versoreader.shared.core.ReadingDirection
 import app.versoreader.shared.core.Rotation
 import app.versoreader.shared.core.StatsGoal
@@ -356,8 +357,7 @@ enum class SyncField { Address, Username, Password }
 /** What Test connection last answered; [problem] null means it worked or a local check refused. */
 data class SyncTestResult(
     val problem: SyncProblem?,
-    /** The success wording names the address when the server has one. */
-    val withAddress: Boolean,
+    val server: SyncServer,
     val field: SyncField? = null,
     /** A local problem in the reader's words, taking the place of [problem]. */
     val message: SettingText? = null,
@@ -487,6 +487,7 @@ internal object SettingIds {
     const val SyncHighlights = "sync-highlights"
     const val SyncReadestSignIn = "sync-readest-sign-in"
     const val SyncReadestSignOut = "sync-readest-sign-out"
+    const val SyncReadestForget = "sync-readest-sign-out-anyway"
     const val SyncReadestDismiss = "sync-readest-dismiss"
     const val SyncServerNote = "sync-server-note"
 }
@@ -1060,9 +1061,19 @@ private fun syncRootValue(sync: SyncPageData): SettingText {
     val setup = sync.setup
     if (setup?.username == null) return key("sync-not-set")
     if (!setup.on) return key("sync-off")
-    if (sync.status.loginRejected) return key("sync-wrong-login")
+    if (sync.status.loginRejected) return setup.server.wrongLogin()
     return SettingText.Combine(listOf(key("sync-on"), SettingText.Raw(setup.server.displayName)))
 }
+
+/** A rejected login in a row's few words; Readest has no username or password to fix. */
+private fun SyncServer.wrongLogin(): SettingText =
+    key(if (this == SyncServer.Readest) "sync-wrong-login-readest" else "sync-wrong-login")
+
+/** The saved login covers what the fields show; null is an untouched field. */
+internal fun SyncSetup.hasLoginFor(typedAddress: String?, typedUsername: String?): Boolean =
+    username != null &&
+        (typedAddress == null || typedAddress.trim() == address.orEmpty()) &&
+        (typedUsername == null || typedUsername.trim() == username)
 
 /** The server's own name: a proper noun, never translated. */
 internal val SyncServer.displayName: String
@@ -1106,9 +1117,9 @@ private fun syncRows(sync: SyncPageData, settings: PhoneSettings?): List<Setting
         icon = SettingIcon.Globe,
         value = when {
             setup?.username == null -> key("sync-not-set")
-            sync.status.loginRejected -> key("sync-wrong-login")
+            sync.status.loginRejected -> setup.server.wrongLogin()
             else -> SettingText.Combine(
-                listOf(SettingText.Raw(setup.server.displayName), SettingText.Raw(setup.username)),
+                listOf(SettingText.Raw(setup.server.displayName), SettingText.Raw(isolateBidi(setup.username))),
             )
         },
         alert = setup?.username != null && sync.status.loginRejected,
@@ -1175,16 +1186,28 @@ private fun syncServerRows(sync: SyncPageData): List<SettingRow> {
         if (setup.username != null) {
             rows += SettingNote(
                 "sync-readest-signed-in",
-                key("sync-readest-signed-in", "user" to setup.username),
+                key("sync-readest-signed-in", "user" to isolateBidi(setup.username)),
             )
             rows += syncTestAction(sync, readest = true)
+            val signOutFailed = sync.status.readest as? ReadestSignIn.SignOutFailed
             rows += SettingAction(
                 id = SettingIds.SyncReadestSignOut,
                 name = key("sync-readest-sign-out"),
                 icon = SettingIcon.Close,
+                value = signOutFailed?.let { syncProblemText(it.problem, server) },
                 enabled = !sync.busy,
+                alert = signOutFailed != null,
                 words = "settings-words-sync-readest-sign-out",
             )
+            if (signOutFailed != null) {
+                rows += SettingAction(
+                    id = SettingIds.SyncReadestForget,
+                    name = key("sync-readest-sign-out-anyway"),
+                    icon = SettingIcon.Close,
+                    enabled = !sync.busy,
+                    words = "settings-words-sync-readest-sign-out",
+                )
+            }
         } else {
             rows += SettingAction(
                 id = SettingIds.SyncReadestSignIn,
@@ -1216,7 +1239,7 @@ private fun syncServerRows(sync: SyncPageData): List<SettingRow> {
             id = SettingIds.SyncPassword,
             name = key("sync-password"),
             value = "",
-            placeholder = if (setup.username != null) key("sync-password-saved") else null,
+            placeholder = if (setup.hasLoginFor(sync.address, sync.username)) key("sync-password-saved") else null,
             secret = true,
             words = "settings-words-sync-password",
         )
@@ -1287,12 +1310,12 @@ private fun syncTestAction(sync: SyncPageData, readest: Boolean): SettingRow = S
 
 /** What Test connection says it found. */
 internal fun syncTestText(result: SyncTestResult): SettingText = result.message
-    ?: result.problem?.let(::syncProblemText)
-    ?: key(if (result.withAddress) "sync-test-connected" else "sync-test-connected-login")
+    ?: result.problem?.let { syncProblemText(it, result.server) }
+    ?: key(if (result.server.hasAddress) "sync-test-connected" else "sync-test-connected-login")
 
 /** A problem in the reader's words; never more than the answer supports. */
-internal fun syncProblemText(problem: SyncProblem): SettingText = when (problem) {
-    SyncProblem.LoginRejected -> key("sync-problem-login")
+internal fun syncProblemText(problem: SyncProblem, server: SyncServer?): SettingText = when (problem) {
+    SyncProblem.LoginRejected -> key(if (server == SyncServer.Readest) "sync-problem-login-readest" else "sync-problem-login")
     SyncProblem.Refused -> key("sync-problem-refused")
     is SyncProblem.Busy -> key("sync-problem-busy")
     is SyncProblem.ServerStatus -> key("sync-problem-status", "code" to problem.code.toString())
@@ -1318,12 +1341,19 @@ private fun syncLastText(sync: SyncPageData): SettingText = SettingText.Computed
         sync.offers.size == 1 -> key("sync-last-newer-one").resolve(strings)
         else -> strings.count("sync-last-newer-many", sync.offers.size.toLong())
     }
+    val server = sync.setup?.server
     val base = when {
-        problem == SyncProblem.LoginRejected -> key("sync-last-wrong-login").resolve(strings)
+        status.loginRejected ->
+            key(if (server == SyncServer.Readest) "sync-last-wrong-login-readest" else "sync-last-wrong-login").resolve(strings)
         problem == SyncProblem.Offline -> key("sync-last-offline").resolve(strings)
         last == null -> key("sync-last-not-synced").resolve(strings)
-        problem == null -> key("sync-last-synced", "ago" to syncAgo(strings, last)).resolve(strings)
-        else -> syncProblemText(problem).resolve(strings) +
+        // It worked; [newer] says what was found.
+        problem == null || problem == SyncProblem.NewerElsewhere ->
+            key("sync-last-synced", "ago" to syncAgo(strings, last)).resolve(strings)
+        // Test connection has accepted the login since.
+        problem == SyncProblem.LoginRejected ->
+            key("sync-last-tried", "ago" to syncAgo(strings, last)).resolve(strings)
+        else -> syncProblemText(problem, server).resolve(strings) +
             " " + key("sync-last-tried", "ago" to syncAgo(strings, last)).resolve(strings)
     }
     listOfNotNull(base, newer).joinToString(" ")

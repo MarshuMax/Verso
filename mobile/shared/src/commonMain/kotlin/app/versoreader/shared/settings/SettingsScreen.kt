@@ -88,6 +88,7 @@ import app.versoreader.shared.core.PhoneSettings
 import app.versoreader.shared.core.ReadestSignIn
 import app.versoreader.shared.core.StatsGoal
 import app.versoreader.shared.core.Strings
+import app.versoreader.shared.core.SyncServer
 import app.versoreader.shared.core.TapZone
 import app.versoreader.shared.core.TextSettingsLimits
 import app.versoreader.shared.design.AccessibilityAnnouncement
@@ -138,7 +139,7 @@ class SettingsActions(
     val onOpenLink: (String) -> Unit,
     val onMarkFinished: (SettingsMark) -> Unit,
     val onAction: (String) -> Unit = {},
-    /** A typed field changed; the password field never comes through here. */
+    /** A typed field changed; the password field sends no text, only that it changed. */
     val onField: (String, String) -> Unit = { _, _ -> },
     /** Test connection, with the password from its field. */
     val onSyncTest: (String) -> Unit = {},
@@ -348,7 +349,10 @@ fun SettingsScreen(
                                             actions = actions,
                                             onFolderMenu = { folderMenu = it },
                                             password = syncPassword,
-                                            onPassword = { syncPassword = it },
+                                            onPassword = {
+                                                syncPassword = it
+                                                actions.onField(SettingIds.SyncPassword, "")
+                                            },
                                             focus = focus,
                                             onFocusShown = onFocusShown,
                                         )
@@ -428,7 +432,7 @@ private fun ReadestSignInSheet(readest: ReadestSignIn, actions: SettingsActions)
                     onClick = { actions.onOpenLink(readest.link) },
                 )
             }
-            is ReadestSignIn.Failed -> Text(syncProblemText(readest.problem).resolve(strings))
+            is ReadestSignIn.Failed -> Text(syncProblemText(readest.problem, SyncServer.Readest).resolve(strings))
             else -> Text(tr("sync-readest-asking"))
         }
     }

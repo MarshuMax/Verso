@@ -135,8 +135,6 @@ import app.versoreader.shared.settings.TextPreviewData
 import app.versoreader.shared.settings.TypefacePage
 import app.versoreader.shared.settings.readingDirectionFromSettingValue
 import app.versoreader.shared.settings.resolve
-import app.versoreader.shared.settings.syncMatchingFromValue
-import app.versoreader.shared.settings.syncServerFromValue
 import app.versoreader.shared.settings.PageLayoutPreviewData
 import app.versoreader.shared.stats.BookStatisticsScreen
 import app.versoreader.shared.stats.StatsActions
@@ -1096,21 +1094,18 @@ fun App(
                                         )
                                         val settingsActions = remember(
                                             settingsViewModel, dictionariesViewModel, discoveryViewModel,
-                                            readerViewModel, statsViewModel,
+                                            readerViewModel, statsViewModel, syncViewModel,
                                         ) {
                                             SettingsActions(
                                                 onBack = settingsViewModel::back,
                                                 onOpenPage = settingsViewModel::openPage,
                                                 onOpenDictionaries = dictionariesViewModel::open,
                                                 onChoice = { rowId, value ->
-                                                    when (rowId) {
-                                                        SettingIds.ReadingDirection -> readingDirectionFromSettingValue(value)
+                                                    if (rowId == SettingIds.ReadingDirection) {
+                                                        readingDirectionFromSettingValue(value)
                                                             ?.let(readerViewModel::setReadingDirection)
-                                                        SettingIds.SyncService -> syncServerFromValue(value)
-                                                            ?.let(syncViewModel::setServer)
-                                                        SettingIds.SyncMatch -> syncMatchingFromValue(value)
-                                                            ?.let(syncViewModel::setMatching)
-                                                        else -> settingsViewModel.onChoice(rowId, value)
+                                                    } else if (!syncViewModel.onChoice(rowId, value)) {
+                                                        settingsViewModel.onChoice(rowId, value)
                                                     }
                                                 },
                                                 onRange = settingsViewModel::onRange,
@@ -1128,11 +1123,8 @@ fun App(
                                                     }
                                                 },
                                                 onToggle = { rowId, value ->
-                                                    when (rowId) {
-                                                        SettingIds.SyncOn -> syncViewModel.setOn(value)
-                                                        SettingIds.SyncDetails -> syncViewModel.setSendDetails(value)
-                                                        SettingIds.SyncHighlights -> syncViewModel.setSendHighlights(value)
-                                                        else -> settingsViewModel.onToggle(rowId, value)
+                                                    if (!syncViewModel.onToggle(rowId, value)) {
+                                                        settingsViewModel.onToggle(rowId, value)
                                                     }
                                                 },
                                                 onOpenLink = { url -> linkFailed = !linkOpener.open(url) },
@@ -1145,10 +1137,7 @@ fun App(
                                                         SettingIds.DailyGoal -> statsViewModel.editGoal()
                                                         SettingIds.ResetReading -> settingsViewModel.resetReading()
                                                         SettingIds.FixedReset -> settingsViewModel.resetFixedDefaults()
-                                                        SettingIds.SyncNow -> syncViewModel.syncNow()
-                                                        SettingIds.SyncReadestSignIn -> syncViewModel.signInReadest()
-                                                        SettingIds.SyncReadestSignOut -> syncViewModel.signOutReadest()
-                                                        SettingIds.SyncReadestDismiss -> syncViewModel.closeReadestSheet()
+                                                        else -> syncViewModel.onAction(id)
                                                     }
                                                 },
                                                 onField = syncViewModel::fieldEdited,

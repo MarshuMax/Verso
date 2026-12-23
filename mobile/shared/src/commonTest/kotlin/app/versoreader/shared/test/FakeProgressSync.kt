@@ -26,6 +26,12 @@ class FakeProgressSync : ProgressSync {
     /** When set, [setServer] waits for it before applying: a change still on its way. */
     var serverGate: CompletableDeferred<Unit>? = null
 
+    /** When set, [testConnection] waits for it before answering. */
+    var testGate: CompletableDeferred<Unit>? = null
+
+    /** Off: the worker never takes a Readest sign-out. */
+    var takesSignOut = true
+
     private fun change(call: String, edit: (SyncSetup) -> SyncSetup): SyncChange {
         calls += call
         if (result == SyncChange.Saved) setup.update { it?.let(edit) }
@@ -57,7 +63,11 @@ class FakeProgressSync : ProgressSync {
 
     override suspend fun signOut() = change("signOut") { it.copy(username = null) }
 
-    override suspend fun testConnection() = answer.also { calls += "testConnection" }
+    override suspend fun testConnection(): SyncAnswer {
+        calls += "testConnection"
+        testGate?.await()
+        return answer
+    }
 
     override suspend fun syncNow() = answer.also { calls += "syncNow" }
 
@@ -73,7 +83,7 @@ class FakeProgressSync : ProgressSync {
         calls += "signOutReadest"
         // The worker shows SigningOut as it takes the job; the answer follows
         // through [status], as the real one's does.
-        status.update { it.copy(readest = ReadestSignIn.SigningOut) }
+        if (takesSignOut) status.update { it.copy(readest = ReadestSignIn.SigningOut) }
     }
 
     override suspend fun forgetReadest() {

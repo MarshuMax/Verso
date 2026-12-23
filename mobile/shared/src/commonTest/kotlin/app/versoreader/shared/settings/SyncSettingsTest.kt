@@ -10,6 +10,7 @@ import app.versoreader.shared.core.SyncServer
 import app.versoreader.shared.core.SyncSetup
 import app.versoreader.shared.core.SyncStatus
 import app.versoreader.shared.design.nowSeconds
+import app.versoreader.shared.i18n.isolateBidi
 import app.versoreader.shared.test.FakeVersoCore
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -128,12 +129,20 @@ class SyncSettingsTest {
         assertTrue(rejected.alert)
         assertEquals("Wrong username or password", rejected.value!!.resolve(strings))
 
+        // Readest has no username or password to correct.
+        val readest = rows(
+            SettingsPage.Sync,
+            SyncPageData(setup = setupFor(SyncServer.Readest), status = SyncStatus(loginRejected = true)),
+        )
+        assertEquals("sync-wrong-login-readest", readest.filterIsInstance<SettingPageRow>().single().value!!.resolve(strings))
+        assertEquals("sync-last-wrong-login-readest", readest.filterIsInstance<SettingAction>().single().value!!.resolve(strings))
+
         // Offline, and a server that is down, are never a login problem: the
         // last result says it in words and nothing is marked.
         for (problem in listOf(SyncProblem.Offline, SyncProblem.Unreachable, SyncProblem.Busy(null))) {
             val row = serverRow(SyncStatus(lastAt = 1_700_000_000, lastProblem = problem, loginRejected = false))
             assertFalse(row.alert, "$problem must not mark the row")
-            assertEquals("BookOrbit · reader", row.value!!.resolve(strings))
+            assertEquals("BookOrbit · " + isolateBidi("reader"), row.value!!.resolve(strings))
         }
         val now = rows(
             SettingsPage.Sync,
@@ -159,6 +168,15 @@ class SyncSettingsTest {
             "Wrong username or password. Sync waits until you change the login.",
             syncNow(SyncStatus(lastAt = at, lastProblem = SyncProblem.LoginRejected, loginRejected = true), emptyList()),
         )
+        // Test connection's answer is only in loginRejected, not in the last result.
+        assertEquals(
+            "Wrong username or password. Sync waits until you change the login.",
+            syncNow(SyncStatus(lastAt = at, loginRejected = true), emptyList()),
+        )
+        assertEquals(
+            "Tried 5 min ago.",
+            syncNow(SyncStatus(lastAt = at, lastProblem = SyncProblem.LoginRejected), emptyList()),
+        )
         assertEquals(
             "Synced 5 min ago.",
             syncNow(SyncStatus(lastAt = at), emptyList()),
@@ -166,7 +184,7 @@ class SyncSettingsTest {
         val offer = SyncOffer(bookId = "a", progress = 0.5, device = "Kindle", leftAt = at, newest = false)
         assertEquals(
             "Synced 5 min ago. One book has a newer position.",
-            syncNow(SyncStatus(lastAt = at), listOf(offer)),
+            syncNow(SyncStatus(lastAt = at, lastProblem = SyncProblem.NewerElsewhere), listOf(offer)),
         )
         assertEquals(
             "Synced 5 min ago. 2 books have a newer position.",
@@ -193,6 +211,107 @@ class SyncSettingsTest {
         assertTrue(signedIn.rows.any { it.id == SettingIds.SyncReadestSignOut })
         assertTrue(signedIn.rows.any { it.id == SettingIds.SyncTest })
         assertFalse(signedIn.rows.any { it.id == SettingIds.SyncReadestSignIn })
+        assertFalse(signedIn.rows.any { it.id == SettingIds.SyncReadestForget })
+
+        val failed = rows(
+            SettingsPage.SyncServer,
+            SyncPageData(
+                setup = setupFor(SyncServer.Readest),
+                status = SyncStatus(readest = ReadestSignIn.SignOutFailed(SyncProblem.Offline)),
+            ),
+        ).filterIsInstance<SettingAction>()
+        assertTrue(failed.any { it.id == SettingIds.SyncReadestForget })
+        assertEquals("You're offline.", failed.single { it.id == SettingIds.SyncReadestSignOut }.value!!.resolve(SyncStrings()))
+    }
+
+    @Test
+    fun savedIsShownOnlyForTheLoginThatIsSaved() {
+        fun saved(address: String? = null, username: String? = null) = rows(
+            SettingsPage.SyncServer,
+            SyncPageData(setup = setupFor(SyncServer.BookOrbit), address = address, username = username),
+        ).filterIsInstance<SettingField>().single { it.secret }.placeholder != null
+        assertTrue(saved())
+        assertTrue(saved("https://books.example ", "reader"))
+        assertFalse(saved(address = "https://other.example"))
+        assertFalse(saved(username = "bob"))
+    }
+
+    @Test
+    fun everySyncRowReachesItsHandler() = runTest(dispatcher) {
+        val viewModel = SyncSettingsViewModel(FakeVersoCore())
+        val status = SyncStatus(readest = ReadestSignIn.SignOutFailed(SyncProblem.Offline))
+        val shown = SyncServer.entries.flatMap { server ->
+            listOf("reader", null).flatMap { user ->
+                val data = SyncPageData(setup = setupFor(server, username = user), status = status)
+                rows(SettingsPage.Sync, data) + rows(SettingsPage.SyncServer, data)
+            }
+        }
+        // The automatic move is a phone setting, and Test connection takes the password.
+        val elsewhere = setOf(SettingIds.SyncAuto, SettingIds.SyncTest)
+        for (row in shown.filter { it.id !in elsewhere }.distinctBy { it.id }) {
+            when (row) {
+                is SettingSwitch -> assertTrue(viewModel.onToggle(row.id, true), row.id)
+                is SettingChoice -> assertTrue(viewModel.onChoice(row.id, row.selected), row.id)
+                is SettingAction -> assertTrue(viewModel.onAction(row.id), row.id)
+                else -> Unit
+            }
+        }
+        assertFalse(viewModel.onToggle(SettingIds.SyncAuto, true))
+    }
+
+    @Test
+    fun aTestOfWhatThePageNoLongerShowsIsDropped() = runTest(dispatcher) {
+        val changes = listOf<(SyncSettingsViewModel) -> Unit>(
+            { it.setServer(SyncServer.Other) },
+            { it.fieldEdited(SettingIds.SyncUsername, "bob") },
+        )
+        for (change in changes) for (problem in listOf(null, SyncProblem.LoginRejected)) {
+            val core = FakeVersoCore()
+            val sync = core.sync
+            sync.setup.value = setupFor(SyncServer.BookOrbit, on = false)
+            sync.answer = SyncAnswer(problem)
+            sync.testGate = CompletableDeferred()
+            val viewModel = SyncSettingsViewModel(core)
+            viewModel.testConnection("")
+            runCurrent()
+
+            change(viewModel)
+            viewModel.setMatching(SyncMatching.FileName)
+            runCurrent()
+            assertEquals("setMatching FileName", sync.calls.last(), "a change doesn't wait for the request")
+
+            sync.testGate!!.complete(Unit)
+            advanceUntilIdle()
+            assertNull(viewModel.state.value.tested)
+            assertNull(viewModel.notice.value)
+            assertNull(viewModel.focus.value)
+            assertFalse(sync.setup.value!!.on)
+            assertFalse(viewModel.state.value.busy)
+        }
+    }
+
+    @Test
+    fun aRejectedReadestLoginAsksForNoPassword() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        core.sync.setup.value = setupFor(SyncServer.Readest)
+        core.sync.answer = SyncAnswer(SyncProblem.LoginRejected)
+        val viewModel = SyncSettingsViewModel(core)
+        viewModel.testConnection("")
+        advanceUntilIdle()
+        assertEquals("sync-problem-login-readest", (viewModel.notice.value!!.message as SettingText.Key).id)
+        assertNull(viewModel.focus.value)
+    }
+
+    @Test
+    fun aSignOutThatNeverRanIsNotCalledDone() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        core.sync.setup.value = setupFor(SyncServer.Readest)
+        core.sync.status.value = SyncStatus(readest = ReadestSignIn.SignedIn)
+        core.sync.takesSignOut = false
+        val viewModel = SyncSettingsViewModel(core)
+        viewModel.signOutReadest()
+        advanceUntilIdle()
+        assertEquals("sync-problem-storage", (viewModel.notice.value!!.message as SettingText.Key).id)
     }
 
     @Test
@@ -360,12 +479,21 @@ class SyncSettingsTest {
         assertEquals(SyncProblem.LoginRejected, rejected?.problem)
         assertFalse(viewModel.state.value.setup!!.on, "a rejected test doesn't turn sync on")
 
-        sync.answer = SyncAnswer(null)
-        viewModel.testConnection("")
-        advanceUntilIdle()
-        assertNull(viewModel.state.value.tested?.problem)
-        assertTrue(viewModel.state.value.setup!!.on, "a successful test turns sync on")
         assertFalse(sync.calls.any { it.startsWith("saveLogin") }, "an unchanged login isn't saved again")
+
+        viewModel.fieldEdited(SettingIds.SyncPassword, "")
+        advanceUntilIdle()
+        assertNull(viewModel.state.value.tested, "the rejection was about the old password")
+
+        sync.answer = SyncAnswer(null)
+        viewModel.testConnection("new password")
+        advanceUntilIdle()
+        assertEquals(
+            listOf("testConnection", "saveLogin https://books.example reader", "testConnection", "setOn true"),
+            sync.calls,
+        )
+        assertFalse(viewModel.state.value.tested!!.failed)
+        assertTrue(viewModel.state.value.setup!!.on, "a successful test turns sync on")
     }
 
     @Test
@@ -406,6 +534,7 @@ class SyncSettingsTest {
             "sync-off" -> "Off"
             "sync-last-not-synced" -> "Not synced yet."
             "sync-last-synced" -> "Synced { \$ago }."
+            "sync-last-tried" -> "Tried { \$ago }."
             "sync-last-offline" -> "You're offline."
             "sync-last-wrong-login" -> "Wrong username or password. Sync waits until you change the login."
             "sync-last-newer-one" -> "One book has a newer position."
