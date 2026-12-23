@@ -1120,6 +1120,7 @@ fun App(
                                                 },
                                                 onToggle = { rowId, value ->
                                                     when (rowId) {
+                                                        SettingIds.SyncOn -> syncViewModel.setOn(value)
                                                         SettingIds.SyncDetails -> syncViewModel.setSendDetails(value)
                                                         SettingIds.SyncHighlights -> syncViewModel.setSendHighlights(value)
                                                         else -> settingsViewModel.onToggle(rowId, value)
