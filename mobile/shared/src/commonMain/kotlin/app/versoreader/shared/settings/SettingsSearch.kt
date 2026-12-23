@@ -169,6 +169,7 @@ internal fun SettingRow.searchValue(strings: Strings): String = when (this) {
     is SettingLink -> hint?.resolve(strings) ?: url
     is SettingAction -> value?.resolve(strings) ?: hint?.resolve(strings).orEmpty()
     is SettingFolder -> hint?.resolve(strings).orEmpty()
+    is SettingField -> value
     is SettingHeading, is SettingNote, is SettingParagraph, is SettingPreview -> ""
 }
 
@@ -182,6 +183,7 @@ internal fun settingsSearchEntries(
     discovery: DiscoverySettings = DiscoverySettings(),
     limits: TextSettingsLimits? = null,
     goal: StatsGoal? = null,
+    sync: SyncPageData = SyncPageData(),
 ): List<SettingsSearchEntry> {
     val entries = mutableListOf<SettingsSearchEntry>()
     val seen = mutableSetOf(SettingsPage.Root.id)
@@ -228,7 +230,7 @@ internal fun settingsSearchEntries(
 
     fun addPage(page: SettingsPage, parentPath: List<String>, groupIcon: SettingIcon?, linkRow: SettingPageRow) {
         if (!seen.add(page.id)) return
-        val data = settingsPage(page, settings, fonts, origin, language, version, discovery, limits, goal)
+        val data = settingsPage(page, settings, fonts, origin, language, version, discovery, limits, goal, sync)
         val extraKeywords = if (page == SettingsPage.Typeface) {
             typefaceChoices(fonts, settings?.typography?.font.orEmpty()).map { it.name }
         } else {
@@ -244,13 +246,13 @@ internal fun settingsSearchEntries(
                 }
                 is SettingHeading, is SettingNote, is SettingParagraph, is SettingPreview -> Unit
                 is SettingChoice, is SettingSelect, is SettingRange, is SettingStepper, is SettingSwitch, is SettingInfo,
-                is SettingLink, is SettingAction, is SettingFolder,
+                is SettingLink, is SettingAction, is SettingFolder, is SettingField,
                 -> rowEntry(page, row, childPath, groupIcon)
             }
         }
     }
 
-    val root = settingsPage(SettingsPage.Root, settings, fonts, origin, language, version, discovery, limits)
+    val root = settingsPage(SettingsPage.Root, settings, fonts, origin, language, version, discovery, limits, sync = sync)
     for (row in root.rows) {
         if (row !is SettingPageRow) continue
         when (val target = row.target) {

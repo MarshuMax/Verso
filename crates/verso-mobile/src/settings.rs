@@ -721,6 +721,10 @@ pub struct PhoneSettings {
     pub translate_language: Option<String>,
     /// The translation service chosen. Without a DeepL key Google answers.
     pub translate_provider: TranslationProvider,
+    /// Move to the newest position on another device by itself, when the
+    /// server can say which position that is. A phone setting: the Kindle
+    /// has no such switch.
+    pub sync_auto: bool,
 }
 
 /// The reading settings a Reset covers: the Text settings, the reading paper
@@ -977,6 +981,10 @@ pub(crate) struct SettingsFile {
     /// Characters per generated book page; the Kindle's default.
     pub page_chars: u32,
     pub progress_sync: SyncConfig,
+    /// Move to the newest position on another device by itself, when the
+    /// server can say which position that is. Beside progress sync but not
+    /// part of the core's config: the Kindle has no such switch.
+    pub sync_auto: bool,
     /// What the daily reading goal counts, with the Kindle's key names; the
     /// other kind's value is kept. Read and written by `Stats`.
     pub daily_goal_kind: GoalKind,
@@ -1064,6 +1072,7 @@ impl Default for SettingsFile {
             page_numbers: PageNumberSource::Screen,
             page_chars: DEFAULT_PAGE_CHARS,
             progress_sync: SyncConfig::default(),
+            sync_auto: false,
             daily_goal_kind: GoalKind::default(),
             daily_reading_goal_mins: 0,
             daily_reading_goal_pages: 0,
@@ -1167,6 +1176,7 @@ impl From<&SettingsFile> for PhoneSettings {
             large_definitions: settings.large_definitions,
             translate_language: settings.translate_language.clone(),
             translate_provider: settings.translate_provider.into(),
+            sync_auto: settings.sync_auto,
         }
     }
 }
@@ -1210,6 +1220,7 @@ impl SettingsFile {
         self.large_definitions = settings.large_definitions;
         self.translate_language = settings.translate_language.clone();
         self.translate_provider = settings.translate_provider.into();
+        self.sync_auto = settings.sync_auto;
     }
 }
 
@@ -1221,7 +1232,7 @@ const MAX_PAGE_CHARS: u32 = 5_000;
 const BRIGHTNESS: Steps = Steps::new(25, 100, 1);
 const MAX_BRIGHTNESS: u32 = BRIGHTNESS.max as u32;
 
-const KNOWN_KEYS: [&str; 35] = [
+const KNOWN_KEYS: [&str; 36] = [
     "typography",
     "page_layout",
     "brightness",
@@ -1249,6 +1260,7 @@ const KNOWN_KEYS: [&str; 35] = [
     "page_numbers",
     "page_chars",
     "progress_sync",
+    "sync_auto",
     "daily_goal_kind",
     "daily_reading_goal_mins",
     "daily_reading_goal_pages",
@@ -1368,6 +1380,7 @@ pub(crate) fn read_settings(path: &std::path::Path) -> anyhow::Result<SettingsFi
                     "translate_provider" => {
                         serde_json::from_value(value.clone()).map(|v| settings.translate_provider = v).is_ok()
                     }
+                    "sync_auto" => serde_json::from_value(value.clone()).map(|v| settings.sync_auto = v).is_ok(),
                     _ => false,
                 };
                 if known {

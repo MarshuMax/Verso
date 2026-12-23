@@ -104,17 +104,17 @@ class RowAction(val label: String, val invoke: () -> Unit)
 @Composable
 fun VersoRow(
     title: String, hint: String? = null, icon: ImageVector? = null, enabled: Boolean = true,
-    action: RowAction? = null, showArrow: Boolean = true, onClick: () -> Unit,
+    action: RowAction? = null, showArrow: Boolean = true, alert: Boolean = false, onClick: () -> Unit,
 ) = VersoRow(
     title = AnnotatedString(title), hint = hint, icon = icon, enabled = enabled,
-    action = action, showArrow = showArrow, onClick = onClick,
+    action = action, showArrow = showArrow, alert = alert, onClick = onClick,
 )
 
 @Composable
 fun VersoRow(
     title: AnnotatedString, hint: String? = null, icon: ImageVector? = null, enabled: Boolean = true,
     action: RowAction? = null, modifier: Modifier = Modifier, minHeight: Dp = Layout.rowHeight(hint != null),
-    showArrow: Boolean = true, onClick: () -> Unit,
+    showArrow: Boolean = true, alert: Boolean = false, onClick: () -> Unit,
 ) {
     Row(modifier, verticalAlignment = Alignment.CenterVertically) {
         val click = if (action == null) Modifier.clickable(enabled, role = Role.Button, onClick = onClick)
@@ -124,6 +124,7 @@ fun VersoRow(
         )
         RowContent(
             title, hint, icon, enabled, Modifier.weight(1f).heightIn(min = minHeight).then(click), minHeight,
+            alert = alert,
         ) {
             if (action == null && showArrow) {
                 DirectionIcon(VersoIcons.Next, null, MaterialTheme.colorScheme.primary)
@@ -161,7 +162,7 @@ fun VersoToggle(
 @Composable
 private fun RowContent(
     title: AnnotatedString, hint: String?, icon: ImageVector?, enabled: Boolean, modifier: Modifier,
-    minHeight: Dp, trailing: @Composable () -> Unit,
+    minHeight: Dp, alert: Boolean = false, trailing: @Composable () -> Unit,
 ) {
     Row(
         modifier.heightIn(min = minHeight).padding(vertical = 7.dp).alpha(if (enabled) 1f else .5f),
@@ -170,7 +171,13 @@ private fun RowContent(
         if (icon != null) Icon(icon, null, tint = MaterialTheme.colorScheme.primary)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(title, style = MaterialTheme.typography.titleMedium)
-            if (hint != null) Text(hint, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+            if (hint != null) {
+                Text(
+                    hint,
+                    color = if (alert) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
         }
         trailing()
     }

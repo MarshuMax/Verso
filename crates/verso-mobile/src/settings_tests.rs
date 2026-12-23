@@ -454,19 +454,23 @@ fn progress_settings_round_trip() {
     let fresh = saved.get();
     assert!(fresh.hide_notes, "new installs leave marked notes out");
     assert!(!fresh.skip_hidden, "new installs walk through left-out pages");
+    assert!(!fresh.sync_auto, "new installs never move by themselves");
 
     saved
         .update(|file| {
             file.hide_notes = false;
             file.skip_hidden = true;
+            file.sync_auto = true;
         })
         .unwrap();
     let updated = saved.get();
     assert!(!updated.hide_notes && updated.skip_hidden);
+    assert!(updated.sync_auto);
     let raw: serde_json::Value =
         serde_json::from_slice(&std::fs::read(paths.data.join("settings.json")).unwrap()).unwrap();
     assert_eq!(raw["hide_notes"], false);
     assert_eq!(raw["skip_hidden"], true);
+    assert_eq!(raw["sync_auto"], true);
     assert_eq!(SavedSettings::load(paths).get(), updated);
 }
 

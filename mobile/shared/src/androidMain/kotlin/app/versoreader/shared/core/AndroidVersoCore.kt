@@ -2944,6 +2944,7 @@ private fun RustPhoneSettings.toModel() = PhoneSettings(
     largeDefinitions = largeDefinitions,
     translateLanguage = translateLanguage,
     translateProvider = translateProvider.toModel(),
+    syncAuto = syncAuto,
 )
 
 private fun PhoneSettings.toRust() = RustPhoneSettings(
@@ -2977,6 +2978,7 @@ private fun PhoneSettings.toRust() = RustPhoneSettings(
     largeDefinitions = largeDefinitions,
     translateLanguage = translateLanguage,
     translateProvider = translateProvider.toRust(),
+    syncAuto = syncAuto,
 )
 
 private fun RustTypographySettings.toModel() = TypographySettings(

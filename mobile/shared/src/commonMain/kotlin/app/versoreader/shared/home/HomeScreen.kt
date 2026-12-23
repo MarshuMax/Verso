@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.DropdownMenu
@@ -111,6 +112,8 @@ fun HomeScreen(
     onOpenSettings: () -> Unit,
     onOpenHomeAndLibrary: () -> Unit,
     onOpenLibrary: () -> Unit,
+    /** Sync's login was rejected: the gear is marked. */
+    syncRejected: Boolean = false,
     onSetShowReadingStats: (Boolean) -> Unit,
     onOpenBookFile: () -> Unit,
     onChooseFolder: () -> Unit,
@@ -168,6 +171,7 @@ fun HomeScreen(
                     onOpenSettings = onOpenSettings,
                     onOpenStats = onOpenStats,
                     onOpenDictionaries = onOpenDictionaries,
+                    syncRejected = syncRejected,
                 )
                 if (wide) {
                     Spacer(Modifier.height(rowGap))
@@ -391,6 +395,7 @@ private fun HomeHeader(
     onOpenSettings: () -> Unit,
     onOpenStats: () -> Unit,
     onOpenDictionaries: () -> Unit,
+    syncRejected: Boolean,
 ) {
     Row(
         Modifier.fillMaxWidth().height(height),
@@ -406,8 +411,28 @@ private fun HomeHeader(
         IconButton(onClick = onOpenSearch) {
             Icon(DesignIcons.Search, contentDescription = tr("library-search"))
         }
-        IconButton(onClick = onOpenSettings) {
-            Icon(LegacyIcons.Settings, contentDescription = tr("settings-title"))
+        Box {
+            IconButton(onClick = onOpenSettings) {
+                Icon(
+                    LegacyIcons.Settings,
+                    contentDescription = if (syncRejected) {
+                        tr("home-settings-attention")
+                    } else {
+                        tr("settings-title")
+                    },
+                )
+            }
+            // A rejected login marks the gear; the Sync row says what it is.
+            if (syncRejected) {
+                Box(
+                    Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(top = 8.dp, end = 8.dp)
+                        .size(10.dp)
+                        .background(MaterialTheme.colorScheme.error, CircleShape)
+                        .border(1.dp, MaterialTheme.colorScheme.background, CircleShape),
+                )
+            }
         }
         HomeMenu(onOpenStats = onOpenStats, onOpenDictionaries = onOpenDictionaries)
     }

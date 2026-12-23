@@ -1443,3 +1443,127 @@ settings-words-layout-margin-sides = margins, page width, borders, edges, left, 
 settings-words-layout-margin-top = margins, space at the top, borders, edges, header
 settings-words-layout-margin-bottom = margins, space at the bottom, borders, edges, footer
 settings-words-layout-two-pages = spread, gutter, side by side, tablet, wide, two pages, landscape
+
+# Progress sync: Settings → Sync and its Server page.
+sync-title = Sync
+sync-server = Server
+sync-not-set = Not set
+sync-off = Off
+sync-on = On
+sync-wrong-login = Wrong username or password
+sync-note-not-set = Pick up where you left off on a Kindle, another e-reader or a web reader. Choose a server and sign in to start.
+sync-label = Sync
+sync-on-hint = Keeps your place the same on every device.
+sync-off-hint = Pick up where you left off on a Kindle, another e-reader or a web reader.
+sync-auto = Go to the newest position automatically
+sync-auto-hint = A book opens at the place you read last on any device, and you can go back. When this is off, Verso asks first.
+sync-auto-hint-asks = This server can’t say which position is newer, so Verso always asks first.
+sync-now = Sync now
+sync-last-not-synced = Not synced yet.
+sync-last-synced = Synced { $ago }.
+sync-last-offline = You’re offline.
+sync-last-wrong-login = Wrong username or password. Sync waits until you change the login.
+sync-last-tried = Tried { $ago }.
+sync-last-newer-one = One book has a newer position.
+sync-last-newer-many =
+    { $count ->
+        [one] { $count } book has a newer position.
+       *[other] { $count } books have a newer position.
+    }
+sync-ago-just-now = just now
+sync-ago-minutes =
+    { $count ->
+        [one] { $count } min ago
+       *[other] { $count } min ago
+    }
+sync-ago-hours =
+    { $count ->
+        [one] { $count } hour ago
+       *[other] { $count } hours ago
+    }
+sync-ago-days =
+    { $count ->
+        [one] { $count } day ago
+       *[other] { $count } days ago
+    }
+sync-heading-sign-in = Sign in
+sync-heading-account = Account
+sync-heading-send = What to send
+sync-heading-matching = Matching
+sync-address = Address
+sync-address-required = Enter the server’s address.
+sync-address-spaces = An address can’t contain spaces.
+sync-address-scheme = Start the address with https:// or http://.
+sync-address-http = This server isn’t encrypted: your login and positions can be read on the network.
+sync-address-login = The address can’t hold a username or password. Enter them below.
+sync-username = Username
+sync-username-required = Enter your username.
+sync-password = Password
+sync-password-saved = Saved
+sync-password-required = Enter your password.
+sync-test = Test connection
+sync-test-hint = Checks the address and login without syncing.
+sync-test-hint-readest = Checks the sign-in without syncing.
+sync-test-connected = Connected: the address and login work.
+sync-test-connected-login = Connected: the login works.
+sync-test-notice = Connected
+sync-test-notice-on = Connected. Sync is on.
+sync-not-saved = Verso couldn’t save this. Try again.
+sync-now-synced = Synced
+sync-service-bookorbit-hint = Your own BookOrbit library
+sync-service-koreader-hint = The public server KOReader uses
+sync-service-crosspoint-hint = CrossPoint Sync’s own server
+sync-service-readest-hint = Your Readest account
+sync-service-other-hint = Any server that works with KOReader
+sync-bookorbit-note = Use the login from Settings → KOReader in BookOrbit, not your BookOrbit sign-in.
+sync-koreader-note = Create the account in KOReader first.
+sync-crosspoint-note = Create the account in the CrossPoint Sync app or on its website first. The app hides books without a title or file name.
+sync-readest-note = Only EPUB books sync with Readest.
+sync-send-details = Send book details
+sync-send-details-hint = Sends each book’s title, author, language and file name with its position, so the server can name it.
+sync-send-highlights = Send highlights
+sync-send-highlights-hint = Sends your highlights and their notes to the server. Nothing comes back, and the server may pass them on to services connected there.
+sync-send-highlights-hint-readest = Sends your highlights to Readest. Notes, colors and edits don’t carry over.
+sync-match = Match books by
+sync-match-contents = File contents
+sync-match-filename = File name
+sync-match-note = Use the same choice on your other devices.
+sync-readest-sign-in = Sign in with Readest
+sync-readest-signed-in = Signed in as { $user }.
+sync-readest-sign-out = Sign out
+sync-readest-signed-out = Signed out of Readest
+sync-readest-sheet-title = Sign in with Readest
+sync-readest-sheet-body = Open { $link } and enter this code:
+sync-readest-waiting = Waiting for approval…
+sync-readest-asking = Asking Readest for a code…
+sync-readest-open = Open Readest
+sync-problem-login = Wrong username or password.
+sync-problem-refused = The server refused the request.
+sync-problem-busy = The server is busy. Try again in a moment.
+sync-problem-status = The server answered { $code }.
+sync-problem-offline = You’re offline.
+sync-problem-unreachable = Couldn’t reach the server.
+sync-problem-unreadable = The server’s answer couldn’t be read.
+sync-problem-not-server = The address answered, but not as a sync server.
+sync-problem-not-kept = The server didn’t keep the position.
+sync-problem-newer = Another device has a newer position.
+sync-problem-off = Sync is off.
+sync-problem-no-login = Sign in first.
+sync-problem-storage = Verso couldn’t read or save its sync files.
+sync-problem-expired = The sign-in code expired.
+settings-words-sync = devices, kindle, position, server, sync, bookorbit, koreader, crosspoint, readest
+settings-words-sync-server = server, address, login, sign in, account, bookorbit, koreader, crosspoint, readest, kosync
+settings-words-sync-on = position, place, progress, devices, kindle, sync
+settings-words-sync-auto = jump, latest, place, ask, automatic, newest
+settings-words-sync-now = update, check, send, last synced
+settings-words-sync-service = service, bookorbit, koreader, crosspoint, readest, kosync, other
+settings-words-sync-address = server, url, address
+settings-words-sync-username = login, account, username
+settings-words-sync-password = login, account, password
+settings-words-sync-test = check, login, connect, test
+settings-words-sync-details = metadata, title, author, file name, details
+settings-words-sync-highlights = notes, clippings, highlights
+settings-words-sync-match = document, binary, filename, calibre, matching
+settings-words-sync-readest-sign-in = account, login, code, readest
+settings-words-sync-readest-sign-out = account, readest, log out
+home-settings-attention = Settings, sync needs attention

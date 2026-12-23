@@ -128,9 +128,13 @@ import app.versoreader.shared.settings.SettingsScreen
 import app.versoreader.shared.settings.SettingsSearchScreen
 import app.versoreader.shared.settings.SettingsTarget
 import app.versoreader.shared.settings.SettingsViewModel
+import app.versoreader.shared.settings.SyncSettingsViewModel
 import app.versoreader.shared.settings.TextPreviewData
 import app.versoreader.shared.settings.TypefacePage
 import app.versoreader.shared.settings.readingDirectionFromSettingValue
+import app.versoreader.shared.settings.resolve
+import app.versoreader.shared.settings.syncMatchingFromValue
+import app.versoreader.shared.settings.syncServerFromValue
 import app.versoreader.shared.settings.PageLayoutPreviewData
 import app.versoreader.shared.stats.BookStatisticsScreen
 import app.versoreader.shared.stats.StatsActions
@@ -281,6 +285,10 @@ fun App(
                         key = "stats:$coreKey",
                         factory = viewModelFactory { initializer { StatsViewModel(core) } },
                     )
+                    val syncViewModel: SyncSettingsViewModel = viewModel(
+                        key = "sync:$coreKey",
+                        factory = viewModelFactory { initializer { SyncSettingsViewModel(core) } },
+                    )
                     val notesViewModel: NotesViewModel = viewModel(
                         key = "notes:$coreKey",
                         factory = viewModelFactory { initializer { NotesViewModel(core, sharing, fileSaver) } },
@@ -391,6 +399,9 @@ fun App(
                     val translationState by readerViewModel.translation.collectAsState()
                     val settingsState by settingsViewModel.state.collectAsState()
                     val settingsNotice by settingsViewModel.notice.collectAsState()
+                    val syncState by syncViewModel.state.collectAsState()
+                    val syncFocus by syncViewModel.focus.collectAsState()
+                    val syncNotice by syncViewModel.notice.collectAsState()
                     val phoneSettings by settingsViewModel.settings.collectAsState()
                     val availableFonts by settingsViewModel.fonts.collectAsState()
                     val textLimits by settingsViewModel.limits.collectAsState()
@@ -410,6 +421,12 @@ fun App(
                             actionSnackbar.showSnackbar(message, duration = SnackbarDuration.Short)
                         }
                         settingsViewModel.noticeShown(notice.id)
+                    }
+                    LaunchedEffect(syncNotice?.id) {
+                        val notice = syncNotice ?: return@LaunchedEffect
+                        actionSnackbar.currentSnackbarData?.dismiss()
+                        actionSnackbar.showSnackbar(notice.message.resolve(currentStrings), duration = SnackbarDuration.Short)
+                        syncViewModel.noticeShown(notice.id)
                     }
                     LaunchedEffect(notesState.notice?.id) {
                         val notice = notesState.notice ?: return@LaunchedEffect
@@ -1077,11 +1094,14 @@ fun App(
                                                 onOpenPage = settingsViewModel::openPage,
                                                 onOpenDictionaries = dictionariesViewModel::open,
                                                 onChoice = { rowId, value ->
-                                                    if (rowId == SettingIds.ReadingDirection) {
-                                                        readingDirectionFromSettingValue(value)
+                                                    when (rowId) {
+                                                        SettingIds.ReadingDirection -> readingDirectionFromSettingValue(value)
                                                             ?.let(readerViewModel::setReadingDirection)
-                                                    } else {
-                                                        settingsViewModel.onChoice(rowId, value)
+                                                        SettingIds.SyncService -> syncServerFromValue(value)
+                                                            ?.let(syncViewModel::setServer)
+                                                        SettingIds.SyncMatch -> syncMatchingFromValue(value)
+                                                            ?.let(syncViewModel::setMatching)
+                                                        else -> settingsViewModel.onChoice(rowId, value)
                                                     }
                                                 },
                                                 onRange = settingsViewModel::onRange,
@@ -1098,7 +1118,13 @@ fun App(
                                                         SettingsTarget.Dictionaries -> dictionariesViewModel.open()
                                                     }
                                                 },
-                                                onToggle = settingsViewModel::onToggle,
+                                                onToggle = { rowId, value ->
+                                                    when (rowId) {
+                                                        SettingIds.SyncDetails -> syncViewModel.setSendDetails(value)
+                                                        SettingIds.SyncHighlights -> syncViewModel.setSendHighlights(value)
+                                                        else -> settingsViewModel.onToggle(rowId, value)
+                                                    }
+                                                },
                                                 onOpenLink = { url -> linkFailed = !linkOpener.open(url) },
                                                 onMarkFinished = settingsViewModel::finishMark,
                                                 onAction = { id ->
@@ -1109,8 +1135,14 @@ fun App(
                                                         SettingIds.DailyGoal -> statsViewModel.editGoal()
                                                         SettingIds.ResetReading -> settingsViewModel.resetReading()
                                                         SettingIds.FixedReset -> settingsViewModel.resetFixedDefaults()
+                                                        SettingIds.SyncNow -> syncViewModel.syncNow()
+                                                        SettingIds.SyncReadestSignIn -> syncViewModel.signInReadest()
+                                                        SettingIds.SyncReadestSignOut -> syncViewModel.signOutReadest()
+                                                        SettingIds.SyncReadestDismiss -> syncViewModel.closeReadestSheet()
                                                     }
                                                 },
+                                                onField = syncViewModel::fieldEdited,
+                                                onSyncTest = syncViewModel::testConnection,
                                                 onReconnectFolder = discoveryViewModel::reconnectFolder,
                                                 onUnlinkFolder = discoveryViewModel::askUnlink,
                                             )
@@ -1129,6 +1161,7 @@ fun App(
                                                     discovery = discoveryState.settings,
                                                     limits = textLimits,
                                                     goal = statsState.goal,
+                                                    sync = syncState,
                                                 )
                                                 SettingsPage.Typeface -> TypefacePage(
                                                     fonts = availableFonts,
@@ -1176,6 +1209,9 @@ fun App(
                                                     textDraft = textDraft,
                                                     marginDraft = marginDraft,
                                                     goal = statsState.goal,
+                                                    sync = syncState,
+                                                    focus = syncFocus,
+                                                    onFocusShown = syncViewModel::focusShown,
                                                     textPreview = readerState.layout?.let { layout ->
                                                         if (
                                                             settingsOrigin.fromReader &&
@@ -1281,6 +1317,7 @@ fun App(
                                                                 },
                                                                 onDismissUnreadable = discoveryViewModel::dismissUnreadable,
                                                                 onOpenHomeSearch = homeViewModel::openSearch,
+                                                                syncRejected = syncState.status.loginRejected,
                                                             )
                                                         }
                                                     }
@@ -1446,6 +1483,7 @@ private fun TabContent(
     onOpenDiscovery: () -> Unit,
     onDismissUnreadable: () -> Unit,
     onOpenHomeSearch: () -> Unit,
+    syncRejected: Boolean,
 ) {
     when (tab) {
         Tab.Home -> HomeScreen(
@@ -1470,6 +1508,7 @@ private fun TabContent(
             onChooseFolder = onChooseFolder,
             onOpenDiscovery = onOpenDiscovery,
             onDismissUnreadable = onDismissUnreadable,
+            syncRejected = syncRejected,
         )
         Tab.Library -> LibraryScreen(
             state = libraryState,

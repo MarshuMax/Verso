@@ -1,6 +1,7 @@
 package app.versoreader.shared.test
 
 import app.versoreader.shared.core.ProgressSync
+import app.versoreader.shared.core.ReadestSignIn
 import app.versoreader.shared.core.SyncAnswer
 import app.versoreader.shared.core.SyncChange
 import app.versoreader.shared.core.SyncMatching
@@ -8,6 +9,7 @@ import app.versoreader.shared.core.SyncOffer
 import app.versoreader.shared.core.SyncServer
 import app.versoreader.shared.core.SyncSetup
 import app.versoreader.shared.core.SyncStatus
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 
@@ -21,6 +23,9 @@ class FakeProgressSync : ProgressSync {
     var result = SyncChange.Saved
     var answer = SyncAnswer(null)
 
+    /** When set, [setServer] waits for it before applying: a change still on its way. */
+    var serverGate: CompletableDeferred<Unit>? = null
+
     private fun change(call: String, edit: (SyncSetup) -> SyncSetup): SyncChange {
         calls += call
         if (result == SyncChange.Saved) setup.update { it?.let(edit) }
@@ -29,8 +34,13 @@ class FakeProgressSync : ProgressSync {
 
     override suspend fun setOn(on: Boolean) = change("setOn $on") { it.copy(on = on) }
 
-    override suspend fun setServer(server: SyncServer) =
-        change("setServer $server") { it.copy(server = server, username = null) }
+    override suspend fun setServer(server: SyncServer): SyncChange {
+        calls += "setServer $server"
+        serverGate?.await()
+        if (result != SyncChange.Saved) return result
+        setup.update { it?.copy(server = server, username = null) }
+        return result
+    }
 
     override suspend fun setMatching(matching: SyncMatching) =
         change("setMatching $matching") { it.copy(matching = matching) }
@@ -61,6 +71,9 @@ class FakeProgressSync : ProgressSync {
 
     override suspend fun signOutReadest() {
         calls += "signOutReadest"
+        // The worker shows SigningOut as it takes the job; the answer follows
+        // through [status], as the real one's does.
+        status.update { it.copy(readest = ReadestSignIn.SigningOut) }
     }
 
     override suspend fun forgetReadest() {

@@ -269,4 +269,6 @@ data class PhoneSettings(
     val translateLanguage: String? = null,
     /** The translation service chosen. Without a DeepL key Google answers. */
     val translateProvider: TranslationProvider = TranslationProvider.Google,
+    /** Move to the newest position on another device by itself, when the server can say which one. */
+    val syncAuto: Boolean = false,
 )

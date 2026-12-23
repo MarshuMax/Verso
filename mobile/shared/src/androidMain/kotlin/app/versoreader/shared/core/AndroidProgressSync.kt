@@ -64,7 +64,13 @@ internal class AndroidProgressSync(
 
     override suspend fun cancelReadestSignIn() = tell { it.cancelReadestSignIn() }
 
-    override suspend fun signOutReadest() = tell { it.signOutReadest() }
+    override suspend fun signOutReadest() = tell { sync ->
+        sync.signOutReadest()
+        // The step is SigningOut by now, or the worker was faster than this
+        // call. Publishing it keeps a caller waiting for the answer from
+        // missing the change when separate wakes coalesce into one drain.
+        publish(sync)
+    }
 
     override suspend fun forgetReadest() = tell { it.forgetReadest() }
 

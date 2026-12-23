@@ -22,6 +22,12 @@ import app.versoreader.shared.core.PhoneSettings
 import app.versoreader.shared.core.ReadingDirection
 import app.versoreader.shared.core.Rotation
 import app.versoreader.shared.core.StatsGoal
+import app.versoreader.shared.core.SyncMatching
+import app.versoreader.shared.core.SyncOffer
+import app.versoreader.shared.core.SyncProblem
+import app.versoreader.shared.core.SyncServer
+import app.versoreader.shared.core.SyncSetup
+import app.versoreader.shared.core.SyncStatus
 import app.versoreader.shared.core.StatsGoalKind
 import app.versoreader.shared.core.Strings
 import app.versoreader.shared.core.TapZone
@@ -31,6 +37,7 @@ import app.versoreader.shared.core.Theme
 import app.versoreader.shared.core.TypographySettings
 import app.versoreader.shared.i18n.isolateBidi
 import app.versoreader.shared.i18n.safeDisplayName
+import app.versoreader.shared.design.nowSeconds
 import app.versoreader.shared.imports.importErrorSpec
 import kotlin.math.roundToInt
 
@@ -57,9 +64,11 @@ enum class SettingsPage(val id: String) {
     FilesAndDiscovery("storage"),
     SkippedFiles("skipped"),
     Highlights("highlights"),
+    Sync("sync"),
+    SyncServer("sync-server"),
 }
 
-enum class SettingKind { Page, Switch, Choice, Select, Preview, Range, Stepper, Heading, Note, Paragraph, Info, Link, Action, Folder }
+enum class SettingKind { Page, Switch, Choice, Select, Preview, Range, Stepper, Heading, Note, Paragraph, Info, Link, Action, Folder, Field }
 
 /** How a choice is drawn. */
 enum class ChoiceLook { Chips, List, ThemeCards, PaperPreviews, TapZones, HighlightColors }
@@ -67,7 +76,7 @@ enum class ChoiceLook { Chips, List, ThemeCards, PaperPreviews, TapZones, Highli
 enum class SettingIcon {
     BookOpen, Typeface, BookText, BookA, Palette, Languages, HelpCircle, Info, ScrollText, Heart,
     Sun, Moon, Smartphone, Monitor, ExternalLink, Library, Folder, File, Refresh, Trash, Close, Chart,
-    ArrowRight, ArrowDownUp, Highlighter, Goal,
+    ArrowRight, ArrowDownUp, Highlighter, Goal, Cloud, Globe, CircleCheck,
 }
 
 /** A localized message, or a proper name such as a font family that is not translated. */
@@ -77,6 +86,8 @@ sealed interface SettingText {
     data class Combine(val parts: List<SettingText>, val separator: String = " · ") : SettingText
     /** A localized plural message selected by its count. */
     data class Count(val id: String, val count: Int) : SettingText
+    /** Text that depends on the clock or other live state; resolved when shown. */
+    data class Computed(val value: (Strings) -> String) : SettingText
 }
 
 internal fun SettingText.resolve(strings: Strings): String = when (this) {
@@ -84,6 +95,7 @@ internal fun SettingText.resolve(strings: Strings): String = when (this) {
     is SettingText.Raw -> value
     is SettingText.Combine -> parts.joinToString(separator) { it.resolve(strings) }
     is SettingText.Count -> strings.count(id, count.toLong())
+    is SettingText.Computed -> value(strings)
 }
 
 /**
@@ -123,6 +135,8 @@ data class SettingPageRow(
     override val words: String? = null,
     /** A shortcut to a page that lives elsewhere, which search doesn't file under this one. */
     val shortcut: Boolean = false,
+    /** Something needs attention: the value is drawn as a warning. */
+    val alert: Boolean = false,
 ) : SettingRow {
     override val kind: SettingKind = SettingKind.Page
 }
@@ -284,8 +298,25 @@ data class SettingAction(
     val primary: Boolean = false,
     val enabled: Boolean = true,
     val destructive: Boolean = false,
+    /** Something needs attention: the hint is drawn as a warning. */
+    val alert: Boolean = false,
 ) : SettingRow {
     override val kind: SettingKind = SettingKind.Action
+}
+
+/** A labelled text field for a value that is typed rather than chosen. */
+data class SettingField(
+    override val id: String,
+    override val name: SettingText,
+    val value: String,
+    val placeholder: SettingText? = null,
+    /** A live note under the field, such as what is wrong with a typed address. */
+    override val hint: SettingText? = null,
+    /** The value is a secret: drawn masked, and kept only in the screen, never saved. */
+    val secret: Boolean = false,
+    override val words: String? = null,
+) : SettingRow {
+    override val kind: SettingKind = SettingKind.Field
 }
 
 /** One chosen folder with its scan state; tapping opens reconnect and unlink actions. */
@@ -298,6 +329,40 @@ data class SettingFolder(
     override val words: String? = null,
 ) : SettingRow {
     override val kind: SettingKind = SettingKind.Folder
+}
+
+/** The current sync state for building and searching the Sync and Server pages. */
+data class SyncPageData(
+    /** Null until the saved logins were read. */
+    val setup: SyncSetup? = null,
+    val status: SyncStatus = SyncStatus(),
+    /** The newer positions waiting, for how many books have one. */
+    val offers: List<SyncOffer> = emptyList(),
+    /** The Server page's typed address; null keeps the saved one. */
+    val address: String? = null,
+    /** The Server page's typed username; null keeps the saved one. */
+    val username: String? = null,
+    /** The last Test connection result; null until it is tried. */
+    val tested: SyncTestResult? = null,
+    /** A request is on its way: Test connection and Sync now wait. */
+    val busy: Boolean = false,
+    /** The Readest sign-in sheet is open. */
+    val readestSheet: Boolean = false,
+)
+
+/** The field a Test connection problem names, so the screen can focus it. */
+enum class SyncField { Address, Username, Password }
+
+/** What Test connection last answered; [problem] null means it worked or a local check refused. */
+data class SyncTestResult(
+    val problem: SyncProblem?,
+    /** The success wording names the address when the server has one. */
+    val withAddress: Boolean,
+    val field: SyncField? = null,
+    /** A local problem in the reader's words, taking the place of [problem]. */
+    val message: SettingText? = null,
+) {
+    val failed: Boolean get() = problem != null || message != null
 }
 
 /** The current chosen-folder and discovery state for building and searching its rows. */
@@ -409,6 +474,21 @@ internal object SettingIds {
     const val StretchCovers = "stretch-covers"
     const val SeriesBadges = "series-badges"
     const val FormatBadges = "format-badges"
+    const val SyncOn = "sync-on"
+    const val SyncAuto = "sync-auto"
+    const val SyncNow = "sync-now"
+    const val SyncService = "sync-service"
+    const val SyncAddress = "sync-address"
+    const val SyncUsername = "sync-user"
+    const val SyncPassword = "sync-password"
+    const val SyncTest = "sync-test"
+    const val SyncMatch = "sync-match"
+    const val SyncDetails = "sync-details"
+    const val SyncHighlights = "sync-highlights"
+    const val SyncReadestSignIn = "sync-readest-sign-in"
+    const val SyncReadestSignOut = "sync-readest-sign-out"
+    const val SyncReadestDismiss = "sync-readest-dismiss"
+    const val SyncServerNote = "sync-server-note"
 }
 
 internal const val SOURCE_URL = "https://github.com/ShaderCompilation/Verso"
@@ -848,9 +928,11 @@ fun settingsPage(
     limits: TextSettingsLimits? = null,
     /** The saved daily goal, for the Home and Library page's row; null while it isn't read yet. */
     goal: StatsGoal? = null,
+    /** Progress sync's setup and last result, for the Sync pages. */
+    sync: SyncPageData = SyncPageData(),
 ): SettingsPageData =
     when (page) {
-        SettingsPage.Root -> SettingsPageData(page, key("settings-title"), rootRows(settings, language, discovery))
+        SettingsPage.Root -> SettingsPageData(page, key("settings-title"), rootRows(settings, language, discovery, sync))
         SettingsPage.HomeAndLibrary -> SettingsPageData(
             page, key("settings-home-library"), homeAndLibraryRows(settings, discovery, goal),
         )
@@ -902,12 +984,15 @@ fun settingsPage(
         SettingsPage.License -> SettingsPageData(page, key("settings-license"), licenseRows())
         SettingsPage.Credits -> SettingsPageData(page, key("settings-credits"), creditsRows())
         SettingsPage.Search -> SettingsPageData(page, key("settings-search"), emptyList())
+        SettingsPage.Sync -> SettingsPageData(page, key("sync-title"), syncRows(sync, settings))
+        SettingsPage.SyncServer -> SettingsPageData(page, key("sync-server"), syncServerRows(sync))
     }
 
 private fun rootRows(
     settings: PhoneSettings?,
     language: AppLanguageState,
     discovery: DiscoverySettings,
+    sync: SyncPageData,
 ): List<SettingRow> = listOf(
     SettingPageRow(
         id = SettingsPage.Reading.id,
@@ -950,6 +1035,15 @@ private fun rootRows(
         target = SettingsTarget.Dictionaries,
     ),
     SettingPageRow(
+        id = SettingsPage.Sync.id,
+        name = key("sync-title"),
+        value = syncRootValue(sync),
+        icon = SettingIcon.Cloud,
+        alert = sync.setup?.username != null && sync.status.loginRejected,
+        words = "settings-words-sync",
+        target = SettingsTarget.Page(SettingsPage.Sync),
+    ),
+    SettingPageRow(
         id = SettingsPage.HelpAndAbout.id,
         name = key("settings-help-about"),
         hint = key("settings-help-about-hint"),
@@ -960,6 +1054,308 @@ private fun rootRows(
 )
 
 private fun countText(id: String, count: Int): SettingText = SettingText.Count(id, count)
+
+/** What the Settings root shows for Sync. */
+private fun syncRootValue(sync: SyncPageData): SettingText {
+    val setup = sync.setup
+    if (setup?.username == null) return key("sync-not-set")
+    if (!setup.on) return key("sync-off")
+    if (sync.status.loginRejected) return key("sync-wrong-login")
+    return SettingText.Combine(listOf(key("sync-on"), SettingText.Raw(setup.server.displayName)))
+}
+
+/** The server's own name: a proper noun, never translated. */
+internal val SyncServer.displayName: String
+    get() = when (this) {
+        SyncServer.BookOrbit -> "BookOrbit"
+        SyncServer.KoReader -> "KOReader"
+        SyncServer.CrossPoint -> "CrossPoint"
+        SyncServer.Readest -> "Readest"
+        SyncServer.Other -> "Other"
+    }
+
+internal fun SyncServer.settingValue(): String = when (this) {
+    SyncServer.BookOrbit -> "bookorbit"
+    SyncServer.KoReader -> "koreader"
+    SyncServer.CrossPoint -> "crosspoint"
+    SyncServer.Readest -> "readest"
+    SyncServer.Other -> "other"
+}
+
+internal fun syncServerFromValue(value: String): SyncServer? =
+    SyncServer.entries.firstOrNull { it.settingValue() == value }
+
+/** The servers whose address is typed; the others build it in. */
+internal val SyncServer.hasAddress: Boolean
+    get() = this == SyncServer.BookOrbit || this == SyncServer.Other
+
+internal fun SyncMatching.settingValue(): String = when (this) {
+    SyncMatching.Contents -> "contents"
+    SyncMatching.FileName -> "filename"
+}
+
+internal fun syncMatchingFromValue(value: String): SyncMatching? =
+    SyncMatching.entries.firstOrNull { it.settingValue() == value }
+
+/** The Sync page: one switch, the Server row, the automatic move and Sync now. */
+private fun syncRows(sync: SyncPageData, settings: PhoneSettings?): List<SettingRow> {
+    val setup = sync.setup
+    val server = SettingPageRow(
+        id = SettingsPage.SyncServer.id,
+        name = key("sync-server"),
+        icon = SettingIcon.Globe,
+        value = when {
+            setup?.username == null -> key("sync-not-set")
+            sync.status.loginRejected -> key("sync-wrong-login")
+            else -> SettingText.Combine(
+                listOf(SettingText.Raw(setup.server.displayName), SettingText.Raw(setup.username)),
+            )
+        },
+        alert = setup?.username != null && sync.status.loginRejected,
+        words = "settings-words-sync-server",
+        target = SettingsTarget.Page(SettingsPage.SyncServer),
+    )
+    if (setup?.username == null) {
+        return listOf(SettingNote(SettingIds.SyncServerNote, key("sync-note-not-set")), server)
+    }
+    val on = SettingSwitch(
+        id = SettingIds.SyncOn,
+        name = key("sync-label"),
+        checked = setup.on,
+        hint = key(if (setup.on) "sync-on-hint" else "sync-off-hint"),
+        icon = SettingIcon.Cloud,
+        words = "settings-words-sync-on",
+    )
+    if (!setup.on) return listOf(on)
+    return listOf(
+        on,
+        server,
+        SettingSwitch(
+            id = SettingIds.SyncAuto,
+            name = key("sync-auto"),
+            checked = settings?.syncAuto == true,
+            hint = key(if (setup.canMove) "sync-auto-hint" else "sync-auto-hint-asks"),
+            icon = SettingIcon.BookOpen,
+            words = "settings-words-sync-auto",
+        ),
+        SettingAction(
+            id = SettingIds.SyncNow,
+            name = key("sync-now"),
+            icon = SettingIcon.Refresh,
+            value = syncLastText(sync),
+            enabled = !sync.busy,
+            alert = sync.status.loginRejected,
+            words = "settings-words-sync-now",
+        ),
+    )
+}
+
+/** The Server page: the service, its sign-in and what it takes. */
+private fun syncServerRows(sync: SyncPageData): List<SettingRow> {
+    val setup = sync.setup
+    val server = setup?.server ?: SyncServer.BookOrbit
+    val readest = server == SyncServer.Readest
+    val rows = mutableListOf<SettingRow>(
+        SettingChoice(
+            id = SettingIds.SyncService,
+            name = key("sync-server"),
+            options = SyncServer.entries.map { option ->
+                SettingChoiceOption(option.settingValue(), SettingText.Raw(option.displayName), hint = key(option.hintKey()))
+            },
+            selected = server.settingValue(),
+            look = ChoiceLook.List,
+            bare = true,
+            words = "settings-words-sync-service",
+        ),
+    )
+    if (setup == null) return rows
+    rows += SettingHeading("sync-heading-account", key(if (readest) "sync-heading-account" else "sync-heading-sign-in"))
+    server.noteKey()?.let { rows += SettingNote("sync-note-server", key(it)) }
+    if (readest) {
+        if (setup.username != null) {
+            rows += SettingNote(
+                "sync-readest-signed-in",
+                key("sync-readest-signed-in", "user" to setup.username),
+            )
+            rows += syncTestAction(sync, readest = true)
+            rows += SettingAction(
+                id = SettingIds.SyncReadestSignOut,
+                name = key("sync-readest-sign-out"),
+                icon = SettingIcon.Close,
+                enabled = !sync.busy,
+                words = "settings-words-sync-readest-sign-out",
+            )
+        } else {
+            rows += SettingAction(
+                id = SettingIds.SyncReadestSignIn,
+                name = key("sync-readest-sign-in"),
+                icon = SettingIcon.ExternalLink,
+                enabled = !sync.busy,
+                words = "settings-words-sync-readest-sign-in",
+            )
+        }
+    } else {
+        if (server.hasAddress) {
+            val address = sync.address ?: setup.address.orEmpty()
+            rows += SettingField(
+                id = SettingIds.SyncAddress,
+                name = key("sync-address"),
+                value = address,
+                placeholder = SettingText.Raw("https://"),
+                hint = syncAddressHint(address),
+                words = "settings-words-sync-address",
+            )
+        }
+        rows += SettingField(
+            id = SettingIds.SyncUsername,
+            name = key("sync-username"),
+            value = sync.username ?: setup.username.orEmpty(),
+            words = "settings-words-sync-username",
+        )
+        rows += SettingField(
+            id = SettingIds.SyncPassword,
+            name = key("sync-password"),
+            value = "",
+            placeholder = if (setup.username != null) key("sync-password-saved") else null,
+            secret = true,
+            words = "settings-words-sync-password",
+        )
+        rows += syncTestAction(sync, readest = false)
+    }
+    if (setup.sendDetails != null) {
+        rows += SettingHeading("sync-heading-send", key("sync-heading-send"))
+        rows += SettingSwitch(
+            id = SettingIds.SyncDetails,
+            name = key("sync-send-details"),
+            checked = setup.sendDetails == true,
+            hint = key("sync-send-details-hint"),
+            icon = SettingIcon.BookText,
+            words = "settings-words-sync-details",
+        )
+        rows += SettingSwitch(
+            id = SettingIds.SyncHighlights,
+            name = key("sync-send-highlights"),
+            checked = setup.sendHighlights == true,
+            hint = key(if (readest) "sync-send-highlights-hint-readest" else "sync-send-highlights-hint"),
+            icon = SettingIcon.Highlighter,
+            words = "settings-words-sync-highlights",
+        )
+    }
+    if (!readest) {
+        rows += SettingHeading("sync-heading-matching", key("sync-heading-matching"))
+        rows += SettingChoice(
+            id = SettingIds.SyncMatch,
+            name = key("sync-match"),
+            options = listOf(
+                SettingChoiceOption(SyncMatching.Contents.settingValue(), key("sync-match-contents")),
+                SettingChoiceOption(SyncMatching.FileName.settingValue(), key("sync-match-filename")),
+            ),
+            selected = setup.matching.settingValue(),
+            words = "settings-words-sync-match",
+        )
+        rows += SettingNote("sync-match-note", key("sync-match-note"))
+    }
+    return rows
+}
+
+private fun SyncServer.hintKey(): String = when (this) {
+    SyncServer.BookOrbit -> "sync-service-bookorbit-hint"
+    SyncServer.KoReader -> "sync-service-koreader-hint"
+    SyncServer.CrossPoint -> "sync-service-crosspoint-hint"
+    SyncServer.Readest -> "sync-service-readest-hint"
+    SyncServer.Other -> "sync-service-other-hint"
+}
+
+private fun SyncServer.noteKey(): String? = when (this) {
+    SyncServer.BookOrbit -> "sync-bookorbit-note"
+    SyncServer.KoReader -> "sync-koreader-note"
+    SyncServer.CrossPoint -> "sync-crosspoint-note"
+    SyncServer.Readest -> "sync-readest-note"
+    SyncServer.Other -> null
+}
+
+private fun syncTestAction(sync: SyncPageData, readest: Boolean): SettingRow = SettingAction(
+    id = SettingIds.SyncTest,
+    name = key("sync-test"),
+    icon = SettingIcon.CircleCheck,
+    value = sync.tested?.let(::syncTestText)
+        ?: key(if (readest) "sync-test-hint-readest" else "sync-test-hint"),
+    enabled = !sync.busy,
+    alert = sync.tested?.failed == true,
+    words = "settings-words-sync-test",
+)
+
+/** What Test connection says it found. */
+internal fun syncTestText(result: SyncTestResult): SettingText = result.message
+    ?: result.problem?.let(::syncProblemText)
+    ?: key(if (result.withAddress) "sync-test-connected" else "sync-test-connected-login")
+
+/** A problem in the reader's words; never more than the answer supports. */
+internal fun syncProblemText(problem: SyncProblem): SettingText = when (problem) {
+    SyncProblem.LoginRejected -> key("sync-problem-login")
+    SyncProblem.Refused -> key("sync-problem-refused")
+    is SyncProblem.Busy -> key("sync-problem-busy")
+    is SyncProblem.ServerStatus -> key("sync-problem-status", "code" to problem.code.toString())
+    SyncProblem.Offline -> key("sync-problem-offline")
+    SyncProblem.Unreachable -> key("sync-problem-unreachable")
+    SyncProblem.Unreadable -> key("sync-problem-unreadable")
+    SyncProblem.NotSyncServer -> key("sync-problem-not-server")
+    SyncProblem.NotKept -> key("sync-problem-not-kept")
+    SyncProblem.NewerElsewhere -> key("sync-problem-newer")
+    SyncProblem.Off -> key("sync-problem-off")
+    SyncProblem.NoLogin -> key("sync-problem-no-login")
+    SyncProblem.Storage -> key("sync-problem-storage")
+    SyncProblem.Expired -> key("sync-problem-expired")
+}
+
+/** The Sync now row's line: the last result and how many books wait. */
+private fun syncLastText(sync: SyncPageData): SettingText = SettingText.Computed { strings ->
+    val status = sync.status
+    val last = status.lastAt
+    val problem = status.lastProblem
+    val newer = when {
+        sync.offers.isEmpty() -> null
+        sync.offers.size == 1 -> key("sync-last-newer-one").resolve(strings)
+        else -> strings.count("sync-last-newer-many", sync.offers.size.toLong())
+    }
+    val base = when {
+        problem == SyncProblem.LoginRejected -> key("sync-last-wrong-login").resolve(strings)
+        problem == SyncProblem.Offline -> key("sync-last-offline").resolve(strings)
+        last == null -> key("sync-last-not-synced").resolve(strings)
+        problem == null -> key("sync-last-synced", "ago" to syncAgo(strings, last)).resolve(strings)
+        else -> syncProblemText(problem).resolve(strings) +
+            " " + key("sync-last-tried", "ago" to syncAgo(strings, last)).resolve(strings)
+    }
+    listOfNotNull(base, newer).joinToString(" ")
+}
+
+/** "just now", "5 min ago", "3 hours ago" or "2 days ago". */
+internal fun syncAgo(strings: Strings, at: Long): String {
+    val minutes = ((nowSeconds() - at).coerceAtLeast(0)) / 60
+    val hours = minutes / 60
+    return when {
+        minutes < 1 -> key("sync-ago-just-now").resolve(strings)
+        hours < 1 -> strings.count("sync-ago-minutes", minutes)
+        hours < 24 -> strings.count("sync-ago-hours", hours)
+        else -> strings.count("sync-ago-days", hours / 24)
+    }
+}
+
+/** A live note about a typed address, before it is saved. */
+internal fun syncAddressHint(address: String): SettingText? {
+    val trimmed = address.trim()
+    if (trimmed.isEmpty()) return null
+    if (trimmed.any { it.isWhitespace() || it.isISOControl() }) return key("sync-address-spaces")
+    val rest = when {
+        trimmed.startsWith("https://", ignoreCase = true) -> trimmed.drop(8)
+        trimmed.startsWith("http://", ignoreCase = true) -> trimmed.drop(7)
+        else -> return key("sync-address-scheme")
+    }
+    if (rest.isEmpty()) return key("sync-address-scheme")
+    if (trimmed.startsWith("http:", ignoreCase = true)) return key("sync-address-http")
+    return null
+}
+
 
 private fun homeAndLibraryRows(
     settings: PhoneSettings?,

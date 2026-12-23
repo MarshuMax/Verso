@@ -392,6 +392,7 @@ impl App {
             let secrets = self.secrets.get().filter(|secrets| secrets.is_known()).ok_or(MobileError::NotReady)?;
             let sync = ProgressSync::open(
                 self.store.sync().clone(),
+                self.store.worker_clone(),
                 self.settings.clone(),
                 secrets.clone(),
                 self.network.clone(),

@@ -151,6 +151,9 @@ struct State {
 #[derive(uniffi::Object)]
 pub struct ProgressSync {
     service: Arc<Service>,
+    /// The data folder's book records: which of the offered books the
+    /// library still has.
+    store: verso_core::store::Store,
     settings: Arc<SavedSettings>,
     network: Arc<PhoneNetwork>,
     bridge: Arc<Bridge<SyncEvent>>,
@@ -163,6 +166,7 @@ pub struct ProgressSync {
 impl ProgressSync {
     pub(crate) fn open(
         service: Arc<Service>,
+        store: verso_core::store::Store,
         settings: Arc<SavedSettings>,
         secrets: Arc<SecretStore>,
         network: Arc<PhoneNetwork>,
@@ -183,6 +187,7 @@ impl ProgressSync {
         .map_err(|e| MobileError::Io { message: format!("starting the sync settings thread: {e}") })?;
         Ok(Arc::new(Self {
             service,
+            store,
             settings,
             network,
             bridge,
@@ -254,7 +259,16 @@ impl ProgressSync {
 
     fn read_offers(&self) -> Vec<SyncOffer> {
         let config = self.config();
-        self.service.offers(&config).into_iter().map(|(book_id, remote)| SyncOffer::of(book_id, &remote)).collect()
+        // A deleted book has no reading state, whatever its record on the
+        // server: it is neither counted nor listed. A listing that failed
+        // keeps every offer, as before.
+        let saved = self.store.saved_book_ids();
+        self.service
+            .offers(&config)
+            .into_iter()
+            .filter(|(book_id, _)| saved.contains(book_id))
+            .map(|(book_id, remote)| SyncOffer::of(book_id, &remote))
+            .collect()
     }
 }
 

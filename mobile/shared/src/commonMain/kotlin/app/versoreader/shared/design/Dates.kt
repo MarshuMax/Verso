@@ -24,3 +24,6 @@ internal fun shortDateNeedsYear(day: EntryDay, currentYear: Int): Boolean = day.
  */
 @Composable
 internal expect fun shortDate(created: String): String
+
+/** The current Unix time in seconds, for "5 min ago" lines. */
+internal expect fun nowSeconds(): Long

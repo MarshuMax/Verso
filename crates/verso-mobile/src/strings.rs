@@ -331,8 +331,9 @@ mod tests {
         for path in &files {
             let content = std::fs::read_to_string(path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
             scan_message_ids(&content, &mut referenced);
-            // Settings rows hold these ids without a call around them.
-            referenced.extend(content.split('"').filter(|text| text.starts_with("settings-words-")).map(str::to_owned));
+            // Search-words ids are held as plain values, with no call around
+            // them, and any page may name them.
+            referenced.extend(content.split('"').filter(|text| text.contains("-words-")).map(str::to_owned));
         }
         assert!(!referenced.is_empty(), "expected literal message ids in mobile/shared/src");
         let en = english_message_ids();

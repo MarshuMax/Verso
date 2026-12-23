@@ -358,7 +358,8 @@ class SettingsSearchTest {
                 "home-library|series-badges", "home-library|format-badges", "storage|",
                 "storage|discovery-add-folder",
                 "storage|discovery-originals", "storage|discovery-copies",
-                "dictionaries|", "about|", "guide|", "about|version", "license|", "license|source",
+                "dictionaries|", "sync|", "sync-server|", "sync-server|sync-service",
+                "about|", "guide|", "about|version", "license|", "license|source",
                 "credits|", "credits|source",
             ),
             entries.map { it.key },
@@ -420,7 +421,8 @@ class SettingsSearchTest {
                 "home-library|format-badges",
                 "storage|", "storage|discovery-add-folder", "storage|discovery-originals",
                 "storage|discovery-copies",
-                "dictionaries|", "about|", "guide|", "about|version",
+                "dictionaries|", "sync|", "sync-server|", "sync-server|sync-service",
+                "about|", "guide|", "about|version",
                 "license|", "license|source", "credits|", "credits|source",
             ),
             loading.map { it.key },
@@ -578,7 +580,7 @@ class SettingsSearchTest {
         val core = FakeVersoCore()
         val entries = settingsSearchEntries(TestStrings(), core.phoneSettings, limits = core.textLimits)
         assertEquals(
-            listOf("text|text-size", "appearance|mode", "turns|tap-zones", "home-library|daily-goal"),
+            listOf("text|text-size", "appearance|mode", "turns|tap-zones", "home-library|daily-goal", "sync|"),
             popularSettings(entries).map { it.key },
         )
         assertTrue(searchSettings(entries, "").isEmpty())

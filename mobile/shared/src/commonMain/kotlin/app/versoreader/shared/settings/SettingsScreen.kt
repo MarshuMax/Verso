@@ -29,6 +29,8 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
@@ -36,6 +38,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -49,6 +52,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -59,7 +64,13 @@ import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -74,6 +85,7 @@ import app.versoreader.shared.core.HighlightColor
 import app.versoreader.shared.core.LinkedFailure
 import app.versoreader.shared.core.LinkedFolder
 import app.versoreader.shared.core.PhoneSettings
+import app.versoreader.shared.core.ReadestSignIn
 import app.versoreader.shared.core.StatsGoal
 import app.versoreader.shared.core.Strings
 import app.versoreader.shared.core.TapZone
@@ -126,6 +138,10 @@ class SettingsActions(
     val onOpenLink: (String) -> Unit,
     val onMarkFinished: (SettingsMark) -> Unit,
     val onAction: (String) -> Unit = {},
+    /** A typed field changed; the password field never comes through here. */
+    val onField: (String, String) -> Unit = { _, _ -> },
+    /** Test connection, with the password from its field. */
+    val onSyncTest: (String) -> Unit = {},
     val onReconnectFolder: (LinkedFolder) -> Unit = {},
     val onUnlinkFolder: (LinkedFolder) -> Unit = {},
 )
@@ -151,10 +167,13 @@ fun SettingsScreen(
     textPreview: TextPreviewData? = null,
     marginDraft: PageLayoutSettings? = null,
     goal: StatsGoal? = null,
+    sync: SyncPageData = SyncPageData(),
+    focus: Pair<SyncField, Long>? = null,
+    onFocusShown: (Long) -> Unit = {},
 ) {
     val strings = LocalStrings.current
-    val data = remember(page, settings, fonts, origin, language, version, strings, discovery, limits, goal) {
-        settingsPage(page, settings, fonts, origin, language, version, discovery, limits, goal)
+    val data = remember(page, settings, fonts, origin, language, version, strings, discovery, limits, goal, sync) {
+        settingsPage(page, settings, fonts, origin, language, version, discovery, limits, goal, sync)
     }
     val listState = rememberLazyListState()
     val reducedMotion = LocalReducedMotion.current
@@ -163,6 +182,15 @@ fun SettingsScreen(
     var tintRowId by remember { mutableStateOf<String?>(null) }
     var announcement by remember { mutableStateOf<String?>(null) }
     var folderMenu by remember { mutableStateOf<SettingFolder?>(null) }
+    // The typed sync password lives only here, never in the view model or a
+    // saved state, so it can't survive the process or reach a log. It belongs
+    // to one server and one attempt: switching the server clears it, and so
+    // does a test that worked (the login is saved by then).
+    var syncPassword by remember { mutableStateOf("") }
+    LaunchedEffect(sync.setup?.server) { syncPassword = "" }
+    LaunchedEffect(sync.tested) {
+        if (sync.tested?.failed == false) syncPassword = ""
+    }
 
     LaunchedEffect(mark?.token) {
         val active = mark ?: return@LaunchedEffect
@@ -315,7 +343,15 @@ fun SettingsScreen(
                                 } else Modifier
                                 Column {
                                     Column(Modifier.fillMaxWidth().then(tint)) {
-                                        SettingRowView(row, actions, onFolderMenu = { folderMenu = it })
+                                        SettingRowView(
+                                            row = row,
+                                            actions = actions,
+                                            onFolderMenu = { folderMenu = it },
+                                            password = syncPassword,
+                                            onPassword = { syncPassword = it },
+                                            focus = focus,
+                                            onFocusShown = onFocusShown,
+                                        )
                                     }
                                     if (row is SettingPageRow && index != data.rows.lastIndex) {
                                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
@@ -328,6 +364,7 @@ fun SettingsScreen(
             }
         }
     }
+    if (sync.readestSheet) ReadestSignInSheet(sync.status.readest, actions)
     folderMenu?.let { row ->
         VersoSheet(
             title = row.name.resolve(strings),
@@ -356,6 +393,93 @@ fun SettingsScreen(
             )
         }
     }
+}
+
+/** The Readest device-code sign-in: the code, where to enter it, and the wait. */
+@Composable
+private fun ReadestSignInSheet(readest: ReadestSignIn, actions: SettingsActions) {
+    val strings = LocalStrings.current
+    VersoSheet(
+        title = tr("sync-readest-sheet-title"),
+        closeLabel = tr("common-close"),
+        onDismiss = { actions.onAction(SettingIds.SyncReadestDismiss) },
+    ) {
+        when (readest) {
+            is ReadestSignIn.Code -> {
+                Text(tr("sync-readest-sheet-body", mapOf("link" to readest.link)))
+                Text(
+                    text = readest.code,
+                    style = MaterialTheme.typography.headlineMedium.copy(
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.SemiBold,
+                        letterSpacing = 0.08.em,
+                    ),
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                )
+                Text(
+                    text = tr("sync-readest-waiting"),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                VersoButton(
+                    label = tr("sync-readest-open"),
+                    icon = VersoIcons.ExternalLink,
+                    onClick = { actions.onOpenLink(readest.link) },
+                )
+            }
+            is ReadestSignIn.Failed -> Text(syncProblemText(readest.problem).resolve(strings))
+            else -> Text(tr("sync-readest-asking"))
+        }
+    }
+}
+
+/** The typed fields of the Server page; the password is the screen's own state. */
+@Composable
+private fun SyncFieldRow(
+    row: SettingField,
+    password: String,
+    onPassword: (String) -> Unit,
+    focus: Pair<SyncField, Long>?,
+    onFocusShown: (Long) -> Unit,
+    actions: SettingsActions,
+) {
+    val strings = LocalStrings.current
+    val field = when (row.id) {
+        SettingIds.SyncAddress -> SyncField.Address
+        SettingIds.SyncUsername -> SyncField.Username
+        else -> SyncField.Password
+    }
+    val requester = remember { FocusRequester() }
+    val token = focus?.takeIf { it.first == field }?.second
+    LaunchedEffect(token) {
+        if (token != null) {
+            requester.requestFocus()
+            onFocusShown(token)
+        }
+    }
+    OutlinedTextField(
+        value = if (row.secret) password else row.value,
+        onValueChange = { if (row.secret) onPassword(it) else actions.onField(row.id, it) },
+        modifier = Modifier.fillMaxWidth().padding(top = 6.dp).focusRequester(requester),
+        singleLine = true,
+        label = { Text(row.name.resolve(strings)) },
+        placeholder = row.placeholder?.let { text -> { Text(text.resolve(strings)) } },
+        visualTransformation = if (row.secret) PasswordVisualTransformation() else VisualTransformation.None,
+        keyboardOptions = KeyboardOptions(
+            keyboardType = when {
+                row.secret -> KeyboardType.Password
+                row.id == SettingIds.SyncAddress -> KeyboardType.Uri
+                else -> KeyboardType.Text
+            },
+            autoCorrectEnabled = false,
+            capitalization = KeyboardCapitalization.None,
+            imeAction = ImeAction.Done,
+        ),
+        keyboardActions = KeyboardActions(onDone = { actions.onSyncTest(password) }),
+        supportingText = row.hint?.let { text -> { Text(text.resolve(strings)) } },
+        shape = MaterialTheme.shapes.medium,
+    )
 }
 
 @Composable
@@ -394,6 +518,10 @@ private fun SettingRowView(
     row: SettingRow,
     actions: SettingsActions,
     onFolderMenu: (SettingFolder) -> Unit,
+    password: String,
+    onPassword: (String) -> Unit,
+    focus: Pair<SyncField, Long>?,
+    onFocusShown: (Long) -> Unit,
 ) {
     val strings = LocalStrings.current
     when (row) {
@@ -402,6 +530,7 @@ private fun SettingRowView(
                 title = row.name.resolve(strings),
                 hint = (row.value ?: row.hint)?.resolve(strings),
                 icon = row.icon?.vector(),
+                alert = row.alert,
                 onClick = {
                     when (val target = row.target) {
                         is SettingsTarget.Page -> actions.onOpenPage(target.page)
@@ -410,6 +539,7 @@ private fun SettingRowView(
                 },
             )
         }
+        is SettingField -> SyncFieldRow(row, password, onPassword, focus, onFocusShown, actions)
         is SettingSwitch -> {
             VersoToggle(
                 title = row.name.resolve(strings),
@@ -511,7 +641,12 @@ private fun SettingRowView(
                 icon = row.icon?.vector(),
                 enabled = row.enabled,
                 showArrow = false,
-                onClick = { actions.onAction(row.id) },
+                alert = row.alert,
+                onClick = {
+                    // Test connection reads the password straight from its
+                    // field, which is the only place it is ever kept.
+                    if (row.id == SettingIds.SyncTest) actions.onSyncTest(password) else actions.onAction(row.id)
+                },
             )
         }
         is SettingFolder -> VersoRow(
@@ -766,4 +901,7 @@ internal fun SettingIcon.vector(): ImageVector = when (this) {
     SettingIcon.ArrowDownUp -> VersoIcons.ArrowDownUp
     SettingIcon.Highlighter -> VersoIcons.Highlighter
     SettingIcon.Goal -> VersoIcons.Goal
+    SettingIcon.Cloud -> VersoIcons.Cloud
+    SettingIcon.Globe -> VersoIcons.Globe
+    SettingIcon.CircleCheck -> VersoIcons.CircleCheck
 }

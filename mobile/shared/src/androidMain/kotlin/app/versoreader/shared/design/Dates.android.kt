@@ -9,6 +9,8 @@ import java.util.Calendar
 import java.util.GregorianCalendar
 import java.util.Locale
 
+internal actual fun nowSeconds(): Long = System.currentTimeMillis() / 1000
+
 @Composable
 internal actual fun shortDate(created: String): String {
     val locale = LocalConfiguration.current.locales[0]

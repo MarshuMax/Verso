@@ -199,3 +199,38 @@ fn a_check_of_the_books_being_read_offers_what_it_finds() {
     bench.changed(bench.sync.set_on(false));
     assert_eq!(bench.sync.offers().unwrap(), []);
 }
+
+#[test]
+fn an_offer_for_a_book_the_library_lost_is_not_shown() {
+    let bench = bench();
+    let library = bench.app.library().unwrap();
+    let book: File = fixture("reader.epub");
+    let (_, events) = import_file(&library, book, "reader.epub", None);
+    let id = events
+        .iter()
+        .find_map(|event| match event {
+            LibraryEvent::Imported { book, .. } => Some(book.id.clone()),
+            _ => None,
+        })
+        .unwrap();
+    let state = BookState { position: Position("/body/p[1]".into()), last_opened: 5, ..BookState::default() };
+    bench.app.store.save_book(&id, &state).unwrap();
+    bench.login(&bench.server.base, "alice", PASSWORD);
+    bench.changed(bench.sync.set_on(true));
+    bench.sync.check_books(false).unwrap();
+    let offers = bench.event(|event| match event {
+        SyncEvent::Updated { offers, .. } if !offers.is_empty() => Some(offers),
+        _ => None,
+    });
+    assert_eq!(offers.len(), 1, "the record was offered while the book was here");
+
+    // Deleted: its reading state goes, and the kept record is neither shown
+    // nor counted, however long the server keeps it.
+    bench.app.store.remove_book(&id).unwrap();
+    assert_eq!(bench.sync.offers().unwrap(), []);
+    let offers = bench.event(|event| match event {
+        SyncEvent::Updated { offers, .. } => Some(offers),
+        _ => None,
+    });
+    assert_eq!(offers, []);
+}

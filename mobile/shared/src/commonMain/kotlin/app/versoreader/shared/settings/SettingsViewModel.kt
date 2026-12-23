@@ -481,10 +481,14 @@ class SettingsViewModel(
             SettingIds.BookStyles -> setBookStyles(value)
             SettingIds.BookMargins -> setBookMargins(value)
             SettingIds.FixedInvert -> setFixedView { it.copy(invert = value) }
+            SettingIds.SyncAuto -> setSyncAuto(value)
         }
     }
 
     fun setShowReadingStats(value: Boolean) = edit { it.copy(showReadingStats = value) }
+
+    /** The automatic-move switch. */
+    fun setSyncAuto(value: Boolean) = edit { it.withSyncAuto(value) }
 
     fun setCollectionPreviews(value: CollectionPreviews) = edit { it.copy(collectionPreviews = value) }
 
