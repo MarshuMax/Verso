@@ -166,11 +166,8 @@ interface ProgressSync {
     suspend fun forgetReadest()
 
     /**
-     * Checks the books being read, at most once a minute: when the app comes to the
-     * front, or ([reconnected]) the phone gets a network.
+     * The app came back to the front: checks the books being read, at most once a
+     * minute, and sends what waits. A start, a new login and a reconnect do it unasked.
      */
-    suspend fun checkBooks(reconnected: Boolean = false)
-
-    /** Sends the positions that wait. */
-    suspend fun sendWaiting()
+    suspend fun returned()
 }

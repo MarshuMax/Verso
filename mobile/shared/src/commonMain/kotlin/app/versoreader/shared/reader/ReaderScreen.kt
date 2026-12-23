@@ -52,6 +52,7 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.input.pointer.PointerEvent
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.changedToDown
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
@@ -116,6 +117,8 @@ private object FlingTime : MotionDurationScale {
 data class ReaderActions(
     val onTap: (Float, Float, Int, Int) -> Unit,
     val onTurn: (forward: Boolean, initialProgress: Float) -> Unit,
+    /** Any touch, before whatever it is for. */
+    val onTouched: () -> Unit = {},
     val onSlideFrame: (Long) -> Unit,
     val onSlideFinished: (Long) -> Unit,
     val onBack: () -> Unit,
@@ -468,7 +471,14 @@ private fun ReaderScreenBody(
         )
     }
 
-    Box(modifier = Modifier.fillMaxSize().background(background)) {
+    Box(
+        modifier = Modifier.fillMaxSize().background(background).pointerInput(Unit) {
+            awaitEachGesture {
+                awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                latestActions.value.onTouched()
+            }
+        },
+    ) {
         val shownSlide = slide
         val progress = if (animateTurns) slideProgress.value else 1f
         val drag = dragOffset

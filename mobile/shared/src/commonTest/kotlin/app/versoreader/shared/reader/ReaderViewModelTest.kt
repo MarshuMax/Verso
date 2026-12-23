@@ -30,6 +30,7 @@ import app.versoreader.shared.core.ReaderImage
 import app.versoreader.shared.core.ReaderJump
 import app.versoreader.shared.core.ReaderScreen
 import app.versoreader.shared.core.ReaderSelection
+import app.versoreader.shared.core.ReaderSyncOffer
 import app.versoreader.shared.core.ReaderTap
 import app.versoreader.shared.core.ReadingDirection
 import app.versoreader.shared.core.ReturnHistory
@@ -42,6 +43,7 @@ import app.versoreader.shared.core.SelectionRect
 import app.versoreader.shared.core.StatsEvent
 import app.versoreader.shared.core.StatsRead
 import app.versoreader.shared.core.StatsTotals
+import app.versoreader.shared.core.SyncOfferForm
 import app.versoreader.shared.core.TapZone
 import app.versoreader.shared.core.Theme
 import app.versoreader.shared.settings.SettingsStore
@@ -2160,6 +2162,35 @@ class ReaderViewModelTest {
         assertFalse(session.closed, "Back returned to the page it left instead of leaving the book")
         assertTrue(viewModel.state.value.visible)
         assertFalse(viewModel.state.value.canGoBack)
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun anotherDevicesPositionStaysOfferedUntilTheSessionSaysOtherwise() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val viewModel = ReaderViewModel(core, FakePageDecoder(), FakeSharing())
+        val session = open(core, viewModel)
+        advanceUntilIdle()
+        viewModel.goToSyncOffer()
+        viewModel.dismissSyncOffer()
+        advanceUntilIdle()
+        assertTrue(session.syncAnswers.isEmpty(), "nothing is offered")
+
+        val offer = ReaderSyncOffer(SyncOfferForm.Card, "Kindle", 1_700_000_000, 5_000, "62", "43")
+        session.emit(ReaderEvent.SyncOffer(offer))
+        advanceUntilIdle()
+        assertEquals(offer, viewModel.state.value.syncOffer)
+        viewModel.onTouched()
+        viewModel.goToSyncOffer()
+        viewModel.dismissSyncOffer()
+        advanceUntilIdle()
+        assertEquals(1, session.touches)
+        assertEquals(listOf("accept", "dismiss"), session.syncAnswers)
+        assertEquals(offer, viewModel.state.value.syncOffer, "the session decides when it is gone")
+
+        viewModel.leave()
+        advanceUntilIdle()
+        assertNull(viewModel.state.value.syncOffer, "another book has its own")
         viewModel.viewModelScope.cancel()
     }
 

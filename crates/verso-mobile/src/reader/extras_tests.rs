@@ -397,7 +397,7 @@ fn return_history_survives_recreation_and_relayout_and_ends_with_the_book() {
 
     // The activity is recreated: the live session keeps its history.
     assert!(flushed(&session));
-    session.foreground().unwrap();
+    session.foreground(false).unwrap();
     assert!(session.can_go_back().unwrap());
 
     // A relayout renumbers the pages; the place is a text position.

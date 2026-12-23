@@ -36,6 +36,7 @@ import app.versoreader.shared.core.ReaderSelection
 import app.versoreader.shared.core.ReaderSession
 import app.versoreader.shared.core.ReaderTap
 import app.versoreader.shared.core.ReadingDirection
+import app.versoreader.shared.core.ReaderSyncOffer
 import app.versoreader.shared.core.ReturnHistory
 import app.versoreader.shared.core.SearchHitMark
 import app.versoreader.shared.core.SearchSnapshot
@@ -246,6 +247,8 @@ data class ReaderUiState(
     val canGoBack: Boolean = false,
     /** The open book's return history (places, newest page/label, turns since jumping). */
     val returnHistory: ReturnHistory = ReturnHistory(),
+    /** Another device's newer position: offered on a card or a pill, or already moved to. */
+    val syncOffer: ReaderSyncOffer? = null,
     /** A footnote over the page its marker is on. */
     val footnote: ReaderFootnoteUi? = null,
     /** The dictionary lookup card over the page. */
@@ -1520,6 +1523,26 @@ class ReaderViewModel(
         }
     }
 
+    /** Any touch on the reader, so a position from another device doesn't move or cover what is being done. */
+    fun onTouched() {
+        if (!leaving) bound?.touched()
+    }
+
+    /** Goes to the position another device left; [goBack] returns. */
+    fun goToSyncOffer() {
+        if (_state.value.syncOffer == null) return
+        val session = prepareJump() ?: return
+        finishJump()
+        viewModelScope.launch { session.acceptSyncOffer() }
+    }
+
+    /** Stays on this page, or closes the notice of a move. */
+    fun dismissSyncOffer() {
+        val session = bound ?: return
+        if (_state.value.syncOffer == null) return
+        viewModelScope.launch { session.dismissSyncOffer() }
+    }
+
     /** Clears the return history: the Return button's close. */
     fun clearReturnHistory() {
         val session = bound ?: return
@@ -2729,6 +2752,7 @@ class ReaderViewModel(
                 contents = null,
                 notice = null,
                 textPreview = null,
+                syncOffer = null,
             )
         }
     }
@@ -2849,6 +2873,7 @@ class ReaderViewModel(
             is ReaderEvent.Footnote -> onFootnote(event.footnote)
             is ReaderEvent.ExternalLink -> onExternalLink(event.url)
             is ReaderEvent.LinkJump -> onLinkJump()
+            is ReaderEvent.SyncOffer -> _state.update { it.copy(syncOffer = event.offer) }
             is ReaderEvent.Back -> {
                 if (!event.canGoBack) {
                     _state.update {

@@ -1,0 +1,351 @@
+//! The open book's part of progress sync, over the real engine and service and
+//! a local kosync server. Which record is new or the latest is tested in the
+//! core.
+
+use std::time::{Duration, Instant};
+
+use verso_core::net::test_server::{Gate, Reply as Serve, Request, Server};
+
+use super::sync::SyncState;
+use super::tests::*;
+use super::types::{ReaderSyncOffer, SyncOfferForm};
+use super::*;
+use crate::app::NetworkLink;
+use crate::credentials::tests::{FakeCipher, next_event};
+use crate::sync::{ProgressSync, SyncChange, SyncEvent, SyncServer};
+
+const BOOK: &str = "reader.epub";
+
+struct World {
+    /// Before the shelf: the service's thread may wait for the gate.
+    server: Server,
+    /// What the server has for the book.
+    record: Arc<Mutex<Option<String>>>,
+    /// Requests wait here while it is set.
+    gate: Arc<Mutex<Option<Arc<Gate>>>>,
+    sync: Arc<ProgressSync>,
+    shelf: Shelf,
+}
+
+fn percent(percent: f64) -> Option<String> {
+    let at = verso_core::clock::unix_now();
+    Some(format!(r#"{{"percentage": {percent}, "device": "Kindle", "device_id": "OTHER", "timestamp": {at}}}"#))
+}
+
+fn world(server: SyncServer, auto: bool) -> World {
+    let record = Arc::new(Mutex::new(percent(0.5)));
+    let gate = Arc::new(Mutex::new(None::<Arc<Gate>>));
+    let (kept, held) = (record.clone(), gate.clone());
+    let served = Server::answering(move |request: &Request| {
+        let gate = held.lock_unpoisoned().clone();
+        if let Some(gate) = gate {
+            gate.wait();
+        }
+        if request.method == "PUT" {
+            let at = verso_core::clock::unix_now();
+            let record = request.body.trim_end().strip_suffix('}').expect("a JSON object");
+            *kept.lock_unpoisoned() = Some(format!(r#"{record}, "timestamp": {at}}}"#));
+            return Serve::Ok(format!(r#"{{"document": "d", "timestamp": {at}}}"#).into());
+        }
+        Serve::Ok(kept.lock_unpoisoned().clone().unwrap_or_else(|| "{}".into()).into())
+    });
+    let shelf = Shelf::new(&[BOOK]);
+    let mut settings = shelf.app.settings().unwrap();
+    settings.sync_auto = auto;
+    shelf.app.update_settings(settings).unwrap();
+    let secrets = shelf.dir.path().join("no_backup").display().to_string();
+    next_event(&shelf.app.open_credentials(secrets, FakeCipher::new()).unwrap());
+    shelf.app.set_network_link(NetworkLink::Connected).unwrap();
+    let sync = shelf.app.sync().unwrap();
+    let world = World { record, gate, sync, shelf, server: served };
+    world.changed(world.sync.set_server(server));
+    world.changed(world.sync.save_login(world.server.base.clone(), "alice".into(), "secret".into()));
+    world.changed(world.sync.set_on(true));
+    world.idle();
+    world
+}
+
+impl World {
+    fn changed(&self, id: Result<u64, MobileError>) {
+        let id = id.unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let saved = SyncEvent::Changed { request_id: id, result: SyncChange::Saved };
+        while !self.sync.drain().unwrap().contains(&saved) {
+            assert!(Instant::now() < deadline, "timed out changing the setup");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        self.sync.drain().unwrap();
+    }
+    fn idle(&self) {
+        self.shelf.app.store.sync().wait_idle();
+    }
+    /// The book open on its first page, with the server's answer held back.
+    fn opened(&self) -> (Arc<ReaderSession>, ReaderPage, Arc<Gate>) {
+        let gate = Gate::new();
+        *self.gate.lock_unpoisoned() = Some(gate.clone());
+        let session = self.shelf.open(BOOK);
+        let (_, page) = laid_out(&session);
+        assert!(present(&session, &page));
+        (session, page, gate)
+    }
+    fn answers(&self, gate: &Gate) {
+        *self.gate.lock_unpoisoned() = None;
+        gate.open();
+        self.idle();
+    }
+    /// The requests since the last call.
+    fn asked(&self) -> Vec<String> {
+        self.idle();
+        self.server.requests.lock().unwrap().drain(..).map(|request| request.method).collect()
+    }
+    fn seen(&self, session: &ReaderSession) -> bool {
+        assert!(flushed(session));
+        self.shelf.saved(session).is_some_and(|saved| saved.sync_seen.is_some())
+    }
+}
+
+/// The offer the session tells next.
+fn told(session: &ReaderSession) -> Option<ReaderSyncOffer> {
+    let events = wait(session, |event| matches!(event, ReaderEvent::SyncOffer { .. }));
+    last_told(&events).unwrap()
+}
+
+fn last_told(events: &[ReaderEvent]) -> Option<Option<ReaderSyncOffer>> {
+    events.iter().rev().find_map(|event| match event {
+        ReaderEvent::SyncOffer { offer } => Some(offer.clone()),
+        _ => None,
+    })
+}
+
+/// Everything the session has to say once nothing is under way.
+fn settled(session: &ReaderSession) -> Vec<ReaderEvent> {
+    let mut events = Vec::new();
+    for _ in 0..20 {
+        events.extend(session.drain().unwrap());
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    events
+}
+
+fn sync<T>(session: &ReaderSession, f: impl FnOnce(&mut SyncState) -> T) -> T {
+    f(&mut session.state.lock_unpoisoned().sync)
+}
+
+/// Turns forward and shows the page.
+fn turned(session: &ReaderSession, from: u32) -> ReaderPage {
+    assert!(session.turn(true).unwrap());
+    let page = page_shown(session, from + 1);
+    assert!(present(session, &page));
+    page
+}
+
+#[test]
+fn a_newer_position_moves_asks_or_only_shows_by_when_it_arrives() {
+    use SyncOfferForm::*;
+    type Meanwhile = fn(&ReaderSession, u32);
+    let nothing: Meanwhile = |_, _| ();
+    let touched: Meanwhile = |session, _| session.touched().unwrap();
+    let late: Meanwhile = |session, _| sync(session, |s| s.since = Instant::now().checked_sub(Duration::from_secs(6)));
+    let covered: Meanwhile = |session, _| session.set_covered(true).unwrap();
+    // A passage chosen, then the app left and opened again.
+    let passage: Meanwhile = |session, page| {
+        let next = turned(session, page);
+        let at = session.state.lock_unpoisoned().shown.as_ref().unwrap().position.0.clone();
+        assert!(session.turn(false).unwrap());
+        present(session, &page_shown(session, page));
+        session.jump_to_position(at, ReaderJump::Passage).unwrap();
+        assert!(present(session, &page_shown(session, next.page)));
+        session.background().unwrap();
+        session.foreground(true).unwrap();
+    };
+    let returned: Meanwhile = |session, _| {
+        session.touched().unwrap();
+        session.background().unwrap();
+        session.foreground(true).unwrap();
+    };
+    let cases = [
+        ("asks", SyncServer::BookOrbit, false, nothing, Card),
+        ("asks late", SyncServer::BookOrbit, false, late, Card),
+        ("asks, touched", SyncServer::BookOrbit, false, touched, Pill),
+        ("auto", SyncServer::BookOrbit, true, nothing, Moved),
+        ("auto, back again", SyncServer::BookOrbit, true, returned, Moved),
+        ("auto, no sure times", SyncServer::Other, true, nothing, Card),
+        ("auto, touched", SyncServer::BookOrbit, true, touched, Pill),
+        ("auto, late", SyncServer::BookOrbit, true, late, Pill),
+        ("auto, covered", SyncServer::BookOrbit, true, covered, Pill),
+        ("auto, a passage", SyncServer::BookOrbit, true, passage, Pill),
+    ];
+    for (case, server, auto, meanwhile, form) in cases {
+        let world = world(server, auto);
+        let (session, page, gate) = world.opened();
+        meanwhile(&session, page.page);
+        world.answers(&gate);
+        let offer = told(&session).expect(case);
+        assert_eq!((offer.form, offer.device.as_str()), (form, "Kindle"), "{case}");
+        assert!((4_000..=6_000).contains(&offer.progress), "{case}: {offer:?}");
+        assert!(offer.from_label.is_some(), "{case}");
+    }
+}
+
+#[test]
+fn an_automatic_move_keeps_the_way_back_and_never_finishes_or_sends() {
+    let world = world(SyncServer::BookOrbit, true);
+    *world.record.lock_unpoisoned() = percent(1.0);
+    let (session, first, gate) = world.opened();
+    world.answers(&gate);
+    let last = session.state.lock_unpoisoned().pages as u32 - 1;
+    let mut events = wait(&session, |event| matches!(event, ReaderEvent::Page { page } if page.page == last));
+    let offer = last_told(&events).unwrap().unwrap();
+    assert_eq!((offer.form, offer.from_label.as_deref()), (SyncOfferForm::Moved, Some("1")));
+    let page = events.iter().rev().find_map(|event| match event {
+        ReaderEvent::Page { page } if page.page == last => Some(page.clone()),
+        _ => None,
+    });
+    assert!(!world.seen(&session), "not answered before its page is shown");
+    session.foreground(false).unwrap();
+    assert!(present(&session, &page.unwrap()));
+    events = settled(&session);
+    assert_eq!(endings(&events).0, [], "finished by a move");
+    assert!(world.seen(&session));
+    let saved = world.shelf.saved(&session).unwrap();
+    assert!(!saved.finished && !saved.rereading);
+    assert!(!world.asked().contains(&"PUT".to_owned()), "the server has this place");
+
+    // Back where it was: read here now, so it goes to the server.
+    session.foreground(false).unwrap();
+    assert!(session.go_back().unwrap());
+    let back = page_shown(&session, first.page);
+    assert!(present(&session, &back));
+    assert_eq!(told(&session), None, "the notice ends");
+    session.close_book().unwrap();
+    closed(&session);
+    assert!(world.asked().contains(&"PUT".to_owned()));
+}
+
+#[test]
+fn an_offer_goes_once_answered_and_comes_back_when_only_left() {
+    type Answer = fn(&ReaderSession, u32);
+    let accept: Answer = |session, _| {
+        assert!(session.accept_sync_offer().unwrap());
+        let events = wait(session, |event| matches!(event, ReaderEvent::Page { page } if page.page > 1));
+        let page = events.into_iter().find_map(|event| match event {
+            ReaderEvent::Page { page } if page.page > 1 => Some(page),
+            _ => None,
+        });
+        assert!(present(session, &page.unwrap()));
+        assert!(session.can_go_back().unwrap());
+    };
+    let stay: Answer = |session, _| assert!(session.dismiss_sync_offer().unwrap());
+    let turn: Answer = |session, page| drop(turned(session, page));
+    let leave: Answer = |_, _| ();
+    for (case, answer, answered) in
+        [("go there", accept, true), ("stay", stay, true), ("turn", turn, true), ("leave", leave, false)]
+    {
+        let world = world(SyncServer::BookOrbit, false);
+        let (session, page, gate) = world.opened();
+        world.answers(&gate);
+        assert_eq!(told(&session).map(|offer| offer.form), Some(SyncOfferForm::Card));
+        answer(&session, page.page);
+        if answered {
+            settled(&session);
+            assert_eq!(sync(&session, |s| s.told.clone()), None, "{case}");
+        }
+        session.close_book().unwrap();
+        closed(&session);
+        assert_eq!(world.shelf.saved(&session).is_some_and(|saved| saved.sync_seen.is_some()), answered, "{case}");
+    }
+}
+
+#[test]
+fn a_reply_does_nothing_once_its_login_is_gone() {
+    type Change = fn(&World);
+    let changes: [(&str, Change); 3] = [
+        ("off", |world| world.changed(world.sync.set_on(false))),
+        ("signed out", |world| world.changed(world.sync.sign_out())),
+        ("another account", |world| {
+            *world.record.lock_unpoisoned() = None;
+            world.changed(world.sync.save_login(world.server.base.clone(), "bob".into(), "secret".into()));
+        }),
+    ];
+    for (what, change) in changes {
+        // While the server is asked, and with the offer shown.
+        for shown in [false, true] {
+            let world = world(SyncServer::BookOrbit, true);
+            let (session, _, gate) = world.opened();
+            if shown {
+                session.touched().unwrap();
+                world.answers(&gate);
+                assert!(told(&session).is_some());
+                change(&world);
+                assert_eq!(told(&session), None, "{what}");
+            } else {
+                // The request under way still gets the old account's record.
+                std::thread::sleep(Duration::from_millis(50));
+                change(&world);
+                world.answers(&gate);
+            }
+            let events = settled(&session);
+            assert!(!events.iter().any(|e| matches!(e, ReaderEvent::SyncOffer { .. })), "{what} shown={shown}");
+            assert!(!world.seen(&session), "{what} shown={shown}");
+        }
+    }
+}
+
+#[test]
+fn a_reconnect_checks_the_open_book_before_it_sends() {
+    let world = world(SyncServer::BookOrbit, true);
+    world.shelf.app.set_network_link(NetworkLink::Off).unwrap();
+    let session = world.shelf.open(BOOK);
+    let (_, page) = laid_out(&session);
+    assert!(present(&session, &page));
+    let page = turned(&session, page.page);
+    world.asked();
+    // The Kindle left its place after this page was read here.
+    sync(&session, SyncState::read_an_hour_ago);
+    world.shelf.app.set_network_link(NetworkLink::Connected).unwrap();
+    assert_eq!(told(&session).map(|offer| offer.form), Some(SyncOfferForm::Pill), "arrived while reading");
+    assert!(!world.asked().contains(&"PUT".to_owned()), "ours went over the newer one");
+    // Told twice, nothing more is asked.
+    world.shelf.app.set_network_link(NetworkLink::Connected).unwrap();
+    assert_eq!(world.asked(), [""; 0]);
+
+    // Read on: answered, and the next reconnect sends it.
+    turned(&session, page.page);
+    world.shelf.app.set_network_link(NetworkLink::Off).unwrap();
+    world.shelf.app.set_network_link(NetworkLink::Connected).unwrap();
+    assert_eq!(world.asked().last().map(String::as_str), Some("PUT"));
+}
+
+#[test]
+fn only_pages_read_here_are_sent_with_sync_off_too() {
+    let world = world(SyncServer::BookOrbit, false);
+    *world.record.lock_unpoisoned() = None;
+    let open = || {
+        let session = world.shelf.open(BOOK);
+        let (_, page) = laid_out(&session);
+        assert!(present(&session, &page));
+        (session, page)
+    };
+    let puts = || world.asked().iter().filter(|method| *method == "PUT").count();
+    // Looked at, and laid out anew.
+    let (session, _) = open();
+    session.resize(ReaderScreen { width: 600, height: 400, dpi: 160, header_outside: false }).unwrap();
+    let (_, page) = laid_out(&session);
+    assert!(present(&session, &page));
+    assert!(flushed(&session));
+    assert_eq!(puts(), 0);
+    // Read: sent when the app leaves, once.
+    session.foreground(true).unwrap();
+    let page = turned(&session, page.page);
+    assert!(flushed(&session));
+    assert_eq!(puts(), 1);
+    // Read with sync off: sent when it is on again.
+    session.foreground(true).unwrap();
+    world.changed(world.sync.set_on(false));
+    turned(&session, page.page);
+    session.close_book().unwrap();
+    closed(&session);
+    assert_eq!(puts(), 0);
+    world.changed(world.sync.set_on(true));
+    assert_eq!(puts(), 1);
+}

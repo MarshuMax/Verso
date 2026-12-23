@@ -173,8 +173,20 @@ interface ReaderSession {
     /** The app left the screen: saves everything; true once it is written, even if the caller is cancelled. */
     suspend fun background(): Boolean
 
-    /** The app is back on screen. */
-    fun foreground()
+    /** The page is read again after [background]. [appReturned]: the app came back to the front, so sync checks again. */
+    fun foreground(appReturned: Boolean = false)
+
+    /**
+     * The screen was touched, whatever for: another device's position that arrives after this
+     * comes as a pill, never as a card or a move.
+     */
+    fun touched()
+
+    /** Goes to the position offered ([ReaderEvent.SyncOffer]), keeping the way back; false when it is gone. */
+    suspend fun acceptSyncOffer(): Boolean
+
+    /** Stays here, so it isn't offered again; also closes the notice of a move. */
+    suspend fun dismissSyncOffer(): Boolean
 
     /** The saved settings changed: a new [layout] follows when they touch the page. */
     fun settingsChanged()
@@ -437,6 +449,33 @@ data class ReturnHistory(
     val page: Int? = null,
     val label: String? = null,
     val turns: Int = 0,
+)
+
+/** How another device's newer position reaches the reader. */
+enum class SyncOfferForm {
+    /** It came before the reader did anything: a card asks. */
+    Card,
+
+    /** It came later: a small pill offers it. */
+    Pill,
+
+    /** The reader was moved there; [ReaderSession.goBack] returns. */
+    Moved,
+}
+
+/** Another device's newer position in the open book. */
+data class ReaderSyncOffer(
+    val form: SyncOfferForm,
+    /** May be empty. */
+    val device: String,
+    /** Unix seconds by the server's clock. */
+    val leftAt: Long,
+    /** Where its page is in the book, in basis points. */
+    val progress: Int,
+    /** Its page in the reader's numbering; null while it isn't known. */
+    val label: String?,
+    /** The page shown here, or after a move the page it left. */
+    val fromLabel: String?,
 )
 
 /** What changing what counts toward progress did. */
@@ -862,6 +901,9 @@ sealed interface ReaderEvent {
 
     /** A tapped link jumps inside the book; a page event follows at [position]. */
     data class LinkJump(val position: String) : ReaderEvent
+
+    /** What another device's newer position is now; null once it was answered or doesn't count any more. */
+    data class SyncOffer(val offer: ReaderSyncOffer?) : ReaderEvent
 
     /** The back stack changed: [ReaderSession.goBack] can return to where a jump left. */
     data class Back(val canGoBack: Boolean) : ReaderEvent

@@ -1461,11 +1461,12 @@ internal fun BookRow(
 
 @Composable
 private fun BookStatusLine(book: BookItem, originLabel: String? = null) {
+    val progress = shownProgress(book.id, book.progress)
     val status = when (book.status) {
         BookStatus.Finished -> tr("book-status-finished")
         BookStatus.DidNotFinish -> tr("book-status-did-not-finish")
-        BookStatus.Reading, BookStatus.Unread -> if (book.progress > 0) {
-            val percent = ((book.progress + 50) / 100).coerceIn(0, 100)
+        BookStatus.Reading, BookStatus.Unread -> if (progress > 0) {
+            val percent = ((progress + 50) / 100).coerceIn(0, 100)
             tr("library-progress-read", mapOf("percent" to percent.toString()))
         } else {
             null

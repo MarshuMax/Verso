@@ -239,6 +239,8 @@ pub struct Setup {
     pub readest_base: Arc<Mutex<String>>,
     /// A fake clock for sign-in deadlines, when set.
     pub clock: Arc<Mutex<Option<Instant>>>,
+    /// How long the device has slept.
+    pub asleep: Arc<Mutex<Duration>>,
     pub service: Arc<Service>,
 }
 
@@ -288,8 +290,11 @@ fn setup_as(direction: Option<Direction>, reach: Box<Reach>, newest: bool, befor
     before(&data);
     let mut hooks = hooks(&fake, &config, &stored, &opened, reach, &readest_base, &clock);
     hooks.newest = newest;
+    let asleep = Arc::new(Mutex::new(Duration::ZERO));
+    let slept = asleep.clone();
+    hooks.asleep = Box::new(move || *lock(&slept));
     let service = Arc::new(Service::with(State::path(&data), hooks));
-    Setup { _dir: dir, data, book, fake, config, stored, opened, readest_base, clock, service }
+    Setup { _dir: dir, data, book, fake, config, stored, opened, readest_base, clock, asleep, service }
 }
 
 /// The service's view of the test's world.
@@ -326,6 +331,7 @@ pub(super) fn hooks(
         }),
         readest_base: Box::new(move || lock(&readest).clone()),
         clock: Box::new(move || lock(&clock).unwrap_or_else(Instant::now)),
+        asleep: Box::new(|| Duration::ZERO),
         newest: false,
         highlights: clippings::hooks(fake),
     }

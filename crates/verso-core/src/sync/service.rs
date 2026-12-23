@@ -96,6 +96,7 @@
 //!
 //! - Where the app's host says so (`Host::newest_wins`, the phone), the
 //!   position read last wins and what a check finds is kept: `newest`.
+//!   There a back-off also counts the time the device slept.
 //!
 //! The address, username and key never go into the log.
 use super::state::State;
@@ -213,6 +214,10 @@ pub enum Job {
     /// opening offline. Only where the newest position wins. The open book
     /// has its own `Pull`.
     CheckBooks { trigger: Trigger, battery: Option<Battery> },
+    /// The network is back (`Host::newest_wins` only): a wait that a network
+    /// error on the old one started ends, a server's `Retry-After` doesn't.
+    /// The app sends its checks and what is waiting right after.
+    Reconnected,
     /// The reader took, declined or read past the record `seen` of the book
     /// with this id: it isn't offered again. `BookState::sync_seen` keeps it.
     Settled { book: String, seen: Seen },
@@ -326,6 +331,9 @@ pub(crate) struct Hooks {
     pub readest_base: Box<dyn Fn() -> String + Send>,
     /// Now, for sign-in polling and expiry deadlines; tests use a fake clock.
     pub clock: Box<dyn Fn() -> Instant + Send + Sync>,
+    /// How long the device has slept, in all: `Instant` stands still
+    /// meanwhile, and a back-off mustn't. Always zero except with `newest`.
+    pub asleep: Box<dyn Fn() -> Duration + Send>,
     /// `Host::newest_wins`.
     pub newest: bool,
     pub highlights: clippings::Hooks,
@@ -424,6 +432,7 @@ impl Service {
             save_readest,
             readest_base: Box::new(|| super::kosync::READEST_SERVER.to_owned()),
             clock: Box::new(Instant::now),
+            asleep: Box::new(move || if newest { time_asleep() } else { Duration::ZERO }),
             newest,
             highlights,
         };
@@ -732,11 +741,31 @@ pub fn reach(
     }
 }
 
-/// Network errors in a row and when the next try may go.
+/// How long the device has slept since it started.
+#[cfg(any(target_os = "linux", target_os = "android"))]
+fn time_asleep() -> Duration {
+    let read = |clock| {
+        let mut t = libc::timespec { tv_sec: 0, tv_nsec: 0 };
+        // SAFETY: fills the timespec we pass; a failure leaves it zero.
+        unsafe { libc::clock_gettime(clock, &mut t) };
+        Duration::new(t.tv_sec as u64, t.tv_nsec as u32)
+    };
+    let awake = read(libc::CLOCK_MONOTONIC);
+    read(libc::CLOCK_BOOTTIME).saturating_sub(awake)
+}
+#[cfg(not(any(target_os = "linux", target_os = "android")))]
+fn time_asleep() -> Duration {
+    Duration::ZERO
+}
+
+/// Network errors in a row and when the next try may go. Its moments are
+/// `Worker::real_now`'s, ahead of `Instant::now` by the time spent asleep.
 #[derive(Debug, Default)]
 struct Backoff {
     failures: usize,
     until: Option<Instant>,
+    /// The network failed, not the server: another network needn't wait.
+    network: bool,
 }
 impl Backoff {
     fn blocked(&self, now: Instant) -> bool {
@@ -748,6 +777,7 @@ impl Backoff {
         let step = BACKOFF[self.failures.min(BACKOFF.len() - 1)];
         self.failures += 1;
         self.until = Some(now + retry_after.map_or(step, |wish| wish.clamp(step, MAX_RETRY_AFTER.max(step))));
+        self.network = false;
     }
     fn succeed(&mut self) {
         *self = Self::default();
@@ -873,6 +903,9 @@ struct Worker {
     /// (a network error or the back-off): the back-off's end checks again
     /// while that open lasts.
     check_due: Option<u64>,
+    /// A round of checks (`newest`) failed or met the back-off: the back-off's
+    /// end starts it again.
+    round_due: bool,
     /// The login a 401 answered.
     stopped: Option<Login>,
     /// A position request in this job got a proper answer: what is wrong
@@ -916,6 +949,7 @@ impl Worker {
             deadline: None,
             backoff: Backoff::default(),
             check_due: None,
+            round_due: false,
             stopped: None,
             answered: false,
             rest: None,
@@ -936,6 +970,15 @@ impl Worker {
     /// The current time's source (a fake clock in tests).
     fn now(&self) -> Instant {
         (self.hooks.clock)()
+    }
+
+    /// Now for the back-off, counting the time the device slept.
+    fn real_now(&self) -> Instant {
+        Instant::now() + (self.hooks.asleep)()
+    }
+
+    fn blocked(&self) -> bool {
+        self.backoff.blocked(self.real_now())
     }
 
     /// Whether a job waits behind the one running (or the handle is gone), or
@@ -978,10 +1021,11 @@ impl Worker {
                 Some(until) => {
                     let due = !self.state.pending.is_empty()
                         || self.check_due.is_some()
+                        || self.round_due
                         || self.highlights_due(&(self.hooks.config)());
-                    due.then_some(until)
+                    due.then(|| until.checked_sub((self.hooks.asleep)()).unwrap_or(now))
                 }
-                None => self.check_due.map(|_| now),
+                None => (self.check_due.is_some() || self.round_due).then_some(now),
             };
             let retry_now = retry.is_some_and(|until| until <= now);
             // A Readest sign-in polls on its interval and ends at its
@@ -998,7 +1042,10 @@ impl Worker {
                 continue;
             }
             let message = match retry {
-                _ if retry_now => Message::Job(Box::new(self.retry())),
+                _ if retry_now => {
+                    self.retry();
+                    continue;
+                }
                 _ if sign_in_now => {
                     self.sign_in_due();
                     continue;
@@ -1031,27 +1078,30 @@ impl Worker {
                 #[cfg(any(test, feature = "test-support"))]
                 Message::SignInTick => self.sign_in_due(),
                 #[cfg(any(test, feature = "test-support"))]
-                Message::Retry => {
-                    let job = self.retry();
-                    self.job(job);
-                }
+                Message::Retry => self.retry(),
             }
         }
     }
 
-    /// The job for the back-off's end: the open book's check when one is
-    /// due for this open (it sends what is pending too), otherwise a flush.
-    /// Neither holds Wi-Fi: the network the failed request joined is
-    /// usually still up.
-    fn retry(&mut self) -> Job {
+    /// The back-off's end: the open book's check when one is due for this
+    /// open (it sends what is pending too), otherwise a flush, then the round
+    /// of checks when that is due. None holds Wi-Fi: the network the failed
+    /// request joined is usually still up.
+    fn retry(&mut self) {
         self.backoff.until = None;
+        let round = std::mem::take(&mut self.round_due);
         let open = lock(&self.shared).open.clone();
-        match (self.check_due.take(), open) {
+        let job = match (self.check_due.take(), open) {
             (Some(due), Some((book, generation))) if due == generation => {
                 Job::Pull { book, generation, trigger: Trigger::Retry, battery: None }
             }
             _ => Job::Flush { trigger: Trigger::Retry, battery: None },
+        };
+        self.job(job);
+        if round {
+            self.job(Job::CheckBooks { trigger: Trigger::Retry, battery: None });
         }
+        self.publish_offers();
     }
 
     fn job(&mut self, job: Job) {
@@ -1062,6 +1112,7 @@ impl Worker {
             Job::Annotated { ref book } => return self.annotated(book),
             Job::HighlightsOn => return self.highlights_on(),
             Job::Settled { book, seen } => return self.settle(book, seen),
+            Job::Reconnected => return self.reconnected(),
             // Before the Off, login and state gates.
             Job::SignIn { sleeps } => {
                 let call = self.raw_sign_in_call();
@@ -1091,6 +1142,8 @@ impl Worker {
             // Settings and the Top Drawer wait for these.
             if let Job::SyncNow { id, .. } | Job::Check { id } = job {
                 self.reply(Reply::Answered { id, result: Err(error) });
+            } else if let Job::Push { book, local, .. } | Job::Queue { book, local } = job {
+                self.keep_for_later(&config, book, local);
             }
             return;
         }
@@ -1115,7 +1168,7 @@ impl Worker {
                 let sends = matches!(trigger, Trigger::Wake | Trigger::Retry)
                     && self.sends(&config)
                     && (!self.state.pending.is_empty() || self.highlights_due(&config));
-                let blocked = self.backoff.blocked(Instant::now());
+                let blocked = self.blocked();
                 // A check the back-off stops waits for its end. A trigger
                 // that doesn't check keeps one already due.
                 if checks {
@@ -1160,7 +1213,7 @@ impl Worker {
                 if !self.queue(&config, &book, local) {
                     return;
                 }
-                if self.sends(&config) && !self.backoff.blocked(Instant::now()) {
+                if self.sends(&config) && !self.blocked() {
                     let Ok(_hold) = (self.hooks.reach)(trigger, battery, config.wifi) else { return };
                     self.deadline = (trigger == Trigger::Sleep).then(|| Instant::now() + SLEEP_SEND);
                     if clippings::went_through(&self.flush(&config, Some(&book))) {
@@ -1174,7 +1227,7 @@ impl Worker {
             }
             Job::Flush { trigger, battery } => {
                 let due = !self.state.pending.is_empty() || self.highlights_due(&config);
-                if !due || !self.sends(&config) || self.backoff.blocked(Instant::now()) {
+                if !due || !self.sends(&config) || self.blocked() {
                     return;
                 }
                 let Ok(_hold) = (self.hooks.reach)(trigger, battery, config.wifi) else { return };
@@ -1259,7 +1312,12 @@ impl Worker {
                 }
             }
             Job::CheckBooks { trigger, battery } => {
-                if !self.hooks.newest || !self.checks(&config) || self.backoff.blocked(Instant::now()) {
+                if !self.hooks.newest || !self.checks(&config) {
+                    return;
+                }
+                self.weigh_waiting(&config);
+                if self.blocked() {
+                    self.round_due = true;
                     return;
                 }
                 let Ok(hold) = (self.hooks.reach)(trigger, battery, config.wifi) else { return };
@@ -1269,6 +1327,7 @@ impl Worker {
             Job::Annotated { .. }
             | Job::HighlightsOn
             | Job::Settled { .. }
+            | Job::Reconnected
             | Job::SignIn { .. }
             | Job::CancelSignIn
             | Job::SignOut { .. }
@@ -1782,7 +1841,7 @@ impl Worker {
 
     /// Notes how a request ended: back-off, the 401 stop, and Settings' status.
     fn outcome(&mut self, config: &Config, result: Result<(), SyncError>) {
-        let now = Instant::now();
+        let now = self.real_now();
         match &result {
             Ok(()) | Err(SyncError::Conflict) => {
                 self.backoff.succeed();
@@ -1802,6 +1861,7 @@ impl Worker {
             Err(e) => {
                 log::info!("sync: {}", loggable(e));
                 self.backoff.fail(now, None);
+                self.backoff.network = matches!(e, SyncError::Network(_));
             }
         }
         // A back-off or a stop that came up ends *Sync now*'s highlights too.

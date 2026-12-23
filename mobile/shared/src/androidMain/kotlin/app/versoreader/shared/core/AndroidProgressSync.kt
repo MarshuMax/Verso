@@ -74,9 +74,7 @@ internal class AndroidProgressSync(
 
     override suspend fun forgetReadest() = tell { it.forgetReadest() }
 
-    override suspend fun checkBooks(reconnected: Boolean) = tell { it.checkBooks(reconnected) }
-
-    override suspend fun sendWaiting() = tell { it.sendWaiting() }
+    override suspend fun returned() = tell { it.returned() }
 
     /** Makes the object and publishes the saved setup; on the dispatcher. */
     fun start() {

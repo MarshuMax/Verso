@@ -208,6 +208,7 @@ impl Session {
         } else {
             SelectionQuery::Range(hit.range.clone())
         };
+        self.reader_moves(true);
         self.remember(Leave::Search(search_id));
         self.jump_to(hit.range.start.clone());
         self.search.hit.next_id += 1;

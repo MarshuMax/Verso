@@ -287,14 +287,14 @@ fn ending_the_story_early_finishes_at_the_last_counted_page() {
     assert!(!saved(&shelf, &session).finished);
 
     // Nor does reading on in the part left out, reached by a link or Contents.
-    session.foreground().unwrap();
+    session.foreground(false).unwrap();
     assert!(session.go_to_page(50).unwrap());
     assert!(present(&session, &shown_page(&session, 50)));
     assert!(session.turn(true).unwrap());
     assert!(present(&session, &shown_page(&session, 51)));
     assert!(flushed(&session));
     assert!(!saved(&shelf, &session).finished, "a turn in the notes doesn't finish the book");
-    session.foreground().unwrap();
+    session.foreground(false).unwrap();
     // Nor does going on from the book's very last page, and Finish stays shut.
     assert!(session.go_to_page(87).unwrap());
     assert!(present(&session, &shown_page(&session, 87)));
@@ -303,7 +303,7 @@ fn ending_the_story_early_finishes_at_the_last_counted_page() {
     assert_eq!(endings(&session.drain().unwrap()), (vec![], vec![]));
     assert!(flushed(&session));
     assert!(!saved(&shelf, &session).finished, "reading the notes to their end doesn't either");
-    session.foreground().unwrap();
+    session.foreground(false).unwrap();
 
     // A forward turn onto it does.
     assert!(session.go_to_page(42).unwrap());
@@ -316,7 +316,7 @@ fn ending_the_story_early_finishes_at_the_last_counted_page() {
     assert!(flushed(&session));
     let state = saved(&shelf, &session);
     assert!(state.finished && state.status_at > 0);
-    session.foreground().unwrap();
+    session.foreground(false).unwrap();
 
     // Going on opens Finish, and only the finish screen leads into the rest,
     // where turns neither finish the book again nor open Finish.
@@ -336,7 +336,7 @@ fn ending_the_story_early_finishes_at_the_last_counted_page() {
     let read_on = saved(&shelf, &session);
     assert_eq!((read_on.finished, read_on.status_at, read_on.page), (true, state.status_at, 45));
     // Once finished, the end of the notes opens Finish.
-    session.foreground().unwrap();
+    session.foreground(false).unwrap();
     assert!(session.go_to_page(87).unwrap());
     assert!(present(&session, &shown_page(&session, 87)));
     session.drain().unwrap();

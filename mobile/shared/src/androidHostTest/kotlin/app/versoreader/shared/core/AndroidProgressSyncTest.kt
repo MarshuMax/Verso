@@ -92,12 +92,12 @@ class AndroidProgressSyncTest {
                 sync.drain()
             }
             assertEquals(SyncChange.NotSaved, lost.await())
-            sync.checkBooksOnAFreshObject()
+            sync.returnsOnAFreshObject()
         }
     }
 
-    private suspend fun ProgressSync.checkBooksOnAFreshObject() {
-        checkBooks()
+    private suspend fun ProgressSync.returnsOnAFreshObject() {
+        returned()
         assertEquals(2, opened.size)
     }
 }

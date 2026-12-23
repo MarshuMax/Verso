@@ -148,8 +148,9 @@ fun BookDetailsScreen(
     val screenHeight = LocalWindowInfo.current.containerDpSize.height
     val headerHeight = (screenHeight * 0.09f).coerceIn(60.dp, 80.dp)
     val status = details?.status ?: book.status
-    val progress = details?.progress ?: book.progress
     val finished = details?.finished ?: (book.status == BookStatus.Finished)
+    val own = details?.progress ?: book.progress
+    val progress = if (finished) own else shownProgress(book.id, own)
     val percent = ((progress + 50) / 100).coerceIn(0, 100)
     val synopsis = detailsSynopsis(details)
     val longSynopsis = synopsis != null && synopsis.length > 150

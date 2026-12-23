@@ -182,7 +182,7 @@ fn a_check_of_the_books_being_read_offers_what_it_finds() {
     bench.login(&bench.server.base, "alice", PASSWORD);
     bench.changed(bench.sync.set_on(true));
 
-    bench.sync.check_books(false).unwrap();
+    bench.sync.returned().unwrap();
     let offers = bench.event(|event| match event {
         SyncEvent::Updated { offers, .. } if !offers.is_empty() => Some(offers),
         _ => None,
@@ -217,7 +217,7 @@ fn an_offer_for_a_book_the_library_lost_is_not_shown() {
     bench.app.store.save_book(&id, &state).unwrap();
     bench.login(&bench.server.base, "alice", PASSWORD);
     bench.changed(bench.sync.set_on(true));
-    bench.sync.check_books(false).unwrap();
+    bench.sync.returned().unwrap();
     let offers = bench.event(|event| match event {
         SyncEvent::Updated { offers, .. } if !offers.is_empty() => Some(offers),
         _ => None,

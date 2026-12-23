@@ -36,6 +36,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.versoreader.shared.core.BookAction
 import app.versoreader.shared.core.BookItem
+import app.versoreader.shared.core.BookStatus
 import app.versoreader.shared.core.LibraryBrowse
 import app.versoreader.shared.core.LibraryGroup
 import app.versoreader.shared.core.LinkedFileTarget
@@ -95,8 +96,9 @@ fun BookActionsSheets(
             val book = sheet.book
             val homeOptions = homeMenuOptions(book, state.home)
             val statusOptions = statusMenuOptions(listOf(book))
-            val percent = ((book.progress + 50) / 100).coerceIn(0, 100)
-            val readLabel = if (book.progress > 0) {
+            val progress = if (book.status == BookStatus.Finished) book.progress else shownProgress(book.id, book.progress)
+            val percent = ((progress + 50) / 100).coerceIn(0, 100)
+            val readLabel = if (progress > 0) {
                 tr("book-details-resume", mapOf("percent" to percent.toString()))
             } else {
                 tr("home-start-reading")

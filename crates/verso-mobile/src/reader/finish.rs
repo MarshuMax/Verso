@@ -80,6 +80,7 @@ impl Session {
     /// Goes to the first page after the counted end. A jump rather than a
     /// turn, so that it can't finish the book again.
     pub(super) fn continue_to_notes(&mut self) -> bool {
+        self.reader_moves(false);
         self.laid_out() && self.notes_follow() && self.go_to(self.hidden.last_main_page(self.pages) + 1, 0, false)
     }
 
@@ -91,6 +92,7 @@ impl Session {
             return false;
         }
         self.reread_start = true;
+        self.reader_moves(true);
         // The saved state isn't read yet: `open` starts the book at its beginning.
         if self.phase == Phase::Loading {
             return true;

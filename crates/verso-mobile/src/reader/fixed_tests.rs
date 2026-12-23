@@ -493,7 +493,7 @@ fn continuous_keeps_its_place_and_goes_past_the_end_only_with_a_separate_pull() 
     }
     assert!(flushed(&reopened));
     assert!(!shelf.saved(&reopened).unwrap().finished, "a partial reveal must not finish");
-    reopened.foreground().unwrap();
+    reopened.foreground(false).unwrap();
 
     // Scrolling to the end in one gesture (even with huge overscroll) stops at the
     // end, and marks the book once that is on the screen, without going past it.
@@ -504,7 +504,7 @@ fn continuous_keeps_its_place_and_goes_past_the_end_only_with_a_separate_pull() 
     assert!(at_end(&reopened));
     assert!(flushed(&reopened));
     assert!(!shelf.saved(&reopened).unwrap().finished, "the end isn't on the screen yet");
-    reopened.foreground().unwrap();
+    reopened.foreground(false).unwrap();
     assert!(show_as(&reopened, &end, false));
     assert!(!reopened.pull_past_end().unwrap(), "a fling still runs");
     assert!(flushed(&reopened));
@@ -537,7 +537,7 @@ fn continuous_keeps_its_place_and_goes_past_the_end_only_with_a_separate_pull() 
     assert!(shelf.saved(&reopened).unwrap().finished);
 
     // Turns stop at the same end: they mark it there, and the next goes past it.
-    reopened.foreground().unwrap();
+    reopened.foreground(false).unwrap();
     assert!(reopened.undo_finish().unwrap());
     assert!(reopened.go_to_page(layout.pages - 2).unwrap());
     settle(&reopened, "the page before the last", |s| s.announced.is_some_and(|(_, page, _)| page + 2 == s.pages));

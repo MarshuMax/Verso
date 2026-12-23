@@ -247,6 +247,7 @@ impl Session {
             self.emit_chrome_for(&page);
         }
         self.refresh_search_labels();
+        self.tell_offer();
         if self.can_go_back_state() {
             self.history_changed();
         }

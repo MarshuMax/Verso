@@ -24,12 +24,13 @@
 //!   being read here, the [`MAX_BOOKS`] read last, one request each. It makes
 //!   way for other jobs between requests, starts at most every [`EVERY`], and
 //!   ends at an error like a flush does: back-off, `Retry-After` and the 401
-//!   stop apply. *Sync now* is answered when its round ends.
-use super::{Hold, OpenedBook, Reply, Worker, lock, unix_now};
-use crate::sync::config::{Config, Login, Preset};
+//!   stop apply. One that a back-off stopped starts again when it ends. *Sync
+//!   now* is answered when its round ends.
+use super::{Book, Hold, OpenedBook, Reply, Worker, lock, unix_now};
+use crate::sync::config::{Config, Login, Preset, syncable};
 use crate::sync::{Local, Remote, Seen, SyncError, fresh};
 use std::collections::VecDeque;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 /// How many books one round asks about.
 pub(super) const MAX_BOOKS: usize = 20;
@@ -193,6 +194,45 @@ impl Worker {
         }
     }
 
+    /// Weighs the kept records against everything waiting to be sent: a page
+    /// kept while no login was active was never weighed.
+    pub(super) fn weigh_waiting(&mut self, config: &Config) {
+        let waiting: Vec<String> =
+            self.state.pending.keys().filter(|id| self.state.refused.contains_key(*id)).cloned().collect();
+        for id in &waiting {
+            self.weigh_again(config, id);
+        }
+        if !waiting.is_empty() {
+            self.save();
+        }
+    }
+
+    /// A page read here while sync is off or signed out waits for the next
+    /// login, where one was used before: *Sync now*'s backfill skips the books
+    /// it sent. A first login's backfill takes every book, so nothing is kept
+    /// for someone who never syncs. The flush names the book.
+    pub(super) fn keep_for_later(&mut self, config: &Config, book: Book, local: Local) {
+        if !self.hooks.newest || !self.loaded() || self.state.login.is_empty() || !syncable(&book.path) {
+            return;
+        }
+        self.state.pending.insert(book.id.clone(), local);
+        if config.has_login() && config.login().fingerprint() == self.state.login {
+            self.weigh_again(config, &book.id);
+        }
+        self.state.details.insert(book.id, book.details);
+        self.save();
+    }
+
+    /// `Job::Reconnected`. The checks that were due come from the app now.
+    pub(super) fn reconnected(&mut self) {
+        if self.hooks.newest && self.backoff.network {
+            self.backoff.until = None;
+            self.backoff.network = false;
+            self.check_due = None;
+            self.round_due = false;
+        }
+    }
+
     /// The reader answered `seen`.
     pub(super) fn settle(&mut self, id: String, seen: Seen) {
         if !self.hooks.newest || !self.loaded() {
@@ -275,7 +315,12 @@ impl Worker {
         let config = (self.hooks.config)();
         let goes_on = config.on && config.login() == round.login && !lock(&self.shared).quitting;
         // A job in between may have been told to wait.
-        let wanted = round.answer.is_some() || (self.checks(&config) && !self.backoff.blocked(Instant::now()));
+        let blocked = round.answer.is_none() && self.blocked();
+        if goes_on && blocked && !round.books.is_empty() {
+            self.round_due = true;
+            self.last_round = None;
+        }
+        let wanted = round.answer.is_some() || (self.checks(&config) && !blocked);
         let Some(book) = round.books.pop_front().filter(|_| goes_on && wanted) else {
             return self.end_round(round, Ok(()));
         };
@@ -288,6 +333,7 @@ impl Worker {
                 // The next reconnect or return needn't wait.
                 self.last_round = None;
                 self.outcome(&config, Err(e.clone()));
+                self.round_due |= round.answer.is_none() && self.backoff.until.is_some();
                 self.end_round(round, Err(e));
             }
         }

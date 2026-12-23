@@ -15,6 +15,7 @@ use verso_core::network::{Hold, Link, Network};
 use verso_core::paths::CorePaths;
 use verso_core::store::Store;
 use verso_core::sync::config::ReadestLogin;
+use verso_core::sync::service::{Job as SyncJob, Trigger};
 
 use crate::bridge::{self, Waker};
 use crate::credentials::{Credentials, SecretCipher, SecretStore};
@@ -79,8 +80,10 @@ impl PhoneNetwork {
         Self { link: AtomicU8::new(NetworkLink::Off as u8) }
     }
 
-    fn set(&self, link: NetworkLink) {
-        self.link.store(link as u8, Ordering::Release);
+    /// True when the network just came up.
+    fn set(&self, link: NetworkLink) -> bool {
+        let before = self.link.swap(link as u8, Ordering::AcqRel);
+        link == NetworkLink::Connected && before != link as u8
     }
 
     /// The phone has no network, and none is coming up.
@@ -290,7 +293,25 @@ impl App {
     /// Android's connectivity changed: the core sees it from the next `link()`.
     pub fn set_network_link(&self, link: NetworkLink) -> Result<(), MobileError> {
         self.guarded("App::set_network_link", || {
-            self.network.set(link);
+            if !self.network.set(link) {
+                return Ok(());
+            }
+            // The open book is checked before anything is sent: sending first
+            // would go over a position another device left meanwhile.
+            let service = self.store.sync();
+            service.send(SyncJob::Reconnected);
+            let reader = self.reader.lock_unpoisoned().upgrade();
+            if let Some(reader) = reader
+                && let Err(e) = reader.reconnected()
+            {
+                log::warn!("checking the open book after a reconnect: {e}");
+            }
+            for job in [
+                SyncJob::Flush { trigger: Trigger::Joined, battery: None },
+                SyncJob::CheckBooks { trigger: Trigger::Joined, battery: None },
+            ] {
+                service.send(job);
+            }
             Ok(())
         })
     }

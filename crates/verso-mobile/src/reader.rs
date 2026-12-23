@@ -25,7 +25,7 @@
 //! `annotations` (highlights, notes, bookmarks, export), `selection`
 //! (temporary selection with handles and highlight hit-test), `search`,
 //! `links` (links, footnotes and the way back), `history` (the return
-//! history) and `images`.
+//! history), `sync` (progress sync's part) and `images`.
 
 #[cfg(test)]
 mod accessibility_tests;
@@ -66,6 +66,9 @@ mod search;
 mod selection;
 #[cfg(test)]
 mod selection_tests;
+mod sync;
+#[cfg(test)]
+mod sync_tests;
 #[cfg(test)]
 mod tests;
 mod turns;
@@ -100,12 +103,14 @@ use layout::TextSettings;
 pub use online::ReaderOnlineLanguages;
 pub(crate) use open::{BookThread, OpenBook};
 use open::{Job, Note};
+pub(crate) use sync::active_login;
 pub use types::{
     AnnotationItem, AnnotationKind, AnnotationsSnapshot, BookmarkToggle, ContentsEntry, ExclusionChange, FinishUndo,
     FixedArea, FixedAreaPage, FixedViewport, HighlightColor, HighlightStyle, PagePixels, ReaderChrome, ReaderContents,
     ReaderEvent, ReaderFailure, ReaderFootnote, ReaderImage, ReaderJump, ReaderLayout, ReaderPage, ReaderPageText,
-    ReaderPageWords, ReaderScreen, ReaderSelection, ReaderTap, ReadingDirection, ReturnHistory, SearchHitMark,
-    SearchMatch, SearchSnapshot, SelectionAdjust, SelectionHandle, SelectionHandleGeometry, SelectionRect,
+    ReaderPageWords, ReaderScreen, ReaderSelection, ReaderSyncOffer, ReaderTap, ReadingDirection, ReturnHistory,
+    SearchHitMark, SearchMatch, SearchSnapshot, SelectionAdjust, SelectionHandle, SelectionHandleGeometry,
+    SelectionRect, SyncOfferForm,
 };
 
 /// An open book. Dropping it without `close_book` still saves, but waits for it.
@@ -176,6 +181,7 @@ struct Session {
     selection: selection::SelectionState,
     search: search::SearchState,
     links: links::LinkState,
+    sync: sync::SyncState,
     images: images::ImageState,
     pages: usize,
     columns: u32,
@@ -287,6 +293,12 @@ impl ReaderSession {
         self.with("ReaderSession::lookup_context", |s| {
             s.selection.selected().and_then(|selection| selection.context.as_ref()).map(Into::into)
         })
+    }
+
+    /// The phone has a network again: the open book is checked, with what was
+    /// read here queued before.
+    pub(crate) fn reconnected(&self) -> Result<(), MobileError> {
+        self.with("ReaderSession::reconnected", |s| s.sync_reconnected())
     }
 
     /// Runs `f` on the session, waking the dispatcher for events it left.
@@ -478,9 +490,28 @@ impl ReaderSession {
         Ok(request_id)
     }
 
-    /// The app is back: the page on screen is being read again.
-    pub fn foreground(&self) -> Result<(), MobileError> {
-        self.with("ReaderSession::foreground", |s| s.resume(Moment::now()))
+    /// The page on screen is being read again after `background`. `returned`:
+    /// the app came back to the front, so the server is checked again.
+    pub fn foreground(&self, returned: bool) -> Result<(), MobileError> {
+        self.with("ReaderSession::foreground", |s| s.resume(returned, Moment::now()))
+    }
+
+    /// The reader touched the screen, whatever for: a newer position arriving
+    /// after this only shows as a pill, and never moves them.
+    pub fn touched(&self) -> Result<(), MobileError> {
+        self.with("ReaderSession::touched", |s| s.sync_touched())
+    }
+
+    /// Goes to the position offered (`SyncOffer`), keeping the way back.
+    /// False when it isn't offered any more.
+    pub fn accept_sync_offer(&self) -> Result<bool, MobileError> {
+        self.with("ReaderSession::accept_sync_offer", |s| s.accept_sync_offer())
+    }
+
+    /// Stays here: the offer goes and isn't made again. Closes the notice of
+    /// a move too. False when neither was there.
+    pub fn dismiss_sync_offer(&self) -> Result<bool, MobileError> {
+        self.with("ReaderSession::dismiss_sync_offer", |s| s.dismiss_sync_offer())
     }
 
     /// The phone settings changed: redraws the page for a contrast-only

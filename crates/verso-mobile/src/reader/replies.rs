@@ -27,6 +27,7 @@ impl Session {
             self.receive_annotations();
             self.receive_language();
             self.receive_saves();
+            self.receive_sync();
         }
         if self.thread.is_gone() {
             self.lost();
@@ -285,6 +286,7 @@ impl Session {
         self.next_revision += 1;
         self.revisions.insert((page.generation, page.number, page.part), self.next_revision);
         self.cache.insert(page.clone(), self.target);
+        self.offer_drawn(page);
     }
 
     /// A layout or jump failed with a page already shown: reading goes on
@@ -309,6 +311,7 @@ impl Session {
             self.announce_layout();
         }
         self.target_announced();
+        self.sync_landing_lost();
         // A jump that went nowhere leaves no way back to the page still shown.
         self.settle_history();
         self.events.push(ReaderEvent::Failed { detail });

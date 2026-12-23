@@ -99,7 +99,9 @@ import app.versoreader.shared.library.BookDetailsScreen
 import app.versoreader.shared.library.LibraryScreen
 import app.versoreader.shared.library.LibraryUiState
 import app.versoreader.shared.library.LibraryViewModel
+import app.versoreader.shared.library.LocalNewerPlaces
 import app.versoreader.shared.library.isLinkedFolderPath
+import app.versoreader.shared.library.newerPlaces
 import app.versoreader.shared.notes.NotesActions
 import app.versoreader.shared.notes.NotesScreen
 import app.versoreader.shared.notes.NotesUiState
@@ -181,6 +183,9 @@ fun App(
     )
     val phoneSettings by settingsViewModel.settings.collectAsState()
     val language by settingsViewModel.language.collectAsState()
+    val syncOffers by core.sync.offers.collectAsState()
+    val autoMove = phoneSettings?.syncAuto == true
+    val newerPlaces = remember(syncOffers, autoMove) { newerPlaces(syncOffers, autoMove) }
     val currentStrings = strings
     // Draw nothing until settings and language are ready, so the first frame already
     // has the saved palette, mode and strings instead of flashing defaults.
@@ -205,6 +210,7 @@ fun App(
             CompositionLocalProvider(
                 LocalStrings provides currentStrings,
                 LocalReducedMotion provides reducedMotion,
+                LocalNewerPlaces provides newerPlaces,
                 LocalLayoutDirection provides direction,
             ) {
                 if (openError != null) {
@@ -492,6 +498,7 @@ fun App(
                         ReaderActions(
                             onTap = readerViewModel::onTap,
                             onTurn = readerViewModel::turn,
+                            onTouched = readerViewModel::onTouched,
                             onSlideFrame = readerViewModel::onSlideFrame,
                             onSlideFinished = readerViewModel::onSlideFinished,
                             onBack = readerViewModel::leave,

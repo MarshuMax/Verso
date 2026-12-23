@@ -33,6 +33,7 @@ impl Session {
         if !self.laid_out() {
             return false;
         }
+        self.reader_moves(false);
         if self.fixed {
             return self.step_fixed(forward, now);
         }
@@ -265,6 +266,7 @@ impl Session {
         self.emit_chrome_for(page);
         if numbering_pending {
             self.refresh_search_labels();
+            self.tell_offer();
         }
         self.start_pending_search();
         if let Some(position) = self.pending_jump.take() {
@@ -344,7 +346,7 @@ impl Session {
         }
     }
 
-    fn ask(&self, number: usize, part: usize, prefetch: bool) {
+    pub(super) fn ask(&self, number: usize, part: usize, prefetch: bool) {
         // Themes colour the page in its layout: the Kindle's dark mode stays off.
         self.send(Command::Page { generation: self.cache.generation, number, part, dark: false, prefetch });
     }

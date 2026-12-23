@@ -90,6 +90,7 @@ import app.versoreader.shared.i18n.LocalStrings
 import app.versoreader.shared.i18n.tr
 import app.versoreader.shared.imports.ImportStatus
 import app.versoreader.shared.imports.ImportStatusLine
+import app.versoreader.shared.library.shownProgress
 import app.versoreader.shared.ui.VersoIcons as LegacyIcons
 import coil3.ImageLoader
 import kotlinx.coroutines.launch
@@ -551,8 +552,9 @@ private fun HomeHero(
 /** The hero's label, title, author and progress. */
 @Composable
 private fun HeroText(entry: HomeBook, accent: Color, titleLines: Int, modifier: Modifier) {
-    val percent = ((entry.progress + 50) / 100).coerceIn(0, 100)
-    val fraction = (entry.progress / 10_000f).coerceIn(0f, 1f)
+    val progress = shownProgress(entry.book.id, entry.progress)
+    val percent = ((progress + 50) / 100).coerceIn(0, 100)
+    val fraction = (progress / 10_000f).coerceIn(0f, 1f)
     val label = tr(if (entry.started) "continue-reading" else "home-start-reading")
     Column(modifier) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -811,7 +813,7 @@ private fun OtherBookItem(
                 )
                 Spacer(Modifier.width(3.dp))
             }
-            val percent = ((entry.progress + 50) / 100).coerceIn(0, 100)
+            val percent = ((shownProgress(entry.book.id, entry.progress) + 50) / 100).coerceIn(0, 100)
             Text(
                 text = if (entry.finished) tr("book-status-finished") else tr("reading-progress", mapOf("percent" to percent.toString())),
                 style = MaterialTheme.typography.labelSmall.copy(fontSize = 12.sp, lineHeight = 16.sp),

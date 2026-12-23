@@ -738,8 +738,25 @@ class FakeReaderSession(
         return true
     }
 
-    override fun foreground() {
+    override fun foreground(appReturned: Boolean) {
         inBackground = false
+    }
+
+    var touches = 0
+    val syncAnswers = mutableListOf<String>()
+
+    override fun touched() {
+        touches += 1
+    }
+
+    override suspend fun acceptSyncOffer(): Boolean {
+        syncAnswers += "accept"
+        return true
+    }
+
+    override suspend fun dismissSyncOffer(): Boolean {
+        syncAnswers += "dismiss"
+        return true
     }
 
     override fun settingsChanged() {

@@ -301,6 +301,87 @@ fn a_round_ends_at_an_error_and_sync_now_answers_with_it() {
 }
 
 #[test]
+fn a_round_that_fails_runs_again_when_the_wait_ends() {
+    let t = phone(Preset::BookOrbit);
+    t.reading(&["b", "c"]);
+    t.kindle("c.epub", 0);
+    let offline = SyncError::Network("no route".into());
+    *lock(&t.fake.error) = Some(offline.clone());
+    t.check_books();
+    // Resumed again meanwhile: still one round due.
+    t.check_books();
+    assert_eq!(t.gets(), 1);
+    *lock(&t.fake.error) = None;
+    t.service.end_backoff();
+    t.service.wait_idle();
+    t.service.wait_idle();
+    assert_eq!((t.gets(), t.offers().len()), (3, 1));
+    t.service.end_backoff();
+    t.service.wait_idle();
+    assert_eq!(t.gets(), 3, "none is due any more");
+}
+
+#[test]
+fn a_wait_counts_the_time_asleep_and_a_new_network_ends_only_the_networks_own() {
+    let reconnect = |t: &Phone| {
+        t.service.send(Job::Reconnected);
+        t.check_books();
+    };
+    // What the first check met, how long the phone slept, whether another
+    // network came, and whether the next check goes out.
+    let offline = SyncError::Network("no route".into());
+    let busy = SyncError::TooManyRequests { retry_after: Some(600) };
+    let cases = [
+        (&offline, 0, false, false),
+        (&offline, 50, false, false),
+        (&offline, 61, false, true),
+        (&offline, 0, true, true),
+        (&busy, 590, false, false),
+        (&busy, 590, true, false),
+        (&busy, 601, false, true),
+        (&SyncError::Status(503), 0, true, false),
+    ];
+    for (error, slept, joined, goes) in cases {
+        let t = phone(Preset::BookOrbit);
+        t.reading(&["b"]);
+        *lock(&t.fake.error) = Some(error.clone());
+        t.check_books();
+        *lock(&t.fake.error) = None;
+        *lock(&t.asleep) = Duration::from_secs(slept);
+        if joined {
+            reconnect(&t)
+        } else {
+            t.check_books()
+        }
+        assert_eq!(t.gets() > 1, goes, "{error:?} slept={slept} joined={joined}");
+    }
+}
+
+#[test]
+fn pages_read_while_sync_is_off_go_once_it_is_on() {
+    type Change = fn(&mut Config);
+    let changes: [(&str, Change); 2] = [("off", |c| c.on = false), ("signed out", |c| c.key.clear())];
+    for (what, change) in changes {
+        let t = phone(Preset::BookOrbit);
+        let before = lock(&t.config).clone();
+        change(&mut lock(&t.config));
+        t.queue(0);
+        assert!(t.state().pending.is_empty(), "{what}: a first login's backfill takes every book");
+        *lock(&t.config) = before.clone();
+        t.sent();
+
+        change(&mut lock(&t.config));
+        let sent = t.fake.requests().len();
+        t.queue(0);
+        t.flush();
+        assert_eq!(t.fake.requests().len(), sent, "{what}");
+        *lock(&t.config) = before;
+        t.flush();
+        assert!(t.fake.requests()[sent..].contains(&"PUT a.epub /body/p[5]".to_owned()), "{what}");
+    }
+}
+
+#[test]
 fn a_connection_is_tested_before_sync_is_switched_on() {
     let t = phone(Preset::BookOrbit);
     lock(&t.config).on = false;

@@ -80,11 +80,7 @@ class FakeProgressSync : ProgressSync {
         calls += "forgetReadest"
     }
 
-    override suspend fun checkBooks(reconnected: Boolean) {
-        calls += "checkBooks $reconnected"
-    }
-
-    override suspend fun sendWaiting() {
-        calls += "sendWaiting"
+    override suspend fun returned() {
+        calls += "returned"
     }
 }

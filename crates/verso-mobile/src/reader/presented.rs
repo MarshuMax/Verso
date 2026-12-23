@@ -4,8 +4,8 @@
 //! Continuous; a save owed again for the page
 //! it took last (`save_pending`) goes out with the next flush.
 //!
-//! Dictionary preparation and progress sync's presented hook join here with
-//! their services.
+//! Dictionary preparation and progress sync's presented hook (`sync`) join
+//! here.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
@@ -21,6 +21,7 @@ use super::{Phase, Session};
 use crate::bridge::{self, Bridge};
 use verso_core::document::thread::{Command, PageTextRequest};
 use verso_core::lock::MutexExt;
+use verso_core::sync::service::Trigger;
 
 /// Answers a background flush when every pending writer has dropped its handle,
 /// so that it is answered even when a worker thread died before finishing.
@@ -79,6 +80,8 @@ impl Session {
         let continuous = self.is_fixed_continuous();
         let last = self.hidden.last_main_page(self.pages);
         let mut moved_on = false;
+        // Whether a turn led to the page.
+        let mut turned = false;
         // Read again, when the page presented is the one it armed on.
         let mut reread = false;
         let again = self.shown.as_ref().is_some_and(|p| (p.generation, p.number, p.part) == (generation, number, part));
@@ -99,6 +102,7 @@ impl Session {
             // as a jump; for the return history they are still turns. A
             // Continuous scroll or step sets `stepping`; a jump's landing
             // doesn't, and is no turn.
+            turned = self.stepping;
             let stepped = self.stepping && self.shown.as_ref().is_some_and(|from| from.generation == generation);
             let turn = match self.shown.as_deref() {
                 Some(from) if stepped => step_between(from, &page),
@@ -161,6 +165,7 @@ impl Session {
         if settled {
             self.request_page_text();
         }
+        self.sync_presented(!again, turned, at);
         true
     }
 
@@ -272,6 +277,9 @@ impl Session {
     }
 
     pub(super) fn set_covered(&mut self, covered: bool, at: Moment) {
+        if covered && !self.covered && self.sync.since.is_some() {
+            self.sync_touched();
+        }
         self.covered = covered;
         // The page's time is no longer one whole reading of it.
         self.sampler.reset();
@@ -300,6 +308,7 @@ impl Session {
         self.end_preview();
         self.background = true;
         self.settle(at);
+        self.sync_leaves(Trigger::Sleep);
         let has_writer = self.writer.is_some();
         let has_annotations = self.annotations.service.is_some();
         if !has_writer && !has_annotations {
@@ -330,11 +339,16 @@ impl Session {
         }
     }
 
-    pub(super) fn resume(&mut self, at: Moment) {
+    /// `returned`: the app itself came back to the front, rather than the page
+    /// after a flush asked for in it.
+    pub(super) fn resume(&mut self, returned: bool, at: Moment) {
         self.background = false;
         // After a rotation the new layout's page is presented itself.
         if self.shown.as_ref().is_some_and(|page| page.generation == self.cache.generation) {
             self.track(at);
+        }
+        if returned && self.phase == Phase::Open {
+            self.sync_returned(at);
         }
     }
 
@@ -364,6 +378,7 @@ impl Session {
         // session to its end), the book is let go and `Closed` comes.
         let settled = bridge::call("saving at the end", || {
             self.settle(at);
+            self.sync_leaves(Trigger::Close);
             Ok(())
         });
         self.unsettled = settled.is_err();

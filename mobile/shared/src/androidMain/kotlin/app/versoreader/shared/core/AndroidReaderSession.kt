@@ -33,10 +33,12 @@ import uniffi.verso_mobile.ReaderPageText as RustReaderPageText
 import uniffi.verso_mobile.ReaderPageWords as RustReaderPageWords
 import uniffi.verso_mobile.ReaderScreen as RustReaderScreen
 import uniffi.verso_mobile.ReaderSession as RustReaderSession
+import uniffi.verso_mobile.ReaderSyncOffer as RustReaderSyncOffer
 import uniffi.verso_mobile.ReadingDirection as RustReadingDirection
 import uniffi.verso_mobile.ReturnHistory as RustReturnHistory
 import uniffi.verso_mobile.SelectionAdjust as RustSelectionAdjust
 import uniffi.verso_mobile.SelectionHandle as RustSelectionHandle
+import uniffi.verso_mobile.SyncOfferForm as RustSyncOfferForm
 
 /**
  * [ReaderSession] over the UniFFI object, which only the bridge dispatcher
@@ -178,7 +180,13 @@ internal class AndroidReaderSession(
 
     override fun setCovered(covered: Boolean) = run("set_covered") { it.setCovered(covered) }
 
-    override fun foreground() = run("foreground") { it.foreground() }
+    override fun foreground(appReturned: Boolean) = run("foreground") { it.foreground(appReturned) }
+
+    override fun touched() = run("touched") { it.touched() }
+
+    override suspend fun acceptSyncOffer(): Boolean = ask("accept_sync_offer", false) { it.acceptSyncOffer() }
+
+    override suspend fun dismissSyncOffer(): Boolean = ask("dismiss_sync_offer", false) { it.dismissSyncOffer() }
 
     override fun settingsChanged() = run("settings_changed") { it.settingsChanged() }
 
@@ -345,6 +353,7 @@ internal class AndroidReaderSession(
                 is RustReaderEvent.Footnote -> emit(ReaderEvent.Footnote(event.footnote.toModel()))
                 is RustReaderEvent.ExternalLink -> emit(ReaderEvent.ExternalLink(event.url))
                 is RustReaderEvent.LinkJump -> emit(ReaderEvent.LinkJump(event.position))
+                is RustReaderEvent.SyncOffer -> emit(ReaderEvent.SyncOffer(event.offer?.toModel()))
                 is RustReaderEvent.Back -> emit(ReaderEvent.Back(event.canGoBack))
                 is RustReaderEvent.Image -> emit(ReaderEvent.Image(event.image.toModel()))
                 is RustReaderEvent.ImageFailed -> emit(ReaderEvent.ImageFailed(event.detail))
@@ -421,6 +430,19 @@ private fun ReaderJump.toRust() = when (this) {
     ReaderJump.Passage -> RustReaderJump.PASSAGE
     ReaderJump.Sync -> RustReaderJump.SYNC
 }
+
+private fun RustReaderSyncOffer.toModel() = ReaderSyncOffer(
+    form = when (form) {
+        RustSyncOfferForm.CARD -> SyncOfferForm.Card
+        RustSyncOfferForm.PILL -> SyncOfferForm.Pill
+        RustSyncOfferForm.MOVED -> SyncOfferForm.Moved
+    },
+    device = device,
+    leftAt = leftAt.toLong(),
+    progress = progress.toInt(),
+    label = label,
+    fromLabel = fromLabel,
+)
 
 private fun RustReturnHistory.toModel() = ReturnHistory(
     places = places.toInt(),

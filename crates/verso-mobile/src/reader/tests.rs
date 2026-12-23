@@ -234,7 +234,7 @@ fn a_theme_colours_the_page_and_only_its_layout_saves_a_place() {
     assert!(!present(&session, &old), "a page of the old layout");
     assert!(flushed(&session));
     assert!(shelf.saved(&session).is_none(), "nothing was written");
-    session.foreground().unwrap();
+    session.foreground(false).unwrap();
     assert!(present(&session, &page));
     assert!(flushed(&session));
     // No waiting here: the answer comes after the write.
@@ -517,7 +517,7 @@ fn undoing_a_rereads_finish_keeps_everything_before_it() {
     let (finishes, _) = endings(&session.drain().unwrap());
     assert_eq!(finishes[0].reread_since, Some(earlier));
     assert!(flushed(&session));
-    session.foreground().unwrap();
+    session.foreground(false).unwrap();
     assert_eq!(dates().len(), 2, "the second read has its own date");
     let finished = shelf.saved(&session).unwrap();
     assert!(finished.done());
@@ -535,7 +535,7 @@ fn undoing_a_rereads_finish_keeps_everything_before_it() {
     assert!(flushed(&session));
     taken_back("while open");
 
-    session.foreground().unwrap();
+    session.foreground(false).unwrap();
     assert!(!session.turn(true).unwrap());
     let (finishes, _) = endings(&session.drain().unwrap());
     session.close_book().unwrap();
@@ -728,7 +728,7 @@ fn the_background_and_covers_stop_reading_time() {
         s.leave(1, at(20));
         // A late settle of the same page isn't reading either.
         s.presented(page.generation, page.page as usize, page.part as usize, at(30));
-        s.resume(at(60));
+        s.resume(false, at(60));
         s.set_covered(true, at(75));
         s.set_covered(false, at(100));
         s.leave(2, at(110));

@@ -89,8 +89,10 @@ class VersoApplication : Application() {
                 if (startedOnce && core != null && !core.linkedScan.value.running) {
                     core.scanLinkedFolders(automatic = true)
                 }
+                // The open book is checked first, then the others; a start does it by itself.
+                core?.reader?.value?.foreground(appReturned = startedOnce)
+                if (startedOnce && core?.sync?.setup?.value != null) appScope.launch { core.sync.returned() }
                 startedOnce = true
-                core?.reader?.value?.foreground()
             }
 
             override fun onStop(owner: LifecycleOwner) {

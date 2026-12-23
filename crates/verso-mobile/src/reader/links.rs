@@ -13,7 +13,7 @@ use super::{Phase, Session};
 #[derive(Default)]
 pub(super) struct LinkState {
     pending: Option<LinkRequest>,
-    next_id: u64,
+    pub(super) next_id: u64,
     history: History,
     /// The place whose page in this layout was asked of the engine.
     locating: Option<(LocateRequest, Position)>,
@@ -128,6 +128,7 @@ impl Session {
 
     /// Jumps to `position` for `why`, keeping the way back.
     pub(super) fn jump_for(&mut self, position: Position, why: ReaderJump) {
+        self.reader_moves(why != ReaderJump::Seek);
         self.remember(if why == ReaderJump::Seek { Leave::Seek } else { Leave::Jump });
         self.jump_to(position);
     }
@@ -141,6 +142,7 @@ impl Session {
     /// on the page already shown reaches its places at once.
     pub(super) fn seek(&mut self, go: impl FnOnce(&mut Session) -> bool) -> bool {
         let here = self.here();
+        self.reader_moves(false);
         if !go(self) {
             return false;
         }
@@ -228,6 +230,9 @@ impl Session {
 
     /// The engine answered `locate_return`.
     pub(super) fn receive_located(&mut self, request: LocateRequest, found: Option<(usize, u32)>) {
+        if self.receive_offer_located(request, found.map(|(page, _)| page)) {
+            return;
+        }
         let Some((_, position)) = self.links.locating.as_ref().filter(|(asked, _)| *asked == request) else { return };
         let Some((page, _)) = found else {
             return log::warn!("the return place isn't in this layout");
@@ -275,6 +280,7 @@ impl Session {
         let Some(place) = self.links.history.pop() else {
             return false;
         };
+        self.reader_moves(false);
         self.history_changed();
         self.jump_to(place.position);
         true

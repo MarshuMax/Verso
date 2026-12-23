@@ -762,6 +762,11 @@ pub enum ReaderEvent {
     LinkJump {
         position: String,
     },
+    /// What another device's newer position is now for the open book; None once
+    /// it was answered or doesn't count any more.
+    SyncOffer {
+        offer: Option<ReaderSyncOffer>,
+    },
     /// The back stack changed: `go_back()` can return to where a jump left.
     Back {
         can_go_back: bool,
@@ -826,6 +831,33 @@ pub enum ReaderEvent {
     },
     /// The book thread or the session's own died; `Closed` follows.
     WorkerGone,
+}
+
+/// How another device's newer position reaches the reader.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum SyncOfferForm {
+    /// It came before the reader did anything: a card asks.
+    Card,
+    /// It came later: a small pill offers it.
+    Pill,
+    /// The reader was moved there. `go_back` returns to where it was.
+    Moved,
+}
+
+/// Another device's newer position in the open book.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct ReaderSyncOffer {
+    pub form: SyncOfferForm,
+    /// The device's name as the server has it; may be empty.
+    pub device: String,
+    /// Unix seconds, by the server's clock.
+    pub left_at: u64,
+    /// Where its page is in the book, in basis points of its main pages.
+    pub progress: u32,
+    /// Its page in the phone's page numbering.
+    pub label: Option<String>,
+    /// The page shown here, or after a move the page it left.
+    pub from_label: Option<String>,
 }
 
 /// Why the reader jumps to a position, which decides what the return

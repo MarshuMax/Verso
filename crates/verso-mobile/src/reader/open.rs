@@ -25,7 +25,7 @@ use verso_core::reader::status::ReadStatus;
 use verso_core::stats::Title;
 use verso_core::store::position::Writer;
 use verso_core::store::{BookState, Store};
-use verso_core::sync::service::Job as SyncJob;
+use verso_core::sync::service::{Job as SyncJob, Trigger};
 
 use super::layout::TextSettings;
 use super::presented::FlushAck;
@@ -322,6 +322,12 @@ fn load(store: &Store, library: &Library, book: &Book, stop: &AtomicBool) -> Not
     }
 }
 
+/// Highlights are saved: they go now, as the page went before them.
+fn annotated(store: &Store, book_id: &str, trigger: Trigger) {
+    store.sync().send(SyncJob::Annotated { book: book_id.to_owned() });
+    store.sync().send(SyncJob::Flush { trigger, battery: None });
+}
+
 fn flush_annotations(
     store: &Store,
     book_id: &str,
@@ -332,7 +338,7 @@ fn flush_annotations(
     match rx.recv() {
         Ok(Ok(())) => {
             if changed {
-                store.sync().send(SyncJob::Annotated { book: book_id.to_owned() });
+                annotated(store, book_id, Trigger::Sleep);
             }
             ack.annotations_written();
         }
@@ -361,7 +367,7 @@ fn close(
         ok
     });
     if annotations_saved && annotations_changed {
-        store.sync().send(SyncJob::Annotated { book: book_id.to_owned() });
+        annotated(store, book_id, Trigger::Close);
     }
     let position_saved = writer.is_none_or(|writer| match writer.flush() {
         Ok(()) => true,
@@ -501,6 +507,7 @@ impl ReaderSession {
             unsettled: false,
             closed: false,
             flushes_at_close: Vec::new(),
+            sync: Default::default(),
             book,
         };
         Ok(Arc::new(Self { book_id, bridge, state: Mutex::new(session), next_request: AtomicU64::new(0) }))
@@ -541,6 +548,7 @@ impl Session {
         self.annotations.service =
             Some(AnnotationWorker::new(self.store.clone(), self.book.clone(), bridge_waker(&self.bridge), None));
         self.status = ReadStatus::opened(&saved);
+        let (seen, last_read) = (saved.sync_seen.clone(), saved.last_opened);
         self.speed = ReadingSpeed::start(saved.reading_speed, seed);
         self.global_speed = seed.filter(ReadingSpeed::valid).unwrap_or_default();
         // Read again: a finished book opens at its beginning rather than the
@@ -579,6 +587,7 @@ impl Session {
         }
         self.send_open();
         self.opened = self.cache.generation;
+        self.start_sync(seen, last_read);
     }
 
     /// Opens the book at the anchor, for the first time or at a new size.

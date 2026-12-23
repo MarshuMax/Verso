@@ -22,7 +22,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use verso_core::lock::MutexExt;
-use verso_core::sync::config::{AddressError, Config, Preset, parse_address, password_key};
+use verso_core::sync::config::{AddressError, Config, Login, Preset, parse_address, password_key};
 use verso_core::sync::service::{Ask, Asker, Job as CoreJob, Service, Trigger};
 
 use crate::app::PhoneNetwork;
@@ -30,6 +30,7 @@ use crate::bridge::{self, Bridge, Waker};
 use crate::credentials::{SecretStore, server_tag};
 use crate::error::MobileError;
 use crate::jobs::JobWorker;
+use crate::reader::active_login;
 use crate::settings::SavedSettings;
 
 pub use types::{
@@ -145,6 +146,8 @@ struct State {
     failed: Option<(u64, SyncProblem)>,
     /// What the UI was told last.
     told: Option<(SyncStatus, Vec<SyncOffer>)>,
+    /// The login sync ran under at the last drain.
+    login: Option<Login>,
 }
 
 /// Progress sync, as the settings and the app's lifecycle use it.
@@ -185,7 +188,7 @@ impl ProgressSync {
             events.post_always(SyncEvent::Changed { request_id: job.request_id, result });
         })
         .map_err(|e| MobileError::Io { message: format!("starting the sync settings thread: {e}") })?;
-        Ok(Arc::new(Self {
+        let sync = Arc::new(Self {
             service,
             store,
             settings,
@@ -195,7 +198,9 @@ impl ProgressSync {
             state: Mutex::default(),
             next_request: AtomicU64::new(0),
             closed: AtomicBool::new(false),
-        }))
+        });
+        sync.follow_login(&mut sync.state.lock_unpoisoned());
+        Ok(sync)
     }
 
     pub(crate) fn is_closed(&self) -> bool {
@@ -215,6 +220,21 @@ impl ProgressSync {
 
     fn config(&self) -> Config {
         self.settings.config().get().progress_sync.clone()
+    }
+
+    /// Sync came on, or another login did: what waits goes, and the books
+    /// being read are checked, as at every start of the app.
+    fn follow_login(&self, state: &mut State) {
+        let login = active_login(&self.config());
+        if login == state.login {
+            return;
+        }
+        state.login = login;
+        if state.login.is_some() {
+            let trigger = Trigger::Wake;
+            self.service.send(CoreJob::CheckBooks { trigger, battery: None });
+            self.service.send(CoreJob::Flush { trigger, battery: None });
+        }
     }
 
     fn request(&self) -> u64 {
@@ -399,19 +419,16 @@ impl ProgressSync {
         self.sent("ProgressSync::forget_readest", Service::forget_readest)
     }
 
-    /// The app came to the front, or (`reconnected`) the phone got a network:
-    /// checks the books being read, at most once a minute. `Updated` follows
-    /// when something changed. The open book is its reader's to check.
-    pub fn check_books(&self, reconnected: bool) -> Result<(), MobileError> {
-        let trigger = if reconnected { Trigger::Joined } else { Trigger::Wake };
-        self.sent("ProgressSync::check_books", |service| service.send(CoreJob::CheckBooks { trigger, battery: None }))
-    }
-
-    /// Sends the positions that wait, as after a reconnect. A book open then
-    /// has its record checked first (its reader's part).
-    pub fn send_waiting(&self) -> Result<(), MobileError> {
-        let job = CoreJob::Flush { trigger: Trigger::Joined, battery: None };
-        self.sent("ProgressSync::send_waiting", |service| service.send(job))
+    /// The app came to the front: checks the books being read, at most once a
+    /// minute, and sends what waits. `Updated` follows when something changed.
+    /// The open book is its reader's to check, before this. A start, a new
+    /// login and a reconnect (`App::set_network_link`) do the same unasked.
+    pub fn returned(&self) -> Result<(), MobileError> {
+        let trigger = Trigger::Wake;
+        self.sent("ProgressSync::returned", |service| {
+            service.send(CoreJob::CheckBooks { trigger, battery: None })
+                && service.send(CoreJob::Flush { trigger, battery: None })
+        })
     }
 
     /// Takes the ready events.
@@ -423,6 +440,7 @@ impl ProgressSync {
             }
             let offline = self.network.is_off();
             let mut state = self.state.lock_unpoisoned();
+            self.follow_login(&mut state);
             state.asked.retain(|&(request_id, id)| {
                 let Some(result) = self.service.answer(id) else { return true };
                 let problem = result.err().map(|e| SyncProblem::of(&e, offline));
