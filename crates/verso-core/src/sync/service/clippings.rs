@@ -230,7 +230,7 @@ fn still_allowed(config: &Config, now: &Config) -> bool {
 /// highlights may follow. One book's record or rejection says nothing
 /// against it.
 pub(super) fn went_through(result: &Result<(), SyncError>) -> bool {
-    matches!(result, Ok(()) | Err(SyncError::Conflict | SyncError::Unreadable | SyncError::Status(404 | 422)))
+    matches!(result, Ok(()) | Err(SyncError::Conflict | SyncError::Unreadable | SyncError::Status(404 | 409 | 422)))
 }
 
 impl Worker {

@@ -314,6 +314,47 @@ fn a_number_is_never_compared_as_a_time() {
     assert!(kept() && t.offers() == [("a".to_owned(), false)]);
 }
 
+/// The other device moves on while its last place is still offered here:
+/// answering that one leaves the new one, though neither has a time.
+#[test]
+fn an_answer_ends_only_the_undated_record_it_was_for() {
+    let mut t = phone(Preset::Other);
+    *lock(&t.fake.undated) = true;
+    let kept = |t: &Phone| t.service.offers(&lock(&t.config).clone()).pop().expect("an offer").1;
+    t.kindle("a.epub", 0);
+    assert_eq!(pulled(&t, &t.book), Some(false));
+    let seen = Seen::of(&kept(&t));
+    lock(&t.fake.records).get_mut("a.epub").unwrap().position = Some(Position("/body/p[8]".into()));
+    assert_eq!(pulled(&t, &t.book), Some(false));
+    let moved = kept(&t);
+    t.service.send(Job::Settled { book: "a".into(), seen: seen.clone(), taken: false });
+    t.service.wait_idle();
+    assert_eq!(kept(&t), moved);
+    // It answers an open without a network too.
+    t.0.book.seen = Some(seen);
+    *lock(&t.fake.error) = Some(SyncError::Network("off".into()));
+    assert_eq!(pulled(&t, &t.book), Some(false));
+}
+
+/// A book the server can't answer for stays queued: *Sync now* reports it and
+/// still asks about the others.
+#[test]
+fn sync_now_checks_the_other_books_past_one_it_cant_send() {
+    for error in [SyncError::Unreadable, SyncError::Status(409)] {
+        let t = phone(Preset::BookOrbit);
+        // The first *Sync now* queues every book.
+        *lock(&t.opened) = Some(Vec::new());
+        assert_eq!(t.sync_now(), Ok(()));
+        t.reading(&["b"]);
+        t.kindle("b.epub", 0);
+        t.queue(0);
+        lock(&t.fake.pull_errors).insert("a.epub".into(), error.clone());
+        assert_eq!(t.sync_now(), Err(error.clone()));
+        assert_eq!(t.offers().len(), 1, "{error:?}");
+        assert!(t.state().pending.contains_key("a"), "{error:?}");
+    }
+}
+
 #[test]
 fn a_round_asks_about_the_books_read_last_only() {
     let t = phone(Preset::BookOrbit);

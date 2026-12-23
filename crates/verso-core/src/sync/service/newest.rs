@@ -146,15 +146,17 @@ impl Worker {
 
     /// What an undated record or send of book `id` is numbered after
     /// (`Worker::number`): the newest of `seen`, the answer in
-    /// `books/<id>.json` and one not saved there yet. After an older one, the
-    /// number would be one already answered, and a new record would be dropped.
+    /// `books/<id>.json`, one not saved there yet and the record kept to be
+    /// offered. After an older one, the number would be one already answered,
+    /// or the answer to the kept record would end a later one too.
     /// Elsewhere it is `seen`.
     pub(super) fn newest_seen(&self, id: &str, seen: Option<&Seen>) -> Option<Seen> {
         if !self.hooks.newest {
             return seen.cloned();
         }
         let stored = (self.hooks.seen)(id);
-        let known = [seen, stored.as_ref(), self.settled.get(id)];
+        let kept = self.state.refused.get(id).map(Seen::of);
+        let known = [seen, stored.as_ref(), self.settled.get(id), kept.as_ref()];
         known.into_iter().flatten().max_by_key(|seen| seen.timestamp).cloned()
     }
 
