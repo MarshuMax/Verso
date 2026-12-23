@@ -38,7 +38,7 @@ class FakeProgressSync : ProgressSync {
         return result
     }
 
-    override suspend fun setOn(on: Boolean) = change("setOn $on") { it.copy(on = on) }
+    override suspend fun setOn(on: Boolean) = change("setOn $on") { it.copy(on = on, turnedOff = !on) }
 
     override suspend fun setServer(server: SyncServer): SyncChange {
         calls += "setServer $server"

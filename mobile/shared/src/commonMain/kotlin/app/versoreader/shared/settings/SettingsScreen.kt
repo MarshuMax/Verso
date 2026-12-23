@@ -185,10 +185,13 @@ fun SettingsScreen(
     var folderMenu by remember { mutableStateOf<SettingFolder?>(null) }
     // The typed sync password lives only here, never in the view model or a
     // saved state, so it can't survive the process or reach a log. It belongs
-    // to one server and one attempt: switching the server clears it, and so
+    // to one server and one attempt: switching the server or signing out clears it, and so
     // does a test that worked (the login is saved by then).
     var syncPassword by remember { mutableStateOf("") }
     LaunchedEffect(sync.setup?.server) { syncPassword = "" }
+    LaunchedEffect(sync.setup?.username == null) {
+        if (sync.setup?.username == null) syncPassword = ""
+    }
     LaunchedEffect(sync.tested) {
         if (sync.tested?.failed == false) syncPassword = ""
     }

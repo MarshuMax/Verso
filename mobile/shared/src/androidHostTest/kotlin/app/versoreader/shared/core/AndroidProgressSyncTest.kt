@@ -29,6 +29,7 @@ class AndroidProgressSyncTest {
 
         override fun setup() = RustSyncSetup(
             on = on,
+            turnedOff = false,
             server = RustSyncServer.KO_READER,
             address = null,
             username = "alice",

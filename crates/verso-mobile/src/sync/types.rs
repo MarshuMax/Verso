@@ -60,6 +60,8 @@ impl From<SyncMatching> for Matching {
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
 pub struct SyncSetup {
     pub on: bool,
+    /// Off because the reader turned it off, not because it never was on.
+    pub turned_off: bool,
     pub server: SyncServer,
     /// The typed address; None for a server that has its own.
     pub address: Option<String>,
@@ -76,11 +78,12 @@ pub struct SyncSetup {
 }
 
 impl SyncSetup {
-    pub(super) fn of(config: &Config) -> Self {
+    pub(super) fn of(config: &Config, turned_off: bool) -> Self {
         let preset = config.preset;
         let takes_more = !matches!(preset, Preset::BookOrbit | Preset::Koreader);
         Self {
             on: config.on,
+            turned_off,
             server: preset.into(),
             address: (!preset.fixed_address()).then(|| config.address.clone()),
             username: config.has_login().then(|| config.login().username),

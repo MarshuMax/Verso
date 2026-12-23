@@ -91,7 +91,13 @@ impl Changer {
 
     fn make(&self, change: Change) -> anyhow::Result<()> {
         match change {
-            Change::On(on) => self.edit(|config| config.on = on),
+            Change::On(on) => self
+                .settings
+                .update(|file| {
+                    file.progress_sync.on = on;
+                    file.sync_turned_off = !on;
+                })
+                .map(|_| ()),
             Change::Matching(matching) => self.edit(|config| config.matching = matching.into()),
             Change::SendDetails(on) => self.edit(|config| config.set_send_details(on)),
             Change::SendHighlights(on) => {
@@ -325,7 +331,7 @@ fn check_login(preset: Preset, address: &str, username: &str, password: &str) ->
 impl ProgressSync {
     /// The setup as saved. `Changed` says when to read it again.
     pub fn setup(&self) -> Result<SyncSetup, MobileError> {
-        self.guarded("ProgressSync::setup", || Ok(SyncSetup::of(&self.config())))
+        self.guarded("ProgressSync::setup", || Ok(SyncSetup::of(&self.config(), self.settings.get().sync_turned_off)))
     }
 
     pub fn status(&self) -> Result<SyncStatus, MobileError> {

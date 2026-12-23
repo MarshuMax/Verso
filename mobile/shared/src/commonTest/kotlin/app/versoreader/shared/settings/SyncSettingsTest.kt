@@ -85,7 +85,7 @@ class SyncSettingsTest {
     }
 
     @Test
-    fun theSyncPageKeepsTheServerRowUntilALoginIsSaved() {
+    fun theSyncPageAlwaysHasTheServerRow() {
         assertEquals(
             listOf(SettingIds.SyncServerNote, SettingsPage.SyncServer.id),
             rows(SettingsPage.Sync, SyncPageData(setup = SyncSetup())).map { it.id },
@@ -96,7 +96,7 @@ class SyncSettingsTest {
             ready.map { it.id },
         )
         assertEquals(
-            listOf(SettingIds.SyncOn),
+            listOf(SettingIds.SyncOn, SettingsPage.SyncServer.id),
             rows(SettingsPage.Sync, SyncPageData(setup = setupFor(SyncServer.Other, on = false))).map { it.id },
         )
     }
@@ -300,6 +300,36 @@ class SyncSettingsTest {
         advanceUntilIdle()
         assertEquals("sync-problem-login-readest", (viewModel.notice.value!!.message as SettingText.Key).id)
         assertNull(viewModel.focus.value)
+    }
+
+    @Test
+    fun aGoodTestLeavesSyncOffWhenTheReaderTurnedItOff() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        core.sync.setup.value = setupFor(SyncServer.BookOrbit)
+        val viewModel = SyncSettingsViewModel(core)
+        viewModel.setOn(false)
+        viewModel.testConnection("")
+        advanceUntilIdle()
+        assertFalse(viewModel.state.value.tested!!.failed)
+        assertFalse(viewModel.state.value.setup!!.on)
+        assertEquals("sync-test-notice", (viewModel.notice.value!!.message as SettingText.Key).id)
+    }
+
+    @Test
+    fun signingOutRemovesTheTypedLogin() = runTest(dispatcher) {
+        fun offered(setup: SyncSetup) =
+            rows(SettingsPage.SyncServer, SyncPageData(setup = setup)).any { it.id == SettingIds.SyncSignOut }
+        val core = FakeVersoCore()
+        core.sync.setup.value = setupFor(SyncServer.BookOrbit)
+        val viewModel = SyncSettingsViewModel(core)
+        viewModel.fieldEdited(SettingIds.SyncUsername, "bob")
+        assertTrue(offered(core.sync.setup.value!!))
+        viewModel.onAction(SettingIds.SyncSignOut)
+        advanceUntilIdle()
+        assertNull(viewModel.state.value.setup!!.username)
+        assertNull(viewModel.state.value.username, "nor is the text typed over it left")
+        assertEquals("sync-signed-out", (viewModel.notice.value!!.message as SettingText.Key).id)
+        assertFalse(offered(core.sync.setup.value!!))
     }
 
     @Test

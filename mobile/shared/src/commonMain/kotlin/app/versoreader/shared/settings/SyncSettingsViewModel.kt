@@ -120,6 +120,7 @@ class SyncSettingsViewModel(private val core: VersoCore) : ViewModel() {
     fun onAction(rowId: String): Boolean {
         when (rowId) {
             SettingIds.SyncNow -> syncNow()
+            SettingIds.SyncSignOut -> signOut()
             SettingIds.SyncReadestSignIn -> signInReadest()
             SettingIds.SyncReadestSignOut -> signOutReadest()
             SettingIds.SyncReadestForget -> forgetReadest()
@@ -155,12 +156,20 @@ class SyncSettingsViewModel(private val core: VersoCore) : ViewModel() {
 
     fun setSendHighlights(on: Boolean) = change { core.sync.setSendHighlights(on) }
 
-    /** Removes the typed login; the server and options stay. */
-    fun signOut() = change { core.sync.signOut() }
+    /** Removes the typed login from this phone; the server and options stay. */
+    fun signOut() {
+        _address.value = null
+        _username.value = null
+        forgetTest()
+        change {
+            core.sync.signOut().also { if (it == SyncChange.Saved) notice(key("sync-signed-out")) }
+        }
+    }
 
     /**
      * Checks the server and login, saving a typed one first. [password] comes
-     * from the field and is not kept. A successful test turns sync on.
+     * from the field and is not kept. A successful test turns sync on, unless
+     * the reader turned it off with the switch.
      */
     fun testConnection(password: String) {
         forgetTest()
@@ -278,8 +287,11 @@ class SyncSettingsViewModel(private val core: VersoCore) : ViewModel() {
         }
         if (current != attempt) return
         val problem = core.sync.testConnection().problem
-        val turnedOn = problem == null && !setup.on &&
-            changes.withLock { current == attempt && core.sync.setOn(true) == SyncChange.Saved }
+        val turnedOn = problem == null && changes.withLock {
+            val now = core.sync.setup.value
+            current == attempt && now != null && !now.on && !now.turnedOff &&
+                core.sync.setOn(true) == SyncChange.Saved
+        }
         if (current != attempt) return
         val field = problem?.takeIf { setup.server != SyncServer.Readest }?.field()
         _tested.value = SyncTestResult(problem, setup.server, field)

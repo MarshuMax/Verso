@@ -485,6 +485,7 @@ internal object SettingIds {
     const val SyncMatch = "sync-match"
     const val SyncDetails = "sync-details"
     const val SyncHighlights = "sync-highlights"
+    const val SyncSignOut = "sync-sign-out"
     const val SyncReadestSignIn = "sync-readest-sign-in"
     const val SyncReadestSignOut = "sync-readest-sign-out"
     const val SyncReadestForget = "sync-readest-sign-out-anyway"
@@ -1137,7 +1138,8 @@ private fun syncRows(sync: SyncPageData, settings: PhoneSettings?): List<Setting
         icon = SettingIcon.Cloud,
         words = "settings-words-sync-on",
     )
-    if (!setup.on) return listOf(on)
+    // The Server row stays: a login mistyped at first leaves sync off.
+    if (!setup.on) return listOf(on, server)
     return listOf(
         on,
         server,
@@ -1244,6 +1246,15 @@ private fun syncServerRows(sync: SyncPageData): List<SettingRow> {
             words = "settings-words-sync-password",
         )
         rows += syncTestAction(sync, readest = false)
+        if (setup.username != null) {
+            rows += SettingAction(
+                id = SettingIds.SyncSignOut,
+                name = key("sync-sign-out"),
+                icon = SettingIcon.Close,
+                enabled = !sync.busy,
+                words = "settings-words-sync-sign-out",
+            )
+        }
     }
     if (setup.sendDetails != null) {
         rows += SettingHeading("sync-heading-send", key("sync-heading-send"))

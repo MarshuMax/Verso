@@ -10,6 +10,8 @@ enum class SyncMatching { Contents, FileName }
 /** The saved setup, without the login's secrets. */
 data class SyncSetup(
     val on: Boolean = false,
+    /** Off because the reader turned it off, not because it never was on. */
+    val turnedOff: Boolean = false,
     val server: SyncServer = SyncServer.BookOrbit,
     /** The typed address; null for a server that has its own. */
     val address: String? = "",

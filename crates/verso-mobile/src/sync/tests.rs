@@ -146,7 +146,13 @@ fn a_rejected_login_is_told_from_a_phone_without_a_network() {
     // The test comes before the switch.
     bench.login(&base, "alice", PASSWORD);
     assert_eq!(bench.answered(bench.sync.test_connection()), None);
+    // Off from the start isn't turned off by hand, which a test must respect.
+    let setup = || bench.sync.setup().map(|setup| (setup.on, setup.turned_off)).unwrap();
+    assert_eq!(setup(), (false, false));
+    bench.changed(bench.sync.set_on(false));
+    assert_eq!(setup(), (false, true));
     assert_eq!(bench.changed(bench.sync.set_on(true)), SyncChange::Saved);
+    assert_eq!(setup(), (true, false));
 
     bench.app.set_network_link(NetworkLink::Off).unwrap();
     assert_eq!(bench.answered(bench.sync.sync_now()), Some(SyncProblem::Offline));

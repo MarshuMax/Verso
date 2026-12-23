@@ -199,6 +199,7 @@ private fun SyncMatching.toRust() = when (this) {
 
 private fun RustSyncSetup.toModel() = SyncSetup(
     on = on,
+    turnedOff = turnedOff,
     server = server.toModel(),
     address = address,
     username = username,

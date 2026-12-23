@@ -985,6 +985,9 @@ pub(crate) struct SettingsFile {
     /// server can say which position that is. Beside progress sync but not
     /// part of the core's config: the Kindle has no such switch.
     pub sync_auto: bool,
+    /// Sync was turned off with its switch, so *Test connection* leaves it off.
+    /// Written with `progress_sync.on`.
+    pub sync_turned_off: bool,
     /// What the daily reading goal counts, with the Kindle's key names; the
     /// other kind's value is kept. Read and written by `Stats`.
     pub daily_goal_kind: GoalKind,
@@ -1073,6 +1076,7 @@ impl Default for SettingsFile {
             page_chars: DEFAULT_PAGE_CHARS,
             progress_sync: SyncConfig::default(),
             sync_auto: false,
+            sync_turned_off: false,
             daily_goal_kind: GoalKind::default(),
             daily_reading_goal_mins: 0,
             daily_reading_goal_pages: 0,
@@ -1232,7 +1236,7 @@ const MAX_PAGE_CHARS: u32 = 5_000;
 const BRIGHTNESS: Steps = Steps::new(25, 100, 1);
 const MAX_BRIGHTNESS: u32 = BRIGHTNESS.max as u32;
 
-const KNOWN_KEYS: [&str; 36] = [
+const KNOWN_KEYS: [&str; 37] = [
     "typography",
     "page_layout",
     "brightness",
@@ -1261,6 +1265,7 @@ const KNOWN_KEYS: [&str; 36] = [
     "page_chars",
     "progress_sync",
     "sync_auto",
+    "sync_turned_off",
     "daily_goal_kind",
     "daily_reading_goal_mins",
     "daily_reading_goal_pages",
@@ -1381,6 +1386,9 @@ pub(crate) fn read_settings(path: &std::path::Path) -> anyhow::Result<SettingsFi
                         serde_json::from_value(value.clone()).map(|v| settings.translate_provider = v).is_ok()
                     }
                     "sync_auto" => serde_json::from_value(value.clone()).map(|v| settings.sync_auto = v).is_ok(),
+                    "sync_turned_off" => {
+                        serde_json::from_value(value.clone()).map(|v| settings.sync_turned_off = v).is_ok()
+                    }
                     _ => false,
                 };
                 if known {
