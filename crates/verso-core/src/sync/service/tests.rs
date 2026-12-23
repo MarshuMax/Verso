@@ -7,6 +7,8 @@ use std::path::Path;
 
 mod clippings;
 #[cfg(test)]
+mod newest;
+#[cfg(test)]
 mod sign_in;
 
 #[cfg(test)]
@@ -255,6 +257,11 @@ pub fn setup_with(direction: Option<Direction>, reach: Box<Reach>) -> Setup {
 
 /// `setup_with`, running `before` on the data folder before the service starts.
 fn setup_then(direction: Option<Direction>, reach: Box<Reach>, before: impl FnOnce(&Path)) -> Setup {
+    setup_as(direction, reach, false, before)
+}
+
+/// `setup_then`; `newest`: `Host::newest_wins`.
+fn setup_as(direction: Option<Direction>, reach: Box<Reach>, newest: bool, before: impl FnOnce(&Path)) -> Setup {
     let dir = tempfile::tempdir().unwrap();
     let data = dir.path().to_path_buf();
     let mut state = State::load(&State::path(&data)).unwrap();
@@ -262,7 +269,7 @@ fn setup_then(direction: Option<Direction>, reach: Box<Reach>, before: impl FnOn
     state.save(&State::path(&data)).unwrap();
     let path = data.join("a.epub");
     std::fs::write(&path, b"a book").unwrap();
-    let book = Book { id: "a".into(), path, seen: None, details: Details::default() };
+    let book = Book { id: "a".into(), path, seen: None, last_read: 0, details: Details::default() };
     let fake = Arc::new(Fake::default());
     let config = Arc::new(Mutex::new(Config {
         on: direction.is_some(),
@@ -279,7 +286,8 @@ fn setup_then(direction: Option<Direction>, reach: Box<Reach>, before: impl FnOn
     let readest_base = Arc::new(Mutex::new(crate::sync::kosync::READEST_SERVER.to_owned()));
     let clock = Arc::new(Mutex::new(None));
     before(&data);
-    let hooks = hooks(&fake, &config, &stored, &opened, reach, &readest_base, &clock);
+    let mut hooks = hooks(&fake, &config, &stored, &opened, reach, &readest_base, &clock);
+    hooks.newest = newest;
     let service = Arc::new(Service::with(State::path(&data), hooks));
     Setup { _dir: dir, data, book, fake, config, stored, opened, readest_base, clock, service }
 }
@@ -318,6 +326,7 @@ pub(super) fn hooks(
         }),
         readest_base: Box::new(move || lock(&readest).clone()),
         clock: Box::new(move || lock(&clock).unwrap_or_else(Instant::now)),
+        newest: false,
         highlights: clippings::hooks(fake),
     }
 }
@@ -1057,6 +1066,7 @@ fn opened(id: &str, path: PathBuf, pos: &str, at: u64) -> OpenedBook {
         path,
         local: Local { position: Position(pos.into()), progress: 2500, at },
         details: Details::default(),
+        reading: true,
     }
 }
 
@@ -1080,7 +1090,7 @@ fn sync_now_backfills_once_per_login_skips_unreadable_and_respects_may_push() {
     t.push("/body/p[1]");
     lock(&t.config).send = Direction::Manual;
     t.service.send(Job::Push {
-        book: Book { id: "b".into(), path: b_path.clone(), seen: None, details: Details::default() },
+        book: Book { id: "b".into(), path: b_path.clone(), seen: None, last_read: 0, details: Details::default() },
         local: Local { position: Position("/body/p[pending]".into()), progress: 4000, at: 50 },
         trigger: Trigger::Close,
         battery: None,
@@ -1332,7 +1342,7 @@ fn flush_sends_open_book_first_then_newest_at_first_tie_broken_by_id() {
         ];
         for (id, path, at) in books {
             t.service.send(Job::Push {
-                book: Book { id: id.into(), path, seen: None, details: Details::default() },
+                book: Book { id: id.into(), path, seen: None, last_read: 0, details: Details::default() },
                 local: Local { position: Position(format!("/{id}")), progress: 1000, at },
                 trigger: Trigger::Close,
                 battery: None,
@@ -1616,6 +1626,7 @@ fn pending_pdf_and_comic_are_dropped_under_readest_without_error_or_hold() {
             id: id.into(),
             path,
             seen: None,
+            last_read: 0,
             details: Details { title: format!("Title {id}"), ..Default::default() },
         };
         let local = Local { position: Position("pdf:2".into()), progress: 1000, at: 1 };

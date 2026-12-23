@@ -728,6 +728,7 @@ class FakeVersoCore : VersoCore {
     }
 
     override val online = FakeOnlineLookups()
+    override val sync = FakeProgressSync()
     override val deepLKey = MutableStateFlow<SavedDeepLKey?>(SavedDeepLKey(null))
 
     /** What [setDeepLKey] and [removeDeepLKey] answer; anything but Saved keeps the old key. */

@@ -77,8 +77,17 @@ pub struct Remote {
     pub key: Option<Key>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub login: Option<String>,
+    /// Certainly left after everything read here, so an app whose reader
+    /// chose that may go to it without asking; any other is only offered.
+    /// Set by `service` where the newest position wins (`Host::newest_wins`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub newest: bool,
 }
 impl Remote {
+    /// The same record, however it was weighed.
+    pub fn same_record(&self, other: &Self) -> bool {
+        Self { newest: other.newest, ..self.clone() } == *other
+    }
     /// Holds nothing to go to.
     pub fn is_empty(&self) -> bool {
         self.position.is_none() && self.percent.is_none()

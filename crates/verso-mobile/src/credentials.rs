@@ -31,7 +31,7 @@ use serde::{Deserialize, Serialize};
 use verso_core::lock::MutexExt;
 use verso_core::online::translate::{DeepLTier as CoreTier, KeyError, deepl_tier, parse_deepl_key};
 use verso_core::store::atomic_bytes;
-use verso_core::sync::config::ReadestLogin;
+use verso_core::sync::config::{Config, ReadestLogin};
 
 use crate::bridge::{self, Bridge, Waker};
 use crate::error::MobileError;
@@ -82,7 +82,28 @@ pub(crate) struct Secrets {
 pub(crate) struct SyncLogins {
     pub username: String,
     pub key: String,
+    /// The server `key` is for ([`server_tag`]): it is never used for
+    /// another one. Empty, from an older version: the one in the settings.
+    pub server: String,
     pub readest: ReadestLogin,
+}
+
+/// The server a login typed under `config` belongs to.
+pub(crate) fn server_tag(config: &Config) -> String {
+    let address = if config.preset.fixed_address() { "" } else { &config.address };
+    format!("{:?} {address}", config.preset)
+}
+
+impl SyncLogins {
+    /// The username and key for `config`'s server, empty when they are for
+    /// another.
+    pub(crate) fn typed_for(&self, config: &Config) -> (String, String) {
+        if self.server.is_empty() || self.server == server_tag(config) {
+            (self.username.clone(), self.key.clone())
+        } else {
+            Default::default()
+        }
+    }
 }
 
 impl Secrets {
@@ -144,6 +165,11 @@ impl SecretStore {
 
     pub(crate) fn get(&self) -> Secrets {
         self.held.lock_unpoisoned().secrets.clone()
+    }
+
+    /// Whether the secrets were read, so signed out means signed out.
+    pub(crate) fn is_known(&self) -> bool {
+        self.held.lock_unpoisoned().known != Known::No
     }
 
     /// The saved DeepL key; the outer None while the secrets aren't known.

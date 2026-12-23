@@ -370,7 +370,7 @@ impl Worker {
     /// so a due check or pending work isn't held by the old login.
     fn after_readest_login(&mut self) {
         let config = (self.hooks.config)();
-        let _ = self.scope_login(&config);
+        let _ = self.scope_login(&config, false);
     }
 
     /// Signs out of Readest: holds Wi-Fi, revokes `key_id`, and only after

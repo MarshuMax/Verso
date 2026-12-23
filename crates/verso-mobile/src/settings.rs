@@ -1105,6 +1105,7 @@ impl SettingsFile {
             sync: SyncLogins {
                 username: std::mem::take(&mut sync.username),
                 key: std::mem::take(&mut sync.key),
+                server: String::new(),
                 readest: std::mem::take(&mut sync.readest),
             },
         }
@@ -1562,7 +1563,8 @@ impl SavedSettings {
 /// What the core reads of phone settings. Sync's logins come only from the
 /// credential store, never from the settings file.
 fn core_config(paths: &CorePaths, settings: &SettingsFile, logins: &SyncLogins) -> CoreConfig {
-    let SyncLogins { username, key, readest } = logins.clone();
+    let (username, key) = logins.typed_for(&settings.progress_sync);
+    let readest = logins.readest.clone();
     CoreConfig {
         library_folders: paths.library_folders.clone(),
         // The phone imports books explicitly; every imported text file should

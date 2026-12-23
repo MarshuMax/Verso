@@ -29,6 +29,7 @@ use crate::settings::{PhoneSettings, ReadingReset, SavedSettings, settings_error
 use crate::source::{BookSource, Links};
 use crate::stats::Stats;
 use crate::strings::Strings;
+use crate::sync::ProgressSync;
 
 /// The folders the Android app hands over on first open.
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
@@ -80,6 +81,11 @@ impl PhoneNetwork {
 
     fn set(&self, link: NetworkLink) {
         self.link.store(link as u8, Ordering::Release);
+    }
+
+    /// The phone has no network, and none is coming up.
+    pub(crate) fn is_off(&self) -> bool {
+        self.get() == NetworkLink::Off
     }
 
     fn get(&self) -> NetworkLink {
@@ -178,6 +184,10 @@ impl Host for AppHost {
         Box::new(move |login| secrets.get().is_some_and(|secrets| secrets.save_readest_login(login)))
     }
 
+    fn newest_wins(&self) -> bool {
+        true
+    }
+
     fn refresh_config(&self) {
         self.settings.retry_unread();
     }
@@ -200,6 +210,7 @@ pub struct App {
     stats: Mutex<Option<Arc<Stats>>>,
     notes: Mutex<Option<Arc<Notes>>>,
     online: Mutex<Option<Arc<Online>>>,
+    sync: Mutex<Option<Arc<ProgressSync>>>,
     /// The reader session last opened, for Notes' edits to its book.
     reader: OpenReader,
     /// The book thread, started with the first book and kept: crengine is
@@ -368,6 +379,29 @@ impl App {
         })
     }
 
+    /// Progress sync for this app: one per `App`, created lazily and reopened
+    /// only after a panic closed it. `NotReady` until `CredentialsEvent::Loaded`
+    /// came, and after it while the saved logins can't be read: sync would
+    /// take that for signed out.
+    pub fn sync(&self) -> Result<Arc<ProgressSync>, MobileError> {
+        self.guarded("App::sync", || {
+            let mut slot = self.sync.lock_unpoisoned();
+            if let Some(sync) = slot.as_ref().filter(|sync| !sync.is_closed()) {
+                return Ok(sync.clone());
+            }
+            let secrets = self.secrets.get().filter(|secrets| secrets.is_known()).ok_or(MobileError::NotReady)?;
+            let sync = ProgressSync::open(
+                self.store.sync().clone(),
+                self.settings.clone(),
+                secrets.clone(),
+                self.network.clone(),
+                self.waker.clone(),
+            )?;
+            *slot = Some(sync.clone());
+            Ok(sync)
+        })
+    }
+
     /// The stats object for this app: one per `App`, created lazily and
     /// reopened only after a panic closed it.
     pub fn stats(&self) -> Result<Arc<Stats>, MobileError> {
@@ -462,6 +496,7 @@ impl App {
             stats: Mutex::new(None),
             notes: Mutex::new(None),
             online: Mutex::new(None),
+            sync: Mutex::new(None),
             reader: Arc::default(),
             book_thread: Mutex::new(None),
             low_ram: AtomicBool::new(false),

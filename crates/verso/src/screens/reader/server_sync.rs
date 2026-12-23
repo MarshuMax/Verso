@@ -58,6 +58,7 @@ impl Reader {
             id: self.id.clone(),
             path: path.to_path_buf(),
             seen: saved.sync_seen.clone(),
+            last_read: saved.last_opened,
             details: self.sync_details.clone(),
         };
         let sync = self.store.sync();

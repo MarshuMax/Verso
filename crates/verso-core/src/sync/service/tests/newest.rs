@@ -1,0 +1,284 @@
+//! The phone's rules (`service::newest`): which position was read last, what a
+//! round of checks finds and what is kept of it.
+use super::*;
+
+/// How far the server's clock is ahead of this device's, in the tests.
+const AHEAD: u64 = 5000;
+
+struct Phone(Setup);
+impl std::ops::Deref for Phone {
+    type Target = Setup;
+    fn deref(&self) -> &Setup {
+        &self.0
+    }
+}
+
+fn phone(preset: Preset) -> Phone {
+    let t = setup_as(Some(Direction::Automatic), Box::new(|_, _, _| Ok(None)), true, |_| ());
+    lock(&t.config).preset = preset;
+    if preset == Preset::Readest {
+        t.use_readest();
+    }
+    Phone(t)
+}
+
+impl Phone {
+    /// Sends a position of the book `a`, which also compares the clocks.
+    fn sent(&self) {
+        *lock(&self.fake.clock) = unix_now() + AHEAD - 1000;
+        self.push("/body/p[1]");
+        assert!(self.state().pushed.contains_key("a"));
+    }
+    /// The Kindle left its record `ago` seconds ago, by the server's clock.
+    fn kindle(&self, key: &str, ago: u64) {
+        self.record_for(key, "OTHER", unix_now() + AHEAD - ago);
+    }
+    fn queue(&self, ago: u64) {
+        let local = Local { position: Position("/body/p[5]".into()), progress: 5000, at: unix_now() - ago };
+        self.service.send(Job::Queue { book: self.book.clone(), local });
+        self.service.wait_idle();
+    }
+    fn flush(&self) {
+        self.service.send(Job::Flush { trigger: Trigger::Joined, battery: None });
+        self.service.wait_idle();
+    }
+    fn check_books(&self) {
+        self.service.send(Job::CheckBooks { trigger: Trigger::Wake, battery: None });
+        self.service.wait_idle();
+    }
+    /// The books of a library that are being read, the first read last.
+    fn reading(&self, ids: &[&str]) {
+        let books = ids.iter().enumerate().map(|(i, id)| {
+            let path = self.file(&format!("{id}.epub"));
+            OpenedBook { ..opened(id, path, "/body/p[2]", 1000 - i as u64) }
+        });
+        *lock(&self.opened) = Some(books.collect());
+    }
+    /// The offered books, with whether the app may go there by itself.
+    fn offers(&self) -> Vec<(String, bool)> {
+        let config = lock(&self.config).clone();
+        self.service.offers(&config).into_iter().map(|(id, remote)| (id, remote.newest)).collect()
+    }
+    fn gets(&self) -> usize {
+        self.fake.requests().iter().filter(|r| r.starts_with("GET")).count()
+    }
+}
+
+fn pulled(phone: &Phone, book: &Book) -> Option<bool> {
+    phone.service.take_replies();
+    let job = Job::Pull { book: book.clone(), generation: 1, trigger: Trigger::Open, battery: None };
+    phone.service.send(job);
+    phone.service.wait_idle();
+    match phone.service.take_replies().pop() {
+        Some(Reply::Pulled { remote, .. }) => remote.map(|r| r.newest),
+        _ => None,
+    }
+}
+
+#[test]
+fn the_position_read_last_wins_where_the_order_is_known() {
+    use Preset::*;
+    // The server, whether the book was sent before, when it was read here
+    // since (seconds ago), when the Kindle's record came, and what becomes of
+    // it: offered (true: the app may go there by itself) or not.
+    let cases = [
+        // Nothing read here since our last push.
+        (BookOrbit, true, None, 0, Some(true)),
+        (Koreader, true, None, 0, Some(true)),
+        // Read here before the record, after it, and too close to tell.
+        (BookOrbit, true, Some(900), 300, Some(true)),
+        (BookOrbit, true, Some(300), 900, None),
+        (BookOrbit, true, Some(310), 300, Some(false)),
+        // Never sent: the clocks were never compared.
+        (BookOrbit, false, Some(900), 300, Some(false)),
+        // Servers whose times say nothing sure.
+        (CrossPoint, true, None, 0, Some(false)),
+        (Readest, true, None, 0, Some(false)),
+        (Other, true, None, 0, Some(false)),
+        (Other, true, Some(300), 900, Some(false)),
+    ];
+    for (preset, sent, read, record, expected) in cases {
+        let case = format!("{preset:?} sent={sent} read={read:?} record={record}");
+        let t = phone(preset);
+        if sent {
+            t.sent();
+            // The push was long ago.
+            let mut state = t.state();
+            state.pushed.insert("a".into(), unix_now() + AHEAD - 5000);
+            state.save(&State::path(&t.data)).unwrap();
+        }
+        let t = restarted(t);
+        t.kindle("a.epub", record);
+        if let Some(ago) = read {
+            t.queue(ago);
+        }
+        assert_eq!(pulled(&t, &t.book), expected, "{case}");
+        assert_eq!(
+            t.offers(),
+            expected.map(|newest| ("a".to_owned(), newest)).into_iter().collect::<Vec<_>>(),
+            "{case}"
+        );
+        // Only a page read here later goes over the record.
+        t.flush();
+        let kept = lock(&t.fake.records)["a.epub"].device_id == "OTHER";
+        assert_eq!(kept, expected.is_some(), "{case}");
+        assert_eq!(t.offers().len(), usize::from(kept), "{case}: still offered after the send it stopped");
+    }
+}
+
+/// The phone app started again over the same data.
+fn restarted(phone: Phone) -> Phone {
+    let mut t = phone.0;
+    let reach = Box::new(|_, _, _| Ok(None));
+    let mut hooks = hooks(&t.fake, &t.config, &t.stored, &t.opened, reach, &t.readest_base, &t.clock);
+    hooks.newest = true;
+    t.service = Arc::new(Service::with(State::path(&t.data), hooks));
+    t.service.wait_idle();
+    Phone(t)
+}
+
+#[test]
+fn a_book_never_read_here_goes_to_the_record_and_a_reset_only_asks() {
+    let t = phone(Preset::BookOrbit);
+    t.kindle("a.epub", 0);
+    assert_eq!(pulled(&t, &t.book), Some(true));
+    // Read here before sync was on, at a time nothing compares.
+    let t = phone(Preset::BookOrbit);
+    t.kindle("a.epub", 0);
+    assert_eq!(pulled(&t, &Book { last_read: 50, ..t.book.clone() }), Some(false));
+    // BookOrbit stamps a reset anew at every request.
+    let t = phone(Preset::BookOrbit);
+    t.sent();
+    t.record("bookorbit-web", unix_now() + AHEAD + 100);
+    lock(&t.fake.records).get_mut("a.epub").unwrap().percent = Some(0.0);
+    assert_eq!(pulled(&t, &t.book), Some(false));
+}
+
+#[test]
+fn ten_changed_books_are_found_in_one_round_and_kept_for_offline() {
+    let t = phone(Preset::BookOrbit);
+    let ids = ["b0", "b1", "b2", "b3", "b4", "b5", "b6", "b7", "b8", "b9"];
+    t.reading(&ids);
+    {
+        let mut books = lock(&t.opened);
+        let books = books.as_mut().unwrap();
+        for (id, path) in [("done", "done.epub"), ("same", "same.epub")] {
+            books.push(opened(id, t.file(path), "/body/p[9]", 2000));
+        }
+        books[10].reading = false;
+    }
+    for id in ids.iter().chain(&["done", "same"]) {
+        t.kindle(&format!("{id}.epub"), 0);
+    }
+    // One that can't be read says nothing about the others.
+    lock(&t.fake.pull_errors).insert("b4.epub".into(), SyncError::Unreadable);
+    t.check_books();
+    assert_eq!(t.gets(), 11, "the finished book isn't asked about");
+    let found: Vec<String> = t.offers().into_iter().map(|(id, _)| id).collect();
+    assert_eq!(found, ["b0", "b1", "b2", "b3", "b5", "b6", "b7", "b8", "b9"], "nor is one already there offered");
+    assert!(t.service.take_replies().is_empty(), "nothing asks until a book opens");
+    t.check_books();
+    assert_eq!(t.gets(), 11, "not again right away");
+
+    // Offline after a restart, the kept record answers the open. Once
+    // answered it is gone, also when the server sends it again.
+    let t = restarted(t);
+    *lock(&t.fake.error) = Some(SyncError::Network("off".into()));
+    let b0 = Book { id: "b0".into(), path: t.file("b0.epub"), ..t.book.clone() };
+    assert_eq!(pulled(&t, &b0), Some(false));
+    let config = lock(&t.config).clone();
+    let seen = Seen::of(&t.service.offers(&config)[0].1);
+    t.service.send(Job::Settled { book: "b0".into(), seen });
+    t.service.wait_idle();
+    *lock(&t.fake.error) = None;
+    t.service.end_backoff();
+    t.check_books();
+    assert_eq!(t.gets(), 11 + 1 + 11);
+    assert!(!t.offers().iter().any(|(id, _)| id == "b0"));
+    assert_eq!(pulled(&t, &b0), None, "the same record again");
+}
+
+#[test]
+fn a_round_asks_about_the_books_read_last_only() {
+    let t = phone(Preset::BookOrbit);
+    let ids: Vec<String> = (0..40).map(|i| format!("b{i:02}")).collect();
+    t.reading(&ids.iter().map(String::as_str).collect::<Vec<_>>());
+    t.check_books();
+    let asked = t.fake.requests();
+    assert_eq!(asked.len(), 20);
+    assert_eq!((asked[0].as_str(), asked[19].as_str()), ("GET b00.epub", "GET b19.epub"));
+}
+
+#[test]
+fn offers_belong_to_the_server_account_book_and_matching() {
+    type Change = (&'static str, fn(&mut Config));
+    let changes: [Change; 4] = [
+        ("server", |c| c.address = "https://other.example".into()),
+        ("account", |c| c.username = "someone".into()),
+        ("matching", |c| c.matching = Matching::Filename),
+        ("off", |c| c.on = false),
+    ];
+    for (what, change) in changes {
+        let t = phone(Preset::BookOrbit);
+        t.reading(&["b"]);
+        t.kindle("b.epub", 0);
+        t.check_books();
+        assert_eq!(t.offers().len(), 1);
+        let before = lock(&t.config).clone();
+        change(&mut lock(&t.config));
+        assert!(t.offers().is_empty(), "{what}: hidden at once");
+        lock(&t.fake.records).clear();
+        t.check_books();
+        *lock(&t.config) = before;
+        assert_eq!(t.offers().len(), usize::from(what == "off"), "{what}");
+    }
+    // Another file under the same id is another book to the server.
+    let t = phone(Preset::BookOrbit);
+    t.reading(&["b"]);
+    t.kindle("b.epub", 0);
+    t.check_books();
+    std::fs::rename(t.data.join("b.epub"), t.data.join("c.epub")).unwrap();
+    std::fs::write(t.data.join("c.epub"), b"another edition").unwrap();
+    let c = Book { id: "b".into(), path: t.data.join("c.epub"), ..t.book.clone() };
+    assert_eq!(pulled(&t, &c), None);
+    assert!(t.offers().is_empty());
+}
+
+#[test]
+fn a_round_ends_at_an_error_and_sync_now_answers_with_it() {
+    let t = phone(Preset::BookOrbit);
+    t.reading(&["b", "c"]);
+    let busy = SyncError::TooManyRequests { retry_after: Some(600) };
+    *lock(&t.fake.error) = Some(busy.clone());
+    t.check_books();
+    assert_eq!(t.gets(), 1);
+    *lock(&t.fake.error) = None;
+    t.check_books();
+    assert_eq!(t.gets(), 1, "the server asked to wait");
+
+    // *Sync now* tries regardless, and is answered once the books are checked.
+    lock(&t.fake.records).clear();
+    *lock(&t.opened) = Some(Vec::new());
+    *lock(&t.fake.error) = Some(SyncError::Unauthorized);
+    assert_eq!(t.sync_now(), Err(SyncError::Unauthorized), "with no book to ask about, the login is checked");
+    *lock(&t.fake.error) = None;
+    t.reading(&["b", "c"]);
+    t.check_books();
+    assert_eq!(t.gets(), 1, "a rejected login stops the rounds");
+    t.kindle("c.epub", 0);
+    assert_eq!(t.sync_now(), Ok(()));
+    assert_eq!(t.offers().len(), 1);
+}
+
+#[test]
+fn a_connection_is_tested_before_sync_is_switched_on() {
+    let t = phone(Preset::BookOrbit);
+    lock(&t.config).on = false;
+    for expected in [Err(SyncError::Unauthorized), Ok(())] {
+        *lock(&t.fake.error) = expected.clone().err();
+        let id = t.service.ask(Asker::Settings, Ask::Check);
+        t.service.wait_idle();
+        assert_eq!(t.service.answer(id), Some(expected));
+    }
+    assert_eq!(t.sync_now(), Err(SyncError::Off));
+}

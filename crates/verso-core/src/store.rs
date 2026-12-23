@@ -1097,7 +1097,8 @@ impl Store {
         self.services.sync.get_or_init(|| {
             let host = self.host();
             host.refresh_config();
-            crate::sync::service::Service::new(self.worker_clone(), host.network(), host.login_saver())
+            let newest = host.newest_wins();
+            crate::sync::service::Service::new(self.worker_clone(), host.network(), host.login_saver(), newest)
         })
     }
     /// Progress sync if it has started: Settings reads its status without

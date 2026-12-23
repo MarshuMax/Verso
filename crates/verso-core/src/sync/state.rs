@@ -23,7 +23,8 @@ use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
 pub const FILE: &str = "sync-state.json";
-/// Books whose refusal is remembered; the oldest record goes first.
+/// Books whose refusal (or, where the newest position wins, any unanswered
+/// record) is remembered; the oldest record goes first.
 pub const MAX_REFUSED: usize = 50;
 /// A remembered record's JSON at most: an odd server answer (up to
 /// kosync's 64 KB) mustn't swell a file rewritten with every send.
@@ -60,6 +61,11 @@ pub struct State {
     /// `backfilled` belong to.
     #[serde(alias = "refused_login")]
     pub login: String,
+    /// The server's clock minus this device's, in seconds, as the answer to
+    /// our last push showed. Only where the newest position wins and the
+    /// server stamps arrivals (`service::newest`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub clock: Option<i64>,
     /// Whether the first *Sync now* for `login` has queued previously opened
     /// syncable books from the library.
     pub backfilled: bool,
@@ -188,6 +194,7 @@ impl State {
         changed |= !self.refused.is_empty() || self.backfilled;
         self.sent.clear();
         self.refused.clear();
+        self.clock = None;
         self.backfilled = false;
         changed
     }

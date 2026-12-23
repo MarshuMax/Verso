@@ -94,6 +94,9 @@
 //!   `outcome()` and change no sync back-off, `Status.last` or 401 stop;
 //!   codes, keys, key ids, usernames and device codes are never logged.
 //!
+//! - Where the app's host says so (`Host::newest_wins`, the phone), the
+//!   position read last wins and what a check finds is kept: `newest`.
+//!
 //! The address, username and key never go into the log.
 use super::state::State;
 use super::{Details, Key, Local, Remote, Seen, Server, SyncError, fresh, may_push};
@@ -107,6 +110,7 @@ use std::sync::{Arc, Mutex, MutexGuard, mpsc};
 use std::time::{Duration, Instant};
 
 mod clippings;
+mod newest;
 mod sign_in;
 pub use crate::sync::readest::Error as SignInError;
 pub use sign_in::SignInStep;
@@ -154,6 +158,8 @@ pub struct Book {
     pub path: PathBuf,
     /// `BookState::sync_seen` as the reader knows it.
     pub seen: Option<Seen>,
+    /// `BookState::last_opened` before this open; 0 for a book never read here.
+    pub last_read: u64,
     pub details: Details,
 }
 
@@ -202,6 +208,14 @@ pub enum Job {
     /// it to send, with no network; taken with sync Off too, so they go
     /// once it is on.
     Annotated { book: String },
+    /// Asks for the records of the books being read here, newest first
+    /// (`newest`), and keeps the new ones for [`Service::offers`] and for
+    /// opening offline. Only where the newest position wins. The open book
+    /// has its own `Pull`.
+    CheckBooks { trigger: Trigger, battery: Option<Battery> },
+    /// The reader took, declined or read past the record `seen` of the book
+    /// with this id: it isn't offered again. `BookState::sync_seen` keeps it.
+    Settled { book: String, seen: Seen },
     /// *Send highlights* was turned on (after the setting is saved):
     /// highlights from before go with the next sends.
     HighlightsOn,
@@ -282,6 +296,8 @@ pub struct OpenedBook {
     pub path: PathBuf,
     pub local: Local,
     pub details: Details,
+    /// Started, and neither finished nor given up.
+    pub reading: bool,
 }
 
 /// Saves Readest's login where the app keeps it, or clears it when the login
@@ -310,6 +326,8 @@ pub(crate) struct Hooks {
     pub readest_base: Box<dyn Fn() -> String + Send>,
     /// Now, for sign-in polling and expiry deadlines; tests use a fake clock.
     pub clock: Box<dyn Fn() -> Instant + Send + Sync>,
+    /// `Host::newest_wins`.
+    pub newest: bool,
     pub highlights: clippings::Hooks,
 }
 
@@ -344,6 +362,9 @@ struct Shared {
     next_id: u64,
     waker: Option<Waker>,
     status: Status,
+    /// The records waiting for the reader's answer, by book id
+    /// ([`Service::offers`]).
+    offers: Vec<(String, Remote)>,
     /// The book the reader has open, and its open generation, for *Sync
     /// now* from Settings or the Top Drawer.
     open: Option<(Book, u64)>,
@@ -376,7 +397,13 @@ impl Service {
     /// The service for the device. `store` is a clone without the service
     /// handles, so the thread holds no cycle back to it. `save_readest` is
     /// [`Hooks::save_readest`]: the app keeps the login with its settings.
-    pub fn new(store: crate::store::Store, network: Arc<dyn Network>, save_readest: Box<SaveReadest>) -> Arc<Self> {
+    /// `newest` is `Host::newest_wins`.
+    pub fn new(
+        store: crate::store::Store,
+        network: Arc<dyn Network>,
+        save_readest: Box<SaveReadest>,
+        newest: bool,
+    ) -> Arc<Self> {
         let path = State::path(&store.root());
         let books = store.clone();
         let library = store.clone();
@@ -397,6 +424,7 @@ impl Service {
             save_readest,
             readest_base: Box::new(|| super::kosync::READEST_SERVER.to_owned()),
             clock: Box::new(Instant::now),
+            newest,
             highlights,
         };
         Arc::new(Self::with(path, hooks))
@@ -569,6 +597,18 @@ impl Service {
 
     pub fn status(&self) -> Status {
         lock(&self.shared).status.clone()
+    }
+
+    /// The newer positions waiting for the reader's answer, by book id, as
+    /// far as they belong to `config`'s server, account and matching. Changes
+    /// wake the app like replies do. Empty unless the newest position wins.
+    pub fn offers(&self, config: &Config) -> Vec<(String, Remote)> {
+        let offers = lock(&self.shared).offers.clone();
+        if offers.is_empty() || !config.on {
+            return Vec::new();
+        }
+        let login = Some(config.login().fingerprint());
+        offers.into_iter().filter(|(_, remote)| remote.login == login).collect()
     }
 
     /// What the Server page shows for Readest signing in or out. Changes
@@ -796,6 +836,7 @@ pub(crate) fn opened_books(store: &crate::store::Store) -> Option<Vec<OpenedBook
             details: Details::of(&book.path, &book.metadata),
             id: book.id,
             path: book.path,
+            reading: !state.done() && !state.did_not_finish,
             // The percentage of the whole text, as the reader pushes it, not
             // the main-text one Home shows.
             local: Local { progress: state.raw_progress(), position: state.position, at: state.last_opened },
@@ -840,6 +881,13 @@ struct Worker {
     highlights: clippings::Highlights,
     /// *Sync now*'s highlights, set aside for the jobs that came meanwhile.
     rest: Option<clippings::Rest>,
+    /// The books being read here, while they are checked.
+    round: Option<newest::Round>,
+    /// When the last round started, and its login.
+    last_round: Option<(Instant, Login)>,
+    /// What the reader answered since the start: `books/<id>.json` may get it
+    /// a moment later.
+    settled: HashMap<String, Seen>,
     /// A Readest device-code sign-in waiting for approval. Its device code
     /// is a secret and stays only here in memory.
     sign_in: Option<sign_in::ActiveSignIn>,
@@ -871,6 +919,9 @@ impl Worker {
             stopped: None,
             answered: false,
             rest: None,
+            round: None,
+            last_round: None,
+            settled: HashMap::new(),
             sign_in: None,
             last_login: None,
             shared,
@@ -906,8 +957,9 @@ impl Worker {
     }
 
     fn run(mut self) {
+        self.open_offers();
         loop {
-            if self.rest.is_none() {
+            if self.rest.is_none() && self.round.is_none() {
                 for done in self.pings.drain(..) {
                     let _ = done.send(());
                 }
@@ -936,8 +988,13 @@ impl Worker {
             // expiry, between other jobs.
             let sign_in_at = self.sign_in_deadline();
             let sign_in_now = sign_in_at.is_some_and(|at| at <= now);
-            if !retry_now && !sign_in_now && self.rest.is_some() && !self.job_waiting() {
-                self.resume_highlights();
+            if !retry_now && !sign_in_now && (self.round.is_some() || self.rest.is_some()) && !self.job_waiting() {
+                if self.round.is_some() {
+                    self.resume_round();
+                    self.publish_offers();
+                } else {
+                    self.resume_highlights();
+                }
                 continue;
             }
             let message = match retry {
@@ -961,7 +1018,10 @@ impl Worker {
                 },
             };
             match message {
-                Message::Job(job) => self.job(*job),
+                Message::Job(job) => {
+                    self.job(*job);
+                    self.publish_offers();
+                }
                 Message::SignIn { call, sleeps, job } => self.sign_in_action(*job, call, sleeps),
                 Message::Ping(done) => {
                     self.cancel_sign_in_if_quitting();
@@ -1001,6 +1061,7 @@ impl Worker {
         match job {
             Job::Annotated { ref book } => return self.annotated(book),
             Job::HighlightsOn => return self.highlights_on(),
+            Job::Settled { book, seen } => return self.settle(book, seen),
             // Before the Off, login and state gates.
             Job::SignIn { sleeps } => {
                 let call = self.raw_sign_in_call();
@@ -1023,7 +1084,10 @@ impl Worker {
         }
         self.answered = false;
         let config = (self.hooks.config)();
-        if let Err(error) = self.scope_login(&config) {
+        // *Test connection* comes before switching sync on where the app
+        // switches it on after a good answer.
+        let even_off = self.hooks.newest && matches!(job, Job::Check { .. });
+        if let Err(error) = self.scope_login(&config, even_off) {
             // Settings and the Top Drawer wait for these.
             if let Job::SyncNow { id, .. } | Job::Check { id } = job {
                 self.reply(Reply::Answered { id, result: Err(error) });
@@ -1143,7 +1207,11 @@ impl Worker {
                 // Answered before the highlights, which may take a while and
                 // keep `hold` until they end.
                 let reached = clippings::went_through(&result);
-                self.reply(Reply::Answered { id, result });
+                if self.hooks.newest && reached {
+                    self.start_round(&config, Some((id, result)), None);
+                } else {
+                    self.reply(Reply::Answered { id, result });
+                }
                 if reached {
                     self.recheck_highlights();
                     self.retry_refused_highlights();
@@ -1190,9 +1258,17 @@ impl Worker {
                     }
                 }
             }
+            Job::CheckBooks { trigger, battery } => {
+                if !self.hooks.newest || !self.checks(&config) || self.backoff.blocked(Instant::now()) {
+                    return;
+                }
+                let Ok(hold) = (self.hooks.reach)(trigger, battery, config.wifi) else { return };
+                self.start_round(&config, None, hold);
+            }
             // Taken before the gates.
             Job::Annotated { .. }
             | Job::HighlightsOn
+            | Job::Settled { .. }
             | Job::SignIn { .. }
             | Job::CancelSignIn
             | Job::SignOut { .. }
@@ -1211,11 +1287,12 @@ impl Worker {
     /// Scopes the state to `config`'s login as a sync job does: drops
     /// *Sync now*'s highlights for another login, lifts the old login's
     /// back-off, saves the login-scoped state and drops books the server
-    /// doesn't take. Returns the login, or why a job can't go on.
-    fn scope_login(&mut self, config: &Config) -> Result<Login, SyncError> {
+    /// doesn't take. Returns the login, or why a job can't go on; with
+    /// `even_off`, sync being Off is no reason.
+    fn scope_login(&mut self, config: &Config, even_off: bool) -> Result<Login, SyncError> {
         // Another login's job scopes the state to it.
         self.rest.take_if(|rest| !rest.allowed(config));
-        if !config.on {
+        if !config.on && !even_off {
             return Err(SyncError::Off);
         }
         if !config.has_login() {
@@ -1370,6 +1447,7 @@ impl Worker {
         }
         self.state.pending.insert(book.id.clone(), local);
         self.state.details.insert(book.id.clone(), book.details.clone());
+        self.weigh_again(config, &book.id);
         self.save();
         true
     }
@@ -1561,8 +1639,11 @@ impl Worker {
         let pushed = self.state.pushed_for(id, remote.as_ref());
         let pre_timestamp = remote.as_ref().map(|r| r.timestamp);
         let outcome = match remote.clone() {
-            Some(remote) if !may_push(Some(&remote), &device_id, seen, pushed) => {
+            Some(mut remote)
+                if !may_push(Some(&remote), &device_id, seen, pushed) && !self.read_here_later(config, id, &remote) =>
+            {
                 log::info!("sync: book {id} has a newer position on another device; not sending");
+                remote.newest = self.is_newest(config, id, &remote, 0);
                 self.state.refuse(id, remote, &fingerprint);
                 SendOutcome::Refused
             }
@@ -1579,8 +1660,10 @@ impl Worker {
                 // answers the current time even when it kept that record.
                 let first = remote.as_ref().is_none_or(Remote::is_empty);
                 let readest = config.preset == Preset::Readest;
+                let asked = Instant::now();
                 match self.server(config).push(key, &local, details.as_ref()) {
                     Ok(timestamp) => {
+                        self.note_clock(config, timestamp, asked.elapsed());
                         let stale = readest && pre_timestamp.is_some_and(|t| t >= timestamp);
                         let kept = if first || stale {
                             self.in_time()?;
@@ -1651,14 +1734,16 @@ impl Worker {
             .and_then(|()| self.server(config).pull(&key))
             .map(|remote| remote.map(|r| r.read_under(config.matching, &key, &config.login().fingerprint())));
         self.outcome(config, result.as_ref().map(|_| ()).map_err(Clone::clone));
-        let remote = result?;
+        let mut remote = result?;
         self.answered = true;
         if self.check_due == Some(generation) {
             self.check_due = None;
         }
         // The server is authoritative: what it has now, even nothing,
         // supersedes the record it had when it stopped our send.
-        if self.state.refused.get(&book.id).is_some_and(|old| remote.as_ref() != Some(old)) {
+        if self.hooks.newest {
+            remote = self.weigh(config, &book.id, remote, book.seen.as_ref(), book.last_read);
+        } else if self.state.refused.get(&book.id).is_some_and(|old| remote.as_ref() != Some(old)) {
             self.state.refused.remove(&book.id);
             self.save();
         }

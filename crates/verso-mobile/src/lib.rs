@@ -24,6 +24,7 @@ mod settings_tests;
 mod source;
 mod stats;
 mod strings;
+mod sync;
 
 pub use app::{App, AppConfig, NetworkLink};
 pub use bridge::Waker;
@@ -78,5 +79,9 @@ pub use stats::{
     StatsSession, StatsSpan, StatsTotals,
 };
 pub use strings::{LanguageResolution, LocaleInfo, Strings, resolve_language, supported_locales};
+pub use sync::{
+    ProgressSync, SyncChange, SyncEvent, SyncMatching, SyncOffer, SyncProblem, SyncResult, SyncServer, SyncSetup,
+    SyncSignIn, SyncStatus,
+};
 
 uniffi::setup_scaffolding!();

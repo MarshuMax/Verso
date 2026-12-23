@@ -63,6 +63,22 @@ impl Preset {
     pub fn fixed_address(self) -> bool {
         matches!(self, Self::Koreader | Self::CrossPoint | Self::Readest)
     }
+
+    /// Every record carries the time it reached the server, by the server's
+    /// own clock, so a later time is a later position. Only then may an app
+    /// go to one without asking. As their sources have it (2026-12):
+    /// - KOReader's server stamps each `PUT` itself.
+    /// - BookOrbit does too. Its own KOReader plugin may send the time it
+    ///   read, which is held to the time it arrived.
+    /// - CrossPoint Sync doesn't always: a record from a service connected
+    ///   there has that service's time, and it keeps a position further in
+    ///   the book over a newer one.
+    /// - Readest's apps stamp records with their device's clock, and again
+    ///   when only a view setting changed.
+    /// - Another server may do anything.
+    pub fn stamps_arrivals(self) -> bool {
+        matches!(self, Self::BookOrbit | Self::Koreader)
+    }
 }
 
 /// How books are named on the server, as KOReader's *Document matching

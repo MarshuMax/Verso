@@ -352,7 +352,10 @@ impl Worker {
             sleeps,
             _hold: hold,
         });
-        self.resume_highlights();
+        // A round answers *Sync now*, so it goes first; the loop comes back.
+        if self.round.is_none() {
+            self.resume_highlights();
+        }
     }
 
     /// Goes on with *Sync now*'s highlights until they are sent, end, or make

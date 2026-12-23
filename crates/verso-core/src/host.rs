@@ -17,6 +17,13 @@ pub trait Host: Send + Sync {
     /// Saves Readest's login with the app's settings, for progress sync's
     /// thread. False when it couldn't be saved.
     fn login_saver(&self) -> Box<dyn Fn(ReadestLogin) -> bool + Send>;
+    /// Progress sync goes by which position was read last
+    /// (`sync::service::newest`): one read here later is sent over another
+    /// device's, and what a check finds is kept for offline. Otherwise a new
+    /// position from another device always stops a send and is asked about.
+    fn newest_wins(&self) -> bool {
+        false
+    }
     /// Pushes the saved configuration if it couldn't be read before, so a
     /// worker about to start doesn't get the defaults that stood in for it.
     fn refresh_config(&self);

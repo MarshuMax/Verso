@@ -327,6 +327,8 @@ class AndroidVersoCore(
     private val dispatcher = BridgeDispatcher(::drain)
     private val lookupsOnline = AndroidOnline(dispatcher) { app }
     override val online: OnlineLookups get() = lookupsOnline
+    private val progressSync = AndroidProgressSync(dispatcher) { app }
+    override val sync: ProgressSync get() = progressSync
 
     init {
         dispatcher.post { open() }
@@ -1582,6 +1584,7 @@ class AndroidVersoCore(
                 notes?.close()
                 credentials?.close()
                 lookupsOnline.close()
+                progressSync.close()
                 app?.close()
                 rustStrings?.close()
                 retiredStrings.forEach { it.close() }
@@ -1685,6 +1688,7 @@ class AndroidVersoCore(
         } catch (_: Exception) {
         }
         lookupsOnline.close()
+        progressSync.close()
         try {
             app?.close()
         } catch (_: Exception) {
@@ -1765,6 +1769,11 @@ class AndroidVersoCore(
         } catch (t: Throwable) {
             VersoLog.e("VersoCore", "online drain failed: $t")
         }
+        try {
+            progressSync.drain()
+        } catch (t: Throwable) {
+            VersoLog.e("VersoCore", "sync drain failed: $t")
+        }
     }
 
     private fun drainFonts() {
@@ -1811,7 +1820,10 @@ class AndroidVersoCore(
         val credentials = credentials ?: return
         for (event in credentials.drain()) {
             when (event) {
-                is RustCredentialsEvent.Loaded -> savedDeepLKey.value = SavedDeepLKey(event.deepl?.toModel())
+                is RustCredentialsEvent.Loaded -> {
+                    savedDeepLKey.value = SavedDeepLKey(event.deepl?.toModel())
+                    progressSync.start()
+                }
                 is RustCredentialsEvent.DeepL -> {
                     savedDeepLKey.value = SavedDeepLKey(event.deepl?.toModel())
                     pendingDeepLKeys.remove(event.requestId.toLong())?.let {

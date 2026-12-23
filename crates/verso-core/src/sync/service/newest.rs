@@ -1,0 +1,303 @@
+//! The position read last wins: `verso-sync`'s rules where the app's host asks
+//! for them (`Host::newest_wins`, the phone). Nothing here runs elsewhere.
+//!
+//! - A record that is new to the reader (`super::super::fresh`) is weighed
+//!   against what was read here ([`Standing`]). An earlier page counts as much
+//!   as a later one: only the time matters. One read before what is still to
+//!   send here is dropped, and ours goes over it. One left certainly later is
+//!   marked `Remote::newest`, so the app may go to it by itself. Any other is
+//!   only offered.
+//! - Two times are compared only on one clock, and only for a server that
+//!   stamps records as they arrive (`Preset::stamps_arrivals`). Our last push
+//!   has the server's time, like the record. What was read here since has this
+//!   device's, moved to the server's by `State::clock`: the difference the
+//!   answer to our last push showed. Without it, or within [`MARGIN`], the
+//!   order is unknown.
+//! - Every new record, wherever a check found it, is kept in `State::refused`
+//!   until the reader answers it (`Job::Settled`), it is read past here, or the
+//!   server has another. That list belongs to the login (server, account and
+//!   matching) and the book's key, is bounded in books and bytes, and answers
+//!   an open without a network. `Service::offers` shows it to the app.
+//! - A round (`Job::CheckBooks`, *Sync now*) asks for the records of the books
+//!   being read here, the [`MAX_BOOKS`] read last, one request each. It makes
+//!   way for other jobs between requests, starts at most every [`EVERY`], and
+//!   ends at an error like a flush does: back-off, `Retry-After` and the 401
+//!   stop apply. *Sync now* is answered when its round ends.
+use super::{Hold, OpenedBook, Reply, Worker, lock, unix_now};
+use crate::sync::config::{Config, Login, Preset};
+use crate::sync::{Local, Remote, Seen, SyncError, fresh};
+use std::collections::VecDeque;
+use std::time::{Duration, Instant};
+
+/// How many books one round asks about.
+pub(super) const MAX_BOOKS: usize = 20;
+/// A round starts at most this often by itself: apps come and go to the front
+/// many times a minute.
+const EVERY: Duration = Duration::from_secs(60);
+/// Two times closer than this, in seconds, have no known order: it covers a
+/// slow answer to the push that compared the clocks, and their drift since.
+const MARGIN: i64 = 60;
+/// A push answered slower than this says too little about the server's clock.
+const MAX_ROUND_TRIP: Duration = Duration::from_secs(10);
+
+/// How another device's position stands against what was read here.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Standing {
+    /// Left later than anything read here.
+    Newer,
+    /// Left before what is still to send here.
+    Older,
+    /// Their times can't be compared, or are too close.
+    Unknown,
+}
+
+/// A round under way.
+pub(super) struct Round {
+    login: Login,
+    /// Books not asked about yet, the next first.
+    books: VecDeque<OpenedBook>,
+    /// The *Sync now* it answers, with its result so far.
+    answer: Option<(u64, Result<(), SyncError>)>,
+    /// Keeps Wi-Fi on until the round ends.
+    _hold: Option<Hold>,
+}
+
+/// While a book's progress is reset on BookOrbit, every device is told to go to
+/// the start by a record stamped anew at each request: its time says nothing.
+/// The web reader's own record at 0% reads the same.
+fn is_reset(preset: Preset, remote: &Remote) -> bool {
+    preset == Preset::BookOrbit && remote.device_id == "bookorbit-web" && remote.percent == Some(0.0)
+}
+
+impl Worker {
+    /// `last_read` is `Book::last_read`, for a book this login never sent.
+    fn standing(&self, config: &Config, id: &str, remote: &Remote, last_read: u64) -> Standing {
+        if !config.preset.stamps_arrivals() || is_reset(config.preset, remote) {
+            return Standing::Unknown;
+        }
+        let sent = self.state.pushed.contains_key(id);
+        let unsent = self.state.pending.get(id).map(|local: &Local| local.at);
+        // A new record is later than our last push.
+        let Some(read) = unsent.or((!sent && last_read > 0).then_some(last_read)) else { return Standing::Newer };
+        let ours = |time: u64| i64::try_from(time).ok();
+        let (Some(clock), Some(theirs), Some(read), Some(now)) =
+            (self.state.clock, ours(remote.timestamp), ours(read), ours(unix_now()))
+        else {
+            return Standing::Unknown;
+        };
+        // Read in the future: this device's clock was set since.
+        if read > now {
+            return Standing::Unknown;
+        }
+        let later = theirs.saturating_sub(clock).saturating_sub(read);
+        // The time of a book never sent may only be when it was looked at, so
+        // it can't win.
+        match later {
+            _ if later > MARGIN => Standing::Newer,
+            _ if later < -MARGIN && sent && unsent.is_some() => Standing::Older,
+            _ => Standing::Unknown,
+        }
+    }
+
+    /// Ours goes over `remote`.
+    pub(super) fn read_here_later(&self, config: &Config, id: &str, remote: &Remote) -> bool {
+        self.hooks.newest && self.standing(config, id, remote, 0) == Standing::Older
+    }
+
+    /// What `Remote::newest` says.
+    pub(super) fn is_newest(&self, config: &Config, id: &str, remote: &Remote, last_read: u64) -> bool {
+        self.hooks.newest && self.standing(config, id, remote, last_read) == Standing::Newer
+    }
+
+    /// The server answered a push with `timestamp`, its time now.
+    pub(super) fn note_clock(&mut self, config: &Config, timestamp: u64, took: Duration) {
+        if !self.hooks.newest || !config.preset.stamps_arrivals() || took > MAX_ROUND_TRIP {
+            return;
+        }
+        if let (Ok(theirs), Ok(ours)) = (i64::try_from(timestamp), i64::try_from(unix_now())) {
+            self.state.clock = Some(theirs.saturating_sub(ours));
+        }
+    }
+
+    /// Whether the reader hasn't dealt with `remote` yet.
+    fn unanswered(&self, id: &str, remote: &Remote, seen: Option<&Seen>) -> bool {
+        let pushed = self.state.pushed_for(id, Some(remote));
+        let stored = (self.hooks.seen)(id);
+        [seen, stored.as_ref(), self.settled.get(id)]
+            .into_iter()
+            .all(|seen| fresh(remote, &self.state.device_id, seen, pushed))
+    }
+
+    /// Weighs what the server has for a book now, keeps it if it is to be
+    /// offered and returns it then. Anything else ends what was kept.
+    pub(super) fn weigh(
+        &mut self,
+        config: &Config,
+        id: &str,
+        remote: Option<Remote>,
+        seen: Option<&Seen>,
+        last_read: u64,
+    ) -> Option<Remote> {
+        let offered = remote.filter(|remote| self.unanswered(id, remote, seen)).and_then(|mut remote| {
+            let standing = self.standing(config, id, &remote, last_read);
+            remote.newest = standing == Standing::Newer;
+            (standing != Standing::Older).then_some(remote)
+        });
+        let kept = self.state.refused.get(id);
+        let Some(mut remote) = offered else {
+            if kept.is_some() {
+                self.state.refused.remove(id);
+                self.save();
+            }
+            return None;
+        };
+        if let Some(kept) = kept.filter(|kept| kept.same_record(&remote)) {
+            // What made its order unknown may be gone from `pending` by now.
+            remote.newest &= kept.newest;
+            if kept.newest == remote.newest {
+                return Some(remote);
+            }
+        }
+        self.state.refused.remove(id);
+        self.state.refuse(id, remote.clone(), &config.login().fingerprint());
+        self.save();
+        Some(remote)
+    }
+
+    /// A position read here was queued: the record kept for the book may be
+    /// older than it. The caller saves.
+    pub(super) fn weigh_again(&mut self, config: &Config, id: &str) {
+        if !self.hooks.newest {
+            return;
+        }
+        let Some(kept) = self.state.refused.get(id) else { return };
+        match self.standing(config, id, kept, 0) {
+            Standing::Newer => {}
+            Standing::Older => drop(self.state.refused.remove(id)),
+            Standing::Unknown => self.state.refused.get_mut(id).expect("just read").newest = false,
+        }
+    }
+
+    /// The reader answered `seen`.
+    pub(super) fn settle(&mut self, id: String, seen: Seen) {
+        if !self.hooks.newest || !self.loaded() {
+            return;
+        }
+        self.settled.insert(id.clone(), seen);
+        let answered = self.state.refused.get(&id).is_some_and(|kept| !self.unanswered(&id, kept, None));
+        if answered {
+            self.state.refused.remove(&id);
+            self.save();
+        }
+    }
+
+    /// At the start: forgets what the reader answered while a write of
+    /// `sync-state.json` was lost, and shows the rest.
+    pub(super) fn open_offers(&mut self) {
+        if !self.hooks.newest {
+            return;
+        }
+        let mut kept = std::mem::take(&mut self.state.refused);
+        kept.retain(|id, remote| self.unanswered(id, remote, None));
+        self.state.refused = kept;
+        self.publish_offers();
+    }
+
+    /// Shows the app what is kept, waking it when that changed.
+    pub(super) fn publish_offers(&self) {
+        if !self.hooks.newest {
+            return;
+        }
+        let waker = {
+            let mut shared = lock(&self.shared);
+            let same = shared.offers.len() == self.state.refused.len()
+                && shared.offers.iter().zip(&self.state.refused).all(|((a, x), (b, y))| a == b && x == y);
+            if same {
+                return;
+            }
+            shared.offers = self.state.refused.iter().map(|(id, remote)| (id.clone(), remote.clone())).collect();
+            shared.waker.clone()
+        };
+        if let Some(waker) = waker {
+            waker.wake();
+        }
+    }
+
+    /// Starts asking about the books being read here. `answer`: for *Sync now*,
+    /// which doesn't wait for [`EVERY`] and always asks the server something.
+    pub(super) fn start_round(
+        &mut self,
+        config: &Config,
+        answer: Option<(u64, Result<(), SyncError>)>,
+        hold: Option<Hold>,
+    ) {
+        let login = config.login();
+        let recent = |(at, last): &(Instant, Login)| *last == login && at.elapsed() < EVERY;
+        if answer.is_none() && (self.round.is_some() || self.last_round.as_ref().is_some_and(recent)) {
+            return;
+        }
+        if let Some(old) = self.round.take() {
+            self.end_round(old, Ok(()));
+        }
+        let mut books = (self.hooks.opened_books)().unwrap_or_default();
+        books.retain(|book| book.reading && config.takes(&book.path));
+        books.sort_by(|a, b| b.local.at.cmp(&a.local.at).then_with(|| a.id.cmp(&b.id)));
+        books.truncate(MAX_BOOKS);
+        self.last_round = Some((Instant::now(), login.clone()));
+        let round = Round { login, books: books.into(), answer, _hold: hold };
+        // Nothing to send or ask about would call a wrong login a success.
+        if round.answer.is_some() && round.books.is_empty() && !self.answered {
+            let result = self.server(config).check();
+            self.outcome(config, result.clone());
+            return self.end_round(round, result);
+        }
+        self.round = Some(round);
+    }
+
+    /// Asks about the next book, or ends the round.
+    pub(super) fn resume_round(&mut self) {
+        let Some(mut round) = self.round.take() else { return };
+        let config = (self.hooks.config)();
+        let goes_on = config.on && config.login() == round.login && !lock(&self.shared).quitting;
+        let wanted = round.answer.is_some() || self.checks(&config);
+        let Some(book) = round.books.pop_front().filter(|_| goes_on && wanted) else {
+            return self.end_round(round, Ok(()));
+        };
+        // The open book has its own check, which knows what its reader saw.
+        let open = lock(&self.shared).open.as_ref().is_some_and(|(open, _)| open.id == book.id);
+        match if open { Ok(()) } else { self.check_book(&config, &book) } {
+            // One book's record says nothing about the others.
+            Ok(()) | Err(SyncError::Unreadable) => self.round = Some(round),
+            Err(e) => {
+                // The next reconnect or return needn't wait.
+                self.last_round = None;
+                self.outcome(&config, Err(e.clone()));
+                self.end_round(round, Err(e));
+            }
+        }
+    }
+
+    fn check_book(&mut self, config: &Config, book: &OpenedBook) -> Result<(), SyncError> {
+        let Some((key, changed)) = self.ensure_key(config, &book.id, &book.path) else { return Ok(()) };
+        if changed {
+            self.save();
+        }
+        let remote = self.server(config).pull(&key)?;
+        self.outcome(config, Ok(()));
+        // Where the book is here already: nothing to go to.
+        let remote = remote
+            .filter(|remote| remote.position.as_ref() != Some(&book.local.position))
+            .map(|remote| remote.read_under(config.matching, &key, &config.login().fingerprint()));
+        self.weigh(config, &book.id, remote, None, book.local.at);
+        Ok(())
+    }
+
+    /// Answers the *Sync now* waiting for `round`, if any: with `result` when
+    /// that failed, else with what its own part gave.
+    fn end_round(&mut self, round: Round, result: Result<(), SyncError>) {
+        let Some((id, before)) = round.answer else { return };
+        let result = result.and(before);
+        log::info!("sync: checked the books being read: {}", super::result_label(&result));
+        self.reply(Reply::Answered { id, result });
+    }
+}

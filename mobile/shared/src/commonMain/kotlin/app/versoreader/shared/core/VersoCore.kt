@@ -391,6 +391,9 @@ interface VersoCore {
     /** Wikipedia and translation. */
     val online: OnlineLookups
 
+    /** Progress sync's setup and requests. */
+    val sync: ProgressSync
+
     /** The one open reader session; null until a book opens and once it ended. */
     val reader: StateFlow<ReaderSession?>
 
