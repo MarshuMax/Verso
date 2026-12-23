@@ -87,6 +87,7 @@
   },
   "text_files": true,
   "text_files_min_kb": 50,
+  "show_store_books": true,
   "home_reading_stats": true,
   "untested_seen": [],
   "koreader_progress": true,

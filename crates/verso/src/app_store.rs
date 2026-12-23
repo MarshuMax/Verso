@@ -5,8 +5,8 @@
 //! Only app code names this type. The core's modules take `verso_core::store::Store`,
 //! and their workers hold clones of that one, so they can't keep a handle of
 //! the app's. A method here must not share its name with one of the core
-//! store's (the deref would hide it), except `at` and `with_color`, which make
-//! the app's store.
+//! store's (the deref would hide it), except `at`, `with_color` and
+//! `with_store_books`, which make the app's store.
 pub mod navigation;
 mod saved;
 mod settings;
@@ -208,6 +208,11 @@ impl Store {
     }
     pub fn with_color(self, color: verso_core::gfx::ColorMode) -> Self {
         Self { core: self.core.with_color(color), ..self }
+    }
+    /// This store on a device whose store keeps its books in `dir`, as a Kobo.
+    #[cfg(test)]
+    pub fn with_store_books(self, dir: impl AsRef<Path>) -> Self {
+        Self { core: self.core.with_store_books(dir.as_ref()), ..self }
     }
     pub fn with_panel(mut self, portrait: (u32, u32)) -> Self {
         self.panel = portrait;
@@ -460,6 +465,7 @@ fn core_config(paths: &CorePaths, settings: &Settings) -> CoreConfig {
     CoreConfig {
         library_folders: folder_paths_with(paths, settings, std::env::var_os("VERSO_BOOKS")),
         text_files: settings.text_files(),
+        show_store_books: settings.show_store_books,
         stretch_covers: settings.stretch_covers,
         catalog_folder: settings.catalog_folder.clone(),
         progress_sync: settings.progress_sync.clone(),

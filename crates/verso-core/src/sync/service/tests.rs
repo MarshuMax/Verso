@@ -1400,6 +1400,7 @@ fn opened_books_filters_real_store_entries() -> anyhow::Result<()> {
         cover: Cover::default(),
         available,
         metadata_pending: false,
+        drm_protected: false,
     };
     let index = LibraryIndex {
         books: vec![

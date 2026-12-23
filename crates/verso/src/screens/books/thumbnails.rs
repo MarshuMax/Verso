@@ -733,6 +733,7 @@ mod tests {
             cover: Cover::Ready(id.into()),
             available: true,
             metadata_pending: false,
+            drm_protected: false,
         }
     }
 

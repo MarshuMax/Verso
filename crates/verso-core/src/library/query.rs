@@ -771,7 +771,7 @@ mod tests {
         group_sort: GroupSort,
     ) -> Listing {
         let roots = [PathBuf::from("/books")];
-        let collections = Collections::from_index(index, &roots);
+        let collections = Collections::from_index(index, &roots, None);
         let groups = Groups::build(index, &collections);
         let status_of = |i: usize| statuses.get(i).copied().unwrap_or(ReadingStatus::Unread);
         let mut search = SearchCache::default();
@@ -1308,7 +1308,7 @@ mod tests {
             ],
             ..Default::default()
         };
-        let collections = Collections::from_index(&index, &[PathBuf::from("/books")]);
+        let collections = Collections::from_index(&index, &[PathBuf::from("/books")], None);
         let groups = Groups::build(&index, &collections);
         let user_collections = vec![collection("fav", "Favorites", &[0, 3])];
         let ranks = Ranks::new();
@@ -1361,7 +1361,7 @@ mod tests {
             ],
             ..Default::default()
         };
-        let collections = Collections::from_index(&index, &[PathBuf::from("/books")]);
+        let collections = Collections::from_index(&index, &[PathBuf::from("/books")], None);
         let groups = Groups::build(&index, &collections);
         let user_collections = vec![collection("c1", "Favorites", &[0])];
         let ranks = Ranks::new();
@@ -1420,7 +1420,7 @@ mod tests {
             ],
             ..Default::default()
         };
-        let collections = Collections::from_index(&index, &[PathBuf::from("/books")]);
+        let collections = Collections::from_index(&index, &[PathBuf::from("/books")], None);
         let groups = Groups::build(&index, &collections);
         let ranks = Ranks::new();
         let status_of = |_: usize| ReadingStatus::Unread;

@@ -188,6 +188,7 @@ impl PreviewBook {
             cover: verso_core::library::Cover::Pending,
             available: false,
             metadata_pending: false,
+            drm_protected: false,
         })
     }
     fn data(&self) -> CardData<'_> {

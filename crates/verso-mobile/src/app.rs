@@ -144,6 +144,7 @@ pub(crate) fn phone_paths(config: &AppConfig) -> Result<Arc<CorePaths>, MobileEr
         storage: None,
         storage_alias: None,
         app_folders: &[],
+        store_books: None,
         library_folders: vec![books],
         data: data.clone(),
         wordforms: data.join("wordforms"),

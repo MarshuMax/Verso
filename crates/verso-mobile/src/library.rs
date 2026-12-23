@@ -3838,7 +3838,7 @@ pub(crate) mod tests {
             empty_folders: Vec::new(),
         };
         let roots = [PathBuf::from("/books")];
-        let collections = Collections::from_index(&index, &roots);
+        let collections = Collections::from_index(&index, &roots, None);
         let groups = Groups::build(&index, &collections);
         let mut search = SearchCache::default();
         search.sync(&index);
@@ -3950,7 +3950,7 @@ pub(crate) mod tests {
             empty_folders: Vec::new(),
         };
         let roots = [PathBuf::from("/books")];
-        let collections = Collections::from_index(&index, &roots);
+        let collections = Collections::from_index(&index, &roots, None);
         let groups = Groups::build(&index, &collections);
         let users: Vec<StoredCollection> = serde_json::from_value(serde_json::json!([
             {"id": "f", "name": "Fav", "books": ["0", "2"]},
@@ -4423,13 +4423,14 @@ pub(crate) mod tests {
             cover: Cover::Pending,
             available: true,
             metadata_pending: false,
+            drm_protected: false,
         };
         let index = LibraryIndex {
             version: LibraryIndex::VERSION,
             books: vec![book("/books/Fiction/Science fiction/dune.epub"), book("/books/top.epub")],
             empty_folders: Vec::new(),
         };
-        let collections = Collections::from_index(&index, &[PathBuf::from("/books")]);
+        let collections = Collections::from_index(&index, &[PathBuf::from("/books")], None);
         let empty = HashMap::new();
         let nested =
             details_folder(&collections, Path::new("/books/Fiction/Science fiction/dune.epub"), &empty).unwrap();
@@ -4880,6 +4881,7 @@ pub(crate) mod tests {
             cover: Cover::Pending,
             available: true,
             metadata_pending: false,
+            drm_protected: false,
         };
 
         let state = BookState {
@@ -4925,6 +4927,7 @@ pub(crate) mod tests {
             cover: Cover::Pending,
             available: true,
             metadata_pending: false,
+            drm_protected: false,
         };
         let managed = make_book("m1", "/books/SciFi/local.epub");
         let linked = make_book("l1", "/verso-linked/store/1-deadbeef/Classics/odyssey.epub");
@@ -4935,7 +4938,7 @@ pub(crate) mod tests {
             books: vec![managed.clone(), linked.clone(), managed_top.clone(), linked_top.clone()],
             ..Default::default()
         };
-        let collections = Collections::from_index(&index, &[PathBuf::from("/books")]);
+        let collections = Collections::from_index(&index, &[PathBuf::from("/books")], None);
         let labels = HashMap::from([
             (PathBuf::from("/books"), "Verso".to_owned()),
             (PathBuf::from("/verso-linked/store/deadbeef"), "Downloads".to_owned()),
@@ -4971,6 +4974,7 @@ pub(crate) mod tests {
         let single = Collections::from_index(
             &LibraryIndex { books: vec![managed_top.clone()], ..Default::default() },
             &[PathBuf::from("/books")],
+            None,
         );
         assert_eq!(folder_display_name(&managed_top, &single, &labels), "");
     }

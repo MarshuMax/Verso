@@ -90,6 +90,7 @@
   },
   "text_files": false,
   "text_files_min_kb": 200,
+  "show_store_books": false,
   "home_reading_stats": false,
   "untested_seen": [
     "some-model"

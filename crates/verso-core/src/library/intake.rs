@@ -591,6 +591,10 @@ pub fn validate_destination(
     if !canon.is_dir() {
         return Err(Error::DestinationNotFolder);
     }
+    // The device store's folder is read-only, even as a library folder.
+    if super::files::in_store_books(&canon) {
+        return Err(Error::DestinationHidden);
+    }
     let roots = collections::distinct_roots(roots);
     for root in &roots {
         let Ok(canon_root) = std::fs::canonicalize(root) else { continue };
@@ -661,10 +665,12 @@ pub fn list_names(dir: &Path) -> io::Result<Vec<String>> {
 /// The default folder for a received book among `roots`: the existing root
 /// holding the most books in `index` (the first on a tie), or the first
 /// root while none exists or the library is empty. Transfer's folder list
-/// and catalogue downloads both pick by this rule.
-pub fn default_folder(index: &LibraryIndex, roots: &[PathBuf]) -> Option<PathBuf> {
-    let roots = collections::distinct_roots(roots);
-    let tree = Collections::from_index(index, &roots);
+/// and catalogue downloads both pick by this rule. Never the device store's
+/// folder (`store_books`, `CorePaths::store_books`), which is read-only.
+pub fn default_folder(index: &LibraryIndex, roots: &[PathBuf], store_books: Option<&Path>) -> Option<PathBuf> {
+    let mut roots = collections::distinct_roots(roots);
+    let tree = Collections::from_index(index, &roots, store_books);
+    roots.retain(|root| !super::files::is_store_books_folder(root));
     // Where the books are; the first folder on a tie, as in an empty library.
     let mut best: Option<(usize, PathBuf)> = None;
     for root in roots.iter().filter(|root| root.is_dir()) {
@@ -847,7 +853,8 @@ pub fn library_book(target: &Path, mut metadata: Metadata, fingerprint: String) 
         metadata.title = crate::library::format::split_name(&name).0.to_owned();
     }
     let stamp = super::source::stamp(target).map_err(|error| Error::Io { context: IoContext::SavedBook, error })?;
-    Ok(Book { metadata, fingerprint, metadata_pending: false, ..unread_book(target, stamp) })
+    let drm_protected = metadata.drm_protected;
+    Ok(Book { metadata, fingerprint, metadata_pending: false, drm_protected, ..unread_book(target, stamp) })
 }
 
 /// The entry of a book known by name only, until its file is read. The
@@ -868,6 +875,7 @@ pub fn unread_book(target: &Path, stamp: super::Stamp) -> Book {
         cover: Cover::Pending,
         available: true,
         metadata_pending: true,
+        drm_protected: false,
     }
 }
 
@@ -956,6 +964,26 @@ mod tests {
         ));
         let novels = library_dir.join("Novels");
         assert_eq!(validate_destination(novels.to_str().unwrap(), &roots, fat_listing).unwrap(), novels);
+    }
+
+    /// The store folder as a library folder of its own, which the hidden-name
+    /// check doesn't cover.
+    #[test]
+    fn nothing_is_received_into_the_store_books_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let (kepub, own) = (dir.path().join("kepub"), dir.path().join("own"));
+        std::fs::create_dir_all(kepub.join("sub")).unwrap();
+        std::fs::create_dir_all(&own).unwrap();
+        let _registered = super::super::format::StoreBooksFolder::register(&kepub);
+        let roots = [kepub.clone(), own.clone()];
+        for folder in [&kepub, &kepub.join("sub")] {
+            let refused = validate_destination(folder.to_str().unwrap(), &roots, list_names);
+            assert!(matches!(refused, Err(Error::DestinationHidden)), "{}", folder.display());
+        }
+        assert_eq!(validate_destination(own.to_str().unwrap(), &roots, list_names).unwrap(), own);
+        let default = |roots: &[PathBuf]| default_folder(&LibraryIndex::default(), roots, Some(&kepub));
+        assert_eq!(default(&roots), Some(own));
+        assert_eq!(default(&roots[..1]), None);
     }
 
     #[test]

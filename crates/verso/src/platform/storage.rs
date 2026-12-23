@@ -66,6 +66,10 @@ pub struct DevicePaths {
     /// KOReader's folder, where it would be installed; None where there is
     /// no KOReader to import from (the simulator).
     pub koreader: Option<PathBuf>,
+    /// The device store's own book folder, whose extensionless books Verso
+    /// shows as read-only EPUBs: the Kobo's `.kobo/kepub`. None where the
+    /// device has no such store.
+    pub store_books: Option<PathBuf>,
     /// Scratch files that must not outlive a reboot (crash markers).
     pub temp: PathBuf,
     /// The user's sleep pictures, and the copies prepared for the screen.
@@ -127,6 +131,7 @@ pub(crate) fn kobo(onboard: &Path) -> DevicePaths {
         system_fonts: None,
         script_fonts: Some(verso.join("fonts/scripts")),
         koreader: Some(adds.join("koreader")),
+        store_books: Some(onboard.join(".kobo/kepub")),
         temp: "/tmp".into(),
         sleep: verso.join("sleep"),
         sleep_cache: verso.join("cache/sleep"),
@@ -172,6 +177,7 @@ fn device() -> DevicePaths {
         system_fonts: Some("/usr/java/lib/fonts".into()),
         script_fonts: Some(us.join("verso/fonts/scripts")),
         koreader: Some(us.join("koreader")),
+        store_books: None,
         temp: "/tmp".into(),
         sleep: us.join("verso/sleep"),
         sleep_cache: us.join("verso/cache/sleep"),
@@ -217,6 +223,7 @@ fn device() -> DevicePaths {
         system_fonts: Some(repo.join("assets/fonts/sim-scripts")),
         script_fonts: Some(repo.join("assets/font-packs/scripts")),
         koreader: None,
+        store_books: None,
         temp: std::env::temp_dir().join("verso-simulator"),
         // Inside Verso's own folders, not loose in the XDG data folder.
         sleep: data_home.join("verso/sleep"),
@@ -226,7 +233,8 @@ fn device() -> DevicePaths {
 
 /// What the core gets of [`paths`], with the development overrides
 /// (`VERSO_DATA`, `VERSO_WORDFORMS`, `VERSO_FONT_DIRS`, `VERSO_FONT_FACE`,
-/// `VERSO_CACHE`, `VERSO_KOREADER`, `VERSO_UPDATE_MARGIN`) applied.
+/// `VERSO_CACHE`, `VERSO_KOREADER`, `VERSO_STORE_BOOKS`,
+/// `VERSO_UPDATE_MARGIN`) applied.
 pub fn core_paths() -> CorePaths {
     let paths = paths();
     let overridden = std::env::var_os("VERSO_DATA").map(PathBuf::from);
@@ -241,11 +249,13 @@ pub fn core_paths() -> CorePaths {
     let cache = std::env::var_os("VERSO_CACHE").map(PathBuf::from).unwrap_or_else(|| paths.cache.clone());
     let font_face = std::env::var("VERSO_FONT_FACE").unwrap_or_else(|_| "Literata".into());
     let koreader = std::env::var_os("VERSO_KOREADER").map(PathBuf::from).or_else(|| paths.koreader.clone());
+    let store_books = std::env::var_os("VERSO_STORE_BOOKS").map(PathBuf::from).or_else(|| paths.store_books.clone());
     let space_margin = crate::update::download::space_margin();
     CorePaths {
         storage: paths.storage.clone(),
         storage_alias: paths.storage_alias.clone(),
         app_folders: paths.app_folders,
+        store_books,
         library_folders: paths.library_folders.clone(),
         data: overridden.unwrap_or_else(|| paths.data.clone()),
         wordforms: std::env::var_os("VERSO_WORDFORMS").map_or_else(|| paths.wordforms.clone(), PathBuf::from),
@@ -331,6 +341,7 @@ mod tests {
         }
         assert_eq!(p.font_packs.as_deref(), Some(verso.join("fonts").as_path()));
         assert_eq!(p.koreader.as_deref(), Some(Path::new("/mnt/onboard/.adds/koreader")));
+        assert_eq!(p.store_books.as_deref(), Some(Path::new("/mnt/onboard/.kobo/kepub")));
         assert_eq!(p.install_root.as_deref(), Some(Path::new("/mnt/onboard/.adds")));
         assert_eq!(p.app(), verso, "components installed to verso/ are Verso's folder");
     }

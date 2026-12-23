@@ -40,6 +40,9 @@ pub struct CoreConfig {
     pub library_folders: Vec<PathBuf>,
     /// Which `.txt` files are books.
     pub text_files: TextFiles,
+    /// List the device store's DRM-free books, where
+    /// [`CorePaths::store_books`](crate::paths::CorePaths) names a folder.
+    pub show_store_books: bool,
     /// Stretch covers to fill their frame.
     pub stretch_covers: bool,
     /// Where downloaded catalogue books go; None is the root with the most

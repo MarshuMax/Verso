@@ -351,12 +351,12 @@ pub fn import(
     let error = error.or(highlights_error);
     if written > 0 {
         let roots = store.library_folders();
-        let text_files = store.config().text_files;
-        let counts = store.home_summary().filter(|s| !s.library_counts_stale(&roots, text_files)).map_or_else(
-            || Collections::from_index(index, &roots).top_level_counts(&roots),
+        let scope = store.library_scope(&roots);
+        let counts = store.home_summary().filter(|s| !s.library_counts_stale(&scope)).map_or_else(
+            || Collections::from_index(index, &roots, store.paths().store_books.as_deref()).top_level_counts(&roots),
             |s| (s.library_root_count, s.library_folders, s.library_books),
         );
-        if let Err(e) = store.rebuild_home_summary_until(index, counts, &roots, text_files, &|| false) {
+        if let Err(e) = store.rebuild_home_summary_until(index, counts, &scope, &|| false) {
             log::warn!("rebuilding Home after the KOReader import: {e:#}");
         }
     }

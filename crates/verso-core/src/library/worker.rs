@@ -34,6 +34,7 @@ pub mod scan;
 mod types;
 mod warm;
 
+use scan::StoreBooks;
 pub use scan::stamp;
 #[cfg(any(test, feature = "test-support"))]
 pub use scan::{fingerprint_for_test, scan};
@@ -58,6 +59,10 @@ struct Background {
     roots: Vec<PathBuf>,
     /// Which `.txt` files are books.
     text_files: TextFiles,
+    /// The device store's book folder (Kobo's `.kobo/kepub`), fixed for the
+    /// worker's life, and whether its books are listed.
+    store_books: Option<PathBuf>,
+    show_store_books: bool,
     /// Stretch covers to fill their 2:3 frame without margins.
     stretch_covers: bool,
     /// The sizes tile thumbnails are kept at, most recently drawn first.
@@ -182,11 +187,14 @@ impl Worker {
     pub fn with_app(store: Store, roots: Vec<PathBuf>, app: Option<Box<dyn app_work::AppWork>>, waker: Waker) -> Self {
         let config = store.config();
         let (text_files, stretch_covers) = (config.text_files, config.stretch_covers);
+        let show_store_books = config.show_store_books;
+        let store_books = store.paths().store_books.as_deref().map(collections::normalize);
         let shared = Arc::new(SyncState {
             state: Mutex::new(Shared {
                 requested: true,
                 wanted: roots.clone(),
                 wanted_text_files: text_files,
+                wanted_show_store_books: show_store_books,
                 wanted_stretch_covers: stretch_covers,
                 ..Shared::default()
             }),
@@ -212,6 +220,8 @@ impl Worker {
                     store,
                     roots,
                     text_files,
+                    store_books,
+                    show_store_books,
                     stretch_covers,
                     tile_sizes: Vec::new(),
                     index,
@@ -384,6 +394,26 @@ impl Worker {
         self.inner.shared.wake.notify_all();
         true
     }
+    /// Scan with store books shown or hidden (`CoreConfig::show_store_books`),
+    /// like [`Self::set_text_files`]: hidden ones become unavailable but keep
+    /// their entries and reading state. Returns whether a pass started.
+    pub fn set_show_store_books(&self, show: bool) -> bool {
+        let mut state = self.state();
+        if state.wanted_show_store_books == show {
+            return false;
+        }
+        state.wanted_show_store_books = show;
+        state.show_store_books = Some(show);
+        state.requested = true;
+        self.inner.shared.wake.notify_all();
+        true
+    }
+    /// How many store books the library hides as DRM-protected, from the last
+    /// index the worker published: the app's settings read it without
+    /// touching the disk.
+    pub fn hidden_store_books(&self) -> usize {
+        self.state().hidden_store_books
+    }
     /// Regenerate cached covers with a new stretch-to-fill setting, without a
     /// filesystem scan. Returns whether a cover pass started.
     pub fn set_stretch_covers(&self, stretch: bool) -> bool {
@@ -427,6 +457,11 @@ impl Worker {
     #[cfg(any(test, feature = "test-support"))]
     pub fn post_status(&self, status: Status) {
         self.state().status = Some(status);
+    }
+    /// Leaves a hidden store-book count for the UI, as a finished pass does.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn post_hidden_store_books(&self, count: usize) {
+        self.state().hidden_store_books = count;
     }
     /// Marks `roots` as the last finished scan, as a pass does.
     #[cfg(any(test, feature = "test-support"))]

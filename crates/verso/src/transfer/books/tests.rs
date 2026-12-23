@@ -20,6 +20,7 @@ mod destinations;
 mod highlight_exports;
 mod listing;
 mod markdown_files;
+mod store_books;
 mod uploads;
 
 #[derive(Default)]
@@ -62,12 +63,17 @@ struct Env {
 
 impl Env {
     fn new() -> Self {
+        Self::on_store(|store| store)
+    }
+
+    /// An environment on the store `device` makes of a plain one.
+    fn on_store(device: impl FnOnce(Store) -> Store) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let library_dir = dir.path().join("library");
         let outside_dir = dir.path().join("outside");
         std::fs::create_dir_all(&library_dir).unwrap();
         std::fs::create_dir_all(&outside_dir).unwrap();
-        let store = Store::at(dir.path().join("data"));
+        let store = device(Store::at(dir.path().join("data")));
         store.save_library_folders(vec![library_dir.clone()]).unwrap();
         let worker = store.library_worker(Waker::new(|| {}));
         // Wait for the initial empty startup scan to finish so later tests

@@ -1019,7 +1019,8 @@ impl Downloads {
             .store
             .running_library_worker()
             .map_or_else(|| Arc::new(LibraryIndex::default()), |worker| worker.current());
-        intake::default_folder(&index, roots).ok_or_else(|| DownloadError::Io("no library folder".into()))
+        intake::default_folder(&index, roots, self.store.paths().store_books.as_deref())
+            .ok_or_else(|| DownloadError::Io("no library folder".into()))
     }
 
     fn records_path(&self) -> PathBuf {

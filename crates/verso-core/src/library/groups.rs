@@ -491,7 +491,7 @@ pub fn benchmark(books: usize) -> serde_json::Value {
     use std::time::Instant;
     let index = generated(books);
     let roots = [std::path::PathBuf::from("/books")];
-    let collections = Collections::from_index(&index, &roots);
+    let collections = Collections::from_index(&index, &roots, None);
     let mut times = Vec::new();
     let mut groups = Groups::default();
     for _ in 0..16 {
@@ -563,6 +563,7 @@ fn generated(books: usize) -> LibraryIndex {
             cover: super::Cover::Pending,
             available: true,
             metadata_pending: false,
+            drm_protected: false,
         };
         let author = i % 240;
         let (first, last) = (FIRST[author % FIRST.len()], LAST[author / FIRST.len()]);
@@ -610,7 +611,7 @@ mod tests {
             })
             .collect();
         let index = LibraryIndex { books, ..Default::default() };
-        let groups = Groups::build(&index, &Collections::from_index(&index, &["/books".into()]));
+        let groups = Groups::build(&index, &Collections::from_index(&index, &["/books".into()], None));
         (index, groups)
     }
     fn names(groups: &[Group]) -> Vec<&str> {
@@ -659,7 +660,7 @@ mod tests {
         let mut old = book(0);
         (old.metadata.authors, old.metadata.author_sort) = ("Brandon Sanderson".into(), "Sanderson, Brandon".into());
         let index = LibraryIndex { books: vec![old], ..Default::default() };
-        let groups = Groups::build(&index, &Collections::from_index(&index, &["/books".into()]));
+        let groups = Groups::build(&index, &Collections::from_index(&index, &["/books".into()], None));
         assert_eq!(names(&groups.authors), ["Sanderson, Brandon"]);
     }
 

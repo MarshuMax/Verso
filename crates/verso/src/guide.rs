@@ -39,5 +39,6 @@ pub fn book() -> Book {
         cover: Cover::Pending,
         available: true,
         metadata_pending: false,
+        drm_protected: false,
     }
 }

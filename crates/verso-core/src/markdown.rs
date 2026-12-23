@@ -341,6 +341,7 @@ fn extract_metadata(book_path: Option<&Path>, input: &str) -> Metadata {
         subjects,
         length: text_length(body),
         page_progression: None,
+        drm_protected: false,
         version: Metadata::VERSION,
     }
 }

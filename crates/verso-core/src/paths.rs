@@ -22,6 +22,10 @@ pub struct CorePaths {
     /// the library scan skips them when a library folder is the storage root
     /// itself.
     pub app_folders: &'static [&'static str],
+    /// The device store's own books, extensionless EPUBs directly inside this
+    /// folder (`library::format::is_store_book`), which the library lists but
+    /// never writes to. None where the device has no store.
+    pub store_books: Option<PathBuf>,
     /// The library folders before the user changes them.
     pub library_folders: Vec<PathBuf>,
     /// The data folder (`Store::root`).

@@ -278,7 +278,7 @@ pub fn benchmark(store: &crate::store::Store, index: &LibraryIndex, roots: &[Pat
     let parsed = serde_json::from_slice::<Opened>(&bytes).is_ok_and(|o| o.valid());
     let parse_ms = ms(started);
     let started = Instant::now();
-    let collections = Collections::from_index(index, roots);
+    let collections = Collections::from_index(index, roots, store.paths().store_books.as_deref());
     let collections_ms = ms(started);
     // The first build in a process also pays for heap growth.
     let started = Instant::now();
@@ -355,7 +355,7 @@ mod tests {
             ("/b/F/c.epub", "charlie"),       // 4
             ("/b/Other/o.epub", "Oscar"),     // 5
         ]);
-        let tree = Collections::from_index(&index, &["/b".into()]);
+        let tree = Collections::from_index(&index, &["/b".into()], None);
         let none = HashMap::new();
         let folder = Path::new("/b/F");
         assert_eq!(ids(&index, &pick(&index, &tree, folder, &none)), ["4", "2", "1", "0"]);
@@ -372,12 +372,12 @@ mod tests {
         assert_eq!(ids(&index, &sub), ["3", "0"]);
         // A move keeps ids, so the order follows the book to its new folder.
         index.move_path(Path::new("/b/F/Sub/Deep"), Path::new("/b/Other/Deep"));
-        let tree = Collections::from_index(&index, &["/b".into()]);
+        let tree = Collections::from_index(&index, &["/b".into()], None);
         assert_eq!(ids(&index, &pick(&index, &tree, Path::new("/b/Other"), &ranks)), ["5", "3"]);
         assert_eq!(ids(&index, &pick(&index, &tree, folder, &ranks)), ["1", "4", "2", "0"]);
         // A removed book is never picked, even while the order still lists it.
         index.remove_path(Path::new("/b/F/z.epub"));
-        let tree = Collections::from_index(&index, &["/b".into()]);
+        let tree = Collections::from_index(&index, &["/b".into()], None);
         assert_eq!(ids(&index, &pick(&index, &tree, folder, &ranks)), ["4", "2", "0"]);
     }
 
@@ -395,7 +395,7 @@ mod tests {
             index.books[i].cover = Cover::Unavailable("k".into());
         }
         index.books[3].cover = Cover::Pending;
-        let tree = Collections::from_index(&index, &["/b".into()]);
+        let tree = Collections::from_index(&index, &["/b".into()], None);
         let ranks = Opened::select([("0".into(), 9)]).ranks();
         let folder = Path::new("/b/F");
         assert_eq!(ids(&index, &pick(&index, &tree, folder, &ranks)), ["1", "3", "4", "5"]);
@@ -420,7 +420,7 @@ mod tests {
             b.available = false;
             b
         });
-        let tree = Collections::from_index(&index, &["/a".into(), "/b".into()]);
+        let tree = Collections::from_index(&index, &["/a".into(), "/b".into()], None);
         let ranks = Opened::select([("9".into(), 50), ("1".into(), 40)]).ranks();
         assert!(pick(&index, &tree, Path::new("/a/Empty"), &ranks).is_empty());
         assert!(pick(&index, &tree, Path::new("/a/Parent"), &ranks).is_empty());
@@ -641,7 +641,7 @@ mod tests {
     #[test]
     fn previews_cache_until_index_or_order_changes() {
         let index = library(&[("/b/F/a.epub", "a"), ("/b/F/b.epub", "b")]);
-        let tree = Collections::from_index(&index, &["/b".into()]);
+        let tree = Collections::from_index(&index, &["/b".into()], None);
         let folder = PathBuf::from("/b/F");
         let mut previews = Previews::default();
         previews.update(&index, &tree, [&folder]);

@@ -7,7 +7,9 @@
 //! stream into a `.part` file while hashing SHA-256 in 64 KB chunks, validate
 //! with the library's metadata readers, resolve name clashes as
 //! `Name (2).<ext>` (keeping `.fb2.zip` whole), and insert into the library
-//! worker via `PathChange::Add` without a scan pass.
+//! worker via `PathChange::Add` without a scan pass. Store books are read-only:
+//! the folder is never a destination, they carry `read_only`, deleting one is
+//! refused, and downloading one names it `.epub`.
 
 use std::collections::{HashMap, HashSet};
 use std::io::{self, Read, Seek, SeekFrom, Write};
@@ -26,7 +28,7 @@ use crate::app_store::Store;
 use crate::i18n::L10n;
 use verso_core::annotations::{self, Collection, Manifest, export};
 use verso_core::library::collections::{self, Collections};
-use verso_core::library::format::BookFormat;
+use verso_core::library::format::{self, BookFormat};
 use verso_core::library::intake::{self, Reservation};
 use verso_core::library::{self, Book, LibraryIndex, PathChange, files, search};
 #[cfg(test)]
@@ -52,7 +54,7 @@ impl Books {
         let query = request.param("q").map(|q| search::fold(q.trim())).unwrap_or_default();
         let l10n = self.store.l10n();
 
-        let (default_folder, folders) = destination_folders(&index, &roots);
+        let (default_folder, folders) = destination_folders(&index, &roots, self.store.paths().store_books.as_deref());
         // One listing each of the saved states and annotations, then only
         // the books shown are read.
         let saved = self.store.book_state_ids();
@@ -256,10 +258,16 @@ impl Books {
                 return err(500, "Couldn't open the book.");
             }
         };
-        let name = book.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| {
-            let ext = BookFormat::from_path(&book.path).map_or("epub", BookFormat::extension);
-            format!("{id}.{ext}")
-        });
+        let name = match book.path.file_name().map(|n| n.to_string_lossy().into_owned()) {
+            // A store book's file has no extension: name the download as the
+            // EPUB it is.
+            Some(name) if format::is_store_book(&book.path) => format!("{name}.epub"),
+            Some(name) => name,
+            None => {
+                let ext = BookFormat::from_path(&book.path).map_or("epub", BookFormat::extension);
+                format!("{id}.{ext}")
+            }
+        };
         Response::file(file, len, &name)
     }
 
@@ -272,6 +280,9 @@ impl Books {
         let Some(book) = index.books.iter().find(|b| b.available && b.id == id).cloned() else {
             return err(404, "Book not found.");
         };
+        if files::in_store_books(&book.path) {
+            return err(403, "Store books are read-only.");
+        }
         let deletion = match files::delete_book(&book.id, &book.path, &self.store) {
             Ok(deletion) => deletion,
             Err(e) => {
@@ -658,6 +669,11 @@ fn folder_label(folder: &Path, roots: &[PathBuf]) -> String {
 /// The heading a folder's books are listed under, and whether they are
 /// loose at the top of a library folder (the page lists those last).
 fn group_label(folder: &Path, roots: &[PathBuf], l10n: L10n) -> (String, bool) {
+    // Store books belong to the device's store: the page names their section
+    // after them rather than by the hidden path they live at.
+    if files::is_store_books_folder(folder) {
+        return (l10n.t("web-books-group-store-books").into_owned(), false);
+    }
     let roots = collections::distinct_roots(roots);
     let labels = root_labels(&roots);
     for root in &roots {
@@ -692,18 +708,29 @@ fn activity_folder_label(folder: &Path, roots: &[PathBuf]) -> String {
     collections::name(folder)
 }
 
-fn destination_folders(index: &LibraryIndex, roots: &[PathBuf]) -> (Option<PathBuf>, Vec<(PathBuf, String)>) {
+/// Where an upload may go, the default first and then every folder with its
+/// label. `store_books` (`CorePaths::store_books`) is never among them.
+fn destination_folders(
+    index: &LibraryIndex,
+    roots: &[PathBuf],
+    store_books: Option<&Path>,
+) -> (Option<PathBuf>, Vec<(PathBuf, String)>) {
     let roots = collections::distinct_roots(roots);
-    let tree = Collections::from_index(index, &roots);
+    let tree = Collections::from_index(index, &roots, store_books);
     let mut existing: Vec<PathBuf> = Vec::new();
     let mut seen: HashSet<PathBuf> = HashSet::new();
     for root in &roots {
-        if root.is_dir() && seen.insert(root.clone()) {
+        if root.is_dir() && !files::is_store_books_folder(root) && seen.insert(root.clone()) {
             existing.push(root.clone());
         }
     }
-    let default_folder = intake::default_folder(index, &roots);
-    let mut subs: Vec<PathBuf> = tree.folders.keys().filter(|p| !seen.contains(*p) && p.is_dir()).cloned().collect();
+    let default_folder = intake::default_folder(index, &roots, store_books);
+    let mut subs: Vec<PathBuf> = tree
+        .folders
+        .keys()
+        .filter(|p| !seen.contains(*p) && p.is_dir() && !files::is_store_books_folder(p))
+        .cloned()
+        .collect();
     subs.sort_by_cached_key(|p| {
         let root_pos = roots.iter().position(|r| p.starts_with(r)).unwrap_or(usize::MAX);
         (root_pos, folder_label(p, &roots).to_lowercase(), p.clone())
@@ -757,6 +784,7 @@ fn book_json(
         "folder": folder.to_string_lossy(),
         "group": group,
         "loose": loose,
+        "read_only": format::is_store_book(&book.path),
         "size": book.stamp.size,
         "progress": progress,
         "finished": finished,

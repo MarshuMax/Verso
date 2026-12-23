@@ -547,12 +547,15 @@ fn save_books_to_lists_only_library_folders() {
     std::fs::create_dir_all(&sub).unwrap();
     std::fs::create_dir_all(&other).unwrap();
     std::fs::write(sub.join("a.epub"), b"").unwrap();
-
-    let store = Store::at(dir.path().join("data"));
+    // A Kobo's store folder, under the library folder, is never offered.
+    let kepub = root.join(".kobo/kepub");
+    let store = Store::at(dir.path().join("data")).with_store_books(&kepub);
     store.update_settings(|s| s.library_folders = Some(vec![root.clone()])).unwrap();
     let mut book = verso_core::library::selection_tests::book(0);
     book.path = sub.join("a.epub");
-    let snapshot = Arc::new(verso_core::library::LibraryIndex { books: vec![book], ..Default::default() });
+    let mut store_book = verso_core::library::selection_tests::book(1);
+    store_book.path = kepub.join("2edaaf40");
+    let snapshot = Arc::new(verso_core::library::LibraryIndex { books: vec![book, store_book], ..Default::default() });
     // The saved index stays empty: under the old disk read the subfolder
     // would vanish, so offering it proves the snapshot is the source.
     store.save_library(&verso_core::library::LibraryIndex::default()).unwrap();

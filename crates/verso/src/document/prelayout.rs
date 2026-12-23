@@ -26,6 +26,8 @@ use verso_core::library::format::BookFormat;
 use verso_core::library::home::Summary;
 use verso_core::library::sort::{self, Ranks, Sort};
 use verso_core::library::{Book, LibraryIndex, Stamp};
+use verso_core::paths::CorePaths;
+use verso_core::store::Store;
 
 /// The argument that starts Verso as the pre-layout process.
 pub const ARG: &str = "--prelayout";
@@ -258,6 +260,20 @@ fn stamp_of(path: &Path) -> Option<Stamp> {
     std::fs::metadata(path).ok().and_then(|m| verso_core::library::worker::stamp(&m).ok())
 }
 
+/// The books the child lays out for `job`, and its store. The child keeps the
+/// store until it exits: that registers the device store's folder
+/// (`CorePaths::store_books`) in this process too, without which the engine
+/// refuses its extensionless books.
+fn job_books(core: CorePaths, record: &Record, job: &Job) -> (Store, Vec<Candidate>) {
+    let store = crate::app_store::Store::records_only(core);
+    let home = store.home_summary().unwrap_or_default();
+    let index = store.library();
+    let opened = store.book_state_ids();
+    let books = candidates_for_job(&home, &index, opened.as_ref(), record, job, |id| store.book(id).language);
+    log::info!("prelayout: {} book(s) of {} to lay out at {}", books.len(), index.books.len(), job.key());
+    (store, books)
+}
+
 /// The child process: lays out the chosen books and exits. Reads its `Job`
 /// from stdin; never writes Verso's records (only crengine's cache).
 pub fn run_child() -> Result<()> {
@@ -274,19 +290,9 @@ pub fn run_child() -> Result<()> {
     let job: Job = serde_json::from_reader(std::io::stdin().lock()).context("reading the job")?;
     let paths = Paths::for_device(&core_paths());
     let cache = paths.cache.clone().context("no book cache")?;
-    let job_key = job.key();
     let record = Record::load(&Record::path(&cache));
-    let store = crate::app_store::Store::records_only(core_paths());
-    let home = store.home_summary().unwrap_or_default();
-    let index = store.library();
-    let opened = store.book_state_ids();
-    let books = candidates_for_job(&home, &index, opened.as_ref(), &record, &job, |id| store.book(id).language);
-    log::info!(
-        "prelayout: {} book(s) to lay out at {job_key}, chosen from {} in {:?}",
-        books.len(),
-        index.books.len(),
-        started.elapsed()
-    );
+    let (_store, books) = job_books(core_paths(), &record, &job);
+    log::info!("prelayout: chosen in {:?}", started.elapsed());
     if books.is_empty() {
         return Ok(());
     }
@@ -743,6 +749,23 @@ mod tests {
         b.stamp.size = MIN_CACHED_SIZE;
         b
     }
+    fn job() -> Job {
+        Job {
+            layout: Layout {
+                width: 1272,
+                height: 1696,
+                margins: [83; 4],
+                font_size: 42,
+                shaping: TextShaping::Light,
+                rtl: false,
+                hanging_punctuation: true,
+            },
+            typography: Typography::default(),
+            page: PageLayout::default(),
+            dpi: 300,
+            font_hash: 7,
+        }
+    }
     fn paths(picks: &[(PathBuf, Stamp, String)]) -> Vec<&str> {
         picks.iter().map(|(p, ..)| p.to_str().unwrap()).collect()
     }
@@ -811,6 +834,29 @@ mod tests {
         assert_eq!(next("/num/Book 1.epub"), Some("/num/Book 2.epub"));
         assert_eq!(next("/num/Book 2.epub"), Some("/num/Book 10.epub"));
         assert_eq!(next("/num/Book 10.epub"), None);
+    }
+
+    /// The child is its own process, so its store must register the device
+    /// store's folder there: the engine tells a book's format from its path.
+    #[test]
+    fn the_child_reads_store_books_as_epubs_while_it_holds_its_store() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("kepub/2edaaf40");
+        let core = CorePaths {
+            store_books: Some(dir.path().join("kepub")),
+            ..verso_core::store::test_paths(dir.path().join("data"))
+        };
+        std::fs::create_dir_all(&core.data).unwrap();
+        // Saved by a store without the folder, so only the child's registers it.
+        let mut listed = index(vec![at(1, path.to_str().unwrap())]);
+        listed.books[0].metadata.language = "en".into();
+        Store::at(core.data.clone()).save_library(&listed).unwrap();
+        assert_eq!(BookFormat::from_path(&path), None);
+        let (store, books) = job_books(core, &Record::default(), &job());
+        assert_eq!(books.iter().map(|b| &b.path).collect::<Vec<_>>(), [&path]);
+        assert_eq!(BookFormat::from_path(&path), Some(BookFormat::Epub));
+        drop(store);
+        assert_eq!(BookFormat::from_path(&path), None);
     }
 
     #[test]
@@ -947,21 +993,7 @@ mod tests {
         rtl.metadata.language = String::new();
         rtl.metadata.title = "Untitled".into();
         let summary = home(&[(&ltr, 30, 0, false), (&rtl, 20, 0, false)]);
-        let job = Job {
-            layout: Layout {
-                width: 1272,
-                height: 1696,
-                margins: [83; 4],
-                font_size: 42,
-                shaping: TextShaping::Light,
-                rtl: false,
-                hanging_punctuation: true,
-            },
-            typography: Typography::default(),
-            page: PageLayout::default(),
-            dpi: 300,
-            font_hash: 7,
-        };
+        let job = job();
         let saved = |id: &str| {
             (id == "2").then(|| DetectedLanguage { code: "ar".into(), reliable: true, version: DETECTOR_VERSION })
         };
@@ -1044,21 +1076,7 @@ mod tests {
         b.stamp = stamp_of(&path).unwrap();
         let store = verso_core::store::Store::at(dir.path().to_path_buf());
         store.save_library(&index(vec![b])).unwrap();
-        let job = Job {
-            layout: Layout {
-                width: 1272,
-                height: 1696,
-                margins: [83; 4],
-                font_size: 42,
-                shaping: TextShaping::Light,
-                rtl: false,
-                hanging_punctuation: true,
-            },
-            typography: Typography::default(),
-            page: PageLayout::default(),
-            dpi: 300,
-            font_hash: 7,
-        };
+        let job = job();
         let mut runner = Runner::new(Some(dir.path()));
         runner.store = store;
         runner.spawner = counting_spawner;

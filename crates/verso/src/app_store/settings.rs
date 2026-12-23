@@ -123,6 +123,9 @@ pub struct Settings {
     /// The smallest `.txt` listed, in KB; 0 lists every size, at most
     /// `TextFiles::MAX_MIN_KB`.
     pub text_files_min_kb: u32,
+    /// List the device store's DRM-free books (Kobo's `.kobo/kepub`) where
+    /// there is a store. Settings → Library.
+    pub show_store_books: bool,
     /// Show the Reading stats card on Home. Settings → Library → Home.
     pub home_reading_stats: bool,
     /// Untested Kindle models whose notice was dismissed
@@ -342,6 +345,7 @@ impl Default for Settings {
             home_card: crate::home_card::HomeCard::default(),
             text_files: true,
             text_files_min_kb: TextFiles::DEFAULT_MIN_KB,
+            show_store_books: true,
             home_reading_stats: true,
             untested_seen: Vec::new(),
             koreader_progress: true,
@@ -1043,6 +1047,7 @@ mod tests {
                 "home_card",
                 "text_files",
                 "text_files_min_kb",
+                "show_store_books",
                 "home_reading_stats",
                 "untested_seen",
                 "koreader_progress",

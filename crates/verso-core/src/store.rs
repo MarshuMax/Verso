@@ -21,6 +21,8 @@ use crate::document::Position;
 use crate::host::Host;
 use crate::library::LibraryIndex;
 use crate::library::collections::normalize;
+use crate::library::format::StoreBooksFolder;
+use crate::library::home::LibraryScope;
 use crate::lock::MutexExt;
 use crate::paths::CorePaths;
 use anyhow::{Context, Result};
@@ -385,6 +387,9 @@ pub struct Store {
     /// What the app's settings say to the code and workers here. The app
     /// pushes it whenever it loads or saves them.
     config: SharedConfig,
+    /// Registers `CorePaths::store_books` for as long as a clone lives, so its
+    /// books read as EPUBs from their paths alone.
+    _store_books: Option<std::sync::Arc<StoreBooksFolder>>,
     services: Services,
     pub(crate) dictionary_folder_revision: std::sync::Arc<std::sync::atomic::AtomicU64>,
     /// The one free-space reservation uploads and catalogue downloads share
@@ -451,6 +456,9 @@ struct Services {
     /// None in worker clones, which start no services.
     host: Option<std::sync::Arc<dyn Host>>,
 }
+fn registered_store_books(paths: &CorePaths) -> Option<std::sync::Arc<StoreBooksFolder>> {
+    paths.store_books.as_deref().map(|dir| std::sync::Arc::new(StoreBooksFolder::register(dir)))
+}
 impl Store {
     /// A store on `paths`. `config` holds the app's saved settings already,
     /// so no worker can start without them.
@@ -459,6 +467,7 @@ impl Store {
     /// services.
     pub fn new(paths: std::sync::Arc<CorePaths>, config: SharedConfig, host: Option<std::sync::Arc<dyn Host>>) -> Self {
         Self {
+            _store_books: registered_store_books(&paths),
             paths,
             config,
             services: Services { host, ..Default::default() },
@@ -479,6 +488,18 @@ impl Store {
             annotation_owners: Default::default(),
             color: crate::gfx::ColorMode::Gray8,
         }
+    }
+    /// This store on a device whose store keeps its books in `dir`.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn with_store_books(mut self, dir: &std::path::Path) -> Self {
+        std::sync::Arc::make_mut(&mut self.paths).store_books = Some(dir.to_owned());
+        self._store_books = registered_store_books(&self.paths);
+        self
+    }
+    /// What Home's Library counts for `roots` depend on besides the index.
+    pub fn library_scope(&self, roots: &[std::path::PathBuf]) -> LibraryScope {
+        let config = self.config();
+        LibraryScope::new(roots, config.text_files, self.paths.store_books.is_some() && config.show_store_books)
     }
     pub fn with_color(mut self, color: crate::gfx::ColorMode) -> Self {
         self.color = color;
@@ -1187,6 +1208,7 @@ impl Store {
         let config = CoreConfig {
             library_folders: paths.library_folders.clone(),
             text_files: Default::default(),
+            show_store_books: true,
             stretch_covers: false,
             catalog_folder: None,
             progress_sync: Default::default(),
@@ -1233,6 +1255,7 @@ pub fn test_paths(root: PathBuf) -> CorePaths {
         storage: None,
         storage_alias: None,
         app_folders: &[],
+        store_books: None,
         library_folders: vec![root.join("documents")],
         wordforms: root.join("wordforms"),
         dictionary_downloads: root.join("dictionary-downloads"),

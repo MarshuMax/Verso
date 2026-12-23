@@ -1283,21 +1283,28 @@ impl CatalogFolderScreen {
     /// ones a scan found, and a root that has vanished since is still
     /// offered — choosing it is checked at save, like any folder.
     /// With no snapshot (no Books under Settings), the roots alone are
-    /// offered. A folder outside every library root is never offered.
+    /// offered. A folder outside every library root is never offered, nor
+    /// the device store's folder (Collections' `store_books`), which belongs
+    /// to the store and isn't scanned for books saved there.
     fn offered(&self, roots: &[PathBuf]) -> Vec<PathBuf> {
+        let store_books = self.store.paths().store_books.as_deref();
         let tree = self
             .library
             .as_deref()
-            .map(|index| verso_core::library::collections::Collections::from_index(index, roots));
+            .map(|index| verso_core::library::collections::Collections::from_index(index, roots, store_books));
         let mut existing: Vec<PathBuf> = Vec::new();
         for root in roots {
             if !existing.contains(root) {
                 existing.push(root.clone());
             }
         }
-        let mut subs: Vec<PathBuf> = tree
-            .as_ref()
-            .map_or_else(Vec::new, |tree| tree.folders.keys().filter(|p| !existing.contains(*p)).cloned().collect());
+        let mut subs: Vec<PathBuf> = tree.as_ref().map_or_else(Vec::new, |tree| {
+            tree.folders
+                .keys()
+                .filter(|p| !existing.contains(*p) && tree.store_books.as_ref() != Some(*p))
+                .cloned()
+                .collect()
+        });
         subs.sort_by_cached_key(|p| {
             let root_pos = roots.iter().position(|r| p.starts_with(r)).unwrap_or(usize::MAX);
             (root_pos, folder_label(p, roots).to_lowercase(), p.clone())

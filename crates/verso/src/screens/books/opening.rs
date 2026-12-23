@@ -161,6 +161,7 @@ impl Books {
                 cover: Cover::Pending,
                 available: true,
                 metadata_pending: false,
+                drm_protected: false,
             },
             t,
         )

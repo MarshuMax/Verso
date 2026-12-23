@@ -137,7 +137,8 @@ fn say(store: &Store, id: &str, args: &[(&str, String)]) -> String {
 /// when it's missing.
 fn destination(store: &Store, folder: &Path, roots: &[PathBuf]) -> Result<PathBuf, String> {
     let inside = roots.iter().any(|root| folder.starts_with(root));
-    let made = inside && !folder.exists();
+    // Never inside the device store's own folder, which is read-only.
+    let made = inside && !folder.exists() && !verso_core::library::files::in_store_books(folder);
     if made {
         std::fs::create_dir_all(folder).map_err(|e| {
             log::warn!("calibre: making {}: {e}", folder.display());
