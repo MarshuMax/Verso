@@ -195,6 +195,9 @@ sealed interface NotesEvent {
     /** The list of books, or a further page of it. */
     data class Books(val requestId: Long, val books: NotesBooks) : NotesEvent
 
+    /** A further page was asked of a list Rust doesn't keep any more: query again. */
+    data class ListGone(val requestId: Long) : NotesEvent
+
     /**
      * An export of a query's entries, ready to show. [query] and [format]
      * are what it was built for, so the preview takes only the reply for

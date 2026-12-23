@@ -1855,6 +1855,7 @@ class AndroidVersoCore(
             val model = when (event) {
                 is RustNotesEvent.Entries -> NotesEvent.Entries(event.requestId.toLong(), event.entries.toModel())
                 is RustNotesEvent.Books -> NotesEvent.Books(event.requestId.toLong(), event.books.toModel())
+                is RustNotesEvent.ListGone -> NotesEvent.ListGone(event.requestId.toLong())
                 is RustNotesEvent.Exported -> NotesEvent.Exported(
                     event.requestId.toLong(),
                     event.query.toModel(),

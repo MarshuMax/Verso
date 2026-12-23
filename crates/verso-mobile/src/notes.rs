@@ -4,7 +4,9 @@
 //!
 //! - **Off the dispatcher.** Queries and edits run on one background thread
 //!   and come back through `drain`. A new query of a kind supersedes the
-//!   older one and its pages; a page of a list replaced since is dropped.
+//!   older one and its pages. The list of every book and the list of one
+//!   book are kept apart, so visiting a book leaves the other's later pages.
+//!   A page of a list that isn't kept any more answers `ListGone`.
 //! - **Bounded.** Each reply holds at most `MAX_PAGE` entries or books; the
 //!   rest of a list comes from `entries_page` and `books_page`, out of
 //!   the list as it was made, so commits meanwhile neither repeat nor skip
@@ -120,7 +122,10 @@ struct Lists {
     store: Store,
     loaded: Loaded,
     next_list: u64,
+    /// The latest list of every book's entries.
     entries: Option<EntriesList>,
+    /// The latest list of one book's entries.
+    scoped: Option<EntriesList>,
     books: Option<BooksList>,
 }
 
@@ -175,18 +180,28 @@ fn core_query(loaded: &Loaded, query: NotesQuery) -> core::Query {
 }
 
 impl Lists {
-    fn entries(&mut self, query: NotesQuery, library: &LibraryIndex) {
+    /// Makes `query`'s list, keeps it for its later pages and returns its first.
+    fn entries(&mut self, query: NotesQuery, limit: u32, library: &LibraryIndex) -> NotesEntries {
         self.loaded.refresh(&self.store, &library.books);
+        let every_book = query.scope == NotesScope::All;
         let core_query = core_query(&self.loaded, query);
         let found = self.loaded.find(&core_query);
         self.next_list += 1;
-        self.entries = Some(EntriesList {
+        let list = EntriesList {
             id: self.next_list,
             book: core_query.book.and_then(|key| self.loaded.book(&key)).map(|b| b.as_ref().into()),
             found,
             skipped: self.loaded.skipped.into(),
             limited: self.loaded.limited,
-        });
+        };
+        let first = self.entries_page(&list, 0, limit);
+        *(if every_book { &mut self.entries } else { &mut self.scoped }) = Some(list);
+        first
+    }
+
+    /// The kept list `id` of entries.
+    fn entries_list(&self, id: u64) -> Option<&EntriesList> {
+        [&self.entries, &self.scoped].into_iter().flatten().find(|list| list.id == id)
     }
 
     fn entries_page(&self, list: &EntriesList, offset: u32, limit: u32) -> NotesEntries {
@@ -251,21 +266,23 @@ impl Notes {
                 loaded: Loaded::default(),
                 next_list: 0,
                 entries: None,
+                scoped: None,
                 books: None,
             };
             JobWorker::spawn("verso-mobile-notes", bridge.clone(), NotesEvent::WorkerGone, move |job| match job {
                 #[cfg(test)]
                 Job::Die => panic!("notes thread killed by a test"),
                 Job::Entries { request_id, generation, query, limit, library } => {
-                    lists.entries(query, &library);
-                    let list = lists.entries.as_ref().expect("made above");
-                    let entries = lists.entries_page(list, 0, limit);
+                    let entries = lists.entries(query, limit, &library);
                     bridge.post(Lane::NotesEntries, generation, NotesEvent::Entries { request_id, entries });
                 }
                 Job::EntriesPage { request_id, generation, list, offset, limit } => {
-                    if let Some(made) = lists.entries.as_ref().filter(|l| l.id == list) {
+                    if let Some(made) = lists.entries_list(list) {
                         let entries = lists.entries_page(made, offset, limit);
                         bridge.post(Lane::NotesEntriesPage, generation, NotesEvent::Entries { request_id, entries });
+                    } else {
+                        // Off the lane, which a fresh object hasn't issued yet.
+                        bridge.post_always(NotesEvent::ListGone { request_id });
                     }
                 }
                 Job::Books { request_id, generation, text, sort, limit, library } => {
@@ -278,6 +295,8 @@ impl Notes {
                     if let Some(made) = lists.books.as_ref().filter(|l| l.id == list) {
                         let books = lists.books_page(made, offset, limit);
                         bridge.post(Lane::NotesBooksPage, generation, NotesEvent::Books { request_id, books });
+                    } else {
+                        bridge.post_always(NotesEvent::ListGone { request_id });
                     }
                 }
                 Job::Export { request_id, generation, query, format, library } => {
@@ -403,7 +422,7 @@ impl Notes {
     }
 
     /// Starts loading entries `offset`… of list `list` (from `Entries`).
-    /// Nothing arrives when a newer query replaced the list.
+    /// `ListGone` arrives when the list was replaced.
     pub fn entries_page(&self, list: u64, offset: u32, limit: u32) -> Result<u64, MobileError> {
         self.guarded("Notes::entries_page", || {
             let request_id = self.request_id();

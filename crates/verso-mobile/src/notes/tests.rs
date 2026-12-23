@@ -130,7 +130,7 @@ fn a_scoped_query_in_book_order_lists_entries_as_the_scoped_view_reads_them() {
 }
 
 #[test]
-fn replaced_queries_and_pages_of_replaced_lists_never_arrive() {
+fn replaced_queries_never_arrive_and_pages_of_replaced_lists_say_so() {
     let (_dir, app, notes) = notes_app();
     commit_gone(&app, (0..3).map(|i| record(&i.to_string(), "2026-11-01")));
     let older = notes.entries(all(NotesSort::Newest), 1).unwrap();
@@ -145,13 +145,26 @@ fn replaced_queries_and_pages_of_replaced_lists_never_arrive() {
     let stale = notes.entries_page(made.list, 1, 1).unwrap();
     let fresh = notes.entries_page(current.list, 1, 1).unwrap();
     let events = wait(&notes, |e| matches!(e, NotesEvent::Entries { request_id, .. } if *request_id == fresh));
-    assert!(!events.iter().any(|e| matches!(e, NotesEvent::Entries { request_id, .. } if *request_id == stale)));
+    assert!(events.contains(&NotesEvent::ListGone { request_id: stale }));
 
-    // A dead thread closes the object; the app opens another.
+    // One book's list leaves the list of every book in place.
+    let scope = NotesScope::Book { key: "gone".into() };
+    let request = notes.entries(NotesQuery { scope, ..all(NotesSort::BookOrder) }, 1).unwrap();
+    let scoped = entries_of(&wait(&notes, |_| true), request);
+    for list in [current.list, scoped.list] {
+        let request = notes.entries_page(list, 1, 1).unwrap();
+        assert_eq!(entries_of(&wait(&notes, |_| true), request).list, list);
+    }
+
+    // A dead thread closes the object; the app opens another, which has none
+    // of its lists.
     notes.kill_for_test();
     wait(&notes, |e| *e == NotesEvent::WorkerGone);
     assert!(matches!(notes.entries(all(NotesSort::Newest), 1), Err(MobileError::Closed)));
-    assert!(!Arc::ptr_eq(&app.notes().unwrap(), &notes));
+    let reopened = app.notes().unwrap();
+    assert!(!Arc::ptr_eq(&reopened, &notes));
+    let request = reopened.entries_page(current.list, 1, 1).unwrap();
+    assert_eq!(wait(&reopened, |_| true), [NotesEvent::ListGone { request_id: request }]);
 }
 
 fn export_of(events: &[NotesEvent], request: u64) -> NotesExport {

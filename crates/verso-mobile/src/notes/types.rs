@@ -185,6 +185,11 @@ pub enum NotesEvent {
         request_id: u64,
         books: NotesBooks,
     },
+    /// A further page was asked of a list that isn't kept any more (replaced,
+    /// or made before the thread died): query again.
+    ListGone {
+        request_id: u64,
+    },
     /// An export of a query's entries, ready to show. `query` and `format`
     /// are what it was built for, so the preview takes only the reply for
     /// its current selection.

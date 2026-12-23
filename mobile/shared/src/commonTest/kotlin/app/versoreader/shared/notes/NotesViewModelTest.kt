@@ -184,6 +184,30 @@ class NotesViewModelTest {
     }
 
     @Test
+    fun aPageOfAListThatIsGoneAsksForTheListAgain() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val viewModel = viewModel(core)
+        viewModel.onShown()
+        advanceUntilIdle()
+        core.notesEvents.emit(NotesEvent.Entries(1, entries(list = 5, total = 2, items = listOf(entry("a")))))
+        advanceUntilIdle()
+
+        viewModel.loadMoreEntries()
+        advanceUntilIdle()
+        core.notesEvents.emit(NotesEvent.ListGone(2))
+        advanceUntilIdle()
+        assertEquals(2, core.notesEntriesRequests.size)
+        assertEquals(listOf("a"), viewModel.state.value.entries.entries.map { it.id })
+
+        core.notesEvents.emit(NotesEvent.Entries(3, entries(list = 6, total = 2, items = listOf(entry("a")))))
+        advanceUntilIdle()
+        viewModel.loadMoreEntries()
+        advanceUntilIdle()
+        assertEquals(6L, core.notesEntriesPageRequests.last().first)
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
     fun theAllListsFiltersSortsAndScrollReturnAfterAScopedVisit() = runTest(dispatcher) {
         val core = FakeVersoCore()
         val viewModel = viewModel(core)

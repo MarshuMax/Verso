@@ -142,7 +142,7 @@ private enum class NotesView { All, Books, Scoped }
 
 /**
  * One request of the queue. Rust's Notes lanes are shared by the All tab and
- * the scoped view (a newer entries query replaces the older and its pages),
+ * the scoped view (a newer entries query drops the older's waiting replies),
  * so only one request is in flight at a time; the rest wait in the queue.
  */
 private class NotesJob(
@@ -726,6 +726,12 @@ class NotesViewModel(
         }
     }
 
+    private fun requestList(view: NotesView) = when (view) {
+        NotesView.All -> requestEntries()
+        NotesView.Books -> requestBooks()
+        NotesView.Scoped -> requestScoped()
+    }
+
     private fun updateScoped(change: (ScopedNotes) -> ScopedNotes) {
         _state.update { state -> state.scoped?.let { state.copy(scoped = change(it)) } ?: state }
     }
@@ -816,6 +822,8 @@ class NotesViewModel(
             is NotesEvent.Books -> accept(event.requestId) { view ->
                 if (view == NotesView.Books) applyBooks(event.books)
             }
+            // Its rows stay until the new list lands.
+            is NotesEvent.ListGone -> accept(event.requestId, ::requestList)
             is NotesEvent.Edited -> onEdited(event)
             is NotesEvent.EditFailed -> onEditFailed(event)
             is NotesEvent.Exported -> onExported(event)

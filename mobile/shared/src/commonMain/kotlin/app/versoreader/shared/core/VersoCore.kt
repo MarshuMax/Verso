@@ -243,13 +243,16 @@ interface VersoCore {
      */
     suspend fun requestNotesEntries(query: NotesQuery, limit: Int = NOTES_PAGE): Long?
 
-    /** Starts loading entries [offset]… of list [list]; null when Notes isn't available. */
+    /**
+     * Starts loading entries [offset]… of list [list]; null when Notes isn't available.
+     * [NotesEvent.ListGone] arrives when the list isn't kept any more.
+     */
     suspend fun requestNotesEntriesPage(list: Long, offset: Int, limit: Int = NOTES_PAGE): Long?
 
     /** Starts listing the books with entries matching [text], with their counts. */
     suspend fun requestNotesBooks(text: String, sort: NotesBookSort, limit: Int = NOTES_PAGE): Long?
 
-    /** Starts loading books [offset]… of list [list]. */
+    /** Starts loading books [offset]… of list [list], like [requestNotesEntriesPage]. */
     suspend fun requestNotesBooksPage(list: Long, offset: Int, limit: Int = NOTES_PAGE): Long?
 
     /**
