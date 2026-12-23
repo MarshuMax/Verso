@@ -572,6 +572,12 @@ fn finish_at_the_end(shelf: &Shelf) -> u64 {
 
 #[test]
 fn read_again_from_the_finish_screen_restarts_at_the_start_and_keeps_the_earlier_read() {
+    for laying_out in [false, true] {
+        read_again_on_screen(laying_out);
+    }
+}
+
+fn read_again_on_screen(laying_out: bool) {
     use verso_core::stats::aggregate::History;
     use verso_core::stats::store::read_books;
     let shelf = Shelf::new(&["reader.epub"]);
@@ -586,8 +592,21 @@ fn read_again_from_the_finish_screen_restarts_at_the_start_and_keeps_the_earlier
     let session = shelf.open("reader.epub");
     let (layout, place) = laid_out(&session);
     assert_eq!(place.page as usize, layout.pages as usize - 1, "a finished book opens at its saved place");
+    if laying_out {
+        session.resize(ReaderScreen { width: 600, height: 400, dpi: 160, header_outside: false }).unwrap();
+    }
     assert!(session.start_reread().unwrap());
+    if laying_out {
+        // The old place comes first in the new layout.
+        let (_, place) = laid_out(&session);
+        assert!(place.page > 0 && present(&session, &place));
+    }
     let start = page_shown(&session, 0);
+    if laying_out {
+        assert!(flushed(&session));
+        assert!(!shelf.saved(&session).unwrap().rereading, "the beginning isn't on the screen");
+        session.foreground(false).unwrap();
+    }
     assert_eq!(start.page, 0);
     assert!(present(&session, &start));
     assert!(flushed(&session));
@@ -769,7 +788,7 @@ fn stats_from_a_reading_session_appear_in_the_summary() {
     let book = events
         .into_iter()
         .find_map(|event| match event {
-            crate::StatsEvent::Book { request_id, book } if request_id == id => book,
+            crate::StatsEvent::Book { request_id, book, .. } if request_id == id => book,
             _ => None,
         })
         .unwrap();

@@ -19,7 +19,7 @@ use super::open::{Job, Note, bridge_waker};
 use super::types::ReaderEvent;
 use super::{Phase, Session};
 use crate::bridge::{self, Bridge};
-use verso_core::document::thread::{Command, PageTextRequest};
+use verso_core::document::thread::{Command, Page, PageTextRequest};
 use verso_core::lock::MutexExt;
 use verso_core::sync::service::Trigger;
 
@@ -82,8 +82,10 @@ impl Session {
         let mut moved_on = false;
         // Whether a turn led to the page.
         let mut turned = false;
-        // Read again, when the page presented is the one it armed on.
-        let mut reread = false;
+        // Read again, once the beginning is on the screen.
+        let reread = self.reread_start && number <= self.hidden.main_page(0, self.pages);
+        let place = |p: &Page| (p.number, p.part) == (number, part);
+        let relaid = self.fixed && self.shown.as_ref().is_some_and(|p| p.generation != generation && place(p));
         let again = self.shown.as_ref().is_some_and(|p| (p.generation, p.number, p.part) == (generation, number, part));
         if !again {
             // Gone from the cache: newer turns have already passed it. A
@@ -114,12 +116,7 @@ impl Session {
             self.stats_turn = turn;
             // A page the target has left by now isn't the one turned to.
             let forward = self.target == (page.number, page.part) && std::mem::take(&mut self.forward);
-            // Read again armed on the session: the page shown starts the
-            // re-read, as the session's first forward turn would.
-            reread = std::mem::take(&mut self.reread_start);
-            if reread {
-                self.status.reread();
-            } else {
+            if !reread {
                 // Past the last counted page only a jump leads: turns there read
                 // the notes, and don't finish the book or start a re-read.
                 self.status.turned(forward && !self.fixed && page.number <= last);
@@ -143,6 +140,10 @@ impl Session {
             // latest pixels while still counting it as the same reading page.
             self.shown = Some(page);
         }
+        if reread {
+            self.reread_start = false;
+            self.status.reread();
+        }
         // The page shown before it counts too once the reader turned back to it.
         if !again || self.target.0 == number {
             self.drop_missed_adjustment(number);
@@ -165,7 +166,7 @@ impl Session {
         if settled {
             self.request_page_text();
         }
-        self.sync_presented(!again, turned, at);
+        self.sync_presented(!again, turned, relaid, at);
         true
     }
 
@@ -343,6 +344,7 @@ impl Session {
     /// after a flush asked for in it.
     pub(super) fn resume(&mut self, returned: bool, at: Moment) {
         self.background = false;
+        self.sync.away = false;
         // After a rotation the new layout's page is presented itself.
         if self.shown.as_ref().is_some_and(|page| page.generation == self.cache.generation) {
             self.track(at);

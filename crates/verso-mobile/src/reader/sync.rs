@@ -16,8 +16,9 @@
 //!   Later it is a pill too.
 //! - **Answers.** Going there, staying, or reading on from the page answers a
 //!   record: `sync_seen` is saved and it isn't offered again. Leaving the book
-//!   doesn't. A move is answered once its page was presented. It is a jump, so
-//!   it never finishes the book or starts a re-read, and it isn't sent back.
+//!   or laying it out again doesn't. A move is answered once its page was
+//!   presented. It is a jump, so it never finishes the book or starts a
+//!   re-read, and it isn't sent back.
 //! - **Another login.** Turning sync off, signing out or changing the server
 //!   drops the offer, and a reply for the old login does nothing.
 
@@ -55,12 +56,14 @@ pub(super) struct SyncState {
     /// The reader moved since the last send.
     moved: bool,
     /// When the reader came to the page shown (Unix seconds).
-    read_at: u64,
+    pub(super) read_at: u64,
     found: Option<Found>,
     /// Going to this record's page, which isn't on screen yet.
     landing: Option<Remote>,
     /// The app is out of sight.
-    away: bool,
+    pub(super) away: bool,
+    /// The app came back: an offer still shown is decided anew.
+    anew: bool,
     /// What the UI was told last.
     pub(super) told: Option<ReaderSyncOffer>,
 }
@@ -120,26 +123,32 @@ impl Session {
             return;
         }
         let service = self.store.sync();
-        if login.is_some() {
+        let on = login.is_some();
+        if on {
             service.set_open(book.clone(), self.opened);
-            self.sync.triggers.pull_with_next_page(Trigger::Open);
         } else {
             service.closed(self.opened);
         }
         self.sync.login = login;
         self.sync.landing = None;
         self.drop_offer();
+        if on && self.sync.since.is_some() && !self.sync.away {
+            self.sync_pull(Trigger::Open);
+        } else if on {
+            self.sync.triggers.pull_with_next_page(Trigger::Open);
+        }
     }
 
     /// A page reached the screen: `new` when another one was shown before it,
-    /// `turned` when a turn led there.
-    pub(super) fn sync_presented(&mut self, new: bool, turned: bool, at: Moment) {
+    /// `turned` when a turn led there, `relaid` when it is a fixed book's same
+    /// page in another layout.
+    pub(super) fn sync_presented(&mut self, new: bool, turned: bool, relaid: bool, at: Moment) {
         self.sync_login_changed();
         // A flush asked for in the app isn't followed by a return.
         self.sync.away = false;
         let Some(page) = self.shown.clone() else { return };
         let landed = self.jump == 0 && self.target == (page.number, page.part);
-        let relaid = self.anchor_held == Some((page.generation, page.number, page.part));
+        let relaid = relaid || self.anchor_held == Some((page.generation, page.number, page.part));
         let Some(book) = &mut self.sync.book else { return };
         if self.sync.since.is_none() {
             self.sync.since = Some(at.mono);
@@ -150,7 +159,7 @@ impl Session {
             self.sync.moved = false;
             self.sync.read_at = at.unix;
             let remote = self.sync.landing.take().expect("just checked");
-            self.answer_sync(&remote);
+            self.answer_sync(&remote, true);
         } else if new && relaid {
             // The same place in another layout.
             if !self.sync.moved {
@@ -169,7 +178,7 @@ impl Session {
             {
                 if found.form.is_some() {
                     if found.form != Some(SyncOfferForm::Moved) {
-                        self.answer_sync(&found.remote);
+                        self.answer_sync(&found.remote, false);
                     }
                     self.tell_offer();
                 } else {
@@ -243,13 +252,13 @@ impl Session {
     /// The app is back in front.
     pub(super) fn sync_returned(&mut self, at: Moment) {
         self.sync_login_changed();
-        self.sync.away = false;
         // Before the first page, its own pull still goes.
         if self.sync.since.is_none() {
             return;
         }
         self.sync.since = Some(at.mono);
         self.sync.touched = false;
+        self.sync.anew = true;
         self.sync_pull(Trigger::Wake);
     }
 
@@ -289,6 +298,14 @@ impl Session {
             };
             if remote.login.as_ref() != Some(&login.fingerprint()) || !fresh(&remote, &ours, book.seen.as_ref(), pushed)
             {
+                continue;
+            }
+            let anew = std::mem::take(&mut self.sync.anew);
+            if let Some(found) = self.sync.found.as_mut().filter(|found| found.remote.same_record(&remote)) {
+                found.remote = remote;
+                if anew {
+                    found.form = None;
+                }
                 continue;
             }
             log::info!("sync: the server has a newer position from another device");
@@ -339,7 +356,7 @@ impl Session {
         let Some(page) = page else {
             // Nowhere in this book: not asked about again.
             let remote = found.remote.clone();
-            self.answer_sync(&remote);
+            self.answer_sync(&remote, false);
             return self.drop_offer();
         };
         let page = page.min(self.pages.saturating_sub(1));
@@ -376,9 +393,14 @@ impl Session {
         if found.form.is_some() {
             return self.tell_offer();
         }
+        // A turn or jump is under way: its page would answer an offer nobody
+        // saw. Decided once that is shown, or at the drain after it failed.
+        if self.jump != 0 || self.shown.as_ref().is_some_and(|page| self.target != (page.number, page.part)) {
+            return;
+        }
         let remote = found.remote.clone();
         if !elsewhere(Some(&remote), page, here) {
-            self.answer_sync(&remote);
+            self.answer_sync(&remote, false);
             return self.drop_offer();
         }
         let bare = !self.covered && !self.selection.active() && !self.search.active() && self.adjusting.is_none();
@@ -426,7 +448,7 @@ impl Session {
         self.sync.touched = true;
         self.sync.chosen = false;
         if self.shown.as_ref().is_some_and(|shown| (shown.generation, shown.number) == (generation, page)) {
-            self.answer_sync(&remote);
+            self.answer_sync(&remote, true);
         } else {
             self.go_to_record(remote, page);
         }
@@ -439,7 +461,7 @@ impl Session {
         let Some(found) = self.sync.found.take_if(|found| found.form.is_some()) else { return false };
         self.sync.touched = true;
         if found.form != Some(SyncOfferForm::Moved) {
-            self.answer_sync(&found.remote);
+            self.answer_sync(&found.remote, false);
         }
         self.tell_offer();
         true
@@ -453,6 +475,7 @@ impl Session {
     /// The reader goes somewhere: a move under way gives way to it, and its
     /// record stays unanswered. `passage`: one they chose to open.
     pub(super) fn reader_moves(&mut self, passage: bool) {
+        self.reread_start = false;
         self.sync.touched = true;
         self.sync.chosen |= passage;
         self.sync_landing_lost();
@@ -466,7 +489,8 @@ impl Session {
     }
 
     /// The reader dealt with `remote`: later checks and the next open know.
-    fn answer_sync(&mut self, remote: &Remote) {
+    /// `taken`: they went to it.
+    fn answer_sync(&mut self, remote: &Remote, taken: bool) {
         let seen = Seen::of(remote);
         let Some(book) = &mut self.sync.book else { return };
         book.seen = Some(seen.clone());
@@ -474,7 +498,7 @@ impl Session {
         if self.sync.login.is_some() {
             service.set_open(book.clone(), self.opened);
         }
-        service.send(Job::Settled { book: book.id.clone(), seen: seen.clone() });
+        service.send(Job::Settled { book: book.id.clone(), seen: seen.clone(), taken });
         if let Some(writer) = &self.writer {
             writer.save_sync_seen(seen);
         }

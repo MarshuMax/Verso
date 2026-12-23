@@ -91,8 +91,8 @@ impl Session {
         if self.phase == Phase::Ended {
             return false;
         }
-        self.reread_start = true;
         self.reader_moves(true);
+        self.reread_start = true;
         // The saved state isn't read yet: `open` starts the book at its beginning.
         if self.phase == Phase::Loading {
             return true;
@@ -103,6 +103,12 @@ impl Session {
             self.anchor_progress = 0;
             self.pending_jump = None;
             self.relayout();
+            return true;
+        }
+        if !self.laid_out() {
+            // The layout under way lands there.
+            self.pending_jump = None;
+            self.pending_page = Some(0);
             return true;
         }
         // On screen: back to the first page; the re-read follows it.

@@ -183,17 +183,20 @@ fn what_was_read_here_and_never_queued_stops_a_move() {
 }
 
 #[test]
-fn an_answered_record_stops_no_send_before_the_answer_is_saved() {
-    let t = phone(Preset::BookOrbit);
-    t.kindle("a.epub", 0);
-    t.queue(0);
-    assert_eq!(pulled(&t, &t.book), Some(false));
-    let config = lock(&t.config).clone();
-    let seen = Seen::of(&t.service.offers(&config)[0].1);
-    t.service.send(Job::Settled { book: "a".into(), seen });
-    // The book is closed, and `books/a.json` doesn't have the answer yet.
-    t.flush();
-    assert_eq!(lock(&t.fake.records)["a.epub"].device_id, "KINDLE");
+fn an_answered_record_stops_no_send_unless_the_reader_went_there() {
+    for (taken, device) in [(false, "KINDLE"), (true, "OTHER")] {
+        let t = phone(Preset::BookOrbit);
+        t.kindle("a.epub", 0);
+        t.queue(0);
+        assert_eq!(pulled(&t, &t.book), Some(false));
+        let config = lock(&t.config).clone();
+        let seen = Seen::of(&t.service.offers(&config)[0].1);
+        t.service.send(Job::Settled { book: "a".into(), seen, taken });
+        // The book is closed, and `books/a.json` doesn't have the answer yet.
+        t.flush();
+        assert_eq!(lock(&t.fake.records)["a.epub"].device_id, device, "taken: {taken}");
+        assert!(t.state().pending.is_empty() && t.state().details.is_empty(), "taken: {taken}");
+    }
 }
 
 #[test]
@@ -230,7 +233,7 @@ fn ten_changed_books_are_found_in_one_round_and_kept_for_offline() {
     assert_eq!(pulled(&t, &b0), Some(false));
     let config = lock(&t.config).clone();
     let seen = Seen::of(&t.service.offers(&config)[0].1);
-    t.service.send(Job::Settled { book: "b0".into(), seen });
+    t.service.send(Job::Settled { book: "b0".into(), seen, taken: false });
     t.service.wait_idle();
     *lock(&t.fake.error) = None;
     t.service.end_backoff();

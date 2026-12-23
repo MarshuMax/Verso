@@ -220,7 +220,8 @@ pub enum Job {
     Reconnected,
     /// The reader took, declined or read past the record `seen` of the book
     /// with this id: it isn't offered again. `BookState::sync_seen` keeps it.
-    Settled { book: String, seen: Seen },
+    /// `taken`: they went to it, so a page still to send is older.
+    Settled { book: String, seen: Seen, taken: bool },
     /// *Send highlights* was turned on (after the setting is saved):
     /// highlights from before go with the next sends.
     HighlightsOn,
@@ -1111,7 +1112,7 @@ impl Worker {
         match job {
             Job::Annotated { ref book } => return self.annotated(book),
             Job::HighlightsOn => return self.highlights_on(),
-            Job::Settled { book, seen } => return self.settle(book, seen),
+            Job::Settled { book, seen, taken } => return self.settle(book, seen, taken),
             Job::Reconnected => return self.reconnected(),
             // Before the Off, login and state gates.
             Job::SignIn { sleeps } => {

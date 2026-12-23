@@ -297,6 +297,7 @@ impl Session {
 
     /// The target goes back to the page announced last.
     pub(super) fn target_announced(&mut self) {
+        self.reread_start = false;
         self.stepping = false;
         self.not_forward();
         if let Some((_, page, part)) = self.announced.filter(|(generation, ..)| *generation == self.cache.generation) {

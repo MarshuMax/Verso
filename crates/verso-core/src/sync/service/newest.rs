@@ -239,8 +239,8 @@ impl Worker {
         }
     }
 
-    /// The reader answered `seen`.
-    pub(super) fn settle(&mut self, id: String, seen: Seen) {
+    /// The reader answered `seen`; `taken` by going there.
+    pub(super) fn settle(&mut self, id: String, seen: Seen, taken: bool) {
         if !self.hooks.newest || !self.loaded() {
             return;
         }
@@ -248,6 +248,12 @@ impl Worker {
         let answered = self.state.refused.get(&id).is_some_and(|kept| !self.unanswered(&id, kept, None));
         if answered {
             self.state.refused.remove(&id);
+        }
+        let outdated = taken && self.state.pending.remove(&id).is_some();
+        if outdated {
+            self.state.details.remove(&id);
+        }
+        if answered || outdated {
             self.save();
         }
     }

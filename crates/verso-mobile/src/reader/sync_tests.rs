@@ -4,7 +4,11 @@
 
 use std::time::{Duration, Instant};
 
+use verso_core::document::Position;
 use verso_core::net::test_server::{Gate, Reply as Serve, Request, Server};
+
+use verso_core::sync::service::{Book, Job as SyncJob};
+use verso_core::sync::{Details, Local};
 
 use super::sync::SyncState;
 use super::tests::*;
@@ -15,6 +19,7 @@ use crate::credentials::tests::{FakeCipher, next_event};
 use crate::sync::{ProgressSync, SyncChange, SyncEvent, SyncServer};
 
 const BOOK: &str = "reader.epub";
+const PDF: &str = "text.pdf";
 
 struct World {
     /// Before the shelf: the service's thread may wait for the gate.
@@ -49,7 +54,7 @@ fn world(server: SyncServer, auto: bool) -> World {
         }
         Serve::Ok(kept.lock_unpoisoned().clone().unwrap_or_else(|| "{}".into()).into())
     });
-    let shelf = Shelf::new(&[BOOK]);
+    let shelf = Shelf::new(&[BOOK, PDF]);
     let mut settings = shelf.app.settings().unwrap();
     settings.sync_auto = auto;
     shelf.app.update_settings(settings).unwrap();
@@ -238,13 +243,23 @@ fn an_offer_goes_once_answered_and_comes_back_when_only_left() {
     let stay: Answer = |session, _| assert!(session.dismiss_sync_offer().unwrap());
     let turn: Answer = |session, page| drop(turned(session, page));
     let leave: Answer = |_, _| ();
-    for (case, answer, answered) in
-        [("go there", accept, true), ("stay", stay, true), ("turn", turn, true), ("leave", leave, false)]
-    {
+    // `sent`: a page read here before still goes. Not over the place gone to.
+    for (case, answer, answered, sent) in [
+        ("go there", accept, true, false),
+        ("stay", stay, true, true),
+        ("turn", turn, true, true),
+        ("leave", leave, false, false),
+    ] {
         let world = world(SyncServer::BookOrbit, false);
         let (session, page, gate) = world.opened();
         world.answers(&gate);
         assert_eq!(told(&session).map(|offer| offer.form), Some(SyncOfferForm::Card));
+        let id = session.book_id();
+        let path = world.shelf.dir.path().join("files/books").join(BOOK);
+        let book = Book { id, path, seen: None, last_read: 0, details: Details::default() };
+        let at = verso_core::clock::unix_now();
+        let local = Local { position: Position("/body/earlier".into()), progress: 100, at };
+        world.shelf.app.store.sync().send(SyncJob::Queue { book, local });
         answer(&session, page.page);
         if answered {
             settled(&session);
@@ -253,6 +268,7 @@ fn an_offer_goes_once_answered_and_comes_back_when_only_left() {
         session.close_book().unwrap();
         closed(&session);
         assert_eq!(world.shelf.saved(&session).is_some_and(|saved| saved.sync_seen.is_some()), answered, "{case}");
+        assert_eq!(world.asked().contains(&"PUT".to_owned()), sent, "{case}");
     }
 }
 
@@ -314,6 +330,16 @@ fn a_reconnect_checks_the_open_book_before_it_sends() {
     world.shelf.app.set_network_link(NetworkLink::Off).unwrap();
     world.shelf.app.set_network_link(NetworkLink::Connected).unwrap();
     assert_eq!(world.asked().last().map(String::as_str), Some("PUT"));
+
+    // The finish page saves as the app's leaving does, then closes over the
+    // same page.
+    settled(&session);
+    assert!(flushed(&session));
+    session.foreground(false).unwrap();
+    *world.record.lock_unpoisoned() = record(0.8, verso_core::clock::unix_now() + 2);
+    world.shelf.app.set_network_link(NetworkLink::Off).unwrap();
+    world.shelf.app.set_network_link(NetworkLink::Connected).unwrap();
+    assert!(told(&session).is_some());
 }
 
 #[test]
@@ -403,17 +429,86 @@ fn an_earlier_but_newer_position_is_offered_and_its_move_has_a_way_back() {
 
 #[test]
 fn a_turn_while_the_answer_is_on_its_way_is_a_pill_and_never_moves() {
-    let world = world(SyncServer::BookOrbit, true);
-    let (session, first, gate) = world.opened();
-    let second = turned(&session, first.page);
+    // The answer comes after the turned page is shown, or while it slides in;
+    // then the page is shown, or the turn is taken back.
+    for (sliding, back) in [(false, false), (true, false), (true, true)] {
+        let case = format!("sliding: {sliding}, taken back: {back}");
+        let world = world(SyncServer::BookOrbit, true);
+        let (session, first, gate) = world.opened();
+        assert!(session.turn(true).unwrap());
+        let second = page_shown(&session, first.page + 1);
+        if !sliding {
+            assert!(present(&session, &second));
+        }
+        world.answers(&gate);
+        if sliding {
+            assert_eq!(last_told(&settled(&session)), None, "{case}: nobody would see it");
+        }
+        if back {
+            assert!(session.turn(false).unwrap());
+        } else if sliding {
+            assert!(present(&session, &second));
+        }
+        let offer = told(&session).expect("a late pill");
+        assert_eq!(offer.form, SyncOfferForm::Pill, "{case}");
+        let shown = session.state.lock_unpoisoned().shown.as_ref().map(|page| page.number as u32);
+        assert_eq!(shown, Some(if back { first.page } else { second.page }), "{case}: moved");
+        assert!(!world.seen(&session), "{case}");
+    }
+}
+
+#[test]
+fn a_new_layout_answers_nothing_and_is_no_reading() {
+    for name in [BOOK, PDF] {
+        let world = world(SyncServer::BookOrbit, false);
+        let session = world.shelf.open(name);
+        let (_, page) = laid_out(&session);
+        assert!(present(&session, &page));
+        assert_eq!(told(&session).map(|offer| offer.form), Some(SyncOfferForm::Card), "{name}");
+        sync(&session, SyncState::read_an_hour_ago);
+        let read_at = sync(&session, |s| s.read_at);
+        session.resize(ReaderScreen { width: 600, height: 400, dpi: 160, header_outside: false }).unwrap();
+        let (_, page) = laid_out(&session);
+        assert!(present(&session, &page));
+        settled(&session);
+        assert!(sync(&session, |s| s.told.is_some()), "{name}: the offer went");
+        assert_eq!(sync(&session, |s| s.read_at), read_at, "{name}");
+        assert!(!world.seen(&session), "{name}");
+    }
+}
+
+#[test]
+fn a_login_that_appears_checks_the_open_book_at_once() {
+    let world = world(SyncServer::BookOrbit, false);
+    world.changed(world.sync.set_on(false));
+    let session = world.shelf.open(BOOK);
+    let (_, page) = laid_out(&session);
+    assert!(present(&session, &page));
+    world.changed(world.sync.set_on(true));
+    assert!(told(&session).is_some());
+}
+
+#[test]
+fn an_offer_found_again_stays_ready_and_a_return_decides_it_anew() {
+    let world = world(SyncServer::BookOrbit, false);
+    let at = verso_core::clock::unix_now();
+    // With a position, whose page only the book thread knows.
+    *world.record.lock_unpoisoned() = Some(format!(
+        r#"{{"progress": "/body/DocFragment[9]/body/p[1]", "percentage": 0.5, "device": "Kindle", "device_id": "OTHER", "timestamp": {at}}}"#
+    ));
+    let (session, _, gate) = world.opened();
+    session.touched().unwrap();
     world.answers(&gate);
-    let offer = told(&session).expect("a late pill");
-    assert_eq!(offer.form, SyncOfferForm::Pill);
-    assert_eq!(
-        session.state.lock_unpoisoned().shown.as_ref().map(|page| page.number),
-        Some(second.page as usize),
-        "the automatic move did not pull the reader away from the turn"
-    );
+    assert_eq!(told(&session).map(|offer| offer.form), Some(SyncOfferForm::Pill));
+    assert!(flushed(&session));
+    session.foreground(true).unwrap();
+    world.idle();
+    assert_eq!(told(&session).map(|offer| offer.form), Some(SyncOfferForm::Card));
+    world.shelf.app.set_network_link(NetworkLink::Off).unwrap();
+    world.shelf.app.set_network_link(NetworkLink::Connected).unwrap();
+    world.idle();
+    session.drain().unwrap();
+    assert!(session.accept_sync_offer().unwrap());
 }
 
 #[test]
