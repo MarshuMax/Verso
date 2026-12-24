@@ -2,7 +2,15 @@
 //! Hand-written: the interface is small. See that header for what each
 //! function does. Use crengine from one thread at a time.
 
-use std::os::raw::{c_char, c_int, c_longlong};
+use std::os::raw::{c_char, c_int, c_longlong, c_void};
+
+// `verso_cre_set_progress_callback` stages.
+pub const VERSO_CRE_PROGRESS_LOAD: c_int = 0;
+pub const VERSO_CRE_PROGRESS_STYLES: c_int = 1;
+pub const VERSO_CRE_PROGRESS_FORMAT: c_int = 2;
+pub const VERSO_CRE_PROGRESS_CACHE: c_int = 3;
+
+pub type VersoCreProgressFn = Option<extern "C" fn(stage: c_int, percent: c_int, user_data: *mut c_void)>;
 
 // `verso_cre_selection_text` fields.
 pub const VERSO_CRE_SELECTION_START: c_int = 0;
@@ -201,6 +209,7 @@ unsafe extern "C" {
         len: c_int,
     ) -> c_int;
     pub fn verso_cre_set_logger(logger: extern "C" fn(*const c_char));
+    pub fn verso_cre_set_progress_callback(doc: *mut VersoCreDoc, fn_: VersoCreProgressFn, user_data: *mut c_void);
     pub fn verso_cre_init(hyph_dir: *const c_char, cache_dir: *const c_char, cache_max_bytes: c_int) -> c_int;
     pub fn verso_cre_hyphenate(lang: *const c_char, word: *const c_char, buf: *mut c_char, len: c_int) -> c_int;
     pub fn verso_cre_cache_reload() -> c_int;
@@ -1897,5 +1906,116 @@ mod tests {
         assert_eq!(&buf[..n as usize], b"Noto Serif Thai|Padauk");
         let hash_after = unsafe { verso_cre_font_list_hash() };
         assert_ne!(hash_before, hash_after, "fallback list must fold into font list hash");
+    }
+
+    #[test]
+    fn progress_callback_fires_on_load_and_render_and_stops_when_cleared() {
+        let _guard = CRE_LOCK.lock().unwrap();
+        init_cre();
+
+        extern "C" fn record(stage: c_int, percent: c_int, user_data: *mut c_void) {
+            let log = unsafe { &mut *(user_data as *mut Vec<(c_int, c_int)>) };
+            log.push((stage, percent));
+        }
+
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let path = root.join("crates/verso/tests/fixtures/page-list.epub");
+        let css = root.join("third_party/crengine/cr3gui/data/epub.css");
+        let cpath = CString::new(path.to_str().unwrap()).unwrap();
+        let ccss = CString::new(css.to_str().unwrap()).unwrap();
+
+        let mut events: Vec<(c_int, c_int)> = Vec::new();
+        unsafe {
+            let doc = verso_cre_new(600, 800, 150);
+            assert!(!doc.is_null());
+            assert_eq!(verso_cre_set_stylesheet_file(doc, ccss.as_ptr()), 0);
+            verso_cre_set_progress_callback(doc, Some(record), (&raw mut events).cast());
+            assert_eq!(verso_cre_load(doc, cpath.as_ptr(), std::ptr::null()), 0);
+            verso_cre_render(doc);
+            let count_after_open = events.len();
+            assert!(count_after_open > 0, "expected progress callbacks during load/render");
+            assert!(
+                events.iter().all(|&(s, p)| (0..=3).contains(&s) && (0..=100).contains(&p)),
+                "unexpected callback values: {events:?}"
+            );
+            verso_cre_set_progress_callback(doc, None, std::ptr::null_mut());
+            verso_cre_render(doc);
+            assert_eq!(events.len(), count_after_open, "clearing callback must stop further reports");
+            verso_cre_free(doc);
+        }
+    }
+
+    #[test]
+    fn weight_and_contrast_visibly_thicken_and_darken_single_weight_font() {
+        let _guard = CRE_LOCK.lock().unwrap();
+        init_cre();
+
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let css = root.join("third_party/crengine/cr3gui/data/epub.css");
+        let ccss = CString::new(css.to_str().unwrap()).unwrap();
+        let face = CString::new("Literata").unwrap();
+        let html = concat!(
+            r#"<?xml version="1.0" encoding="utf-8"?>"#,
+            r#"<html xmlns="http://www.w3.org/1999/xhtml"><body>"#,
+            r#"<p>The quick brown fox jumps over the lazy dog. Reading on e-ink should stay crisp and clear.</p>"#,
+            r#"</body></html>"#,
+        );
+        let dir = std::env::temp_dir();
+        let cdir = CString::new(dir.to_str().unwrap()).unwrap();
+        let cname = CString::new("weight-contrast.xhtml").unwrap();
+        let clang = CString::new("en").unwrap();
+
+        let (w, h) = (360, 240);
+        let draw_ink = |weight: c_int, gamma_index: c_int| -> u64 {
+            let mut buf = vec![255u8; (w * h) as usize];
+            unsafe {
+                let doc = verso_cre_new(w, h, 150);
+                assert!(!doc.is_null());
+                assert_eq!(verso_cre_set_stylesheet_file(doc, ccss.as_ptr()), 0);
+                let typo = VersoCreTypography {
+                    face: face.as_ptr(),
+                    px: 28,
+                    line_spacing: 120,
+                    margin: 16,
+                    top: 16,
+                    bottom: 16,
+                    alignment: 1,
+                    publisher: 0,
+                    weight,
+                    two_pages: 0,
+                    gamma_index,
+                    word_spacing: 100,
+                    paragraphs: 0,
+                    paragraph_spacing: 50,
+                    hyphenate: 0,
+                    book_styles: 1,
+                    book_margins: 1,
+                    book_line_spacing: 1,
+                    text_to_footer: 0,
+                };
+                assert_eq!(verso_cre_typography(doc, &typo), 0);
+                assert_eq!(
+                    verso_cre_load_html(
+                        doc,
+                        html.as_ptr().cast(),
+                        html.len() as c_int,
+                        cdir.as_ptr(),
+                        cname.as_ptr(),
+                        clang.as_ptr(),
+                    ),
+                    0
+                );
+                verso_cre_render(doc);
+                assert_eq!(verso_cre_draw(doc, buf.as_mut_ptr(), w, h, w, 0), 0);
+                verso_cre_free(doc);
+            }
+            buf.iter().map(|&p| (255 - p) as u64).sum()
+        };
+
+        let regular = draw_ink(400, 15);
+        let heavier = draw_ink(650, 15);
+        let darker = draw_ink(400, 25);
+        assert!(heavier > regular, "synthetic weight 650 ({heavier}) must put down more ink than 400 ({regular})");
+        assert!(darker > regular, "contrast gamma 25 ({darker}) must be darker than gamma 15 ({regular})");
     }
 }

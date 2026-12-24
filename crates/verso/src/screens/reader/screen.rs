@@ -322,8 +322,9 @@ impl Screen for Reader {
             Overlay::Lookup(lookup) => lookup.deadline(),
             _ => None,
         };
-        let opening_dots =
-            (self.shown.is_none() && self.error.is_none()).then(|| self.opening_dots.deadline()).flatten();
+        let opening_dots = (self.shown.is_none() && self.error.is_none() && self.open_progress.is_none())
+            .then(|| self.opening_dots.deadline())
+            .flatten();
         [
             self.layout.due(),
             match self.layout.notice() {
@@ -382,11 +383,11 @@ impl Screen for Reader {
                 cx.refresh(self.screen, RefreshMode::Ui);
             }
         }
-        if self.shown.is_none() && self.error.is_none() {
+        if self.shown.is_none() && self.error.is_none() && self.open_progress.is_none() {
             if self.opening_dots.on_tick(cx.now) {
                 cx.redraw();
             }
-        } else {
+        } else if self.shown.is_some() || self.error.is_some() {
             self.opening_dots.stop();
         }
         if self.dictionary_prepare_at.is_some_and(|t| cx.now >= t) {

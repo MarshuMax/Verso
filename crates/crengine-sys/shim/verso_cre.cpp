@@ -32,8 +32,34 @@
 // Kana voicing marks make another syllable (か, が), so kana match exactly.
 enum class SearchMarks { Ignore, Exact, Prefix };
 
+class VersoProgressCallback : public LVDocViewCallback {
+public:
+    VersoCreProgressFn fn = nullptr;
+    void *user_data = nullptr;
+
+    void emit(int stage, int percent) {
+        if (!fn)
+            return;
+        if (percent < 0)
+            percent = 0;
+        else if (percent > 100)
+            percent = 100;
+        fn(stage, percent, user_data);
+    }
+
+    void OnLoadFileProgress(int percent) override { emit(VERSO_CRE_PROGRESS_LOAD, percent); }
+    void OnLoadFileEnd() override { emit(VERSO_CRE_PROGRESS_LOAD, 100); }
+    void OnNodeStylesUpdateProgress(int percent) override { emit(VERSO_CRE_PROGRESS_STYLES, percent); }
+    void OnNodeStylesUpdateEnd() override { emit(VERSO_CRE_PROGRESS_STYLES, 100); }
+    void OnFormatProgress(int percent) override { emit(VERSO_CRE_PROGRESS_FORMAT, percent); }
+    void OnFormatEnd() override { emit(VERSO_CRE_PROGRESS_FORMAT, 100); }
+    void OnSaveCacheFileProgress(int percent) override { emit(VERSO_CRE_PROGRESS_CACHE, percent); }
+    void OnSaveCacheFileEnd() override { emit(VERSO_CRE_PROGRESS_CACHE, 100); }
+};
+
 struct VersoCreDoc {
     LVDocView *view;
+    VersoProgressCallback progress_cb;
     lString8 css;
     std::vector<LVTocItem *> toc;
     // Contents entries whose pages verso_cre_toc_resolve still works out,
@@ -2029,14 +2055,25 @@ VersoCreDoc *verso_cre_new(int width, int height, int dpi) {
         verso_max_image_pixels = width * height; // caps SVGs without a target size
         VersoCreDoc *doc = new VersoCreDoc();
         doc->view = v;
+        v->setCallback(&doc->progress_cb);
         return doc;
     })
+}
+
+void verso_cre_set_progress_callback(VersoCreDoc *doc, VersoCreProgressFn fn, void *user_data) {
+    if (!doc)
+        return;
+    doc->progress_cb.fn = fn;
+    doc->progress_cb.user_data = user_data;
 }
 
 void verso_cre_free(VersoCreDoc *doc) {
     if (!doc)
         return;
     try {
+        doc->progress_cb.fn = nullptr;
+        doc->progress_cb.user_data = nullptr;
+        doc->view->setCallback(nullptr);
         doc->view->close();
         delete doc->view;
     } catch (...) {

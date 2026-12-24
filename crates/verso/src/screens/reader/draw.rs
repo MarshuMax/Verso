@@ -43,6 +43,13 @@ impl Reader {
             let width = self.screen.w - 2 * t.margin;
             let r = Rect::new(t.margin, self.screen.h / 2 - t.mm(10.0), width, t.mm(20.0));
             cx.paragraph(error, t.body, r, HAlign::Center);
+        } else if let Some(percent) = self.open_progress {
+            self.opening_dots.draw_progress(
+                cx,
+                &cx.l10n.t("reader-opening-book"),
+                percent,
+                self.screen.inset(t.margin),
+            );
         } else {
             self.opening_dots.draw_notice(cx, &cx.l10n.t("reader-opening-book"), self.screen.inset(t.margin));
         }

@@ -117,6 +117,22 @@ impl Reader {
                     cx.redraw();
                 }
             }
+            Reply::OpenProgress { generation, percent }
+                if generation == self.cache.generation && self.shown.is_none() && self.error.is_none() =>
+            {
+                let next = percent.clamp(1, 99);
+                let first_bar = self.open_progress.is_none();
+                if self.open_progress.is_none_or(|prev| next > prev) {
+                    self.open_progress = Some(next);
+                    if self.opening_notice_at.is_none() {
+                        if first_bar {
+                            cx.refresh(self.screen, RefreshMode::Ui);
+                        } else {
+                            cx.redraw();
+                        }
+                    }
+                }
+            }
             Reply::Opened {
                 generation,
                 metadata,
@@ -323,6 +339,7 @@ impl Reader {
                     if self.shown.is_none() {
                         self.error = Some(message.clone());
                         self.opening_dots.stop();
+                        self.open_progress = None;
                     }
                     self.report_error(message, cx);
                 }
@@ -342,6 +359,7 @@ impl Reader {
                 self.end_adjustment(false);
                 self.opening_notice_at = None;
                 self.opening_dots.stop();
+                self.open_progress = None;
                 self.layout = LayoutState::Idle { trying: self.layout.trying() };
                 self.pending_position = None;
                 self.jump = 0;
@@ -418,6 +436,7 @@ impl Reader {
         }
         self.opening_notice_at = None;
         self.opening_dots.stop();
+        self.open_progress = None;
         if layout_changed {
             // The latest layout asked for, in full.
             self.layout.landed(true);

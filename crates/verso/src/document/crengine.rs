@@ -396,6 +396,19 @@ impl CreEngine {
         layout: &Layout,
         typography: Option<(&Typography, &PageLayout)>,
     ) -> Result<CreDocument> {
+        self.open_with_language_progress(path, language, layout, typography, &mut |_| {})
+    }
+
+    /// [`Self::open_with_language`], forwarding monotonic progress (`1..=99`)
+    /// from crengine's load, style, format and cache stages to `on_progress`.
+    pub fn open_with_language_progress(
+        &self,
+        path: &Path,
+        language: &str,
+        layout: &Layout,
+        typography: Option<(&Typography, &PageLayout)>,
+        on_progress: &mut dyn FnMut(u8),
+    ) -> Result<CreDocument> {
         let format = BookFormat::from_path(path);
         let markdown =
             if format == Some(BookFormat::Markdown) { Some(crate::markdown::render_file(path)?) } else { None };
@@ -452,38 +465,87 @@ impl CreEngine {
         if let Some((t, page)) = typography {
             doc.set_typography(t, self.dpi, page)?;
         }
-        let (t, cpu) = (Instant::now(), crate::perf::thread_cpu());
-        let loaded = if let Some(ref rendered) = markdown {
-            let base_dir = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or_else(|| Path::new("."));
-            let file_name = path.file_name().context("Markdown file has no filename")?;
-            let html_len = c_int::try_from(rendered.xhtml.len()).context("Markdown XHTML too large")?;
-            let c_dir = cstr(base_dir)?;
-            let c_name = CString::new(file_name.as_encoded_bytes())?;
-            let c_lang =
-                CString::new(if rendered.language.is_empty() { language } else { rendered.language.as_str() })?;
-            unsafe {
-                sys::verso_cre_load_html(
-                    raw,
-                    rendered.xhtml.as_ptr().cast(),
-                    html_len,
-                    c_dir.as_ptr(),
-                    c_name.as_ptr(),
-                    c_lang.as_ptr(),
-                )
-            }
-        } else {
-            let c_lang = CString::new(language)?;
-            unsafe { sys::verso_cre_load(raw, cstr(path)?.as_ptr(), c_lang.as_ptr()) }
-        };
-        if loaded != 0 {
-            bail!("could not open {}", path.display());
+        struct ProgressState<'a> {
+            cb: &'a mut dyn FnMut(u8),
+            max_pct: u8,
         }
-        self.set_fallback_language(&mut doc, language);
-        doc.stats.load_ms = t.elapsed().as_millis() as u32;
-        let (t, parsed_cpu) = (Instant::now(), crate::perf::thread_cpu());
-        unsafe { sys::verso_cre_render(raw) };
-        doc.stats.layout_ms = t.elapsed().as_millis() as u32;
-        doc.stats.layout_cached = unsafe { sys::verso_cre_laid_out(raw) } == 0;
+        impl ProgressState<'_> {
+            fn report(&mut self, pct: u8) {
+                let pct = pct.clamp(1, 99);
+                if pct > self.max_pct {
+                    self.max_pct = pct;
+                    (self.cb)(pct);
+                }
+            }
+        }
+        struct ProgressGuard {
+            raw: *mut sys::VersoCreDoc,
+        }
+        impl Drop for ProgressGuard {
+            fn drop(&mut self) {
+                unsafe { sys::verso_cre_set_progress_callback(self.raw, None, std::ptr::null_mut()) };
+            }
+        }
+        extern "C" fn progress_trampoline(stage: c_int, percent: c_int, user_data: *mut std::os::raw::c_void) {
+            if user_data.is_null() {
+                return;
+            }
+            // SAFETY: `ProgressGuard` clears the callback before `ProgressState`
+            // leaves scope, and crengine runs exclusively on this thread.
+            let state = unsafe { &mut *(user_data as *mut ProgressState<'_>) };
+            let p = percent.clamp(0, 100) as u32;
+            let mapped = match stage {
+                sys::VERSO_CRE_PROGRESS_LOAD => 1 + (p * 34) / 100,
+                sys::VERSO_CRE_PROGRESS_STYLES => 35 + (p * 15) / 100,
+                sys::VERSO_CRE_PROGRESS_FORMAT => 50 + (p * 46) / 100,
+                sys::VERSO_CRE_PROGRESS_CACHE => 96 + (p * 3) / 100,
+                _ => 1,
+            };
+            state.report(mapped as u8);
+        }
+
+        let (t, cpu) = (Instant::now(), crate::perf::thread_cpu());
+        let parsed_cpu = {
+            let mut progress_state = ProgressState { cb: on_progress, max_pct: 0 };
+            let state_ptr = (&raw mut progress_state).cast::<std::os::raw::c_void>();
+            unsafe { sys::verso_cre_set_progress_callback(raw, Some(progress_trampoline), state_ptr) };
+            let _progress_guard = ProgressGuard { raw };
+
+            let loaded = if let Some(ref rendered) = markdown {
+                let base_dir = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or_else(|| Path::new("."));
+                let file_name = path.file_name().context("Markdown file has no filename")?;
+                let html_len = c_int::try_from(rendered.xhtml.len()).context("Markdown XHTML too large")?;
+                let c_dir = cstr(base_dir)?;
+                let c_name = CString::new(file_name.as_encoded_bytes())?;
+                let c_lang =
+                    CString::new(if rendered.language.is_empty() { language } else { rendered.language.as_str() })?;
+                unsafe {
+                    sys::verso_cre_load_html(
+                        raw,
+                        rendered.xhtml.as_ptr().cast(),
+                        html_len,
+                        c_dir.as_ptr(),
+                        c_name.as_ptr(),
+                        c_lang.as_ptr(),
+                    )
+                }
+            } else {
+                let c_lang = CString::new(language)?;
+                unsafe { sys::verso_cre_load(raw, cstr(path)?.as_ptr(), c_lang.as_ptr()) }
+            };
+            if loaded != 0 {
+                bail!("could not open {}", path.display());
+            }
+            progress_state.report(35);
+            self.set_fallback_language(&mut doc, language);
+            doc.stats.load_ms = t.elapsed().as_millis() as u32;
+            let (t, parsed_cpu) = (Instant::now(), crate::perf::thread_cpu());
+            unsafe { sys::verso_cre_render(raw) };
+            progress_state.report(98);
+            doc.stats.layout_ms = t.elapsed().as_millis() as u32;
+            doc.stats.layout_cached = unsafe { sys::verso_cre_laid_out(raw) } == 0;
+            parsed_cpu
+        };
         let layout_cpu = crate::perf::thread_cpu().saturating_sub(parsed_cpu);
         anyhow::ensure!(doc.page_count() > 0, "book has no readable pages");
         let pages = doc.page_count();

@@ -9,8 +9,9 @@
 use std::time::{Duration, Instant};
 
 use crate::geom::Rect;
-use crate::gfx::TextStyle;
+use crate::gfx::{HAlign, TextStyle};
 use crate::platform::RefreshMode;
+use crate::ui::theme::{INK, PAPER};
 use crate::ui::widget::DrawCx;
 
 /// Wait time before the static ellipsis starts animating.
@@ -101,6 +102,54 @@ impl BusyDots {
     /// animating.
     pub fn draw_notice(&self, cx: &mut DrawCx, label: &str, rect: Rect) {
         self.draw_styled(cx, label, cx.theme.heading, rect);
+    }
+
+    /// Draws a centered `theme.heading` label over a crisp monochrome progress
+    /// bar and percentage caption inside `rect`, hinting only the bar and
+    /// percentage band with `RefreshMode::Fast` so incremental updates never
+    /// shift or flash the heading.
+    pub fn draw_progress(&self, cx: &mut DrawCx, label: &str, percent: u8, rect: Rect) {
+        if rect.is_empty() {
+            return;
+        }
+        let t = cx.theme;
+        let pct = percent.min(100);
+        let label_h = t.heading.line_height().ceil() as i32;
+        let gap_bar = t.mm(3.5);
+        let bar_w = (rect.w - 2 * t.margin).min(t.mm(58.0)).max(t.mm(28.0).min(rect.w));
+        let bar_h = t.mm(2.2).max(4);
+        let gap_pct = t.mm(2.2);
+        let pct_h = t.small.line_height().ceil() as i32;
+        let total_h = label_h + gap_bar + bar_h + gap_pct + pct_h;
+        let top = rect.y + ((rect.h - total_h) / 2).max(0);
+
+        let label_rect = Rect::new(rect.x, top, rect.w, label_h);
+        let bar_rect = Rect::new(rect.x + (rect.w - bar_w) / 2, label_rect.bottom() + gap_bar, bar_w, bar_h);
+        let pct_rect = Rect::new(rect.x, bar_rect.bottom() + gap_pct, rect.w, pct_h);
+
+        cx.line(label, t.heading, label_rect, HAlign::Center);
+
+        let radius = bar_rect.h as f32 / 2.0;
+        let stroke = t.hairline.max(1) as f32;
+        cx.canvas.fill_rounded_rect(bar_rect, radius, PAPER);
+        if pct > 0 && bar_rect.w > 0 {
+            let fill_w = ((bar_rect.w as u32 * pct as u32) / 100) as i32;
+            let fill_w = fill_w.max(bar_rect.h.min(bar_rect.w)).min(bar_rect.w);
+            cx.canvas.fill_rounded_rect(Rect { w: fill_w, ..bar_rect }, radius, INK);
+        }
+        cx.canvas.stroke_rounded_rect(bar_rect, radius, stroke, INK);
+
+        let pct_text = format!("{pct}%");
+        cx.line(&pct_text, t.small, pct_rect, HAlign::Center);
+
+        let pad = t.mm(0.5).max(2);
+        let hint_x = (bar_rect.x - pad).max(rect.x);
+        let hint_r = (bar_rect.right() + pad).min(rect.right());
+        let hint_y = (bar_rect.y - pad).max(label_rect.bottom());
+        let hint_b = (pct_rect.bottom() + pad).min(rect.bottom());
+        if hint_r > hint_x && hint_b > hint_y {
+            cx.hint(Rect::new(hint_x, hint_y, hint_r - hint_x, hint_b - hint_y), RefreshMode::Fast);
+        }
     }
 
     /// Draws a centered busy notice in `style` inside `rect`.
@@ -234,5 +283,48 @@ mod tests {
         }
         // Dots themselves actually changed between 1 dot and 2 dots.
         assert_ne!(frame1, frame2);
+    }
+
+    #[test]
+    fn draw_progress_keeps_heading_stable_and_hints_fast_only_on_bar_band() {
+        let t = Theme::for_dpi(150);
+        let screen = Rect::new(0, 0, 600, 800);
+        let area = screen.inset(t.margin);
+        let busy = BusyDots::default();
+
+        let render = |percent| {
+            let mut canvas = Canvas::new(600, 800);
+            canvas.fill(PAPER);
+            let (mut text, mut icons, mut hints) = (TextRenderer::new(), IconRenderer::default(), Vec::new());
+            busy.draw_progress(
+                &mut DrawCx::english(&mut canvas, &mut text, &mut icons, &t, &mut hints),
+                "Opening book",
+                percent,
+                area,
+            );
+            (canvas.gray_data().to_vec(), hints)
+        };
+
+        let (frame15, hints15) = render(15);
+        let (frame50, hints50) = render(50);
+        let (frame85, hints85) = render(85);
+        assert_eq!(hints15.len(), 1);
+        assert_eq!(hints15[0].mode, RefreshMode::Fast);
+        assert_eq!(hints50, hints15);
+        assert_eq!(hints85, hints15);
+
+        let band = hints15[0].rect;
+        for y in 0..800 {
+            for x in 0..600 {
+                let idx = (y * 600 + x) as usize;
+                let inside = x >= band.x && x < band.right() && y >= band.y && y < band.bottom();
+                if !inside {
+                    assert_eq!(frame15[idx], frame50[idx], "heading pixel ({x},{y}) shifted between 15% and 50%");
+                    assert_eq!(frame50[idx], frame85[idx], "heading pixel ({x},{y}) shifted between 50% and 85%");
+                }
+            }
+        }
+        assert_ne!(frame15, frame50);
+        assert_ne!(frame50, frame85);
     }
 }

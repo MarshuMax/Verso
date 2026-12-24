@@ -87,6 +87,13 @@ const CONTENTS_SLICE: Duration = Duration::from_millis(30);
 pub const OPENING_CHARS: usize = 80;
 /// Hitless progress replies are sent at most this often.
 const SEARCH_PROGRESS: Duration = Duration::from_millis(300);
+/// Delay before emitting `Reply::OpenProgress` so fast/cached opens land
+/// straight on `Reply::Opened` without intermediate progress updates.
+const OPEN_PROGRESS_DELAY: Duration = Duration::from_millis(120);
+/// Minimum percentage-point step to emit an earlier progress update.
+const OPEN_PROGRESS_MIN_DELTA: u8 = 4;
+/// Maximum interval between distinct progress updates during a slow open.
+const OPEN_PROGRESS_INTERVAL: Duration = Duration::from_millis(250);
 /// In `Command::Page`, the last part of the page, whatever its part count.
 pub const LAST_PART: usize = usize::MAX;
 
@@ -278,6 +285,11 @@ pub enum Reply {
         found: Option<(usize, u32)>,
     },
     Fonts(Vec<FontFace>),
+    /// Monotonic progress (`1..=99`) while a slow book open is under way.
+    OpenProgress {
+        generation: u64,
+        percent: u8,
+    },
     Opened {
         generation: u64,
         metadata: Metadata,
@@ -1060,15 +1072,45 @@ impl EngineLoop {
         self.close_book();
         self.prelayout.before_open(&self.engine);
         self.dimensions = (layout.width, layout.height);
+        let open_started = Instant::now();
+        let mut last_progress: Option<(Instant, u8)> = None;
+        let generation = self.generation;
+        let out = &self.out;
+        let mut emit_progress = |percent: u8| {
+            if open_started.elapsed() < OPEN_PROGRESS_DELAY {
+                return;
+            }
+            let pct = percent.clamp(1, 99);
+            let should_send = match last_progress {
+                None => true,
+                Some((sent_at, prev)) => {
+                    pct > prev
+                        && (pct.saturating_sub(prev) >= OPEN_PROGRESS_MIN_DELTA
+                            || sent_at.elapsed() >= OPEN_PROGRESS_INTERVAL)
+                }
+            };
+            if should_send {
+                last_progress = Some((Instant::now(), pct));
+                out.send(Reply::OpenProgress { generation, percent: pct });
+            }
+        };
         let format = BookFormat::from_path(&path);
         let mut book = if matches!(format, Some(BookFormat::Pdf | BookFormat::Comic)) {
             let near = pdf::parse_position(position).map_or(0, |(page, _)| page);
-            Book::Pdf(Box::new(PdfDocument::open(&path, self.dimensions, self.dpi, page, pdf, near)?))
+            let doc = PdfDocument::open(&path, self.dimensions, self.dpi, page, pdf, near)?;
+            emit_progress(80);
+            Book::Pdf(Box::new(doc))
         } else {
             if format == Some(BookFormat::Epub) {
                 crate::library::epub::refuse_drm(&path)?;
             }
-            let mut d = self.engine.open_with_language(&path, language, &layout, Some((typography, page)))?;
+            let mut d = self.engine.open_with_language_progress(
+                &path,
+                language,
+                &layout,
+                Some((typography, page)),
+                &mut emit_progress,
+            )?;
             let key = prelayout::key(&layout, typography, page, self.dpi, self.font_hash, language);
             self.prelayout.laid_out(&key, &path, d.stats.layout_ms);
             self.open_book = Some((path, layout, language.to_owned()));
@@ -1083,6 +1125,7 @@ impl EngineLoop {
             log::warn!("{e}");
             lost = true;
         }
+        emit_progress(98);
         self.pool = Some(PixelPool::new(pixel_bytes(self.dimensions, self.color)));
         self.doc = Some(book);
         Ok(lost)

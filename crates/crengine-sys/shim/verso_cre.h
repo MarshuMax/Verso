@@ -168,6 +168,17 @@ int verso_cre_search_hit(VersoCreDoc *doc, int index, int field, char *buf, int 
  * verso_cre_init. */
 void verso_cre_set_logger(void (*logger)(const char *message));
 
+enum {
+    VERSO_CRE_PROGRESS_LOAD = 0,
+    VERSO_CRE_PROGRESS_STYLES = 1,
+    VERSO_CRE_PROGRESS_FORMAT = 2,
+    VERSO_CRE_PROGRESS_CACHE = 3,
+};
+typedef void (*VersoCreProgressFn)(int stage, int percent, void *user_data);
+/* Progress updates during verso_cre_load / verso_cre_render. Pass NULL to
+ * clear. Must only be called from the thread owning `doc`. */
+void verso_cre_set_progress_callback(VersoCreDoc *doc, VersoCreProgressFn fn, void *user_data);
+
 /* Global setup, once per process. `hyph_dir` holds crengine's *.pattern
  * files (may be NULL: no hyphenation). `cache_dir` enables crengine's
  * on-disk document cache (may be NULL). Returns 0 on success. */

@@ -150,6 +150,9 @@ pub struct Reader {
     opening_notice_at: Option<Instant>,
     /// Delayed animated dots for `"Opening book…"` when opening takes 5+ seconds.
     opening_dots: BusyDots,
+    /// Monotonic opening progress (`1..=99`) reported by the book thread during
+    /// slow opens; `None` until progress arrives or once the first page shows.
+    open_progress: Option<u8>,
     selection: SelectionState,
     dictionary: Option<Rc<crate::dictionary::worker::Worker>>,
     language: BookLanguage,
@@ -517,6 +520,7 @@ impl Reader {
             opened_at: Some(now),
             opening_notice_at: Some(now + OPENING_NOTICE_DELAY),
             opening_dots: BusyDots::start(now),
+            open_progress: None,
             selection: SelectionState::default(),
             dictionary: None,
             language: BookLanguage::default(),

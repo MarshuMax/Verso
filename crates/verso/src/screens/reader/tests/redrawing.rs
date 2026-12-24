@@ -954,3 +954,93 @@ fn overlay_moves_redraw_only_when_pressed_state_changes() {
     remove_store("overlay-move-install");
     remove_store("overlay-move-remove");
 }
+
+#[test]
+fn open_progress_updates_monotonically_ignores_stale_generation_and_clears_on_first_page() {
+    let theme = Theme::for_dpi(150);
+    let (mut r, _commands) = test_reader("open-progress");
+    assert_eq!(r.open_progress, None);
+    assert!(r.opening_notice_at.is_some());
+
+    // Progress arriving during the initial grace period is stored without
+    // forcing a white flash before `opening_notice_at` fires.
+    let mut needs_redraw = false;
+    let mut forced = Vec::new();
+    let screen = r.screen;
+    r.receive(
+        Reply::OpenProgress { generation: 1, percent: 20 },
+        &mut EventCx {
+            theme: &theme,
+            screen,
+            now: Instant::now(),
+            toast: &mut None,
+            forced: &mut forced,
+            needs_redraw: &mut needs_redraw,
+            swipe: &mut None,
+            battery: None,
+            dark: false,
+            l10n: L10n::default(),
+        },
+    );
+    assert_eq!(r.open_progress, Some(20));
+    assert!(!needs_redraw && forced.is_empty());
+
+    // Once the grace period ends, a higher percentage redraws cleanly (no
+    // forced full-screen Ui refresh since the bar is already active), while
+    // lower percentages and stale generations are ignored.
+    r.opening_notice_at = None;
+    for (generation, percent, expected_pct, expect_redraw) in
+        [(0, 80, Some(20), false), (1, 15, Some(20), false), (1, 55, Some(55), true)]
+    {
+        needs_redraw = false;
+        forced.clear();
+        r.receive(
+            Reply::OpenProgress { generation, percent },
+            &mut EventCx {
+                theme: &theme,
+                screen,
+                now: Instant::now(),
+                toast: &mut None,
+                forced: &mut forced,
+                needs_redraw: &mut needs_redraw,
+                swipe: &mut None,
+                battery: None,
+                dark: false,
+                l10n: L10n::default(),
+            },
+        );
+        assert_eq!(r.open_progress, expected_pct);
+        assert_eq!(needs_redraw, expect_redraw);
+        assert!(forced.is_empty(), "incremental bar updates rely on FrameDiff + Fast hint");
+    }
+
+    // First progress arriving *after* the static notice was already shown
+    // refreshes the screen once with RefreshMode::Ui so the heading transitions
+    // cleanly without ghosting.
+    r.open_progress = None;
+    forced.clear();
+    needs_redraw = false;
+    r.receive(
+        Reply::OpenProgress { generation: 1, percent: 30 },
+        &mut EventCx {
+            theme: &theme,
+            screen,
+            now: Instant::now(),
+            toast: &mut None,
+            forced: &mut forced,
+            needs_redraw: &mut needs_redraw,
+            swipe: &mut None,
+            battery: None,
+            dark: false,
+            l10n: L10n::default(),
+        },
+    );
+    assert_eq!(r.open_progress, Some(30));
+    assert_eq!(forced, vec![crate::platform::Update { rect: screen, mode: RefreshMode::Ui }]);
+
+    // Displaying the first page clears open_progress.
+    r.pages = 5;
+    test_cx(&theme, |cx| r.receive(Reply::Page(test_page(1, 0)), cx));
+    assert_eq!(r.open_progress, None);
+    remove_store("open-progress");
+}

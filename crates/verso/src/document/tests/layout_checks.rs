@@ -66,8 +66,8 @@ pub(super) fn preview_protocol_checks(engine: CreEngine, paths: Paths, layout: &
     write_sections_epub(&single, &[chapter(0, 240)]);
     let worker =
         Worker::with_engine(engine, paths, 300, crate::gfx::ColorMode::Gray8, crate::platform::Waker::new(|| {}));
-    // Replies up to the first that `last` accepts (Fonts and TextMap left
-    // out).
+    // Replies up to the first that `last` accepts (Fonts, TextMap and
+    // intermediate OpenProgress left out).
     let until = |last: &dyn Fn(&Reply) -> bool| {
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
         let mut got = Vec::new();
@@ -80,6 +80,9 @@ pub(super) fn preview_protocol_checks(engine: CreEngine, paths: Paths, layout: &
                         return got;
                     }
                     Reply::Fonts(_) | Reply::TextMap { .. } => {}
+                    Reply::OpenProgress { percent, .. } => {
+                        assert!((1..=99).contains(&percent), "open progress out of range: {percent}");
+                    }
                     reply => got.push(reply),
                 }
             }
