@@ -591,11 +591,15 @@ mod tests {
         draw(&mut s, &t, PW);
         assert_eq!(summary(&store), "6 tiles");
         assert!(!s.shown_names().iter().any(|n| n == "Bluetooth") && !s.tiles.more().contains(&Tile::Bluetooth));
+        assert!(!s.tiles.shown().contains(&Tile::PageAnimation), "no animating display, not shown");
         assert!(!s.tiles.more().contains(&Tile::PageAnimation), "no animating display, no tile");
         assert!(!s.tiles.more().contains(&Tile::SwapPageButtons), "no page buttons, no tile");
         assert!(!s.tiles.more().contains(&Tile::Sync), "sync Off, no tile");
         let s2 = DrawerScreen::new(&t, PW, store.clone().with_page_animation(true).with_page_buttons(true));
-        assert!(s2.tiles.more().contains(&Tile::PageAnimation) && s2.tiles.more().contains(&Tile::SwapPageButtons));
+        assert!(
+            s2.tiles.shown().contains(&Tile::PageAnimation) && s2.tiles.more().contains(&Tile::SwapPageButtons),
+            "page animation is shown by default on animating displays"
+        );
         store.update_settings(|s| s.progress_sync.on = true).unwrap();
         super::super::screen::tests::settle(&mut s, &t, PW);
         assert!(s.tiles.more().contains(&Tile::Sync), "listed once sync is on");
