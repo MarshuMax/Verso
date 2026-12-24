@@ -1507,6 +1507,25 @@ mod tests {
     }
 
     #[test]
+    fn chinese_text_and_cjk_punctuation_shape_without_missing_glyphs() {
+        let noto_dir = Path::new("/usr/share/fonts/opentype/noto");
+        if !noto_dir.join("NotoSansCJK-Regular.ttc").is_file() {
+            return;
+        }
+        let mut t = TextRenderer::with_script_dirs(vec![noto_dir.to_path_buf()]);
+        let sample = "正在打开书籍：翻页动画（开启）、字重与字深。";
+        let buffer = t.shape(sample, STYLE, None, 0, HAlign::Left);
+        let mut count = 0;
+        for run in buffer.layout_runs() {
+            for glyph in run.glyphs {
+                assert_ne!(glyph.glyph_id, 0, "missing glyph in Chinese sample at byte {}", glyph.start);
+                count += 1;
+            }
+        }
+        assert!(count >= 20, "expected full Chinese glyphs, got {count}");
+    }
+
+    #[test]
     fn wrapped_rtl_preserves_paragraph_bidi_direction() {
         let mut t = TextRenderer::new();
         let text = "كتاب عنوانه: Hello world!";

@@ -108,11 +108,18 @@ pub fn locale(code: &str) -> L10n {
     if trimmed.is_empty() {
         return L10n::english();
     }
-    if let Some(&exact) = all.iter().find(|l| l.code().eq_ignore_ascii_case(trimmed)) {
+    let normalized = trimmed.replace('_', "-");
+    if let Some(&exact) = all.iter().find(|l| l.code().eq_ignore_ascii_case(&normalized)) {
         return exact;
     }
-    let base = trimmed.split(['-', '_']).next().unwrap_or(trimmed);
-    all.iter().find(|l| l.code().eq_ignore_ascii_case(base)).copied().unwrap_or_else(L10n::english)
+    let base = normalized.split('-').next().unwrap_or(&normalized);
+    if let Some(&exact_base) = all.iter().find(|l| l.code().eq_ignore_ascii_case(base)) {
+        return exact_base;
+    }
+    all.iter()
+        .find(|l| l.code().split('-').next().is_some_and(|b| b.eq_ignore_ascii_case(base)))
+        .copied()
+        .unwrap_or_else(L10n::english)
 }
 
 /// Normalizes a saved language code to a supported locale code or `"en"`.
@@ -333,7 +340,13 @@ mod tests {
         assert_eq!(ru.name(), "Русский");
         assert_eq!(locale("xx").code(), "en");
         assert_eq!(locale("ru-RU").code(), "ru");
+        assert_eq!(locale("zh-CN").code(), "zh-CN");
+        assert_eq!(locale("zh-CN").name(), "简体中文");
+        assert_eq!(locale("zh_CN").code(), "zh-CN");
+        assert_eq!(locale("zh").code(), "zh-CN");
+        assert_eq!(locale("zh-Hans").code(), "zh-CN");
         assert_eq!(normalize_code("ru"), "ru");
+        assert_eq!(normalize_code("zh"), "zh-CN");
         assert_eq!(normalize_code("unknown"), "en");
         for &l in all {
             assert_eq!(l.name(), l.t("locale-name"), "{}: build.rs name differs from the message", l.code());

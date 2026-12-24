@@ -259,6 +259,7 @@ fn device() -> DevicePaths {
             repo.join("assets/fonts"),
             repo.join("assets/fonts/sim-scripts"),
             repo.join("assets/font-packs/scripts"),
+            "/usr/share/fonts/opentype/noto".into(),
             "/usr/share/fonts/liberation-serif-fonts".into(),
             "/usr/share/fonts/liberation-mono-fonts".into(),
         ],

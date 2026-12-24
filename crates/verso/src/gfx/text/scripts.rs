@@ -33,6 +33,7 @@ fn file_groups(script: Script) -> &'static [&'static [&'static str]] {
         Script::Han => &[
             &["STHeitiMedium.ttf", "STHeitiBold.ttf"],
             &["TBGothicMed_213.ttf", "TBGothicBold_213.ttf"],
+            &["NotoSansCJK-Regular.ttc", "NotoSansCJK-Bold.ttc"],
             &["NotoSansCJKsc-Regular.otf"],
             &["NotoSansCJKjp-Regular.otf"],
         ],
@@ -53,13 +54,20 @@ fn file_groups(script: Script) -> &'static [&'static [&'static str]] {
 }
 
 /// Families for characters of no script (symbols, punctuation): Inter, then
-/// the symbol fonts `ensure_for_text` loads when a symbol is shaped.
-pub const COMMON_FALLBACK: &[&str] = &["Inter", "Code2000", "Noto Sans Symbols 2"];
+/// the symbol fonts `ensure_for_text` loads when a symbol is shaped, then CJK
+/// fonts for full-width CJK punctuation (`，`, `。`, `：`, `（`, `）`, `「`, `」`).
+pub const COMMON_FALLBACK: &[&str] = &["Inter", "Code2000", "Noto Sans Symbols 2", "STHeiti", "Noto Sans CJK SC"];
 
 /// Arrows, technical and geometric shapes, dingbats and other symbol blocks,
 /// and supplemental punctuation: what Inter and Literata mostly lack.
 fn is_symbol(ch: char) -> bool {
     matches!(ch, '\u{2190}'..='\u{2BFF}' | '\u{2E00}'..='\u{2E7F}')
+}
+
+/// CJK symbols, punctuation and full-width forms (`Script::Common` in Unicode)
+/// that need a Han font when no Han character precedes them.
+fn is_cjk_punctuation(ch: char) -> bool {
+    matches!(ch, '\u{3000}'..='\u{303F}' | '\u{FF00}'..='\u{FFEF}')
 }
 
 /// Family names `cosmic-text`'s `Fallback::script_fallback` tries for `script`.
@@ -233,6 +241,7 @@ pub fn ensure_for_text(
         }
         let script = match ch.script() {
             Script::Common if is_symbol(ch) => Script::Common,
+            Script::Common if is_cjk_punctuation(ch) => Script::Han,
             Script::Latin | Script::Common | Script::Inherited | Script::Cyrillic | Script::Greek => continue,
             script => script,
         };
