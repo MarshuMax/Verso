@@ -30,7 +30,10 @@ mod sync_pill;
 use crate::document::{
     FontFace, Link, Metadata, PageMap, PageNumbering, Position, SelectionQuery, TocEntry, Typography,
     pdf::{self, PdfView},
-    thread::{Command, ImageRequest, LAST_PART, LinkRequest, Page, PanelRequest, Reply, SelectionRequest, Worker},
+    thread::{
+        Command, ImageRequest, LAST_PART, LinkRequest, Page, PanelRequest, RecapRequest, Reply, SelectionRequest,
+        Worker,
+    },
 };
 use crate::geom::Rect;
 use crate::gfx::{HAlign, Icon};
@@ -209,6 +212,9 @@ pub struct Reader {
     /// A long-press on a comic waiting for the panel under it.
     panel_pending: Option<PanelRequest>,
     next_panel: u64,
+    /// An AI Recap request waiting for anti-spoiler context from `verso-book`.
+    recap_pending: Option<RecapRequest>,
+    next_recap: u64,
     /// The current touch was a comic long-press: its lift is spent.
     panel_touch: bool,
     /// A long-press on a comic page without panels switched to Grid from
@@ -555,6 +561,8 @@ impl Reader {
             image_touch: false,
             panel_pending: None,
             next_panel: 0,
+            recap_pending: None,
+            next_recap: 0,
             panel_touch: false,
             grid_return: None,
             reading_mark: reading_mark::ReadingMarkState::default(),

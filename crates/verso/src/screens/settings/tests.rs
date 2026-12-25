@@ -185,6 +185,22 @@ fn every_page_fits_every_screen() {
                 assert!(translate.row_ids().contains(&"transfer"));
                 errors.extend(translate.fit_errors(&t, screen));
             }
+            for configured in [false, true] {
+                store
+                    .update_settings(|s| {
+                        if configured {
+                            s.ai_base_url = "https://cliproxy.example.org/v1".into();
+                            s.ai_api_key = "sk-test-1234567890abcdef".into();
+                            s.ai_model = "gemini-2.5-flash".into();
+                        } else {
+                            s.ai_base_url.clear();
+                            s.ai_api_key.clear();
+                            s.ai_model.clear();
+                        }
+                    })
+                    .unwrap();
+                errors.extend(fit(&t, screen, &store, ai::AiPage::new(screen, env.clone())));
+            }
         }
     }
     // DisplayPage with auto-rotate also fits 6" and 7" Oasis screens (300 dpi;
@@ -279,6 +295,7 @@ fn every_page_opens_from_its_row_and_back_returns() {
     opens(&mut interface, "keyboard", PageId::KeyboardLayouts, &t, screen);
     let mut lookup = SettingsPage::new(&t, screen, store.clone(), lookup::LookupPage::new(env.clone()));
     opens(&mut lookup, "translate", PageId::Translate, &t, screen);
+    opens(&mut lookup, "ai", PageId::AiCompanion, &t, screen);
     let mut help = SettingsPage::new(&t, screen, store.clone(), help::HelpPage::new(env.clone()));
     opens(&mut help, "about", PageId::About, &t, screen);
     draw(&mut help, &t, screen);

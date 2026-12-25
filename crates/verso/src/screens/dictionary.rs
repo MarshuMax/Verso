@@ -8,6 +8,7 @@
 //! dictionary picker, `size_row.rs` the text size controls, `passage_bar.rs`
 //! the bar beside a passage and `style_picker.rs` the highlight style picker
 //! both open on a long-press on Highlight.
+mod ai;
 mod content;
 mod draw;
 mod input;
@@ -97,7 +98,9 @@ pub struct Lookup {
     revision: u64,
     tabs: Tabs,
     /// The page each tab showed when it was last left.
-    tab_pages: [usize; 3],
+    tab_pages: [usize; Tab::COUNT],
+    /// Dedicated anti-spoiler Recap mode (hides tab bar and selection actions).
+    recap_mode: bool,
     picker: Option<DictionaryPicker>,
     chooser: Option<(Choosing, Chooser)>,
     /// What the body lists instead of text, paged by `pager`: Wikipedia's
@@ -267,7 +270,8 @@ impl Lookup {
             sets: vec![],
             revision,
             tabs,
-            tab_pages: [0; 3],
+            tab_pages: [0; Tab::COUNT],
+            recap_mode: false,
             picker: None,
             chooser: None,
             list: None,
@@ -333,6 +337,34 @@ impl Lookup {
         lookup.tabs.ask(&lookup.query);
         lookup.place(t);
         lookup
+    }
+    /// Opens the card in dedicated Anti-Spoiler AI Recap mode: tall card, no
+    /// tab bar or selection actions, waiting for prior text or showing an
+    /// immediate configuration hint. Returns `(card, needs_extract)`.
+    pub fn recap(
+        worker: Rc<Worker>,
+        t: &Theme,
+        screen: Rect,
+        selection: crate::dictionary::sets::Selection,
+        mut tabs: Tabs,
+        l10n: L10n,
+    ) -> (Self, bool) {
+        let needs_extract = tabs.begin_recap();
+        let mut lookup = Self::in_context("", None, worker, t, screen, None, selection, tabs, l10n);
+        lookup.recap_mode = true;
+        lookup.place(t);
+        (lookup, needs_extract)
+    }
+    /// Delivers the anti-spoiler excerpt from the book thread to a Recap card.
+    pub fn deliver_recap_context(&mut self, result: Result<crate::document::RecapExcerpt, String>) {
+        if !self.recap_mode {
+            return;
+        }
+        self.tabs.deliver_recap(result);
+        self.reset_layout();
+    }
+    pub fn is_recap(&self) -> bool {
+        self.recap_mode
     }
     /// The match the Dictionary tab shows.
     fn shown_match(&self) -> Option<&Match> {
@@ -416,7 +448,7 @@ impl Lookup {
     /// The middle of a tab.
     #[cfg(test)]
     pub(crate) fn tab_point(&self, tab: Tab) -> Point {
-        self.tabs.rect().columns(3, 0)[tab.index()].center()
+        self.tabs.segment_rect(tab).center()
     }
     /// The middle of Wikipedia's language button.
     #[cfg(test)]
@@ -480,6 +512,9 @@ impl Lookup {
     }
     fn on_wikipedia(&self) -> bool {
         self.tabs.current() == Tab::Wikipedia
+    }
+    fn on_ai(&self) -> bool {
+        self.tabs.current() == Tab::Ai
     }
     /// A picker takes the card's place.
     fn picking(&self) -> bool {

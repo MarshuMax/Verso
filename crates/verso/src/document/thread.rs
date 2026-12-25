@@ -49,7 +49,8 @@ use super::pdf::{self, PdfDocument, PdfView};
 use super::prelayout::{self, Job, Runner};
 use super::{
     CreDocument, CreEngine, Document, FontFace, FontHinting, Layout, Link, Metadata, Opening, PageMap, Paths, Position,
-    SearchBatch, SearchStatus, Selection, SelectionQuery, TextLine, TextShaping, TocEntry, Typography, ViewerImage,
+    RecapExcerpt, SearchBatch, SearchStatus, Selection, SelectionQuery, TextLine, TextShaping, TocEntry, Typography,
+    ViewerImage,
 };
 use crate::annotations::{Annotation, Color as MarkColor, Kind, Style};
 use crate::geom::{Point, Rect};
@@ -60,8 +61,8 @@ use crate::page_layout::PageLayout;
 use crate::platform::Waker;
 use anyhow::Result;
 pub use paint::{
-    ImageRequest, LinkRequest, LocateRequest, OpeningRequest, Page, Paint, PanelRequest, Resolved, SearchRequest,
-    SelectionRequest, SharedFonts,
+    ImageRequest, LinkRequest, LocateRequest, OpeningRequest, Page, Paint, PanelRequest, RecapRequest, Resolved,
+    SearchRequest, SelectionRequest, SharedFonts,
 };
 use placement::{Painted, resolve_pdf, restyle, same_checks};
 pub(in crate::document) use placement::{holds, place};
@@ -140,6 +141,8 @@ pub enum Command {
     },
     /// A page's opening words for a new page bookmark; replies with `Reply::Opening`.
     Opening(OpeningRequest),
+    /// Anti-spoiler prior context strictly before a position; replies with `Reply::RecapContext`.
+    RecapContext(RecapRequest),
     Select {
         request: SelectionRequest,
         query: SelectionQuery,
@@ -277,6 +280,10 @@ pub enum Reply {
     Opening {
         request: OpeningRequest,
         result: Result<Opening, String>,
+    },
+    RecapContext {
+        request: RecapRequest,
+        result: Result<RecapExcerpt, String>,
     },
     /// The page holding the position and the progress at its top
     /// (0–10000), or None when the position isn't in the book.
@@ -915,6 +922,19 @@ impl EngineLoop {
                     self.out.send(Reply::Opening { request, result });
                 }
             }
+            Command::RecapContext(request) => {
+                if request.generation == self.generation
+                    && let Some(d) = &mut self.doc
+                {
+                    let result = match d {
+                        Book::Cre(d) => d
+                            .recap_excerpt(&self.contents, request.page, &request.position, request.max_chars)
+                            .map_err(|e| format!("{e:#}")),
+                        Book::Pdf(_) => Err("AI Recap is only available for text books.".into()),
+                    };
+                    self.out.send(Reply::RecapContext { request, result });
+                }
+            }
             Command::Select { request, query } => {
                 if request.generation == self.generation
                     && let Some(d) = &mut self.doc
@@ -1412,6 +1432,7 @@ fn schedule(
                     | Command::Link(_)
                     | Command::Image(_)
                     | Command::Opening(_)
+                    | Command::RecapContext(_)
                     | Command::Search { .. }
             )
         });
@@ -1493,6 +1514,7 @@ fn needs_full_layout(c: &Command, generation: u64) -> bool {
         | Command::Page { generation, .. }
         | Command::Position { generation, .. } => *generation,
         Command::Opening(r) => r.generation,
+        Command::RecapContext(r) => r.generation,
         Command::Select { request, .. } => request.generation,
         Command::Link(r) => r.generation,
         Command::Image(r) => r.generation,

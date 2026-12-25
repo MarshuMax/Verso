@@ -102,6 +102,7 @@ impl Env {
                 dictionaries: None,
                 files: None,
                 translate: None,
+                ai: None,
                 screenshots: None,
                 progress_sync: None,
                 catalogs: None,

@@ -42,6 +42,8 @@ pub enum MenuEvent {
     Text,
     /// Page layout: margins and reader bars.
     Layout,
+    /// AI Companion: anti-spoiler recap of the book up to the current position.
+    AiRecap,
     /// The `☀` button, battery indicator, or pulling down the bar: open the Top Drawer.
     QuickSettings,
     Page(usize),
@@ -78,6 +80,8 @@ pub struct ReaderMenu {
     top_panel: Rect,
     handle: Rect,
     top: TopBar,
+    /// AI Recap button (text books only).
+    recap: Option<IconButton>,
     bookmark: IconButton,
     /// None for a comic.
     search: Option<IconButton>,
@@ -141,7 +145,13 @@ impl ReaderMenu {
         });
         let mut bookmark = IconButton::new(Icon::Bookmark);
         bookmark.place(ending_at(search.as_ref().map_or(light.rect().x, |s| s.rect().x)));
-        top.trailing = bar.right() - bookmark.rect().x + t.mm(1.0);
+        let recap = (kind == BookKind::Text).then(|| {
+            let mut recap = IconButton::new(Icon::Sparkles);
+            recap.place(ending_at(bookmark.rect().x));
+            recap
+        });
+        let leftmost = recap.as_ref().map_or(bookmark.rect().x, |r| r.rect().x);
+        top.trailing = bar.right() - leftmost + t.mm(1.0);
         let panel = screen.split_bottom(t.mm(if wide { 35.0 } else { 36.5 })).0;
         let info = Rect::new(m, panel.y + t.mm(if wide { 2.4 } else { 2.7 }), screen.w - 2 * m, t.mm(7.0));
         let buttons_y = screen.bottom() - t.mm(if wide { 3.7 } else { 4.5 }) - t.button_h;
@@ -173,6 +183,7 @@ impl ReaderMenu {
             top_panel,
             handle,
             top,
+            recap,
             bookmark,
             search,
             light,
@@ -241,6 +252,10 @@ impl ReaderMenu {
         self.bookmark.rect()
     }
     #[cfg(test)]
+    pub fn recap_rect(&self) -> Option<Rect> {
+        self.recap.as_ref().map(IconButton::rect)
+    }
+    #[cfg(test)]
     pub fn bookmark_filled(&self) -> bool {
         self.bookmark.icon == Icon::BookmarkFilled
     }
@@ -282,6 +297,9 @@ impl ReaderMenu {
         cx.canvas.fill_rounded_rect(shape, t.radius_sheet, PAPER);
         cx.canvas.stroke_rounded_rect(shape, t.radius_sheet, t.border as f32, INK);
         self.top.draw(cx);
+        if let Some(recap) = &mut self.recap {
+            recap.draw(cx);
+        }
         self.bookmark.draw(cx);
         if let Some(search) = &mut self.search {
             search.draw(cx);
@@ -419,10 +437,11 @@ impl ReaderMenu {
 
     /// Snapshot of visible control state that `on_gesture` can change without
     /// returning an event (pressed buttons or scrubbed slider position).
-    pub fn visual_state(&self) -> ([bool; 10], u32) {
+    pub fn visual_state(&self) -> ([bool; 11], u32) {
         (
             [
                 self.top.is_pressed(),
+                self.recap.as_ref().is_some_and(IconButton::is_pressed),
                 self.bookmark.is_pressed(),
                 self.search.as_ref().is_some_and(IconButton::is_pressed),
                 self.light.is_pressed(),
@@ -465,6 +484,11 @@ impl ReaderMenu {
         }
         if self.bookmark.on_gesture(g) {
             return Some(MenuEvent::Bookmark);
+        }
+        if let Some(recap) = &mut self.recap
+            && recap.on_gesture(g)
+        {
+            return Some(MenuEvent::AiRecap);
         }
         if let Some(contents_rect) = self.contents_rect
             && pressed_tap(&mut self.contents_press, g, contents_rect)
@@ -610,7 +634,13 @@ pub(super) fn fit_samples(t: &Theme, screen: Rect, text: &mut TextRenderer, l10n
         ReaderMenu::new(t, screen, "A long book title that will not fit the top bar", 10, 100, BookKind::Text, false);
     let mut buttons = vec![m.prev.rect(), m.progress.bounds(), m.next.rect()];
     buttons.extend(m.button_rects());
-    let top = [m.bookmark.rect(), m.search.as_ref().unwrap().rect(), m.light.rect(), m.battery];
+    let top = [
+        m.recap.as_ref().unwrap().rect(),
+        m.bookmark.rect(),
+        m.search.as_ref().unwrap().rect(),
+        m.light.rect(),
+        m.battery,
+    ];
     // A 12-character book-page label plus " · 100%" fits on the info line with
     // room left for the chapter title.
     let long_label = "Introductio… · 100%";
@@ -771,7 +801,7 @@ mod tests {
         assert!(tap(&mut menu, handle).is_none());
         let [contents, notes, text, layout] = menu.button_rects()[..] else { panic!("four buttons") };
         // Press state is tracked in visual_state() for all four joined-pill halves.
-        for (slot, rect) in [(6, contents), (7, notes), (8, text), (9, layout)] {
+        for (slot, rect) in [(7, contents), (8, notes), (9, text), (10, layout)] {
             menu.on_gesture(&Gesture::Down(rect.center()), true);
             assert!(menu.visual_state().0[slot], "slot {slot} should be pressed");
             menu.on_gesture(&Gesture::Cancel(rect.center()), true);
@@ -784,9 +814,16 @@ mod tests {
         // The page between the bars closes the menu.
         assert!(matches!(tap(&mut menu, Point::new(636, 800)), Some(MenuEvent::Close)));
 
+        // Text books show the AI Recap button left of bookmark; PDFs and comics omit it.
+        let recap = menu.recap_rect().expect("text book has AI Recap button");
+        assert!(recap.right() <= menu.bookmark_rect().x);
+        assert!(matches!(tap(&mut menu, recap.center()), Some(MenuEvent::AiRecap)));
+        let pdf = ReaderMenu::new(&t, screen, "Paper", 10, 100, BookKind::Pdf, false);
+        assert!(pdf.recap_rect().is_none());
+
         // A comic has no search and no Contents: Notes takes the first place.
         let mut comic = ReaderMenu::new(&t, screen, "Comic", 10, 100, BookKind::Comic, false);
-        assert!(comic.search_rect().is_none());
+        assert!(comic.search_rect().is_none() && comic.recap_rect().is_none());
         let [notes, page_view, layout] = comic.button_rects()[..] else { panic!("three buttons") };
         assert_eq!(notes.x, contents.x);
         assert!(matches!(tap(&mut comic, notes.center()), Some(MenuEvent::Notes)));

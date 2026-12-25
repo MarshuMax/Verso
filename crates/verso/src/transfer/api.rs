@@ -12,6 +12,7 @@ use base64::engine::general_purpose::STANDARD;
 use serde_json::json;
 use sha2::{Digest, Sha256};
 
+use super::ai::Ai;
 use super::auth::{self, Auth, Login};
 use super::books::Books;
 use super::catalogs::Catalogs;
@@ -66,6 +67,8 @@ pub struct Context {
     pub screenshots: Option<Screenshots>,
     /// Settings tab's Translation handlers; None only in minimal unit tests.
     pub translate: Option<Translate>,
+    /// Settings tab's AI companion handlers; None only in minimal unit tests.
+    pub ai: Option<Ai>,
     /// Settings tab's Sync handlers; None only in minimal unit tests.
     pub progress_sync: Option<ProgressSync>,
     /// Settings tab's Catalogs handlers; None only in minimal unit tests.
@@ -215,6 +218,8 @@ impl Api {
             (Method::Get, "/api/screenshots.zip") => self.screenshots().map_or_else(not_found, |s| s.zip(&body.stop())),
             (Method::Get, "/api/translate") => self.translate().map_or_else(not_found, |t| t.get()),
             (Method::Put, "/api/translate") => self.translate().map_or_else(not_found, |t| t.update(body)),
+            (Method::Get, "/api/ai") => self.ai().map_or_else(not_found, |a| a.get()),
+            (Method::Put, "/api/ai") => self.ai().map_or_else(not_found, |a| a.update(body)),
             (Method::Get, "/api/sync") => self.progress_sync().map_or_else(not_found, |s| s.get()),
             (Method::Put, "/api/sync") => self.progress_sync().map_or_else(not_found, |s| s.update(body)),
             (Method::Get, "/api/catalogs") => self.catalogs().map_or_else(not_found, |c| c.get()),
@@ -247,6 +252,10 @@ impl Api {
 
     fn translate(&self) -> Option<&Translate> {
         self.cx.translate.as_ref()
+    }
+
+    fn ai(&self) -> Option<&Ai> {
+        self.cx.ai.as_ref()
     }
 
     fn progress_sync(&self) -> Option<&ProgressSync> {
@@ -534,6 +543,7 @@ mod tests {
                     dictionaries: None,
                     files: None,
                     translate: None,
+                    ai: None,
                     screenshots: None,
                     progress_sync: None,
                     catalogs: None,

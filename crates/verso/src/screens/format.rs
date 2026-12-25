@@ -23,6 +23,7 @@ use crate::library::language::DetectedLanguage;
 use crate::library::sort::Sort;
 use crate::net::FetchError;
 use crate::online::Error as OnlineError;
+use crate::online::ai::ConfigError as AiConfigError;
 use crate::online::translate::KeyError;
 use crate::page_layout::BarItem;
 use crate::platform::{NetError, ssh};
@@ -556,6 +557,7 @@ pub fn online_error_title(error: &OnlineError, service: &str, l10n: L10n) -> Cow
         OnlineError::Fetch(F::Status(429)) => l10n.fmt("online-err-title-busy", &service()).into(),
         OnlineError::Unauthorized => l10n.fmt("online-err-title-unauthorized", &service()).into(),
         OnlineError::QuotaExceeded => l10n.fmt("online-err-title-quota", &service()).into(),
+        OnlineError::NotConfigured => l10n.t("online-err-title-not-configured"),
         OnlineError::NoArticle => l10n.t("online-err-title-no-article"),
         OnlineError::QueryTooLong => l10n.t("online-err-title-query-too-long"),
         OnlineError::TextTooLong => l10n.t("online-err-title-text-too-long"),
@@ -581,6 +583,7 @@ pub fn online_error_plain(error: &OnlineError, l10n: L10n) -> Cow<'static, str> 
         OnlineError::Fetch(F::Status(429)) => l10n.t("online-err-busy"),
         OnlineError::Unauthorized => l10n.t("online-err-unauthorized"),
         OnlineError::QuotaExceeded => l10n.t("online-err-quota"),
+        OnlineError::NotConfigured => l10n.t("online-err-not-configured"),
         OnlineError::Fetch(F::Status(code)) => l10n.fmt("online-err-status", &[("code", (*code).into())]).into(),
         OnlineError::Fetch(F::TooLarge(_)) => l10n.t("online-err-too-large"),
         OnlineError::Refused(code) => l10n.fmt("online-err-refused", &[("code", code.as_str().into())]).into(),
@@ -693,6 +696,16 @@ pub fn deepl_key_error(why: KeyError, l10n: L10n) -> Cow<'static, str> {
     l10n.t(match why {
         KeyError::TooLong => "translate-key-too-long",
         KeyError::Invalid => "translate-key-invalid",
+    })
+}
+
+/// Why a typed AI Companion setting was refused.
+pub fn ai_config_error(why: AiConfigError, l10n: L10n) -> Cow<'static, str> {
+    l10n.t(match why {
+        AiConfigError::TooLong => "ai-config-err-too-long",
+        AiConfigError::InvalidUrl => "ai-config-err-invalid-url",
+        AiConfigError::InvalidKey => "ai-config-err-invalid-key",
+        AiConfigError::InvalidModel => "ai-config-err-invalid-model",
     })
 }
 

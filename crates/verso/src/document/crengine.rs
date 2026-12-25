@@ -1151,6 +1151,22 @@ fn cstr(path: &Path) -> Result<CString> {
     Ok(CString::new(path.as_os_str().as_encoded_bytes())?)
 }
 
+/// Drops a partial leading Latin/ASCII word left behind when backwards text
+/// extraction stopped at `max_chars`.
+fn trim_leading_fragment(text: &str, was_truncated: bool) -> String {
+    let trimmed = text.trim();
+    if !was_truncated {
+        return trimmed.to_owned();
+    }
+    if trimmed.chars().next().is_some_and(|c| c.is_ascii_alphanumeric())
+        && let Some(pos) = trimmed.find(|c: char| c.is_whitespace())
+        && pos <= 40
+    {
+        return trimmed[pos..].trim_start().to_owned();
+    }
+    trimmed.to_owned()
+}
+
 impl CreDocument {
     /// Writes the layout to the cache file now (closing saves later changes
     /// too), so a process killed after this keeps the layout.
@@ -1265,6 +1281,69 @@ impl CreDocument {
     pub fn opening_at(&mut self, start: &Position, max_chars: usize) -> Result<Opening> {
         anyhow::ensure!(!start.0.is_empty(), "the bookmark has no position");
         self.opening(Some(start), max_chars)
+    }
+    /// Visible body text strictly BEFORE `position` (at most `max_chars` Unicode
+    /// characters), in chronological reading order. Never includes any text at
+    /// or after `position`.
+    pub fn text_before(&mut self, position: &Position, max_chars: usize) -> Result<String> {
+        let pos = CString::new(position.0.as_str())?;
+        let n = unsafe { sys::verso_cre_text_before(self.raw, pos.as_ptr(), c_int::try_from(max_chars)?) };
+        anyhow::ensure!(n >= 0, "couldn't read prior book text");
+        if n == 0 {
+            return Ok(String::new());
+        }
+        let text = read_string(|buf, len| unsafe { sys::verso_cre_text_before_data(self.raw, buf, len) })?;
+        let was_truncated = text.chars().count() >= max_chars;
+        Ok(trim_leading_fragment(&text, was_truncated))
+    }
+    /// Compares two DOM positions in document order (`None` when invalid).
+    pub fn position_cmp(&mut self, a: &Position, b: &Position) -> Option<std::cmp::Ordering> {
+        let ca = CString::new(a.0.as_str()).ok()?;
+        let cb = CString::new(b.0.as_str()).ok()?;
+        match unsafe { sys::verso_cre_position_cmp(self.raw, ca.as_ptr(), cb.as_ptr()) } {
+            -1 => Some(std::cmp::Ordering::Less),
+            0 => Some(std::cmp::Ordering::Equal),
+            1 => Some(std::cmp::Ordering::Greater),
+            _ => None,
+        }
+    }
+    /// Builds an anti-spoiler [`super::RecapExcerpt`] strictly BEFORE `position`.
+    /// Both `text_before` and `prior_chapters` strictly exclude everything at
+    /// or after `position`.
+    pub fn recap_excerpt(
+        &mut self,
+        toc: &[TocEntry],
+        page: usize,
+        position: &Position,
+        max_chars: usize,
+    ) -> Result<super::RecapExcerpt> {
+        let cutoff = if position.0.is_empty() {
+            let last = self.page_count().saturating_sub(1);
+            self.go_to_page(page.min(last));
+            self.position()?
+        } else {
+            position.clone()
+        };
+        let text_before = self.text_before(&cutoff, max_chars)?;
+        let mut prior_chapters = Vec::new();
+        for entry in toc {
+            // Only chapters that began strictly on an earlier page (and
+            // strictly before `cutoff`) have been started before this page;
+            // a spine section starting at the top of `page` has its container
+            // element ordered just before `page`'s first text node and must
+            // not leak into `prior_chapters`.
+            if entry.page >= page {
+                continue;
+            }
+            if self.position_cmp(&entry.position, &cutoff) == Some(std::cmp::Ordering::Less) {
+                let title = entry.title.trim();
+                if !title.is_empty() {
+                    prior_chapters.push(title.to_owned());
+                }
+            }
+        }
+        let current_chapter = prior_chapters.last().cloned();
+        Ok(super::RecapExcerpt { text_before, prior_chapters, current_chapter })
     }
     fn opening(&mut self, start: Option<&Position>, max_chars: usize) -> Result<Opening> {
         let start = start.map(|p| CString::new(p.0.as_str())).transpose()?;

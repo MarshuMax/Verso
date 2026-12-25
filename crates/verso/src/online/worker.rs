@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use super::Error;
+use super::ai::{self, AiClient, AiConfig, AiReply, ExplainInput, RecapInput};
 use super::translate::{self, DeepL, GoogleGtx, Provider, Translation, Translator};
 use super::wikipedia::{Article, Edition, Found, Wikipedia};
 use crate::net::{self, Client, FetchError};
@@ -29,6 +30,10 @@ pub enum Request {
     Article { edition: Edition, title: String },
     /// `source`: None to detect it.
     Translate { text: String, source: Option<String>, target: String, provider: Provider, api_key: Option<String> },
+    /// AI contextual explanation of a selected word or passage.
+    AiExplain { config: AiConfig, input: ExplainInput },
+    /// AI anti-spoiler recap strictly from text before the current reading position.
+    AiRecap { config: AiConfig, input: RecapInput },
 }
 
 impl fmt::Debug for Request {
@@ -48,6 +53,18 @@ impl fmt::Debug for Request {
                 .field("provider", provider)
                 .field("api_key", &api_key.as_ref().map(|_| "<redacted>"))
                 .finish(),
+            Request::AiExplain { config, input } => f
+                .debug_struct("AiExplain")
+                .field("config", config)
+                .field("selection_chars", &input.selection.chars().count())
+                .field("has_surrounding", &input.surrounding.is_some())
+                .finish(),
+            Request::AiRecap { config, input } => f
+                .debug_struct("AiRecap")
+                .field("config", config)
+                .field("prior_chapters", &input.prior_chapters.len())
+                .field("excerpt_chars", &input.excerpt_before.chars().count())
+                .finish(),
         }
     }
 }
@@ -57,6 +74,7 @@ pub enum Answer {
     Found(Found),
     Article(Article),
     Translation(Translation),
+    Ai(AiReply),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -110,6 +128,7 @@ pub struct Service {
     endpoints: Endpoints,
     connect: Duration,
     total: Duration,
+    ai_total: Duration,
     link: Box<ReadLink>,
     /// In Automatic mode a request holds Wi-Fi and waits up to `wifi_wait`
     /// for it to join a network; otherwise it reads `link` and gives up.
@@ -165,13 +184,25 @@ impl Job {
 
 impl Service {
     pub fn new(wifi: Arc<Keeper>) -> Arc<Self> {
-        let service = Self::with(Endpoints::configured(), CONNECT_TIMEOUT, TOTAL_TIMEOUT, Box::new(wifi::link));
+        let service = Self::with(
+            Endpoints::configured(),
+            CONNECT_TIMEOUT,
+            TOTAL_TIMEOUT,
+            ai::AI_TIMEOUT,
+            Box::new(wifi::link),
+        );
         Arc::new(Self { wifi: Some(wifi), ..service })
     }
 
-    fn with(endpoints: Endpoints, connect: Duration, total: Duration, link: Box<ReadLink>) -> Self {
+    fn with(
+        endpoints: Endpoints,
+        connect: Duration,
+        total: Duration,
+        ai_total: Duration,
+        link: Box<ReadLink>,
+    ) -> Self {
         let wifi_wait = wifi::CONNECT_WAIT;
-        Self { endpoints, connect, total, link, wifi: None, wifi_wait, queue: Mutex::default() }
+        Self { endpoints, connect, total, ai_total, link, wifi: None, wifi_wait, queue: Mutex::default() }
     }
 
     /// The keeper, in Automatic mode.
@@ -266,6 +297,8 @@ impl Service {
                 Request::Wikipedia { .. } => "Wikipedia lookup",
                 Request::Article { .. } => "Wikipedia article",
                 Request::Translate { .. } => "translation",
+                Request::AiExplain { .. } => "AI explanation",
+                Request::AiRecap { .. } => "AI recap",
             };
             match &result {
                 Ok(_) => log::info!("online: {what} in {:?}", started.elapsed()),
@@ -276,8 +309,11 @@ impl Service {
     }
 
     fn answer(&self, job: &Job) -> Result<Answer, Error> {
-        if let Request::Translate { text, source, target, .. } = &job.request {
-            translate::check(text, source.as_deref(), target)?;
+        match &job.request {
+            Request::Translate { text, source, target, .. } => translate::check(text, source.as_deref(), target)?,
+            Request::AiExplain { config, input } => ai::check_explain(config, &input.selection)?,
+            Request::AiRecap { config, .. } => ai::check_recap(config)?,
+            Request::Wikipedia { .. } | Request::Article { .. } => {}
         }
         // Kept until the answer is in.
         let _hold = self.reach(job)?;
@@ -307,6 +343,14 @@ impl Service {
                     }
                 }
             }
+            Request::AiExplain { config, input } => {
+                let client = self.ai_client(&config.base_url);
+                AiClient { client: &client, config }.explain(input).map(Answer::Ai)
+            }
+            Request::AiRecap { config, input } => {
+                let client = self.ai_client(&config.base_url);
+                AiClient { client: &client, config }.recap(input).map(Answer::Ai)
+            }
         }
     }
 
@@ -319,6 +363,12 @@ impl Service {
     /// Plain HTTP only for a local test server someone configured.
     fn client(&self, url: &str, user_agent: &str) -> Client {
         Client::named(user_agent, self.connect, self.total, !url.starts_with("http://"))
+    }
+
+    /// AI client with its longer completion timeout; allows plain `http://`
+    /// only when the user explicitly configured a local `http://` endpoint.
+    fn ai_client(&self, base_url: &str) -> Client {
+        Client::named(&net::user_agent(), self.connect, self.ai_total, !base_url.trim().starts_with("http://"))
     }
 }
 
@@ -382,7 +432,7 @@ impl Service {
             translate: format!("{base}/translate"),
             deepl: Some(format!("{base}/deepl/{{tier}}")),
         };
-        Arc::new(Self::with(endpoints, Duration::from_millis(500), total, link))
+        Arc::new(Self::with(endpoints, Duration::from_millis(500), total, total, link))
     }
 
     /// Like `for_test`, in Automatic mode on `wifi`, waiting up to `wait`.

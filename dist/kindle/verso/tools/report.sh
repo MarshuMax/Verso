@@ -384,6 +384,8 @@ stored_secrets() {
         }
         if (settings != "") {
             value_at(settings, "\"deepl_api_key\"[ \t\r\n]*:[ \t\r\n]*\"", 1)
+            value_at(settings, "\"ai_api_key\"[ \t\r\n]*:[ \t\r\n]*\"", 1)
+            value_at(settings, "\"ai_base_url\"[ \t\r\n]*:[ \t\r\n]*\"", 4)
             # The progress sync login. Values shorter than 4 characters are
             # left: they would blank out common words in every log line. The
             # address or username may hold a brace, so the object is scanned,
@@ -483,6 +485,8 @@ redact_stream() {
         secret_key["key"] = 1
         secret_key["key_id"] = 1
         secret_key["deepl_api_key"] = 1
+        secret_key["ai_api_key"] = 1
+        secret_key["ai_base_url"] = 1
     }
     # Runs when the header end mark arrives: roots longest-first (nested
     # roots match first) and secrets longest-first, so the first hit at a
@@ -775,8 +779,9 @@ redact_stream() {
         # Structural redaction first: a JSON secret value is blanked whatever
         # its spelling, before any pattern below can see it.
         line = structural_redact(line)
-        # Never leak stored API keys or DeepL authorization headers.
+        # Never leak stored API keys or authorization headers.
         gsub(/DeepL-Auth-Key [^ \t"'\''\r\n]+/, "DeepL-Auth-Key <redacted>", line)
+        gsub(/Bearer [^ \t"'\''\r\n]+/, "Bearer <redacted>", line)
         # Never leak custom library folder lists in "library folders changed: [...]".
         if (index(line, "library folders changed:") > 0) {
             sub(/library folders changed: \[.*\]/, "library folders changed: [<redacted>]", line)
@@ -989,7 +994,7 @@ settings_summary() {
             val = substr(content, val_start, i - val_start)
             gsub(/[ \t\r\n]+/, " ", val)
             sub(/^ /, "", val); sub(/ $/, "", val)
-            if (key == "deepl_api_key") {
+            if (key == "deepl_api_key" || key == "ai_api_key" || key == "ai_base_url") {
                 if (val != "null" && val != "\"\"") {
                     printf "  %s: <redacted>\n", key
                     printed++

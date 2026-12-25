@@ -307,6 +307,7 @@ pub(super) mod tests {
                     dictionaries: None,
                     files: None,
                     translate: None,
+                    ai: None,
                     screenshots: None,
                     progress_sync: Some(progress_sync),
                     catalogs: Some(catalogs),

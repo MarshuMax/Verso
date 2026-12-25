@@ -93,11 +93,14 @@ impl Lookup {
     fn draw_header(&mut self, cx: &mut DrawCx) {
         let t = cx.theme;
         let r = self.heading;
-        if self.keyboard.visible {
+        if self.recap_mode {
+            cx.line(&cx.l10n.t("lookup-ai-recap-title"), t.heading, r, HAlign::Left);
+        } else if self.keyboard.visible {
             let key = match self.tabs.current() {
                 Tab::Dictionary => "lookup-title-dictionary",
                 Tab::Wikipedia => "lookup-title-wikipedia",
                 Tab::Translate => "lookup-title-translate",
+                Tab::Ai => "lookup-title-ai",
             };
             cx.line(&cx.l10n.t(key), t.heading, r, HAlign::Left);
         } else {
@@ -278,8 +281,8 @@ impl Lookup {
             // field: grow once to the expanded card rather than squeezing it.
             if matches!(&result, Ok((_, true, _))) && !roomy && !self.landscape() && !self.tall() && !self.grew {
                 self.grew = true;
-                // As ⤢ does: Wikipedia's size isn't the card's.
-                if self.on_wikipedia() {
+                // As ⤢ does: Wikipedia's and AI's size isn't the card's.
+                if self.on_wikipedia() || self.on_ai() {
                     self.folded = false;
                 } else {
                     self.expanded = true;
@@ -348,7 +351,7 @@ impl Lookup {
         let status = self.status();
         log::debug!("dictionary status draw: {status}, set {}", self.active_set);
         self.draw_header(cx);
-        if !self.keyboard.visible {
+        if !self.keyboard.visible && !self.recap_mode {
             self.tabs.draw(cx);
         }
         let rule = |cx: &mut DrawCx, y: i32, r: Rect| cx.fill(Rect::new(r.x, y, r.w, t.hairline), LINE);

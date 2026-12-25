@@ -126,6 +126,7 @@ impl Env {
                 dictionaries: None,
                 files: Some(files),
                 translate: None,
+                ai: None,
                 screenshots: Some(Screenshots::new(store.clone(), activity.clone())),
                 progress_sync: None,
                 catalogs: None,

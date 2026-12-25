@@ -17,7 +17,7 @@ use crate::store::HiddenSection;
 use crate::ui::gesture::Gesture;
 use crate::ui::theme::{INK2, LINE, Theme};
 use crate::ui::widget::DrawCx;
-use crate::ui::widgets::{List, ListEvent, MenuEvent, Pager, PopupMenu, Row, ToggleCell, TopBar};
+use crate::ui::widgets::{Button, ButtonKind, List, ListEvent, MenuEvent, Pager, PopupMenu, Row, ToggleCell, TopBar};
 use std::sync::Arc;
 
 /// Nesting deeper than this draws at this depth: deep tables would push
@@ -30,11 +30,15 @@ pub enum ContentsEvent {
     HideNotes(bool),
     /// Leave this entry out of progress (true) or count it in again (false).
     LeaveOut(HiddenSection, bool),
+    /// Open AI Companion's anti-spoiler recap up to the current position.
+    AiRecap,
 }
 pub struct Contents {
     screen: Rect,
     l10n: L10n,
     top: TopBar,
+    /// Optional trailing AI Recap button in the top bar (text books only).
+    recap: Option<Button>,
     hide_notes: Option<ToggleCell>,
     divider: Rect,
     list: List,
@@ -135,6 +139,7 @@ impl Contents {
             screen,
             l10n,
             top,
+            recap: None,
             hide_notes: hide_cell,
             divider,
             list,
@@ -159,6 +164,24 @@ impl Contents {
         contents.list.page = contents.list.paging().clamp(marked.unwrap_or(0) / per);
         contents.pager.set(contents.list.page, contents.list.paging().pages());
         contents
+    }
+
+    /// Shows the trailing "AI Recap" button in the top bar (for text books).
+    pub fn with_recap(mut self, t: &Theme) -> Self {
+        let mut btn = Button::new(self.l10n.t("reader-ai-recap"), ButtonKind::Secondary);
+        let bar = self.top.rect();
+        let w = t.mm(28.0).min(self.screen.w * 2 / 5);
+        let h = t.mm(8.0).max(t.target - t.mm(1.0));
+        let rect = Rect::new(self.screen.right() - t.margin - w, bar.center().y - h / 2, w, h);
+        btn.place(rect, t);
+        self.top.trailing = bar.right() - rect.x + t.mm(2.0);
+        self.recap = Some(btn);
+        self
+    }
+
+    #[cfg(test)]
+    pub fn recap_rect(&self) -> Option<Rect> {
+        self.recap.as_ref().map(Button::rect)
     }
 
     /// Shows "Loading contents…" while the table is empty and its pages are
@@ -316,6 +339,9 @@ impl Contents {
     pub fn draw(&mut self, cx: &mut DrawCx) {
         cx.canvas.fill(crate::ui::theme::PAPER);
         self.top.draw(cx);
+        if let Some(recap) = &self.recap {
+            recap.draw(cx);
+        }
         if let Some(cell) = &self.hide_notes {
             cell.draw(cx);
             cx.fill(self.divider, LINE);
@@ -353,6 +379,7 @@ impl Contents {
         (usize, Option<usize>, bool),
         usize,
         Option<(usize, Option<usize>)>,
+        bool,
     ) {
         (
             self.top.is_pressed(),
@@ -361,6 +388,7 @@ impl Contents {
             self.list.visual_state(),
             self.folds,
             self.popup.as_ref().map(|(i, menu)| (*i, menu.is_pressed())),
+            self.recap.as_ref().is_some_and(Button::is_pressed),
         )
     }
 
@@ -395,6 +423,11 @@ impl Contents {
         }
         if self.top.on_gesture(g) {
             return Some(ContentsEvent::Close);
+        }
+        if let Some(recap) = &mut self.recap
+            && recap.on_gesture(g)
+        {
+            return Some(ContentsEvent::AiRecap);
         }
         if let Some(cell) = &mut self.hide_notes
             && let Some(on) = cell.on_gesture(g)
@@ -621,5 +654,22 @@ mod tests {
         );
         assert_eq!(stale_screen.position(), "");
         assert_eq!(stale_screen.row_values(), vec![Some("1"), Some("3"), Some("8")]);
+
+        // Trailing AI Recap button fits every screen & locale and emits ContentsEvent::AiRecap.
+        for (w, h, dpi) in [(600, 800, 167), (800, 600, 167), (1272, 1696, 300)] {
+            let t = Theme::for_dpi(dpi);
+            let scr = Rect::new(0, 0, w, h);
+            let mut text = crate::gfx::TextRenderer::new();
+            for &loc in crate::i18n::locales() {
+                let mut c = Contents::new(&t, scr, toc[..5].into(), screen_num, None, None, 0, 200, false, None, None, loc)
+                    .with_recap(&t);
+                let rect = c.recap_rect().expect("recap button placed");
+                assert!(scr.contains_rect(&rect), "{w}×{h} ({}): outside screen", loc.code());
+                let (label_rect, needed) = c.recap.as_ref().unwrap().label_fit(&mut text, &t);
+                assert!(needed <= label_rect.w, "{w}×{h} ({}): recap label cut ({needed} > {})", loc.code(), label_rect.w);
+                c.on_gesture(&Gesture::Down(rect.center()), &t);
+                assert!(matches!(c.on_gesture(&Gesture::Tap(rect.center()), &t), Some(ContentsEvent::AiRecap)));
+            }
+        }
     }
 }

@@ -318,3 +318,153 @@ fn a_folded_wikipedia_grows_for_a_long_error_without_expanding_the_card() {
     draw_hints(&mut lookup, &t, screen, &mut TextRenderer::new());
     assert!(lookup.grew && !lookup.folded && !lookup.expanded);
 }
+
+#[test]
+fn ai_tab_explains_handles_unconfigured_errors_and_retries() {
+    use crate::online::ai::AiConfig;
+    let (t, screen) = (Theme::for_dpi(300), Rect::new(0, 0, 1272, 1696));
+    let mode = Arc::new(AtomicU64::new(0));
+    let m = mode.clone();
+    let server = Server::answering(move |r| {
+        assert_eq!(r.path, "/v1/chat/completions");
+        match m.load(Ordering::Relaxed) {
+            0 => Http::Ok(
+                serde_json::json!({
+                    "model": "gpt-5-mini",
+                    "choices": [{"message": {"content": "### Summary\n**Key idea**: concise answer.\n- Bullet one"}}]
+                })
+                .to_string()
+                .into_bytes(),
+            ),
+            1 => Http::Status(401),
+            _ => Http::Status(503),
+        }
+    });
+    let link = Arc::new(AtomicU64::new(2));
+
+    // 1. Unconfigured AI tab shows friendly setup guidance, sends 0 HTTP requests, no Retry button.
+    let mut unconfigured = online_card(
+        Tab::Ai,
+        "lantern",
+        &server,
+        &link,
+        Duration::from_secs(5),
+        Languages::for_test(None, None),
+        &t,
+        screen,
+    );
+    answered(&mut unconfigured, &t, screen);
+    draw_hints(&mut unconfigured, &t, screen, &mut TextRenderer::new());
+    assert_eq!(server.paths().len(), 0);
+    assert!(!unconfigured.retry_shown());
+    let text = online_text(&unconfigured, &t);
+    assert!(text.contains("Settings") && text.contains("Wi-Fi transfer"), "{text}");
+
+    // 2. Configured AI tab sends explain request and renders clean Markdown blocks without raw ** / ###.
+    let mk_langs = || {
+        let mut langs = Languages::for_test(None, None);
+        langs.ai = AiConfig {
+            base_url: format!("{}/v1", server.base),
+            api_key: "sk-card-test".into(),
+            model: "gpt-5-mini".into(),
+        };
+        langs.book_title = "Harbour Notes".into();
+        langs.surrounding = Some("The lantern burned through the fog.".into());
+        langs
+    };
+    let mut lookup = online_card(Tab::Ai, "lantern", &server, &link, Duration::from_secs(5), mk_langs(), &t, screen);
+    answered(&mut lookup, &t, screen);
+    draw_hints(&mut lookup, &t, screen, &mut TextRenderer::new());
+    assert_eq!(server.paths().len(), 1);
+    let rendered = online_text(&lookup, &t);
+    assert!(rendered.contains("Summary") && rendered.contains("Key idea: concise answer."), "{rendered}");
+    assert!(rendered.contains("Bullet one"), "{rendered}");
+    assert!(!rendered.contains("**") && !rendered.contains("###"), "raw markdown leaked: {rendered}");
+
+    // 3. HTTP 401 -> non-retryable auth error; HTTP 503 -> retryable error, Retry succeeds.
+    mode.store(1, Ordering::Relaxed);
+    let mut unauth = online_card(Tab::Ai, "lantern", &server, &link, Duration::from_secs(5), mk_langs(), &t, screen);
+    answered(&mut unauth, &t, screen);
+    draw_hints(&mut unauth, &t, screen, &mut TextRenderer::new());
+    assert!(!unauth.retry_shown());
+    assert!(online_text(&unauth, &t).contains("API key"), "{}", online_text(&unauth, &t));
+
+    mode.store(2, Ordering::Relaxed);
+    let mut transient = online_card(Tab::Ai, "lantern", &server, &link, Duration::from_secs(5), mk_langs(), &t, screen);
+    answered(&mut transient, &t, screen);
+    draw_hints(&mut transient, &t, screen, &mut TextRenderer::new());
+    assert!(transient.retry_shown());
+    mode.store(0, Ordering::Relaxed);
+    let p = transient.retry.rect().center();
+    tap(&mut transient, p, &t, screen);
+    answered(&mut transient, &t, screen);
+    draw_hints(&mut transient, &t, screen, &mut TextRenderer::new());
+    assert!(!transient.retry_shown());
+    assert!(online_text(&transient, &t).contains("Key idea: concise answer."));
+}
+
+#[test]
+fn recap_card_handles_empty_start_of_book_and_delivers_anti_spoiler_recap() {
+    use crate::document::RecapExcerpt;
+    use crate::online::ai::AiConfig;
+    let (t, screen) = (Theme::for_dpi(300), Rect::new(0, 0, 1272, 1696));
+    let server = Server::answering(|r| {
+        assert_eq!(r.path, "/v1/chat/completions");
+        Http::Ok(
+            serde_json::json!({
+                "model": "gemini-2.5-flash",
+                "choices": [{"message": {"content": "Previously: the ferry left port."}}]
+            })
+            .to_string()
+            .into_bytes(),
+        )
+    });
+    let service = Service::for_test(&server.base, Duration::from_secs(5), Box::new(|| Ok(Link::Connected)));
+    let store = Store::at(std::env::temp_dir().join(format!("verso-recap-card-{}", std::process::id())));
+    let worker = Rc::new(Worker::new(store, Waker::new(|| {})));
+
+    let mk_langs = || {
+        let mut langs = Languages::for_test(None, None);
+        langs.ai = AiConfig {
+            base_url: format!("{}/v1", server.base),
+            api_key: "sk-recap-key".into(),
+            model: "gemini-2.5-flash".into(),
+        };
+        langs.book_title = "The Ferry".into();
+        langs
+    };
+
+    // Unconfigured recap does not ask the book thread to extract anything.
+    let uncfg_tabs = Tabs::new(Tab::Ai, &service, Waker::new(|| {}), Languages::for_test(None, None), L10n::default());
+    let (mut uncfg_card, needs_extract) =
+        Lookup::recap(worker.clone(), &t, screen, Default::default(), uncfg_tabs, L10n::default());
+    assert!(!needs_extract);
+    draw_hints(&mut uncfg_card, &t, screen, &mut TextRenderer::new());
+    assert!(online_text(&uncfg_card, &t).contains("Settings"));
+
+    // Start of book (empty prior text) -> friendly message, 0 network requests.
+    let tabs = Tabs::new(Tab::Ai, &service, Waker::new(|| {}), mk_langs(), L10n::default());
+    let (mut card, needs_extract) =
+        Lookup::recap(worker.clone(), &t, screen, Default::default(), tabs, L10n::default());
+    assert!(needs_extract);
+    assert!(card.busy());
+    card.deliver_recap_context(Ok(RecapExcerpt::default()));
+    draw_hints(&mut card, &t, screen, &mut TextRenderer::new());
+    assert!(!card.busy());
+    assert_eq!(server.paths().len(), 0);
+    assert!(online_text(&card, &t).contains("Nothing to recap yet"), "{}", online_text(&card, &t));
+
+    // Mid-book excerpt -> sends recap request and displays response.
+    let tabs = Tabs::new(Tab::Ai, &service, Waker::new(|| {}), mk_langs(), L10n::default());
+    let (mut card, needs_extract) = Lookup::recap(worker, &t, screen, Default::default(), tabs, L10n::default());
+    assert!(needs_extract);
+    card.deliver_recap_context(Ok(RecapExcerpt {
+        text_before: "Chapter 1 text strictly before cutoff.".into(),
+        prior_chapters: vec!["Chapter 1".into()],
+        current_chapter: Some("Chapter 2".into()),
+    }));
+    answered(&mut card, &t, screen);
+    draw_hints(&mut card, &t, screen, &mut TextRenderer::new());
+    assert_eq!(server.paths().len(), 1);
+    assert!(online_text(&card, &t).contains("Previously: the ferry left port."));
+}

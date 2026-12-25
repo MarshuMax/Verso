@@ -43,6 +43,7 @@ impl Reader {
         let language = self.book_language();
         let book = Edition::for_language(&language);
         let wikipedia = chosen.and_then(Edition::for_language).or(book);
+        let surrounding = self.selection.selected.as_ref().and_then(|s| s.context.as_ref()).map(|c| c.text.clone());
         Languages {
             wikipedia: wikipedia.unwrap_or(Edition::ENGLISH),
             book,
@@ -51,6 +52,10 @@ impl Reader {
             written: translate::language(&language),
             provider: settings.translate_provider,
             deepl_api_key: settings.deepl_api_key.clone(),
+            ai: settings.ai_config(),
+            book_title: self.metadata.title.clone(),
+            book_author: self.metadata.authors.clone(),
+            surrounding,
         }
     }
     /// The lookup card's text size, for `settings` as saved.
@@ -94,6 +99,45 @@ impl Reader {
             lookup = lookup.expanded(cx.theme);
         }
         self.overlay = Overlay::Lookup(Box::new(lookup));
+        cx.redraw();
+    }
+    /// Opens AI Companion's Anti-Spoiler Recap card for the open text book,
+    /// extracting text strictly BEFORE the current reading position on the
+    /// book worker thread without blocking the UI.
+    pub(super) fn open_ai_recap(&mut self, cx: &mut EventCx) {
+        if self.pdf.is_some() {
+            return;
+        }
+        self.selection.clear();
+        self.recap_pending = None;
+        let service = self.dictionary_service().clone();
+        let settings = self.store.settings();
+        let state = self.store.book(&self.id);
+        let selection = self.dictionary_selection(&state);
+        let mut languages = self.online_languages(&state, &settings);
+        languages.surrounding = None;
+        let tabs = Tabs::new(Tab::Ai, self.store.online(), self.worker.waker(), languages, cx.l10n);
+        let (lookup, needs_extract) = Lookup::recap(service, cx.theme, self.screen, selection, tabs, cx.l10n);
+        let lookup = lookup
+            .with_keyboard_layouts(&settings.keyboard_layouts, cx.theme)
+            .with_text_size(self.lookup_text_size(&settings));
+        self.overlay = Overlay::Lookup(Box::new(lookup));
+        if needs_extract {
+            if let Some(page) = self.shown.as_ref().filter(|p| p.generation == self.cache.generation) {
+                self.next_recap += 1;
+                let request = RecapRequest {
+                    generation: page.generation,
+                    page: page.number,
+                    position: page.position.clone(),
+                    max_chars: crate::online::ai::RECAP_CONTEXT_LIMIT,
+                    id: self.next_recap,
+                };
+                self.recap_pending = Some(request.clone());
+                self.worker.send(Command::RecapContext(request));
+            } else if let Overlay::Lookup(card) = &mut self.overlay {
+                card.deliver_recap_context(Ok(crate::document::RecapExcerpt::default()));
+            }
+        }
         cx.redraw();
     }
     /// Resizes the book's selection to the span the card's shown dictionary

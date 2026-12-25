@@ -10,6 +10,7 @@
 //! builds with panic = "abort") the launcher's restore() and the next start
 //! undo them (`cleanup_after_crash`).
 
+mod ai;
 mod api;
 mod auth;
 mod books;
@@ -35,6 +36,7 @@ use std::time::{Duration, Instant};
 use crate::library::worker::Worker as LibraryWorker;
 use crate::platform::{Battery, Waker, wifi};
 use crate::store::Store;
+use ai::Ai;
 use api::{Api, Context};
 use auth::Auth;
 use books::Books;
@@ -115,6 +117,7 @@ pub enum SettingChange {
     DeepLKeySaved,
     DeepLKeyRemoved,
     TranslateProvider(crate::store::TranslateProvider),
+    AiSaved,
     Catalogs,
 }
 
@@ -422,6 +425,7 @@ impl Session {
             self.dictionaries_changed.clone(),
         );
         let translate = Translate::new(self.store.clone(), activity.clone());
+        let ai = Ai::new(self.store.clone(), activity.clone());
         let progress_sync = ProgressSync::new(self.store.clone(), activity.clone());
         let catalogs = Catalogs::new(self.store.clone(), activity);
         Context {
@@ -434,6 +438,7 @@ impl Session {
             files: Some(files),
             screenshots: Some(screenshots),
             translate: Some(translate),
+            ai: Some(ai),
             progress_sync: Some(progress_sync),
             catalogs: Some(catalogs),
         }

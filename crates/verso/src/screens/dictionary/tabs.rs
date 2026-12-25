@@ -2,12 +2,13 @@
 //! A tab asks when it's first shown, never before, and keeps its reply until
 //! the word changes; everything goes when the card does. While an online tab
 //! shows, it holds Wi-Fi (Automatic mode).
-use super::{content::plain, translate::Translate, wikipedia::Wikipedia};
+use super::{ai::Ai, content::plain, translate::Translate, wikipedia::Wikipedia};
 use crate::{
+    document::RecapExcerpt,
     geom::Rect,
     gfx::StyledBlock,
     i18n::L10n,
-    online::{Error, QUERY_LIMIT, Service, Worker, translate::Provider, wikipedia::Edition},
+    online::{Error, QUERY_LIMIT, Service, Worker, ai::AiConfig, translate::Provider, wikipedia::Edition},
     platform::{Waker, wifi::Hold},
     ui::{
         gesture::Gesture,
@@ -23,10 +24,12 @@ pub enum Tab {
     Dictionary,
     Wikipedia,
     Translate,
+    Ai,
 }
 
 impl Tab {
-    const ALL: [Tab; 3] = [Tab::Dictionary, Tab::Wikipedia, Tab::Translate];
+    pub const COUNT: usize = 4;
+    const ALL: [Tab; 4] = [Tab::Dictionary, Tab::Wikipedia, Tab::Translate, Tab::Ai];
 
     pub fn index(self) -> usize {
         self as usize
@@ -53,6 +56,11 @@ pub struct Languages {
     /// Translation backend and optional DeepL API key (from Settings).
     pub provider: Provider,
     pub deepl_api_key: Option<String>,
+    /// AI Companion endpoint settings and optional book/surrounding context.
+    pub ai: AiConfig,
+    pub book_title: String,
+    pub book_author: String,
+    pub surrounding: Option<String>,
 }
 
 /// One request and what came of it.
@@ -84,16 +92,17 @@ impl<T> Slot<T> {
     }
 }
 
-/// Both online tabs' replies for one word.
+/// Online tabs' replies for one word or recap.
 #[derive(Default)]
 pub struct Replies {
     wikipedia: Wikipedia,
     translate: Translate,
+    ai: Ai,
 }
 
 impl Replies {
     pub fn is_empty(&self) -> bool {
-        self.wikipedia.is_unasked() && self.translate.is_unasked()
+        self.wikipedia.is_unasked() && self.translate.is_unasked() && self.ai.is_unasked()
     }
 
     /// After another Wikipedia was chosen.
@@ -111,9 +120,11 @@ pub struct Tabs {
     current: Tab,
     bar: Segmented,
     languages: Languages,
+    l10n: L10n,
     service: Arc<Service>,
     wikipedia: Worker,
     translate: Worker,
+    ai: Worker,
     replies: Replies,
     /// Held while an online tab shows.
     hold: Option<Hold>,
@@ -126,7 +137,8 @@ impl Tabs {
         let dict = l10n.t("lookup-tab-dictionary");
         let wiki = l10n.t("lookup-tab-wikipedia");
         let trans = l10n.t("lookup-tab-translate");
-        Segmented::texts(&[&dict, &wiki, &trans], current.index())
+        let ai = l10n.t("lookup-tab-ai");
+        Segmented::texts(&[&dict, &wiki, &trans, &ai], current.index()).proportional()
     }
 
     pub fn new(current: Tab, service: &Arc<Service>, waker: Waker, languages: Languages, l10n: L10n) -> Self {
@@ -134,9 +146,11 @@ impl Tabs {
             current,
             bar: Self::make_bar(current, l10n),
             languages,
+            l10n,
             service: service.clone(),
             wikipedia: Worker::new(service.clone(), waker.clone()),
-            translate: Worker::new(service.clone(), waker),
+            translate: Worker::new(service.clone(), waker.clone()),
+            ai: Worker::new(service.clone(), waker),
             replies: Replies::default(),
             hold: None,
             connecting: false,
@@ -145,10 +159,14 @@ impl Tabs {
         tabs
     }
 
-    /// Holds Wi-Fi while an online tab shows, so it's on for the request and
-    /// stays on while the answer is read.
+    /// Holds Wi-Fi while an online tab shows (skipping unconfigured AI so we
+    /// never wake Wi-Fi when nothing can be sent).
     fn hold_wifi(&mut self) {
-        let online = self.current != Tab::Dictionary;
+        let online = match self.current {
+            Tab::Dictionary => false,
+            Tab::Ai => self.languages.ai.is_configured(),
+            Tab::Wikipedia | Tab::Translate => true,
+        };
         if online && self.hold.is_none() {
             self.hold = self.service.hold_wifi("the lookup card");
         } else if !online {
@@ -174,6 +192,12 @@ impl Tabs {
     #[cfg(test)]
     pub fn rect(&self) -> Rect {
         self.bar.rect()
+    }
+
+    /// The rect of a single tab segment.
+    #[cfg(test)]
+    pub fn segment_rect(&self, tab: Tab) -> Rect {
+        self.bar.segments().nth(tab.index()).unwrap_or_default()
     }
 
     /// Shows a tab; `ask` then asks what it needs.
@@ -206,18 +230,40 @@ impl Tabs {
     /// Asks for the current tab's answer unless it already did.
     pub fn ask(&mut self, query: &str) {
         let query = query.trim();
-        if query.is_empty() {
-            return;
-        }
         match self.current {
-            Tab::Wikipedia => {
+            Tab::Wikipedia if !query.is_empty() => {
                 if let Some(request) = self.replies.wikipedia.wanted(self.languages.wikipedia, query) {
                     self.replies.wikipedia.asked(self.wikipedia.request(request));
                 }
             }
-            Tab::Translate => self.replies.translate.ask(&self.translate, &self.languages, query),
-            Tab::Dictionary => {}
+            Tab::Translate if !query.is_empty() => self.replies.translate.ask(&self.translate, &self.languages, query),
+            Tab::Ai => {
+                self.replies.ai.ask_recap(&self.ai, &self.languages, self.l10n);
+                if !query.is_empty() {
+                    self.replies.ai.ask_explain(&self.ai, &self.languages, query, self.l10n);
+                }
+            }
+            Tab::Dictionary | Tab::Wikipedia | Tab::Translate => {}
         }
+    }
+
+    /// Starts an anti-spoiler recap flow; returns true if the book thread
+    /// should now extract prior context.
+    pub fn begin_recap(&mut self) -> bool {
+        let started = self.replies.ai.begin_recap(&self.languages);
+        self.hold_wifi();
+        started
+    }
+
+    /// Delivers the anti-spoiler excerpt from the book thread to the AI tab.
+    pub fn deliver_recap(&mut self, result: Result<RecapExcerpt, String>) {
+        self.replies.ai.deliver_recap(result, &self.ai, &self.languages, self.l10n);
+        self.hold_wifi();
+    }
+
+    /// Clears surrounding word context after the user types a fresh query.
+    pub fn clear_surrounding(&mut self) {
+        self.languages.surrounding = None;
     }
 
     /// Takes in replies; true when the tab shown has a new one.
@@ -233,6 +279,11 @@ impl Tabs {
             && self.replies.translate.receive(reply)
         {
             shown |= self.current == Tab::Translate;
+        }
+        if let Some(reply) = self.ai.receive()
+            && self.replies.ai.receive(reply)
+        {
+            shown |= self.current == Tab::Ai;
         }
         shown
     }
@@ -312,6 +363,7 @@ impl Tabs {
             Tab::Dictionary => None,
             Tab::Wikipedia => self.replies.wikipedia.error(),
             Tab::Translate => self.replies.translate.error(),
+            Tab::Ai => self.replies.ai.error(),
         }
     }
 
@@ -321,6 +373,7 @@ impl Tabs {
             Tab::Dictionary => {}
             Tab::Wikipedia => self.replies.wikipedia.retry(),
             Tab::Translate => self.replies.forget_translation(),
+            Tab::Ai => self.replies.ai.retry(),
         }
     }
 
@@ -329,8 +382,9 @@ impl Tabs {
     pub fn take_replies(&mut self) -> Replies {
         self.wikipedia.cancel();
         self.translate.cancel();
-        let Replies { wikipedia, translate } = std::mem::take(&mut self.replies);
-        Replies { wikipedia: wikipedia.finished(), translate: translate.finished() }
+        self.ai.cancel();
+        let Replies { wikipedia, translate, ai } = std::mem::take(&mut self.replies);
+        Replies { wikipedia: wikipedia.finished(), translate: translate.finished(), ai: ai.finished() }
     }
 
     /// Goes back to an earlier word's tab and replies.
@@ -346,6 +400,7 @@ impl Tabs {
             Tab::Dictionary => false,
             Tab::Wikipedia => self.replies.wikipedia.waiting(),
             Tab::Translate => self.replies.translate.waiting(),
+            Tab::Ai => self.replies.ai.waiting(),
         }
     }
 
@@ -359,6 +414,7 @@ impl Tabs {
             Tab::Dictionary => Vec::new(),
             Tab::Wikipedia => self.replies.wikipedia.content(self.languages.wikipedia, t, l10n),
             Tab::Translate => self.replies.translate.content(&self.languages, t, l10n),
+            Tab::Ai => self.replies.ai.content(t, l10n),
         }
     }
 }
@@ -376,6 +432,10 @@ impl Languages {
             written,
             provider: Provider::Google,
             deepl_api_key: None,
+            ai: AiConfig::default(),
+            book_title: String::new(),
+            book_author: String::new(),
+            surrounding: None,
         }
     }
 }

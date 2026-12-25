@@ -477,6 +477,7 @@ fn opens_draws_and_relays_out_a_book() {
     drop(reopened);
     selection_checks(&engine, &layout);
     lookup_context_checks(&engine, &layout);
+    recap_anti_spoiler_checks(&engine, &layout);
     search_checks(&engine, &layout);
     footnote_checks(&engine, &layout);
     hidden_ranges_checks(&engine, &layout);
@@ -502,6 +503,117 @@ fn opens_draws_and_relays_out_a_book() {
     font_list_checks();
     // crengine is one per process: the book thread takes this one.
     preview_protocol_checks(engine, worker_paths, &layout);
+}
+
+/// Anti-spoiler recap extraction strictly includes only text and chapter titles
+/// BEFORE the current reading position, never leaking the current page, later
+/// pages, or later chapters, and caps cleanly at `max_chars` on UTF-8/CJK text.
+fn recap_anti_spoiler_checks(engine: &CreEngine, layout: &Layout) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("recap-spoilers.epub");
+    let make_body = |heading: &str, prefix: &str, count: usize, extra: &str| {
+        let mut html = format!("<h1>{heading}</h1>");
+        for i in 0..count {
+            html.push_str(&format!(
+                "<p>{prefix}_{i:02} {extra} Lantern light drifted across the harbour while the quiet ferry crossed the misty river water toward the distant stone quay.</p>"
+            ));
+        }
+        html
+    };
+    let sections = vec![
+        make_body("Chapter 1: The Harbor", "CH1_P", 10, "早春港口雾气弥漫。"),
+        make_body("Chapter 2: The Crossing", "CH2_P", 14, "渡轮在夜色中缓缓前行。"),
+        make_body("Chapter 3: The Secret Betrayal", "CH3_SPOILER", 6, "THE_BUTLER_DID_IT"),
+    ];
+    let ncx = r#"
+        <navPoint id="n1" playOrder="1"><navLabel><text>Chapter 1: The Harbor</text></navLabel><content src="s0.xhtml"/></navPoint>
+        <navPoint id="n2" playOrder="2"><navLabel><text>Chapter 2: The Crossing</text></navLabel><content src="s1.xhtml"/></navPoint>
+        <navPoint id="n3" playOrder="3"><navLabel><text>Chapter 3: The Secret Betrayal</text></navLabel><content src="s2.xhtml"/></navPoint>
+    "#;
+    write_ncx_epub(&path, &sections, ncx);
+
+    let mut doc = engine.open(&path, layout, None).unwrap();
+    let toc = doc.toc().unwrap();
+    assert_eq!(toc.len(), 3);
+    let (ch2_page, ch3_page) = (toc[1].page, toc[2].page);
+    assert!(ch3_page > ch2_page + 2, "Chapter 2 should span multiple pages: ch2={ch2_page}, ch3={ch3_page}");
+
+    // At the start of the book: no prior text and no prior chapters.
+    doc.go_to_page(0);
+    let pos0 = doc.position().unwrap();
+    let at_start = doc.recap_excerpt(&toc, 0, &pos0, 7_000).unwrap();
+    assert!(at_start.text_before.trim().is_empty(), "start of book must have no prior text: {:?}", at_start.text_before);
+    assert!(at_start.prior_chapters.is_empty(), "start of book must have no prior chapters: {:?}", at_start.prior_chapters);
+
+    // Midway through Chapter 2: includes Chapter 1 + earlier Chapter 2, strictly excludes
+    // current page onward and ALL of Chapter 3 (text AND spoiler chapter title).
+    let mid_page = (ch2_page + ch3_page) / 2;
+    doc.go_to_page(mid_page);
+    let cutoff = doc.position().unwrap();
+    let current_opening = doc.page_opening(300).unwrap().text;
+    let recap = doc.recap_excerpt(&toc, mid_page, &cutoff, 7_000).unwrap();
+
+    assert!(recap.text_before.contains("CH1_P_00"), "missing early ch1 text");
+    assert!(recap.text_before.contains("CH1_P_09"), "missing late ch1 text");
+    assert!(recap.text_before.contains("CH2_P_00"), "missing early ch2 text");
+    assert_eq!(recap.current_chapter.as_deref(), Some("Chapter 2: The Crossing"));
+    assert!(recap.prior_chapters.iter().any(|c| c == "Chapter 1: The Harbor"), "{:?}", recap.prior_chapters);
+    assert!(
+        !recap.prior_chapters.iter().any(|c| c.contains("Secret Betrayal")),
+        "future chapter title leaked into prior_chapters: {:?}",
+        recap.prior_chapters
+    );
+
+    // Every marker on the current page or later pages must be strictly absent.
+    for forbidden in [
+        "CH2_P_13",
+        "CH3_SPOILER_00",
+        "CH3_SPOILER_05",
+        "THE_BUTLER_DID_IT",
+        "The Secret Betrayal",
+    ] {
+        assert!(!recap.text_before.contains(forbidden), "spoiler {forbidden:?} leaked into recap");
+    }
+    for i in 0..14 {
+        let marker = format!("CH2_P_{i:02}");
+        if current_opening.contains(&marker) {
+            assert!(
+                !recap.text_before.contains(&marker),
+                "current-page marker {marker} leaked before cutoff (opening={current_opening:?})"
+            );
+        }
+    }
+    // Check later pages of Chapter 2 too.
+    for page in (mid_page + 1)..doc.page_count() {
+        doc.go_to_page(page);
+        let text = doc.page_opening(200).unwrap().text;
+        for i in 0..14 {
+            let marker = format!("CH2_P_{i:02}");
+            if text.contains(&marker) {
+                assert!(!recap.text_before.contains(&marker), "later-page marker {marker} leaked into recap");
+            }
+        }
+    }
+
+    // `max_chars` caps at Unicode characters, keeping the most recent text right before cutoff.
+    let capped = doc.recap_excerpt(&toc, mid_page, &cutoff, 180).unwrap();
+    assert!(!capped.text_before.is_empty());
+    assert!(capped.text_before.chars().count() <= 180, "chars={}", capped.text_before.chars().count());
+    assert!(!capped.text_before.contains("CH1_P_00"), "oldest text should be trimmed first");
+    assert!(!capped.text_before.contains("THE_BUTLER_DID_IT"));
+
+    // Landing on the first page of Chapter 3 must still exclude Chapter 3's title and text.
+    doc.go_to_page(ch3_page);
+    let ch3_pos = doc.position().unwrap();
+    let before_ch3 = doc.recap_excerpt(&toc, ch3_page, &ch3_pos, 7_000).unwrap();
+    assert!(before_ch3.text_before.contains("CH2_P_13"), "end of ch2 should be included");
+    assert!(!before_ch3.text_before.contains("CH3_SPOILER_00"), "ch3 text leaked at ch3 start");
+    assert!(!before_ch3.text_before.contains("THE_BUTLER_DID_IT"));
+    assert!(
+        !before_ch3.prior_chapters.iter().any(|c| c.contains("Secret Betrayal")),
+        "ch3 title leaked on its first page: {:?}",
+        before_ch3.prior_chapters
+    );
 }
 
 /// A font that failed to register is left out of the font list, so the next

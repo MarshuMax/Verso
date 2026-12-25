@@ -60,6 +60,7 @@ impl Env {
                 files: None,
                 screenshots: Some(screenshots),
                 translate: None,
+                ai: None,
                 progress_sync: None,
                 catalogs: None,
             },

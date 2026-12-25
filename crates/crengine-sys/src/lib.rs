@@ -158,6 +158,9 @@ unsafe extern "C" {
     pub fn verso_cre_page_opening_text(doc: *mut VersoCreDoc, field: c_int, buf: *mut c_char, len: c_int) -> c_int;
     pub fn verso_cre_page_opening_offset(doc: *mut VersoCreDoc) -> c_longlong;
     pub fn verso_cre_bookmark_check(doc: *mut VersoCreDoc, start: *const c_char, end: *const c_char) -> c_int;
+    pub fn verso_cre_text_before(doc: *mut VersoCreDoc, position: *const c_char, max_chars: c_int) -> c_int;
+    pub fn verso_cre_text_before_data(doc: *mut VersoCreDoc, buf: *mut c_char, len: c_int) -> c_int;
+    pub fn verso_cre_position_cmp(doc: *mut VersoCreDoc, a: *const c_char, b: *const c_char) -> c_int;
     pub fn verso_cre_selection_text(doc: *mut VersoCreDoc, field: c_int, buf: *mut c_char, len: c_int) -> c_int;
     pub fn verso_cre_selection_offset(doc: *mut VersoCreDoc) -> c_longlong;
     pub fn verso_cre_selection_context(doc: *mut VersoCreDoc, anchor: *mut c_int, spaced: *mut c_int) -> c_int;

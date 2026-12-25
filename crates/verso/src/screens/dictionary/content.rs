@@ -186,7 +186,7 @@ pub(super) struct Visit {
     pub(super) query: String,
     pub(super) tab: Tab,
     /// The page each tab showed.
-    pub(super) pages: [usize; 3],
+    pub(super) pages: [usize; Tab::COUNT],
     pub(super) selected: Option<String>,
     pub(super) context: Option<ContextWindow>,
     pub(super) snapshot: Option<Box<Snapshot>>,

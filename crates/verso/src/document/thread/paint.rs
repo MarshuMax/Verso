@@ -185,6 +185,15 @@ pub struct OpeningRequest {
     pub page: usize,
     pub id: u64,
 }
+/// Anti-spoiler prior context strictly before `position`, for AI Recap.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RecapRequest {
+    pub generation: u64,
+    pub page: usize,
+    pub position: Position,
+    pub max_chars: usize,
+    pub id: u64,
+}
 /// Where a position falls in a book layout, asked without moving the
 /// reader (the KOReader check on open); IDs are never reused.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

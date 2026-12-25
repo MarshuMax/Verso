@@ -121,6 +121,8 @@ struct VersoCreDoc {
     // The last verso_cre_page_opening result.
     lString32 opening_start, opening_end, opening_text;
     long long opening_offset = -1;
+    // The last verso_cre_text_before result (UTF-8).
+    lString8 text_before;
     // Where reading resumes while partial re-layout is on (verso_cre_partial_begin).
     ldomXPointer partial_anchor;
     // The bookmark of the page shown, taken by go_to_page and reused by
@@ -1831,6 +1833,96 @@ int verso_cre_bookmark_check(VersoCreDoc *doc, const char *start, const char *en
         doc->checked_start = a;
         doc->checked_end = b;
         return doc->checked_text.length();
+    })
+}
+int verso_cre_text_before(VersoCreDoc *doc, const char *position, int max_chars) {
+    GUARD(-1, {
+        doc->text_before.clear();
+        if (max_chars <= 0) return 0;
+        LVDocView *v = doc->view;
+        ldomDocument *d = v->getDocument();
+        ldomXPointerEx cutoff;
+        if (position && *position) {
+            cutoff = d->createXPointer(Utf8ToUnicode(position));
+        } else {
+            cutoff = ldomXPointerEx(v->getBookmark());
+        }
+        if (cutoff.isNull()) return -1;
+
+        // Collect text chunks walking strictly backwards from `cutoff`, then
+        // reverse into reading order. Every chunk is strictly < `cutoff`.
+        std::vector<lString32> chunks;
+        int collected = 0;
+        ldomNode *last_para = nullptr;
+
+        auto push_chunk = [&](const lString32 &raw, ldomNode *node) -> bool {
+            lString32 text = removeSoftHyphens(raw);
+            if (text.empty()) return false;
+            ldomNode *para = paragraph_of(node);
+            if (!chunks.empty() && last_para && para && para != last_para) {
+                chunks.push_back(lString32(U"\n"));
+                collected += 1;
+                if (collected >= max_chars) {
+                    last_para = para;
+                    return true;
+                }
+            }
+            int len = (int)text.length();
+            int remaining = max_chars - collected;
+            if (len > remaining) {
+                chunks.push_back(text.substr(len - remaining, remaining));
+                collected = max_chars;
+                last_para = para;
+                return true;
+            }
+            chunks.push_back(text);
+            collected += len;
+            last_para = para;
+            return collected >= max_chars;
+        };
+
+        if (cutoff.isText() && cutoff.isVisible() && !selection_skipped(cutoff.getNode())) {
+            int off = cutoff.getOffset();
+            if (off > 0) {
+                lString32 node_text = cutoff.getNode()->getText();
+                int take = std::min((int)node_text.length(), off);
+                if (take > 0) {
+                    push_chunk(node_text.substr(0, take), cutoff.getNode());
+                }
+            }
+        }
+
+        ldomXPointerEx p = cutoff;
+        while (collected < max_chars && p.prevVisibleText(false)) {
+            // Hard anti-spoiler invariant: never include anything at or after cutoff.
+            if (p.compare(cutoff) >= 0) continue;
+            ldomNode *node = p.getNode();
+            if (!node || !node->isText() || selection_skipped(node)) continue;
+            if (push_chunk(node->getText(), node)) break;
+        }
+
+        if (chunks.empty()) return 0;
+        lString32 joined;
+        joined.reserve(collected);
+        for (auto it = chunks.rbegin(); it != chunks.rend(); ++it) {
+            joined.append(*it);
+        }
+        doc->text_before = UnicodeToUtf8(joined);
+        return doc->text_before.length();
+    })
+}
+int verso_cre_text_before_data(VersoCreDoc *doc, char *buf, int len) {
+    GUARD(-1, { return copy_lstring8(doc->text_before, buf, len); })
+}
+int verso_cre_position_cmp(VersoCreDoc *doc, const char *a, const char *b) {
+    GUARD(-2, {
+        if (!a || !*a || !b || !*b) return -2;
+        ldomDocument *d = doc->view->getDocument();
+        ldomXPointerEx pa = d->createXPointer(Utf8ToUnicode(a));
+        ldomXPointerEx pb = d->createXPointer(Utf8ToUnicode(b));
+        if (pa.isNull() || pb.isNull()) return -2;
+        int c = pa.compare(pb);
+        return c < 0 ? -1 : (c > 0 ? 1 : 0);
     })
 }
 static lString32 cache_dir_saved;

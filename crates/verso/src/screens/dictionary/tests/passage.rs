@@ -133,6 +133,7 @@ fn the_passage_bar_floats_beside_the_selection_on_every_screen() {
                 SelectionAction::Dictionary,
                 SelectionAction::Wikipedia,
                 SelectionAction::Translate,
+                SelectionAction::Ai,
                 SelectionAction::Extend,
             ];
             for action in actions {
@@ -198,12 +199,13 @@ fn the_passage_bar_floats_beside_the_selection_on_every_screen() {
                 assert_eq!(tap(&mut bar, highlight), Some(SelectionAction::Highlight));
             }
         }
-        // One character more: too long for Wikipedia, so Wiki ignores taps.
+        // One character more: too long for Wikipedia, so Wiki ignores taps; AI still works.
         let mut bar = SelectionActions::new(&t, screen, upper, &format!("{longest}x"), L10n::default());
         for (action, works) in [
             (SelectionAction::Dictionary, true),
             (SelectionAction::Wikipedia, false),
             (SelectionAction::Translate, true),
+            (SelectionAction::Ai, true),
         ] {
             let p = bar.cell(action).center();
             bar.on_gesture(&Gesture::Down(p));
@@ -215,11 +217,20 @@ fn the_passage_bar_floats_beside_the_selection_on_every_screen() {
             let (mut text, mut icons) = (TextRenderer::new(), IconRenderer::default());
             bar.draw(&mut DrawCx::english(&mut canvas, &mut text, &mut icons, &t, &mut vec![]));
             save_capture(&canvas, w, h, "passage-bar-long");
-            let style = t.caption.weight(Weight::SemiBold);
-            for (label, action) in
-                [("Highlight", SelectionAction::Highlight), ("Translate", SelectionAction::Translate)]
-            {
-                assert!(text.width(label, style) <= (bar.cell(action).w - t.mm(1.0)) as f32, "{w}×{h}: {label} is cut");
+            let fits = bar.label_fits(&t, &mut text);
+            for (label, needed, room) in fits {
+                assert!(needed <= room, "{w}×{h}: {label} is cut ({needed} > {room})");
+            }
+            if w >= 800 {
+                let style = t.caption.weight(Weight::SemiBold);
+                for (label, action) in
+                    [("Highlight", SelectionAction::Highlight), ("Translate", SelectionAction::Translate)]
+                {
+                    assert!(
+                        text.width(label, style) <= (bar.cell(action).w - t.mm(1.0)) as f32,
+                        "{w}×{h}: {label} is cut"
+                    );
+                }
             }
         }
         // Drawn: the primary cell is ink, with its label in paper.

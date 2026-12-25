@@ -466,3 +466,189 @@ fn at_most_three_requests_run_at_once() {
     assert_eq!(searches.pop().as_deref(), Some("last"));
     assert_eq!(searches, ["held"; 3]);
 }
+
+#[test]
+fn ai_explain_and_recap_post_chat_completions_handle_errors_and_preserve_privacy() {
+    use super::ai::{AiConfig, AiReply, ExplainInput, RecapInput};
+    use crate::platform::wifi::{Keeper, tests::FakeRadio};
+    use crate::screens::dictionary::{Languages, Tab, Tabs};
+
+    let b = bench(|r| {
+        if r.path != "/v1/chat/completions" {
+            return Http::Status(404);
+        }
+        match r.authorization.as_str() {
+            "Bearer bad-key-401" => Http::Status(401),
+            "Bearer forbidden-403" => Http::Status(403),
+            "Bearer quota-429" => Http::Status(429),
+            "Bearer broken-500" => Http::Status(500),
+            "Bearer malformed-json" => Http::Ok(b"<html>oops</html>".to_vec()),
+            "Bearer empty-content" => body(json!({"model": "m", "choices": [{"message": {"content": "   "}}]})),
+            "Bearer sk-secret-test-key" => body(json!({
+                "model": "gemini-2.5-flash",
+                "choices": [{"message": {"content": "**Key point**: concise explanation."}}]
+            })),
+            _ => Http::Status(401),
+        }
+    });
+
+    let cfg = |key: &str| AiConfig {
+        base_url: format!("{}/v1", b.server.base),
+        api_key: key.into(),
+        model: "gemini-2.5-flash".into(),
+    };
+
+    // 1. Explain request: verifies endpoint, Bearer header, JSON payload, response, and privacy.
+    let explain = Request::AiExplain {
+        config: cfg("sk-secret-test-key"),
+        input: ExplainInput {
+            selection: "the green light".into(),
+            surrounding: Some("Gatsby believed in the green light, the orgastic future.".into()),
+            book_title: "The Great Gatsby".into(),
+            book_author: "F. Scott Fitzgerald".into(),
+            reply_language: "English".into(),
+        },
+    };
+    let debug = format!("{explain:?}");
+    for secret in ["sk-secret-test-key", "the green light", "Gatsby", "Fitzgerald", &b.server.base] {
+        assert!(!debug.contains(secret), "Request::AiExplain Debug leaked {secret:?}: {debug}");
+    }
+    let Ok(Answer::Ai(reply)) = b.ask(explain) else { panic!("expected AI reply") };
+    assert_eq!(
+        reply,
+        AiReply { text: "**Key point**: concise explanation.".into(), model: "gemini-2.5-flash".into() }
+    );
+    let sent = b.server.request(0);
+    assert_eq!((sent.method.as_str(), sent.path.as_str()), ("POST", "/v1/chat/completions"));
+    assert_eq!(sent.authorization, "Bearer sk-secret-test-key");
+    assert!(sent.content_type.starts_with("application/json"), "content-type: {}", sent.content_type);
+    let payload: serde_json::Value = serde_json::from_str(&sent.body).unwrap();
+    assert_eq!(payload["model"], "gemini-2.5-flash");
+    let msgs = payload["messages"].as_array().unwrap();
+    assert_eq!(msgs.len(), 2);
+    assert_eq!(msgs[0]["role"], "system");
+    assert!(msgs[0]["content"].as_str().unwrap().contains("English"));
+    assert_eq!(msgs[1]["role"], "user");
+    let user_prompt = msgs[1]["content"].as_str().unwrap();
+    assert!(user_prompt.contains("The Great Gatsby"));
+    assert!(user_prompt.contains("F. Scott Fitzgerald"));
+    assert!(user_prompt.contains("the green light"));
+    assert!(user_prompt.contains("orgastic future"));
+
+    // 2. Recap request in Simplified Chinese.
+    let recap = Request::AiRecap {
+        config: cfg("sk-secret-test-key"),
+        input: RecapInput {
+            book_title: "Three-Body".into(),
+            book_author: "Liu Cixin".into(),
+            prior_chapters: vec!["Chapter 1".into(), "Chapter 2".into()],
+            chapter_title: Some("Chapter 3".into()),
+            excerpt_before: "Ye Wenjie looked up at the radar dish.".into(),
+            reply_language: "Simplified Chinese (简体中文)".into(),
+        },
+    };
+    let recap_debug = format!("{recap:?}");
+    for secret in ["sk-secret-test-key", "Ye Wenjie", "Three-Body", "Liu Cixin", "Chapter 1"] {
+        assert!(!recap_debug.contains(secret), "Request::AiRecap Debug leaked {secret:?}: {recap_debug}");
+    }
+    assert!(matches!(b.ask(recap), Ok(Answer::Ai(_))));
+    let sent = b.server.request(1);
+    let payload: serde_json::Value = serde_json::from_str(&sent.body).unwrap();
+    assert!(payload["messages"][0]["content"].as_str().unwrap().contains("Simplified Chinese"));
+    let recap_prompt = payload["messages"][1]["content"].as_str().unwrap();
+    assert!(recap_prompt.contains("Chapter 1"));
+    assert!(recap_prompt.contains("Chapter 3"));
+    assert!(recap_prompt.contains("Ye Wenjie"));
+
+    // 3. Error mapping & non-retryable / retryable semantics.
+    let ask_key = |key: &str| {
+        b.ask(Request::AiExplain {
+            config: cfg(key),
+            input: ExplainInput {
+                selection: "secret-passage".into(),
+                surrounding: None,
+                book_title: String::new(),
+                book_author: String::new(),
+                reply_language: "English".into(),
+            },
+        })
+    };
+    assert_eq!(ask_key("bad-key-401"), Err(Error::Unauthorized));
+    assert_eq!(ask_key("forbidden-403"), Err(Error::Unauthorized));
+    assert_eq!(ask_key("quota-429"), Err(Error::QuotaExceeded));
+    assert_eq!(ask_key("broken-500"), Err(Error::Fetch(FetchError::Status(500))));
+    assert_eq!(ask_key("malformed-json"), Err(Error::Unreadable));
+    assert_eq!(ask_key("empty-content"), Err(Error::Unreadable));
+    for err in [Error::NotConfigured, Error::Unauthorized, Error::QuotaExceeded] {
+        assert!(!err.retryable(), "{err:?} should not be retryable");
+        assert!(!err.kind().contains("sk-secret") && !err.kind().contains("secret-passage"));
+    }
+    assert!(Error::Unreadable.retryable());
+    assert!(!Error::Unreadable.kind().contains("sk-secret"));
+
+    // 4. Missing configuration fails locally with 0 HTTP hits and NEVER wakes Wi-Fi.
+    let hits_before = b.hits();
+    for bad in [
+        AiConfig::default(),
+        AiConfig { base_url: format!("{}/v1", b.server.base), api_key: String::new(), model: "m".into() },
+        AiConfig { base_url: format!("{}/v1", b.server.base), api_key: "k".into(), model: String::new() },
+    ] {
+        let res = b.ask(Request::AiExplain {
+            config: bad,
+            input: ExplainInput {
+                selection: "word".into(),
+                surrounding: None,
+                book_title: String::new(),
+                book_author: String::new(),
+                reply_language: "English".into(),
+            },
+        });
+        assert_eq!(res, Err(Error::NotConfigured));
+    }
+    assert_eq!(b.hits(), hits_before, "unconfigured AI must send zero requests");
+
+    // 5. Automatic Wi-Fi mode: unconfigured AI neither wakes Wi-Fi nor holds it; configured AI holds while open.
+    let radio = FakeRadio::new(false);
+    let keeper = Arc::new(Keeper::new(radio.clone(), true));
+    let auto_service =
+        Service::for_test_auto(&b.server.base, Duration::from_secs(5), keeper.clone(), Duration::from_secs(5));
+    let auto_worker = Worker::new(auto_service.clone(), Waker::new(|| {}));
+    auto_worker.request(Request::AiExplain {
+        config: AiConfig::default(),
+        input: ExplainInput {
+            selection: "word".into(),
+            surrounding: None,
+            book_title: String::new(),
+            book_author: String::new(),
+            reply_language: "English".into(),
+        },
+    });
+    assert_eq!(receive(&auto_worker).result, Err(Error::NotConfigured));
+    assert!(radio.calls().is_empty(), "unconfigured AI must never wake Wi-Fi");
+    assert!(!keeper.held());
+
+    // Unconfigured Tab::Ai does not hold Wi-Fi; configured Tab::Ai holds while shown and releases on switch/drop.
+    let unconfigured = Tabs::new(
+        Tab::Ai,
+        &auto_service,
+        Waker::new(|| {}),
+        Languages::for_test(None, None),
+        crate::i18n::L10n::default(),
+    );
+    assert!(!keeper.held(), "unconfigured AI tab must not hold Wi-Fi");
+    drop(unconfigured);
+
+    let mut langs = Languages::for_test(None, None);
+    langs.ai = cfg("sk-secret-test-key");
+    let mut configured =
+        Tabs::new(Tab::Dictionary, &auto_service, Waker::new(|| {}), langs, crate::i18n::L10n::default());
+    assert!(!keeper.held());
+    configured.show(Tab::Ai);
+    assert!(keeper.held(), "configured AI tab holds Wi-Fi while shown");
+    configured.show(Tab::Dictionary);
+    assert!(!keeper.held(), "switching back to Dictionary releases Wi-Fi");
+    configured.show(Tab::Ai);
+    assert!(keeper.held());
+    drop(configured);
+    assert!(!keeper.held(), "dropping card releases Wi-Fi");
+}

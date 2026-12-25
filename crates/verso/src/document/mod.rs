@@ -368,6 +368,18 @@ pub struct Opening {
     pub offset: Option<u64>,
 }
 
+/// Anti-spoiler text extracted strictly before the reader's current position,
+/// for AI Companion's Recap feature.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RecapExcerpt {
+    /// Visible body text strictly before the current reading position.
+    pub text_before: String,
+    /// Chapter titles whose start position is strictly before the current position.
+    pub prior_chapters: Vec<String>,
+    /// The latest chapter title strictly before the current position, if any.
+    pub current_chapter: Option<String>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Selection {
     pub range: TextRange,

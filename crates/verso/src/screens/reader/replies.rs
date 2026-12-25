@@ -107,6 +107,15 @@ impl Reader {
                 }
                 cx.redraw();
             }
+            Reply::RecapContext { request, result } if self.recap_pending.as_ref() == Some(&request) => {
+                self.recap_pending = None;
+                if let Overlay::Lookup(lookup) = &mut self.overlay
+                    && lookup.is_recap()
+                {
+                    lookup.deliver_recap_context(result);
+                    cx.redraw();
+                }
+            }
             Reply::Search { request, result } => {
                 if self.search.receive(request, result)
                     && (matches!(self.overlay, Overlay::Search(_)) || self.search_bar.is_some())

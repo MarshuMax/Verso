@@ -8,6 +8,7 @@
 //! `wikipedia.rs` and `translate.rs` know the servers' formats.
 //!
 //! What is looked up comes from someone's book, so it never goes into the log.
+pub mod ai;
 pub mod translate;
 pub mod wikipedia;
 mod worker;
@@ -49,8 +50,10 @@ pub enum Error {
     Language(String),
     /// The service rejected the configured API key (HTTP 403).
     Unauthorized,
-    /// The API key's monthly character quota is used up (HTTP 456).
+    /// The API key's monthly character quota is used up (HTTP 456) or rate limited (HTTP 429).
     QuotaExceeded,
+    /// AI Companion base URL, API key, or model has not been configured yet.
+    NotConfigured,
     /// Nobody waits for the answer any more. Never delivered.
     Obsolete,
 }
@@ -67,7 +70,7 @@ impl Error {
         match self {
             Error::WifiOff | Error::Connecting | Error::NoConnection | Error::Refused(_) | Error::Unreadable => true,
             Error::Fetch(e) => !matches!(e, FetchError::TooLarge(_)),
-            Error::Unauthorized | Error::QuotaExceeded => false,
+            Error::Unauthorized | Error::QuotaExceeded | Error::NotConfigured => false,
             Error::NoArticle | Error::QueryTooLong | Error::TextTooLong => false,
             Error::SameLanguage | Error::Language(_) | Error::Obsolete => false,
         }

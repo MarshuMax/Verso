@@ -23,6 +23,7 @@ pub enum SelectionAction {
     Dictionary,
     Wikipedia,
     Translate,
+    Ai,
     Search,
     Highlight,
     /// Highlight was long-pressed: open the style picker (`pick_style`).
@@ -34,19 +35,20 @@ pub enum SelectionAction {
 }
 
 /// The bar's cells, left to right; the first is the primary action.
-const SELECTION_ACTIONS: [(Icon, &str, SelectionAction); 7] = [
+const SELECTION_ACTIONS: [(Icon, &str, SelectionAction); 8] = [
     (Icon::Highlighter, "lookup-bar-highlight", SelectionAction::Highlight),
     (Icon::Pencil, "lookup-bar-note", SelectionAction::Note),
     (Icon::Search, "lookup-bar-search", SelectionAction::Search),
     (Icon::BookOpen, "lookup-bar-dict", SelectionAction::Dictionary),
     (Icon::Globe, "lookup-bar-wiki", SelectionAction::Wikipedia),
     (Icon::Transfer, "lookup-bar-translate", SelectionAction::Translate),
+    (Icon::Sparkles, "lookup-bar-ai", SelectionAction::Ai),
     (Icon::Extend, "lookup-bar-extend", SelectionAction::Extend),
 ];
 
 const CELLS: usize = SELECTION_ACTIONS.len();
 
-/// The actions for a selected passage: a floating card of seven cells beside
+/// The actions for a selected passage: a floating card of eight cells beside
 /// the selection, in the pop-up menu's style, leaving the page open.
 pub struct SelectionActions {
     rect: Rect,
@@ -110,7 +112,7 @@ impl SelectionActions {
     /// A label too wide for its cell shrinks, as a button's does
     /// (Russian «Расширить» on a 6" screen).
     fn fitted_style(t: &Theme, text: &mut crate::gfx::TextRenderer, label: &str, cell: Rect) -> TextStyle {
-        crate::ui::widgets::button::shrink_to_fit(text, label, Self::label_style(t), Self::label_width(t, cell))
+        crate::ui::widgets::button::shrink_to(text, label, Self::label_style(t), Self::label_width(t, cell), 0.72)
     }
     /// Each label, the width it needs and the width its cell has.
     #[cfg(test)]

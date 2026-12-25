@@ -435,6 +435,18 @@ long long verso_cre_page_opening_offset(VersoCreDoc *doc);
  * length, or -1. The range can then be kept with verso_cre_annotation_keep. */
 int verso_cre_bookmark_check(VersoCreDoc *doc, const char *start, const char *end);
 
+/* Anti-spoiler context extraction: collects up to `max_chars` Unicode
+ * characters of visible body text strictly BEFORE `position` (or the current
+ * bookmark when `position` is NULL/empty) in reading order. Never includes any
+ * text at or after `position`. Returns UTF-8 byte length cached for
+ * verso_cre_text_before_data, 0 when nothing precedes `position`, or -1. */
+int verso_cre_text_before(VersoCreDoc *doc, const char *position, int max_chars);
+/* Copies the UTF-8 text cached by verso_cre_text_before; returns full length. */
+int verso_cre_text_before_data(VersoCreDoc *doc, char *buf, int len);
+/* Compares two XPointer positions in DOM order: -1 if a < b, 0 if a == b,
+ * 1 if a > b, or -2 when either position is invalid. */
+int verso_cre_position_cmp(VersoCreDoc *doc, const char *a, const char *b);
+
 #ifdef __cplusplus
 }
 #endif

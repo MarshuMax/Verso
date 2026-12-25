@@ -564,6 +564,7 @@ fn setting_change(change: SettingChange, l10n: L10n) -> String {
             "transfer-setting-translate",
             &[("provider", crate::screens::format::translate_service(provider, l10n).into())],
         ),
+        SettingChange::AiSaved => l10n.t("transfer-setting-ai-saved").into_owned(),
         SettingChange::Catalogs => l10n.t("transfer-setting-catalogs-saved").into_owned(),
     }
 }

@@ -71,6 +71,9 @@ impl Reader {
             left_out,
             self.store.l10n(),
         );
+        if self.pdf.is_none() {
+            contents = contents.with_recap(theme);
+        }
         contents.set_pending(self.contents_pending);
         self.overlay = Overlay::Contents(Box::new(contents));
     }

@@ -16,6 +16,7 @@ pub(in crate::screens) fn fit_samples(t: &Theme, screen: Rect, l10n: L10n) -> Ve
             (Tab::Dictionary, false),
             (Tab::Wikipedia, false),
             (Tab::Translate, false),
+            (Tab::Ai, false),
             (Tab::Dictionary, true),
             (Tab::Wikipedia, true),
         ] {
@@ -118,6 +119,16 @@ pub(in crate::screens) fn fit_samples(t: &Theme, screen: Rect, l10n: L10n) -> Ve
             samples.push(Parts::new("Lookup languages", l.sheet.rect(), buttons).dense(t.mm(7.0)));
         }
     }
+    // Dedicated Anti-Spoiler AI Recap card.
+    let (mut recap, _) = Lookup::recap(worker, t, screen, Default::default(), Tabs::offline_in(Tab::Ai, l10n), l10n);
+    recap.paged = true;
+    recap.place(t);
+    let buttons = [recap.text_button.rect(), recap.pager.rect()];
+    let parts = Parts::new("Lookup AI Recap", recap.sheet.rect(), buttons)
+        .body(recap.heading, recap.heading.h)
+        .body(recap.body, 3 * line)
+        .dense(t.mm(7.0));
+    samples.push(parts);
     samples
 }
 

@@ -161,6 +161,7 @@ pub(super) mod tests {
             let store = Store::at(dir.path().join("data"));
             let activity = Arc::new(Recorded::default());
             let translate = Translate::new(store.clone(), activity.clone());
+            let ai = crate::transfer::ai::Ai::new(store.clone(), activity.clone());
             let progress_sync = ProgressSync::new(store.clone(), activity.clone());
             let api = Arc::new(Api::new(
                 Auth::with_code("4827".into()),
@@ -173,6 +174,7 @@ pub(super) mod tests {
                     dictionaries: None,
                     files: None,
                     translate: Some(translate),
+                    ai: Some(ai),
                     screenshots: None,
                     progress_sync: Some(progress_sync),
                     catalogs: None,

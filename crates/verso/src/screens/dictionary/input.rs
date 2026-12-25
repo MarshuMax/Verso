@@ -123,7 +123,7 @@ impl Lookup {
             return None;
         }
         if self.expand.on_gesture(g) {
-            if self.on_wikipedia() {
+            if self.on_wikipedia() || self.on_ai() {
                 // Only for now: its size isn't the card's.
                 self.restore_page = Some(self.restore_page.unwrap_or(self.pager.page));
                 self.folded = !self.folded;
@@ -134,7 +134,9 @@ impl Lookup {
             self.expanded = !self.expanded;
             return Some(LookupEvent::Resized(self.expanded));
         }
-        if let Some(tab) = self.tabs.on_gesture(g) {
+        if !self.recap_mode
+            && let Some(tab) = self.tabs.on_gesture(g)
+        {
             self.show_tab(tab);
             return None;
         }
@@ -168,7 +170,7 @@ impl Lookup {
         let tapped = |press: &mut Press, area: Rect| {
             matches!(press.on_gesture(g, area), Some(PressEvent::Tap | PressEvent::LongPressEnd))
         };
-        if !too_long(&self.query) && tapped(&mut self.heading_press, self.heading) {
+        if !self.recap_mode && !too_long(&self.query) && tapped(&mut self.heading_press, self.heading) {
             self.start_editing();
             return None;
         }

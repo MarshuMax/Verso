@@ -34,6 +34,9 @@ impl Page for LookupPage {
             Row::link("translate", PageId::Translate.title(l10n))
                 .value(PageId::Translate.summary(&self.env.store))
                 .opens(PageId::Translate),
+            Row::link("ai", PageId::AiCompanion.title(l10n))
+                .sub(PageId::AiCompanion.summary(&self.env.store))
+                .opens(PageId::AiCompanion),
         ])]
     }
 
@@ -51,6 +54,7 @@ impl Page for LookupPage {
                 Action::Push(Box::new(GetDictionaries::new(cx.theme, cx.screen, env.store.clone(), env.waker.clone())))
             }
             ("translate", RowEvent::Tap) => Action::Push(PageId::Translate.open(cx.theme, cx.screen, env)),
+            ("ai", RowEvent::Tap) => Action::Push(PageId::AiCompanion.open(cx.theme, cx.screen, env)),
             _ => Action::None,
         }
     }

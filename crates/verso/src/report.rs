@@ -248,6 +248,9 @@ mod tests {
                 "hostname": "my-private-kindle",
                 "translate_provider": "deepl",
                 "deepl_api_key": "12345678-1234-1234-1234-1234567890ab:fx",
+                "ai_base_url": "https://ai-private.example.lan/v1",
+                "ai_api_key": "sk-verso-ai-secret-token-778899",
+                "ai_model": "gemini-2.5-flash",
                 "progress_sync": {"on": true, "check": "manual", "send": "automatic", "check_on_open": true, "send_every": 15, "wifi": "battery_10", "preset": "readest", "readest": {"username": "readest-account@example.com", "key": "fedcba9876543210fedcba9876543210", "key_id": "abcdef01-2345-6789-abcd-ef0123456789"}, "address": "http://sync.example.lan:3000", "username": "shelf}owner", "key": "0123456789abcdef0123456789abcdef", "matching": "filename", "send_details": {"book_orbit": false, "koreader": false, "crosspoint": true, "readest": true, "other": true}},
                 "calibre": {"address": "calibre-host.lan:9090", "password": "calibre}secret", "folder": "/mnt/us/Secret Shelf/Calibre"},
                 "orientation": "portrait",
@@ -556,6 +559,11 @@ mod tests {
         assert!(!text.contains("Holiday"), "{text}");
         assert!(text.contains("translate_provider: \"deepl\""));
         assert!(text.contains("deepl_api_key: <redacted>"));
+        assert!(text.contains("ai_api_key: <redacted>"));
+        assert!(text.contains("ai_base_url: <redacted>"));
+        assert!(text.contains("ai_model: \"gemini-2.5-flash\""));
+        assert!(!text.contains("sk-verso-ai-secret-token"), "AI API key leaked into report:\n{text}");
+        assert!(!text.contains("ai-private.example.lan"), "AI base URL leaked into report:\n{text}");
         assert!(
             text.contains(
                 r#"progress_sync: {"on": true, "check": "manual", "send": "automatic", "send_every": 15, "wifi": "battery_10", "preset": "readest", "matching": "filename", "send_details": true} (address, username and key redacted)"#

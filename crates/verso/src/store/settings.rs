@@ -169,6 +169,17 @@ pub struct Settings {
     /// problem reports (`report.sh`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub deepl_api_key: Option<String>,
+    /// OpenAI-compatible AI Companion base URL (e.g. `https://api.openai.com/v1`).
+    /// Redacted from problem reports (`report.sh`).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub ai_base_url: String,
+    /// OpenAI-compatible AI Companion Bearer API key. Redacted from problem
+    /// reports (`report.sh`).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub ai_api_key: String,
+    /// OpenAI-compatible AI Companion model identifier (e.g. `gpt-5-mini`).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub ai_model: String,
     /// Reading-position sync with a server; Off until set up. Settings →
     /// Reading → Progress sync. Read field by field (`sync::Config`).
     pub progress_sync: crate::sync::Config,
@@ -343,6 +354,9 @@ impl Default for Settings {
             auto_brightness: false,
             translate_provider: TranslateProvider::default(),
             deepl_api_key: None,
+            ai_base_url: String::new(),
+            ai_api_key: String::new(),
+            ai_model: String::new(),
             progress_sync: Default::default(),
             calibre: Default::default(),
             setup_done: false,
@@ -413,6 +427,14 @@ impl Settings {
     pub fn dark_refresh(&self) -> DarkRefresh {
         DarkRefresh { full_updates: self.dark_full_updates, pictures: self.dark_pictures }
     }
+    /// AI Companion endpoint settings.
+    pub fn ai_config(&self) -> crate::online::ai::AiConfig {
+        crate::online::ai::AiConfig {
+            base_url: self.ai_base_url.clone(),
+            api_key: self.ai_api_key.clone(),
+            model: self.ai_model.clone(),
+        }
+    }
     /// Moves old fields into their replacements and clamps out-of-range values.
     /// The lookup card's own text sizes, in points.
     pub const DICTIONARY_SIZE: crate::document::Steps = crate::document::Steps::new(7, 32, 1);
@@ -438,6 +460,9 @@ impl Settings {
         }
         self.deepl_api_key =
             self.deepl_api_key.as_deref().and_then(|key| crate::online::translate::parse_deepl_key(key).ok().flatten());
+        self.ai_base_url = crate::online::ai::parse_base_url(&self.ai_base_url).unwrap_or_default();
+        self.ai_api_key = crate::online::ai::parse_api_key(&self.ai_api_key).unwrap_or_default();
+        self.ai_model = crate::online::ai::parse_model(&self.ai_model).unwrap_or_default();
         if self.text_files_min_kb > TextFiles::MAX_MIN_KB {
             self.text_files_min_kb = TextFiles::DEFAULT_MIN_KB;
         }
@@ -1087,6 +1112,9 @@ mod tests {
                 "light_on",
                 "translate_provider",
                 "deepl_api_key",
+                "ai_base_url",
+                "ai_api_key",
+                "ai_model",
                 "progress_sync",
                 "calibre",
                 "setup_done",
@@ -1617,6 +1645,40 @@ mod tests {
         assert!(json.contains(r#""language":"ru""#), "{json}");
         std::fs::write(&path, json)?;
         assert_eq!(read_settings(&path).unwrap().language, "ru");
+        Ok(())
+    }
+
+    #[test]
+    fn ai_settings_default_normalize_and_round_trip() -> Result<()> {
+        // Legacy settings.json without AI fields loads cleanly with defaults.
+        let legacy: Settings = serde_json::from_str(r#"{"footer":true}"#)?;
+        assert_eq!((legacy.ai_base_url.as_str(), legacy.ai_api_key.as_str(), legacy.ai_model.as_str()), ("", "", ""));
+        assert!(!legacy.ai_config().is_configured());
+        let empty_json = serde_json::to_string(&legacy)?;
+        assert!(!empty_json.contains("ai_base_url") && !empty_json.contains("ai_api_key") && !empty_json.contains("ai_model"));
+
+        // Valid values normalize (trim whitespace & trailing slash) and round-trip cleanly.
+        let mut s = Settings {
+            ai_base_url: "  https://cliproxy.example.org/v1/  ".into(),
+            ai_api_key: "  sk-test-roundtrip-key  ".into(),
+            ai_model: "  gemini-2.5-flash  ".into(),
+            ..Settings::default()
+        };
+        s.normalize();
+        assert_eq!(s.ai_base_url, "https://cliproxy.example.org/v1");
+        assert_eq!(s.ai_api_key, "sk-test-roundtrip-key");
+        assert_eq!(s.ai_model, "gemini-2.5-flash");
+        assert!(s.ai_config().is_configured());
+        let json = serde_json::to_string(&s)?;
+        let restored: Settings = serde_json::from_str(&json)?;
+        assert_eq!((restored.ai_base_url, restored.ai_api_key, restored.ai_model), (s.ai_base_url, s.ai_api_key, s.ai_model));
+
+        // Corrupt values in settings.json normalize safely to empty strings.
+        let mut corrupt: Settings = serde_json::from_str(
+            r#"{"ai_base_url":"ftp://bad.example","ai_api_key":"bad\nkey","ai_model":"bad\tmodel"}"#,
+        )?;
+        corrupt.normalize();
+        assert_eq!((corrupt.ai_base_url.as_str(), corrupt.ai_api_key.as_str(), corrupt.ai_model.as_str()), ("", "", ""));
         Ok(())
     }
 }

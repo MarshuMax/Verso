@@ -25,6 +25,7 @@ impl Lookup {
             self.push_history();
             // Typed: no longer the word on the page.
             self.context = None;
+            self.tabs.clear_surrounding();
         }
         self.query = query;
         if self.on_dictionary() {
@@ -64,7 +65,7 @@ impl Lookup {
         self.keyboard.visible = false;
     }
     /// The content changed: it's laid out again, from its first page.
-    fn reset_layout(&mut self) {
+    pub(super) fn reset_layout(&mut self) {
         self.pages = None;
         self.list = None;
         self.layout_error = None;

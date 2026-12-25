@@ -359,10 +359,11 @@ impl Reader {
                             self.selection.clear();
                         }
                     }
-                    if !matches!(self.overlay, Overlay::Lookup(_))
-                        && let Some(worker) = &self.dictionary
-                    {
-                        worker.cancel();
+                    if !matches!(self.overlay, Overlay::Lookup(_)) {
+                        self.recap_pending = None;
+                        if let Some(worker) = &self.dictionary {
+                            worker.cancel();
+                        }
                     }
                 }
             }
@@ -387,11 +388,15 @@ impl Reader {
                     }
                     Some(
                         action
-                        @ (SelectionAction::Dictionary | SelectionAction::Wikipedia | SelectionAction::Translate),
+                        @ (SelectionAction::Dictionary
+                        | SelectionAction::Wikipedia
+                        | SelectionAction::Translate
+                        | SelectionAction::Ai),
                     ) => {
                         let tab = match action {
                             SelectionAction::Wikipedia => Tab::Wikipedia,
                             SelectionAction::Translate => Tab::Translate,
+                            SelectionAction::Ai => Tab::Ai,
                             _ => Tab::Dictionary,
                         };
                         if let Some(query) = self.selection.selected.as_ref().map(|s| s.text.clone()) {
@@ -457,6 +462,7 @@ impl Reader {
                     Some(MenuEvent::Text) if self.pdf.is_some() => self.page_view(cx.theme),
                     Some(MenuEvent::Text) => self.text(cx.theme),
                     Some(MenuEvent::Layout) => self.open_layout(cx.theme, cx.l10n),
+                    Some(MenuEvent::AiRecap) => self.open_ai_recap(cx),
                     Some(MenuEvent::QuickSettings) => {
                         self.overlay = Overlay::None;
                         return Action::OpenTopDrawer;
@@ -685,6 +691,7 @@ impl Reader {
                             contents.set_left_out(&section, hide);
                         }
                     }
+                    Some(ContentsEvent::AiRecap) => self.open_ai_recap(cx),
                     None => {}
                 }
             }

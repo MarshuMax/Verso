@@ -16,6 +16,7 @@
 //! tile's own page from a long press on it.
 mod about;
 mod advanced;
+mod ai;
 mod calibre;
 mod catalogs;
 mod dark_mode;
@@ -77,6 +78,7 @@ pub enum PageId {
     SleepPicture,
     Language,
     Translate,
+    AiCompanion,
     LibraryFolders,
     Home,
     HomeCard,
@@ -121,7 +123,7 @@ impl PageId {
     /// `PageId` cannot carry (`SettingsScreen::Catalog` /
     /// `CatalogPreset`), so generic walks (search, the turn sweep) never
     /// meet them; the Catalogs list stays searchable instead.
-    pub const ALL: [PageId; 38] = [
+    pub const ALL: [PageId; 39] = [
         Self::Reading,
         Self::Display,
         Self::Library,
@@ -136,6 +138,7 @@ impl PageId {
         Self::SleepPicture,
         Self::Language,
         Self::Translate,
+        Self::AiCompanion,
         Self::LibraryFolders,
         Self::Home,
         Self::HomeCard,
@@ -184,6 +187,7 @@ impl PageId {
             Self::SleepPicture => "Sleep picture",
             Self::Language => "Language",
             Self::Translate => "Translate",
+            Self::AiCompanion => "AI companion",
             Self::LibraryFolders => "Library folders",
             Self::Home => "Home",
             Self::HomeCard => "Continue reading",
@@ -231,6 +235,7 @@ impl PageId {
             Self::SleepPicture => "settings-page-sleep-picture",
             Self::Language => "settings-page-language",
             Self::Translate => "settings-page-translate",
+            Self::AiCompanion => "settings-page-ai",
             Self::LibraryFolders => "settings-page-library-folders",
             Self::Home => "settings-page-home",
             Self::HomeCard => "settings-page-home-card",
@@ -297,6 +302,7 @@ impl PageId {
             Self::DarkMode => Icon::Moon,
             Self::SleepScreen | Self::SleepOptions | Self::SleepPicture => Icon::Portrait,
             Self::Translate | Self::Language => Icon::Globe,
+            Self::AiCompanion => Icon::Sparkles,
             Self::TopDrawer | Self::Interface | Self::KeyboardLayouts => Icon::Menu,
             Self::Highlights => Icon::Highlighter,
             Self::About => Icon::Info,
@@ -312,7 +318,7 @@ impl PageId {
             Self::DarkMode | Self::TopDrawer | Self::InterfaceFont | Self::KeyboardLayouts | Self::Language => {
                 Some(Self::Interface)
             }
-            Self::Translate => Some(Self::Lookup),
+            Self::Translate | Self::AiCompanion => Some(Self::Lookup),
             Self::About => Some(Self::Help),
             Self::LibraryFolders | Self::Home | Self::Covers | Self::ProgressBars | Self::TextFiles => {
                 Some(Self::Library)
@@ -364,6 +370,7 @@ impl PageId {
             Self::SleepPicture => "settings-kw-sleep-picture",
             Self::Language => "settings-kw-language",
             Self::Translate => "settings-kw-translate",
+            Self::AiCompanion => "settings-kw-ai",
             Self::TopDrawer => "settings-kw-top-drawer",
             Self::Home => "settings-kw-home",
             Self::HomeCard => "settings-kw-home-card",
@@ -409,6 +416,7 @@ impl PageId {
             Self::SleepPicture => "sleep-picture",
             Self::Language => "language",
             Self::Translate => "translate",
+            Self::AiCompanion => "ai-companion",
             Self::LibraryFolders => "library-folders",
             Self::Home => "home",
             Self::HomeCard => "home-card",
@@ -460,6 +468,7 @@ impl PageId {
             Self::SleepPicture => sleep::sleep_picture_value(&s, l10n).into_owned(),
             Self::Language => l10n.name().to_owned(),
             Self::Translate => translate::translate_summary(&s, l10n),
+            Self::AiCompanion => ai::summary(&s, l10n),
             Self::LibraryFolders => library::folders_summary(store.library_folders().len(), l10n),
             Self::Home => library::home_summary(&s, l10n),
             Self::HomeCard => library::home_card_summary(&s, l10n),
@@ -519,6 +528,7 @@ impl PageId {
             Self::SleepPicture => Box::new(sleep::SleepPictureScreen::new(t, screen, env.clone())),
             Self::Language => Box::new(display::LanguageScreen::new(t, screen, env.clone())),
             Self::Translate => page!(translate::TranslatePage::new(t, screen, store, env.waker.clone())),
+            Self::AiCompanion => page!(ai::AiPage::new(screen, env.clone())),
             Self::LibraryFolders => Box::new(library::FoldersScreen::new(t, screen, store, env.waker.clone())),
             Self::Home => page!(library::HomePage::new(env.clone())),
             Self::HomeCard => page!(home_card::HomeCardPage::new(env.clone())),
@@ -565,6 +575,7 @@ impl PageId {
             Self::SleepScreen => sleep::SleepPage::new(env.clone()).sections(),
             Self::SleepOptions => sleep::SleepOptionsPage::new(env.clone()).sections(),
             Self::Translate => translate::TranslatePage::new(t, screen, store, env.waker.clone()).sections(),
+            Self::AiCompanion => ai::AiPage::new(screen, env.clone()).sections(),
             Self::Home => library::HomePage::new(env.clone()).sections(),
             Self::HomeCard => home_card::HomeCardPage::new(env.clone()).sections(),
             Self::Covers => library::CoversPage::new(store).sections(),
@@ -806,6 +817,7 @@ pub(super) fn fit_samples(
 ) -> Vec<crate::ui::fit::Parts> {
     let mut samples = report::fit_samples(t, screen, text, l10n);
     samples.extend(translate::fit_samples(t, screen, text, l10n));
+    samples.extend(ai::fit_samples(t, screen, text, l10n));
     samples.extend(text_files::fit_samples(t, screen, text, l10n));
     samples.extend(progress_sync::fit_samples(t, screen, text, l10n));
     samples

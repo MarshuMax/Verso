@@ -9,7 +9,7 @@ impl Lookup {
     /// Portrait: at 80% height, as ⤢ left the card, or because the tab, the
     /// picker or the keyboard needs the room.
     pub(super) fn tall(&self) -> bool {
-        let tab = if self.on_wikipedia() { !self.folded } else { self.expanded };
+        let tab = if self.on_wikipedia() || self.on_ai() { !self.folded } else { self.expanded };
         tab || self.picking() || self.tabs.needs_target() || self.keyboard.visible
     }
     /// Portrait: compact (~54%) or 80%, at the edge away from the word in
@@ -40,10 +40,13 @@ impl Lookup {
     /// the query is one tap away, unless the field would cut it. Pickers take
     /// their place.
     pub(super) fn edit_row(&self) -> bool {
+        if self.recap_mode {
+            return false;
+        }
         let missed = match self.tabs.current() {
             Tab::Dictionary => !self.pending && self.state == State::NoResult,
             Tab::Wikipedia => self.tabs.wikipedia().found_nothing(),
-            Tab::Translate => false,
+            Tab::Translate | Tab::Ai => false,
         };
         self.keyboard.visible || (!self.picking() && missed && !too_long(&self.query))
     }
@@ -82,7 +85,7 @@ impl Lookup {
     }
     /// The book-selection actions, only for the book's own word.
     fn actions_shown(&self) -> bool {
-        !self.picking() && !self.keyboard.visible && self.history.is_empty()
+        !self.recap_mode && !self.picking() && !self.keyboard.visible && self.history.is_empty()
     }
     /// Places everything for the current mode. Cheap, and called before
     /// each gesture and draw, since replies, the keyboard and the picker
@@ -127,8 +130,8 @@ impl Lookup {
         }
         self.heading = Rect::new(start, header.y, (end - gap - start).max(0), header.h);
         let mut y = header.bottom();
-        // Dictionary · Wikipedia · Translate, over pickers too.
-        if typing {
+        // Dictionary · Wikipedia · Translate · AI, over pickers too (hidden in Recap mode).
+        if typing || self.recap_mode {
             self.tabs.place(Rect::default(), &self.query);
         } else {
             let row = Rect::new(c.x, y + t.mm(1.0), c.w, t.mm(7.8));
