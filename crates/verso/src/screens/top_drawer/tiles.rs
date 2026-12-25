@@ -59,7 +59,7 @@ impl Tile {
     pub fn label(self, l10n: L10n) -> Cow<'static, str> {
         match self {
             Tile::Wifi => "Wi-Fi".into(),
-            Tile::Bluetooth => "Bluetooth".into(),
+            Tile::Bluetooth => l10n.t("tile-bluetooth"),
             Tile::Ssh => "SSH".into(),
             Tile::DarkMode => l10n.t("tile-dark-mode"),
             Tile::Orientation => l10n.t("tile-orientation"),

@@ -461,6 +461,7 @@ developer-keep-awake-error = Impossible de modifier le r√©glage de maintien en √
 
 ## Top Drawer & Rotation
 
+tile-bluetooth = Bluetooth
 tile-dark-mode = Mode nuit
 tile-orientation = Orientation
 tile-refresh = Actualiser

@@ -456,6 +456,7 @@ developer-keep-awake-error = Не удалось переключить режи
 
 ## Top Drawer & Rotation
 
+tile-bluetooth = Bluetooth
 tile-dark-mode = Тёмная
 tile-orientation = Поворот
 tile-refresh = Обновить

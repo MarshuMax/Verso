@@ -451,6 +451,7 @@ developer-keep-awake-error = Uyanık tut değiştirilemedi
 
 ## Top Drawer & Rotation
 
+tile-bluetooth = Bluetooth
 tile-dark-mode = Karanlık
 tile-orientation = Yön
 tile-refresh = Yenile

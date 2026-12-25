@@ -463,6 +463,7 @@ developer-keep-awake-error = No se pudo cambiar «Mantener activo»
 
 ## Top Drawer & Rotation
 
+tile-bluetooth = Bluetooth
 tile-dark-mode = Oscuro
 tile-orientation = Orientación
 tile-refresh = Refrescar

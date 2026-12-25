@@ -35,7 +35,7 @@ impl TopDrawer {
                     // 20 s over it, and a failure turns the tile back on.
                     (Some(false), _) | (None, _) => (TileState::Off, l10n.t("drawer-off")),
                 };
-                (state, tile.icon(), "Bluetooth".into(), sub)
+                (state, tile.icon(), l10n.t("tile-bluetooth"), sub)
             }
             Tile::Ssh => {
                 let (state, sub) = match self.net.ssh_pending {

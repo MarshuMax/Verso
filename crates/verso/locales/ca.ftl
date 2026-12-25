@@ -463,6 +463,7 @@ developer-keep-awake-error = No s’ha pogut canviar l’opció «Mantén el dis
 
 ## Top Drawer & Rotation
 
+tile-bluetooth = Bluetooth
 tile-dark-mode = Mode fosc
 tile-orientation = Orientació
 tile-refresh = Refresca

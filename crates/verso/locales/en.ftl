@@ -463,6 +463,7 @@ developer-keep-awake-error = Couldn't change Keep awake
 
 ## Top Drawer & Rotation
 
+tile-bluetooth = Bluetooth
 tile-dark-mode = Dark mode
 tile-orientation = Orientation
 tile-refresh = Refresh

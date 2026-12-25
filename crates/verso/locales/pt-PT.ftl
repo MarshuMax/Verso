@@ -447,6 +447,7 @@ developer-keep-awake-error = Não foi possível alterar a opção Manter ativo
 
 ## Painel superior e rotação
 
+tile-bluetooth = Bluetooth
 tile-dark-mode = Escuro
 tile-orientation = Orientação
 tile-refresh = Atualizar

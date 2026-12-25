@@ -453,6 +453,7 @@ developer-keep-awake-error = „Без заспиване“ не може да 
 
 ## Top Drawer & Rotation
 
+tile-bluetooth = Bluetooth
 tile-dark-mode = Тъмен
 tile-orientation = Ротация
 tile-refresh = Опресни

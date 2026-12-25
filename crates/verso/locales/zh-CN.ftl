@@ -452,6 +452,7 @@ developer-keep-awake-error = 无法更改“保持唤醒”设置
 
 ## Top Drawer & Rotation
 
+tile-bluetooth = 蓝牙翻页
 tile-dark-mode = 深色模式
 tile-orientation = 屏幕方向
 tile-refresh = 刷新
@@ -1043,7 +1044,7 @@ keyboard-layouts-note = 启用多种布局后，可按键盘上的地球键切�
 ## Settings: Drawer, Help, Library, Lookup & Text Files
 
 drawer-tile-wifi-note = 开启或关闭 Wi-Fi
-drawer-tile-bluetooth-note = 开启或关闭蓝牙
+drawer-tile-bluetooth-note = 开启或关闭蓝牙翻页器
 drawer-tile-ssh-note = 通过 Wi-Fi 进行开发者访问
 drawer-tile-dark-note = 开启或关闭深色模式
 drawer-tile-orientation-note = 旋转屏幕方向
