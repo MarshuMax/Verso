@@ -386,6 +386,8 @@ stored_secrets() {
             value_at(settings, "\"deepl_api_key\"[ \t\r\n]*:[ \t\r\n]*\"", 1)
             value_at(settings, "\"ai_api_key\"[ \t\r\n]*:[ \t\r\n]*\"", 1)
             value_at(settings, "\"ai_base_url\"[ \t\r\n]*:[ \t\r\n]*\"", 4)
+            value_at(settings, "\"ai_recap_api_key\"[ \t\r\n]*:[ \t\r\n]*\"", 1)
+            value_at(settings, "\"ai_recap_url\"[ \t\r\n]*:[ \t\r\n]*\"", 4)
             # The progress sync login. Values shorter than 4 characters are
             # left: they would blank out common words in every log line. The
             # address or username may hold a brace, so the object is scanned,
@@ -487,6 +489,8 @@ redact_stream() {
         secret_key["deepl_api_key"] = 1
         secret_key["ai_api_key"] = 1
         secret_key["ai_base_url"] = 1
+        secret_key["ai_recap_api_key"] = 1
+        secret_key["ai_recap_url"] = 1
     }
     # Runs when the header end mark arrives: roots longest-first (nested
     # roots match first) and secrets longest-first, so the first hit at a
@@ -994,7 +998,7 @@ settings_summary() {
             val = substr(content, val_start, i - val_start)
             gsub(/[ \t\r\n]+/, " ", val)
             sub(/^ /, "", val); sub(/ $/, "", val)
-            if (key == "deepl_api_key" || key == "ai_api_key" || key == "ai_base_url") {
+            if (key == "deepl_api_key" || key == "ai_api_key" || key == "ai_base_url" || key == "ai_recap_api_key" || key == "ai_recap_url") {
                 if (val != "null" && val != "\"\"") {
                     printf "  %s: <redacted>\n", key
                     printed++

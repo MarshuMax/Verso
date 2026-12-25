@@ -180,6 +180,14 @@ pub struct Settings {
     /// OpenAI-compatible AI Companion model identifier (e.g. `gpt-5-mini`).
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub ai_model: String,
+    /// Optional Cloud Anti-Spoiler Recap service base URL (e.g.
+    /// `https://books.example.org/ai-recap`). Redacted from problem reports.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub ai_recap_url: String,
+    /// Bearer API key for the Cloud Anti-Spoiler Recap service. Redacted from
+    /// problem reports.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub ai_recap_api_key: String,
     /// Reading-position sync with a server; Off until set up. Settings →
     /// Reading → Progress sync. Read field by field (`sync::Config`).
     pub progress_sync: crate::sync::Config,
@@ -357,6 +365,8 @@ impl Default for Settings {
             ai_base_url: String::new(),
             ai_api_key: String::new(),
             ai_model: String::new(),
+            ai_recap_url: String::new(),
+            ai_recap_api_key: String::new(),
             progress_sync: Default::default(),
             calibre: Default::default(),
             setup_done: false,
@@ -433,6 +443,8 @@ impl Settings {
             base_url: self.ai_base_url.clone(),
             api_key: self.ai_api_key.clone(),
             model: self.ai_model.clone(),
+            recap_url: self.ai_recap_url.clone(),
+            recap_api_key: self.ai_recap_api_key.clone(),
         }
     }
     /// Moves old fields into their replacements and clamps out-of-range values.
@@ -463,6 +475,8 @@ impl Settings {
         self.ai_base_url = crate::online::ai::parse_base_url(&self.ai_base_url).unwrap_or_default();
         self.ai_api_key = crate::online::ai::parse_api_key(&self.ai_api_key).unwrap_or_default();
         self.ai_model = crate::online::ai::parse_model(&self.ai_model).unwrap_or_default();
+        self.ai_recap_url = crate::online::ai::parse_base_url(&self.ai_recap_url).unwrap_or_default();
+        self.ai_recap_api_key = crate::online::ai::parse_api_key(&self.ai_recap_api_key).unwrap_or_default();
         if self.text_files_min_kb > TextFiles::MAX_MIN_KB {
             self.text_files_min_kb = TextFiles::DEFAULT_MIN_KB;
         }
@@ -1115,6 +1129,8 @@ mod tests {
                 "ai_base_url",
                 "ai_api_key",
                 "ai_model",
+                "ai_recap_url",
+                "ai_recap_api_key",
                 "progress_sync",
                 "calibre",
                 "setup_done",
@@ -1652,13 +1668,25 @@ mod tests {
     fn ai_settings_default_normalize_and_round_trip() -> Result<()> {
         // Legacy settings.json without AI fields loads cleanly with defaults.
         let legacy: Settings = serde_json::from_str(r#"{"footer":true}"#)?;
-        assert_eq!((legacy.ai_base_url.as_str(), legacy.ai_api_key.as_str(), legacy.ai_model.as_str()), ("", "", ""));
+        assert_eq!(
+            (
+                legacy.ai_base_url.as_str(),
+                legacy.ai_api_key.as_str(),
+                legacy.ai_model.as_str(),
+                legacy.ai_recap_url.as_str(),
+                legacy.ai_recap_api_key.as_str(),
+            ),
+            ("", "", "", "", "")
+        );
         assert!(!legacy.ai_config().is_configured());
+        assert!(!legacy.ai_config().is_recap_configured());
         let empty_json = serde_json::to_string(&legacy)?;
         assert!(
             !empty_json.contains("ai_base_url")
                 && !empty_json.contains("ai_api_key")
                 && !empty_json.contains("ai_model")
+                && !empty_json.contains("ai_recap_url")
+                && !empty_json.contains("ai_recap_api_key")
         );
 
         // Valid values normalize (trim whitespace & trailing slash) and round-trip cleanly.
@@ -1666,28 +1694,45 @@ mod tests {
             ai_base_url: "  https://cliproxy.example.org/v1/  ".into(),
             ai_api_key: "  sk-test-roundtrip-key  ".into(),
             ai_model: "  gemini-2.5-flash  ".into(),
+            ai_recap_url: "  https://books.example.org/ai-recap/  ".into(),
+            ai_recap_api_key: "  vrc-test-roundtrip-key  ".into(),
             ..Settings::default()
         };
         s.normalize();
         assert_eq!(s.ai_base_url, "https://cliproxy.example.org/v1");
         assert_eq!(s.ai_api_key, "sk-test-roundtrip-key");
         assert_eq!(s.ai_model, "gemini-2.5-flash");
+        assert_eq!(s.ai_recap_url, "https://books.example.org/ai-recap");
+        assert_eq!(s.ai_recap_api_key, "vrc-test-roundtrip-key");
         assert!(s.ai_config().is_configured());
+        assert!(s.ai_config().is_cloud_recap_configured());
         let json = serde_json::to_string(&s)?;
         let restored: Settings = serde_json::from_str(&json)?;
         assert_eq!(
-            (restored.ai_base_url, restored.ai_api_key, restored.ai_model),
-            (s.ai_base_url, s.ai_api_key, s.ai_model)
+            (
+                restored.ai_base_url,
+                restored.ai_api_key,
+                restored.ai_model,
+                restored.ai_recap_url,
+                restored.ai_recap_api_key,
+            ),
+            (s.ai_base_url, s.ai_api_key, s.ai_model, s.ai_recap_url, s.ai_recap_api_key)
         );
 
         // Corrupt values in settings.json normalize safely to empty strings.
         let mut corrupt: Settings = serde_json::from_str(
-            r#"{"ai_base_url":"ftp://bad.example","ai_api_key":"bad\nkey","ai_model":"bad\tmodel"}"#,
+            r#"{"ai_base_url":"ftp://bad.example","ai_api_key":"bad\nkey","ai_model":"bad\tmodel","ai_recap_url":"ftp://bad.example","ai_recap_api_key":"bad key"}"#,
         )?;
         corrupt.normalize();
         assert_eq!(
-            (corrupt.ai_base_url.as_str(), corrupt.ai_api_key.as_str(), corrupt.ai_model.as_str()),
-            ("", "", "")
+            (
+                corrupt.ai_base_url.as_str(),
+                corrupt.ai_api_key.as_str(),
+                corrupt.ai_model.as_str(),
+                corrupt.ai_recap_url.as_str(),
+                corrupt.ai_recap_api_key.as_str(),
+            ),
+            ("", "", "", "", "")
         );
         Ok(())
     }

@@ -367,6 +367,8 @@ fn ai_tab_explains_handles_unconfigured_errors_and_retries() {
             base_url: format!("{}/v1", server.base),
             api_key: "sk-card-test".into(),
             model: "gpt-5-mini".into(),
+            recap_url: String::new(),
+            recap_api_key: String::new(),
         };
         langs.book_title = "Harbour Notes".into();
         langs.surrounding = Some("The lantern burned through the fog.".into());
@@ -429,6 +431,8 @@ fn recap_card_handles_empty_start_of_book_and_delivers_anti_spoiler_recap() {
             base_url: format!("{}/v1", server.base),
             api_key: "sk-recap-key".into(),
             model: "gemini-2.5-flash".into(),
+            recap_url: String::new(),
+            recap_api_key: String::new(),
         };
         langs.book_title = "The Ferry".into();
         langs

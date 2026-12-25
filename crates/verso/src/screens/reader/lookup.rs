@@ -53,6 +53,7 @@ impl Reader {
             provider: settings.translate_provider,
             deepl_api_key: settings.deepl_api_key.clone(),
             ai: settings.ai_config(),
+            book_fingerprint: String::new(),
             book_title: self.metadata.title.clone(),
             book_author: self.metadata.authors.clone(),
             surrounding,
@@ -116,6 +117,8 @@ impl Reader {
         let selection = self.dictionary_selection(&state);
         let mut languages = self.online_languages(&state, &settings);
         languages.surrounding = None;
+        languages.book_fingerprint =
+            self.book_path.as_deref().and_then(crate::online::ai::fast_book_fingerprint).unwrap_or_default();
         let tabs = Tabs::new(Tab::Ai, self.store.online(), self.worker.waker(), languages, cx.l10n);
         let (lookup, needs_extract) = Lookup::recap(service, cx.theme, self.screen, selection, tabs, cx.l10n);
         let lookup = lookup

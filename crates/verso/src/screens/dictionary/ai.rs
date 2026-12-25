@@ -44,6 +44,10 @@ impl Ai {
         matches!(self.slot, Slot::Unasked) && matches!(self.recap, RecapPhase::None)
     }
 
+    pub fn is_recap(&self) -> bool {
+        !matches!(self.recap, RecapPhase::None)
+    }
+
     pub fn waiting(&self) -> bool {
         self.slot.waiting() || matches!(self.recap, RecapPhase::Extracting)
     }
@@ -95,6 +99,7 @@ impl Ai {
         self.slot = match check_recap(&languages.ai) {
             Ok(()) => {
                 let input = RecapInput {
+                    book_fingerprint: languages.book_fingerprint.clone(),
                     book_title: languages.book_title.clone(),
                     book_author: languages.book_author.clone(),
                     chapter_title: excerpt.current_chapter.clone(),

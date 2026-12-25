@@ -58,6 +58,7 @@ pub struct Languages {
     pub deepl_api_key: Option<String>,
     /// AI Companion endpoint settings and optional book/surrounding context.
     pub ai: AiConfig,
+    pub book_fingerprint: String,
     pub book_title: String,
     pub book_author: String,
     pub surrounding: Option<String>,
@@ -164,7 +165,10 @@ impl Tabs {
     fn hold_wifi(&mut self) {
         let online = match self.current {
             Tab::Dictionary => false,
-            Tab::Ai => self.languages.ai.is_configured(),
+            Tab::Ai => {
+                self.languages.ai.is_configured()
+                    || (self.replies.ai.is_recap() && self.languages.ai.is_recap_configured())
+            }
             Tab::Wikipedia | Tab::Translate => true,
         };
         if online && self.hold.is_none() {
@@ -433,6 +437,7 @@ impl Languages {
             provider: Provider::Google,
             deepl_api_key: None,
             ai: AiConfig::default(),
+            book_fingerprint: String::new(),
             book_title: String::new(),
             book_author: String::new(),
             surrounding: None,

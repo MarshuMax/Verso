@@ -7,9 +7,13 @@
 //! log book text or API keys.
 
 use std::fmt;
+use std::fs::File;
+use std::io::{Read, Seek, SeekFrom};
+use std::path::Path;
 use std::time::Duration;
 
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 
 use super::{Error, MAX_REPLY_BYTES};
 use crate::net::{Client, FetchError};
@@ -27,24 +31,42 @@ pub const SURROUNDING_LIMIT: usize = 1200;
 /// Maximum prior book characters extracted for an Anti-Spoiler Recap.
 pub const RECAP_CONTEXT_LIMIT: usize = 7000;
 
-/// Maximum prior chapter titles attached to a Recap request.
+/// Maximum prior chapter titles attached to a direct LLM Recap request.
 pub const MAX_PRIOR_CHAPTERS: usize = 40;
+
+/// Maximum prior chapter titles forwarded to the Cloud Recap service.
+pub const MAX_CLOUD_PRIOR_CHAPTERS: usize = 2000;
+
+/// Bytes hashed from both the start and end of a book file to compute a fast
+/// deterministic fingerprint matching the Cloud Recap service.
+pub const FINGERPRINT_CHUNK: usize = 65_536;
 
 pub const MAX_BASE_URL_BYTES: usize = 512;
 pub const MAX_API_KEY_BYTES: usize = 512;
 pub const MAX_MODEL_BYTES: usize = 128;
 
-/// User-configured OpenAI-compatible endpoint settings.
+/// User-configured OpenAI-compatible and optional Cloud Anti-Spoiler Recap
+/// endpoint settings.
 #[derive(Clone, Default, PartialEq, Eq)]
 pub struct AiConfig {
     pub base_url: String,
     pub api_key: String,
     pub model: String,
+    pub recap_url: String,
+    pub recap_api_key: String,
 }
 
 impl AiConfig {
     pub fn is_configured(&self) -> bool {
         !self.base_url.trim().is_empty() && !self.api_key.trim().is_empty() && !self.model.trim().is_empty()
+    }
+
+    pub fn is_cloud_recap_configured(&self) -> bool {
+        !self.recap_url.trim().is_empty() && !self.recap_api_key.trim().is_empty()
+    }
+
+    pub fn is_recap_configured(&self) -> bool {
+        self.is_cloud_recap_configured() || self.is_configured()
     }
 }
 
@@ -54,6 +76,8 @@ impl fmt::Debug for AiConfig {
             .field("base_url", &if self.base_url.is_empty() { "<empty>" } else { "<redacted>" })
             .field("api_key", &if self.api_key.is_empty() { "<empty>" } else { "<redacted>" })
             .field("model", &self.model)
+            .field("recap_url", &if self.recap_url.is_empty() { "<empty>" } else { "<redacted>" })
+            .field("recap_api_key", &if self.recap_api_key.is_empty() { "<empty>" } else { "<redacted>" })
             .finish()
     }
 }
@@ -134,6 +158,46 @@ pub fn chat_completions_url(base_url: &str) -> String {
     if trimmed.ends_with("/chat/completions") { trimmed.to_owned() } else { format!("{trimmed}/chat/completions") }
 }
 
+/// Builds the full Cloud Anti-Spoiler Recap endpoint URL from a normalized base URL.
+pub fn cloud_recap_url(base_url: &str) -> String {
+    let trimmed = base_url.trim().trim_end_matches('/');
+    if trimmed.ends_with("/v1/recap") { trimmed.to_owned() } else { format!("{trimmed}/v1/recap") }
+}
+
+/// Computes a fast (<1ms) deterministic book fingerprint identical to the
+/// Cloud Recap service: `SHA-256(size_ascii + "\0" + head_64KB + "\0" + tail_64KB)`.
+pub fn fast_book_fingerprint(path: &Path) -> Option<String> {
+    let mut file = File::open(path).ok()?;
+    let size = file.metadata().ok()?.len();
+    let head_len = usize::try_from(size.min(FINGERPRINT_CHUNK as u64)).ok()?;
+    let mut head = vec![0u8; head_len];
+    file.read_exact(&mut head).ok()?;
+
+    let mut hasher = Sha256::new();
+    hasher.update(size.to_string().as_bytes());
+    hasher.update([0u8]);
+    hasher.update(&head);
+    hasher.update([0u8]);
+
+    if size <= FINGERPRINT_CHUNK as u64 {
+        hasher.update(&head);
+    } else {
+        let tail_offset = size - FINGERPRINT_CHUNK as u64;
+        file.seek(SeekFrom::Start(tail_offset)).ok()?;
+        let mut tail = vec![0u8; FINGERPRINT_CHUNK];
+        file.read_exact(&mut tail).ok()?;
+        hasher.update(&tail);
+    }
+
+    let digest = hasher.finalize();
+    let mut hex = String::with_capacity(64);
+    for b in digest {
+        use fmt::Write as _;
+        let _ = write!(&mut hex, "{b:02x}");
+    }
+    Some(hex)
+}
+
 /// Reply language instruction matching the active UI locale.
 pub fn reply_language_for_locale(code: &str) -> &'static str {
     let normalized = code.trim().to_ascii_lowercase();
@@ -160,6 +224,7 @@ pub struct ExplainInput {
 /// Context for an anti-spoiler recap strictly from text before the current position.
 #[derive(Clone, PartialEq, Eq)]
 pub struct RecapInput {
+    pub book_fingerprint: String,
     pub book_title: String,
     pub book_author: String,
     pub chapter_title: Option<String>,
@@ -181,13 +246,13 @@ pub fn check_explain(config: &AiConfig, selection: &str) -> Result<(), Error> {
 
 /// Checks recap inputs without touching the network.
 pub fn check_recap(config: &AiConfig) -> Result<(), Error> {
-    if !config.is_configured() {
+    if !config.is_recap_configured() {
         return Err(Error::NotConfigured);
     }
     Ok(())
 }
 
-/// OpenAI-compatible chat-completions client.
+/// OpenAI-compatible chat-completions and Cloud Recap client.
 pub struct AiClient<'a> {
     pub client: &'a Client,
     pub config: &'a AiConfig,
@@ -202,8 +267,52 @@ impl AiClient<'_> {
 
     pub fn recap(&self, input: &RecapInput) -> Result<AiReply, Error> {
         check_recap(self.config)?;
+        if self.config.is_cloud_recap_configured() {
+            return self.recap_cloud(input);
+        }
         let messages = build_recap_messages(input);
         self.complete(&messages)
+    }
+
+    fn recap_cloud(&self, input: &RecapInput) -> Result<AiReply, Error> {
+        let base_url = parse_base_url(&self.config.recap_url).map_err(|_| Error::NotConfigured)?;
+        let api_key = parse_api_key(&self.config.recap_api_key).map_err(|_| Error::NotConfigured)?;
+        if base_url.is_empty() || api_key.is_empty() {
+            return Err(Error::NotConfigured);
+        }
+        let url = cloud_recap_url(&base_url);
+        let auth = format!("Bearer {api_key}");
+        let prior_start = input.prior_chapters.len().saturating_sub(MAX_CLOUD_PRIOR_CHAPTERS);
+        let prior_chapters: Vec<String> = input.prior_chapters[prior_start..]
+            .iter()
+            .map(|c| truncate_chars(c.trim(), 200))
+            .filter(|c| !c.is_empty())
+            .collect();
+        let chapter_title =
+            input.chapter_title.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(|s| truncate_chars(s, 300));
+        let lang = if input.reply_language.trim().is_empty() { "English" } else { input.reply_language.trim() };
+        let payload = json!({
+            "book_fingerprint": truncate_chars(input.book_fingerprint.trim(), 128),
+            "book_title": truncate_chars(input.book_title.trim(), 300),
+            "book_author": truncate_chars(input.book_author.trim(), 300),
+            "chapter_title": chapter_title,
+            "prior_chapters": prior_chapters,
+            "excerpt_before": tail_chars(input.excerpt_before.trim(), RECAP_CONTEXT_LIMIT),
+            "reply_language": truncate_chars(lang, 64),
+        });
+        let body = serde_json::to_vec(&payload).map_err(|_| Error::Unreadable)?;
+        let answer = self.client.post_json(
+            &url,
+            &[("Authorization", &auth), ("Accept", "application/json")],
+            &body,
+            MAX_REPLY_BYTES,
+        )?;
+        match answer.status {
+            200..=299 => parse_cloud_recap_reply(&answer.body).ok_or(Error::Unreadable),
+            401 | 403 => Err(Error::Unauthorized),
+            429 => Err(Error::QuotaExceeded),
+            code => Err(Error::Fetch(FetchError::Status(code))),
+        }
     }
 
     fn complete(&self, messages: &Value) -> Result<AiReply, Error> {
@@ -327,6 +436,17 @@ pub fn build_recap_messages(input: &RecapInput) -> Value {
         { "role": "system", "content": system },
         { "role": "user", "content": user },
     ])
+}
+
+/// Parses a Cloud Anti-Spoiler Recap service reply (`{"text": "...", "model": "..."}`).
+pub fn parse_cloud_recap_reply(reply: &[u8]) -> Option<AiReply> {
+    let value: Value = serde_json::from_slice(reply).ok()?;
+    let text = value.get("text")?.as_str()?.trim().to_owned();
+    if text.is_empty() {
+        return None;
+    }
+    let model = value.get("model").and_then(Value::as_str).map(str::trim).unwrap_or("").to_owned();
+    Some(AiReply { text, model })
 }
 
 /// Parses an OpenAI-compatible chat completion reply defensively.
@@ -455,10 +575,69 @@ mod tests {
             base_url: "https://secret-host.example/v1".into(),
             api_key: "sk-super-secret-token-9999".into(),
             model: "gemini-2.5-flash".into(),
+            recap_url: "https://recap-secret.example/ai-recap".into(),
+            recap_api_key: "vrc-super-secret-recap-key".into(),
         };
         let dbg = format!("{cfg:?}");
         assert!(!dbg.contains("secret-host"), "{dbg}");
         assert!(!dbg.contains("sk-super-secret"), "{dbg}");
+        assert!(!dbg.contains("recap-secret"), "{dbg}");
+        assert!(!dbg.contains("vrc-super-secret"), "{dbg}");
         assert!(dbg.contains("gemini-2.5-flash"), "{dbg}");
+    }
+
+    #[test]
+    fn cloud_recap_url_reply_and_fingerprint_match_contract() {
+        assert_eq!(
+            cloud_recap_url("https://books.marshu.dpdns.org/ai-recap"),
+            "https://books.marshu.dpdns.org/ai-recap/v1/recap"
+        );
+        assert_eq!(
+            cloud_recap_url("https://books.marshu.dpdns.org/ai-recap/"),
+            "https://books.marshu.dpdns.org/ai-recap/v1/recap"
+        );
+        assert_eq!(
+            cloud_recap_url("https://books.marshu.dpdns.org/ai-recap/v1/recap"),
+            "https://books.marshu.dpdns.org/ai-recap/v1/recap"
+        );
+
+        let ok = br#"{"text":"  Cloud summary.  ","model":"global:deepseek-v4.1-flash","mode":"cloud_full"}"#;
+        assert_eq!(
+            parse_cloud_recap_reply(ok),
+            Some(AiReply { text: "Cloud summary.".into(), model: "global:deepseek-v4.1-flash".into() })
+        );
+        for bad in ["", "<html>", "{}", r#"{"text":"   "}"#, r#"{"model":"m"}"#] {
+            assert_eq!(parse_cloud_recap_reply(bad.as_bytes()), None, "{bad}");
+        }
+
+        // Fingerprint determinism across empty, small (<= 64 KiB), and large (> 64 KiB) files.
+        let dir = tempfile::tempdir().unwrap();
+        let small = dir.path().join("small.epub");
+        let small_bytes = b"hello verso cloud recap";
+        std::fs::write(&small, small_bytes).unwrap();
+        let mut expected_small = Sha256::new();
+        expected_small.update(small_bytes.len().to_string().as_bytes());
+        expected_small.update([0u8]);
+        expected_small.update(small_bytes);
+        expected_small.update([0u8]);
+        expected_small.update(small_bytes);
+        let expected_small_hex: String = expected_small.finalize().iter().map(|b| format!("{b:02x}")).collect();
+        assert_eq!(fast_book_fingerprint(&small).as_deref(), Some(expected_small_hex.as_str()));
+
+        let large = dir.path().join("large.epub");
+        let mut large_bytes = vec![0xAAu8; FINGERPRINT_CHUNK];
+        large_bytes.extend(std::iter::repeat_n(0x55u8, 1024));
+        large_bytes.extend(std::iter::repeat_n(0xCCu8, FINGERPRINT_CHUNK));
+        std::fs::write(&large, &large_bytes).unwrap();
+        let mut expected_large = Sha256::new();
+        expected_large.update(large_bytes.len().to_string().as_bytes());
+        expected_large.update([0u8]);
+        expected_large.update(&large_bytes[..FINGERPRINT_CHUNK]);
+        expected_large.update([0u8]);
+        expected_large.update(&large_bytes[large_bytes.len() - FINGERPRINT_CHUNK..]);
+        let expected_large_hex: String = expected_large.finalize().iter().map(|b| format!("{b:02x}")).collect();
+        assert_eq!(fast_book_fingerprint(&large).as_deref(), Some(expected_large_hex.as_str()));
+
+        assert_eq!(fast_book_fingerprint(&dir.path().join("missing.epub")), None);
     }
 }

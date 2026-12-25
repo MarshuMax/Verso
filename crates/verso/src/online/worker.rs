@@ -62,6 +62,7 @@ impl fmt::Debug for Request {
             Request::AiRecap { config, input } => f
                 .debug_struct("AiRecap")
                 .field("config", config)
+                .field("has_fingerprint", &!input.book_fingerprint.is_empty())
                 .field("prior_chapters", &input.prior_chapters.len())
                 .field("excerpt_chars", &input.excerpt_before.chars().count())
                 .finish(),
@@ -337,7 +338,8 @@ impl Service {
                 AiClient { client: &client, config }.explain(input).map(Answer::Ai)
             }
             Request::AiRecap { config, input } => {
-                let client = self.ai_client(&config.base_url);
+                let url = if config.is_cloud_recap_configured() { &config.recap_url } else { &config.base_url };
+                let client = self.ai_client(url);
                 AiClient { client: &client, config }.recap(input).map(Answer::Ai)
             }
         }

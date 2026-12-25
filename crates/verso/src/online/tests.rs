@@ -496,6 +496,8 @@ fn ai_explain_and_recap_post_chat_completions_handle_errors_and_preserve_privacy
         base_url: format!("{}/v1", b.server.base),
         api_key: key.into(),
         model: "gemini-2.5-flash".into(),
+        recap_url: String::new(),
+        recap_api_key: String::new(),
     };
 
     // 1. Explain request: verifies endpoint, Bearer header, JSON payload, response, and privacy.
@@ -536,6 +538,7 @@ fn ai_explain_and_recap_post_chat_completions_handle_errors_and_preserve_privacy
     let recap = Request::AiRecap {
         config: cfg("sk-secret-test-key"),
         input: RecapInput {
+            book_fingerprint: String::new(),
             book_title: "Three-Body".into(),
             book_author: "Liu Cixin".into(),
             prior_chapters: vec!["Chapter 1".into(), "Chapter 2".into()],
@@ -587,8 +590,20 @@ fn ai_explain_and_recap_post_chat_completions_handle_errors_and_preserve_privacy
     let hits_before = b.hits();
     for bad in [
         AiConfig::default(),
-        AiConfig { base_url: format!("{}/v1", b.server.base), api_key: String::new(), model: "m".into() },
-        AiConfig { base_url: format!("{}/v1", b.server.base), api_key: "k".into(), model: String::new() },
+        AiConfig {
+            base_url: format!("{}/v1", b.server.base),
+            api_key: String::new(),
+            model: "m".into(),
+            recap_url: String::new(),
+            recap_api_key: String::new(),
+        },
+        AiConfig {
+            base_url: format!("{}/v1", b.server.base),
+            api_key: "k".into(),
+            model: String::new(),
+            recap_url: String::new(),
+            recap_api_key: String::new(),
+        },
     ] {
         let res = b.ask(Request::AiExplain {
             config: bad,
@@ -648,4 +663,123 @@ fn ai_explain_and_recap_post_chat_completions_handle_errors_and_preserve_privacy
     assert!(keeper.held());
     drop(configured);
     assert!(!keeper.held(), "dropping card releases Wi-Fi");
+}
+
+#[test]
+fn cloud_recap_posts_to_recap_endpoint_with_fingerprint_and_falls_back_cleanly() {
+    use super::ai::{AiConfig, AiReply, ExplainInput, RecapInput};
+    use crate::platform::wifi::{Keeper, tests::FakeRadio};
+    use crate::screens::dictionary::{Languages, Tab, Tabs};
+
+    let b = bench(|r| match r.path.as_str() {
+        "/ai-recap/v1/recap" => match r.authorization.as_str() {
+            "Bearer vrc-cloud-secret" => body(json!({
+                "text": "### 前情回顾\n\n截至第三章：主角刚抵达港口。",
+                "model": "global:deepseek-v4.1-flash",
+                "mode": "cloud_full",
+                "indexed_chapters": 2,
+                "target_chapters": 2,
+                "background_indexing": false
+            })),
+            "Bearer vrc-bad-401" => Http::Status(401),
+            "Bearer vrc-quota-429" => Http::Status(429),
+            "Bearer vrc-502" => Http::Status(502),
+            "Bearer vrc-garbage" => Http::Ok(b"<html>bad</html>".to_vec()),
+            _ => Http::Status(401),
+        },
+        _ => Http::Status(404),
+    });
+
+    let cloud_only = |key: &str| AiConfig {
+        base_url: String::new(),
+        api_key: String::new(),
+        model: String::new(),
+        recap_url: format!("{}/ai-recap/", b.server.base),
+        recap_api_key: key.into(),
+    };
+
+    // 1. Cloud recap sends POST /ai-recap/v1/recap with fingerprint + Bearer token,
+    // even when standard OpenAI base_url/api_key/model are empty.
+    let recap_req = Request::AiRecap {
+        config: cloud_only("vrc-cloud-secret"),
+        input: RecapInput {
+            book_fingerprint: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef".into(),
+            book_title: "Harbour Tale".into(),
+            book_author: "Author A".into(),
+            chapter_title: Some("Chapter 3".into()),
+            prior_chapters: vec!["Chapter 1".into(), "Chapter 2".into()],
+            excerpt_before: "Strictly prior excerpt.".into(),
+            reply_language: "Simplified Chinese (简体中文)".into(),
+        },
+    };
+    let dbg = format!("{recap_req:?}");
+    for secret in ["vrc-cloud-secret", &b.server.base, "Harbour Tale", "Strictly prior excerpt", "0123456789abcdef"] {
+        assert!(!dbg.contains(secret), "Request::AiRecap Debug leaked {secret:?}: {dbg}");
+    }
+    let Ok(Answer::Ai(reply)) = b.ask(recap_req) else { panic!("expected cloud recap reply") };
+    assert_eq!(
+        reply,
+        AiReply {
+            text: "### 前情回顾\n\n截至第三章：主角刚抵达港口。".into(),
+            model: "global:deepseek-v4.1-flash".into(),
+        }
+    );
+    let sent = b.server.request(0);
+    assert_eq!((sent.method.as_str(), sent.path.as_str()), ("POST", "/ai-recap/v1/recap"));
+    assert_eq!(sent.authorization, "Bearer vrc-cloud-secret");
+    let payload: serde_json::Value = serde_json::from_str(&sent.body).unwrap();
+    assert_eq!(payload["book_fingerprint"], "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef");
+    assert_eq!(payload["book_title"], "Harbour Tale");
+    assert_eq!(payload["chapter_title"], "Chapter 3");
+    assert_eq!(payload["prior_chapters"], json!(["Chapter 1", "Chapter 2"]));
+    assert_eq!(payload["excerpt_before"], "Strictly prior excerpt.");
+
+    // 2. Error mapping for cloud recap endpoint.
+    let ask_cloud = |key: &str| {
+        b.ask(Request::AiRecap {
+            config: cloud_only(key),
+            input: RecapInput {
+                book_fingerprint: "fp".into(),
+                book_title: "Book".into(),
+                book_author: String::new(),
+                chapter_title: None,
+                prior_chapters: Vec::new(),
+                excerpt_before: "Prior text.".into(),
+                reply_language: "English".into(),
+            },
+        })
+    };
+    assert_eq!(ask_cloud("vrc-bad-401"), Err(Error::Unauthorized));
+    assert_eq!(ask_cloud("vrc-quota-429"), Err(Error::QuotaExceeded));
+    assert_eq!(ask_cloud("vrc-502"), Err(Error::Fetch(FetchError::Status(502))));
+    assert_eq!(ask_cloud("vrc-garbage"), Err(Error::Unreadable));
+
+    // 3. When only cloud recap is configured, Explain still returns NotConfigured with 0 hits
+    // and Tab::Ai holds Wi-Fi only once recap mode begins.
+    let hits_before = b.hits();
+    let explain_res = b.ask(Request::AiExplain {
+        config: cloud_only("vrc-cloud-secret"),
+        input: ExplainInput {
+            selection: "lantern".into(),
+            surrounding: None,
+            book_title: String::new(),
+            book_author: String::new(),
+            reply_language: "English".into(),
+        },
+    });
+    assert_eq!(explain_res, Err(Error::NotConfigured));
+    assert_eq!(b.hits(), hits_before);
+
+    let radio = FakeRadio::new(false);
+    let keeper = Arc::new(Keeper::new(radio, true));
+    let auto_service =
+        Service::for_test_auto(&b.server.base, Duration::from_secs(5), keeper.clone(), Duration::from_secs(5));
+    let mut langs = Languages::for_test(None, None);
+    langs.ai = cloud_only("vrc-cloud-secret");
+    let mut tabs = Tabs::new(Tab::Ai, &auto_service, Waker::new(|| {}), langs, crate::i18n::L10n::default());
+    assert!(!keeper.held(), "cloud-recap-only config must not wake Wi-Fi for unconfigured Explain");
+    assert!(tabs.begin_recap());
+    assert!(keeper.held(), "starting recap holds Wi-Fi when cloud recap is configured");
+    drop(tabs);
+    assert!(!keeper.held());
 }
