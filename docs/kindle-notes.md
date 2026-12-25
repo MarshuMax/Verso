@@ -148,10 +148,15 @@ stops its background upstart jobs, but leaves `cvm` and `KPPMainApp` running:
   from a `/tmp` copy; the real height is noted in `/tmp/verso-title-bar-height`,
   so a bar left under 10 px by a killed launch isn't taken as it): its clock is an X window `cvm` draws every minute, paused
   `awesome` or not, and `awesome` must still run to apply the resize (KOReader
-  skips 5.12.4+: UI lockups on exit); then `SIGSTOP` `awesome`; stop the
-  `statusbar` job (`stop -n`, marker `/tmp/verso-statusbar-stopped` written first), or
-  `SIGSTOP` `JunoStatusBarDriver` where the job doesn't exist (a separate `com.lab126.gtkstatusbar` X window on PW6
-  **(measured)**; `/proc/comm` truncates it to `JunoStatusBarDr`) and `volumd`
+  skips 5.12.4+: UI lockups on exit); then `SIGSTOP` `awesome`; `SIGSTOP`
+  `JunoStatusBarDriver` when running (keeps `L:C_N:titleBar` intact so
+  `awesome` never resizes `KPPMainApp` twice and flashes Home a second time on
+  exit; a separate `com.lab126.gtkstatusbar` X window on PW5/PW6
+  **(measured)**, ~1.9 MB private RAM; `/proc/comm` truncates it to
+  `JunoStatusBarDr`), falling back to `stop -n statusbar` (marker
+  `/tmp/verso-statusbar-stopped` written first) only when the job is still
+  starting just after boot and the process doesn't exist yet; and `SIGSTOP`
+  `volumd`
   (keeps `/mnt/us` mounted if USB is plugged in). A background stopper then waits for
   `/tmp/verso-started` (30 s cap) and `stop -n`s each *running* job of the
   `SERVICES` allowlist (KFX, `webreader`, store helpers, metrics, `phd`, audio,
@@ -167,11 +172,14 @@ stops its background upstart jobs, but leaves `cvm` and `KPPMainApp` running:
   5.12 lacks `statusbar`, `minerva*`, `playermgr*`, `progressivedownloads`,
   `whisperstore`, `acedropboxd`, `battstressd`, `ttsorchestrator` and
   `perfd`, so firmware differs and each job is checked.
-- **Restore order** (ignores signals): put back the framebuffer grayscale flag
-  and rotation a crashed Verso left (`/tmp/verso-fb-grayscale`,
-  `/tmp/verso-fb-rotate`), `SIGCONT` `JunoStatusBarDriver` and
-  `awesome`, restore `/tmp/verso-fb.dump`, re-enable `pillow`, start
-  `app://com.lab126.booklet.home`, `start -n statusbar` (after `awesome`, so Home never waits for it), restore the title bar (a failed restore keeps the note for the next launch), clear stray
+- **Restore order** (ignores signals): reload any unloaded `blanket`
+  screensaver module, put back the framebuffer grayscale flag and rotation a
+  crashed Verso left (`/tmp/verso-fb-grayscale`, `/tmp/verso-fb-rotate`),
+  restore `/tmp/verso-fb.dump` **before** resuming `JunoStatusBarDriver` and
+  `awesome`, re-enable `pillow`, start `app://com.lab126.booklet.home`, `start
+  -n statusbar` if `/tmp/verso-statusbar-stopped` was set (after `awesome`, so
+  Home never waits for it), restore the title bar (a failed restore keeps the
+  note for the next launch), clear stray
   `preventScreenSaver`, port-80 or calibre UDP firewall markers, restore Wi-Fi, `start -n` each
   allowlisted name in `/tmp/verso-services-stopped` (a marker left by a killed
   launcher is used the same way), finish log writes, **then

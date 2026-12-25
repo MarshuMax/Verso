@@ -169,6 +169,11 @@ if [ "$1" = "verso" ] && [ -f "${VERSO_TEST_DIR}/verso-running" ]; then
     echo 4444
     exit 0
 fi
+if [ "$1" = "JunoStatusBarDriver" ] && [ ! -f "${VERSO_TEST_DIR}/no-status-bar" ] &&
+    grep -q '^statusbar start/running$' "${VERSO_TEST_DIR}/jobs" 2>/dev/null; then
+    echo 1588
+    exit 0
+fi
 exit 1
 EOF
     cat >"${B}/lipc-get-prop" <<'EOF'
@@ -198,6 +203,9 @@ EOF
     cat >"${B}/killall" <<'EOF'
 #!/bin/sh
 echo "killall $*" >>"${VERSO_TEST_DIR}/calls"
+if [ "$*" = "-CONT awesome" ] && [ -f "${VERSO_TEST_DIR}/fb" ]; then
+    cat "${VERSO_TEST_DIR}/fb" >"${VERSO_TEST_DIR}/fb-at-cont-awesome"
+fi
 if [ -f "${VERSO_TEST_DIR}/no-status-bar" ]; then
     case " $* " in
         *" JunoStatusBarDriver "*) exit 1 ;;
@@ -489,7 +497,7 @@ fresh() {
     rm -rf "${R}" "${W}/tmp" "${W}/runs" "${W}/calls" "${W}/protocol" "${W}/steps" "${W}/rules" "${W}/rules.new" "${W}/sh-active" "${W}/ssh-running" "${W}/verso-running" "${W}/wifi-launch-state" "${W}"/prop-* "${W}/fake-dmesg" "${W}/deny-docs-rename" "${W}"/queue-* \
         "${W}"/default-* "${W}/tmp-free" "${W}/sysfs" "${W}/prettyversion" "${W}/no-unlock" "${W}/no-status-bar" "${W}/block-unlock" "${W}/waiting" \
         "${W}/upstart" "${W}/jobs" "${W}"/hang-stop-* "${W}"/fail-start-* "${W}/stop-hung" "${W}/wait-services" "${W}/verso-gone" \
-        "${W}/input-devices"
+        "${W}/input-devices" "${W}/fb-at-cont-awesome"
     mkdir -p "${R}" "${W}/tmp" "${W}/sysfs" "${W}/upstart"
     for job in ${UPSTART_JOBS}; do
         : >"${W}/upstart/${job}.conf"
@@ -707,8 +715,10 @@ grep -q "active app at pause: com.lab126.KPPMainApp$" "${R}/verso/verso.log" || 
 ! grep -q "has no end" "${R}/verso/verso.log" || fail "a first launch said the last session has no end"
 absent "${R}/verso/running"
 [ -z "$(ls "${R}/verso/reports"/crash-*.txt 2>/dev/null)" ] || fail "clean exit created a crash report"
-# Only the visible screen was saved, and put back.
+# Only the visible screen was saved, and put back before awesome resumed.
 [ "$(cat "${W}/fb")" = abcdefghijkl ] || fail "screen not restored as saved: $(cat "${W}/fb")"
+[ "$(cat "${W}/fb-at-cont-awesome" 2>/dev/null)" = abcdefghijkl ] ||
+    fail "screen was not restored before killall -CONT awesome: $(cat "${W}/fb-at-cont-awesome" 2>/dev/null)"
 absent "${W}/tmp/verso-fb.dump"
 
 # How much of the framebuffer is saved, for sysfs files as real screens give
@@ -1505,8 +1515,12 @@ for _ in 1 2 3 4 5 6 7 8; do echo passcode; done >"${W}/queue-0.1.0"
 echo 1 >"${W}/tmp/verso-fb-rotate"
 : >"${W}/wait-services"
 launch
-# The PIN dialogs start no job: each is stopped once and started at the end.
-services_once kfxreader todo archive scanner statusbar
+# The PIN dialogs start no job: each background job is stopped once and started at the end,
+# while a running status bar is paused/resumed alongside awesome.
+services_once kfxreader todo archive scanner
+not_called '^(stop|start) .*statusbar$'
+[ "$(grep -c 'killall -STOP JunoStatusBarDriver' "${W}/calls")" = 9 ] || fail "JunoStatusBarDriver wasn't paused for each start"
+[ "$(grep -c 'killall -CONT JunoStatusBarDriver' "${W}/calls")" = 9 ] || fail "JunoStatusBarDriver wasn't resumed for each unlock/exit"
 home_line="$(grep -n 'appmgrd start' "${W}/calls" | head -n 1 | cut -d: -f1)"
 start_line="$(grep -n '^start ' "${W}/calls" | head -n 1 | cut -d: -f1)"
 [ "${start_line}" -gt "${home_line}" ] || fail "a job started before the final restore"
@@ -1577,11 +1591,14 @@ set_job archive start/pre-start
 launch
 runs_are "0.1.0"
 ui_restored_once
-services_once kfxreader todo scanner statusbar
+services_once kfxreader todo scanner
 # A job that was off, one starting, and one off the list are never touched.
-! grep -qE '^(stop|start) .*(webreader|archive)$' "${W}/calls" || fail "touched a job that wasn't running"
+# A running statusbar is paused via SIGSTOP/SIGCONT instead of stop/start so
+# awesome does not resize KPPMainApp twice and flash Home on exit.
+! grep -qE '^(stop|start) .*(webreader|archive|statusbar)$' "${W}/calls" || fail "touched a job that shouldn't be stopped"
 ! grep -q 'otav3' "${W}/calls" || fail "asked about a job off the list"
-! grep -q 'JunoStatusBarDriver' "${W}/calls" || fail "paused the status bar's process as well as its job"
+[ "$(grep -c 'killall -STOP JunoStatusBarDriver' "${W}/calls")" = 1 ] || fail "didn't pause running JunoStatusBarDriver"
+[ "$(grep -c 'killall -CONT JunoStatusBarDriver' "${W}/calls")" = 1 ] || fail "didn't resume running JunoStatusBarDriver"
 cp "${W}/jobs" "${W}/jobs.got"
 jobs_running
 set_job webreader stop/waiting
@@ -1591,12 +1608,9 @@ logged "stopped Amazon's services: kfxreader todo scanner"
 logged "started Amazon's services again: kfxreader scanner todo"
 logged "left Amazon's archive alone: archive start/pre-start, process 1234"
 absent "${W}/tmp/verso-services-stopped" "${W}/tmp/verso-statusbar-stopped"
-# The status bar after awesome resumes; the others before volumd resumes.
-awesome_line="$(grep -n 'killall -CONT awesome' "${W}/calls" | cut -d: -f1)"
-bar_line="$(grep -n '^start -n statusbar$' "${W}/calls" | cut -d: -f1)"
+# Background services start before volumd resumes.
 last_start="$(grep -n '^start ' "${W}/calls" | tail -n 1 | cut -d: -f1)"
 volumd_line="$(grep -n 'killall -CONT volumd' "${W}/calls" | cut -d: -f1)"
-[ "${bar_line}" -gt "${awesome_line}" ] || fail "the status bar started before awesome resumed"
 [ "${last_start}" -lt "${volumd_line}" ] || fail "a job started after volumd resumed"
 
 begin "Amazon's services: the status bar still starting is stopped all the same"
@@ -1608,6 +1622,9 @@ for state in start/pre-start start/post-start; do
     services_once statusbar
     not_called 'JunoStatusBarDriver'
     absent "${W}/tmp/verso-statusbar-stopped"
+    awesome_line="$(grep -n 'killall -CONT awesome' "${W}/calls" | cut -d: -f1)"
+    bar_line="$(grep -n '^start -n statusbar$' "${W}/calls" | cut -d: -f1)"
+    [ "${bar_line}" -gt "${awesome_line}" ] || fail "the status bar started before awesome resumed"
 done
 
 begin "Amazon's services: none stopped once Verso has quit"
@@ -1617,7 +1634,7 @@ fresh
 launch
 runs_are "0.1.0"
 ui_restored_once
-[ "$(grep '^stop ' "${W}/calls")" = "stop -n statusbar" ] || fail "stopped a job after Verso quit: $(grep '^stop ' "${W}/calls" | tr '\n' ';')"
+[ -z "$(grep '^stop ' "${W}/calls")" ] || fail "stopped a job after Verso quit: $(grep '^stop ' "${W}/calls" | tr '\n' ';')"
 logged "not stopping Amazon's services: Verso has exited"
 absent "${W}/tmp/verso-services-stopped"
 
@@ -1651,7 +1668,7 @@ for s in '{"font_size":20,"stop_kindle_store":true}' '{"font_size":20}' none; do
     : >"${W}/wait-services"
     launch
     runs_are "0.1.0"
-    services_once webreader kfxreader todo archive scanner statusbar stored
+    services_once webreader kfxreader todo archive scanner stored
     logged "stopped Amazon's services: webreader kfxreader todo archive scanner stored"
     absent "${W}/tmp/verso-services-stopped"
 done
@@ -1724,7 +1741,7 @@ printf 'restart\ngoback\n' >"${W}/queue-0.2.0"
 launch
 runs_are "0.1.0 0.2.0 0.2.0 0.1.0"
 installed_is 1
-services_once kfxreader todo archive scanner statusbar
+services_once kfxreader todo archive scanner
 
 begin "a refused second launch"
 fresh

@@ -328,6 +328,15 @@ restore_auto_light() {
     log "turned Amazon's auto brightness back on"
 }
 
+restore_screen() {
+    # Put back what was on screen before, so there's no flash of our UI
+    # while the home screen loads.
+    if [ -f "${FB_DUMP}" ]; then
+        cat "${FB_DUMP}" >"${FB}" 2>/dev/null
+        rm -f "${FB_DUMP}"
+    fi
+}
+
 restore() {
     # Nothing may interrupt this.
     trap '' INT TERM HUP USR1 USR2
@@ -336,15 +345,9 @@ restore() {
     # The stopper may have ended long ago and its PID gone to another process.
     launcher_alive "${STOPPER}" && kill "${STOPPER}" 2>/dev/null
     log "restoring the Kindle UI"
-    resume_drawing
+    resume_drawing restore-screen
     restore_page_keys
     restore_auto_light
-    # Put back what was on screen before, so there's no flash of our UI
-    # while the home screen loads.
-    if [ -f "${FB_DUMP}" ]; then
-        cat "${FB_DUMP}" >"${FB}" 2>/dev/null
-        rm -f "${FB_DUMP}"
-    fi
     [ "${PILLOW_DISABLED}" = yes ] && lipc-set-prop com.lab126.pillow disableEnablePillow enable
     lipc-set-prop com.lab126.appmgrd start app://com.lab126.booklet.home
     # After awesome is back, and not waiting, so Home doesn't wait for it.
@@ -492,23 +495,30 @@ restore_services() {
 stop_drawing() {
     AWESOME_STOPPED=yes
     killall -STOP awesome 2>/dev/null || true  # window manager: stops the UI drawing over us
-    # Amazon's status bar draws over Verso. Where its job doesn't exist, its
-    # process (the clock, on PW6) is paused instead. Once stopped, a passcode
-    # unlock leaves it stopped: restore starts it. Unlike the other jobs, it's
-    # stopped while still starting too (just after boot), or it would draw
-    # over Verso all session.
-    case "$(job_state statusbar)" in
-        *" start/"*)
-            : >"${STATUSBAR_MARKER}"
-            stop -n statusbar >/dev/null 2>>"${LOG}" || log "couldn't stop Amazon's statusbar"
-            ;;
-        *)
-            if [ ! -f "${STATUSBAR_MARKER}" ]; then
-                STATUS_STOPPED=yes
-                killall -STOP JunoStatusBarDriver 2>/dev/null || true
-            fi
-            ;;
-    esac
+    # Amazon's status bar draws over Verso. Prefer pausing a running
+    # JunoStatusBarDriver over stopping the upstart job: killing and
+    # respawning the bar destroys and recreates L:C_N:titleBar, forcing
+    # awesome's chromeLayer_layout to resize KPPMainApp twice and flash
+    # Home a second time on exit. If the statusbar job is still starting
+    # just after boot (no JunoStatusBarDriver process yet), stop the job
+    # so it cannot appear and draw over Verso mid-session.
+    if [ ! -f "${STATUSBAR_MARKER}" ] && pidof JunoStatusBarDriver >/dev/null 2>&1; then
+        STATUS_STOPPED=yes
+        killall -STOP JunoStatusBarDriver 2>/dev/null || true
+    else
+        case "$(job_state statusbar)" in
+            *" start/"*)
+                : >"${STATUSBAR_MARKER}"
+                stop -n statusbar >/dev/null 2>>"${LOG}" || log "couldn't stop Amazon's statusbar"
+                ;;
+            *)
+                if [ ! -f "${STATUSBAR_MARKER}" ]; then
+                    STATUS_STOPPED=yes
+                    killall -STOP JunoStatusBarDriver 2>/dev/null || true
+                fi
+                ;;
+        esac
+    fi
     # Amazon's screensaver lives in blanket, not awesome, and repaints its
     # sleep screen (a book cover with Display cover on) over Verso's when the
     # Kindle hibernates, about an hour into sleep. Kindles with Special
@@ -527,6 +537,8 @@ stop_drawing() {
 }
 
 # Undoes Verso's framebuffer changes and lets the Kindle UI draw again.
+# With "restore-screen", puts back the saved Home screen before awesome
+# and the status bar resume, so neither can repaint over Verso's frame.
 resume_drawing() {
     if [ -f "${SCREENSAVER_MARKER}" ]; then
         for module in $(sort -u "${SCREENSAVER_MARKER}"); do
@@ -535,6 +547,7 @@ resume_drawing() {
         rm -f "${SCREENSAVER_MARKER}"
     fi
     restore_framebuffer
+    [ "${1:-}" = restore-screen ] && restore_screen
     [ "${STATUS_STOPPED}" = yes ] && killall -CONT JunoStatusBarDriver 2>/dev/null
     STATUS_STOPPED=no
     [ "${AWESOME_STOPPED}" = yes ] && killall -CONT awesome 2>/dev/null
