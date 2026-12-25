@@ -1655,7 +1655,11 @@ mod tests {
         assert_eq!((legacy.ai_base_url.as_str(), legacy.ai_api_key.as_str(), legacy.ai_model.as_str()), ("", "", ""));
         assert!(!legacy.ai_config().is_configured());
         let empty_json = serde_json::to_string(&legacy)?;
-        assert!(!empty_json.contains("ai_base_url") && !empty_json.contains("ai_api_key") && !empty_json.contains("ai_model"));
+        assert!(
+            !empty_json.contains("ai_base_url")
+                && !empty_json.contains("ai_api_key")
+                && !empty_json.contains("ai_model")
+        );
 
         // Valid values normalize (trim whitespace & trailing slash) and round-trip cleanly.
         let mut s = Settings {
@@ -1671,14 +1675,20 @@ mod tests {
         assert!(s.ai_config().is_configured());
         let json = serde_json::to_string(&s)?;
         let restored: Settings = serde_json::from_str(&json)?;
-        assert_eq!((restored.ai_base_url, restored.ai_api_key, restored.ai_model), (s.ai_base_url, s.ai_api_key, s.ai_model));
+        assert_eq!(
+            (restored.ai_base_url, restored.ai_api_key, restored.ai_model),
+            (s.ai_base_url, s.ai_api_key, s.ai_model)
+        );
 
         // Corrupt values in settings.json normalize safely to empty strings.
         let mut corrupt: Settings = serde_json::from_str(
             r#"{"ai_base_url":"ftp://bad.example","ai_api_key":"bad\nkey","ai_model":"bad\tmodel"}"#,
         )?;
         corrupt.normalize();
-        assert_eq!((corrupt.ai_base_url.as_str(), corrupt.ai_api_key.as_str(), corrupt.ai_model.as_str()), ("", "", ""));
+        assert_eq!(
+            (corrupt.ai_base_url.as_str(), corrupt.ai_api_key.as_str(), corrupt.ai_model.as_str()),
+            ("", "", "")
+        );
         Ok(())
     }
 }

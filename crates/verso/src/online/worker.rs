@@ -184,23 +184,12 @@ impl Job {
 
 impl Service {
     pub fn new(wifi: Arc<Keeper>) -> Arc<Self> {
-        let service = Self::with(
-            Endpoints::configured(),
-            CONNECT_TIMEOUT,
-            TOTAL_TIMEOUT,
-            ai::AI_TIMEOUT,
-            Box::new(wifi::link),
-        );
+        let service =
+            Self::with(Endpoints::configured(), CONNECT_TIMEOUT, TOTAL_TIMEOUT, ai::AI_TIMEOUT, Box::new(wifi::link));
         Arc::new(Self { wifi: Some(wifi), ..service })
     }
 
-    fn with(
-        endpoints: Endpoints,
-        connect: Duration,
-        total: Duration,
-        ai_total: Duration,
-        link: Box<ReadLink>,
-    ) -> Self {
+    fn with(endpoints: Endpoints, connect: Duration, total: Duration, ai_total: Duration, link: Box<ReadLink>) -> Self {
         let wifi_wait = wifi::CONNECT_WAIT;
         Self { endpoints, connect, total, ai_total, link, wifi: None, wifi_wait, queue: Mutex::default() }
     }
@@ -368,7 +357,8 @@ impl Service {
     /// AI client with its longer completion timeout; allows plain `http://`
     /// only when the user explicitly configured a local `http://` endpoint.
     fn ai_client(&self, base_url: &str) -> Client {
-        Client::named(&net::user_agent(), self.connect, self.ai_total, !base_url.trim().starts_with("http://"))
+        let is_http = base_url.trim().get(..7).is_some_and(|p| p.eq_ignore_ascii_case("http://"));
+        Client::named(&net::user_agent(), self.connect, self.ai_total, !is_http)
     }
 }
 

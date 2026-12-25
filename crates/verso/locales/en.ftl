@@ -2548,6 +2548,7 @@ web-translate-hint-deepl = DeepL ({ $tier }) is active for supported languages; 
 web-translate-hint-deepl-no-key = DeepL is selected, but no API key is saved yet — using Google Translate until you paste one below.
 web-translate-hint-google = Google Translate is active. Works out of the box with no API key.
 web-translate-readonly = Translation settings are read-only until Verso restarts, because you changed its data in Files. Tap Done on the { $device }, then Restart.
+web-ai-readonly = AI settings are read-only until Verso restarts, because you changed its data in Files. Tap Done on the { $device }, then Restart.
 web-translate-save-failed = Couldn't save translation settings.
 web-translate-switched-deepl = Switched to DeepL.
 web-translate-switched-google = Switched to Google Translate.

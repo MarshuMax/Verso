@@ -139,10 +139,7 @@ mod tests {
         let env = Env::new();
         let (code, body) = env.get("/api/ai");
         assert_eq!(code, 200);
-        assert_eq!(
-            body,
-            json!({"base_url": "", "model": "", "has_key": false, "key_hint": null, "restart": false})
-        );
+        assert_eq!(body, json!({"base_url": "", "model": "", "has_key": false, "key_hint": null, "restart": false}));
 
         let key = "sk-verso-ai-secret-9876543210";
         let (code, body) = env.put(

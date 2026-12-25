@@ -542,8 +542,16 @@ fn recap_anti_spoiler_checks(engine: &CreEngine, layout: &Layout) {
     doc.go_to_page(0);
     let pos0 = doc.position().unwrap();
     let at_start = doc.recap_excerpt(&toc, 0, &pos0, 7_000).unwrap();
-    assert!(at_start.text_before.trim().is_empty(), "start of book must have no prior text: {:?}", at_start.text_before);
-    assert!(at_start.prior_chapters.is_empty(), "start of book must have no prior chapters: {:?}", at_start.prior_chapters);
+    assert!(
+        at_start.text_before.trim().is_empty(),
+        "start of book must have no prior text: {:?}",
+        at_start.text_before
+    );
+    assert!(
+        at_start.prior_chapters.is_empty(),
+        "start of book must have no prior chapters: {:?}",
+        at_start.prior_chapters
+    );
 
     // Midway through Chapter 2: includes Chapter 1 + earlier Chapter 2, strictly excludes
     // current page onward and ALL of Chapter 3 (text AND spoiler chapter title).
@@ -565,13 +573,7 @@ fn recap_anti_spoiler_checks(engine: &CreEngine, layout: &Layout) {
     );
 
     // Every marker on the current page or later pages must be strictly absent.
-    for forbidden in [
-        "CH2_P_13",
-        "CH3_SPOILER_00",
-        "CH3_SPOILER_05",
-        "THE_BUTLER_DID_IT",
-        "The Secret Betrayal",
-    ] {
+    for forbidden in ["CH2_P_13", "CH3_SPOILER_00", "CH3_SPOILER_05", "THE_BUTLER_DID_IT", "The Secret Betrayal"] {
         assert!(!recap.text_before.contains(forbidden), "spoiler {forbidden:?} leaked into recap");
     }
     for i in 0..14 {

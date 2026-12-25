@@ -2475,6 +2475,7 @@ web-translate-hint-deepl = DeepL（{ $tier }）已用于其支持的语言；其
 web-translate-hint-deepl-no-key = 已选择 DeepL，但尚未保存 API 密钥 — 在下方粘贴密钥前将使用 Google 翻译。
 web-translate-hint-google = 正在使用 Google 翻译，无需 API 密钥即可开箱即用。
 web-translate-readonly = 由于你在“文件”中修改了 Verso 的数据，翻译设置在 Verso 重启前为只读。请在 { $device } 上点按“完成”，再点按“重启”。
+web-ai-readonly = 由于你在“文件”中修改了 Verso 的数据，AI 设置在 Verso 重启前为只读。请在 { $device } 上点按“完成”，再点按“重启”。
 web-translate-save-failed = 无法保存翻译设置。
 web-translate-switched-deepl = 已切换到 DeepL。
 web-translate-switched-google = 已切换到 Google 翻译。

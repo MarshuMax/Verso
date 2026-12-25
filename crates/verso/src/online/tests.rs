@@ -514,10 +514,7 @@ fn ai_explain_and_recap_post_chat_completions_handle_errors_and_preserve_privacy
         assert!(!debug.contains(secret), "Request::AiExplain Debug leaked {secret:?}: {debug}");
     }
     let Ok(Answer::Ai(reply)) = b.ask(explain) else { panic!("expected AI reply") };
-    assert_eq!(
-        reply,
-        AiReply { text: "**Key point**: concise explanation.".into(), model: "gemini-2.5-flash".into() }
-    );
+    assert_eq!(reply, AiReply { text: "**Key point**: concise explanation.".into(), model: "gemini-2.5-flash".into() });
     let sent = b.server.request(0);
     assert_eq!((sent.method.as_str(), sent.path.as_str()), ("POST", "/v1/chat/completions"));
     assert_eq!(sent.authorization, "Bearer sk-secret-test-key");

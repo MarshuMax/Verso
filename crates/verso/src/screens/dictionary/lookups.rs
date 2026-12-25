@@ -139,6 +139,7 @@ impl Lookup {
         self.field.edit(&TextInput::Insert(query.clone()));
         self.query = query;
         self.context = context;
+        self.tabs.clear_surrounding();
         self.repeat(false);
     }
     /// Remembers the current lookup before the chain moves on, with its

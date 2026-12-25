@@ -3804,7 +3804,7 @@ function renderAi(resetInputs) {
   const locked = !!aiData.restart;
   const note = $("ai-readonly");
   note.hidden = !locked;
-  note.replaceChildren(svgIcon("icon-lock"), document.createTextNode(tr("web-translate-readonly")));
+  note.replaceChildren(svgIcon("icon-lock"), document.createTextNode(tr("web-ai-readonly")));
   $("ai-base-url").disabled = locked;
   $("ai-model").disabled = locked;
   $("ai-api-key").disabled = locked;

@@ -77,15 +77,25 @@ pub fn parse_base_url(raw: &str) -> Result<String, ConfigError> {
     if url.len() > MAX_BASE_URL_BYTES {
         return Err(ConfigError::TooLong);
     }
-    if !url.bytes().all(|b| b.is_ascii_graphic()) {
+    if !url.bytes().all(|b| b.is_ascii_graphic()) || url.contains(['?', '#', '\\']) {
         return Err(ConfigError::InvalidUrl);
     }
-    let rest = url.strip_prefix("https://").or_else(|| url.strip_prefix("http://")).ok_or(ConfigError::InvalidUrl)?;
+    let (scheme, rest) = if let Some(prefix) = url.get(..8)
+        && prefix.eq_ignore_ascii_case("https://")
+    {
+        ("https://", &url[8..])
+    } else if let Some(prefix) = url.get(..7)
+        && prefix.eq_ignore_ascii_case("http://")
+    {
+        ("http://", &url[7..])
+    } else {
+        return Err(ConfigError::InvalidUrl);
+    };
     let host = rest.split('/').next().unwrap_or("");
     if host.is_empty() || host.starts_with(':') || host.contains('@') {
         return Err(ConfigError::InvalidUrl);
     }
-    Ok(url.to_owned())
+    Ok(format!("{scheme}{rest}"))
 }
 
 /// Validates and trims an AI API key. Empty input clears it.
@@ -121,21 +131,13 @@ pub fn parse_model(raw: &str) -> Result<String, ConfigError> {
 /// Builds the full chat-completions endpoint URL from a normalized base URL.
 pub fn chat_completions_url(base_url: &str) -> String {
     let trimmed = base_url.trim().trim_end_matches('/');
-    if trimmed.ends_with("/chat/completions") {
-        trimmed.to_owned()
-    } else {
-        format!("{trimmed}/chat/completions")
-    }
+    if trimmed.ends_with("/chat/completions") { trimmed.to_owned() } else { format!("{trimmed}/chat/completions") }
 }
 
 /// Reply language instruction matching the active UI locale.
 pub fn reply_language_for_locale(code: &str) -> &'static str {
     let normalized = code.trim().to_ascii_lowercase();
-    if normalized.starts_with("zh") {
-        "Simplified Chinese (简体中文)"
-    } else {
-        "English"
-    }
+    if normalized.starts_with("zh") { "Simplified Chinese (简体中文)" } else { "English" }
 }
 
 /// A finished AI answer.
@@ -336,11 +338,9 @@ pub fn parse_chat_completion(reply: &[u8], fallback_model: &str) -> Option<AiRep
     let content = message.get("content")?;
     let raw_text = match content {
         Value::String(s) => s.clone(),
-        Value::Array(parts) => parts
-            .iter()
-            .filter_map(|part| part.get("text").and_then(Value::as_str))
-            .collect::<Vec<_>>()
-            .join("\n"),
+        Value::Array(parts) => {
+            parts.iter().filter_map(|part| part.get("text").and_then(Value::as_str)).collect::<Vec<_>>().join("\n")
+        }
         _ => return None,
     };
     let text = raw_text.trim().to_owned();
@@ -382,13 +382,20 @@ mod tests {
     #[test]
     fn validates_base_url_key_and_model() {
         assert_eq!(parse_base_url("  https://api.example.com/v1/  "), Ok("https://api.example.com/v1".into()));
-        assert_eq!(parse_base_url("http://192.168.10.158:11434/v1///"), Ok("http://192.168.10.158:11434/v1".into()));
+        assert_eq!(parse_base_url("HTTPS://Api.Example.com/v1/"), Ok("https://Api.Example.com/v1".into()));
+        assert_eq!(parse_base_url("Http://192.168.10.158:11434/v1///"), Ok("http://192.168.10.158:11434/v1".into()));
         assert_eq!(parse_base_url("   "), Ok(String::new()));
         assert_eq!(parse_base_url("ftp://example.com"), Err(ConfigError::InvalidUrl));
         assert_eq!(parse_base_url("api.example.com/v1"), Err(ConfigError::InvalidUrl));
         assert_eq!(parse_base_url("https://bad host/v1"), Err(ConfigError::InvalidUrl));
         assert_eq!(parse_base_url("https://user@host/v1"), Err(ConfigError::InvalidUrl));
-        assert_eq!(parse_base_url(&format!("https://{}.com", "a".repeat(MAX_BASE_URL_BYTES))), Err(ConfigError::TooLong));
+        assert_eq!(parse_base_url("https://api.example.com/v1?key=1"), Err(ConfigError::InvalidUrl));
+        assert_eq!(parse_base_url("https://api.example.com/v1#frag"), Err(ConfigError::InvalidUrl));
+        assert_eq!(parse_base_url(r"https://api.example.com\v1"), Err(ConfigError::InvalidUrl));
+        assert_eq!(
+            parse_base_url(&format!("https://{}.com", "a".repeat(MAX_BASE_URL_BYTES))),
+            Err(ConfigError::TooLong)
+        );
 
         assert_eq!(parse_api_key("  sk-test-1234  \n"), Ok("sk-test-1234".into()));
         assert_eq!(parse_api_key(""), Ok(String::new()));
@@ -419,7 +426,8 @@ mod tests {
 
     #[test]
     fn parses_string_and_part_array_replies_defensively() {
-        let ok = br#"{"model":"gpt-5-mini","choices":[{"message":{"role":"assistant","content":"  A crisp note.  "}}]}"#;
+        let ok =
+            br#"{"model":"gpt-5-mini","choices":[{"message":{"role":"assistant","content":"  A crisp note.  "}}]}"#;
         assert_eq!(
             parse_chat_completion(ok, "fallback"),
             Some(AiReply { text: "A crisp note.".into(), model: "gpt-5-mini".into() })

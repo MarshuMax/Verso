@@ -128,6 +128,9 @@ impl Reader {
         self.link_pending = None;
         self.image_pending = None;
         self.panel_pending = None;
+        if self.recap_pending.take().is_some() && matches!(&self.overlay, Overlay::Lookup(l) if l.is_recap()) {
+            self.overlay = Overlay::None;
+        }
         self.panel_touch = false;
         self.reading_mark.stop_pending(&self.persistence);
         if let Some(worker) = &self.dictionary {

@@ -3,7 +3,9 @@
 //! keyboard or pasted over Wi-Fi transfer.
 use crate::geom::Rect;
 use crate::i18n::L10n;
-use crate::online::ai::{MAX_API_KEY_BYTES, MAX_BASE_URL_BYTES, MAX_MODEL_BYTES, parse_api_key, parse_base_url, parse_model};
+use crate::online::ai::{
+    MAX_API_KEY_BYTES, MAX_BASE_URL_BYTES, MAX_MODEL_BYTES, parse_api_key, parse_base_url, parse_model,
+};
 use crate::platform::TextInput;
 use crate::screens::format;
 use crate::screens::transfer::TransferScreen;
@@ -20,11 +22,7 @@ use super::{Env, PageId, save};
 
 /// The AI companion row's value: the configured model, or "Not set".
 pub(super) fn summary(s: &Settings, l10n: L10n) -> String {
-    if s.ai_config().is_configured() {
-        s.ai_model.clone()
-    } else {
-        l10n.t("ai-summary-not-set").into_owned()
-    }
+    if s.ai_config().is_configured() { s.ai_model.clone() } else { l10n.t("ai-summary-not-set").into_owned() }
 }
 
 /// Short masked hint for a saved API key.
@@ -63,12 +61,9 @@ impl AiPage {
     fn edit(&mut self, field: Field, t: &Theme, l10n: L10n) {
         let s = self.env.store.settings();
         let (heading, placeholder, value, limit) = match field {
-            Field::BaseUrl => (
-                l10n.t("ai-base-url"),
-                "https://api.openai.com/v1".into(),
-                s.ai_base_url.clone(),
-                MAX_BASE_URL_BYTES,
-            ),
+            Field::BaseUrl => {
+                (l10n.t("ai-base-url"), "https://api.openai.com/v1".into(), s.ai_base_url.clone(), MAX_BASE_URL_BYTES)
+            }
             Field::Model => (l10n.t("ai-model"), "gpt-5-mini".into(), s.ai_model.clone(), MAX_MODEL_BYTES),
             Field::ApiKey => (l10n.t("ai-api-key"), l10n.t("ai-api-key-placeholder"), String::new(), MAX_API_KEY_BYTES),
         };
@@ -132,12 +127,8 @@ impl Page for AiPage {
         let base_url = if s.ai_base_url.is_empty() { not_set.as_ref() } else { s.ai_base_url.as_str() };
         let model = if s.ai_model.is_empty() { not_set.as_ref() } else { s.ai_model.as_str() };
         let endpoint = vec![
-            Row::link("base_url", l10n.t("ai-base-url"))
-                .value(base_url)
-                .keywords(l10n.keywords("ai-kw-base-url")),
-            Row::link("model", l10n.t("ai-model"))
-                .value(model)
-                .keywords(l10n.keywords("ai-kw-model")),
+            Row::link("base_url", l10n.t("ai-base-url")).value(base_url).keywords(l10n.keywords("ai-kw-base-url")),
+            Row::link("model", l10n.t("ai-model")).value(model).keywords(l10n.keywords("ai-kw-model")),
             Row::link("api_key", l10n.t("ai-api-key"))
                 .value(key_value(&s.ai_api_key, l10n))
                 .keywords(l10n.keywords("ai-kw-api-key")),
@@ -216,7 +207,8 @@ pub(super) fn fit_samples(
     let dir = tempfile::tempdir().unwrap();
     let store = crate::store::Store::at(dir.path().join("data"));
     let _ = store.update_settings(|s| s.language = l10n.code().to_owned());
-    let panel = InputPanel::new(t, screen, &store.settings().keyboard_layouts, l10n.t("ai-base-url"), "https://…", l10n);
+    let panel =
+        InputPanel::new(t, screen, &store.settings().keyboard_layouts, l10n.t("ai-base-url"), "https://…", l10n);
     panel.fit_parts("AI settings panel", text, t, l10n)
 }
 

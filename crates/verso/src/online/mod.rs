@@ -81,7 +81,7 @@ impl Error {
         match self {
             Error::Fetch(FetchError::Insecure(_)) => "not HTTPS".into(),
             Error::Fetch(FetchError::Other(_)) => "bad response".into(),
-            Error::Fetch(e) => e.to_string(),
+            Error::Fetch(e) => e.reason(),
             other => format!("{other:?}"),
         }
     }

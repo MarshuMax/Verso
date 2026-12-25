@@ -1837,10 +1837,12 @@ int verso_cre_bookmark_check(VersoCreDoc *doc, const char *start, const char *en
 }
 int verso_cre_text_before(VersoCreDoc *doc, const char *position, int max_chars) {
     GUARD(-1, {
+        if (!doc || !doc->view) return -1;
         doc->text_before.clear();
         if (max_chars <= 0) return 0;
         LVDocView *v = doc->view;
         ldomDocument *d = v->getDocument();
+        if (!d) return -1;
         ldomXPointerEx cutoff;
         if (position && *position) {
             cutoff = d->createXPointer(Utf8ToUnicode(position));
@@ -1912,12 +1914,16 @@ int verso_cre_text_before(VersoCreDoc *doc, const char *position, int max_chars)
     })
 }
 int verso_cre_text_before_data(VersoCreDoc *doc, char *buf, int len) {
-    GUARD(-1, { return copy_lstring8(doc->text_before, buf, len); })
+    GUARD(-1, {
+        if (!doc) return -1;
+        return copy_lstring8(doc->text_before, buf, len);
+    })
 }
 int verso_cre_position_cmp(VersoCreDoc *doc, const char *a, const char *b) {
     GUARD(-2, {
-        if (!a || !*a || !b || !*b) return -2;
+        if (!doc || !doc->view || !a || !*a || !b || !*b) return -2;
         ldomDocument *d = doc->view->getDocument();
+        if (!d) return -2;
         ldomXPointerEx pa = d->createXPointer(Utf8ToUnicode(a));
         ldomXPointerEx pb = d->createXPointer(Utf8ToUnicode(b));
         if (pa.isNull() || pb.isNull()) return -2;

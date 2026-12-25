@@ -315,6 +315,9 @@ pub fn markdown_blocks(markdown: &str, t: &Theme) -> Vec<StyledBlock> {
     let mut pending_item = false;
     let mut quote_depth: usize = 0;
     let mut in_code_block = false;
+    let mut code_buf = String::new();
+    let mut in_table_head = false;
+    let mut table_cell_index: usize = 0;
     let mut style_stack: Vec<SpanStyle> = Vec::new();
     let mut under_heading = false;
 
@@ -418,15 +421,65 @@ pub fn markdown_blocks(markdown: &str, t: &Theme) -> Vec<StyledBlock> {
                 flush(&mut draft, &mut blocks, &mut under_heading);
                 quote_depth = quote_depth.saturating_sub(1);
             }
+            Event::Start(Tag::Table(_)) => {
+                flush(&mut draft, &mut blocks, &mut under_heading);
+            }
+            Event::End(TagEnd::Table) => {
+                flush(&mut draft, &mut blocks, &mut under_heading);
+                in_table_head = false;
+                table_cell_index = 0;
+            }
+            Event::Start(Tag::TableHead) => {
+                flush(&mut draft, &mut blocks, &mut under_heading);
+                in_table_head = true;
+                table_cell_index = 0;
+            }
+            Event::End(TagEnd::TableHead) => {
+                flush(&mut draft, &mut blocks, &mut under_heading);
+                in_table_head = false;
+                table_cell_index = 0;
+            }
+            Event::Start(Tag::TableRow) => {
+                flush(&mut draft, &mut blocks, &mut under_heading);
+                table_cell_index = 0;
+            }
+            Event::End(TagEnd::TableRow) => {
+                flush(&mut draft, &mut blocks, &mut under_heading);
+                table_cell_index = 0;
+            }
+            Event::Start(Tag::TableCell) => {
+                ensure_paragraph(&mut draft, &mut lists, &mut pending_item, quote_depth);
+                if table_cell_index > 0
+                    && let Some(p) = &mut draft
+                {
+                    p.push(" · ", SpanStyle::MUTED);
+                }
+                table_cell_index += 1;
+                if in_table_head {
+                    style_stack.push(SpanStyle::BOLD);
+                }
+            }
+            Event::End(TagEnd::TableCell) => {
+                if in_table_head {
+                    style_stack.pop();
+                }
+            }
             Event::Start(Tag::CodeBlock(_)) => {
                 flush(&mut draft, &mut blocks, &mut under_heading);
                 in_code_block = true;
-                let indent = ((lists.len() + quote_depth + 1).min(4) as i32 * t.dictionary_indent) as f32;
-                draft = Some(DraftParagraph::new(t.small.gray(INK2), indent, false, false));
+                code_buf.clear();
             }
             Event::End(TagEnd::CodeBlock) => {
                 in_code_block = false;
-                flush(&mut draft, &mut blocks, &mut under_heading);
+                let indent = ((lists.len() + quote_depth + 1).min(4) as i32 * t.dictionary_indent) as f32;
+                let normalized = code_buf.replace("\r\n", "\n");
+                for line in normalized.trim_end_matches('\n').split('\n') {
+                    let mut p = DraftParagraph::new(t.small.gray(INK2), indent, false, false);
+                    p.push(line, SpanStyle::default());
+                    draft = Some(p);
+                    flush(&mut draft, &mut blocks, &mut under_heading);
+                }
+                code_buf.clear();
             }
             Event::Start(Tag::Strong) => style_stack.push(SpanStyle::BOLD),
             Event::End(TagEnd::Strong) => {
@@ -438,16 +491,7 @@ pub fn markdown_blocks(markdown: &str, t: &Theme) -> Vec<StyledBlock> {
             }
             Event::Text(text) => {
                 if in_code_block {
-                    for (i, line) in text.trim_end_matches('\n').split('\n').enumerate() {
-                        if i > 0 {
-                            flush(&mut draft, &mut blocks, &mut under_heading);
-                            let indent = ((lists.len() + quote_depth + 1).min(4) as i32 * t.dictionary_indent) as f32;
-                            draft = Some(DraftParagraph::new(t.small.gray(INK2), indent, false, false));
-                        }
-                        if let Some(p) = &mut draft {
-                            p.push(line, SpanStyle::default());
-                        }
-                    }
+                    code_buf.push_str(&text);
                 } else {
                     ensure_paragraph(&mut draft, &mut lists, &mut pending_item, quote_depth);
                     let style = active_style(&style_stack, quote_depth > 0);
@@ -499,10 +543,8 @@ mod tests {
         let t = Theme::for_dpi(300);
         let md = "## Story So Far\n\nAlice met **Bob** in *Paris* near `Cafe Luna`.\n\n- Found the **key**\n- Left the harbour\n\n1. First clue\n2. Second clue\n";
         let blocks = markdown_blocks(md, &t);
-        let paragraphs: Vec<&StyledParagraph> = blocks
-            .iter()
-            .filter_map(|b| if let StyledBlock::Paragraph(p) = b { Some(p) } else { None })
-            .collect();
+        let paragraphs: Vec<&StyledParagraph> =
+            blocks.iter().filter_map(|b| if let StyledBlock::Paragraph(p) = b { Some(p) } else { None }).collect();
         assert_eq!(paragraphs.len(), 6);
         assert_eq!(paragraphs[0].text, "Story So Far");
         assert!(paragraphs[0].keep);
@@ -536,5 +578,35 @@ mod tests {
             .filter_map(|b| if let StyledBlock::Paragraph(p) = b { Some(p.text.as_str()) } else { None })
             .collect();
         assert_eq!(texts, ["前情回顾", "林墨在雨夜离开旧城，带着半封信前往港口。", "线索一：旧怀表"]);
+    }
+
+    #[test]
+    fn markdown_tables_and_multiline_code_blocks_preserve_structure() {
+        let t = Theme::for_dpi(300);
+        let md = "| Character | Role |\n|---|---|\n| Alice | Captain |\n| Bob | Navigator |\n\n```text\nline one\r\nline two\n```\n";
+        let blocks = markdown_blocks(md, &t);
+        let paragraphs: Vec<&StyledParagraph> =
+            blocks.iter().filter_map(|b| if let StyledBlock::Paragraph(p) = b { Some(p) } else { None }).collect();
+        let texts: Vec<&str> = paragraphs.iter().map(|p| p.text.as_str()).collect();
+        assert_eq!(texts, ["Character · Role", "Alice · Captain", "Bob · Navigator", "line one", "line two"]);
+        // Header cells should be bold while separator is muted.
+        assert!(
+            paragraphs[0]
+                .spans
+                .iter()
+                .any(|s| s.style == SpanStyle::BOLD && &paragraphs[0].text[s.bytes.clone()] == "Character")
+        );
+        assert!(
+            paragraphs[0]
+                .spans
+                .iter()
+                .any(|s| s.style == SpanStyle::BOLD && &paragraphs[0].text[s.bytes.clone()] == "Role")
+        );
+        assert!(
+            paragraphs[0]
+                .spans
+                .iter()
+                .any(|s| s.style == SpanStyle::MUTED && &paragraphs[0].text[s.bytes.clone()] == " · ")
+        );
     }
 }

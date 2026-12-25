@@ -685,9 +685,10 @@ impl Reader {
         }
         self.language.pending_relayout = false;
         // Previews of the old generation that land late are dropped, as is
-        // a panel or image query still waiting on one.
+        // a panel, image, or recap query still waiting on one.
         self.panel_pending = None;
         self.image_pending = None;
+        self.recap_pending = None;
         self.cache.reset(self.cache.generation + 1);
         self.layout = LayoutState::Finalizing { pending_step: None };
         self.send_layout(false);

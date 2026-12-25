@@ -387,8 +387,7 @@ impl Reader {
                         self.overlay = Overlay::None;
                     }
                     Some(
-                        action
-                        @ (SelectionAction::Dictionary
+                        action @ (SelectionAction::Dictionary
                         | SelectionAction::Wikipedia
                         | SelectionAction::Translate
                         | SelectionAction::Ai),

@@ -277,11 +277,14 @@ impl Reader {
         self.highlight = None;
         self.highlight_pending = None;
         self.highlight_found = None;
-        // A panel or image query from the old layout gets no reply (the
+        // A panel, image, or recap query from the old layout gets no reply (the
         // book thread drops it by generation): clear it here so `busy()`
         // doesn't wait on it forever.
         self.panel_pending = None;
         self.image_pending = None;
+        if self.recap_pending.take().is_some() && matches!(&self.overlay, Overlay::Lookup(l) if l.is_recap()) {
+            self.overlay = Overlay::None;
+        }
         // A short debounce makes several quick taps one layout.
         self.annotations.invalidate_import(&self.store.l10n().t("notes-import-text-changed"));
         self.cache.reset(self.cache.generation + 1);

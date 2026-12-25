@@ -661,12 +661,18 @@ mod tests {
             let scr = Rect::new(0, 0, w, h);
             let mut text = crate::gfx::TextRenderer::new();
             for &loc in crate::i18n::locales() {
-                let mut c = Contents::new(&t, scr, toc[..5].into(), screen_num, None, None, 0, 200, false, None, None, loc)
-                    .with_recap(&t);
+                let mut c =
+                    Contents::new(&t, scr, toc[..5].into(), screen_num, None, None, 0, 200, false, None, None, loc)
+                        .with_recap(&t);
                 let rect = c.recap_rect().expect("recap button placed");
                 assert!(scr.contains_rect(&rect), "{w}×{h} ({}): outside screen", loc.code());
                 let (label_rect, needed) = c.recap.as_ref().unwrap().label_fit(&mut text, &t);
-                assert!(needed <= label_rect.w, "{w}×{h} ({}): recap label cut ({needed} > {})", loc.code(), label_rect.w);
+                assert!(
+                    needed <= label_rect.w,
+                    "{w}×{h} ({}): recap label cut ({needed} > {})",
+                    loc.code(),
+                    label_rect.w
+                );
                 c.on_gesture(&Gesture::Down(rect.center()), &t);
                 assert!(matches!(c.on_gesture(&Gesture::Tap(rect.center()), &t), Some(ContentsEvent::AiRecap)));
             }
