@@ -410,6 +410,11 @@ impl CreEngine {
         on_progress: &mut dyn FnMut(u8),
     ) -> Result<CreDocument> {
         let format = BookFormat::from_path(path);
+        match format {
+            Some(BookFormat::Epub) => crate::library::epub::check_openable(path)?,
+            Some(BookFormat::Fb2) => crate::library::fb2::check_openable_zip(path)?,
+            _ => {}
+        }
         let markdown =
             if format == Some(BookFormat::Markdown) { Some(crate::markdown::render_file(path)?) } else { None };
         let raw = unsafe { sys::verso_cre_new(layout.width as c_int, layout.height as c_int, self.dpi as c_int) };

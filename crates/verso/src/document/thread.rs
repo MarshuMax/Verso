@@ -1122,8 +1122,10 @@ impl EngineLoop {
             emit_progress(80);
             Book::Pdf(Box::new(doc))
         } else {
-            if format == Some(BookFormat::Epub) {
-                crate::library::epub::refuse_drm(&path)?;
+            match format {
+                Some(BookFormat::Epub) => crate::library::epub::check_openable(&path)?,
+                Some(BookFormat::Fb2) => crate::library::fb2::check_openable_zip(&path)?,
+                _ => {}
             }
             let mut d = self.engine.open_with_language_progress(
                 &path,

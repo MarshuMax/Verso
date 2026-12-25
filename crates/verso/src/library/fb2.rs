@@ -25,6 +25,7 @@ use std::path::Path;
 
 /// The most XML read from an FB2, zipped or not.
 pub const XML_LIMIT: u64 = 256 * 1024 * 1024;
+pub const CORRUPT_ZIP_MESSAGE: &str = "This zipped FB2 file is damaged and can't be opened.";
 /// Deeper nesting than any real book has; a guard against hostile files.
 const DEPTH_LIMIT: usize = 256;
 const BUFFER: usize = 64 * 1024;
@@ -37,6 +38,32 @@ const FIELD_LIMIT: usize = 4 * 1024;
 const SYNOPSIS_LIMIT: usize = 64 * 1024;
 /// The most authors kept.
 const CREATOR_LIMIT: usize = 100;
+
+/// Validates a `.fbz` / `.fb2.zip` archive before handing it to crengine, so a
+/// corrupted ZIP never falls back to crengine's plain-text parser.
+pub fn check_openable_zip(path: &Path) -> Result<()> {
+    let lower = path.file_name().unwrap_or_default().to_string_lossy().to_ascii_lowercase();
+    if !(lower.ends_with(".fbz") || lower.ends_with(".fb2.zip")) {
+        return Ok(());
+    }
+    let check = (|| -> Result<()> {
+        let file = BufReader::with_capacity(BUFFER, std::fs::File::open(path)?);
+        let mut zip = zip::ZipArchive::new(file).context("not a zipped FB2 book")?;
+        ensure!(zip.len() <= 10_000, "too many entries in the zipped FB2");
+        let index = (0..zip.len())
+            .find(|&i| zip.name_for_index(i).and_then(Result::ok).is_some_and(|n| n.to_lowercase().ends_with(".fb2")))
+            .context("no .fb2 file in the archive")?;
+        let mut entry = zip.by_index(index)?;
+        let mut probe = [0u8; 64];
+        let _ = entry.read(&mut probe)?;
+        Ok(())
+    })();
+    if let Err(e) = check {
+        log::warn!("refusing corrupt zipped FB2 {}: {e:#}", path.display());
+        bail!("{CORRUPT_ZIP_MESSAGE}");
+    }
+    Ok(())
+}
 
 /// Runs `read` on the book's XML: the file itself, or the first `.fb2`
 /// entry of a zipped one (a file starting with a ZIP header), at most
@@ -687,6 +714,9 @@ mod tests {
         zip.finish()?;
         let fake_zip = dir.path().join("fake.fb2.zip");
         std::fs::write(&fake_zip, "not a zip")?;
+        assert_eq!(format!("{:#}", check_openable_zip(&empty_zip).unwrap_err()), CORRUPT_ZIP_MESSAGE);
+        assert_eq!(format!("{:#}", check_openable_zip(&fake_zip).unwrap_err()), CORRUPT_ZIP_MESSAGE);
+        assert!(check_openable_zip(&xml).is_ok(), "uncompressed .fb2 skips zip check");
         for path in [xml, text, empty_zip, fake_zip] {
             assert!(read_metadata(&path).is_err(), "{}", path.display());
             assert!(synopsis(&path).is_err(), "{}", path.display());

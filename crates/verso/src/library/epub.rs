@@ -197,12 +197,13 @@ fn cover_page<R: Read + Seek>(zip: &mut ZipArchive<R>, path: &str) -> Option<Str
 const FONT_OBFUSCATION: [&str; 2] = ["http://www.idpf.org/2008/embedding", "http://ns.adobe.com/pdf/enc#RC"];
 
 pub const DRM_MESSAGE: &str = "This book is DRM-protected, so Verso can't open it. Verso opens DRM-free books only.";
+pub const CORRUPT_MESSAGE: &str = "This EPUB file is damaged and can't be opened.";
 
 /// The opening bytes of each spine item inspected for Kobo's DRM, which
 /// scrambles entries while leaving the OPF readable.
 const DRM_SAMPLE: usize = 512;
 
-/// The spine items [`refuse_drm`] samples when a book is opened.
+/// The spine items [`check_openable`] samples when a book is opened.
 const REFUSE_ITEMS: usize = 8;
 
 /// Whether the book's content is DRM-encrypted: an `EncryptionMethod` in
@@ -234,22 +235,58 @@ fn encrypted<R: Read + Seek>(zip: &mut ZipArchive<R>) -> Result<bool> {
     }
 }
 
-/// Refuses a DRM-protected EPUB with [`DRM_MESSAGE`], before crengine shows
-/// its encrypted text as garbage: `META-INF/encryption.xml`, or Kobo's DRM,
-/// whose scrambled entries don't start with readable markup
-/// ([`spine_encrypted`]). A file this can't read is left for the engine to
-/// judge.
-pub fn refuse_drm(path: &Path) -> Result<()> {
-    let drm = open(path)
-        .and_then(|mut zip| {
-            if encrypted(&mut zip)? {
-                return Ok(true);
-            }
-            let (package_path, package) = package(&mut zip)?;
-            Ok(spine_encrypted(&mut zip, &package_path, &package))
-        })
-        .unwrap_or(false);
-    ensure!(!drm, DRM_MESSAGE);
+/// Validates that an `.epub` is a readable ZIP archive with an intact
+/// `META-INF/container.xml` and OPF entry before crengine sees it — preventing
+/// crengine from silently falling back to plain-text mode on a corrupted binary
+/// archive (which hangs for minutes / OOMs on large broken files) — and refuses
+/// DRM-protected EPUBs with [`DRM_MESSAGE`].
+pub fn check_openable(path: &Path) -> Result<()> {
+    let mut zip = match open(path) {
+        Ok(zip) => zip,
+        Err(e) => {
+            log::warn!("refusing corrupt EPUB {}: {e:#}", path.display());
+            anyhow::bail!("{CORRUPT_MESSAGE}");
+        }
+    };
+    let container_bytes = match entry(&mut zip, "META-INF/container.xml", XML_LIMIT) {
+        Ok(bytes) => bytes,
+        Err(e) => {
+            log::warn!("refusing corrupt EPUB {} (container.xml): {e:#}", path.display());
+            anyhow::bail!("{CORRUPT_MESSAGE}");
+        }
+    };
+    let package_path = (|| -> Result<String> {
+        let container = xml(&container_bytes)?;
+        let rootfiles = container.find("rootfiles").context("EPUB has no rootfiles")?;
+        let rootfile = rootfiles
+            .all("rootfile")
+            .find(|n| n.attr("media-type") == "application/oebps-package+xml")
+            .or_else(|| rootfiles.find("rootfile"))
+            .context("EPUB has no package")?;
+        resolve("", rootfile.attr("full-path"))
+    })();
+    let package_path = match package_path {
+        Ok(p) => p,
+        Err(e) => {
+            log::warn!("refusing corrupt EPUB {} (rootfile): {e:#}", path.display());
+            anyhow::bail!("{CORRUPT_MESSAGE}");
+        }
+    };
+    let opf_bytes = match entry(&mut zip, &package_path, XML_LIMIT) {
+        Ok(bytes) => bytes,
+        Err(e) => {
+            log::warn!("refusing corrupt EPUB {} ({package_path}): {e:#}", path.display());
+            anyhow::bail!("{CORRUPT_MESSAGE}");
+        }
+    };
+    if encrypted(&mut zip).unwrap_or(false) {
+        anyhow::bail!("{DRM_MESSAGE}");
+    }
+    if let Ok(package) = xml(&opf_bytes)
+        && spine_encrypted(&mut zip, &package_path, &package)
+    {
+        anyhow::bail!("{DRM_MESSAGE}");
+    }
     Ok(())
 }
 
@@ -1068,20 +1105,40 @@ pub(crate) mod tests {
         for (xml, drm) in [(None, false), (Some(&fonts), false), (Some(&adept), true)] {
             let extra: Vec<(&str, &[u8])> = xml.iter().map(|x| ("META-INF/encryption.xml", x.as_bytes())).collect();
             fixture(&path, "<package/>", &extra)?;
-            let result = refuse_drm(&path);
+            let result = check_openable(&path);
             assert_eq!(result.is_err(), drm, "{xml:?}");
             if let Err(e) = result {
                 assert_eq!(format!("{e:#}"), DRM_MESSAGE);
             }
         }
         // Kobo's DRM: no `encryption.xml`, the OPF is readable and the
-        // entries are scrambled. `refuse_drm` is the safety net for those.
+        // entries are scrambled. `check_openable` is the safety net for those.
         let package = r#"<package><manifest><item id="one" href="one.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="one"/></spine></package>"#;
         fixture(&path, package, &[("OPS/one.xhtml", &[0x9f, 0x2b, 0x00, 0xff, 0xc3, 0x28])])?;
-        let result = refuse_drm(&path);
+        let result = check_openable(&path);
         assert_eq!(format!("{:#}", result.unwrap_err()), DRM_MESSAGE);
         fixture(&path, package, &[("OPS/one.xhtml", b"<html>ok</html>")])?;
-        assert!(refuse_drm(&path).is_ok(), "readable entries are not refused");
+        assert!(check_openable(&path).is_ok(), "readable entries are not refused");
+
+        // Corrupt-front-header ZIP with intact central directory / EOCD (e.g.
+        // partially overwritten EPUB on flash) must fail fast with CORRUPT_MESSAGE
+        // rather than falling back to crengine's plain-text parser.
+        let mut damaged = std::fs::read(&path)?;
+        let wipe = damaged.len().min(96);
+        for b in &mut damaged[..wipe] {
+            *b ^= 0xA5;
+        }
+        let corrupt_front = std::env::temp_dir().join(format!("verso-corrupt-front-{}.epub", std::process::id()));
+        std::fs::write(&corrupt_front, &damaged)?;
+        assert_eq!(format!("{:#}", check_openable(&corrupt_front).unwrap_err()), CORRUPT_MESSAGE);
+        std::fs::remove_file(&corrupt_front)?;
+
+        // Non-ZIP garbage renamed to .epub must also fail fast.
+        let non_zip = std::env::temp_dir().join(format!("verso-nonzip-{}.epub", std::process::id()));
+        std::fs::write(&non_zip, b"not a zip file at all")?;
+        assert_eq!(format!("{:#}", check_openable(&non_zip).unwrap_err()), CORRUPT_MESSAGE);
+        std::fs::remove_file(&non_zip)?;
+
         std::fs::remove_file(path)?;
         Ok(())
     }

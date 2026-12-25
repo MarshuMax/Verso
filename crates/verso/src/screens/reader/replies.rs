@@ -358,6 +358,11 @@ impl Reader {
             }
             Reply::Error { generation, message } if generation == 0 || generation == self.cache.generation => {
                 log::error!("{message}");
+                let message = match message.as_str() {
+                    crate::library::epub::CORRUPT_MESSAGE => cx.l10n.t("reader-err-corrupt-epub").into_owned(),
+                    crate::library::fb2::CORRUPT_ZIP_MESSAGE => cx.l10n.t("reader-err-corrupt-fb2").into_owned(),
+                    _ => message,
+                };
                 let dropped = self.offer.abandon();
                 self.offer_dropped(dropped);
                 self.error = Some(message.clone());

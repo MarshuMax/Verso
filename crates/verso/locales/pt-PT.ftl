@@ -2445,6 +2445,8 @@ layout-reset = Repor
 layout-tap-slot-hint = Toque numa posição da barra para alterar o que mostra
 
 reader-opening-book = A abrir o livro
+reader-err-corrupt-epub = Este ficheiro EPUB está danificado e não pode ser aberto.
+reader-err-corrupt-fb2 = Este ficheiro FB2 comprimido está danificado e não pode ser aberto.
 reader-laying-out = A preparar a disposição…
 reader-book-fallback = Livro
 reader-save-place-error = Não foi possível guardar a posição de leitura
