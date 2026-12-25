@@ -1097,7 +1097,8 @@ impl EngineLoop {
         let format = BookFormat::from_path(&path);
         let mut book = if matches!(format, Some(BookFormat::Pdf | BookFormat::Comic)) {
             let near = pdf::parse_position(position).map_or(0, |(page, _)| page);
-            let doc = PdfDocument::open(&path, self.dimensions, self.dpi, page, pdf, near)?;
+            let mut doc = PdfDocument::open(&path, self.dimensions, self.dpi, page, pdf, near)?;
+            doc.set_default_rtl(layout.rtl);
             emit_progress(80);
             Book::Pdf(Box::new(doc))
         } else {
@@ -1223,10 +1224,13 @@ impl EngineLoop {
             self.partial = None;
             c.finish_partial(&typography, self.dpi, &page)?;
         } else {
-            if let Book::Pdf(d) = d
-                && let Some(view) = pdf
-            {
-                d.set_view(view);
+            if let Book::Pdf(d) = d {
+                if let Some(rtl) = rtl {
+                    d.set_default_rtl(rtl);
+                }
+                if let Some(view) = pdf {
+                    d.set_view(view);
+                }
             }
             // Before the opening page reached the reader, its anchor is
             // empty (or a lost saved place): keep the place it opened at.

@@ -119,8 +119,8 @@ fn a_pdf_view_change_is_saved_and_lays_out_again_at_the_same_page_with_full() {
         r.receive(Reply::Page(page(1, 1, 3)), cx);
     });
     let _ = commands.try_iter().count();
-    // Page view: View → Page, the first segment. A PDF's sheet has three
-    // segments; the point is the first one's centre, from the sheet itself.
+    // Page view: View → Page, the first segment; the point is the first
+    // one's centre, from the sheet itself.
     r.page_view(&theme);
     let Overlay::PageView(sheet) = &r.overlay else { panic!("the Page view sheet opens") };
     let segment = sheet.segment_center(0);
@@ -253,11 +253,10 @@ fn switching_panels_reanchors_to_the_pages_first_part() {
     });
     assert_eq!(r.anchor, pdf::position(2, 1));
     let _ = commands.try_iter().count();
-    // Panels on, through the sheet as a reader: the page drawn in Width is
-    // still on screen, but the re-layout goes to its first part, not the
-    // Width part shown. (The sheet is Panels-capable only for a comic; this
-    // reader's book path is unset, so open it as one.)
-    r.book_path = Some("comic.cbz".into());
+    // Panels on, through the sheet as a reader (on a PDF): the page drawn
+    // in Width is still on screen, but the re-layout goes to its first part,
+    // not the Width part shown.
+    r.book_path = Some("manga.pdf".into());
     r.page_view(&theme);
     let Overlay::PageView(sheet) = &r.overlay else { panic!("the Page view sheet opens") };
     let segment = sheet.segment_center(4);
@@ -540,14 +539,26 @@ fn a_panel_step_within_a_page_does_not_flash_but_a_new_page_does() {
         r.display(page(3, 2, 3), cx)
     });
     assert!(forced.iter().any(|u| u.mode == RefreshMode::Clean), "Panels off: the image flash is back: {forced:?}");
-    // `panels` saved on a PDF acts as off: its image parts flash as before.
-    r.book_path = Some("book.pdf".into());
+    // On a PDF with Panels on, within-page panel steps are calm too, while
+    // turning to a new page (or turning with Panels off) still flashes Clean.
+    r.book_path = Some("manga.pdf".into());
     r.pdf = Some(panels.clone());
     r.turn_pending = true;
-    let mut pdf_page = (*page(3, 1, 3)).clone();
+    let (forced, _) = refreshes(&theme, |cx| r.display(page(3, 1, 3), cx));
+    assert!(forced.iter().all(|u| u.mode < RefreshMode::Clean), "within-page PDF panel step flashed: {forced:?}");
+    r.turn_pending = true;
+    let (forced, _) = refreshes(&theme, |cx| r.display(page(4, 0, 3), cx));
+    assert_eq!(
+        forced.iter().map(|u| u.mode).collect::<Vec<_>>(),
+        [RefreshMode::Clean],
+        "a new PDF page flashes Clean: {forced:?}"
+    );
+    r.pdf = Some(PdfView::default());
+    r.turn_pending = true;
+    let mut pdf_page = (*page(4, 1, 3)).clone();
     pdf_page.panels = false;
     let (forced, _) = refreshes(&theme, |cx| r.display(Arc::new(pdf_page), cx));
-    assert!(forced.iter().any(|u| u.mode == RefreshMode::Clean), "a PDF's parts flash: {forced:?}");
+    assert!(forced.iter().any(|u| u.mode == RefreshMode::Clean), "PDF with Panels off flashes: {forced:?}");
     remove_store("pdf-panels-refresh");
 }
 
@@ -574,5 +585,85 @@ fn a_comics_direction_switch_wins_over_comic_info_both_ways_and_reanchors() {
     // panels and columns RTL; see the pdf test).
     r.settings.rtl_page_turns = false;
     assert!(!r.is_rtl());
+    // PDFs obey the direction switch too, falling back to book language.
+    r.settings.rtl_page_turns = true;
+    r.book_path = Some("manga.pdf".into());
+    r.pdf = Some(PdfView::default());
+    assert!(!r.is_rtl(), "default LTR PDF");
+    r.anchor = pdf::position(2, 3);
+    r.pdf_changed(PdfView { direction: Some(PageProgression::Rtl), ..PdfView::default() });
+    assert!(r.is_rtl(), "PDF explicit RTL");
+    assert_eq!(r.anchor, pdf::position(2, 0), "PDF direction change re-anchors to part 0");
+    r.language.tag = "ar".into();
+    r.pdf = Some(PdfView::default());
+    assert!(r.is_rtl(), "Arabic PDF defaults to RTL");
+    r.pdf_changed(PdfView { direction: Some(PageProgression::Ltr), ..PdfView::default() });
+    assert!(!r.is_rtl(), "PDF explicit LTR overrides Arabic language");
     remove_store("pdf-direction");
+}
+
+#[test]
+fn pdf_long_press_zooms_and_menu_keeps_search_and_contents() {
+    let theme = Theme::for_dpi(150);
+    let (mut r, commands) = test_reader("pdf-long-press-and-menu");
+    r.book_path = Some("manga.pdf".into());
+    let page_view = PdfView::default();
+    let drawn = Some((crate::geom::Point::new(0, 0), Rect::new(0, 0, 600, 800), 1.0));
+    let mut page = (*test_page(1, 0)).clone();
+    (page.position, page.part_at) = (pdf::position(0, 0), drawn);
+    test_cx(&theme, |cx| {
+        r.receive(
+            Reply::Opened {
+                columns: 1,
+                contents_pending: false,
+                generation: 1,
+                metadata: Default::default(),
+                toc: Default::default(),
+                page_map: Default::default(),
+                pages: 4,
+                current: 0,
+                part: 0,
+                lost: false,
+                pdf: Some(page_view.clone()),
+                flows: vec![],
+                starts: vec![],
+            },
+            cx,
+        );
+        r.receive(Reply::Page(Arc::new(page)), cx);
+    });
+    // Still a PDF, not a comic: ReaderMenu keeps Search and Contents, and
+    // TopDrawer keeps the book searchable.
+    assert_eq!(r.kind(), BookKind::Pdf);
+    assert!(r.top_drawer_book().is_some_and(|b| b.searchable));
+    test_cx(&theme, |cx| r.menu(cx));
+    let Overlay::Menu(menu) = &r.overlay else { panic!("menu opens") };
+    assert!(menu.search_rect().is_some(), "PDF keeps Search in ReaderMenu");
+    assert_eq!(menu.button_rects().len(), 4, "PDF keeps Contents, Notes, View, Layout");
+    r.overlay = Overlay::None;
+
+    // Long-pressing on the drawn PDF page sends a panel query and zooms in.
+    let _ = commands.try_iter().count();
+    let press = crate::geom::Point::new(300, 400);
+    test_cx(&theme, |cx| {
+        r.on_gesture(Gesture::Down(press), cx);
+        r.on_gesture(Gesture::LongPress(press), cx);
+        let _ = r.on_gesture(Gesture::End(press), cx);
+    });
+    let sent: Vec<_> = commands.try_iter().collect();
+    let [Command::Panel(request)] = sent.as_slice() else { panic!("PDF sends panel query: {} commands", sent.len()) };
+    let request = *request;
+    test_cx(&theme, |cx| r.receive(Reply::Panel { request, zoom: Some(pdf::Zoom::Panel(1)) }, cx));
+    assert!(r.panels_on(), "Panels turned on for PDF");
+    assert_eq!(r.anchor, pdf::position(0, 1));
+    // Long-pressing again exits Panels back to Page view.
+    r.layout = LayoutState::Idle { trying: false };
+    test_cx(&theme, |cx| {
+        r.on_gesture(Gesture::Down(press), cx);
+        r.on_gesture(Gesture::LongPress(press), cx);
+        let _ = r.on_gesture(Gesture::End(press), cx);
+    });
+    assert!(!r.panels_on(), "Panels turned off on second long-press");
+    assert_eq!(r.anchor, pdf::position(0, 0));
+    remove_store("pdf-long-press-and-menu");
 }

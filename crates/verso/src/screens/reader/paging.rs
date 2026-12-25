@@ -322,14 +322,14 @@ impl Reader {
         self.worker.send(Command::Image(request));
         true
     }
-    /// A long-press on a comic page: in Panels it goes back to the
+    /// A long-press on a PDF or comic page: in Panels it goes back to the
     /// underlying view at once; otherwise it asks the book thread which
     /// detected panel is under the press (detection runs there, off the
     /// UI thread, where the part geometry that maps the point back is).
-    /// False when there is nothing to do: not a comic, a layout under
+    /// False when there is nothing to do: a text book, a layout under
     /// way, or the press is off the drawn page.
     pub(super) fn panel_long_press(&mut self, p: crate::geom::Point) -> bool {
-        if self.layout.busy() || self.kind() != BookKind::Comic {
+        if self.layout.busy() || self.pdf.is_none() {
             return false;
         }
         if self.pdf.as_ref().is_some_and(|v| v.panels) {

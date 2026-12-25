@@ -13,16 +13,17 @@
 //!   overlap a little, the last one aligned to the bottom; `Columns` does
 //!   that for the left half, then the right; `Grid` shows the page in
 //!   four overlapping quarters, row by row ([`grid_cells`]), a fixed zoom
-//!   for comics where panel detection fails. With `panels` on (comics
-//!   only), each part is one detected panel ([`panels`]), zoomed into the
-//!   viewport and capped at [`MAX_PANEL_ZOOM`] times the whole-page scale;
-//!   a page without panels is one `Page` part. See [`page_parts`].
+//!   where panel detection finds none. With `panels` on, each part is one
+//!   detected panel ([`panels`]), zoomed into the viewport and capped at
+//!   [`MAX_PANEL_ZOOM`] times the whole-page scale; a page without panels
+//!   is one `Page` part. See [`page_parts`].
 //!   Panels are found only while Panels is on or for a long-press, once
 //!   per page and direction, and kept in memory with the document for the
 //!   `PANEL_PAGES` pages nearest the last one found.
-//! - **Direction:** a comic reads right to left when its `PdfView` says so,
-//!   or else its ComicInfo `Manga` is `YesAndRightToLeft`; that orders
-//!   panels and puts the right half first in `Columns`.
+//! - **Direction:** a PDF or comic reads right to left when its `PdfView`
+//!   says so, else a comic's ComicInfo `Manga` is `YesAndRightToLeft` or
+//!   a PDF's language is RTL; that orders panels, `Grid` quarters and puts
+//!   the right half first in `Columns`.
 //! - **Positions:** `pdf:<page>` or `pdf:<page>.<part>` (0-based), the same
 //!   for any view, crop or screen. A part that no longer exists reads as the
 //!   page's first.
@@ -123,7 +124,7 @@ pub enum View {
     /// Two columns, each fit to the width: the left one, then the right.
     Columns,
     /// The page in quarters that overlap by [`GRID_OVERLAP`], each fit
-    /// inside the viewport, read row by row (comics only in the sheet).
+    /// inside the viewport, read row by row.
     Grid,
     /// A value written by a newer build: reads as [`View::Page`], so an old
     /// build keeps the book's place instead of moving its file aside.
@@ -131,8 +132,8 @@ pub enum View {
     Unknown,
 }
 
-/// Where a long-press on a comic zooms: a detected panel, or on a page
-/// without panels the Grid quarter under it (indexes in reading order).
+/// Where a long-press on a PDF or comic zooms: a detected panel, or on a
+/// page without panels the Grid quarter under it (indexes in reading order).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Zoom {
     Panel(usize),
@@ -194,18 +195,17 @@ impl Crop {
 #[serde(default)]
 pub struct PdfView {
     pub view: View,
-    /// Show one detected panel at a time (comics only; acts as off for PDFs).
-    /// A separate field, not a [`View`] value, so a build without it ignores
-    /// it and keeps the book's place.
+    /// Show one detected panel at a time. A separate field, not a [`View`]
+    /// value, so a build without it ignores it and keeps the book's place.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub panels: bool,
     /// Crop the margins.
     pub crop: bool,
-    /// This book's reading direction override (comics only; `None` reads
-    /// ComicInfo's `Manga`, else left to right). A separate field like
-    /// `panels`, so a build without it ignores it. Read leniently: an
-    /// unknown value (a newer build's) reads as `None` rather than
-    /// failing the whole `books/<id>.json`.
+    /// This book's reading direction override (`None` follows ComicInfo's
+    /// `Manga` for comics or the book's language for PDFs, else left to
+    /// right). A separate field like `panels`, so a build without it
+    /// ignores it. Read leniently: an unknown value (a newer build's) reads
+    /// as `None` rather than failing the whole `books/<id>.json`.
     #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "lenient_direction")]
     pub direction: Option<crate::library::PageProgression>,
     /// Steps darker (positive) or lighter; see [`PdfView::CONTRAST`].
@@ -770,13 +770,18 @@ impl Pdf {
 
     /// The panels of page `page` (of `size` points), drawn small and gray
     /// into `buf` before any contrast. Sized by area, then scaled down to
-    /// fit [`SAMPLE_MAX_ROWS`]. Empty when the page has none.
+    /// fit [`SAMPLE_MAX_ROWS`]. Empty when the page has none (including
+    /// pure-text PDF pages without images, so prose paragraphs and text
+    /// columns never masquerade as comic panels).
     fn panels(&self, page: usize, (pw, ph): (f32, f32), rtl: bool, buf: &mut Vec<u8>) -> Result<Vec<CropBox>> {
         let width = (PANEL_SAMPLE_AREA * pw / ph).sqrt();
         let (scale, w, h) = sample_size((pw, ph), width);
         buf.clear();
         buf.resize(w as usize * h as usize, 255);
-        self.render(page, scale, Rect::new(0, 0, w, h), 1, buf, 0, w as usize)?;
+        let has_images = self.render(page, scale, Rect::new(0, 0, w, h), 1, buf, 0, w as usize)?;
+        if !has_images && self.page_text(page).is_ok_and(|t| !t.trim().is_empty()) {
+            return Ok(Vec::new());
+        }
         Ok(panels::panels(buf, w as usize, h as usize, rtl))
     }
 
@@ -996,7 +1001,7 @@ struct SearchScratch {
 }
 
 /// What a page's parts depend on besides the page: its crop, the view,
-/// Panels on a comic, the direction and the viewport's size.
+/// Panels mode, the direction and the viewport's size.
 type PartsKey = (usize, Option<CropBox>, View, bool, bool, (i32, i32));
 
 /// An open PDF on `verso-book`: the view it is shown in and the page and
@@ -1020,9 +1025,10 @@ pub struct PdfDocument {
     parts_memo: Option<(PartsKey, Arc<[Part]>)>,
     /// Whether a page drew images, for the pages drawn so far.
     images: HashMap<usize, bool>,
-    /// ComicInfo's `Manga` direction, read at open (comics only); the
-    /// view's `direction` override wins over it.
-    comic_rtl: Option<crate::library::PageProgression>,
+    /// Fallback reading direction when `view.direction` is `None`:
+    /// ComicInfo's `Manga` for comics, or the book's language direction
+    /// for PDFs.
+    default_rtl: bool,
     gamma: Option<[u8; 256]>,
     search: Option<Search>,
     /// A comic: its pages are pictures, which dark mode leaves as they are.
@@ -1061,7 +1067,7 @@ impl PdfDocument {
             panel_cap: PANEL_PAGES,
             parts_memo: None,
             images: HashMap::new(),
-            comic_rtl: None,
+            default_rtl: false,
             gamma: None,
             search: None,
             comic: crate::library::format::BookFormat::from_path(path)
@@ -1071,7 +1077,7 @@ impl PdfDocument {
         };
         if d.comic {
             // The metadata `Reply::Opened` carries anyway, read once.
-            d.comic_rtl = Document::metadata(&mut d).page_progression;
+            d.default_rtl = Document::metadata(&mut d).page_progression == Some(crate::library::PageProgression::Rtl);
         }
         d.set_contrast(d.view.contrast);
         if d.view.boxes.is_none_or(|c| c.pages != pages) {
@@ -1087,14 +1093,22 @@ impl PdfDocument {
         &self.view
     }
 
-    /// Whether this book reads right to left: the view's `direction`
-    /// override, else ComicInfo's `Manga`, else left to right. PDFs act
-    /// left to right (their `direction` only ever comes from a comic).
-    pub fn rtl(&self) -> bool {
+    /// Sets the fallback reading direction (for PDFs whose language is RTL)
+    /// when `view.direction` is `None`. Comics keep ComicInfo's direction.
+    pub fn set_default_rtl(&mut self, rtl: bool) {
         if !self.comic {
-            return false;
+            self.default_rtl = rtl;
         }
-        matches!(self.view.direction.or(self.comic_rtl), Some(crate::library::PageProgression::Rtl))
+    }
+
+    /// Whether this book reads right to left: the view's `direction`
+    /// override, else ComicInfo's `Manga` (for comics) or the PDF's
+    /// language direction.
+    pub fn rtl(&self) -> bool {
+        match self.view.direction {
+            Some(dir) => dir == crate::library::PageProgression::Rtl,
+            None => self.default_rtl,
+        }
     }
 
     /// Shows the PDF in `view`, keeping the computed crop when `view` has
@@ -1204,14 +1218,16 @@ impl PdfDocument {
             .map(|(i, _)| i)
     }
 
-    /// The parts of page `page` in the current view. With Panels on a comic
-    /// they are its panels in the book's direction; `panels` on a PDF acts
-    /// as off, and Page, Width and Columns never detect.
+    /// The parts of page `page` in the current view. With Panels on they
+    /// are its detected panels in the book's direction (falling back to
+    /// whole Page view on a page without panels); Page, Width, Columns and
+    /// Grid never detect.
     pub fn parts(&mut self, page: usize) -> Result<Arc<[Part]>> {
         let crop = self.crop(page);
         let rtl = self.rtl();
-        let detect = self.view.panels && self.comic;
-        let key = (page, crop, self.view.view, detect, rtl, (self.viewport.w, self.viewport.h));
+        let detect = self.view.panels;
+        let view = if detect { View::Page } else { self.view.view };
+        let key = (page, crop, view, detect, rtl, (self.viewport.w, self.viewport.h));
         if let Some((k, parts)) = &self.parts_memo
             && *k == key
         {
@@ -1219,7 +1235,7 @@ impl PdfDocument {
         }
         let size = self.size(page)?;
         let panels = if detect { self.panels(page, rtl) } else { Vec::new() };
-        let parts: Arc<[Part]> = page_parts(size, crop, self.view.view, &panels, rtl, key.5).into();
+        let parts: Arc<[Part]> = page_parts(size, crop, view, &panels, rtl, key.5).into();
         self.parts_memo = Some((key, parts.clone()));
         Ok(parts)
     }
@@ -1481,8 +1497,8 @@ impl Document for PdfDocument {
             progress: self.progress(self.page, part, parts),
             offset: None,
             has_images: self.images.get(&self.page).copied().unwrap_or(false),
-            panels: self.view.panels && self.comic,
-            grid: self.view.view == View::Grid && !(self.view.panels && self.comic),
+            panels: self.view.panels,
+            grid: self.view.view == View::Grid && !self.view.panels,
             links: Vec::new(),
             images: Vec::new(),
         })
@@ -1957,18 +1973,15 @@ mod tests {
     }
 
     #[test]
-    fn only_panels_on_a_comic_detects_and_switching_goes_to_part_zero() {
-        // Page, Width and Columns never run detection.
-        for view in [View::Page, View::Width, View::Columns] {
-            let mut d = open("panels.cbz", view, (600, 800));
-            d.parts(0).unwrap();
-            assert!(d.panel_boxes.is_empty(), "{view:?} detected");
+    fn only_panels_mode_detects_and_switching_goes_to_part_zero() {
+        // Page, Width, Columns and Grid never run detection on comics or PDFs.
+        for name in ["panels.cbz", "text.pdf"] {
+            for view in [View::Page, View::Width, View::Columns, View::Grid] {
+                let mut d = open(name, view, (600, 800));
+                d.parts(0).unwrap();
+                assert!(d.panel_boxes.is_empty(), "{name} {view:?} detected");
+            }
         }
-        // `panels` on a PDF acts as off, and never detects either.
-        let mut d = open("text.pdf", View::Page, (600, 800));
-        d.set_view(PdfView { panels: true, ..d.view().clone() });
-        assert_eq!(d.parts(0).unwrap().len(), 1);
-        assert!(d.panel_boxes.is_empty(), "a PDF with panels on detected");
 
         // Switching Panels on or off goes to part 0; a contrast-only (or
         // underlying-view) change keeps it.
@@ -1985,6 +1998,152 @@ mod tests {
         d.go_to(0, 3);
         d.set_view(PdfView { view: View::Page, ..d.view().clone() });
         assert_eq!(d.here(), (0, 3), "a view change with Panels on keeps the panel");
+    }
+
+    #[test]
+    fn pdf_supports_panels_grid_rtl_and_falls_back_cleanly_on_text_pages() {
+        use crate::library::PageProgression;
+
+        // Build a 2-page scanned-image manga PDF: page 0 is a 2×2 panel grid,
+        // page 1 is a single splash image (both embedded as Gray8 Image XObjects).
+        let (iw, ih) = (200usize, 300usize);
+        let paint = |rects: &[(usize, usize, usize, usize)]| {
+            let mut px = vec![255u8; iw * ih];
+            for &(x0, y0, x1, y1) in rects {
+                for y in y0..y1 {
+                    px[y * iw + x0..y * iw + x1].fill(40);
+                }
+            }
+            px
+        };
+        let img0 = paint(&[(10, 10, 92, 142), (108, 10, 190, 142), (10, 158, 92, 290), (108, 158, 190, 290)]);
+        let img1 = paint(&[(10, 10, 190, 290)]);
+        let draw_cmd = b"q 600 0 0 900 0 0 cm /Im1 Do Q";
+        let mut pdf = Vec::new();
+        pdf.extend_from_slice(
+            b"%PDF-1.4\n\
+              1 0 obj <</Type/Catalog/Pages 2 0 R>> endobj\n\
+              2 0 obj <</Type/Pages/Kids[3 0 R 6 0 R]/Count 2>> endobj\n\
+              3 0 obj <</Type/Page/Parent 2 0 R/MediaBox[0 0 600 900]/Resources<</XObject<</Im1 4 0 R>>>>/Contents 5 0 R>> endobj\n",
+        );
+        pdf.extend_from_slice(
+            format!("4 0 obj <</Type/XObject/Subtype/Image/Width {iw}/Height {ih}/ColorSpace/DeviceGray/BitsPerComponent 8/Length {}>>\nstream\n", img0.len()).as_bytes(),
+        );
+        pdf.extend_from_slice(&img0);
+        pdf.extend_from_slice(
+            format!(
+                "\nendstream\nendobj\n\
+                 5 0 obj <</Length {}>>\nstream\n{}\nendstream\nendobj\n\
+                 6 0 obj <</Type/Page/Parent 2 0 R/MediaBox[0 0 600 900]/Resources<</XObject<</Im1 7 0 R>>>>/Contents 8 0 R>> endobj\n\
+                 7 0 obj <</Type/XObject/Subtype/Image/Width {iw}/Height {ih}/ColorSpace/DeviceGray/BitsPerComponent 8/Length {}>>\nstream\n",
+                draw_cmd.len(),
+                std::str::from_utf8(draw_cmd).unwrap(),
+                img1.len(),
+            )
+            .as_bytes(),
+        );
+        pdf.extend_from_slice(&img1);
+        pdf.extend_from_slice(
+            format!(
+                "\nendstream\nendobj\n\
+                 8 0 obj <</Length {}>>\nstream\n{}\nendstream\nendobj\n\
+                 trailer <</Root 1 0 R>>\n%%EOF\n",
+                draw_cmd.len(),
+                std::str::from_utf8(draw_cmd).unwrap(),
+            )
+            .as_bytes(),
+        );
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("manga.pdf");
+        std::fs::write(&path, pdf).unwrap();
+
+        // Default PdfView: Page mode, Panels off, LTR, no detection run.
+        let mut d = PdfDocument::open(&path, (600, 800), 150, &PageLayout::default(), None, 0).unwrap();
+        assert!(!d.rtl());
+        assert_eq!(d.parts(0).unwrap().len(), 1);
+        assert!(d.panel_boxes.is_empty());
+        let info = d.page_info().unwrap();
+        assert_eq!((info.panels, info.grid), (false, false));
+
+        // Panels on: detects the 4 panels on page 0 and falls back to whole Page on splash page 1.
+        d.set_view(PdfView { panels: true, ..d.view().clone() });
+        let ltr_panels = d.panels(0, false);
+        assert_eq!(ltr_panels.len(), 4, "{ltr_panels:?}");
+        assert_eq!(d.parts(0).unwrap().len(), 4);
+        assert_eq!(d.parts(1).unwrap().len(), 1, "splash page falls back to 1 part");
+        let info = d.page_info().unwrap();
+        assert_eq!((info.panels, info.grid), (true, false));
+
+        // Long-press on page 0 hits panels; long-press on splash page 1 falls back to Grid quarter.
+        d.set_view(PdfView { panels: false, ..d.view().clone() });
+        let part0 = d.parts(0).unwrap()[0];
+        let drawn0 = Rect::new(d.viewport.x + part0.at.x, d.viewport.y + part0.at.y, part0.src.w, part0.src.h);
+        let top_left = Point::new(drawn0.x + drawn0.w / 4, drawn0.y + drawn0.h / 4);
+        let top_right = Point::new(drawn0.right() - drawn0.w / 4, drawn0.y + drawn0.h / 4);
+        assert_eq!(d.zoom_at_screen(0, 0, top_left), Some(Zoom::Panel(0)));
+        assert_eq!(d.zoom_at_screen(0, 0, top_right), Some(Zoom::Panel(1)));
+        let part1 = d.parts(1).unwrap()[0];
+        let drawn1 = Rect::new(d.viewport.x + part1.at.x, d.viewport.y + part1.at.y, part1.src.w, part1.src.h);
+        assert_eq!(
+            d.zoom_at_screen(1, 0, Point::new(drawn1.right() - drawn1.w / 4, drawn1.y + drawn1.h / 4)),
+            Some(Zoom::Quarter(1))
+        );
+
+        // Explicit RTL direction orders panels, Grid quarters, and Columns right-to-left.
+        d.set_view(PdfView { panels: true, direction: Some(PageProgression::Rtl), ..d.view().clone() });
+        assert!(d.rtl());
+        let rtl_panels = d.panels(0, true);
+        assert_eq!(rtl_panels.len(), 4);
+        assert!(rtl_panels[0].left > ltr_panels[0].left, "RTL starts on the right panel");
+        assert_eq!(d.zoom_at_screen(0, 0, top_right), Some(Zoom::Panel(0)), "RTL panel 0 is top-right");
+
+        d.set_view(PdfView { view: View::Grid, panels: false, ..d.view().clone() });
+        assert_eq!(d.parts(0).unwrap().len(), 4);
+        let info = d.page_info().unwrap();
+        assert_eq!((info.panels, info.grid), (false, true));
+        let grid_rtl_first = d.parts(0).unwrap()[0];
+        d.set_view(PdfView { direction: Some(PageProgression::Ltr), ..d.view().clone() });
+        let grid_ltr_first = d.parts(0).unwrap()[0];
+        assert!(grid_rtl_first.src.x > grid_ltr_first.src.x, "RTL Grid starts on top-right quarter");
+
+        // Fallback language RTL works when direction is None, and explicit LTR overrides it.
+        d.set_view(PdfView { direction: None, ..d.view().clone() });
+        d.set_default_rtl(true);
+        assert!(d.rtl());
+        d.set_view(PdfView { direction: Some(PageProgression::Ltr), ..d.view().clone() });
+        assert!(!d.rtl());
+
+        // Real text PDF fixtures: Panels mode rejects text pages and falls back
+        // gracefully to whole Page view even when Width was selected underneath.
+        for name in ["text.pdf", "columns.pdf", "odd-even.pdf"] {
+            let mut text = open(name, View::Width, (600, 800));
+            let whole_page_0 = page_parts(
+                text.size(0).unwrap(),
+                text.crop(0),
+                View::Page,
+                &[],
+                false,
+                (text.viewport.w, text.viewport.h),
+            )[0];
+            text.set_view(PdfView { panels: true, ..text.view().clone() });
+            for p in 0..text.page_count() {
+                assert!(text.panels(p, false).is_empty(), "{name} page {p} should have no panels");
+                assert_eq!(text.parts(p).unwrap().len(), 1, "{name} page {p} falls back to 1 Page part");
+            }
+            assert_eq!(text.parts(0).unwrap()[0], whole_page_0, "{name} falls back to Page view, not Width");
+            // Long-press on a text PDF falls back to Grid quarter zoom.
+            let part = text.parts(1).unwrap()[0];
+            let drawn = Rect::new(text.viewport.x + part.at.x, text.viewport.y + part.at.y, part.src.w, part.src.h);
+            assert_eq!(
+                text.zoom_at_screen(1, 0, Point::new(drawn.x + drawn.w / 4, drawn.y + drawn.h / 4)),
+                Some(Zoom::Quarter(0)),
+                "{name} long-press falls back to Grid quarter"
+            );
+        }
+        // Search and TOC on text.pdf continue working normally.
+        let mut text = open("text.pdf", View::Page, (600, 800));
+        assert!(!text.toc().unwrap().is_empty());
+        assert!(!search_all(&mut text, "Verso").is_empty());
     }
 
     #[test]

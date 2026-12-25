@@ -113,25 +113,23 @@ impl Reader {
         self.overlay =
             Overlay::Text(Box::new(TextSheet::new(t, self.screen, &self.settings.typography, self.store.l10n())));
     }
-    /// Whether Panels view is on: saved on and the book a comic (`panels`
-    /// on a PDF acts as off, as on `verso-book`).
+    /// Whether Panels view is on for this PDF or comic.
     pub(super) fn panels_on(&self) -> bool {
-        self.kind() == BookKind::Comic && self.pdf.as_ref().is_some_and(|v| v.panels)
+        self.pdf.as_ref().is_some_and(|v| v.panels)
     }
     /// Whether pages show as Grid quarters: Grid view with Panels off.
     pub(super) fn grid_on(&self) -> bool {
         !self.panels_on() && self.pdf.as_ref().is_some_and(|v| v.view == pdf::View::Grid)
     }
-    /// A PDF's Page view sheet, in place of the text sheet. A comic's sheet
-    /// also offers Panels and the Right to left switch (on from ComicInfo
-    /// unless the saved view overrides it).
+    /// A PDF or comic's Page view sheet, in place of the text sheet.
     pub(super) fn page_view(&mut self, t: &Theme) {
         let view = self.pdf.clone().unwrap_or_default();
-        let comic = self.kind() == BookKind::Comic;
-        let comic_rtl =
-            comic && matches!(view.direction.or(self.comic_progression), Some(crate::library::PageProgression::Rtl));
+        let default_rtl = match self.kind() {
+            BookKind::Comic => matches!(self.comic_progression, Some(crate::library::PageProgression::Rtl)),
+            _ => self.book_rtl(),
+        };
         self.overlay =
-            Overlay::PageView(Box::new(PageViewSheet::new(t, self.screen, &view, comic, comic_rtl, self.store.l10n())));
+            Overlay::PageView(Box::new(PageViewSheet::new(t, self.screen, &view, default_rtl, self.store.l10n())));
     }
     /// The view saved for this book, which it opens in.
     pub fn saved_pdf_view(&mut self, view: Option<PdfView>) {

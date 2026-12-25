@@ -21,7 +21,7 @@ pub struct Page {
     /// Characters of text before the page, when known (see `Document::text_offset`).
     pub offset: Option<u64>,
     pub images: bool,
-    /// A PDF page shown as a panel (Panels view on a comic).
+    /// A PDF or comic page shown in Panels view.
     pub panels: bool,
     /// A PDF page shown as a Grid quarter (Grid view, Panels off).
     pub grid: bool,
@@ -168,8 +168,8 @@ pub struct ImageRequest {
     pub image: usize,
     pub id: u64,
 }
-/// A long-press on a comic page: which panel is under the screen point
-/// `at`, on the part `part` shown; IDs are never reused.
+/// A long-press on a PDF or comic page: which panel is under the screen
+/// point `at`, on the part `part` shown; IDs are never reused.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PanelRequest {
     pub generation: u64,

@@ -777,15 +777,20 @@ impl Reader {
             )
     }
     /// Whether this book reads right-to-left (tap zones, swipes, wipe animation).
-    /// A comic's direction is the sheet's override, else ComicInfo's; a
-    /// book's is `book_rtl`, behind the flip-page-turns setting.
+    /// A PDF or comic's direction is the sheet's override, else ComicInfo's
+    /// (for comics) or `book_rtl` (for PDFs); a text book's is `book_rtl`,
+    /// behind the flip-page-turns setting.
     pub(super) fn is_rtl(&self) -> bool {
         if !self.settings.rtl_page_turns {
             return false;
         }
-        if self.kind() == BookKind::Comic {
-            let declared = self.pdf.as_ref().and_then(|v| v.direction).or(self.comic_progression);
-            return matches!(declared, Some(crate::library::PageProgression::Rtl));
+        if let Some(view) = &self.pdf {
+            if let Some(dir) = view.direction {
+                return dir == crate::library::PageProgression::Rtl;
+            }
+            if self.kind() == BookKind::Comic {
+                return self.comic_progression == Some(crate::library::PageProgression::Rtl);
+            }
         }
         self.book_rtl()
     }

@@ -201,11 +201,11 @@ impl Reader {
             }
             return Action::None;
         }
-        // A long-press on a comic page zooms into its panel (or, in
+        // A long-press on a PDF or comic page zooms into its panel (or, in
         // Panels, back out to the previous view); the touch's lift is
-        // spent, so it doesn't turn the page under the new view. On
-        // comics it takes priority over the margin reading mark below:
-        // the margin strip overlaps the art.
+        // spent, so it doesn't turn the page under the new view. On fixed
+        // pages it takes priority over the margin reading mark below when
+        // the press lands on the drawn page.
         if let Gesture::LongPress(p) = g
             && matches!(self.overlay, Overlay::None)
             && self.selection.selected.is_none()
